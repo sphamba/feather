@@ -1,0 +1,68 @@
+# Development
+
+## Layout
+
+| Path                 | Content                                    |
+| -------------------- | ------------------------------------------ |
+| `src/`               | Vue application (TypeScript)               |
+| `src/stores/`        | Pinia stores                               |
+| `src/router/`        | Vue Router routes (hash history)           |
+| `crates/core/`       | Rust crate, compiled to WebAssembly        |
+| `crates/core/pkg/`   | Generated WebAssembly package (not in Git) |
+| `.github/workflows/` | CI and deployment                          |
+
+The application imports the WebAssembly package with the `@wasm` alias. `src/main.ts` loads the module before it mounts the application.
+
+## Toolchain
+
+`rust-toolchain.toml` sets the Rust version, the `wasm32-unknown-unknown` target, clippy and rustfmt. rustup installs them automatically.
+
+## Scripts
+
+| Command             | Function                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `pnpm dev`          | Build the WebAssembly package (debug), then start the development server on `0.0.0.0` |
+| `pnpm build`        | Build the WebAssembly package (release), do the type check, then build to `dist/`     |
+| `pnpm preview`      | Serve `dist/`                                                                         |
+| `pnpm wasm`         | Build the WebAssembly package only                                                    |
+| `pnpm test`         | Run the unit tests (Vitest). Build the WebAssembly package first                      |
+| `pnpm typecheck`    | Do the type check (vue-tsc)                                                           |
+| `pnpm lint`         | Lint the code (oxlint)                                                                |
+| `pnpm format`       | Format the code (oxfmt)                                                               |
+| `pnpm format:check` | Check the format                                                                      |
+
+Rust commands: `cargo fmt`, `cargo clippy`, `cargo test`.
+
+If you change the Rust code while `pnpm dev` runs, run `pnpm wasm --dev` again.
+
+## Git hooks
+
+`pnpm install` installs the hooks with lefthook (`lefthook.yml`). If your pnpm configuration ignores scripts, run `pnpm lefthook install`.
+
+Before each commit, the hooks do these checks on the staged files:
+
+- Lint (oxlint)
+- Format (oxfmt)
+- Type check (vue-tsc)
+- Rust format (`cargo fmt --check`)
+- Rust lint (`cargo clippy -D warnings`)
+
+## Commit messages
+
+Commit messages must agree with [Conventional Commits](https://www.conventionalcommits.org/). commitlint checks each message. Examples:
+
+```text
+feat: add mesh import
+fix(core): correct normal direction
+docs: update development guide
+```
+
+## Continuous integration
+
+`ci.yml` runs on each pull request and on each push to `main`. It does the lint, format, type check, Rust checks, tests and build.
+
+## Deployment
+
+`pages.yml` runs on each push to `main`. It builds the application and deploys `dist/` to GitHub Pages. The base path is `/feather/` (refer to `vite.config.ts`).
+
+In the GitHub repository settings, set **Pages > Build and deployment > Source** to **GitHub Actions**.

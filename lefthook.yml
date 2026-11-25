@@ -1,0 +1,22 @@
+pre-commit:
+  parallel: true
+  jobs:
+    - name: lint
+      glob: '*.{js,ts,vue}'
+      run: pnpm oxlint {staged_files}
+    - name: format
+      run: pnpm oxfmt --check --no-error-on-unmatched-pattern {staged_files}
+    - name: typecheck
+      glob: '*.{ts,vue}'
+      run: pnpm typecheck
+    - name: cargo-fmt
+      glob: '*.rs'
+      run: cargo fmt --all --check
+    - name: clippy
+      glob: '*.rs'
+      run: cargo clippy --all-targets -- -D warnings
+
+commit-msg:
+  jobs:
+    - name: commitlint
+      run: pnpm commitlint --edit {1}
