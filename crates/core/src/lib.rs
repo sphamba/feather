@@ -1,3 +1,6 @@
+pub mod geometry;
+pub mod stl;
+
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
