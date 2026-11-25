@@ -1,6 +1,7 @@
-import { stl_info } from '@wasm'
 import { defineStore } from 'pinia'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, markRaw, reactive, ref, watch } from 'vue'
+import { loadStl, type PartMesh } from '@/core'
+import { bounds } from '@/mesh'
 
 export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Check & solve', 'Results']
 
@@ -52,7 +53,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 export const useProjectStore = defineStore('project', () => {
   const step = ref(0)
 
-  const part = ref<{ name: string; triangles: number; size: number[] } | null>(null)
+  const part = ref<{ name: string; triangles: number; size: number[]; mesh: PartMesh } | null>(null)
   const error = ref('')
   const unit = ref<Unit>('mm')
   const axes = ref([0, 1, 2])
@@ -68,6 +69,7 @@ export const useProjectStore = defineStore('project', () => {
   const loads = ref<Load[]>([])
   const selfWeight = ref(false)
   let nextId = 1
+  let importId = 0
 
   const accuracy = ref<Accuracy>('normal')
   const solve = reactive({ running: false, progress: 0, stage: '' })
@@ -136,14 +138,19 @@ export const useProjectStore = defineStore('project', () => {
     [],
   ])
 
-  function importBytes(name: string, bytes: Uint8Array) {
+  async function importBytes(name: string, bytes: Uint8Array) {
+    const id = ++importId
     try {
-      const [triangles, ...size] = stl_info(bytes)
-      part.value = { name, triangles: triangles!, size }
+      const mesh = await loadStl(bytes)
+      if (id !== importId) return
+      const [lo, hi] = bounds(mesh.positions)
+      const size = hi.map((h, i) => h - lo[i]!)
+      part.value = { name, triangles: mesh.indices.length / 3, size, mesh: markRaw(mesh) }
       axes.value = [0, 1, 2]
       error.value = ''
     } catch (e) {
-      error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
+      if (id === importId)
+        error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
     }
   }
   const importFile = async (file: File) =>

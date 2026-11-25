@@ -1,9 +1,22 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useProjectStore } from '@/stores/project'
+import { Viewer } from '@/viewer/viewer'
 
 const p = useProjectStore()
 const over = ref(false)
+const canvas = useTemplateRef('canvas')
+let viewer: Viewer | undefined
+
+onMounted(() => {
+  viewer = new Viewer(canvas.value!)
+  if (p.part) viewer.setMesh(p.part.mesh)
+})
+onBeforeUnmount(() => viewer?.dispose())
+watch(
+  () => p.part?.mesh,
+  (mesh) => mesh && viewer?.setMesh(mesh),
+)
 const HINTS = [
   'Drag the part to turn it. Click a face to put it at the bottom.',
   'Layer lines show the print direction.',
@@ -28,7 +41,7 @@ function drop(e: DragEvent) {
     @dragleave="over = false"
     @drop.prevent="drop"
   >
-    <canvas aria-hidden="true" />
+    <canvas ref="canvas" aria-hidden="true" />
     <p v-if="!p.part" class="empty">Drop an STL file here</p>
     <p v-else-if="HINTS[p.step]" class="hint">{{ HINTS[p.step] }}</p>
     <div v-if="p.step === 4 && p.result" class="legend">
@@ -64,6 +77,7 @@ canvas {
   inset: 0;
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 .empty {
   position: absolute;

@@ -12,5 +12,6 @@ export default defineConfig({
     },
   },
   server: { host: '0.0.0.0' },
+  worker: { format: 'es' },
   test: { environment: 'jsdom' },
 })

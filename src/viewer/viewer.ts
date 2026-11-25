@@ -1,0 +1,343 @@
+import { bounds, type PartMesh } from '@/mesh'
+import { Camera } from './camera'
+import blurFrag from './shaders/blur.frag.glsl?raw'
+import compositeFrag from './shaders/composite.frag.glsl?raw'
+import edgeFrag from './shaders/edge.frag.glsl?raw'
+import edgeVert from './shaders/edge.vert.glsl?raw'
+import meshFrag from './shaders/mesh.frag.glsl?raw'
+import meshVert from './shaders/mesh.vert.glsl?raw'
+import screenVert from './shaders/screen.vert.glsl?raw'
+import ssaoFrag from './shaders/ssao.frag.glsl?raw'
+
+const GL = WebGL2RenderingContext
+
+const span = (p: [number, number][]) => Math.hypot(p[0]![0] - p[1]![0], p[0]![1] - p[1]![1])
+
+interface Program {
+  program: WebGLProgram
+  u: Record<string, WebGLUniformLocation>
+}
+
+interface Targets {
+  textures: WebGLTexture[]
+  framebuffers: WebGLFramebuffer[]
+}
+
+interface GpuMesh {
+  vaos: WebGLVertexArrayObject[]
+  buffers: WebGLBuffer[]
+  indexCount: number
+  edgeCount: number
+}
+
+export class Viewer {
+  private gl: WebGL2RenderingContext
+  private camera = new Camera()
+  private programs: Record<'mesh' | 'edge' | 'ssao' | 'blur' | 'composite', Program>
+  private screen: WebGLVertexArrayObject
+  private targets?: Targets
+  private mesh?: GpuMesh
+  private box?: [number[], number[]]
+  private frame = 0
+  private lost = false
+  private pointers = new Map<number, [number, number]>()
+  private observer: ResizeObserver
+  private events = new AbortController()
+
+  constructor(private canvas: HTMLCanvasElement) {
+    const gl = canvas.getContext('webgl2', {
+      antialias: false,
+      premultipliedAlpha: true,
+      alpha: true,
+    })
+    if (!gl) throw new Error('WebGL2 is not available. The 3D view cannot show the part.')
+    this.gl = gl
+    this.programs = {
+      mesh: this.program(meshVert, meshFrag),
+      edge: this.program(edgeVert, edgeFrag),
+      ssao: this.program(screenVert, ssaoFrag),
+      blur: this.program(screenVert, blurFrag),
+      composite: this.program(screenVert, compositeFrag),
+    }
+    this.screen = gl.createVertexArray()
+
+    this.observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry!.contentRect
+      canvas.width = Math.max(1, Math.round(width * devicePixelRatio))
+      canvas.height = Math.max(1, Math.round(height * devicePixelRatio))
+      this.camera.aspect = canvas.width / canvas.height
+      this.resize()
+    })
+    this.observer.observe(canvas)
+    this.listen()
+  }
+
+  setMesh(mesh: PartMesh) {
+    const gl = this.gl
+    this.freeMesh()
+    const buffers: WebGLBuffer[] = []
+    const buffer = (target: number, data: Float32Array | Uint32Array) => {
+      const b = gl.createBuffer()
+      gl.bindBuffer(target, b)
+      gl.bufferData(target, data, GL.STATIC_DRAW)
+      buffers.push(b)
+    }
+    const attribute = (location: number, data: Float32Array | Uint32Array, size: number) => {
+      buffer(GL.ARRAY_BUFFER, data)
+      gl.enableVertexAttribArray(location)
+      if (data instanceof Uint32Array)
+        gl.vertexAttribIPointer(location, size, GL.UNSIGNED_INT, 0, 0)
+      else gl.vertexAttribPointer(location, size, GL.FLOAT, false, 0, 0)
+    }
+    const vaos = [gl.createVertexArray(), gl.createVertexArray()]
+    gl.bindVertexArray(vaos[0]!)
+    attribute(0, mesh.positions, 3)
+    attribute(1, mesh.normals, 3)
+    attribute(2, mesh.faceIds, 1)
+    buffer(GL.ELEMENT_ARRAY_BUFFER, mesh.indices)
+    gl.bindVertexArray(vaos[1]!)
+    attribute(0, mesh.edgePositions, 3)
+    gl.bindVertexArray(null)
+    this.mesh = {
+      vaos,
+      buffers,
+      indexCount: mesh.indices.length,
+      edgeCount: mesh.edgePositions.length / 3,
+    }
+    this.box = bounds(mesh.positions)
+    this.fit()
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.frame)
+    this.observer.disconnect()
+    this.events.abort()
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext()
+  }
+
+  private fit() {
+    if (!this.box) return
+    this.camera.fit(...this.box)
+    this.request()
+  }
+
+  private request() {
+    if (this.frame || this.lost) return
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0
+      this.draw()
+    })
+  }
+
+  private program(vertex: string, fragment: string): Program {
+    const gl = this.gl
+    const program = gl.createProgram()
+    for (const [type, source] of [
+      [GL.VERTEX_SHADER, vertex],
+      [GL.FRAGMENT_SHADER, fragment],
+    ] as const) {
+      const shader = gl.createShader(type)!
+      gl.shaderSource(shader, source)
+      gl.compileShader(shader)
+      if (!gl.getShaderParameter(shader, GL.COMPILE_STATUS))
+        throw new Error(gl.getShaderInfoLog(shader) ?? 'Shader compile error')
+      gl.attachShader(program, shader)
+    }
+    gl.linkProgram(program)
+    if (!gl.getProgramParameter(program, GL.LINK_STATUS))
+      throw new Error(gl.getProgramInfoLog(program) ?? 'Program link error')
+    const u: Record<string, WebGLUniformLocation> = {}
+    for (let i = 0; i < gl.getProgramParameter(program, GL.ACTIVE_UNIFORMS); i++) {
+      const name = gl.getActiveUniform(program, i)!.name
+      u[name] = gl.getUniformLocation(program, name)!
+    }
+    return { program, u }
+  }
+
+  private resize() {
+    const gl = this.gl
+    const { width: w, height: h } = this.canvas
+    this.targets?.textures.forEach((t) => gl.deleteTexture(t))
+    this.targets?.framebuffers.forEach((f) => gl.deleteFramebuffer(f))
+    const texture = (format: number, width: number, height: number, filter: number) => {
+      const t = gl.createTexture()
+      gl.bindTexture(GL.TEXTURE_2D, t)
+      gl.texStorage2D(GL.TEXTURE_2D, 1, format, width, height)
+      gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, filter)
+      gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, filter)
+      gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_WRAP_S, GL.CLAMP_TO_EDGE)
+      gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_WRAP_T, GL.CLAMP_TO_EDGE)
+      return t
+    }
+    const framebuffer = (colors: WebGLTexture[], depth?: WebGLTexture) => {
+      const f = gl.createFramebuffer()
+      gl.bindFramebuffer(GL.FRAMEBUFFER, f)
+      colors.forEach((t, i) =>
+        gl.framebufferTexture2D(GL.FRAMEBUFFER, GL.COLOR_ATTACHMENT0 + i, GL.TEXTURE_2D, t, 0),
+      )
+      if (depth)
+        gl.framebufferTexture2D(GL.FRAMEBUFFER, GL.DEPTH_ATTACHMENT, GL.TEXTURE_2D, depth, 0)
+      return f
+    }
+    const [hw, hh] = [Math.max(1, w >> 1), Math.max(1, h >> 1)]
+    const textures = [
+      texture(GL.RGBA8, w, h, GL.NEAREST),
+      texture(GL.RGBA8, w, h, GL.NEAREST),
+      texture(GL.DEPTH_COMPONENT24, w, h, GL.NEAREST),
+      texture(GL.R8, hw, hh, GL.LINEAR),
+      texture(GL.R8, hw, hh, GL.LINEAR),
+    ]
+    const [color, normal, depth, ao0, ao1] = textures as [WebGLTexture, ...WebGLTexture[]]
+    const framebuffers = [
+      framebuffer([color, normal!], depth),
+      framebuffer([ao0!]),
+      framebuffer([ao1!]),
+    ]
+    gl.bindFramebuffer(GL.FRAMEBUFFER, null)
+    this.targets = { textures, framebuffers }
+    this.request()
+  }
+
+  private draw() {
+    const { gl, targets, mesh, programs: p } = this
+    if (!targets) return
+    const { width: w, height: h } = this.canvas
+    const [hw, hh] = [Math.max(1, w >> 1), Math.max(1, h >> 1)]
+    gl.bindFramebuffer(GL.FRAMEBUFFER, null)
+    gl.viewport(0, 0, w, h)
+    gl.clearColor(0, 0, 0, 0)
+    if (!mesh) return gl.clear(GL.COLOR_BUFFER_BIT)
+
+    const [color, normal, depth, ao0, ao1] = targets.textures
+    const [main, aoFbo0, aoFbo1] = targets.framebuffers
+    const view = this.camera.view()
+    const [proj, invProj] = this.camera.projection()
+    const radius = this.camera.radius * 0.15
+    const use = (program: Program, textures: Record<string, WebGLTexture>) => {
+      gl.useProgram(program.program)
+      Object.entries(textures).forEach(([name, t], i) => {
+        gl.activeTexture(GL.TEXTURE0 + i)
+        gl.bindTexture(GL.TEXTURE_2D, t)
+        gl.uniform1i(program.u[name]!, i)
+      })
+      return program.u
+    }
+
+    gl.bindFramebuffer(GL.FRAMEBUFFER, main!)
+    gl.drawBuffers([GL.COLOR_ATTACHMENT0, GL.COLOR_ATTACHMENT1])
+    gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT)
+    gl.enable(GL.DEPTH_TEST)
+    gl.enable(GL.POLYGON_OFFSET_FILL)
+    gl.polygonOffset(1, 1)
+    let u = use(p.mesh, {})
+    gl.uniformMatrix4fv(u.uView!, false, view)
+    gl.uniformMatrix4fv(u.uProj!, false, proj)
+    gl.uniform3f(u.uUp!, view[8]!, view[9]!, view[10]!)
+    gl.bindVertexArray(mesh.vaos[0]!)
+    gl.drawElements(GL.TRIANGLES, mesh.indexCount, GL.UNSIGNED_INT, 0)
+    gl.disable(GL.POLYGON_OFFSET_FILL)
+
+    // The WebGL line width is always 1 px. Upgrade: screen-space quads.
+    gl.drawBuffers([GL.COLOR_ATTACHMENT0, GL.NONE])
+    gl.depthMask(false)
+    u = use(p.edge, {})
+    gl.uniformMatrix4fv(u.uView!, false, view)
+    gl.uniformMatrix4fv(u.uProj!, false, proj)
+    gl.bindVertexArray(mesh.vaos[1]!)
+    gl.drawArrays(GL.LINES, 0, mesh.edgeCount)
+    gl.depthMask(true)
+    gl.disable(GL.DEPTH_TEST)
+
+    gl.bindVertexArray(this.screen)
+    gl.viewport(0, 0, hw, hh)
+    gl.bindFramebuffer(GL.FRAMEBUFFER, aoFbo0!)
+    u = use(p.ssao, { uDepth: depth!, uNormal: normal! })
+    gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
+    gl.uniform1f(u.uRadius!, radius)
+    gl.drawArrays(GL.TRIANGLES, 0, 3)
+
+    for (const [fbo, source, dir] of [
+      [aoFbo1!, ao0!, [1, 0]],
+      [aoFbo0!, ao1!, [0, 1]],
+    ] as const) {
+      gl.bindFramebuffer(GL.FRAMEBUFFER, fbo)
+      u = use(p.blur, { uAo: source, uDepth: depth! })
+      gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
+      gl.uniform2f(u.uDir!, dir[0], dir[1])
+      gl.uniform1f(u.uRadius!, radius)
+      gl.drawArrays(GL.TRIANGLES, 0, 3)
+    }
+
+    gl.bindFramebuffer(GL.FRAMEBUFFER, null)
+    gl.viewport(0, 0, w, h)
+    use(p.composite, { uColor: color!, uAo: ao0! })
+    gl.drawArrays(GL.TRIANGLES, 0, 3)
+  }
+
+  private freeMesh() {
+    this.mesh?.vaos.forEach((v) => this.gl.deleteVertexArray(v))
+    this.mesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
+  }
+
+  private ndc(x: number, y: number) {
+    const r = this.canvas.getBoundingClientRect()
+    return [((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2] as const
+  }
+
+  private listen() {
+    const c = this.canvas
+    const signal = this.events.signal
+    const on: HTMLCanvasElement['addEventListener'] = (
+      type: string,
+      fn: EventListenerOrEventListenerObject,
+      extra?: AddEventListenerOptions | boolean,
+    ) => c.addEventListener(type, fn, { signal, ...(extra as object) })
+
+    on('webglcontextlost', () => {
+      this.lost = true
+      cancelAnimationFrame(this.frame)
+    })
+    on('contextmenu', (e) => e.preventDefault())
+    on('dblclick', () => this.fit())
+    on(
+      'wheel',
+      (e) => {
+        e.preventDefault()
+        this.camera.zoom(
+          Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015)),
+          ...this.ndc(e.clientX, e.clientY),
+        )
+        this.request()
+      },
+      { passive: false },
+    )
+    on('pointerdown', (e) => {
+      c.setPointerCapture(e.pointerId)
+      this.pointers.set(e.pointerId, [e.clientX, e.clientY])
+    })
+    const up = (e: PointerEvent) => this.pointers.delete(e.pointerId)
+    on('pointerup', up)
+    on('pointercancel', up)
+    on('pointermove', (e) => {
+      const last = this.pointers.get(e.pointerId)
+      if (!last) return
+      const before = [...this.pointers.values()]
+      this.pointers.set(e.pointerId, [e.clientX, e.clientY])
+      if (before.length === 1) {
+        const [dx, dy] = [e.clientX - last[0], e.clientY - last[1]]
+        if (e.buttons & 2 || e.shiftKey) {
+          const r = c.getBoundingClientRect()
+          this.camera.pan((dx / r.width) * 2, (-dy / r.height) * 2)
+        } else this.camera.orbit(dx, dy)
+      } else if (before.length === 2) {
+        const after = [...this.pointers.values()]
+        const mid = (p: [number, number][]) =>
+          this.ndc((p[0]![0] + p[1]![0]) / 2, (p[0]![1] + p[1]![1]) / 2)
+        const [m0, m1] = [mid(before), mid(after)]
+        this.camera.pan(m1[0] - m0[0], m1[1] - m0[1])
+        this.camera.zoom(span(before) / Math.max(span(after), 1), ...m1)
+      }
+      this.request()
+    })
+  }
+}

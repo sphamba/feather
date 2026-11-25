@@ -34,7 +34,8 @@ Feather is a finite element analysis (FEA) web application for 3D printed parts.
 - [ ] Send progress messages (stage, percent, Newton iteration, residual) from the worker to the user interface.
 - [ ] Let the user cancel a mesh or a solve operation.
 - [ ] Transfer large arrays (nodes, connectivity, fields) as typed arrays, without copies where possible.
-- [ ] Write the 3D viewer with WebGL2 and no external library: camera (turn, zoom, pan), shading, edges, face picking, color maps, cut plane.
+- [ ] Write the 3D viewer with WebGL2 and no external library: camera (turn, zoom, pan), shading, edges, screen-space ambient occlusion, face picking, color maps, cut plane.
+- [ ] Shade the part with the color of the selected filament.
 - [ ] Enable WebAssembly threads (rayon with `wasm-bindgen-rayon`). This needs `SharedArrayBuffer`, so it needs COOP/COEP headers. GitHub Pages cannot set headers, so use a service worker that adds them (`coi-serviceworker`).
 - [ ] Keep a single-thread fallback if `SharedArrayBuffer` is not available.
 - [ ] Estimate the memory before the solve. Stop with a clear message if the estimate is more than the WebAssembly 32-bit limit (4 GB).

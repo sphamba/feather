@@ -5,23 +5,29 @@ import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { useProjectStore } from './project'
 
+vi.mock('@/core', async () => {
+  const { load_stl } = await import('@wasm')
+  const { toMesh } = await import('@/mesh')
+  return { loadStl: async (bytes: Uint8Array) => toMesh(load_stl(bytes)) }
+})
+
 beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg.wasm') }))
 beforeEach(() => setActivePinia(createPinia()))
 
 const cube = () => new Uint8Array(readFileSync('assets/cube_ascii.stl'))
 
-it('imports an STL file and converts the size to mm', () => {
+it('imports an STL file and converts the size to mm', async () => {
   const p = useProjectStore()
-  p.importBytes('cube.stl', cube())
+  await p.importBytes('cube.stl', cube())
   expect(p.part).toMatchObject({ name: 'cube.stl', triangles: 12 })
   p.unit = 'cm'
   expect(p.sizeMm).toEqual([20, 20, 20])
   expect(p.summaries[0]).toBe('cube.stl, 20 × 20 × 20 mm')
 })
 
-it('shows an error for an invalid file', () => {
+it('shows an error for an invalid file', async () => {
   const p = useProjectStore()
-  p.importBytes('bad.stl', new Uint8Array([1, 2, 3]))
+  await p.importBytes('bad.stl', new Uint8Array([1, 2, 3]))
   expect(p.part).toBeNull()
   expect(p.error).not.toBe('')
 })
@@ -35,7 +41,7 @@ it('swaps the other two axes when the part turns', () => {
 it('solves only when the setup is complete, and clears the result on change', async () => {
   vi.useFakeTimers()
   const p = useProjectStore()
-  p.importBytes('cube.stl', cube())
+  await p.importBytes('cube.stl', cube())
   expect(p.canSolve).toBe(false)
   p.addSupport('fixed')
   p.addLoad('weight')
