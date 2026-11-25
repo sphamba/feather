@@ -31,11 +31,26 @@ pub struct Geometry {
     pub vertices: Vec<Vertex>,
 }
 
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub struct RenderMesh {
+    /// 3 per render vertex.
+    pub positions: Vec<f32>,
+    /// 3 per render vertex, unit.
+    pub normals: Vec<f32>,
+    /// 3 per triangle, same order as `mesh.triangles`.
+    pub indices: Vec<u32>,
+    /// 1 per render vertex.
+    pub face_ids: Vec<u32>,
+    /// 6 per segment (2 end points).
+    pub edge_positions: Vec<f32>,
+    /// 1 per segment end point, index in `Geometry::edges`.
+    pub edge_ids: Vec<u32>,
+}
+
+pub(crate) fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
@@ -44,7 +59,7 @@ fn unit(a: [f64; 3]) -> [f64; 3] {
     a.map(|c| c / n)
 }
 
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -52,24 +67,31 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
+pub(crate) fn triangle_normals(mesh: &Mesh) -> Vec<[f64; 3]> {
+    let p = |i: u32| mesh.vertices[i as usize];
+    mesh.triangles
+        .iter()
+        .map(|&[a, b, c]| unit(cross(sub(p(b), p(a)), sub(p(c), p(a)))))
+        .collect()
+}
+
+/// Undirected mesh edge `(min, max)` -> incident triangles.
+pub(crate) fn edge_triangles(mesh: &Mesh) -> BTreeMap<(u32, u32), Vec<u32>> {
+    let mut map: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
+    for (t, tri) in mesh.triangles.iter().enumerate() {
+        for k in 0..3 {
+            let (a, b) = (tri[k], tri[(k + 1) % 3]);
+            map.entry((a.min(b), a.max(b))).or_default().push(t as u32);
+        }
+    }
+    map
+}
+
 impl Geometry {
     pub fn from_mesh(mesh: Mesh) -> Self {
         let p = |i: u32| mesh.vertices[i as usize];
-        let normals: Vec<_> = mesh
-            .triangles
-            .iter()
-            .map(|&[a, b, c]| unit(cross(sub(p(b), p(a)), sub(p(c), p(a)))))
-            .collect();
-        let mut edge_triangles: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
-        for (t, tri) in mesh.triangles.iter().enumerate() {
-            for k in 0..3 {
-                let (a, b) = (tri[k], tri[(k + 1) % 3]);
-                edge_triangles
-                    .entry((a.min(b), a.max(b)))
-                    .or_default()
-                    .push(t as u32);
-            }
-        }
+        let normals = triangle_normals(&mesh);
+        let edge_triangles = edge_triangles(&mesh);
 
         let cos_face = FACE_ANGLE_DEG.to_radians().cos();
         let mut neighbours = vec![Vec::new(); mesh.triangles.len()];
@@ -181,5 +203,85 @@ impl Geometry {
             edges,
             vertices,
         }
+    }
+
+    pub fn render(&self) -> RenderMesh {
+        let mesh = &self.mesh;
+        let p = |i: u32| mesh.vertices[i as usize];
+        let normals = triangle_normals(mesh);
+        let cos_face = FACE_ANGLE_DEG.to_radians().cos();
+        let corner = |t: u32, v: u32| {
+            3 * t as usize
+                + mesh.triangles[t as usize]
+                    .iter()
+                    .position(|&w| w == v)
+                    .unwrap()
+        };
+        let mut parent: Vec<usize> = (0..3 * mesh.triangles.len()).collect();
+        fn find(parent: &mut [usize], mut i: usize) -> usize {
+            while parent[i] != i {
+                parent[i] = parent[parent[i]];
+                i = parent[i];
+            }
+            i
+        }
+        for (&(a, b), tris) in &edge_triangles(mesh) {
+            if let &[t1, t2] = &tris[..]
+                && self.triangle_face[t1 as usize] == self.triangle_face[t2 as usize]
+                && dot(normals[t1 as usize], normals[t2 as usize]) >= cos_face
+            {
+                for v in [a, b] {
+                    let (r1, r2) = (
+                        find(&mut parent, corner(t1, v)),
+                        find(&mut parent, corner(t2, v)),
+                    );
+                    parent[r1] = r2;
+                }
+            }
+        }
+
+        let mut out = RenderMesh {
+            positions: Vec::new(),
+            normals: Vec::new(),
+            indices: Vec::with_capacity(3 * mesh.triangles.len()),
+            face_ids: Vec::new(),
+            edge_positions: Vec::new(),
+            edge_ids: Vec::new(),
+        };
+        let mut render_vertex = vec![u32::MAX; parent.len()];
+        let mut sums: Vec<[f64; 3]> = Vec::new();
+        for (t, tri) in mesh.triangles.iter().enumerate() {
+            for k in 0..3 {
+                let root = find(&mut parent, 3 * t + k);
+                if render_vertex[root] == u32::MAX {
+                    render_vertex[root] = sums.len() as u32;
+                    sums.push([0.0; 3]);
+                    out.positions.extend(p(tri[k]).map(|c| c as f32));
+                    out.face_ids.push(self.triangle_face[t]);
+                }
+                let r = render_vertex[root];
+                out.indices.push(r);
+                let e1 = sub(p(tri[(k + 1) % 3]), p(tri[k]));
+                let e2 = sub(p(tri[(k + 2) % 3]), p(tri[k]));
+                let angle = dot(cross(e1, e2), cross(e1, e2)).sqrt().atan2(dot(e1, e2));
+                let s = &mut sums[r as usize];
+                for i in 0..3 {
+                    s[i] += angle * normals[t][i];
+                }
+            }
+        }
+        out.normals = sums
+            .into_iter()
+            .flat_map(|s| unit(s).map(|c| c as f32))
+            .collect();
+
+        for (id, edge) in self.edges.iter().enumerate() {
+            for w in edge.points.windows(2) {
+                out.edge_positions
+                    .extend(w.iter().flat_map(|&v| p(v).map(|c| c as f32)));
+                out.edge_ids.extend([id as u32; 2]);
+            }
+        }
+        out
     }
 }
