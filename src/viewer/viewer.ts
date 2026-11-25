@@ -20,6 +20,7 @@ interface Program {
 
 interface Targets {
   textures: WebGLTexture[]
+  renderbuffers: WebGLRenderbuffer[]
   framebuffers: WebGLFramebuffer[]
 }
 
@@ -96,13 +97,18 @@ export class Viewer {
     attribute(2, mesh.faceIds, 1)
     buffer(GL.ELEMENT_ARRAY_BUFFER, mesh.indices)
     gl.bindVertexArray(vaos[1]!)
-    attribute(0, mesh.edgePositions, 3)
+    buffer(GL.ARRAY_BUFFER, mesh.edgePositions)
+    for (const location of [0, 1]) {
+      gl.enableVertexAttribArray(location)
+      gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
+      gl.vertexAttribDivisor(location, 1)
+    }
     gl.bindVertexArray(null)
     this.mesh = {
       vaos,
       buffers,
       indexCount: mesh.indices.length,
-      edgeCount: mesh.edgePositions.length / 3,
+      edgeCount: mesh.edgePositions.length / 6,
     }
     this.box = bounds(mesh.positions)
     this.fit()
@@ -158,6 +164,7 @@ export class Viewer {
     const gl = this.gl
     const { width: w, height: h } = this.canvas
     this.targets?.textures.forEach((t) => gl.deleteTexture(t))
+    this.targets?.renderbuffers.forEach((r) => gl.deleteRenderbuffer(r))
     this.targets?.framebuffers.forEach((f) => gl.deleteFramebuffer(f))
     const texture = (format: number, width: number, height: number, filter: number) => {
       const t = gl.createTexture()
@@ -179,6 +186,27 @@ export class Viewer {
         gl.framebufferTexture2D(GL.FRAMEBUFFER, GL.DEPTH_ATTACHMENT, GL.TEXTURE_2D, depth, 0)
       return f
     }
+    const samples = Math.min(4, gl.getParameter(GL.MAX_SAMPLES) as number)
+    const renderbuffers = [GL.RGBA8, GL.DEPTH_COMPONENT24].map((format) => {
+      const r = gl.createRenderbuffer()
+      gl.bindRenderbuffer(GL.RENDERBUFFER, r)
+      gl.renderbufferStorageMultisample(GL.RENDERBUFFER, samples, format, w, h)
+      return r
+    })
+    const msaa = gl.createFramebuffer()
+    gl.bindFramebuffer(GL.FRAMEBUFFER, msaa)
+    gl.framebufferRenderbuffer(
+      GL.FRAMEBUFFER,
+      GL.COLOR_ATTACHMENT0,
+      GL.RENDERBUFFER,
+      renderbuffers[0]!,
+    )
+    gl.framebufferRenderbuffer(
+      GL.FRAMEBUFFER,
+      GL.DEPTH_ATTACHMENT,
+      GL.RENDERBUFFER,
+      renderbuffers[1]!,
+    )
     const [hw, hh] = [Math.max(1, w >> 1), Math.max(1, h >> 1)]
     const textures = [
       texture(GL.RGBA8, w, h, GL.NEAREST),
@@ -192,9 +220,10 @@ export class Viewer {
       framebuffer([color, normal!], depth),
       framebuffer([ao0!]),
       framebuffer([ao1!]),
+      msaa,
     ]
     gl.bindFramebuffer(GL.FRAMEBUFFER, null)
-    this.targets = { textures, framebuffers }
+    this.targets = { textures, renderbuffers, framebuffers }
     this.request()
   }
 
@@ -209,10 +238,11 @@ export class Viewer {
     if (!mesh) return gl.clear(GL.COLOR_BUFFER_BIT)
 
     const [color, normal, depth, ao0, ao1] = targets.textures
-    const [main, aoFbo0, aoFbo1] = targets.framebuffers
+    const [main, aoFbo0, aoFbo1, msaa] = targets.framebuffers
     const view = this.camera.view()
     const [proj, invProj] = this.camera.projection()
     const radius = this.camera.radius * 0.15
+    const lineWidth = 3 * devicePixelRatio
     const use = (program: Program, textures: Record<string, WebGLTexture>) => {
       gl.useProgram(program.program)
       Object.entries(textures).forEach(([name, t], i) => {
@@ -223,30 +253,38 @@ export class Viewer {
       return program.u
     }
 
-    gl.bindFramebuffer(GL.FRAMEBUFFER, main!)
-    gl.drawBuffers([GL.COLOR_ATTACHMENT0, GL.COLOR_ATTACHMENT1])
-    gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT)
     gl.enable(GL.DEPTH_TEST)
-    gl.enable(GL.POLYGON_OFFSET_FILL)
-    gl.polygonOffset(1, 1)
     let u = use(p.mesh, {})
     gl.uniformMatrix4fv(u.uView!, false, view)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
     gl.uniform3f(u.uUp!, view[8]!, view[9]!, view[10]!)
     gl.bindVertexArray(mesh.vaos[0]!)
+    gl.bindFramebuffer(GL.FRAMEBUFFER, main!)
+    gl.drawBuffers([GL.NONE, GL.COLOR_ATTACHMENT1])
+    gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT)
+    gl.drawElements(GL.TRIANGLES, mesh.indexCount, GL.UNSIGNED_INT, 0)
+
+    gl.bindFramebuffer(GL.FRAMEBUFFER, msaa!)
+    gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT)
+    gl.enable(GL.POLYGON_OFFSET_FILL)
+    gl.polygonOffset(lineWidth / 2, 1)
     gl.drawElements(GL.TRIANGLES, mesh.indexCount, GL.UNSIGNED_INT, 0)
     gl.disable(GL.POLYGON_OFFSET_FILL)
 
-    // The WebGL line width is always 1 px. Upgrade: screen-space quads.
-    gl.drawBuffers([GL.COLOR_ATTACHMENT0, GL.NONE])
     gl.depthMask(false)
     u = use(p.edge, {})
     gl.uniformMatrix4fv(u.uView!, false, view)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
+    gl.uniform2f(u.uViewport!, w, h)
+    gl.uniform1f(u.uWidth!, lineWidth)
     gl.bindVertexArray(mesh.vaos[1]!)
-    gl.drawArrays(GL.LINES, 0, mesh.edgeCount)
+    gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
     gl.depthMask(true)
     gl.disable(GL.DEPTH_TEST)
+
+    gl.bindFramebuffer(GL.DRAW_FRAMEBUFFER, main!)
+    gl.drawBuffers([GL.COLOR_ATTACHMENT0, GL.NONE])
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, GL.COLOR_BUFFER_BIT, GL.NEAREST)
 
     gl.bindVertexArray(this.screen)
     gl.viewport(0, 0, hw, hh)

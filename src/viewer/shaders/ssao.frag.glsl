@@ -9,7 +9,7 @@ out float ao;
 
 const int SAMPLES = 12;
 const float TURNS = 5.0;
-const float INTENSITY = 1.5;
+const float INTENSITY = 0.5;
 
 ivec2 texel(vec2 uv) {
   ivec2 size = textureSize(uDepth, 0);

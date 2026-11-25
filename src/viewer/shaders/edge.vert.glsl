@@ -1,8 +1,27 @@
 #version 300 es
-layout(location = 0) in vec3 position;
+layout(location = 0) in vec3 a;
+layout(location = 1) in vec3 b;
 uniform mat4 uView;
 uniform mat4 uProj;
+uniform vec2 uViewport;
+uniform float uWidth;
+out vec2 vLocal;
+flat out float vLength;
+
+const vec2 CORNERS[6] =
+  vec2[6](vec2(0, -1), vec2(1, -1), vec2(1, 1), vec2(0, -1), vec2(1, 1), vec2(0, 1));
 
 void main() {
-  gl_Position = uProj * uView * vec4(position, 1.0);
+  vec4 pa = uProj * uView * vec4(a, 1.0);
+  vec4 pb = uProj * uView * vec4(b, 1.0);
+  vec2 d = (pb.xy / pb.w - pa.xy / pa.w) * uViewport * 0.5;
+  float len = length(d);
+  d = len > 0.0 ? d / len : vec2(1.0, 0.0);
+  vec2 corner = CORNERS[gl_VertexID];
+  float along = corner.x * 2.0 - 1.0;
+  vec4 p = corner.x > 0.0 ? pb : pa;
+  vec2 offset = (vec2(-d.y, d.x) * corner.y + d * along) * uWidth / uViewport;
+  gl_Position = vec4(p.xy + offset * p.w, p.zw);
+  vLength = 2.0 * len / uWidth;
+  vLocal = vec2(corner.x * vLength + along, corner.y);
 }

@@ -5,6 +5,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 
 export class Camera {
   target = [0, 0, 0]
+  center = [0, 0, 0]
   yaw = -45 * DEG
   pitch = 30 * DEG
   dist = 1
@@ -13,6 +14,7 @@ export class Camera {
 
   fit(lo: number[], hi: number[]) {
     this.target = lo.map((l, i) => (l + hi[i]!) / 2)
+    this.center = this.target
     this.radius = Math.max(Math.hypot(...hi.map((h, i) => h - lo[i]!)) / 2, 1e-6)
     this.yaw = -45 * DEG
     this.pitch = 30 * DEG
@@ -49,8 +51,10 @@ export class Camera {
   }
 
   projection(): [Float32Array, Float32Array] {
-    const f = this.dist + this.radius * 1.05
-    const n = Math.max(this.dist - this.radius * 1.05, f * 1e-3)
+    const { back } = this.basis()
+    const depth = this.center.reduce((s, c, i) => s + (this.target[i]! - c) * back[i]!, this.dist)
+    const n = Math.max(depth - this.radius * 1.05, this.radius * 0.02)
+    const f = Math.max(depth + this.radius * 1.05, n * 2)
     const y = 1 / TAN
     const x = y / this.aspect
     const c = (f + n) / (n - f)
