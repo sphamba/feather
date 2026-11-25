@@ -1,0 +1,193 @@
+@font-face {
+  font-family: 'Schibsted Grotesk';
+  src: url('./assets/fonts/schibsted-grotesk.woff2') format('woff2');
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+:root {
+  --paper: #f3f5f7;
+  --panel: #ffffff;
+  --ink: #18212b;
+  --muted: #5b6672;
+  --line: #d5dbe1;
+  --soft: #e9edf1;
+  --filament: #2747d8;
+  --filament-dark: #1a33a6;
+  --filament-tint: #e6ebff;
+  --safe: #1e9e6a;
+  --warn: #e3a81b;
+  --fail: #d33a2c;
+  font-family: 'Schibsted Grotesk', 'Helvetica Neue', Arial, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+:focus-visible {
+  outline: 2px solid var(--filament);
+  outline-offset: 2px;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+.btn {
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+.btn.go {
+  background: var(--filament);
+  border-color: var(--filament);
+}
+.btn.go:hover:enabled {
+  background: var(--filament-dark);
+}
+.btn.ghost {
+  background: var(--panel);
+  color: var(--ink);
+  border-color: var(--line);
+}
+.btn.ghost:hover:enabled {
+  border-color: var(--ink);
+}
+.btn.small {
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 2px;
+  background: var(--panel);
+}
+.seg button {
+  border: 0;
+  background: none;
+  padding: 6px 11px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.seg button[aria-pressed='true'] {
+  background: var(--ink);
+  color: #fff;
+}
+
+.field {
+  display: grid;
+  gap: 8px;
+  padding: 18px 0;
+  border-top: 1px solid var(--soft);
+}
+.field:first-child,
+.lead + .field {
+  border-top: 0;
+  padding-top: 4px;
+}
+.field > .label {
+  font-weight: 600;
+  font-size: 15px;
+}
+.help {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.error {
+  font-size: 13px;
+  color: var(--fail);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.big {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+input[type='range'] {
+  accent-color: var(--filament);
+  flex: 1;
+  min-width: 120px;
+}
+input[type='number'] {
+  width: 7ch;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+output,
+.big {
+  font-variant-numeric: tabular-nums;
+}
+output {
+  font-weight: 700;
+  min-width: 4ch;
+  text-align: right;
+}
+select {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: var(--panel);
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 14px;
+  font-size: 13px;
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--panel);
+  border-radius: 8px;
+}
+.kv dt {
+  color: var(--muted);
+}
+.kv dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

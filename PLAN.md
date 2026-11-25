@@ -34,7 +34,7 @@ Feather is a finite element analysis (FEA) web application for 3D printed parts.
 - [ ] Send progress messages (stage, percent, Newton iteration, residual) from the worker to the user interface.
 - [ ] Let the user cancel a mesh or a solve operation.
 - [ ] Transfer large arrays (nodes, connectivity, fields) as typed arrays, without copies where possible.
-- [ ] Add a 3D viewer library (three.js) for display, picking and color maps.
+- [ ] Write the 3D viewer with WebGL2 and no external library: camera (turn, zoom, pan), shading, edges, face picking, color maps, cut plane.
 - [ ] Enable WebAssembly threads (rayon with `wasm-bindgen-rayon`). This needs `SharedArrayBuffer`, so it needs COOP/COEP headers. GitHub Pages cannot set headers, so use a service worker that adds them (`coi-serviceworker`).
 - [ ] Keep a single-thread fallback if `SharedArrayBuffer` is not available.
 - [ ] Estimate the memory before the solve. Stop with a clear message if the estimate is more than the WebAssembly 32-bit limit (4 GB).
@@ -377,7 +377,8 @@ Core crate modules (`crates/core/src/`):
 
 - [ ] Web Worker with the WebAssembly core
 - [ ] STL import and repair
-- [ ] 3D viewer with turn, zoom and face picking
+- [x] User interface: 5-step timeline, step panels, project store, placeholder solve
+- [ ] WebGL2 3D viewer with turn, zoom and face picking
 - [ ] Phase 1 complete (unit check, usage orientation)
 
 ### M1: Linear isotropic analysis

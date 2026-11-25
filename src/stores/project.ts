@@ -1,0 +1,247 @@
+import { stl_info } from '@wasm'
+import { defineStore } from 'pinia'
+import { computed, reactive, ref, watch } from 'vue'
+
+export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Check & solve', 'Results']
+
+export const UNITS = { mm: 1, cm: 10, m: 1000, inch: 25.4 }
+export type Unit = keyof typeof UNITS
+
+export const FILAMENTS = [
+  { id: 'PLA', color: '#2f9e8f', note: 'Stiff and easy to print. It gets soft above 55 °C.' },
+  { id: 'PETG', color: '#5aa9e6', note: 'Tougher than PLA. Good layer adhesion.' },
+  { id: 'ABS', color: '#e0e3e6', note: 'Resists heat up to 90 °C. Can warp during the print.' },
+  { id: 'ASA', color: '#8b939c', note: 'Like ABS, and also resists sunlight.' },
+  { id: 'Nylon', color: '#efe6cf', note: 'Tough and flexible. Absorbs water from the air.' },
+  { id: 'PC', color: '#cfe3f2', note: 'Very strong and resists heat. Difficult to print.' },
+  { id: 'TPU', color: '#f05d8a', note: 'Rubber-like. Bends a lot before it breaks.' },
+]
+export const DIRECTIONS = ['+Z', '−Z', '+X', '−X', '+Y', '−Y']
+export const PATTERNS = ['Gyroid', 'Grid', 'Cubic', 'Triangles', 'Lines']
+export const SUPPORT_KINDS = { fixed: 'Fixed', screw: 'Screw hole', rests: 'Rests on' }
+export const LOAD_KINDS = {
+  weight: { label: 'Hanging weight', unit: 'kg', value: 1 },
+  force: { label: 'Push or pull', unit: 'N', value: 10 },
+  pressure: { label: 'Pressure', unit: 'kPa', value: 100 },
+}
+export const ACCURACIES = { quick: 'Quick', normal: 'Normal', accurate: 'Accurate' }
+
+export type SupportKind = keyof typeof SUPPORT_KINDS
+export type LoadKind = keyof typeof LOAD_KINDS
+export type Accuracy = keyof typeof ACCURACIES
+export interface Support {
+  id: number
+  kind: SupportKind
+}
+export interface Load {
+  id: number
+  kind: LoadKind
+  value: number
+}
+export interface Result {
+  safetyFactor: number
+  maxBend: number
+  maxVonMises: number
+  weakest: string
+  cause: string
+}
+
+export const fmt = (n: number) => n.toLocaleString('en', { maximumFractionDigits: 1 })
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+export const useProjectStore = defineStore('project', () => {
+  const step = ref(0)
+
+  const part = ref<{ name: string; triangles: number; size: number[] } | null>(null)
+  const error = ref('')
+  const unit = ref<Unit>('mm')
+  const axes = ref([0, 1, 2])
+
+  const filament = ref('PLA')
+  const direction = ref('+Z')
+  const infill = ref(20)
+  const pattern = ref('Gyroid')
+  const walls = ref(3)
+  const lineWidth = ref(0.4)
+
+  const supports = ref<Support[]>([])
+  const loads = ref<Load[]>([])
+  const selfWeight = ref(false)
+  let nextId = 1
+
+  const accuracy = ref<Accuracy>('normal')
+  const solve = reactive({ running: false, progress: 0, stage: '' })
+  const result = ref<Result | null>(null)
+  const field = ref<'weak' | 'bend'>('weak')
+  const scale = ref(5)
+
+  const sizeMm = computed(
+    () => part.value && axes.value.map((i) => part.value!.size[i]! * UNITS[unit.value]),
+  )
+  const wallThickness = computed(() => walls.value * lineWidth.value)
+  const verdict = computed(() => {
+    const sf = result.value?.safetyFactor
+    return sf === undefined
+      ? ''
+      : sf >= 1.5
+        ? 'Strong enough'
+        : sf >= 1
+          ? 'Near the limit'
+          : 'Will break'
+  })
+  const loadText = (l: Load) =>
+    `${LOAD_KINDS[l.kind].label}, ${fmt(l.value)} ${LOAD_KINDS[l.kind].unit}`
+
+  const checks = computed(() => {
+    const size = sizeMm.value ?? []
+    return [
+      { ok: supports.value.length > 0, text: 'The part is held.' },
+      { ok: loads.value.length > 0 || selfWeight.value, text: 'At least one load is set.' },
+      {
+        ok: size.length > 0 && Math.min(...size) >= 1 && Math.max(...size) <= 2000,
+        text: 'The size is between 1 mm and 2 m.',
+      },
+    ]
+  })
+  const canSolve = computed(() => !!part.value && checks.value.every((c) => c.ok))
+  const canGo = (i: number) => i === 0 || (!!part.value && (i < 4 || !!result.value))
+
+  const summaries = computed(() => [
+    part.value ? `${part.value.name}, ${sizeMm.value!.map(fmt).join(' × ')} mm` : '',
+    `${filament.value}, ${infill.value} % ${pattern.value.toLowerCase()}, ${fmt(wallThickness.value)} mm walls`,
+    `${plural(supports.value.length, 'support')}, ${plural(loads.value.length, 'load')}`,
+    `${ACCURACIES[accuracy.value]} accuracy`,
+    verdict.value,
+  ])
+  const details = computed<[string, string][][]>(() => [
+    part.value
+      ? [
+          ['File', part.value.name],
+          ['Triangles', fmt(part.value.triangles)],
+          ['Size', `${sizeMm.value!.map(fmt).join(' × ')} mm`],
+        ]
+      : [],
+    [
+      ['Filament', filament.value],
+      ['Print direction', direction.value],
+      ['Infill', `${infill.value} %, ${pattern.value.toLowerCase()}`],
+      ['Walls', `${walls.value} × ${fmt(lineWidth.value)} mm = ${fmt(wallThickness.value)} mm`],
+    ],
+    [
+      ['Supports', supports.value.map((s) => SUPPORT_KINDS[s.kind]).join(', ') || 'None'],
+      ['Loads', loads.value.map(loadText).join('; ') || 'None'],
+      ['Self-weight', selfWeight.value ? 'On' : 'Off'],
+    ],
+    [['Accuracy', ACCURACIES[accuracy.value]]],
+    [],
+  ])
+
+  function importBytes(name: string, bytes: Uint8Array) {
+    try {
+      const [triangles, ...size] = stl_info(bytes)
+      part.value = { name, triangles: triangles!, size }
+      axes.value = [0, 1, 2]
+      error.value = ''
+    } catch (e) {
+      error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
+    }
+  }
+  const importFile = async (file: File) =>
+    importBytes(file.name, new Uint8Array(await file.arrayBuffer()))
+
+  function turn(axis: 0 | 1 | 2) {
+    const [i, j] = [0, 1, 2].filter((k) => k !== axis) as [number, number]
+    const a = [...axes.value]
+    ;[a[i], a[j]] = [a[j]!, a[i]!]
+    axes.value = a
+  }
+
+  const addSupport = (kind: SupportKind) => supports.value.push({ id: nextId++, kind })
+  const addLoad = (kind: LoadKind) =>
+    loads.value.push({ id: nextId++, kind, value: LOAD_KINDS[kind].value })
+  const removeSupport = (id: number) => (supports.value = supports.value.filter((s) => s.id !== id))
+  const removeLoad = (id: number) => (loads.value = loads.value.filter((l) => l.id !== id))
+
+  // Placeholder solve with fixed results. Replace with the WebAssembly solver in a Web Worker.
+  function runSolve() {
+    const stages = ['Making the mesh', 'Load step 1 of 8', 'Load step 4 of 8', 'Load step 8 of 8']
+    Object.assign(solve, { running: true, progress: 0, stage: stages[0] })
+    let i = 0
+    const timer = setInterval(() => {
+      i++
+      Object.assign(solve, { progress: i / stages.length, stage: stages[i] ?? 'Done' })
+      if (i < stages.length) return
+      clearInterval(timer)
+      solve.running = false
+      result.value = {
+        safetyFactor: 1.2,
+        maxBend: 0.9,
+        maxVonMises: 24.1,
+        weakest: 'Inner corner',
+        cause: 'Layer adhesion',
+      }
+      step.value = 4
+    }, 400)
+  }
+
+  watch(
+    [
+      part,
+      unit,
+      axes,
+      filament,
+      direction,
+      infill,
+      pattern,
+      walls,
+      lineWidth,
+      supports,
+      loads,
+      selfWeight,
+      accuracy,
+    ],
+    () => (result.value = null),
+    {
+      deep: true,
+    },
+  )
+
+  return {
+    step,
+    part,
+    error,
+    unit,
+    axes,
+    filament,
+    direction,
+    infill,
+    pattern,
+    walls,
+    lineWidth,
+    supports,
+    loads,
+    selfWeight,
+    accuracy,
+    solve,
+    result,
+    field,
+    scale,
+    sizeMm,
+    wallThickness,
+    verdict,
+    checks,
+    canSolve,
+    canGo,
+    summaries,
+    details,
+    loadText,
+    importBytes,
+    importFile,
+    turn,
+    addSupport,
+    addLoad,
+    removeSupport,
+    removeLoad,
+    runSolve,
+  }
+})

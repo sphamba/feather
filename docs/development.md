@@ -6,7 +6,8 @@
 | -------------------- | ------------------------------------------ |
 | `src/`               | Vue application (TypeScript)               |
 | `src/stores/`        | Pinia stores                               |
-| `src/router/`        | Vue Router routes (hash history)           |
+| `src/components/`    | Vue components (timeline, 3D view, steps)  |
+| `src/assets/fonts/`  | Self-hosted font (SIL Open Font License)   |
 | `crates/core/`       | Rust crate, compiled to WebAssembly        |
 | `crates/core/pkg/`   | Generated WebAssembly package (not in Git) |
 | `.github/workflows/` | CI and deployment                          |
