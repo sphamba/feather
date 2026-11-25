@@ -242,7 +242,7 @@ export class Viewer {
     const view = this.camera.view()
     const [proj, invProj] = this.camera.projection()
     const radius = this.camera.radius * 0.15
-    const lineWidth = 3 * devicePixelRatio
+    const lineWidth = 2 * devicePixelRatio
     const use = (program: Program, textures: Record<string, WebGLTexture>) => {
       gl.useProgram(program.program)
       Object.entries(textures).forEach(([name, t], i) => {

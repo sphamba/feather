@@ -12,7 +12,7 @@ const int SLICES = 2;
 const int STEPS = 6;
 const float THICKNESS = 0.25;
 const float BIAS = 0.1;
-const float INTENSITY = 1.0;
+const float INTENSITY = 0.7;
 const float PI = 3.14159265;
 const int BAYER[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 
