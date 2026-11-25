@@ -7,7 +7,7 @@ import edgeVert from './shaders/edge.vert.glsl?raw'
 import meshFrag from './shaders/mesh.frag.glsl?raw'
 import meshVert from './shaders/mesh.vert.glsl?raw'
 import screenVert from './shaders/screen.vert.glsl?raw'
-import ssaoFrag from './shaders/ssao.frag.glsl?raw'
+import gtaoFrag from './shaders/gtao.frag.glsl?raw'
 
 const GL = WebGL2RenderingContext
 
@@ -34,7 +34,7 @@ interface GpuMesh {
 export class Viewer {
   private gl: WebGL2RenderingContext
   private camera = new Camera()
-  private programs: Record<'mesh' | 'edge' | 'ssao' | 'blur' | 'composite', Program>
+  private programs: Record<'mesh' | 'edge' | 'gtao' | 'blur' | 'composite', Program>
   private screen: WebGLVertexArrayObject
   private targets?: Targets
   private mesh?: GpuMesh
@@ -56,7 +56,7 @@ export class Viewer {
     this.programs = {
       mesh: this.program(meshVert, meshFrag),
       edge: this.program(edgeVert, edgeFrag),
-      ssao: this.program(screenVert, ssaoFrag),
+      gtao: this.program(screenVert, gtaoFrag),
       blur: this.program(screenVert, blurFrag),
       composite: this.program(screenVert, compositeFrag),
     }
@@ -289,7 +289,7 @@ export class Viewer {
     gl.bindVertexArray(this.screen)
     gl.viewport(0, 0, hw, hh)
     gl.bindFramebuffer(GL.FRAMEBUFFER, aoFbo0!)
-    u = use(p.ssao, { uDepth: depth!, uNormal: normal! })
+    u = use(p.gtao, { uDepth: depth!, uNormal: normal! })
     gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
     gl.uniform1f(u.uRadius!, radius)
     gl.drawArrays(GL.TRIANGLES, 0, 3)
@@ -299,7 +299,7 @@ export class Viewer {
       [aoFbo0!, ao1!, [0, 1]],
     ] as const) {
       gl.bindFramebuffer(GL.FRAMEBUFFER, fbo)
-      u = use(p.blur, { uAo: source, uDepth: depth! })
+      u = use(p.blur, { uAo: source, uDepth: depth!, uNormal: normal! })
       gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
       gl.uniform2f(u.uDir!, dir[0], dir[1])
       gl.uniform1f(u.uRadius!, radius)
