@@ -120,31 +120,30 @@ Core crate modules (`crates/core/src/`):
 
 ## 7. Phase 3: Supports & loads
 
-### 7.1 Face selection
+### 7.1 Selection
 
-- [ ] Divide the STL surface into patches. Grow each patch from a seed triangle and stop at sharp edges (dihedral angle threshold).
-- [ ] Classify each patch as plane, cylinder or free-form surface.
-- [ ] Highlight a patch when the pointer is on it. Select it with one click.
-- [ ] Let the user select more than one patch (Shift + click).
-- [ ] Add a brush tool to paint areas on free-form surfaces (advanced).
-- [ ] Store the selections on the STL triangles, not on the mesh, so that a new mesh keeps them.
+- [x] Divide the STL surface into faces, edges and vertices (`Geometry`). Faces stop at sharp edges.
+- [ ] Highlight a face, an edge or a vertex when the pointer is on it. Select it with one click. Use a pixel tolerance for edges and vertices.
+- [ ] Let the user select more than one entity (Shift + click). One support or load item holds one entity type only.
+- [ ] Store the selections as geometry IDs, not on the mesh, so that a new mesh keeps them.
 
 ### 7.2 Supports
 
-- [ ] **Fixed**: the face does not move (glued or clamped).
-- [ ] **Screw hole**: the cylinder face does not move.
-- [ ] **Rests on**: the face does not move in its normal direction. It can slide. This is a bilateral approximation of contact. Contact is a later upgrade.
-- [ ] Show each support with an icon on the face.
+- [ ] **Fixed** (faces, edges, vertices): the entity does not move (glued or clamped).
+- [ ] **Rests on** (one face only): the face does not move in its normal direction. It can slide. This is a bilateral approximation of contact. Contact is a later upgrade.
+- [ ] If Fixed and Rests on share nodes, Fixed wins.
+- [ ] Show each support with an icon on the entity.
 
 ### 7.3 Loads
 
-- [ ] **Hanging weight** (kg): the force points to -Z (gravity in the usage frame).
-- [ ] **Push / pull** (N or kg): the user selects the direction (face normal, axis or arrow gizmo).
-- [ ] **Pressure** (kPa or MPa): normal to the face. Apply it as a dead load first. Follower pressure is a later upgrade.
+- [ ] Loads apply to faces only. For a force, the value is the total for all the selected faces.
+- [ ] **Pressure** (kPa or MPa): along the local normal of each face. The user selects push (into the face) or pull (out of the face). Apply it as a dead load first. Follower pressure is a later upgrade.
+- [ ] **Force** (N or kg): along a direction that the user selects (±X, ±Y, ±Z buttons or a vector, in the usage frame). Use kg and −Z for a hanging weight. Spread it as a uniform traction F / A along the direction.
 - [ ] **Self-weight**: on or off. Use the density and the infill.
-- [ ] Spread each force uniformly on the face area. Use consistent nodal forces for the 6-node triangle faces.
+- [ ] Add the loads that are on the same face.
+- [ ] Use consistent nodal forces for the 6-node triangle faces.
 - [ ] Show each load with arrows. Make the arrow length relative to the force.
-- [ ] Show the total force in N and in kg.
+- [ ] Show the total force in N and in kg. For pressure, show the resultant vector.
 
 ### 7.4 Load cases
 
@@ -267,7 +266,7 @@ Core crate modules (`crates/core/src/`):
 - [ ] Implement the 6-node triangle membrane element: Total Lagrangian, plane stress, constant thickness, internal force and tangent (material part and geometric part).
 - [ ] Assemble a symmetric sparse matrix (CSR). Make the sparsity pattern once from the connectivity.
 - [ ] Apply the supports by elimination of the constrained DOFs.
-- [ ] Apply the "Rests on" support with a local rotation of the DOFs to the face normal.
+- [ ] Apply the "Rests on" support with a local rotation of the DOFs to the face normal. For each "Rests on" support at a node, block one direction: the average normal of its face at that node. If more than one "Rests on" support is at a node, block one direction for each support.
 - [ ] Parallelize the element loop with rayon (color the elements or use per-thread buffers).
 
 ## 12. Core: materials
