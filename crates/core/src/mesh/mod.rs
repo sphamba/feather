@@ -4,6 +4,7 @@ pub mod octree;
 pub mod quality;
 pub mod size;
 pub mod stuff;
+pub mod surface;
 pub mod warp;
 
 use std::collections::{BTreeMap, HashMap};
