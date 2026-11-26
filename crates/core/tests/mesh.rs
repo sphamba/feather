@@ -316,6 +316,24 @@ fn delaunay_cylinder() {
 fn delaunay_bracket() {
     let (g, m) = run_delaunay("delaunay bracket", BRACKET);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    let bvh = Bvh::new(&g.mesh);
+    for tet in &m.tets {
+        let points = tet.map(|node| m.nodes[node as usize]);
+        let center = [0, 1, 2].map(|k| points.iter().map(|p| p[k]).sum::<f64>() / 4.0);
+        if bvh.winding_number(&g.mesh, center) < 0.5 {
+            let longest = (0..4)
+                .flat_map(|i| (i + 1..4).map(move |j| (i, j)))
+                .map(|(i, j)| {
+                    let d = [0, 1, 2].map(|k| points[i][k] - points[j][k]);
+                    dot(d, d)
+                })
+                .fold(0.0_f64, f64::max)
+                .sqrt();
+            let distance = bvh.closest(&g.mesh, center).0;
+            assert!(distance <= 0.25 * longest, "outside tetrahedron {tet:?}");
+        }
+    }
 }
 
 #[test]

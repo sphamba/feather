@@ -554,15 +554,17 @@ fn add_winding_warning(recovered: &mut Recovered, geometry: &Geometry, bvh: &Bvh
         } else {
             sample * (recovered.tets.len() - 1) / (samples - 1)
         };
-        let center = [0, 1, 2].map(|k| {
-            recovered.tets[index]
-                .iter()
-                .map(|&node| recovered.delaunay.nodes[node as usize][k])
-                .sum::<f64>()
-                / 4.0
-        });
+        let points = recovered.tets[index].map(|node| recovered.delaunay.nodes[node as usize]);
+        let center = [0, 1, 2].map(|k| points.iter().map(|p| p[k]).sum::<f64>() / 4.0);
         if bvh.winding_number(&geometry.mesh, center) < 0.5 {
-            outside += 1;
+            let longest = (0..4)
+                .flat_map(|i| (i + 1..4).map(move |j| (i, j)))
+                .map(|(i, j)| distance2(points[i], points[j]))
+                .fold(0.0_f64, f64::max)
+                .sqrt();
+            if bvh.closest(&geometry.mesh, center).0 > 0.25 * longest {
+                outside += 1;
+            }
         }
     }
     if outside > 0 {
