@@ -6,10 +6,6 @@ use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::stl::Mesh;
 
-// Ceiling: tuned volume-error limit, with margin below the one-percent mesher check.
-// Upgrade: volume-preserving constrained smoothing.
-const MAX_SMOOTHING_VOLUME_ERROR: f64 = 0.0095;
-
 /// Interior dihedral angles in degrees, at the edges 01, 02, 03, 12, 13, 23.
 pub fn dihedral_angles(p: [Point; 4]) -> [f64; 6] {
     [
@@ -63,6 +59,7 @@ struct Measure {
 struct SmoothingVolume {
     reference: f64,
     mesh: f64,
+    minimum: Option<f64>,
 }
 
 fn measure(nodes: &[Point], tets: impl IntoIterator<Item = [u32; 4]>) -> Option<Measure> {
@@ -515,20 +512,34 @@ fn smooth_node(
     }
     let h = 1e-5 * scale;
     let mut gradient = [0.0; 3];
+    let mut volume_gradient = [0.0; 3];
     for k in 0..3 {
         let mut plus = p;
         let mut minus = p;
         plus[k] += h;
         minus[k] -= h;
-        gradient[k] = match (at(plus), at(minus)) {
-            (Some(a), Some(b)) => (a.min - b.min) / (2.0 * h),
-            (Some(a), None) => (a.min - old.min) / h,
-            (None, Some(b)) => (old.min - b.min) / h,
-            (None, None) => 0.0,
+        (gradient[k], volume_gradient[k]) = match (at(plus), at(minus)) {
+            (Some(a), Some(b)) => (
+                (a.min - b.min) / (2.0 * h),
+                (a.volume - b.volume) / (2.0 * h),
+            ),
+            (Some(a), None) => ((a.min - old.min) / h, (a.volume - old.volume) / h),
+            (None, Some(b)) => ((old.min - b.min) / h, (old.volume - b.volume) / h),
+            (None, None) => (0.0, 0.0),
         };
     }
+    let objective = if volumes.minimum.is_some() {
+        let sign = if volumes.mesh > volumes.reference {
+            -1.0
+        } else {
+            1.0
+        };
+        volume_gradient.map(|v| sign * v)
+    } else {
+        gradient
+    };
     let direction = match locks[index] {
-        Lock::Free => gradient,
+        Lock::Free => objective,
         Lock::Face(id) => {
             let Some((_, t)) = project_face(geometry, bvh, id, p) else {
                 return false;
@@ -536,14 +547,14 @@ fn smooth_node(
             let [a, b, c] =
                 geometry.mesh.triangles[t as usize].map(|v| geometry.mesh.vertices[v as usize]);
             let normal = unit(cross(sub(b, a), sub(c, a)));
-            let d = dot(gradient, normal);
-            [0, 1, 2].map(|k| gradient[k] - d * normal[k])
+            let d = dot(objective, normal);
+            [0, 1, 2].map(|k| objective[k] - d * normal[k])
         }
         Lock::Edge(id) => {
             let Some((_, tangent)) = project_edge(geometry, id, p) else {
                 return false;
             };
-            let d = dot(gradient, tangent);
+            let d = dot(objective, tangent);
             tangent.map(|v| v * d)
         }
         Lock::Corner(_) => return false,
@@ -564,15 +575,12 @@ fn smooth_node(
         };
         if let Some(q) = q
             && let Some(m) = at(q)
-            && better(m, best.0)
-            && {
-                let moved_volume = volumes.mesh + m.volume - old.volume;
-                let scale = volumes.reference.abs().max(volumes.mesh.abs());
-                let tolerance = 1e-10 * scale;
-                let old_error = (volumes.mesh - volumes.reference).abs();
-                let new_error = (moved_volume - volumes.reference).abs();
-                new_error <= old_error + tolerance
-                    || new_error + tolerance < MAX_SMOOTHING_VOLUME_ERROR * scale
+            && if let Some(minimum) = volumes.minimum {
+                m.min >= minimum
+                    && (volumes.mesh + m.volume - old.volume - volumes.reference).abs()
+                        < (volumes.mesh + best.0.volume - old.volume - volumes.reference).abs()
+            } else {
+                better(m, best.0)
             }
         {
             best = (m, q);
@@ -596,20 +604,14 @@ pub fn improve(
     bvh: &Bvh,
     params: &Params,
 ) {
+    let mesh_volume = tets
+        .iter()
+        .map(|tet| volume(tet.map(|i| nodes[i as usize])))
+        .sum();
     let mut volumes = SmoothingVolume {
-        reference: geometry
-            .mesh
-            .triangles
-            .iter()
-            .map(|triangle| {
-                let [a, b, c] = triangle.map(|i| geometry.mesh.vertices[i as usize]);
-                volume([[0.0; 3], a, b, c])
-            })
-            .sum(),
-        mesh: tets
-            .iter()
-            .map(|tet| volume(tet.map(|i| nodes[i as usize])))
-            .sum(),
+        reference: mesh_volume,
+        mesh: mesh_volume,
+        minimum: None,
     };
     for _ in 0..params.quality_rounds {
         let mut topology = Topology::new(nodes.len(), tets);
@@ -635,6 +637,24 @@ pub fn improve(
             changed |= smooth_node(nodes, locks, node, &cavity, geometry, bvh, &mut volumes);
         }
         if !changed {
+            break;
+        }
+    }
+    let topology = Topology::new(nodes.len(), tets);
+    for _ in 0..params.quality_rounds {
+        volumes.minimum =
+            Some((report(nodes, tets).min_dihedral - 1.0).max(2.0 * params.theta_reject));
+        let mut corrected = false;
+        for node in 0..nodes.len() as u32 {
+            if matches!(locks[node as usize], Lock::Free | Lock::Corner(_)) {
+                continue;
+            }
+            let mut ids = topology.node_tets[node as usize].clone();
+            ids.sort_unstable();
+            let cavity: Vec<[u32; 4]> = ids.iter().map(|&i| tets[i]).collect();
+            corrected |= smooth_node(nodes, locks, node, &cavity, geometry, bvh, &mut volumes);
+        }
+        if !corrected {
             break;
         }
     }
@@ -832,6 +852,7 @@ mod tests {
         let mut volumes = SmoothingVolume {
             reference: 0.0,
             mesh: volume(tet.map(|i| nodes[i as usize])),
+            minimum: None,
         };
         assert!(smooth_node(
             &mut nodes,
@@ -855,6 +876,7 @@ mod tests {
         let mut volumes = SmoothingVolume {
             reference: 0.0,
             mesh: volume(tet.map(|i| nodes[i as usize])),
+            minimum: None,
         };
         assert!(smooth_node(
             &mut nodes,
@@ -878,6 +900,7 @@ mod tests {
         let mut volumes = SmoothingVolume {
             reference: 0.0,
             mesh: volume(tet.map(|i| nodes[i as usize])),
+            minimum: None,
         };
         assert!(!smooth_node(
             &mut nodes,
