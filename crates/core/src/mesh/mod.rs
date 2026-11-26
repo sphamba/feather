@@ -1,3 +1,4 @@
+pub mod delaunay;
 pub mod features;
 pub mod lattice;
 pub mod octree;
