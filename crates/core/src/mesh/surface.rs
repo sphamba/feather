@@ -3,8 +3,9 @@ use std::f64::consts::PI;
 
 use super::features::{FeatureNode, FeatureSegment};
 use super::{Lock, Point};
-use crate::geometry::bvh::{Bvh, closest_on_triangle};
-use crate::geometry::{Geometry, cross, dot, edge_triangles, sub};
+use crate::geometry::bvh::Bvh;
+use crate::geometry::{Geometry, cross, dot, edge_triangles, sub, unit};
+use crate::stl::Mesh;
 
 #[derive(Clone)]
 struct FeatureInfo {
@@ -20,13 +21,17 @@ pub struct SurfaceMesh {
     pub face_ids: Vec<u32>,
 }
 
-struct Work<'a> {
-    geometry: &'a Geometry,
-    bvh: &'a Bvh,
+struct Work {
     nodes: Vec<Point>,
     locks: Vec<Lock>,
     triangles: Vec<[u32; 3]>,
     face_ids: Vec<u32>,
+    edge_map: BTreeMap<(u32, u32), Vec<u32>>,
+    vertex_triangles: Vec<BTreeSet<u32>>,
+    face_meshes: Vec<Mesh>,
+    face_bvhs: Vec<Bvh>,
+    face_normals: Vec<Point>,
+    face_planar: Vec<bool>,
     feature: BTreeMap<(u32, u32), FeatureInfo>,
     fixed: Vec<bool>,
     old_feature: Vec<bool>,
@@ -57,9 +62,34 @@ fn third(tri: [u32; 3], a: u32, b: u32) -> u32 {
     *tri.iter().find(|&&v| v != a && v != b).unwrap()
 }
 
-impl Work<'_> {
-    fn edges(&self) -> BTreeMap<(u32, u32), Vec<u32>> {
-        edge_triangles(&self.triangles)
+impl Work {
+    fn add_triangle(&mut self, t: u32, tri: [u32; 3]) {
+        for k in 0..3 {
+            let incident = self
+                .edge_map
+                .entry(key(tri[k], tri[(k + 1) % 3]))
+                .or_default();
+            incident.push(t);
+            incident.sort_unstable();
+        }
+        for v in tri {
+            self.vertex_triangles[v as usize].insert(t);
+        }
+    }
+
+    fn remove_triangle(&mut self, t: u32, tri: [u32; 3]) {
+        for k in 0..3 {
+            let kth = key(tri[k], tri[(k + 1) % 3]);
+            if let Some(incident) = self.edge_map.get_mut(&kth) {
+                incident.retain(|&v| v != t);
+            }
+            if self.edge_map.get(&kth).is_some_and(Vec::is_empty) {
+                self.edge_map.remove(&kth);
+            }
+        }
+        for v in tri {
+            self.vertex_triangles[v as usize].remove(&t);
+        }
     }
 
     fn node_at(&self, p: Point) -> Option<u32> {
@@ -100,11 +130,9 @@ impl Work<'_> {
 
     fn split(&mut self, a: u32, b: u32, point: Option<Point>, lock: Option<Lock>) -> u32 {
         let incident: Vec<u32> = self
-            .triangles
-            .iter()
-            .enumerate()
-            .filter(|(_, tri)| tri.contains(&a) && tri.contains(&b))
-            .map(|(i, _)| i as u32)
+            .incident(a)
+            .into_iter()
+            .filter(|&t| self.triangles[t as usize].contains(&b))
             .collect();
         let m = self.nodes.len() as u32;
         self.nodes
@@ -119,13 +147,14 @@ impl Work<'_> {
         }));
         self.fixed.push(false);
         self.old_feature.push(false);
+        self.vertex_triangles.push(BTreeSet::new());
         if let Some(info) = info {
             self.feature.insert(key(a, m), info.clone());
             self.feature.insert(key(m, b), info);
         }
-        let old = incident.to_vec();
-        for t in old.into_iter().rev() {
+        for t in incident {
             let tri = self.triangles[t as usize];
+            self.remove_triangle(t, tri);
             let c = third(tri, a, b);
             let forward = (0..3).any(|k| tri[k] == a && tri[(k + 1) % 3] == b);
             let pair = if forward {
@@ -136,6 +165,8 @@ impl Work<'_> {
             self.triangles[t as usize] = pair[0];
             self.triangles.push(pair[1]);
             self.face_ids.push(self.face_ids[t as usize]);
+            self.add_triangle(t, pair[0]);
+            self.add_triangle(self.triangles.len() as u32 - 1, pair[1]);
         }
         m
     }
@@ -173,26 +204,36 @@ impl Work<'_> {
     }
 
     fn incident(&self, v: u32) -> Vec<u32> {
-        self.triangles
-            .iter()
-            .enumerate()
-            .filter(|(_, tri)| tri.contains(&v))
-            .map(|(i, _)| i as u32)
-            .collect()
+        self.vertex_triangles[v as usize].iter().copied().collect()
     }
 
     fn neighbours(&self, v: u32) -> BTreeSet<u32> {
-        self.triangles
+        self.vertex_triangles[v as usize]
             .iter()
-            .filter(|tri| tri.contains(&v))
-            .flat_map(|tri| tri.iter().copied().filter(|&w| w != v))
+            .flat_map(|&t| self.triangles[t as usize])
+            .filter(|&w| w != v)
             .collect()
     }
 
     fn valid_face(&self, p: [Point; 3], face: u32) -> bool {
+        let n = normal(p[0], p[1], p[2]);
+        let length = norm(n);
+        if length <= self.diag * self.diag * 1e-12 {
+            return false;
+        }
+        let id = face as usize;
+        if self.face_planar[id] {
+            return dot(unit(n), self.face_normals[id]) > 1.0 - 1e-8;
+        }
         let center = [0, 1, 2].map(|k| (p[0][k] + p[1][k] + p[2][k]) / 3.0);
-        let closest = self.bvh.closest(&self.geometry.mesh, center);
-        self.geometry.triangle_face[closest.2 as usize] == face
+        let closest = self.face_bvhs[id].closest(&self.face_meshes[id], center);
+        let original = self.face_meshes[id].triangles[closest.2 as usize]
+            .map(|v| self.face_meshes[id].vertices[v as usize]);
+        let original_normal = normal(original[0], original[1], original[2]);
+        let alignment = dot(unit(n), unit(original_normal));
+        let edge = dist(p[0], p[1]).max(dist(p[1], p[2])).max(dist(p[2], p[0]));
+        // Curved chords use local tests; exact face overlap tests are the upgrade path.
+        alignment > 0.5 && closest.0 < 0.25 * edge + self.diag * 1e-10
     }
 
     fn valid_move(&self, v: u32, p: Point, incident: &[u32]) -> bool {
@@ -228,8 +269,7 @@ impl Work<'_> {
             (Lock::Face(fa), Lock::Face(fb), None) if fa == fb => {}
             _ => return None,
         }
-        let edges = self.edges();
-        let removed_t = edges.get(&k)?.clone();
+        let removed_t = self.edge_map.get(&k)?.clone();
         if removed_t.len() != 2 {
             return None;
         }
@@ -321,6 +361,7 @@ impl Work<'_> {
         moved: &[((u32, u32), FeatureInfo)],
     ) {
         let removed_set: BTreeSet<u32> = removed.iter().copied().collect();
+        let affected = self.incident(a);
         for (ab, info) in moved {
             self.feature.remove(ab);
             let x = if ab.0 == a { ab.1 } else { ab.0 };
@@ -328,35 +369,30 @@ impl Work<'_> {
                 self.feature.insert(key(b, x), info.clone());
             }
         }
-        let old_faces = self.face_ids.clone();
-        let mut faces = Vec::with_capacity(old_faces.len() - removed.len());
-        let mut triangles = Vec::with_capacity(self.triangles.len() - removed.len());
-        for (i, mut tri) in self.triangles.iter().copied().enumerate() {
-            if removed_set.contains(&(i as u32)) {
-                continue;
-            }
-            for v in &mut tri {
-                if *v == a {
-                    *v = b;
+        for t in affected {
+            let mut tri = self.triangles[t as usize];
+            self.remove_triangle(t, tri);
+            if removed_set.contains(&t) {
+                tri = [u32::MAX; 3];
+            } else {
+                for v in &mut tri {
+                    if *v == a {
+                        *v = b;
+                    }
                 }
             }
-            triangles.push(tri);
-            faces.push(old_faces[i]);
+            self.triangles[t as usize] = tri;
+            if !removed_set.contains(&t) {
+                self.add_triangle(t, tri);
+            }
         }
-        self.triangles = triangles;
-        self.face_ids = faces;
     }
 
-    fn flip_data(
-        &self,
-        a: u32,
-        b: u32,
-        edges: &BTreeMap<(u32, u32), Vec<u32>>,
-    ) -> Option<([u32; 2], u32, u32)> {
+    fn flip_data(&self, a: u32, b: u32) -> Option<([u32; 2], u32, u32)> {
         if self.feature.contains_key(&key(a, b)) {
             return None;
         }
-        let ts = edges.get(&key(a, b))?;
+        let ts = self.edge_map.get(&key(a, b))?;
         if ts.len() != 2 || self.face_ids[ts[0] as usize] != self.face_ids[ts[1] as usize] {
             return None;
         }
@@ -369,7 +405,7 @@ impl Work<'_> {
         let t0 = self.oriented_edge_triangle(ts[0], aa, bb)?;
         let t1 = self.oriented_edge_triangle(ts[1], bb, aa)?;
         let (c, d) = (third(t0, aa, bb), third(t1, bb, aa));
-        if c == d || edges.contains_key(&key(c, d)) {
+        if c == d || self.edge_map.contains_key(&key(c, d)) {
             return None;
         }
         let pair = [[d, c, aa], [c, d, bb]];
@@ -404,13 +440,8 @@ impl Work<'_> {
             .then_some(tri)
     }
 
-    fn flip(
-        &mut self,
-        a: u32,
-        b: u32,
-        edges: &mut BTreeMap<(u32, u32), Vec<u32>>,
-    ) -> Option<(u32, u32)> {
-        let (ts, c, d) = self.flip_data(a, b, edges)?;
+    fn flip(&mut self, a: u32, b: u32) -> Option<(u32, u32)> {
+        let (ts, c, d) = self.flip_data(a, b)?;
         let t0 = self.triangles[ts[0] as usize];
         let (aa, bb) = if (0..3).any(|k| t0[k] == a && t0[(k + 1) % 3] == b) {
             (a, b)
@@ -422,30 +453,17 @@ impl Work<'_> {
             self.triangles[ts[1] as usize],
         ];
         for (t, tri) in ts.into_iter().zip(old) {
-            for k in 0..3 {
-                let kth = key(tri[k], tri[(k + 1) % 3]);
-                if let Some(incident) = edges.get_mut(&kth) {
-                    incident.retain(|&v| v != t);
-                }
-                if edges.get(&kth).is_some_and(Vec::is_empty) {
-                    edges.remove(&kth);
-                }
-            }
+            self.remove_triangle(t, tri);
         }
         let new = [[d, c, aa], [c, d, bb]];
         for (t, tri) in ts.into_iter().zip(new) {
             self.triangles[t as usize] = tri;
-            for k in 0..3 {
-                edges
-                    .entry(key(tri[k], tri[(k + 1) % 3]))
-                    .or_default()
-                    .push(t);
-            }
+            self.add_triangle(t, tri);
         }
         Some((c, d))
     }
 
-    fn repair_angle(&mut self, v: u32) {
+    fn repair_angle(&mut self, v: u32, optimize_minimum: bool) {
         let Lock::Face(face) = self.locks[v as usize] else {
             return;
         };
@@ -510,38 +528,60 @@ impl Work<'_> {
         let w = cross(n, u);
         let edge = edge / (2 * incident.len()) as f64;
         // Tangent samples repair small angles; a local optimizer is the upgrade path.
-        for step in [0.05, 0.1, 0.2] {
-            for k in 0..8 {
-                let theta = k as f64 * PI / 4.0;
+        let steps: &[f64] = if optimize_minimum {
+            &[0.025, 0.05, 0.1, 0.2, 0.4]
+        } else {
+            &[0.05, 0.1, 0.2]
+        };
+        let directions = if optimize_minimum { 16 } else { 8 };
+        for &step in steps {
+            for k in 0..directions {
+                let theta = k as f64 * PI / (directions / 2) as f64;
                 let direction =
                     [0, 1, 2].map(|i| step * edge * (theta.cos() * u[i] + theta.sin() * w[i]));
-                let geometry = self.geometry;
-                let candidate =
-                    self.project_face([0, 1, 2].map(|i| p[i] + direction[i]), face, geometry);
+                let candidate = self.project_face([0, 1, 2].map(|i| p[i] + direction[i]), face);
                 let quality = local_score(self, candidate);
                 if quality > best.0 + 1e-8 && self.valid_move(v, candidate, &incident) {
                     best = (quality, candidate);
                 }
             }
         }
+        best = (local_angle(self, best.1), best.1);
+        if optimize_minimum && best.0 < 20.0_f64.to_radians() {
+            for step in [0.025, 0.05, 0.1, 0.2, 0.4] {
+                for k in 0..16 {
+                    let theta = k as f64 * PI / 8.0;
+                    let direction =
+                        [0, 1, 2].map(|i| step * edge * (theta.cos() * u[i] + theta.sin() * w[i]));
+                    let candidate = self.project_face([0, 1, 2].map(|i| p[i] + direction[i]), face);
+                    let quality = local_angle(self, candidate);
+                    if quality > best.0 + 1e-8 && self.valid_move(v, candidate, &incident) {
+                        best = (quality, candidate);
+                    }
+                }
+            }
+        }
         self.nodes[v as usize] = best.1;
     }
 
-    fn project_face(&self, p: Point, face: u32, geometry: &Geometry) -> Point {
-        geometry.faces[face as usize]
-            .triangles
-            .iter()
-            .map(|&t| {
-                let [a, b, c] =
-                    geometry.mesh.triangles[t as usize].map(|i| geometry.mesh.vertices[i as usize]);
-                let q = closest_on_triangle(p, a, b, c);
-                (dist(p, q), q)
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map_or(p, |x| x.1)
+    fn project_face(&self, p: Point, face: u32) -> Point {
+        self.face_bvhs[face as usize]
+            .closest(&self.face_meshes[face as usize], p)
+            .1
     }
 
     fn compact(mut self) -> SurfaceMesh {
+        let mut triangles = Vec::new();
+        let mut face_ids = Vec::new();
+        let old_faces = self.face_ids.clone();
+        for (i, tri) in self.triangles.iter().copied().enumerate() {
+            if tri[0] != u32::MAX {
+                triangles.push(tri);
+                face_ids.push(old_faces[i]);
+            }
+        }
+        self.triangles = triangles;
+        self.face_ids = face_ids;
         let mut map = vec![u32::MAX; self.nodes.len()];
         let mut nodes = Vec::new();
         let mut locks = Vec::new();
@@ -582,7 +622,7 @@ fn triangle_angle(p: [Point; 3]) -> f64 {
 /// Remeshes the outward STL surface and preserves the supplied feature segments.
 pub fn remesh(
     geometry: &Geometry,
-    bvh: &Bvh,
+    _bvh: &Bvh,
     h: impl Fn(Point) -> f64,
     nodes: &[FeatureNode],
     segments: &[FeatureSegment],
@@ -613,6 +653,42 @@ pub fn remesh(
             }
         }
     }
+    let face_meshes: Vec<Mesh> = geometry
+        .faces
+        .iter()
+        .map(|face| Mesh {
+            vertices: stl.vertices.clone(),
+            triangles: face
+                .triangles
+                .iter()
+                .map(|&t| stl.triangles[t as usize])
+                .collect(),
+        })
+        .collect();
+    let face_bvhs = face_meshes.iter().map(Bvh::new).collect();
+    let face_normals: Vec<Point> = face_meshes
+        .iter()
+        .map(|mesh| {
+            let p = mesh.triangles[0].map(|v| mesh.vertices[v as usize]);
+            unit(normal(p[0], p[1], p[2]))
+        })
+        .collect();
+    let face_planar: Vec<bool> = face_meshes
+        .iter()
+        .zip(&face_normals)
+        .map(|(mesh, &reference)| {
+            mesh.triangles.iter().all(|tri| {
+                let p = tri.map(|v| mesh.vertices[v as usize]);
+                dot(unit(normal(p[0], p[1], p[2])), reference) > 1.0 - 1e-12
+            })
+        })
+        .collect();
+    let mut vertex_triangles = vec![BTreeSet::new(); stl.vertices.len()];
+    for (t, tri) in stl.triangles.iter().enumerate() {
+        for v in tri {
+            vertex_triangles[*v as usize].insert(t as u32);
+        }
+    }
     let mut feature = BTreeMap::new();
     for (e, edge) in geometry.edges.iter().enumerate() {
         for w in edge.points.windows(2) {
@@ -620,12 +696,16 @@ pub fn remesh(
         }
     }
     let mut work = Work {
-        geometry,
-        bvh,
         nodes: stl.vertices.clone(),
         locks,
         triangles: stl.triangles.clone(),
         face_ids: geometry.triangle_face.clone(),
+        edge_map: edge_triangles(&stl.triangles),
+        vertex_triangles,
+        face_meshes,
+        face_bvhs,
+        face_normals,
+        face_planar,
         feature,
         fixed: vec![false; stl.vertices.len()],
         old_feature: vec![false; stl.vertices.len()],
@@ -654,7 +734,7 @@ pub fn remesh(
         .filter(|&i| work.old_feature[i as usize] && !work.fixed[i as usize])
         .collect();
     for a in old {
-        if !work.triangles.iter().any(|tri| tri.contains(&a)) {
+        if work.incident(a).is_empty() {
             continue;
         }
         let neighbours: Vec<u32> = work
@@ -671,8 +751,8 @@ pub fn remesh(
     }
 
     for _ in 0..rounds {
-        let edges = work.edges();
-        let long: Vec<_> = edges
+        let long: Vec<_> = work
+            .edge_map
             .iter()
             .filter(|(ab, ts)| {
                 ts.len() == 2 && {
@@ -687,8 +767,9 @@ pub fn remesh(
         }
 
         let short: Vec<_> = work
-            .edges()
-            .into_keys()
+            .edge_map
+            .keys()
+            .copied()
             .filter(|ab| {
                 let (a, b) = (work.nodes[ab.0 as usize], work.nodes[ab.1 as usize]);
                 dist(a, b) < 4.0 / 5.0 * h(mid(a, b))
@@ -700,24 +781,27 @@ pub fn remesh(
             }
         }
 
-        let mut edge_map = work.edges();
-        let candidates: Vec<_> = edge_map.keys().copied().collect();
+        let candidates: Vec<_> = work.edge_map.keys().copied().collect();
+        let mut valences: Vec<i32> = work
+            .vertex_triangles
+            .iter()
+            .map(|triangles| triangles.len() as i32)
+            .collect();
         for (a, b) in candidates {
-            let Some((ts, c, d)) = work.flip_data(a, b, &edge_map) else {
+            let Some((ts, c, d)) = work.flip_data(a, b) else {
                 continue;
             };
-            let valences = |v: u32| work.neighbours(v).len() as i32;
             let target = |v: u32| match work.locks[v as usize] {
                 Lock::Corner(_) | Lock::Edge(_) => 4,
                 _ => 6,
             };
             let before: i32 = [a, b, c, d]
                 .iter()
-                .map(|&v| (valences(v) - target(v)).pow(2))
+                .map(|&v| (valences[v as usize] - target(v)).pow(2))
                 .sum();
             let after: i32 = [(a, -1), (b, -1), (c, 1), (d, 1)]
                 .iter()
-                .map(|&(v, change)| (valences(v) + change - target(v)).pow(2))
+                .map(|&(v, change)| (valences[v as usize] + change - target(v)).pow(2))
                 .sum();
             let t0 = work.triangles[ts[0] as usize];
             let (aa, bb) = if (0..3).any(|k| t0[k] == a && t0[(k + 1) % 3] == b) {
@@ -732,7 +816,11 @@ pub fn remesh(
             let new_min = triangle_angle([d, c, aa].map(|i| work.nodes[i as usize]))
                 .min(triangle_angle([c, d, bb].map(|i| work.nodes[i as usize])));
             if after < before && new_min + 1e-10 >= old_min.min(20.0_f64.to_radians()) {
-                work.flip(a, b, &mut edge_map);
+                work.flip(a, b);
+                valences[a as usize] -= 1;
+                valences[b as usize] -= 1;
+                valences[c as usize] += 1;
+                valences[d as usize] += 1;
             }
         }
 
@@ -769,23 +857,78 @@ pub fn remesh(
             let n = normal_sum.map(|x| x / norm(normal_sum));
             let delta = sub(center, p);
             let tangent = sub(delta, n.map(|x| x * dot(delta, n)));
-            let candidate = work.project_face([0, 1, 2].map(|k| p[k] + tangent[k]), face, geometry);
+            let candidate = work.project_face([0, 1, 2].map(|k| p[k] + tangent[k]), face);
             if dist(candidate, p) > diag * 1e-12
                 && work.valid_move(v, candidate, &incident[v as usize])
             {
                 work.nodes[v as usize] = candidate;
             }
-            work.repair_angle(v);
+            work.repair_angle(v, false);
         }
     }
-
+    for _ in 0..8 {
+        let mut changed = false;
+        let candidates: Vec<_> = work
+            .edge_map
+            .iter()
+            .filter(|(_, ts)| {
+                ts.iter().any(|&t| {
+                    triangle_angle(work.triangles[t as usize].map(|i| work.nodes[i as usize]))
+                        < 20.0_f64.to_radians()
+                })
+            })
+            .map(|(ab, _)| *ab)
+            .collect();
+        for (a, b) in candidates {
+            if work.try_collapse(a, b, Some(&h)) || work.try_collapse(b, a, Some(&h)) {
+                changed = true;
+            }
+        }
+        let candidates: Vec<_> = work
+            .edge_map
+            .iter()
+            .filter(|(_, ts)| {
+                ts.iter().any(|&t| {
+                    triangle_angle(work.triangles[t as usize].map(|i| work.nodes[i as usize]))
+                        < 20.0_f64.to_radians()
+                })
+            })
+            .map(|(ab, _)| *ab)
+            .collect();
+        for (a, b) in candidates {
+            let Some((ts, c, d)) = work.flip_data(a, b) else {
+                continue;
+            };
+            let t0 = work.triangles[ts[0] as usize];
+            let (aa, bb) = if (0..3).any(|k| t0[k] == a && t0[(k + 1) % 3] == b) {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            let old_min =
+                triangle_angle(work.triangles[ts[0] as usize].map(|i| work.nodes[i as usize])).min(
+                    triangle_angle(work.triangles[ts[1] as usize].map(|i| work.nodes[i as usize])),
+                );
+            let new_min = triangle_angle([d, c, aa].map(|i| work.nodes[i as usize]))
+                .min(triangle_angle([c, d, bb].map(|i| work.nodes[i as usize])));
+            if new_min > old_min + 1e-8 {
+                work.flip(a, b);
+                changed = true;
+            }
+        }
+        for v in 0..work.nodes.len() as u32 {
+            work.repair_angle(v, true);
+        }
+        if !changed {
+            break;
+        }
+    }
     let max_flips = work.triangles.len() * 4 + 16;
-    let mut edge_map = work.edges();
     for _ in 0..max_flips {
         let mut changed = false;
-        let candidates: Vec<_> = edge_map.keys().copied().collect();
+        let candidates: Vec<_> = work.edge_map.keys().copied().collect();
         for (a, b) in candidates {
-            let Some((ts, c, d)) = work.flip_data(a, b, &edge_map) else {
+            let Some((ts, c, d)) = work.flip_data(a, b) else {
                 continue;
             };
             let t0 = work.triangles[ts[0] as usize];
@@ -798,8 +941,16 @@ pub fn remesh(
             let pb = work.nodes[bb as usize];
             let pc = work.nodes[c as usize];
             let pd = work.nodes[d as usize];
-            if angle(pc, pa, pb) + angle(pd, pa, pb) > PI + 1e-10 {
-                work.flip(a, b, &mut edge_map);
+            let old_min =
+                triangle_angle(work.triangles[ts[0] as usize].map(|i| work.nodes[i as usize])).min(
+                    triangle_angle(work.triangles[ts[1] as usize].map(|i| work.nodes[i as usize])),
+                );
+            let new_min = triangle_angle([d, c, aa].map(|i| work.nodes[i as usize]))
+                .min(triangle_angle([c, d, bb].map(|i| work.nodes[i as usize])));
+            if angle(pc, pa, pb) + angle(pd, pa, pb) > PI + 1e-10
+                && new_min + 1e-10 >= old_min.min(20.0_f64.to_radians())
+            {
+                work.flip(a, b);
                 changed = true;
             }
         }

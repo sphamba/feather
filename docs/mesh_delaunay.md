@@ -49,12 +49,12 @@ Measured (release build, default parameters):
 
 | Part     | Nodes | Triangles | Minimum angle | Triangles below 20° | Volume error |   Time |
 | -------- | ----: | --------: | ------------: | ------------------: | -----------: | -----: |
-| Cube     |    56 |       108 |         35.7° |                   0 |          0 % | 0.03 s |
-| Cylinder |    73 |       142 |         21.3° |                   0 |       1.45 % | 0.14 s |
-| Bracket  | 1,915 |     3,846 |          0.9° |                  62 |       0.07 % | 37.9 s |
+| Cube     |    56 |       108 |         35.7° |                   0 |          0 % | 0.02 s |
+| Cylinder |    73 |       142 |         21.3° |                   0 |       1.45 % | 0.10 s |
+| Bracket  | 1,844 |     3,704 |         20.5° |                   0 |       0.07 % | 0.45 s |
 
-- [ ] Bracket time: the projection searches all the triangles of the face. Use one BVH for each face. Target: less than 1 s.
-- [ ] Bracket angles: find the cause of the 62 triangles below 20°, and remove the ones that are not at acute features.
+- [x] Bracket time: the projection searches all the triangles of the face. Use one BVH for each face. Target: less than 1 s.
+- [x] Bracket angles: find the cause of the 62 triangles below 20°, and remove the ones that are not at acute features.
 
 ## 5. Stage 4: Delaunay
 
