@@ -88,9 +88,9 @@ Measured (release build, default parameters):
 | -------- | ------------------: | ------------------: | ---------: | ------------: |
 | Cube     |                   0 |                   0 |        121 |     0.00066 s |
 | Cylinder |                   0 |                   0 |        150 |     0.00075 s |
-| Bracket  |                 133 |                   2 |      6,000 |       1.215 s |
+| Bracket  |                 133 |                   2 |      6,000 |      0.0527 s |
 
-The bracket surface took 37.7 s. This time is not in the recovery time.
+The bracket surface took 37.9 s. This time is not in the recovery time.
 
 ## 7. Stage 7: refinement
 
