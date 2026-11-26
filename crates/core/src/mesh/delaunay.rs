@@ -26,6 +26,7 @@ pub struct Delaunay {
     scale: f64,
     point_ids: HashMap<[u64; 3], u32>,
     last: u32,
+    last_cavity: Vec<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -130,6 +131,7 @@ impl Delaunay {
             scale,
             point_ids: HashMap::new(),
             last: 0,
+            last_cavity: Vec::new(),
         }
     }
 
@@ -180,6 +182,8 @@ impl Delaunay {
         if let Some(&id) = self.point_ids.get(&point_key(p)) {
             return Some(id);
         }
+        let mut cavity = std::mem::take(&mut self.last_cavity);
+        cavity.clear();
 
         let start = self.locate(p);
         assert!(
@@ -192,7 +196,6 @@ impl Delaunay {
             self.cavity_generation = 1;
         }
         let generation = self.cavity_generation;
-        let mut cavity = Vec::new();
         let mut queue = VecDeque::from([start]);
         self.cavity_marks[start as usize] = generation;
         while let Some(current) = queue.pop_front() {
@@ -291,7 +294,12 @@ impl Delaunay {
             }
         }
         self.last = first_new_tet;
+        self.last_cavity = cavity;
         Some(new_node)
+    }
+
+    pub(crate) fn last_cavity(&self) -> &[u32] {
+        &self.last_cavity
     }
 
     pub const fn is_enclosing_node(node: u32) -> bool {

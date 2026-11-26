@@ -130,8 +130,8 @@ struct Work<'a> {
     locks: Vec<Lock>,
     triangles: Vec<[u32; 3]>,
     face_ids: Vec<u32>,
-    tet_edges: BTreeSet<(u32, u32)>,
-    tet_faces: BTreeSet<[u32; 3]>,
+    tet_edges: BTreeMap<(u32, u32), usize>,
+    tet_faces: BTreeMap<[u32; 3], usize>,
     geometry: &'a Geometry,
     warnings: Vec<String>,
 }
@@ -147,6 +147,14 @@ fn distance2(a: Point, b: Point) -> f64 {
 fn face_key(mut face: [u32; 3]) -> [u32; 3] {
     face.sort_unstable();
     face
+}
+
+fn decrement_count<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) {
+    let count = counts.get_mut(&key).expect("missing tetrahedron incidence");
+    *count -= 1;
+    if *count == 0 {
+        counts.remove(&key);
+    }
 }
 
 fn projected(p: Point, drop: usize) -> Coord<f64> {
@@ -199,19 +207,41 @@ fn circumcenter(points: [Point; 3]) -> Option<Point> {
 }
 
 impl Work<'_> {
-    fn refresh_keys(&mut self) {
-        self.tet_edges.clear();
-        self.tet_faces.clear();
-        for (_, tet) in self.delaunay.live_tets() {
-            for a in 0..4 {
-                for b in a + 1..4 {
-                    let (x, y) = (tet.nodes[a], tet.nodes[b]);
-                    self.tet_edges.insert((x.min(y), x.max(y)));
-                }
+    fn add_tet_keys(&mut self, nodes: [u32; 4]) {
+        for a in 0..4 {
+            for b in a + 1..4 {
+                let (x, y) = (nodes[a], nodes[b]);
+                *self.tet_edges.entry((x.min(y), x.max(y))).or_default() += 1;
             }
-            for face in FACES {
-                self.tet_faces.insert(face_key(face.map(|i| tet.nodes[i])));
+        }
+        for face in FACES {
+            *self
+                .tet_faces
+                .entry(face_key(face.map(|i| nodes[i])))
+                .or_default() += 1;
+        }
+    }
+
+    fn remove_tet_keys(&mut self, nodes: [u32; 4]) {
+        for a in 0..4 {
+            for b in a + 1..4 {
+                let (x, y) = (nodes[a], nodes[b]);
+                decrement_count(&mut self.tet_edges, (x.min(y), x.max(y)));
             }
+        }
+        for face in FACES {
+            decrement_count(&mut self.tet_faces, face_key(face.map(|i| nodes[i])));
+        }
+    }
+
+    fn initialize_keys(&mut self) {
+        let live: Vec<_> = self
+            .delaunay
+            .live_tets()
+            .map(|(_, tet)| tet.nodes)
+            .collect();
+        for nodes in live {
+            self.add_tet_keys(nodes);
         }
     }
 
@@ -292,6 +322,7 @@ impl Work<'_> {
 
     fn insert_surface_point(&mut self, p: Point, lock: Lock) -> Option<u32> {
         let expected = self.delaunay.nodes.len() as u32;
+        let first_new_tet = self.delaunay.tets.len() as u32;
         let id = self.delaunay.insert(p);
         if id != expected {
             self.warnings.push(format!(
@@ -299,14 +330,25 @@ impl Work<'_> {
             ));
             return None;
         }
+        let cavity = self.delaunay.last_cavity().to_vec();
+        for old in cavity {
+            self.remove_tet_keys(self.delaunay.tets[old as usize].nodes);
+        }
+        for new in first_new_tet..self.delaunay.tets.len() as u32 {
+            self.add_tet_keys(self.delaunay.tets[new as usize].nodes);
+        }
         self.locks.push(lock);
-        self.refresh_keys();
         Some(id)
     }
 
     fn split_edge(&mut self, a: u32, b: u32) -> Option<u32> {
-        let edges = edge_triangles(&self.triangles);
-        let incident = edges.get(&(a.min(b), a.max(b)))?.clone();
+        let incident: Vec<u32> = self
+            .triangles
+            .iter()
+            .enumerate()
+            .filter(|(_, tri)| tri.contains(&a) && tri.contains(&b))
+            .map(|(t, _)| t as u32)
+            .collect();
         if incident.is_empty() {
             self.warnings.push(format!(
                 "Ignored surface edge ({a}, {b}) without an incident triangle."
@@ -445,7 +487,7 @@ fn recover_edges(work: &mut Work, max_steiner: usize) -> usize {
         }
         let missing: Vec<_> = edge_triangles(&work.triangles)
             .into_keys()
-            .filter(|edge| !work.tet_edges.contains(edge))
+            .filter(|edge| !work.tet_edges.contains_key(edge))
             .collect();
         if missing.is_empty() {
             break;
@@ -455,7 +497,9 @@ fn recover_edges(work: &mut Work, max_steiner: usize) -> usize {
             if count >= max_steiner {
                 break;
             }
-            if !work.tet_edges.contains(&(a.min(b), a.max(b))) && work.split_edge(a, b).is_some() {
+            if !work.tet_edges.contains_key(&(a.min(b), a.max(b)))
+                && work.split_edge(a, b).is_some()
+            {
                 count += 1;
             }
         }
@@ -476,7 +520,7 @@ fn recover_faces(work: &mut Work, max_steiner: usize) -> usize {
             .triangles
             .iter()
             .enumerate()
-            .filter(|(_, tri)| !work.tet_faces.contains(&face_key(**tri)))
+            .filter(|(_, tri)| !work.tet_faces.contains_key(&face_key(**tri)))
             .map(|(t, &tri)| (t, tri))
             .collect();
         if missing.is_empty() {
@@ -488,7 +532,7 @@ fn recover_faces(work: &mut Work, max_steiner: usize) -> usize {
                 break;
             }
             if work.triangles[t] == tri
-                && !work.tet_faces.contains(&face_key(tri))
+                && !work.tet_faces.contains_key(&face_key(tri))
                 && work.split_face(t).is_some()
             {
                 count += 1;
@@ -562,23 +606,23 @@ pub fn recover(
         locks,
         triangles,
         face_ids,
-        tet_edges: BTreeSet::new(),
-        tet_faces: BTreeSet::new(),
+        tet_edges: BTreeMap::new(),
+        tet_faces: BTreeMap::new(),
         geometry,
         warnings: Vec::new(),
     };
-    work.refresh_keys();
+    work.initialize_keys();
 
     let edge_steiner = recover_edges(&mut work, max_steiner);
     let face_steiner = recover_faces(&mut work, max_steiner - edge_steiner);
     let missing_edges = edge_triangles(&work.triangles)
         .into_keys()
-        .filter(|edge| !work.tet_edges.contains(edge))
+        .filter(|edge| !work.tet_edges.contains_key(edge))
         .count();
     let missing_faces = work
         .triangles
         .iter()
-        .filter(|tri| !work.tet_faces.contains(&face_key(**tri)))
+        .filter(|tri| !work.tet_faces.contains_key(&face_key(**tri)))
         .count();
     if missing_edges > 0 || missing_faces > 0 {
         let reason = if edge_steiner + face_steiner >= max_steiner {
