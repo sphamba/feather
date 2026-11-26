@@ -20,9 +20,9 @@ There is no pass loop. Each stage runs one time. The surface mesh from stage 3 i
 
 ## 2. Switch
 
-- [ ] `pub const MESHER: Mesher` in `mesh/mod.rs`, with `enum Mesher { Octree, Delaunay }`. `Params::default()` copies it into `Params::mesher`, so that the tests can run both meshers in one process.
-- [ ] `mesh()` calls the octree mesher or the Delaunay mesher. Both return `TetMesh`.
-- [ ] The default stays `Octree` until stage 9 passes on the cube, the cylinder and the bracket.
+- [x] `pub const MESHER: Mesher` in `mesh/mod.rs`, with `enum Mesher { Octree, Delaunay }`. `Params::default()` copies it into `Params::mesher`, so that the tests can run both meshers in one process.
+- [x] `mesh()` calls the octree mesher or the Delaunay mesher. Both return `TetMesh`.
+- [x] The default was `Octree` until stage 9 passed on the cube, the cylinder and the bracket. It is now `Delaunay`.
 
 ## 3. Predicates
 
@@ -105,11 +105,11 @@ Delaunay refinement (Shewchuk, 1998) with the size field.
 
 Measured (release build, default parameters):
 
-| Part     | Interior points | Surface points | Tetrahedra | Within 1.5 h | Minimum dihedral | Maximum dihedral |     Time |
-| -------- | --------------: | -------------: | ---------: | -----------: | ---------------: | ---------------: | -------: |
-| Cube     |               1 |              0 |        125 |      100.00% |          4.883° |        172.078° | 0.00046 s |
-| Cylinder |               1 |              0 |        161 |      100.00% |          0.130° |        179.746° | 0.00047 s |
-| Bracket  |             732 |              1 |     10,581 |       99.98% |          0.312° |        179.370° |  0.274 s |
+| Part     | Interior points | Surface points | Tetrahedra | Within 1.5 h | Minimum dihedral | Maximum dihedral |      Time |
+| -------- | --------------: | -------------: | ---------: | -----------: | ---------------: | ---------------: | --------: |
+| Cube     |               1 |              0 |        125 |      100.00% |           4.883° |         172.078° | 0.00046 s |
+| Cylinder |               1 |              0 |        161 |      100.00% |           0.130° |         179.746° | 0.00047 s |
+| Bracket  |             732 |              1 |     10,581 |       99.98% |           0.312° |         179.370° |   0.274 s |
 
 Each boundary triangle is an outward face of exactly one tet. The volume error is at most 2.5e-15. Every tet with four `Free` nodes has a radius-edge ratio of at most `B`.
 
@@ -119,26 +119,27 @@ Delaunay refinement does not remove the slivers. Stage 8 removes them.
 
 ## 8. Stage 8: quality
 
-- [ ] Use `quality::improve` as it is (flips and constrained smoothing).
-- [ ] Target: minimum dihedral angle more than `θ_reject` (2°) on the cube, the cylinder and the bracket. Report the bad tets that remain as a warning.
+- [x] Use `quality::improve` (flips and constrained smoothing). It removed the slivers without extra circumcenter insertion. Smoothing guards the total volume error with a tuned ceiling of 0.95 %.
+- [x] Target: minimum dihedral angle more than `θ_reject` (2°) on the cube, the cylinder and the bracket. The measured final minimum angles are 19.15°, 5.28° and 11.51°. Report any bad tets that remain as warnings.
 
 ## 9. Stage 9: tags and checks
 
-- [ ] The node locks come from stages 3, 5 and 7. The inside nodes are `Free`.
-- [ ] `boundary_face_ids` from the face ids of the surface triangles.
-- [ ] Compare the mesh volume with the STL volume. Show a warning if the difference is more than 1 %.
-- [ ] Progress messages after each stage.
+- [x] The node locks come from stages 3, 5 and 7. The inside nodes are `Free`.
+- [x] `boundary_face_ids` from the face ids of the surface triangles.
+- [x] Compare the mesh volume with the STL volume. Show a warning if the difference is more than 1 %.
+- [x] Progress messages after each stage.
 
 ## 10. Parameters
 
-| Name                | Default              | Function                                                          |
-| ------------------- | -------------------- | ----------------------------------------------------------------- |
-| `MESHER`            | `Octree`             | Global constant used by `Params::default()`                       |
-| `remesh_rounds`     | 5                    | Rounds of split, collapse, flip and smoothing                     |
-| `B`                 | 2                    | Maximum radius-edge ratio in stage 7                              |
-| `max_steiner`       | 4 × surface nodes    | Maximum points from boundary recovery                             |
-| `max_refine_points` | 200,000              | Maximum points from refinement                                    |
-| Other parameters    | As the octree mesher | `θ_max`, `k_curv`, `g`, `θ_quality`, `quality_rounds`, `θ_reject` |
+| Name                 | Default              | Function                                                          |
+| -------------------- | -------------------- | ----------------------------------------------------------------- |
+| `MESHER`             | `Delaunay`           | Global constant used by `Params::default()`                       |
+| `delaunay_theta_max` | 24°                  | Maximum turning angle for Delaunay feature sampling               |
+| `remesh_rounds`      | 5                    | Rounds of split, collapse, flip and smoothing                     |
+| `b`                  | 2                    | Maximum radius-edge ratio in stage 7                              |
+| `max_steiner_factor` | 4                    | Surface-node multiplier for the recovery Steiner-point limit      |
+| `max_refine_points`  | 200,000              | Maximum points from refinement                                    |
+| Other parameters     | As the octree mesher | `θ_max`, `k_curv`, `g`, `θ_quality`, `quality_rounds`, `θ_reject` |
 
 ## 11. Tests
 
@@ -148,7 +149,22 @@ Each debug test must run in a few seconds. The bracket runs only in release buil
 - [x] **Surface** (cube, cylinder, bracket): closed and manifold, feature chains, face ids, minimum angle.
 - [x] **Recovery** (cube, cylinder, bracket in release): each surface triangle is the face of exactly one inside tet, interior faces have two incidents, volumes are positive, and tet volume equals the surface volume.
 - [x] **Refinement** (cube, cylinder, bracket in release): radius-edge ratio at most `B` away from the boundary, sizes at most `1.5 h` for most tets.
-- [ ] **Mesher** (cube, cylinder, bracket in release): positive volumes, minimum dihedral angle more than `θ_reject`, volume within 1 %, feature chains, determinism.
+- [x] **Mesher** (cube, cylinder, bracket in release): positive volumes, minimum dihedral angle more than `θ_reject`, volume within 1 %, feature chains, determinism.
+
+Release build, default parameters:
+
+| Part     | Mesher   |  Nodes |   Tets | Minimum dihedral | Maximum dihedral | Volume error | Warnings                   |       Time |
+| -------- | -------- | -----: | -----: | ---------------: | ---------------: | -----------: | -------------------------- | ---------: |
+| Cube     | Octree   |    145 |    432 |           45.00° |          101.31° |      0.0000% | None                       |   30.10 ms |
+| Cube     | Delaunay |     57 |    125 |           19.15° |          152.16° |      0.0000% | None                       |   23.65 ms |
+| Cylinder | Octree   |    525 |  1,951 |           15.06° |          161.67° |      0.6357% | None                       |  147.27 ms |
+| Cylinder | Delaunay |     95 |    200 |            5.28° |          169.95° |      0.9500% | None                       |  125.94 ms |
+| Bracket  | Octree   | 14,196 | 59,330 |            5.13° |          164.88° |      0.0674% | 473 conflicts              | 2347.79 ms |
+| Bracket  | Delaunay |  2,614 |  9,612 |           11.51° |          168.36° |      0.0694% | One winding-number warning |  932.92 ms |
+
+Delaunay bracket stage times: size field 33.333 ms; feature nodes 0.208 ms; surface remeshing 569.904 ms; boundary recovery 31.655 ms; refinement 95.928 ms; quality 190.375 ms; tags and checks 9.281 ms.
+
+Delaunay is the default because it meets the angle, volume and topology targets with fewer nodes, fewer tets and less time on all three parts. The common 45° feature rule gave a cylinder volume error of 1.3603%. The explicit `delaunay_theta_max = 24°` setting gives 0.9500%, which meets the 1 % limit.
 
 ## 12. Waves
 

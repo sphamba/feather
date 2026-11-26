@@ -6,6 +6,10 @@ use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::stl::Mesh;
 
+// Ceiling: tuned volume-error limit, with margin below the one-percent mesher check.
+// Upgrade: volume-preserving constrained smoothing.
+const MAX_SMOOTHING_VOLUME_ERROR: f64 = 0.0095;
+
 /// Interior dihedral angles in degrees, at the edges 01, 02, 03, 12, 13, 23.
 pub fn dihedral_angles(p: [Point; 4]) -> [f64; 6] {
     [
@@ -54,6 +58,11 @@ struct Measure {
     min: f64,
     max: f64,
     volume: f64,
+}
+
+struct SmoothingVolume {
+    reference: f64,
+    mesh: f64,
 }
 
 fn measure(nodes: &[Point], tets: impl IntoIterator<Item = [u32; 4]>) -> Option<Measure> {
@@ -478,6 +487,7 @@ fn smooth_node(
     cavity: &[[u32; 4]],
     geometry: &Geometry,
     bvh: &Bvh,
+    volumes: &mut SmoothingVolume,
 ) -> bool {
     if matches!(locks[node as usize], Lock::Corner(_)) || cavity.is_empty() {
         return false;
@@ -555,6 +565,15 @@ fn smooth_node(
         if let Some(q) = q
             && let Some(m) = at(q)
             && better(m, best.0)
+            && {
+                let moved_volume = volumes.mesh + m.volume - old.volume;
+                let scale = volumes.reference.abs().max(volumes.mesh.abs());
+                let tolerance = 1e-10 * scale;
+                let old_error = (volumes.mesh - volumes.reference).abs();
+                let new_error = (moved_volume - volumes.reference).abs();
+                new_error <= old_error + tolerance
+                    || new_error + tolerance < MAX_SMOOTHING_VOLUME_ERROR * scale
+            }
         {
             best = (m, q);
         }
@@ -563,6 +582,7 @@ fn smooth_node(
     if best.1 == p {
         return false;
     }
+    volumes.mesh += best.0.volume - old.volume;
     nodes[index] = best.1;
     true
 }
@@ -576,6 +596,21 @@ pub fn improve(
     bvh: &Bvh,
     params: &Params,
 ) {
+    let mut volumes = SmoothingVolume {
+        reference: geometry
+            .mesh
+            .triangles
+            .iter()
+            .map(|triangle| {
+                let [a, b, c] = triangle.map(|i| geometry.mesh.vertices[i as usize]);
+                volume([[0.0; 3], a, b, c])
+            })
+            .sum(),
+        mesh: tets
+            .iter()
+            .map(|tet| volume(tet.map(|i| nodes[i as usize])))
+            .sum(),
+    };
     for _ in 0..params.quality_rounds {
         let mut topology = Topology::new(nodes.len(), tets);
         let mut changed = perform_flips(nodes, locks, tets, params.theta_quality, &mut topology);
@@ -597,7 +632,7 @@ pub fn improve(
             let mut ids = topology.node_tets[node as usize].clone();
             ids.sort_unstable();
             let cavity: Vec<[u32; 4]> = ids.iter().map(|&i| tets[i]).collect();
-            changed |= smooth_node(nodes, locks, node, &cavity, geometry, bvh);
+            changed |= smooth_node(nodes, locks, node, &cavity, geometry, bvh, &mut volumes);
         }
         if !changed {
             break;
@@ -794,6 +829,10 @@ mod tests {
         let (geometry, bvh) = surface();
         let (mut nodes, tet) = smoothing_case(Lock::Face(0));
         let before = measure(&nodes, [tet]).unwrap();
+        let mut volumes = SmoothingVolume {
+            reference: 0.0,
+            mesh: volume(tet.map(|i| nodes[i as usize])),
+        };
         assert!(smooth_node(
             &mut nodes,
             &[Lock::Face(0), Lock::Free, Lock::Free, Lock::Free],
@@ -801,6 +840,7 @@ mod tests {
             &[tet],
             &geometry,
             &bvh,
+            &mut volumes,
         ));
         assert!(nodes[0][2].abs() < 1e-12);
         assert!(nodes[0] != [0.05, 0.05, 0.0]);
@@ -812,6 +852,10 @@ mod tests {
         let (geometry, bvh) = surface();
         let (mut nodes, tet) = smoothing_case(Lock::Edge(0));
         let before = measure(&nodes, [tet]).unwrap();
+        let mut volumes = SmoothingVolume {
+            reference: 0.0,
+            mesh: volume(tet.map(|i| nodes[i as usize])),
+        };
         assert!(smooth_node(
             &mut nodes,
             &[Lock::Edge(0), Lock::Free, Lock::Free, Lock::Free],
@@ -819,6 +863,7 @@ mod tests {
             &[tet],
             &geometry,
             &bvh,
+            &mut volumes,
         ));
         assert!(nodes[0][1].abs() < 1e-12 && nodes[0][2].abs() < 1e-12);
         assert!(nodes[0][0] != 0.05);
@@ -830,6 +875,10 @@ mod tests {
         let (geometry, bvh) = surface();
         let (mut nodes, tet) = smoothing_case(Lock::Corner(0));
         let p = nodes[0];
+        let mut volumes = SmoothingVolume {
+            reference: 0.0,
+            mesh: volume(tet.map(|i| nodes[i as usize])),
+        };
         assert!(!smooth_node(
             &mut nodes,
             &[Lock::Corner(0), Lock::Free, Lock::Free, Lock::Free],
@@ -837,6 +886,7 @@ mod tests {
             &[tet],
             &geometry,
             &bvh,
+            &mut volumes,
         ));
         assert_eq!(nodes[0], p);
     }

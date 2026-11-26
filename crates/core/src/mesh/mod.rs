@@ -1,4 +1,5 @@
 pub mod delaunay;
+pub mod delaunay_mesher;
 pub mod features;
 pub mod lattice;
 pub mod octree;
@@ -22,6 +23,13 @@ use size::SizeField;
 pub type Point = [f64; 3];
 
 pub const GRADED_SURFACE: bool = false;
+pub const MESHER: Mesher = Mesher::Delaunay;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mesher {
+    Octree,
+    Delaunay,
+}
 
 /// Geometric entity that a node must stay on. Ids index `Geometry::vertices`, `edges` and `faces`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,6 +59,15 @@ pub struct Params {
     pub graded_surface: bool,
     /// Bounding box diagonal / 4 if not positive.
     pub h_global: f64,
+    pub mesher: Mesher,
+    /// Maximum turning angle between Delaunay feature segments.
+    pub delaunay_theta_max: f64,
+    pub remesh_rounds: u32,
+    /// Maximum Delaunay radius-edge ratio before refinement.
+    pub b: f64,
+    /// Multiplied by the surface node count to get the recovery Steiner-point limit.
+    pub max_steiner_factor: usize,
+    pub max_refine_points: usize,
 }
 
 impl Default for Params {
@@ -71,6 +88,12 @@ impl Default for Params {
             max_passes: 6,
             graded_surface: GRADED_SURFACE,
             h_global: 0.0,
+            mesher: MESHER,
+            delaunay_theta_max: 24.0,
+            remesh_rounds: 5,
+            b: 2.0,
+            max_steiner_factor: 4,
+            max_refine_points: 200_000,
         }
     }
 }
@@ -146,8 +169,20 @@ pub fn boundary_triangles(tets: &[[u32; 4]]) -> Vec<[u32; 3]> {
         .collect()
 }
 
-/// Stages 1 to 9 of docs/mesh_octree.md, with the pass loop of section 1.
 pub fn mesh(
+    geometry: &Geometry,
+    params: &Params,
+    results: Option<&dyn Fn(Point) -> f64>,
+    progress: &mut dyn FnMut(&str, u32),
+) -> Result<TetMesh, FeatureError> {
+    match params.mesher {
+        Mesher::Octree => octree_mesh(geometry, params, results, progress),
+        Mesher::Delaunay => delaunay_mesher::mesh(geometry, params, results, progress),
+    }
+}
+
+/// Stages 1 to 9 of docs/mesh_octree.md, with the pass loop of section 1.
+fn octree_mesh(
     geometry: &Geometry,
     params: &Params,
     results: Option<&dyn Fn(Point) -> f64>,

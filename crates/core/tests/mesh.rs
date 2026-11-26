@@ -4,7 +4,7 @@ use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::quality::report;
 use feather_core::mesh::stuff::volume;
-use feather_core::mesh::{Lock, Params, Point, TetMesh, boundary_triangles, mesh};
+use feather_core::mesh::{Lock, Mesher, Params, Point, TetMesh, boundary_triangles, mesh};
 use feather_core::stl::parse;
 
 const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
@@ -165,6 +165,42 @@ fn chains(g: &Geometry, m: &TetMesh) -> Vec<usize> {
         .collect()
 }
 
+fn check_cube_geometry(g: &Geometry, m: &TetMesh) {
+    let corners: Vec<Point> = m
+        .nodes
+        .iter()
+        .zip(&m.locks)
+        .filter(|(_, l)| matches!(l, Lock::Corner(_)))
+        .map(|(p, _)| *p)
+        .collect();
+    assert_eq!(corners.len(), 8);
+    assert!(corners.iter().all(|p| p.iter().all(|c| c.abs() == 1.0)));
+    assert_eq!(g.edges.len(), 12);
+    for (face, &id) in boundary_triangles(&m.tets).iter().zip(&m.boundary_face_ids) {
+        let stl = &g.mesh;
+        for &node in face {
+            let p = m.nodes[node as usize];
+            assert!(
+                g.faces[id as usize].triangles.iter().any(|&t| {
+                    let [a, b, c] = stl.triangles[t as usize].map(|i| stl.vertices[i as usize]);
+                    let (u, v) = (
+                        [0, 1, 2].map(|k| b[k] - a[k]),
+                        [0, 1, 2].map(|k| c[k] - a[k]),
+                    );
+                    let w = [0, 1, 2].map(|k| p[k] - a[k]);
+                    let n = cross(u, v);
+                    let (uu, vv, uv) = (dot(u, u), dot(v, v), dot(u, v));
+                    let d = uu * vv - uv * uv;
+                    let x = (dot(w, u) * vv - dot(w, v) * uv) / d;
+                    let y = (dot(w, v) * uu - dot(w, u) * uv) / d;
+                    dot(w, n).abs() < 1e-8 && x >= -1e-8 && y >= -1e-8 && x + y <= 1.0 + 1e-8
+                }),
+                "boundary node {node} is not on STL face {id}"
+            );
+        }
+    }
+}
+
 #[test]
 fn cube() {
     for graded in [false, true] {
@@ -175,45 +211,14 @@ fn cube() {
         };
         let params = Params {
             graded_surface: graded,
+            mesher: Mesher::Octree,
             ..Params::default()
         };
         let (g, m, error) = run(name, CUBE, &params);
-        let corners: Vec<Point> = m
-            .nodes
-            .iter()
-            .zip(&m.locks)
-            .filter(|(_, l)| matches!(l, Lock::Corner(_)))
-            .map(|(p, _)| *p)
-            .collect();
-        assert_eq!(corners.len(), 8);
-        assert!(corners.iter().all(|p| p.iter().all(|c| c.abs() == 1.0)));
-        assert_eq!(g.edges.len(), 12);
+        check_cube_geometry(&g, &m);
         assert!(chains(&g, &m).iter().all(|&n| n >= 2));
         assert!(error < 0.001);
         assert!(m.warnings.is_empty(), "{:?}", m.warnings);
-        for (face, &id) in boundary_triangles(&m.tets).iter().zip(&m.boundary_face_ids) {
-            let stl = &g.mesh;
-            for &node in face {
-                let p = m.nodes[node as usize];
-                assert!(
-                    g.faces[id as usize].triangles.iter().any(|&t| {
-                        let [a, b, c] = stl.triangles[t as usize].map(|i| stl.vertices[i as usize]);
-                        let (u, v) = (
-                            [0, 1, 2].map(|k| b[k] - a[k]),
-                            [0, 1, 2].map(|k| c[k] - a[k]),
-                        );
-                        let w = [0, 1, 2].map(|k| p[k] - a[k]);
-                        let n = cross(u, v);
-                        let (uu, vv, uv) = (dot(u, u), dot(v, v), dot(u, v));
-                        let d = uu * vv - uv * uv;
-                        let x = (dot(w, u) * vv - dot(w, v) * uv) / d;
-                        let y = (dot(w, v) * uu - dot(w, u) * uv) / d;
-                        dot(w, n).abs() < 1e-8 && x >= -1e-8 && y >= -1e-8 && x + y <= 1.0 + 1e-8
-                    }),
-                    "boundary node {node} is not on STL face {id}"
-                );
-            }
-        }
     }
 }
 
@@ -222,6 +227,7 @@ fn cylinder() {
     for graded in [false, true] {
         let params = Params {
             graded_surface: graded,
+            mesher: Mesher::Octree,
             ..Params::default()
         };
         let name = if graded {
@@ -243,6 +249,7 @@ fn bracket() {
     for graded in [false, true] {
         let params = Params {
             graded_surface: graded,
+            mesher: Mesher::Octree,
             ..Params::default()
         };
         let name = if graded {
@@ -261,6 +268,7 @@ fn deterministic() {
     for graded in [false, true] {
         let params = Params {
             graded_surface: graded,
+            mesher: Mesher::Octree,
             ..Params::default()
         };
         let (_, a, _) = run("cube", CUBE, &params);
@@ -270,4 +278,56 @@ fn deterministic() {
         assert_eq!(a.locks, b.locks);
         assert_eq!(a.boundary_face_ids, b.boundary_face_ids);
     }
+}
+
+fn run_delaunay(name: &str, bytes: &[u8]) -> (Geometry, TetMesh) {
+    let params = Params {
+        mesher: Mesher::Delaunay,
+        ..Params::default()
+    };
+    let (g, m, error) = run(name, bytes, &params);
+    assert!(
+        report(&m.nodes, &m.tets).min_dihedral > params.theta_reject,
+        "{name}: minimum dihedral {} is not above {}",
+        report(&m.nodes, &m.tets).min_dihedral,
+        params.theta_reject
+    );
+    assert!(error < 0.01, "{name}: volume error {error}");
+    (g, m)
+}
+
+#[test]
+fn delaunay_cube() {
+    let (g, m) = run_delaunay("delaunay cube", CUBE);
+    check_cube_geometry(&g, &m);
+    assert!(chains(&g, &m).iter().all(|&n| n >= 2));
+}
+
+#[test]
+fn delaunay_cylinder() {
+    let (g, m) = run_delaunay("delaunay cylinder", CYLINDER);
+    let n = chains(&g, &m);
+    eprintln!("delaunay cylinder: locked nodes per circle {n:?}");
+    assert!(n.iter().all(|&n| n >= 8));
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn delaunay_bracket() {
+    let (g, m) = run_delaunay("delaunay bracket", BRACKET);
+    assert!(chains(&g, &m).iter().all(|&n| n >= 2));
+}
+
+#[test]
+fn delaunay_deterministic() {
+    let params = Params {
+        mesher: Mesher::Delaunay,
+        ..Params::default()
+    };
+    let (_, a, _) = run("delaunay cube", CUBE, &params);
+    let (_, b, _) = run("delaunay cube", CUBE, &params);
+    assert_eq!(a.nodes, b.nodes);
+    assert_eq!(a.tets, b.tets);
+    assert_eq!(a.locks, b.locks);
+    assert_eq!(a.boundary_face_ids, b.boundary_face_ids);
 }
