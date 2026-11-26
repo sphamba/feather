@@ -16,18 +16,18 @@ This document gives the plan for the volume mesher in `crates/core/src/mesh/`. T
 | 8   | Quality       | TET4 mesh                         | Improved TET4 mesh                                           |
 | 9   | Tags          | TET4 mesh, geometry               | Corner, edge and face tags on the boundary nodes and faces   |
 
-If stage 5 or 7 finds conflicts, the mesher refines the octree at the conflicts and starts again from stage 3. The loop stops after `max_passes` passes. If conflicts remain, the mesher keeps the last mesh and shows a warning.
+Stage 8 runs in each pass, before the dihedral angle check of stage 7. Thus a bad tet that the quality stage can repair does not cause a refinement. If stage 5 or 7 finds conflicts, the mesher refines the octree at the conflicts and starts again from stage 3. The loop stops after `max_passes` passes. If conflicts remain, the mesher keeps the last mesh and shows a warning.
 
 The first mesh uses the smallest number of points that captures the features. Later meshes use a size field from the results of the previous solve (section 11).
 
 ## 2. Inputs
 
-- [ ] `Geometry` (`crates/core/src/geometry.rs`):
-  - [ ] `mesh`: STL triangles, merged vertices, consistent orientation.
-  - [ ] `faces`: the triangle groups, separated at the sharp edges.
-  - [ ] `edges`: the sharp edges as vertex polylines. An edge is a closed loop if its first point is the same as its last point. `faces` gives the adjacent faces.
-  - [ ] `vertices`: the corners (the points where edges meet).
-- [ ] Geometry tools (`PLAN.md` section 10.1): BVH, unsigned distance, winding number, local thickness.
+- [x] `Geometry` (`crates/core/src/geometry.rs`):
+  - [x] `mesh`: STL triangles, merged vertices, consistent orientation.
+  - [x] `faces`: the triangle groups, separated at the sharp edges.
+  - [x] `edges`: the sharp edges as vertex polylines. An edge is a closed loop if its first point is the same as its last point. `faces` gives the adjacent faces.
+  - [x] `vertices`: the corners (the points where edges meet).
+- [x] Geometry tools (`PLAN.md` section 10.1): BVH, unsigned distance, winding number, local thickness.
 - [ ] Quality slider: "Quick", "Normal" or "Accurate". It sets `h_global`.
 - [ ] Optional: the size field from a previous solve.
 
@@ -35,25 +35,30 @@ Reject the part before meshing if an edge has 1 face (open boundary) or 3 or mor
 
 ## 3. Conventions
 
-- [ ] Use `f64` for all positions.
-- [ ] The implicit function `f(x)` is the signed distance to the STL surface. Its sign is **positive inside** and negative outside. Get the sign from the generalized winding number. Get the magnitude from the BVH.
-- [ ] Each lattice point has a sign: `+`, `-` or `0`. A point with `f = 0` and all warped points get the sign `0`.
-- [ ] Each node has a lock level: `Corner`, `Edge(id)`, `Face(id)`, or `Free`. Stages 6 and 8 must not move a locked node off its entity.
+- [x] Use `f64` for all positions.
+- [x] The implicit function `f(x)` is the signed distance to the STL surface. Its sign is **positive inside** and negative outside. Get the sign from the generalized winding number. Get the magnitude from the BVH.
+- [x] Each lattice point has a sign: `+`, `-` or `0`. A point with `f = 0` and all warped points get the sign `0`.
+- [x] Each node has a lock level: `Corner`, `Edge(id)`, `Face(id)`, or `Free`. Stages 6 and 8 must not move a locked node off its entity.
 
 ## 4. Stage 1: size field
 
 Make `h(x)` from the minimum of these values:
 
-| Term      | Value                                     | Source                      |
-| --------- | ----------------------------------------- | --------------------------- |
-| Global    | `h_global` from the quality slider        | User                        |
-| Thickness | Local thickness / 2                       | `PLAN.md` 10.2              |
-| Curvature | Curvature radius × `k_curv`               | Face curvature from the STL |
-| Results   | Size from the previous solve (section 11) | Error estimator             |
+| Term      | Value                                                                | Source                      |
+| --------- | -------------------------------------------------------------------- | --------------------------- |
+| Global    | `h_global` from the quality slider                                   | User                        |
+| Thickness | Local thickness × 2 (first mesh), local thickness / 2 (later meshes) | `PLAN.md` 10.2              |
+| Curvature | Curvature radius × `k_curv`                                          | Face curvature from the STL |
+| Results   | Size from the previous solve (section 11)                            | Error estimator             |
 
-- [ ] Limit the gradient: `h(y) <= h(x) + (g - 1) · |y - x|`, with `g = 1.5`.
+- [x] Limit the gradient: `h(y) <= h(x) + (g - 1) · |y - x|`, with `g = 1.5`.
 - [ ] Scale `h` to stay in the DOF budget (`PLAN.md` 10.2).
-- [ ] For the first mesh, set `h_global` to a large value (for example, the bounding box diagonal / 4). The features and the thickness then control the size.
+- [x] For the first mesh, set `h_global` to a large value (the bounding box diagonal / 4). The features and the thickness then control the size.
+- [x] The first mesh must be coarse and fast. Without a results term:
+  - [x] The feature node rule of stage 3 uses `max(d_i, h(x))`, not `d_i`.
+  - [x] A conflict does not refine a leaf below `h(x)`.
+  - [x] The octree depth is at most 6 (64 cells on each axis).
+  - [x] Measured with the default parameters (release build): cube 432 tets, cylinder 1,904 tets, bracket 59,206 tets in 1.2 s.
 
 ## 5. Stage 2: feature nodes
 
@@ -138,12 +143,12 @@ Follow Labelle and Shewchuk, section 3. The locked points have the sign `0`. The
 
 1. [x] **Signs.** Compute the sign of each lattice point that is not locked.
 2. [x] **Cut points.** For each lattice edge with one `+` end and one `-` end, compute the intersection of the edge with the STL triangles (BVH segment query). If the edge cuts the surface more than once, add a conflict, because the lattice is too coarse there.
-3. [x] **Warp.** A cut point `c` on edge `e` violates the end point `v` if `|c - v| < α · |e|`. Use `α_long` on black edges and `α_short` on red edges. Move each violated point that is not locked to a violating cut point. Set its sign to `0`, and remove the cut points on its adjacent edges. Do the points in a fixed order (by lattice index), so that the result is deterministic.
+3. [x] **Warp.** A cut point `c` on edge `e` violates the end point `v` if `|c - v| < α · |e|`. Use `α_long` on black edges and `α_short` on red edges. Move each violated point that is not locked to a violating cut point. Set its sign to `0`, and remove the cut points on its adjacent edges. Do the points in a fixed order (by lattice index), so that the result is deterministic. Do not warp a `+` point that anchors a locked point: a `+` point in a tet that has two locked vertices. Else no stencil keeps the locked points of an edge path.
 4. [x] **Stencils.** For each background tet with at least one `+` vertex, use the stencil table (81 sign cases, 12 stencils, figure 3 of the paper). Use the diagonal rules for the quadrilateral faces:
    - [x] A quad with a truncated black edge: use the diagonal that touches the cut point on that black edge.
    - [x] A quad with a whole black edge `ab` and two cut points `c` and `d` (diagonals `ac` and `bd`): use the parity rule. If `a` and `b` are black points, use `ac` if `a` has an odd number of coordinates greater than the coordinates of `c`. Else use `bd`. If `a` and `b` are red points, use the opposite choice.
 5. [x] Output the non-BCC tets whole if they have at least one `+` vertex.
-6. [x] Discard the tets with 4 zero vertices. Option 4 of the paper (refine) is the upgrade path if this removes too much volume.
+6. [x] Discard the tets with 4 zero vertices, except an inside tet with a locked vertex (it keeps the volume that the feature nodes enclose). Option 4 of the paper (refine) is the upgrade path if this removes too much volume.
 
 Default parameters: `α_long = 0.24999`, `α_short = 0.41189` (the "min dihedral, safe" set). Without features, this set gives dihedral angles from 9.3171° to 161.6432°, and no background tet can invert.
 
@@ -160,15 +165,23 @@ Add a conflict for each of these failures:
 
 ### 10.2 Quality
 
-- [ ] Use edge flips, face flips and smoothing (`PLAN.md` 10.3).
-- [ ] Move a `Free` node anywhere. Move a `Face` node only on its face (project to the STL). Move an `Edge` node only along its edge. Do not move a `Corner` node.
+Stage 8 runs in each pass, between the stuffing and the dihedral angle check of stage 7. The bad tets come mostly from the feature warp and from the cut points near locked nodes.
+
+- [ ] Find the bad tets: minimum dihedral angle less than `θ_quality`, or maximum dihedral angle more than `180° - θ_quality`.
+- [ ] Edge flips (3-2, 4-4 and n-to-m by edge removal) and face flips (2-3) on the bad tets. Do not flip a boundary face or a feature edge chain (a mesh edge with two `Corner` or `Edge` nodes of the same edge).
+- [ ] Smoothing of the nodes of the bad tets: move the node to increase the minimum dihedral angle of its cavity (local optimization with a line search on the gradient). Move a `Free` node anywhere. Move a `Face` node in the tangent plane, then project it to its STL face. Move an `Edge` node along its edge polyline. Do not move a `Corner` node.
 - [ ] Do not accept a change that makes a tet invert, or that makes the minimum dihedral angle of the local cavity smaller.
+- [ ] Repeat flips and smoothing until no change improves the mesh, or for at most `quality_rounds` rounds.
+- [ ] Give the boundary nodes without a lock the level `Face(id)` before the smoothing (see 10.3), so that the smoothing keeps them on the surface.
+- [ ] Target with the default parameters: no tet below `θ_reject` on the cube, the cylinder and the bracket, and the bracket conflicts are less than before stage 8. Report the min and max dihedral angles, and the time.
+- [ ] The time of stage 8 must stay small compared to the other stages (the bracket first mesh stays at a few seconds in a release build).
 
 ### 10.3 Tags
 
 - [ ] Tag each boundary node with its lock level. Tag the remaining boundary nodes with `Face(id)` from the nearest STL triangle (`Geometry::triangle_face`).
 - [ ] Tag each boundary face with its STL face (for supports, loads and skin elements).
-- [ ] Compare the mesh volume with the STL volume. Show a warning if the difference is more than 1 %.
+- [ ] Add the node tags and the boundary face tags to `TetMesh`, and to the `VolumeMesh` getters in `crates/core/src/api.rs`.
+- [x] Compare the mesh volume with the STL volume. Show a warning if the difference is more than 1 %.
 
 ## 11. Refinement from the results
 
@@ -181,34 +194,38 @@ Making a new mesh is simpler and more robust than a local refinement of the defo
 
 ## 12. Parameters
 
-| Name         | Default | Function                                                |
-| ------------ | ------- | ------------------------------------------------------- |
-| `θ_max`      | 45°     | Maximum turning angle for each edge segment             |
-| `k_curv`     | 0.5     | Curvature term of the size field (tune)                 |
-| `g`          | 1.5     | Maximum size ratio between neighbors                    |
-| `α_long`     | 0.24999 | Warp limit on black edges                               |
-| `α_short`    | 0.41189 | Warp limit on red edges                                 |
-| `β`          | 0.25    | Maximum feature warp, as a fraction of `w` (tune)       |
-| `λ`          | 4       | Distance weight in the edge path cost (tune)            |
-| `θ_reject`   | 2°      | Minimum dihedral angle after quality improvement (tune) |
-| `d_max`      | 0.1     | Maximum boundary deviation, as a fraction of `w` (tune) |
-| `max_depth`  | 12      | Maximum octree depth                                    |
-| `max_passes` | 6       | Maximum number of octree passes                         |
+| Name             | Default | Function                                                                                                            |
+| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
+| `θ_max`          | 45°     | Maximum turning angle for each edge segment                                                                         |
+| `k_curv`         | 0.5     | Curvature term of the size field (tune)                                                                             |
+| `g`              | 1.5     | Maximum size ratio between neighbors                                                                                |
+| `α_long`         | 0.24999 | Warp limit on black edges                                                                                           |
+| `α_short`        | 0.41189 | Warp limit on red edges                                                                                             |
+| `β`              | 0.6     | Maximum feature warp, as a fraction of `w`. With 0.25, the cube corners stay free (8 conflicts, volume error 1.8 %) |
+| `λ`              | 4       | Distance weight in the edge path cost (tune)                                                                        |
+| `θ_quality`      | 15°     | Stage 8 improves the tets below this angle (tune)                                                                   |
+| `quality_rounds` | 10      | Maximum number of flip and smoothing rounds                                                                         |
+| `θ_reject`       | 2°      | Minimum dihedral angle after quality improvement (tune)                                                             |
+| `d_max`          | 0.1     | Maximum boundary deviation, as a fraction of `w` (tune)                                                             |
+| `max_depth`      | 12      | Maximum octree depth (6 for the first mesh)                                                                         |
+| `max_passes`     | 6       | Maximum number of octree passes                                                                                     |
 
 ## 13. Module layout
 
-| File                          | Content                                          |
-| ----------------------------- | ------------------------------------------------ |
-| `crates/core/src/mesh/mod.rs` | Pass loop, public `mesh()` function, progress    |
-| `mesh/size.rs`                | Size field                                       |
-| `mesh/features.rs`            | Feature nodes and feature segments               |
-| `mesh/octree.rs`              | Graded octree, balance and continuation rules    |
-| `mesh/lattice.rs`             | BCC lattice and background tets                  |
-| `mesh/warp.rs`                | Feature warp and edge paths                      |
-| `mesh/stuff.rs`               | Cut points, warp, stencil table                  |
-| `mesh/quality.rs`             | Quality measures, flips, smoothing, verification |
+| File                          | Content                                             |
+| ----------------------------- | --------------------------------------------------- |
+| `crates/core/src/mesh/mod.rs` | Pass loop, public `mesh()` function, progress       |
+| `mesh/size.rs`                | Size field                                          |
+| `mesh/features.rs`            | Feature nodes and feature segments                  |
+| `mesh/octree.rs`              | Graded octree, balance and continuation rules       |
+| `mesh/lattice.rs`             | BCC lattice and background tets                     |
+| `mesh/warp.rs`                | Feature warp and edge paths                         |
+| `mesh/stuff.rs`               | Cut points, warp, stencil table                     |
+| `mesh/quality.rs`             | Quality measures, flips, smoothing, verification    |
+| `crates/core/src/api.rs`      | `Part::mesh()`, `VolumeMesh` getters for the viewer |
 
-- [ ] Send a progress message after each stage, and check for cancellation between the stages (`PLAN.md` section 4).
+- [x] Send a progress message after each stage (`mesh()` argument `progress`).
+- [ ] Send the progress messages from `Part::mesh()` to JavaScript, and check for cancellation between the stages (`PLAN.md` section 4).
 
 ## 14. Tests
 
