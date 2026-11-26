@@ -233,7 +233,7 @@ Core crate modules (`crates/core/src/`):
 
 - [ ] Use isosurface stuffing (Labelle and Shewchuk, 2007) on a graded octree or BCC lattice. This method gives tetrahedra with guaranteed dihedral angle limits.
 - [ ] Use the signed distance as the implicit surface.
-- [ ] Capture the corners and the sharp edges before the stuffing: feature nodes, octree refinement at conflicts, feature warp and edge paths. See `docs/mesh.md`.
+- [ ] Capture the corners and the sharp edges before the stuffing: feature nodes, octree refinement at conflicts, feature warp and edge paths. See `docs/mesh_octree.md`.
 - [ ] Improve the quality with smoothing and edge/face flips. Do not let any element invert.
 - [ ] Measure the quality: minimum and maximum dihedral angle, radius ratio. Reject elements below a threshold.
 - [ ] Compare the mesh volume with the STL volume. Show a warning if the difference is more than 1 %.

@@ -246,7 +246,7 @@ pub fn stuff(
     // A Pos vertex of a tet with two locked vertices anchors the feature chain edge between
     // them: warping it would drop that edge from the mesh. Other points warp normally, so the
     // cut points near them are still removed. Slivers that survive near a locked anchor are
-    // caught by verification (docs/mesh.md section 15).
+    // caught by verification (docs/mesh_octree.md section 15).
     let mut anchor = vec![false; pos.len()];
     for t in &lattice.tets {
         if t.iter().filter(|&&i| fixed[i as usize]).count() >= 2 {

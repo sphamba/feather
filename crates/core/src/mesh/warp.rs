@@ -66,7 +66,7 @@ fn nearest(lattice: &Lattice, grid: &HashMap<[i64; 3], Vec<u32>>, cell: f64, p: 
     best.1
 }
 
-/// Stage 5 (docs/mesh.md section 8). Collects all conflicts of the pass.
+/// Stage 5 (docs/mesh_octree.md section 8). Collects all conflicts of the pass.
 pub fn warp(
     lattice: &Lattice,
     nodes: &[FeatureNode],

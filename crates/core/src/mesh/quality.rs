@@ -567,7 +567,7 @@ fn smooth_node(
     true
 }
 
-/// Stage 8 (docs/mesh.md section 10.2): topology improvement followed by constrained smoothing.
+/// Stage 8 (docs/mesh_octree.md section 10.2): topology improvement followed by constrained smoothing.
 pub fn improve(
     nodes: &mut [Point],
     locks: &mut [Lock],
@@ -617,7 +617,7 @@ pub struct Verification {
     pub boundary: usize,
 }
 
-/// Stage 7 (docs/mesh.md section 10.1). `paths`: the lattice paths of the feature segments,
+/// Stage 7 (docs/mesh_octree.md section 10.1). `paths`: the lattice paths of the feature segments,
 /// from `Warp::paths`. `width(p)`: local lattice width. Returns the conflict positions.
 pub fn verify(
     s: &Stuffed,

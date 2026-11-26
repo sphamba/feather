@@ -28,7 +28,7 @@ pub enum Lock {
     Face(u32),
 }
 
-/// docs/mesh.md section 12. Angles in degrees.
+/// docs/mesh_octree.md section 12. Angles in degrees.
 #[derive(Clone, Debug)]
 pub struct Params {
     pub theta_max: f64,
@@ -142,7 +142,7 @@ pub fn boundary_triangles(tets: &[[u32; 4]]) -> Vec<[u32; 3]> {
         .collect()
 }
 
-/// Stages 1 to 9 of docs/mesh.md, with the pass loop of section 1.
+/// Stages 1 to 9 of docs/mesh_octree.md, with the pass loop of section 1.
 pub fn mesh(
     geometry: &Geometry,
     params: &Params,
