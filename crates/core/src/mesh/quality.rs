@@ -331,17 +331,39 @@ impl Topology {
     }
 }
 
-fn feature_edge(locks: &[Lock], a: u32, b: u32) -> bool {
-    // Conservative ceiling: protect every edge with two non-Free endpoints; upgrade: track exact feature segments.
-    !matches!(locks[a as usize], Lock::Free) && !matches!(locks[b as usize], Lock::Free)
+fn surface_edges(surface_triangles: &[[u32; 3]]) -> HashSet<(u32, u32)> {
+    surface_triangles
+        .iter()
+        .flat_map(|t| {
+            [
+                (t[0].min(t[1]), t[0].max(t[1])),
+                (t[1].min(t[2]), t[1].max(t[2])),
+                (t[2].min(t[0]), t[2].max(t[0])),
+            ]
+        })
+        .collect()
+}
+
+fn same_cavity_boundary(old: &[[u32; 4]], new: &[[u32; 4]]) -> bool {
+    let faces = |tets: &[[u32; 4]]| {
+        boundary_triangles(tets)
+            .into_iter()
+            .map(|mut face| {
+                face.sort_unstable();
+                face
+            })
+            .collect::<Vec<_>>()
+    };
+    faces(old) == faces(new)
 }
 
 fn perform_flips(
     nodes: &[Point],
-    locks: &[Lock],
+    _locks: &[Lock],
     tets: &mut Vec<[u32; 4]>,
     theta: f64,
     topology: &mut Topology,
+    boundary_edges: &HashSet<(u32, u32)>,
 ) -> bool {
     let mut faces = BTreeSet::new();
     let mut edges = BTreeSet::new();
@@ -358,7 +380,7 @@ fn perform_flips(
         for i in 0..4 {
             for j in i + 1..4 {
                 let (a, b) = (t[i].min(t[j]), t[i].max(t[j]));
-                if !feature_edge(locks, a, b) {
+                if !boundary_edges.contains(&(a, b)) {
                     edges.insert((a, b));
                 }
             }
@@ -383,13 +405,16 @@ fn perform_flips(
         let Some(new_measure) = measure(nodes, new_tets.iter().copied()) else {
             continue;
         };
-        if same_volume(new_measure, old_measure) && better(new_measure, old_measure) {
+        if same_volume(new_measure, old_measure)
+            && better(new_measure, old_measure)
+            && same_cavity_boundary(&old_tets, &new_tets)
+        {
             topology.replace(tets, &ids, &new_tets);
             changed = true;
         }
     }
     for (a, b) in edges {
-        if feature_edge(locks, a, b) {
+        if boundary_edges.contains(&(a, b)) {
             continue;
         }
         let ids = topology.edge_cavity(tets, a, b);
@@ -406,7 +431,10 @@ fn perform_flips(
         let Some(new_measure) = measure(nodes, new_tets.iter().copied()) else {
             continue;
         };
-        if same_volume(new_measure, old_measure) && better(new_measure, old_measure) {
+        if same_volume(new_measure, old_measure)
+            && better(new_measure, old_measure)
+            && same_cavity_boundary(&old_tets, &new_tets)
+        {
             topology.replace(tets, &ids, &new_tets);
             changed = true;
         }
@@ -634,9 +662,17 @@ pub fn improve(
         minimum: None,
     };
     let surface_triangles = boundary_triangles(tets);
+    let boundary_edges = surface_edges(&surface_triangles);
     for _ in 0..params.quality_rounds {
         let mut topology = Topology::new(nodes.len(), tets);
-        let mut changed = perform_flips(nodes, locks, tets, params.theta_quality, &mut topology);
+        let mut changed = perform_flips(
+            nodes,
+            locks,
+            tets,
+            params.theta_quality,
+            &mut topology,
+            &boundary_edges,
+        );
         if tets.iter().any(|t| t[0] == u32::MAX) {
             tets.retain(|t| t[0] != u32::MAX);
             topology = Topology::new(nodes.len(), tets);
@@ -816,6 +852,41 @@ mod tests {
         assert!(old.iter().any(|&t| bad(&nodes, t, 15.0)));
         let new = flip_edge(&nodes, &old, 0, 1).unwrap();
         check_flip(&nodes, &old, &new, 2);
+    }
+
+    #[test]
+    fn edge_flip_allows_interior_edge_between_surface_nodes() {
+        let r = 3.0_f64.sqrt() / 2.0;
+        let nodes = vec![
+            [0.0, 0.0, 5.0],
+            [0.0, 0.0, -5.0],
+            [1.0, 0.0, 0.0],
+            [-0.5, r, 0.0],
+            [-0.5, -r, 0.0],
+        ];
+        let old = edge_cavity(&nodes, 3);
+        let mut new = old.clone();
+        let boundary_edges = surface_edges(&boundary_triangles(&old));
+        assert!(!boundary_edges.contains(&(0, 1)));
+        let locks = [
+            Lock::Face(0),
+            Lock::Face(0),
+            Lock::Free,
+            Lock::Free,
+            Lock::Free,
+        ];
+        let mut topology = Topology::new(nodes.len(), &new);
+        let changed = perform_flips(
+            &nodes,
+            &locks,
+            &mut new,
+            15.0,
+            &mut topology,
+            &boundary_edges,
+        );
+        assert!(changed);
+        assert!(same_cavity_boundary(&old, &new));
+        assert!(new.iter().all(|t| !t.contains(&0) || !t.contains(&1)));
     }
 
     #[test]
