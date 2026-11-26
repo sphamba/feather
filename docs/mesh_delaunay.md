@@ -26,36 +26,49 @@ There is no pass loop. Each stage runs one time. The surface mesh from stage 3 i
 
 ## 3. Predicates
 
-- [ ] Use the `robust` crate (pure Rust, MIT or Apache-2.0, no dependencies, builds for wasm32) for `orient3d` and `insphere`. These are the Shewchuk adaptive exact predicates. This is the only new dependency.
-- [ ] Use the exact predicates for all topological decisions (point location, cavity, flips, crossing tests). Use `f64` for the quality measures and the positions.
+- [x] Use the `robust` crate (pure Rust, MIT or Apache-2.0, no dependencies, builds for wasm32) for `orient3d` and `insphere`. These are the Shewchuk adaptive exact predicates. This is the only new dependency.
+- [x] Use the exact predicates for all topological decisions (point location, cavity, flips, crossing tests). Use `f64` for the quality measures and the positions.
 
 ## 4. Stage 3: surface remeshing
 
 Isotropic remeshing (Botsch and Kobbelt, 2004) on the STL triangles, with the feature edges locked.
 
-1. [ ] Copy the STL triangles into a simple mesh structure (positions, triangles, and an edge map or half-edges). Each vertex has a `Lock`: `Corner(id)`, `Edge(id)` or `Face(id)`. Each triangle has its face id.
-2. [ ] Insert the feature nodes of stage 2. Split the STL edge polyline segments at the feature nodes.
-3. [ ] Remove the STL vertices on the edge polylines that are not feature nodes. Collapse each one along its edge into a neighbor on the same edge. Keep a vertex if the collapse folds a triangle.
-4. [ ] Repeat `remesh_rounds` times (default 5):
-   - [ ] Split each edge longer than `4/3 · h(midpoint)`. A split on a feature edge gives an `Edge(id)` node on the polyline.
-   - [ ] Collapse each edge shorter than `4/5 · h(midpoint)`. Do not move a `Corner` node. Collapse a feature edge only along that feature edge. Do not collapse a `Face` node onto a different face. Do not collapse if a new edge is longer than `4/3 · h`, or if a triangle folds or becomes flat.
-   - [ ] Flip each edge that is not a feature edge if the flip makes the vertex valences nearer to 6 (4 on an edge node). Do not flip if a triangle folds.
-   - [ ] Tangential smoothing of the `Face` nodes (area-weighted centroid, in the tangent plane). Project each one to the nearest point of its own STL face.
-5. [ ] At the end, flip the edges that are not feature edges to the Delaunay condition on each face (sum of the opposite angles at most 180°). This helps stage 5.
+1. [x] Copy the STL triangles into a simple mesh structure (positions, triangles, and an edge map or half-edges). Each vertex has a `Lock`: `Corner(id)`, `Edge(id)` or `Face(id)`. Each triangle has its face id.
+2. [x] Insert the feature nodes of stage 2. Split the STL edge polyline segments at the feature nodes.
+3. [x] Remove the STL vertices on the edge polylines that are not feature nodes. Collapse each one along its edge into a neighbor on the same edge. Keep a vertex if the collapse folds a triangle.
+4. [x] Repeat `remesh_rounds` times (default 5):
+   - [x] Split each edge longer than `4/3 · h(midpoint)`. A split on a feature edge gives an `Edge(id)` node on the polyline.
+   - [x] Collapse each edge shorter than `4/5 · h(midpoint)`. Do not move a `Corner` node. Collapse a feature edge only along that feature edge. Do not collapse a `Face` node onto a different face. Do not collapse if a new edge is longer than `4/3 · h`, or if a triangle folds or becomes flat.
+   - [x] Flip each edge that is not a feature edge if the flip makes the vertex valences nearer to 6 (4 on an edge node). Do not flip if a triangle folds.
+   - [x] Tangential smoothing of the `Face` nodes (area-weighted centroid, in the tangent plane). Project each one to the nearest point of its own STL face.
+5. [x] At the end, flip the edges that are not feature edges to the Delaunay condition on each face (sum of the opposite angles at most 180°). This helps stage 5.
 
 Checks: the mesh is closed and manifold. Each feature segment is a chain of mesh edges. Each triangle is on one STL face. The minimum triangle angle is more than 20° away from the acute features.
 
+Measured (release build, default parameters):
+
+| Part     | Nodes | Triangles | Minimum angle | Triangles below 20° | Volume error |   Time |
+| -------- | ----: | --------: | ------------: | ------------------: | -----------: | -----: |
+| Cube     |    56 |       108 |         35.7° |                   0 |          0 % | 0.03 s |
+| Cylinder |    73 |       142 |         21.3° |                   0 |       1.45 % | 0.14 s |
+| Bracket  | 1,915 |     3,846 |          0.9° |                  62 |       0.07 % | 37.9 s |
+
+- [ ] Bracket time: the projection searches all the triangles of the face. Use one BVH for each face. Target: less than 1 s.
+- [ ] Bracket angles: find the cause of the 62 triangles below 20°, and remove the ones that are not at acute features.
+
 ## 5. Stage 4: Delaunay
 
-- [ ] Bowyer-Watson insertion. The tets are stored as 4 node ids and 4 neighbor ids.
-- [ ] Start with a large tetrahedron that contains the bounding box. Its 4 nodes are not part of the output.
-- [ ] Point location: visibility walk with `orient3d`, from the last new tet.
-- [ ] Cavity: the tets whose circumsphere contains the point (`insphere > 0`). Use a breadth-first search from the located tet. Connect the point to the cavity boundary faces.
-- [ ] Insert the points in a spatial order (sort by Morton code or Hilbert code, with a random start inside each level, BRIO). This keeps the walks short.
-- [ ] Keep the insertion function public. Stages 5 and 7 insert points one by one into the same structure.
-- [ ] Delete the tets that are marked as removed only at the end (or reuse their slots).
+- [x] Bowyer-Watson insertion. The tets are stored as 4 node ids and 4 neighbor ids.
+- [x] Start with a large tetrahedron that contains the bounding box. Its 4 nodes are not part of the output.
+- [x] Point location: visibility walk with `orient3d`, from the last new tet.
+- [x] Cavity: the tets whose circumsphere contains the point (`insphere > 0`). Use a breadth-first search from the located tet. Connect the point to the cavity boundary faces.
+- [x] Insert the points in a spatial order (sort by Morton code or Hilbert code, with a random start inside each level, BRIO). This keeps the walks short.
+- [x] Keep the insertion function public. Stages 5 and 7 insert points one by one into the same structure.
+- [x] Delete the tets that are marked as removed only at the end (or reuse their slots).
 
-Target: 100,000 random points in less than 1 s in a release build.
+Target: 100,000 random points in less than 1 s in a release build. Measured: 0.67 s.
+
+Limit: the enclosing tetrahedron is finite. Its nodes can enter the circumsphere of a very flat hull tet, and that tet is then missing from the output. Symbolic infinite nodes are the upgrade path. Boundary recovery (stage 5) repairs the missing surface faces.
 
 ## 6. Stages 5 and 6: boundary recovery and interior
 
@@ -109,8 +122,8 @@ Delaunay refinement does not remove the slivers. Stage 8 removes them.
 
 Each debug test must run in a few seconds. The bracket runs only in release builds.
 
-- [ ] **Delaunay** (random points, points on a grid, the 8 corners of a cube): positive volumes, empty circumspheres (brute force on small sets), convex hull volume.
-- [ ] **Surface** (cube, cylinder, bracket): closed and manifold, feature chains, face ids, minimum angle.
+- [x] **Delaunay** (random points, points on a grid, the 8 corners of a cube): positive volumes, empty circumspheres (brute force on small sets), convex hull volume.
+- [x] **Surface** (cube, cylinder, bracket): closed and manifold, feature chains, face ids, minimum angle.
 - [ ] **Recovery** (cube, cylinder): each surface triangle is a tet face, volume equals the surface volume.
 - [ ] **Refinement** (cube, cylinder): radius-edge ratio at most `B` away from the boundary, sizes at most `h`.
 - [ ] **Mesher** (cube, cylinder, bracket in release): positive volumes, minimum dihedral angle more than `θ_reject`, volume within 1 %, feature chains, determinism.
