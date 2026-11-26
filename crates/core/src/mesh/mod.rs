@@ -3,6 +3,7 @@ pub mod features;
 pub mod lattice;
 pub mod octree;
 pub mod quality;
+pub mod recover;
 pub mod size;
 pub mod stuff;
 pub mod surface;

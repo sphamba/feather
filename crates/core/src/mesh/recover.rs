@@ -1,0 +1,575 @@
+//! Boundary recovery and interior extraction for the Delaunay mesher.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use robust::{Coord, orient2d};
+
+use super::delaunay::Delaunay;
+use super::stuff::volume;
+use super::surface::SurfaceMesh;
+use super::{Lock, Point};
+use crate::geometry::bvh::{Bvh, closest_on_triangle};
+use crate::geometry::{Geometry, cross, dot, edge_triangles, sub};
+
+const FACES: [[usize; 3]; 4] = [[1, 3, 2], [0, 2, 3], [0, 3, 1], [0, 1, 2]];
+
+/// Recovered boundary, inside tetrahedra, and the Delaunay structure used to make them.
+pub struct Recovered {
+    pub delaunay: Delaunay,
+    /// Node locks. The four enclosing nodes are free.
+    pub locks: Vec<Lock>,
+    /// Positively oriented inside tetrahedra with stable Delaunay node ids.
+    pub tets: Vec<[u32; 4]>,
+    /// Outward triangles of the split surface.
+    pub boundary: Vec<[u32; 3]>,
+    /// STL face ids aligned with `boundary`.
+    pub face_ids: Vec<u32>,
+    pub warnings: Vec<String>,
+    pub edge_steiner: usize,
+    pub face_steiner: usize,
+}
+
+struct Work<'a> {
+    delaunay: Delaunay,
+    locks: Vec<Lock>,
+    triangles: Vec<[u32; 3]>,
+    face_ids: Vec<u32>,
+    tet_edges: BTreeSet<(u32, u32)>,
+    tet_faces: BTreeSet<[u32; 3]>,
+    geometry: &'a Geometry,
+    warnings: Vec<String>,
+}
+
+fn midpoint(a: Point, b: Point) -> Point {
+    [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0)
+}
+
+fn distance2(a: Point, b: Point) -> f64 {
+    dot(sub(a, b), sub(a, b))
+}
+
+fn face_key(mut face: [u32; 3]) -> [u32; 3] {
+    face.sort_unstable();
+    face
+}
+
+fn projected(p: Point, drop: usize) -> Coord<f64> {
+    let axes: Vec<usize> = (0..3).filter(|&k| k != drop).collect();
+    Coord {
+        x: p[axes[0]],
+        y: p[axes[1]],
+    }
+}
+
+fn valid_triangle(points: [Point; 3]) -> bool {
+    if !points.iter().flatten().all(|x| x.is_finite()) {
+        return false;
+    }
+    let normal = cross(sub(points[1], points[0]), sub(points[2], points[0]));
+    let drop = (0..3)
+        .max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs()))
+        .unwrap();
+    let p = points.map(|p| projected(p, drop));
+    orient2d(p[0], p[1], p[2]) != 0.0
+}
+
+fn strictly_inside(points: [Point; 3], center: Point) -> bool {
+    let normal = cross(sub(points[1], points[0]), sub(points[2], points[0]));
+    let drop = (0..3)
+        .max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs()))
+        .unwrap();
+    let p = points.map(|p| projected(p, drop));
+    let q = projected(center, drop);
+    let orientation = orient2d(p[0], p[1], p[2]);
+    orientation != 0.0
+        && (0..3).all(|k| {
+            let side = orient2d(p[k], p[(k + 1) % 3], q);
+            side != 0.0 && side.is_sign_positive() == orientation.is_sign_positive()
+        })
+}
+
+fn circumcenter(points: [Point; 3]) -> Option<Point> {
+    let ab = sub(points[1], points[0]);
+    let ac = sub(points[2], points[0]);
+    let normal = cross(ab, ac);
+    let scale = 2.0 * dot(normal, normal);
+    if !scale.is_finite() || scale == 0.0 {
+        return None;
+    }
+    let x = cross(ac, normal).map(|v| v * dot(ab, ab));
+    let y = cross(normal, ab).map(|v| v * dot(ac, ac));
+    let center = [0, 1, 2].map(|k| points[0][k] + (x[k] + y[k]) / scale);
+    center.iter().all(|x| x.is_finite()).then_some(center)
+}
+
+impl Work<'_> {
+    fn refresh_keys(&mut self) {
+        self.tet_edges.clear();
+        self.tet_faces.clear();
+        for (_, tet) in self.delaunay.live_tets() {
+            for a in 0..4 {
+                for b in a + 1..4 {
+                    let (x, y) = (tet.nodes[a], tet.nodes[b]);
+                    self.tet_edges.insert((x.min(y), x.max(y)));
+                }
+            }
+            for face in FACES {
+                self.tet_faces.insert(face_key(face.map(|i| tet.nodes[i])));
+            }
+        }
+    }
+
+    fn project_face(&self, p: Point, face: u32) -> Option<Point> {
+        self.geometry
+            .faces
+            .get(face as usize)?
+            .triangles
+            .iter()
+            .map(|&t| {
+                let [a, b, c] = self.geometry.mesh.triangles[t as usize]
+                    .map(|i| self.geometry.mesh.vertices[i as usize]);
+                let q = closest_on_triangle(p, a, b, c);
+                (distance2(p, q), q)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| x.1)
+    }
+
+    fn project_feature(&self, p: Point, edge: u32) -> Option<Point> {
+        let points = &self.geometry.edges.get(edge as usize)?.points;
+        points
+            .windows(2)
+            .map(|segment| {
+                let a = self.geometry.mesh.vertices[segment[0] as usize];
+                let b = self.geometry.mesh.vertices[segment[1] as usize];
+                let d = sub(b, a);
+                let length2 = dot(d, d);
+                let t = if length2 == 0.0 {
+                    0.0
+                } else {
+                    (dot(sub(p, a), d) / length2).clamp(0.0, 1.0)
+                };
+                let q = [0, 1, 2].map(|k| a[k] + t * d[k]);
+                (distance2(p, q), q)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| x.1)
+    }
+
+    fn corner_on_edge(&self, corner: u32, edge: u32) -> bool {
+        let Some(vertex) = self.geometry.vertices.get(corner as usize) else {
+            return false;
+        };
+        let Some(points) = self
+            .geometry
+            .edges
+            .get(edge as usize)
+            .map(|edge| &edge.points)
+        else {
+            return false;
+        };
+        points.first() == Some(&vertex.point) || points.last() == Some(&vertex.point)
+    }
+
+    fn feature_edge(&self, a: u32, b: u32) -> Option<u32> {
+        use Lock::{Corner, Edge};
+        let la = self.locks[a as usize];
+        let lb = self.locks[b as usize];
+        match (la, lb) {
+            (Edge(ea), Edge(eb)) if ea == eb => Some(ea),
+            (Corner(c), Edge(e)) | (Edge(e), Corner(c)) if self.corner_on_edge(c, e) => Some(e),
+            (Corner(ca), Corner(cb)) => {
+                let a = self.geometry.vertices.get(ca as usize)?.point;
+                let b = self.geometry.vertices.get(cb as usize)?.point;
+                self.geometry
+                    .edges
+                    .iter()
+                    .position(|edge| {
+                        let ends = [edge.points.first(), edge.points.last()];
+                        ends.contains(&Some(&a)) && ends.contains(&Some(&b))
+                    })
+                    .map(|edge| edge as u32)
+            }
+            _ => None,
+        }
+    }
+
+    fn insert_surface_point(&mut self, p: Point, lock: Lock) -> Option<u32> {
+        let expected = self.delaunay.nodes.len() as u32;
+        let id = self.delaunay.insert(p);
+        if id != expected {
+            self.warnings.push(format!(
+                "Ignored duplicate Steiner point at node {id}; the surface was not split."
+            ));
+            return None;
+        }
+        self.locks.push(lock);
+        self.refresh_keys();
+        Some(id)
+    }
+
+    fn split_edge(&mut self, a: u32, b: u32) -> Option<u32> {
+        let edges = edge_triangles(&self.triangles);
+        let incident = edges.get(&(a.min(b), a.max(b)))?.clone();
+        if incident.is_empty() {
+            self.warnings.push(format!(
+                "Ignored surface edge ({a}, {b}) without an incident triangle."
+            ));
+            return None;
+        }
+        let feature = self.feature_edge(a, b);
+        let face = self.face_ids[incident[0] as usize];
+        let pa = self.delaunay.nodes[a as usize];
+        let pb = self.delaunay.nodes[b as usize];
+        let midpoint = midpoint(pa, pb);
+        let point = if let Some(edge) = feature {
+            self.project_feature(midpoint, edge)
+        } else {
+            self.project_face(midpoint, face)
+        };
+        let Some(point) = point else {
+            self.warnings.push(format!(
+                "Ignored surface edge ({a}, {b}) because its geometric projection is unavailable."
+            ));
+            return None;
+        };
+        if point == pa || point == pb {
+            self.warnings.push(format!(
+                "Ignored surface edge ({a}, {b}) because its Steiner point is an endpoint."
+            ));
+            return None;
+        }
+        for &t in &incident {
+            let tri = self.triangles[t as usize];
+            let Some(&c) = tri.iter().find(|&&v| v != a && v != b) else {
+                self.warnings.push(format!(
+                    "Ignored degenerate surface edge ({a}, {b}) in triangle {t}."
+                ));
+                return None;
+            };
+            let pc = self.delaunay.nodes[c as usize];
+            let valid = if (0..3).any(|k| tri[k] == a && tri[(k + 1) % 3] == b) {
+                valid_triangle([pa, point, pc]) && valid_triangle([point, pb, pc])
+            } else {
+                valid_triangle([pb, point, pc]) && valid_triangle([point, pa, pc])
+            };
+            if !valid {
+                self.warnings.push(format!(
+                    "Ignored surface edge ({a}, {b}) because its split makes a degenerate triangle."
+                ));
+                return None;
+            }
+        }
+        let lock = feature.map_or(Lock::Face(face), Lock::Edge);
+        let m = self.insert_surface_point(point, lock)?;
+        for &t in incident.iter().rev() {
+            let tri = self.triangles[t as usize];
+            let c = *tri.iter().find(|&&v| v != a && v != b).unwrap();
+            let forward = (0..3).any(|k| tri[k] == a && tri[(k + 1) % 3] == b);
+            let pair = if forward {
+                [[a, m, c], [m, b, c]]
+            } else {
+                [[b, m, c], [m, a, c]]
+            };
+            self.triangles[t as usize] = pair[0];
+            self.triangles.push(pair[1]);
+            self.face_ids.push(self.face_ids[t as usize]);
+        }
+        Some(m)
+    }
+
+    fn split_face_center(&mut self, t: usize) -> Option<u32> {
+        let tri = self.triangles[t];
+        let face = self.face_ids[t];
+        let points = tri.map(|v| self.delaunay.nodes[v as usize]);
+        let center = circumcenter(points)?;
+        let point = self.project_face(center, face)?;
+        let replacements = [
+            [tri[0], tri[1], 0],
+            [tri[1], tri[2], 0],
+            [tri[2], tri[0], 0],
+        ];
+        if replacements.into_iter().any(|new_tri| {
+            let points = new_tri.map(|v| {
+                if v == 0 {
+                    point
+                } else {
+                    self.delaunay.nodes[v as usize]
+                }
+            });
+            !valid_triangle(points)
+        }) {
+            self.warnings.push(format!(
+                "Rejected a degenerate circumcenter split of surface triangle {tri:?}."
+            ));
+            return None;
+        }
+        let m = self.insert_surface_point(point, Lock::Face(face))?;
+        let new = [
+            [tri[0], tri[1], m],
+            [tri[1], tri[2], m],
+            [tri[2], tri[0], m],
+        ];
+        self.triangles[t] = new[0];
+        self.triangles.extend_from_slice(&new[1..]);
+        self.face_ids.extend_from_slice(&[face, face]);
+        Some(m)
+    }
+
+    fn split_face(&mut self, t: usize) -> Option<u32> {
+        let tri = self.triangles[t];
+        let points = tri.map(|v| self.delaunay.nodes[v as usize]);
+        if let Some(center) = circumcenter(points)
+            && strictly_inside(points, center)
+            && let Some(node) = self.split_face_center(t)
+        {
+            return Some(node);
+        }
+        let mut longest = (tri[0], tri[1]);
+        let mut length = distance2(points[0], points[1]);
+        for (a, b, pa, pb) in [
+            (tri[1], tri[2], points[1], points[2]),
+            (tri[2], tri[0], points[2], points[0]),
+        ] {
+            let candidate = distance2(pa, pb);
+            if candidate > length {
+                longest = (a, b);
+                length = candidate;
+            }
+        }
+        self.split_edge(longest.0, longest.1)
+    }
+}
+
+fn recover_edges(work: &mut Work, max_steiner: usize) -> usize {
+    let mut count = 0;
+    loop {
+        if count >= max_steiner {
+            break;
+        }
+        let missing: Vec<_> = edge_triangles(&work.triangles)
+            .into_keys()
+            .filter(|edge| !work.tet_edges.contains(edge))
+            .collect();
+        if missing.is_empty() {
+            break;
+        }
+        let before = count;
+        for (a, b) in missing {
+            if count >= max_steiner {
+                break;
+            }
+            if !work.tet_edges.contains(&(a.min(b), a.max(b))) && work.split_edge(a, b).is_some() {
+                count += 1;
+            }
+        }
+        if count == before {
+            break;
+        }
+    }
+    count
+}
+
+fn recover_faces(work: &mut Work, max_steiner: usize) -> usize {
+    let mut count = 0;
+    loop {
+        if count >= max_steiner {
+            break;
+        }
+        let missing: Vec<_> = work
+            .triangles
+            .iter()
+            .enumerate()
+            .filter(|(_, tri)| !work.tet_faces.contains(&face_key(**tri)))
+            .map(|(t, &tri)| (t, tri))
+            .collect();
+        if missing.is_empty() {
+            break;
+        }
+        let before = count;
+        for (t, tri) in missing {
+            if count >= max_steiner {
+                break;
+            }
+            if work.triangles[t] == tri
+                && !work.tet_faces.contains(&face_key(tri))
+                && work.split_face(t).is_some()
+            {
+                count += 1;
+            }
+        }
+        if count == before {
+            break;
+        }
+    }
+    count
+}
+
+fn add_winding_warning(recovered: &mut Recovered, geometry: &Geometry, bvh: &Bvh) {
+    let samples = recovered.tets.len().min(8);
+    let mut outside = 0;
+    for sample in 0..samples {
+        let index = if samples == 1 {
+            0
+        } else {
+            sample * (recovered.tets.len() - 1) / (samples - 1)
+        };
+        let center = [0, 1, 2].map(|k| {
+            recovered.tets[index]
+                .iter()
+                .map(|&node| recovered.delaunay.nodes[node as usize][k])
+                .sum::<f64>()
+                / 4.0
+        });
+        if bvh.winding_number(&geometry.mesh, center) < 0.5 {
+            outside += 1;
+        }
+    }
+    if outside > 0 {
+        recovered.warnings.push(format!(
+            "Winding-number check found {outside} outside centroids among {samples} inside tetrahedra."
+        ));
+    }
+}
+
+/// Recovers the split surface in a Delaunay mesh and extracts its inside tetrahedra.
+pub fn recover(
+    surface: SurfaceMesh,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    max_steiner: usize,
+) -> Recovered {
+    let SurfaceMesh {
+        nodes,
+        locks: surface_locks,
+        mut triangles,
+        face_ids,
+    } = surface;
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in &nodes {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let mut delaunay = Delaunay::new(lo, hi);
+    let ids = delaunay.insert_all(&nodes);
+    let mut locks = vec![Lock::Free; delaunay.nodes.len()];
+    for (old, &new) in ids.iter().enumerate() {
+        locks[new as usize] = surface_locks[old];
+    }
+    for tri in &mut triangles {
+        *tri = tri.map(|node| ids[node as usize]);
+    }
+    let mut work = Work {
+        delaunay,
+        locks,
+        triangles,
+        face_ids,
+        tet_edges: BTreeSet::new(),
+        tet_faces: BTreeSet::new(),
+        geometry,
+        warnings: Vec::new(),
+    };
+    work.refresh_keys();
+
+    let edge_steiner = recover_edges(&mut work, max_steiner);
+    let face_steiner = recover_faces(&mut work, max_steiner - edge_steiner);
+    let missing_edges = edge_triangles(&work.triangles)
+        .into_keys()
+        .filter(|edge| !work.tet_edges.contains(edge))
+        .count();
+    let missing_faces = work
+        .triangles
+        .iter()
+        .filter(|tri| !work.tet_faces.contains(&face_key(**tri)))
+        .count();
+    if missing_edges > 0 || missing_faces > 0 {
+        let reason = if edge_steiner + face_steiner >= max_steiner {
+            format!("the Steiner point limit ({max_steiner})")
+        } else {
+            "no further valid split".to_owned()
+        };
+        work.warnings.push(format!(
+            "Boundary recovery stopped at {reason}: {missing_edges} surface edges and {missing_faces} surface faces remain missing."
+        ));
+    }
+
+    let boundary_keys: BTreeSet<_> = work.triangles.iter().copied().map(face_key).collect();
+    let mut outside = vec![false; work.delaunay.tets.len()];
+    let mut queue = VecDeque::new();
+    for (id, tet) in work.delaunay.live_tets() {
+        if tet
+            .nodes
+            .iter()
+            .any(|&node| Delaunay::is_enclosing_node(node))
+        {
+            outside[id as usize] = true;
+            queue.push_back(id);
+        }
+    }
+    while let Some(id) = queue.pop_front() {
+        let tet = work.delaunay.tets[id as usize];
+        for opposite in 0..4 {
+            let Some(next) = tet.neighbors[opposite] else {
+                continue;
+            };
+            if outside[next as usize]
+                || !work.delaunay.tets[next as usize]
+                    .neighbors
+                    .contains(&Some(id))
+            {
+                continue;
+            }
+            let key = face_key(FACES[opposite].map(|i| tet.nodes[i]));
+            if !boundary_keys.contains(&key) {
+                outside[next as usize] = true;
+                queue.push_back(next);
+            }
+        }
+    }
+    let tets: Vec<_> = work
+        .delaunay
+        .live_tets()
+        .filter(|(id, tet)| {
+            !outside[*id as usize]
+                && !tet
+                    .nodes
+                    .iter()
+                    .any(|&node| Delaunay::is_enclosing_node(node))
+        })
+        .map(|(_, tet)| {
+            debug_assert!(volume(tet.nodes.map(|node| work.delaunay.nodes[node as usize])) > 0.0);
+            tet.nodes
+        })
+        .collect();
+
+    let mut recovered = Recovered {
+        delaunay: work.delaunay,
+        locks: work.locks,
+        tets,
+        boundary: work.triangles,
+        face_ids: work.face_ids,
+        warnings: work.warnings,
+        edge_steiner,
+        face_steiner,
+    };
+    let mut incidence = BTreeMap::<[u32; 3], usize>::new();
+    for tet in &recovered.tets {
+        for face in FACES {
+            *incidence.entry(face_key(face.map(|i| tet[i]))).or_default() += 1;
+        }
+    }
+    let bad = recovered
+        .boundary
+        .iter()
+        .filter(|tri| incidence.get(&face_key(**tri)) != Some(&1))
+        .count();
+    if bad > 0 {
+        recovered.warnings.push(format!(
+            "{bad} final boundary triangles do not have exactly one inside tetrahedron."
+        ));
+    }
+    add_winding_warning(&mut recovered, geometry, bvh);
+    recovered
+}

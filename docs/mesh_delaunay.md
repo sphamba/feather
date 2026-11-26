@@ -74,13 +74,23 @@ Limit: the enclosing tetrahedron is finite. Its nodes can enter the circumsphere
 
 The Steiner points are free to change the surface mesh slightly, because the surface mesh is ours. Thus a conforming recovery (Steiner points that split the surface entities) is sufficient. A constrained recovery with flips only (Si, Diazzi et al. 2023) is the upgrade path if conforming recovery adds too many points.
 
-1. [ ] Edge recovery: for each surface edge that is not a tet edge, insert its midpoint (projected to its STL face, or to its polyline for a feature edge). Split the surface edge and its two surface triangles. Repeat until all surface edges are tet edges.
-2. [ ] Face recovery: for each surface triangle that is not a tet face, insert a point on it (the circumcenter if it is inside the triangle, else the midpoint of the longest edge). Project the point to the STL face. Split the surface triangle. Repeat until all surface triangles are tet faces.
-3. [ ] Stop after `max_steiner` points (default: 4 times the number of surface nodes) and show a warning.
-4. [ ] The new points get the lock of the entity that they split.
-5. [ ] Interior: flood fill from the tets of the large tetrahedron. Do not cross a surface triangle. The tets that the flood fill does not reach are inside. Remove all other tets and the 4 nodes of the large tetrahedron.
+1. [x] Edge recovery: for each surface edge that is not a tet edge, insert its midpoint (projected to its STL face, or to its polyline for a feature edge). Split the surface edge and its two surface triangles. Repeat until all surface edges are tet edges.
+2. [x] Face recovery: for each surface triangle that is not a tet face, insert a point on it (the circumcenter if it is inside the triangle, else the midpoint of the longest edge). Project the point to the STL face. Split the surface triangle. Repeat until all surface triangles are tet faces.
+3. [x] Stop after `max_steiner` points (default: 4 times the number of surface nodes) and show a warning.
+4. [x] The new points get the lock of the entity that they split.
+5. [x] Interior: flood fill from the tets of the large tetrahedron. Do not cross a surface triangle. The tets that the flood fill does not reach are inside. Remove all other tets and the 4 nodes of the large tetrahedron.
 
 Checks: each surface triangle is the face of exactly one inside tet. The mesh volume equals the volume inside the surface mesh (to the rounding error).
+
+Measured (release build, default parameters):
+
+| Part     | Edge Steiner points | Face Steiner points | Tetrahedra | Recovery time |
+| -------- | ------------------: | ------------------: | ---------: | ------------: |
+| Cube     |                   0 |                   0 |        121 |     0.00066 s |
+| Cylinder |                   0 |                   0 |        150 |     0.00075 s |
+| Bracket  |                 133 |                   2 |      6,000 |       1.215 s |
+
+The bracket surface took 37.7 s. This time is not in the recovery time.
 
 ## 7. Stage 7: refinement
 
@@ -124,7 +134,7 @@ Each debug test must run in a few seconds. The bracket runs only in release buil
 
 - [x] **Delaunay** (random points, points on a grid, the 8 corners of a cube): positive volumes, empty circumspheres (brute force on small sets), convex hull volume.
 - [x] **Surface** (cube, cylinder, bracket): closed and manifold, feature chains, face ids, minimum angle.
-- [ ] **Recovery** (cube, cylinder): each surface triangle is a tet face, volume equals the surface volume.
+- [x] **Recovery** (cube, cylinder, bracket in release): each surface triangle is the face of exactly one inside tet, interior faces have two incidents, volumes are positive, and tet volume equals the surface volume.
 - [ ] **Refinement** (cube, cylinder): radius-edge ratio at most `B` away from the boundary, sizes at most `h`.
 - [ ] **Mesher** (cube, cylinder, bracket in release): positive volumes, minimum dihedral angle more than `θ_reject`, volume within 1 %, feature chains, determinism.
 
