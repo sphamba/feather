@@ -1,7 +1,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::stuff::{Stuffed, volume};
-use super::{Lock, Params, Point};
+use super::surface::triangle_angle;
+use super::{Lock, Params, Point, boundary_triangles};
 use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::stl::Mesh;
@@ -477,11 +478,13 @@ fn measure_at(nodes: &[Point], cavity: &[[u32; 4]], node: u32, p: Point) -> Opti
     (!cavity.is_empty()).then_some(result)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn smooth_node(
     nodes: &mut [Point],
     locks: &[Lock],
     node: u32,
     cavity: &[[u32; 4]],
+    surface_triangles: &[[u32; 3]],
     geometry: &Geometry,
     bvh: &Bvh,
     volumes: &mut SmoothingVolume,
@@ -495,6 +498,22 @@ fn smooth_node(
     let Some(old) = at(p) else {
         return false;
     };
+    let boundary: Vec<_> = if matches!(locks[index], Lock::Face(_) | Lock::Edge(_)) {
+        surface_triangles
+            .iter()
+            .copied()
+            .filter(|tri| tri.contains(&node))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let boundary_min = |q: Point| {
+        boundary
+            .iter()
+            .map(|tri| triangle_angle(tri.map(|v| if v == node { q } else { nodes[v as usize] })))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let old_boundary_min = boundary_min(p);
     let scale = cavity
         .iter()
         .flat_map(|t| t.iter().copied().filter(move |&v| v != node))
@@ -575,6 +594,7 @@ fn smooth_node(
         };
         if let Some(q) = q
             && let Some(m) = at(q)
+            && boundary_min(q) + 1e-10 >= old_boundary_min.min(20.0_f64.to_radians())
             && if let Some(minimum) = volumes.minimum {
                 m.min >= minimum
                     && (volumes.mesh + m.volume - old.volume - volumes.reference).abs()
@@ -613,6 +633,7 @@ pub fn improve(
         mesh: mesh_volume,
         minimum: None,
     };
+    let surface_triangles = boundary_triangles(tets);
     for _ in 0..params.quality_rounds {
         let mut topology = Topology::new(nodes.len(), tets);
         let mut changed = perform_flips(nodes, locks, tets, params.theta_quality, &mut topology);
@@ -634,7 +655,16 @@ pub fn improve(
             let mut ids = topology.node_tets[node as usize].clone();
             ids.sort_unstable();
             let cavity: Vec<[u32; 4]> = ids.iter().map(|&i| tets[i]).collect();
-            changed |= smooth_node(nodes, locks, node, &cavity, geometry, bvh, &mut volumes);
+            changed |= smooth_node(
+                nodes,
+                locks,
+                node,
+                &cavity,
+                &surface_triangles,
+                geometry,
+                bvh,
+                &mut volumes,
+            );
         }
         if !changed {
             break;
@@ -652,7 +682,16 @@ pub fn improve(
             let mut ids = topology.node_tets[node as usize].clone();
             ids.sort_unstable();
             let cavity: Vec<[u32; 4]> = ids.iter().map(|&i| tets[i]).collect();
-            corrected |= smooth_node(nodes, locks, node, &cavity, geometry, bvh, &mut volumes);
+            corrected |= smooth_node(
+                nodes,
+                locks,
+                node,
+                &cavity,
+                &surface_triangles,
+                geometry,
+                bvh,
+                &mut volumes,
+            );
         }
         if !corrected {
             break;
@@ -859,6 +898,7 @@ mod tests {
             &[Lock::Face(0), Lock::Free, Lock::Free, Lock::Free],
             0,
             &[tet],
+            &boundary_triangles(&[tet]),
             &geometry,
             &bvh,
             &mut volumes,
@@ -883,6 +923,7 @@ mod tests {
             &[Lock::Edge(0), Lock::Free, Lock::Free, Lock::Free],
             0,
             &[tet],
+            &boundary_triangles(&[tet]),
             &geometry,
             &bvh,
             &mut volumes,
@@ -907,6 +948,7 @@ mod tests {
             &[Lock::Corner(0), Lock::Free, Lock::Free, Lock::Free],
             0,
             &[tet],
+            &boundary_triangles(&[tet]),
             &geometry,
             &bvh,
             &mut volumes,

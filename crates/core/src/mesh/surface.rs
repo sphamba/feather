@@ -609,7 +609,7 @@ fn angle(a: Point, b: Point, c: Point) -> f64 {
     norm(cross(u, v)).atan2(dot(u, v))
 }
 
-fn triangle_angle(p: [Point; 3]) -> f64 {
+pub(super) fn triangle_angle(p: [Point; 3]) -> f64 {
     [
         angle(p[0], p[1], p[2]),
         angle(p[1], p[2], p[0]),
