@@ -75,6 +75,8 @@ export const useProjectStore = defineStore('project', () => {
   const accuracy = ref<Accuracy>('normal')
   const volumeMesh = ref<GeneratedMesh | null>(null)
   const meshing = ref(false)
+  const meshStage = ref('')
+  const meshPass = ref(0)
   const meshError = ref('')
   const showMeshLines = ref(true)
   const meshWarnings = computed(() => volumeMesh.value?.warnings ?? [])
@@ -148,6 +150,8 @@ export const useProjectStore = defineStore('project', () => {
     meshId++
     volumeMesh.value = null
     meshing.value = false
+    meshStage.value = ''
+    meshPass.value = 0
     meshError.value = ''
   }
 
@@ -156,9 +160,15 @@ export const useProjectStore = defineStore('project', () => {
     const id = ++meshId
     volumeMesh.value = null
     meshError.value = ''
+    meshStage.value = ''
+    meshPass.value = 0
     meshing.value = true
     try {
-      const mesh = await meshPart()
+      const mesh = await meshPart((stage, pass) => {
+        if (id !== meshId) return
+        meshStage.value = stage
+        meshPass.value = pass
+      })
       if (id !== meshId) return
       volumeMesh.value = markRaw(mesh)
     } catch (e) {
@@ -263,6 +273,8 @@ export const useProjectStore = defineStore('project', () => {
     accuracy,
     volumeMesh,
     meshing,
+    meshStage,
+    meshPass,
     meshError,
     showMeshLines,
     meshWarnings,

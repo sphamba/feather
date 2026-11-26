@@ -11,7 +11,13 @@ async function handle(request: Request) {
     await ready
     if (request.type === 'mesh') {
       if (!currentPart) throw new Error('Import a part before you make a mesh.')
-      return { volumeMesh: toVolumeMesh(currentPart.mesh()) }
+      return {
+        volumeMesh: toVolumeMesh(
+          currentPart.mesh((stage: string, pass: number) => {
+            self.postMessage({ id: request.id, progress: { stage, pass } }, { transfer: [] })
+          }),
+        ),
+      }
     }
     const part = load_stl(request.bytes)
     try {

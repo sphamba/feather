@@ -20,10 +20,13 @@ export interface GeneratedSurface {
 }
 
 export interface GeneratedMesh extends GeneratedSurface {
+  linePositions: Float32Array
   warnings: string[]
   passes: number
   nodeCount: number
   tetCount: number
+  nodeTags: Uint32Array
+  boundaryFaceIds: Uint32Array
 }
 
 export function toMesh(part: Part, free = true): PartMesh {
@@ -48,44 +51,21 @@ export function toMesh(part: Part, free = true): PartMesh {
 
 export function toVolumeMesh(mesh: VolumeMesh): GeneratedMesh {
   try {
-    const positions = mesh.positions
-    const indices = mesh.boundaryTriangles
-    const normals = new Float32Array(positions.length)
-    for (let i = 0; i < indices.length; i += 3) {
-      const a = indices[i]! * 3
-      const b = indices[i + 1]! * 3
-      const c = indices[i + 2]! * 3
-      const ux = positions[b]! - positions[a]!
-      const uy = positions[b + 1]! - positions[a + 1]!
-      const uz = positions[b + 2]! - positions[a + 2]!
-      const vx = positions[c]! - positions[a]!
-      const vy = positions[c + 1]! - positions[a + 1]!
-      const vz = positions[c + 2]! - positions[a + 2]!
-      const nx = uy * vz - uz * vy
-      const ny = uz * vx - ux * vz
-      const nz = ux * vy - uy * vx
-      for (const offset of [a, b, c]) {
-        normals[offset]! += nx
-        normals[offset + 1]! += ny
-        normals[offset + 2]! += nz
-      }
-    }
-    for (let i = 0; i < normals.length; i += 3) {
-      const length = Math.hypot(normals[i]!, normals[i + 1]!, normals[i + 2]!)
-      if (!length) continue
-      normals[i]! /= length
-      normals[i + 1]! /= length
-      normals[i + 2]! /= length
-    }
+    const positions = mesh.surfacePositions
+    const normals = mesh.surfaceNormals
+    const indices = mesh.surfaceIndices
     return {
       positions,
       normals,
       indices,
       lineIndices: mesh.boundaryEdges,
+      linePositions: mesh.positions,
       warnings: mesh.warnings,
       passes: mesh.passes,
       nodeCount: mesh.nodeCount,
       tetCount: mesh.tetCount,
+      nodeTags: mesh.nodeTags,
+      boundaryFaceIds: mesh.boundaryFaceIds,
     }
   } finally {
     mesh.free()

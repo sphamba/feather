@@ -101,7 +101,7 @@ fn make_node(mesh: &Mesh, tris: &[u32], start: usize, end: usize) -> Node {
 }
 
 /// Ericson, Real-Time Collision Detection, 5.1.5.
-fn closest_on_triangle(p: Point, a: Point, b: Point, c: Point) -> Point {
+pub(crate) fn closest_on_triangle(p: Point, a: Point, b: Point, c: Point) -> Point {
     let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
     let (d1, d2) = (dot(ab, ap), dot(ac, ap));
     if d1 <= 0.0 && d2 <= 0.0 {

@@ -22,7 +22,10 @@ const accuracies = Object.entries(ACCURACIES) as [Accuracy, string][]
     <button class="btn ghost mesh" :disabled="!p.part || p.meshing" @click="p.generateMesh">
       {{ p.meshing ? 'Making the mesh…' : p.volumeMesh ? 'Make the mesh again' : 'Make the mesh' }}
     </button>
-    <p v-if="p.meshing" class="help" role="status">This can take some time.</p>
+    <p v-if="p.meshing" class="help" role="status">
+      {{ p.meshStage || 'This can take some time.'
+      }}<span v-if="p.meshPass"> (pass {{ p.meshPass }})</span>
+    </p>
     <p v-if="p.volumeMesh" class="help" aria-live="polite">
       {{ fmt(p.volumeMesh.nodeCount) }} nodes, {{ fmt(p.volumeMesh.tetCount) }} tetrahedra,
       {{ p.volumeMesh.passes }} passes.

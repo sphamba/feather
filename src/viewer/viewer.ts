@@ -1,4 +1,4 @@
-import { bounds, type GeneratedSurface, type PartMesh } from '@/mesh'
+import { bounds, type GeneratedMesh, type PartMesh } from '@/mesh'
 import { Camera } from './camera'
 import blurFrag from './shaders/blur.frag.glsl?raw'
 import compositeFrag from './shaders/composite.frag.glsl?raw'
@@ -127,7 +127,7 @@ export class Viewer {
     this.fit()
   }
 
-  setVolumeMesh(mesh: GeneratedSurface | null) {
+  setVolumeMesh(mesh: GeneratedMesh | null) {
     const gl = this.gl
     this.freeVolumeMesh()
     if (!mesh) {
@@ -151,7 +151,7 @@ export class Viewer {
     gl.vertexAttribPointer(1, 3, GL.FLOAT, false, 0, 0)
     buffer(GL.ELEMENT_ARRAY_BUFFER, mesh.indices)
     gl.bindVertexArray(vaos[1]!)
-    buffer(GL.ARRAY_BUFFER, mesh.positions)
+    buffer(GL.ARRAY_BUFFER, mesh.linePositions)
     gl.enableVertexAttribArray(0)
     gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
     buffer(GL.ELEMENT_ARRAY_BUFFER, mesh.lineIndices)

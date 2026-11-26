@@ -61,12 +61,12 @@ impl SizeField {
             .iter()
             .map(|t| t * thickness_scale)
             .collect();
-        let normals = triangle_normals(mesh);
+        let normals = triangle_normals(&mesh.vertices, &mesh.triangles);
         let area2 = |t: u32| {
             let [a, b, c] = mesh.triangles[t as usize].map(p);
             dot(cross(sub(b, a), sub(c, a)), cross(sub(b, a), sub(c, a))).sqrt()
         };
-        for (&(a, b), tris) in &edge_triangles(mesh) {
+        for (&(a, b), tris) in &edge_triangles(&mesh.triangles) {
             let &[t0, t1] = &tris[..] else { continue };
             if geometry.triangle_face[t0 as usize] != geometry.triangle_face[t1 as usize] {
                 continue;

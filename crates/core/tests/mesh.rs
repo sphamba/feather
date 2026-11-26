@@ -1,14 +1,27 @@
 use std::collections::HashSet;
 
 use feather_core::geometry::Geometry;
+use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::quality::report;
 use feather_core::mesh::stuff::volume;
-use feather_core::mesh::{Lock, Params, Point, TetMesh, mesh};
+use feather_core::mesh::{Lock, Params, Point, TetMesh, boundary_triangles, mesh};
 use feather_core::stl::parse;
 
 const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
 const CYLINDER: &[u8] = include_bytes!("../../../assets/cylinder.stl");
 const BRACKET: &[u8] = include_bytes!("../../../assets/bracket.stl");
+
+fn dot(a: Point, b: Point) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: Point, b: Point) -> Point {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
 
 fn run(name: &str, bytes: &[u8], params: &Params) -> (Geometry, TetMesh, f64) {
     let g = Geometry::from_mesh(parse(bytes).unwrap());
@@ -29,15 +42,46 @@ fn run(name: &str, bytes: &[u8], params: &Params) -> (Geometry, TetMesh, f64) {
     let r = report(&m.nodes, &m.tets);
     let error = (r.volume - v_stl).abs() / v_stl;
     eprintln!(
-        "{name}: {} passes, {} nodes, {} tets, dihedral {:.2}..{:.2}, volume error {:.4} %, warnings {:?}",
+        "{name}: {} passes, {} nodes, {} tets, dihedral {:.2}..{:.2}, volume error {:.4} %, warnings {:?}, {:?}",
         m.passes,
         m.nodes.len(),
         m.tets.len(),
         r.min_dihedral,
         r.max_dihedral,
         100.0 * error,
-        m.warnings
+        m.warnings,
+        t0.elapsed()
     );
+    assert!(
+        r.min_dihedral >= params.theta_reject,
+        "{name}: minimum dihedral {} is below {}",
+        r.min_dihedral,
+        params.theta_reject
+    );
+    assert!(r.max_dihedral <= 180.0, "{name}: invalid dihedral range");
+    let boundary = boundary_triangles(&m.tets);
+    assert_eq!(m.boundary_face_ids.len(), boundary.len());
+    assert!(
+        m.boundary_face_ids
+            .iter()
+            .all(|&id| (id as usize) < g.faces.len())
+    );
+    let bvh = Bvh::new(&g.mesh);
+    for (face, &id) in boundary.iter().zip(&m.boundary_face_ids) {
+        let center =
+            [0, 1, 2].map(|k| face.iter().map(|&i| m.nodes[i as usize][k]).sum::<f64>() / 3.0);
+        let closest = bvh.closest(&g.mesh, center);
+        assert_eq!(id, g.triangle_face[closest.2 as usize]);
+    }
+    let boundary_nodes: HashSet<u32> = boundary.iter().flatten().copied().collect();
+    for (i, lock) in m.locks.iter().enumerate() {
+        match *lock {
+            Lock::Free => assert!(!boundary_nodes.contains(&(i as u32))),
+            Lock::Corner(id) => assert!((id as usize) < g.vertices.len()),
+            Lock::Edge(id) => assert!((id as usize) < g.edges.len()),
+            Lock::Face(id) => assert!((id as usize) < g.faces.len()),
+        }
+    }
     for t in &m.tets {
         assert!(volume(t.map(|i| m.nodes[i as usize])) > 0.0, "{t:?}");
     }
@@ -132,6 +176,29 @@ fn cube() {
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
     assert!(error < 0.001);
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    for (face, &id) in boundary_triangles(&m.tets).iter().zip(&m.boundary_face_ids) {
+        let stl = &g.mesh;
+        for &node in face {
+            let p = m.nodes[node as usize];
+            assert!(
+                g.faces[id as usize].triangles.iter().any(|&t| {
+                    let [a, b, c] = stl.triangles[t as usize].map(|i| stl.vertices[i as usize]);
+                    let (u, v) = (
+                        [0, 1, 2].map(|k| b[k] - a[k]),
+                        [0, 1, 2].map(|k| c[k] - a[k]),
+                    );
+                    let w = [0, 1, 2].map(|k| p[k] - a[k]);
+                    let n = cross(u, v);
+                    let (uu, vv, uv) = (dot(u, u), dot(v, v), dot(u, v));
+                    let d = uu * vv - uv * uv;
+                    let x = (dot(w, u) * vv - dot(w, v) * uv) / d;
+                    let y = (dot(w, v) * uu - dot(w, u) * uv) / d;
+                    dot(w, n).abs() < 1e-8 && x >= -1e-8 && y >= -1e-8 && x + y <= 1.0 + 1e-8
+                }),
+                "boundary node {node} is not on STL face {id}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -145,9 +212,9 @@ fn cylinder() {
 
 #[test]
 fn bracket() {
-    // Depth 5 keeps this debug test small; upgrade to the production depth for stress tests.
+    // Debug depth 5 keeps this test small; release uses the production depth.
     let params = Params {
-        max_depth: 5,
+        max_depth: if cfg!(debug_assertions) { 5 } else { 12 },
         ..Params::default()
     };
     let (_, m, error) = run("bracket", BRACKET, &params);
@@ -161,4 +228,6 @@ fn deterministic() {
     let (_, b, _) = run("cube", CUBE, &Params::default());
     assert_eq!(a.nodes, b.nodes);
     assert_eq!(a.tets, b.tets);
+    assert_eq!(a.locks, b.locks);
+    assert_eq!(a.boundary_face_ids, b.boundary_face_ids);
 }

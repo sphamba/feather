@@ -1,10 +1,18 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use wasm_bindgen::prelude::*;
 
-use crate::geometry::{Geometry, RenderMesh};
-use crate::mesh::{self, TetMesh};
+use crate::geometry::{Geometry, RenderMesh, render_surface};
+use crate::mesh::{self, Lock, TetMesh};
 use crate::stl::parse;
+
+#[wasm_bindgen]
+extern "C" {
+    pub type MeshProgress;
+
+    #[wasm_bindgen(method, structural, js_name = call)]
+    fn call(this: &MeshProgress, this_arg: &JsValue, stage: &str, pass: u32);
+}
 
 #[wasm_bindgen]
 pub struct Part {
@@ -15,27 +23,23 @@ pub struct Part {
 #[wasm_bindgen]
 pub struct VolumeMesh {
     positions: Vec<f32>,
+    surface_positions: Vec<f32>,
+    surface_normals: Vec<f32>,
+    surface_indices: Vec<u32>,
     tets: Vec<u32>,
     boundary_triangles: Vec<u32>,
     boundary_edges: Vec<u32>,
+    /// Lock-kind and entity-id pairs, two values per node.
+    node_tags: Vec<u32>,
+    boundary_face_ids: Vec<u32>,
     warnings: Vec<String>,
     passes: u32,
 }
 
 impl VolumeMesh {
     fn from_tet_mesh(mesh: &TetMesh) -> Self {
-        let mut faces: BTreeMap<[u32; 3], Vec<[u32; 3]>> = BTreeMap::new();
-        for &[a, b, c, d] in &mesh.tets {
-            for face in [[a, c, b], [a, b, d], [b, c, d], [a, d, c]] {
-                let mut key = face;
-                key.sort_unstable();
-                faces.entry(key).or_default().push(face);
-            }
-        }
-        let boundary_triangles: Vec<[u32; 3]> = faces
-            .into_values()
-            .filter_map(|oriented| (oriented.len() == 1).then_some(oriented[0]))
-            .collect();
+        let boundary_triangles = mesh::boundary_triangles(&mesh.tets);
+        let surface = render_surface(&mesh.nodes, &boundary_triangles, &mesh.boundary_face_ids);
         let mut edges = BTreeSet::new();
         for triangle in &boundary_triangles {
             for mut edge in [
@@ -49,9 +53,23 @@ impl VolumeMesh {
         }
         Self {
             positions: mesh.nodes.iter().flatten().map(|&x| x as f32).collect(),
+            surface_positions: surface.positions,
+            surface_normals: surface.normals,
+            surface_indices: surface.indices,
             tets: mesh.tets.iter().flatten().copied().collect(),
             boundary_triangles: boundary_triangles.iter().flatten().copied().collect(),
             boundary_edges: edges.into_iter().flatten().collect(),
+            node_tags: mesh
+                .locks
+                .iter()
+                .flat_map(|lock| match *lock {
+                    Lock::Free => [0, u32::MAX],
+                    Lock::Corner(id) => [1, id],
+                    Lock::Edge(id) => [2, id],
+                    Lock::Face(id) => [3, id],
+                })
+                .collect(),
+            boundary_face_ids: mesh.boundary_face_ids.clone(),
             warnings: mesh.warnings.clone(),
             passes: mesh.passes,
         }
@@ -63,6 +81,21 @@ impl VolumeMesh {
     #[wasm_bindgen(getter)]
     pub fn positions(&self) -> Vec<f32> {
         self.positions.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = surfacePositions)]
+    pub fn surface_positions(&self) -> Vec<f32> {
+        self.surface_positions.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = surfaceNormals)]
+    pub fn surface_normals(&self) -> Vec<f32> {
+        self.surface_normals.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = surfaceIndices)]
+    pub fn surface_indices(&self) -> Vec<u32> {
+        self.surface_indices.clone()
     }
 
     #[wasm_bindgen(getter)]
@@ -78,6 +111,16 @@ impl VolumeMesh {
     #[wasm_bindgen(getter, js_name = boundaryEdges)]
     pub fn boundary_edges(&self) -> Vec<u32> {
         self.boundary_edges.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = nodeTags)]
+    pub fn node_tags(&self) -> Vec<u32> {
+        self.node_tags.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = boundaryFaceIds)]
+    pub fn boundary_face_ids(&self) -> Vec<u32> {
+        self.boundary_face_ids.clone()
     }
 
     #[wasm_bindgen(getter)]
@@ -111,9 +154,13 @@ pub fn load_stl(bytes: &[u8]) -> Result<Part, JsError> {
 // Ceiling: each getter copies the array into JS. Upgrade: a zero-copy view or a transfer from the Web Worker.
 #[wasm_bindgen]
 impl Part {
-    pub fn mesh(&self) -> Result<VolumeMesh, JsError> {
-        // Ignore progress in this shortcut; upgrade to a caller-provided callback for progress reporting.
-        let mut progress = |_: &str, _: u32| {};
+    pub fn mesh(&self, callback: Option<MeshProgress>) -> Result<VolumeMesh, JsError> {
+        // Cancellation is not available yet; upgrade the progress callback to return a stop flag.
+        let mut progress = |stage: &str, pass: u32| {
+            if let Some(callback) = &callback {
+                callback.call(&JsValue::UNDEFINED, stage, pass);
+            }
+        };
         let mesh = mesh::mesh(
             &self.geometry,
             &mesh::Params::default(),
@@ -176,9 +223,11 @@ mod tests {
     use crate::geometry::{cross, dot, sub};
 
     fn fixture(nodes: Vec<[f64; 3]>, tets: Vec<[u32; 4]>) -> TetMesh {
+        let node_count = nodes.len();
         TetMesh {
             nodes,
-            locks: vec![],
+            locks: vec![Lock::Free; node_count],
+            boundary_face_ids: vec![0; mesh::boundary_triangles(&tets).len()],
             tets,
             warnings: vec!["test warning".into()],
             passes: 3,
@@ -232,6 +281,11 @@ mod tests {
             mesh.boundary_edges,
             vec![0, 1, 0, 2, 0, 3, 1, 2, 1, 3, 2, 3]
         );
+        assert_eq!(
+            mesh.node_tags,
+            vec![0, u32::MAX, 0, u32::MAX, 0, u32::MAX, 0, u32::MAX]
+        );
+        assert_eq!(mesh.boundary_face_ids, vec![0; 4]);
         assert_eq!(mesh.warnings, vec!["test warning"]);
         assert_eq!(mesh.passes, 3);
         assert_eq!(mesh.node_count(), 4);

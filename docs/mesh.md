@@ -167,20 +167,20 @@ Add a conflict for each of these failures:
 
 Stage 8 runs in each pass, between the stuffing and the dihedral angle check of stage 7. The bad tets come mostly from the feature warp and from the cut points near locked nodes.
 
-- [ ] Find the bad tets: minimum dihedral angle less than `θ_quality`, or maximum dihedral angle more than `180° - θ_quality`.
-- [ ] Edge flips (3-2, 4-4 and n-to-m by edge removal) and face flips (2-3) on the bad tets. Do not flip a boundary face or a feature edge chain (a mesh edge with two `Corner` or `Edge` nodes of the same edge).
-- [ ] Smoothing of the nodes of the bad tets: move the node to increase the minimum dihedral angle of its cavity (local optimization with a line search on the gradient). Move a `Free` node anywhere. Move a `Face` node in the tangent plane, then project it to its STL face. Move an `Edge` node along its edge polyline. Do not move a `Corner` node.
-- [ ] Do not accept a change that makes a tet invert, or that makes the minimum dihedral angle of the local cavity smaller.
-- [ ] Repeat flips and smoothing until no change improves the mesh, or for at most `quality_rounds` rounds.
-- [ ] Give the boundary nodes without a lock the level `Face(id)` before the smoothing (see 10.3), so that the smoothing keeps them on the surface.
+- [x] Find the bad tets: minimum dihedral angle less than `θ_quality`, or maximum dihedral angle more than `180° - θ_quality`.
+- [x] Edge flips (3-2, 4-4 and n-to-m by edge removal) and face flips (2-3) on the bad tets. Do not flip a boundary face or a feature edge chain (a mesh edge with two `Corner` or `Edge` nodes of the same edge).
+- [x] Smoothing of the nodes of the bad tets: move the node to increase the minimum dihedral angle of its cavity (local optimization with a line search on the gradient). Move a `Free` node anywhere. Move a `Face` node in the tangent plane, then project it to its STL face. Move an `Edge` node along its edge polyline. Do not move a `Corner` node.
+- [x] Do not accept a change that makes a tet invert, or that makes the minimum dihedral angle of the local cavity smaller.
+- [x] Repeat flips and smoothing until no change improves the mesh, or for at most `quality_rounds` rounds.
+- [x] Give the boundary nodes without a lock the level `Face(id)` before the smoothing (see 10.3), so that the smoothing keeps them on the surface.
 - [ ] Target with the default parameters: no tet below `θ_reject` on the cube, the cylinder and the bracket, and the bracket conflicts are less than before stage 8. Report the min and max dihedral angles, and the time.
-- [ ] The time of stage 8 must stay small compared to the other stages (the bracket first mesh stays at a few seconds in a release build).
+- [x] The time of stage 8 must stay small compared to the other stages (the bracket first mesh stays at a few seconds in a release build).
 
 ### 10.3 Tags
 
-- [ ] Tag each boundary node with its lock level. Tag the remaining boundary nodes with `Face(id)` from the nearest STL triangle (`Geometry::triangle_face`).
-- [ ] Tag each boundary face with its STL face (for supports, loads and skin elements).
-- [ ] Add the node tags and the boundary face tags to `TetMesh`, and to the `VolumeMesh` getters in `crates/core/src/api.rs`.
+- [x] Tag each boundary node with its lock level. Tag the remaining boundary nodes with `Face(id)` from the nearest STL triangle (`Geometry::triangle_face`).
+- [x] Tag each boundary face with its STL face (for supports, loads and skin elements).
+- [x] Add the node tags and the boundary face tags to `TetMesh`, and to the `VolumeMesh` getters in `crates/core/src/api.rs`.
 - [x] Compare the mesh volume with the STL volume. Show a warning if the difference is more than 1 %.
 
 ## 11. Refinement from the results
@@ -225,7 +225,8 @@ Making a new mesh is simpler and more robust than a local refinement of the defo
 | `crates/core/src/api.rs`      | `Part::mesh()`, `VolumeMesh` getters for the viewer |
 
 - [x] Send a progress message after each stage (`mesh()` argument `progress`).
-- [ ] Send the progress messages from `Part::mesh()` to JavaScript, and check for cancellation between the stages (`PLAN.md` section 4).
+- [x] Send the progress messages from `Part::mesh()` to JavaScript (`PLAN.md` section 4).
+- [ ] Check for cancellation between the stages (`PLAN.md` section 4).
 
 ## 14. Tests
 

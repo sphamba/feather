@@ -6,7 +6,9 @@ import { nextTick } from 'vue'
 import type { GeneratedMesh } from '@/mesh'
 import { useProjectStore } from './project'
 
-const core = vi.hoisted(() => ({ meshPart: vi.fn<() => Promise<GeneratedMesh>>() }))
+const core = vi.hoisted(() => ({
+  meshPart: vi.fn<(onProgress?: (stage: string, pass: number) => void) => Promise<GeneratedMesh>>(),
+}))
 
 vi.mock('@/core', async () => {
   const { load_stl } = await import('@wasm')
@@ -29,10 +31,13 @@ const generatedMesh = () => ({
   normals: new Float32Array(12),
   indices: new Uint32Array([0, 1, 2]),
   lineIndices: new Uint32Array([0, 1, 1, 2, 2, 0]),
+  linePositions: new Float32Array(12),
   warnings: ['Small cells remain.'],
   passes: 2,
   nodeCount: 4,
   tetCount: 1,
+  nodeTags: new Uint32Array(8),
+  boundaryFaceIds: new Uint32Array(1),
 })
 
 it('imports an STL file and converts the size to mm', async () => {
@@ -96,6 +101,29 @@ it('ignores a stale mesh response after the part changes', async () => {
   await request
   expect(p.volumeMesh).toBeNull()
   expect(p.meshError).toBe('')
+})
+
+it('shows mesh progress and ignores progress from a stale request', async () => {
+  const p = useProjectStore()
+  let reject!: (error: Error) => void
+  let progress!: (stage: string, pass: number) => void
+  core.meshPart.mockImplementation((onProgress) => {
+    progress = onProgress!
+    return new Promise<GeneratedMesh>((_, fail) => {
+      reject = fail
+    })
+  })
+  await p.importBytes('cube.stl', cube())
+  const request = p.generateMesh()
+  progress('Stuffing', 2)
+  expect(p.meshStage).toBe('Stuffing')
+  expect(p.meshPass).toBe(2)
+  await p.importBytes('new-cube.stl', cube())
+  progress('Quality', 3)
+  expect(p.meshStage).toBe('')
+  expect(p.meshPass).toBe(0)
+  reject(new Error('Stale request'))
+  await request
 })
 
 it('swaps the other two axes when the part turns', () => {

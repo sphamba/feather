@@ -50,7 +50,7 @@ pub fn parse(bytes: &[u8]) -> Result<Mesh, StlError> {
 pub fn orient(mesh: &mut Mesh) {
     let n = mesh.triangles.len();
     let mut adjacent = vec![Vec::new(); n];
-    for (&(a, b), tris) in &edge_triangles(mesh) {
+    for (&(a, b), tris) in &edge_triangles(&mesh.triangles) {
         if let &[t1, t2] = &tris[..] {
             adjacent[t1 as usize].push((t2 as usize, a, b));
             adjacent[t2 as usize].push((t1 as usize, a, b));

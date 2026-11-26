@@ -6,7 +6,7 @@ pub mod size;
 pub mod stuff;
 pub mod warp;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot};
@@ -36,6 +36,8 @@ pub struct Params {
     pub alpha_short: f64,
     pub beta: f64,
     pub lambda: f64,
+    pub theta_quality: f64,
+    pub quality_rounds: u32,
     pub theta_reject: f64,
     pub d_max: f64,
     pub max_depth: u32,
@@ -54,6 +56,8 @@ impl Default for Params {
             alpha_short: 0.41189,
             beta: 0.6,
             lambda: 4.0,
+            theta_quality: 15.0,
+            quality_rounds: 10,
             theta_reject: 2.0,
             d_max: 0.1,
             max_depth: 12,
@@ -65,9 +69,12 @@ impl Default for Params {
 
 pub struct TetMesh {
     pub nodes: Vec<Point>,
+    /// Node tags and movement constraints.
     pub locks: Vec<Lock>,
     /// Positively oriented.
     pub tets: Vec<[u32; 4]>,
+    /// STL face ids, aligned with `boundary_triangles(&tets)`.
+    pub boundary_face_ids: Vec<u32>,
     pub warnings: Vec<String>,
     pub passes: u32,
 }
@@ -114,7 +121,23 @@ impl Targets {
     }
 }
 
-/// Stages 1 to 7 of docs/mesh.md, with the pass loop of section 1.
+/// Outward boundary triangles in a deterministic order.
+pub fn boundary_triangles(tets: &[[u32; 4]]) -> Vec<[u32; 3]> {
+    let mut faces: BTreeMap<[u32; 3], Vec<[u32; 3]>> = BTreeMap::new();
+    for &[a, b, c, d] in tets {
+        for face in [[a, c, b], [a, b, d], [b, c, d], [a, d, c]] {
+            let mut key = face;
+            key.sort_unstable();
+            faces.entry(key).or_default().push(face);
+        }
+    }
+    faces
+        .into_values()
+        .filter_map(|oriented| (oriented.len() == 1).then_some(oriented[0]))
+        .collect()
+}
+
+/// Stages 1 to 9 of docs/mesh.md, with the pass loop of section 1.
 pub fn mesh(
     geometry: &Geometry,
     params: &Params,
@@ -159,7 +182,7 @@ pub fn mesh(
     // Continuation uses only signs, so it does not need closest-point distances.
     let f = |p: Point| bvh.winding_number(stl, p) - 0.5;
     let mut pass = 0;
-    let (stuffed, conflicts) = loop {
+    let (stuffed, conflicts, boundary_face_ids) = loop {
         pass += 1;
         progress("octree", pass);
         // The first mesh uses at most 64 cells per axis; result fields enable the configured depth.
@@ -186,7 +209,7 @@ pub fn mesh(
         progress("feature warp", pass);
         let warp = warp::warp(&lattice, &nodes, &segments, params.beta, params.lambda);
         progress("stuffing", pass);
-        let stuffed = stuff::stuff(
+        let mut stuffed = stuff::stuff(
             &lattice,
             geometry,
             &bvh,
@@ -194,6 +217,38 @@ pub fn mesh(
             params.alpha_long,
             params.alpha_short,
         );
+        progress("tags", pass);
+        for face in boundary_triangles(&stuffed.tets) {
+            for i in face {
+                if stuffed.locks[i as usize] == Lock::Free {
+                    let closest = bvh.closest(stl, stuffed.nodes[i as usize]);
+                    stuffed.locks[i as usize] =
+                        Lock::Face(geometry.triangle_face[closest.2 as usize]);
+                }
+            }
+        }
+        progress("quality", pass);
+        quality::improve(
+            &mut stuffed.nodes,
+            &mut stuffed.locks,
+            &mut stuffed.tets,
+            geometry,
+            &bvh,
+            params,
+        );
+        let boundary_face_ids = boundary_triangles(&stuffed.tets)
+            .into_iter()
+            .map(|face| {
+                let center = [0, 1, 2].map(|k| {
+                    face.iter()
+                        .map(|&i| stuffed.nodes[i as usize][k])
+                        .sum::<f64>()
+                        / 3.0
+                });
+                let closest = bvh.closest(stl, center);
+                geometry.triangle_face[closest.2 as usize]
+            })
+            .collect();
         progress("verification", pass);
         let leaf = |p: Point| octree.leaf_containing(p).map_or(width, |l| l.1);
         let mut conflicts = warp.conflicts;
@@ -207,7 +262,7 @@ pub fn mesh(
             leaf,
         ));
         if conflicts.is_empty() || pass >= params.max_passes {
-            break (stuffed, conflicts);
+            break (stuffed, conflicts, boundary_face_ids);
         }
         let finest = width / (1u64 << max_depth) as f64;
         let mut can_refine = false;
@@ -228,7 +283,7 @@ pub fn mesh(
             }
         }
         if !can_refine {
-            break (stuffed, conflicts);
+            break (stuffed, conflicts, boundary_face_ids);
         }
     };
     let mut warnings = vec![];
@@ -258,6 +313,7 @@ pub fn mesh(
         nodes: stuffed.nodes,
         locks: stuffed.locks,
         tets: stuffed.tets,
+        boundary_face_ids,
         warnings,
         passes: pass,
     })

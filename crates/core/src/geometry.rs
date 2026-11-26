@@ -69,18 +69,18 @@ pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-pub(crate) fn triangle_normals(mesh: &Mesh) -> Vec<[f64; 3]> {
-    let p = |i: u32| mesh.vertices[i as usize];
-    mesh.triangles
+pub(crate) fn triangle_normals(positions: &[[f64; 3]], triangles: &[[u32; 3]]) -> Vec<[f64; 3]> {
+    let p = |i: u32| positions[i as usize];
+    triangles
         .iter()
         .map(|&[a, b, c]| unit(cross(sub(p(b), p(a)), sub(p(c), p(a)))))
         .collect()
 }
 
 /// Undirected mesh edge `(min, max)` -> incident triangles.
-pub(crate) fn edge_triangles(mesh: &Mesh) -> BTreeMap<(u32, u32), Vec<u32>> {
+pub(crate) fn edge_triangles(triangles: &[[u32; 3]]) -> BTreeMap<(u32, u32), Vec<u32>> {
     let mut map: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
-    for (t, tri) in mesh.triangles.iter().enumerate() {
+    for (t, tri) in triangles.iter().enumerate() {
         for k in 0..3 {
             let (a, b) = (tri[k], tri[(k + 1) % 3]);
             map.entry((a.min(b), a.max(b))).or_default().push(t as u32);
@@ -89,11 +89,83 @@ pub(crate) fn edge_triangles(mesh: &Mesh) -> BTreeMap<(u32, u32), Vec<u32>> {
     map
 }
 
+/// Splits render vertices at STL faces. Normals are angle-weighted inside each face.
+pub fn render_surface(
+    positions: &[[f64; 3]],
+    triangles: &[[u32; 3]],
+    triangle_face: &[u32],
+) -> RenderMesh {
+    let p = |i: u32| positions[i as usize];
+    let normals = triangle_normals(positions, triangles);
+    let cos_face = FACE_ANGLE_DEG.to_radians().cos();
+    let corner = |t: u32, v: u32| {
+        3 * t as usize + triangles[t as usize].iter().position(|&w| w == v).unwrap()
+    };
+    let mut parent: Vec<usize> = (0..3 * triangles.len()).collect();
+    fn find(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for (&(a, b), tris) in &edge_triangles(triangles) {
+        if let &[t1, t2] = &tris[..]
+            && triangle_face[t1 as usize] == triangle_face[t2 as usize]
+            && dot(normals[t1 as usize], normals[t2 as usize]) >= cos_face
+        {
+            for v in [a, b] {
+                let (r1, r2) = (
+                    find(&mut parent, corner(t1, v)),
+                    find(&mut parent, corner(t2, v)),
+                );
+                parent[r1] = r2;
+            }
+        }
+    }
+
+    let mut out = RenderMesh {
+        positions: Vec::new(),
+        normals: Vec::new(),
+        indices: Vec::with_capacity(3 * triangles.len()),
+        face_ids: Vec::new(),
+        edge_positions: Vec::new(),
+        edge_ids: Vec::new(),
+    };
+    let mut render_vertex = vec![u32::MAX; parent.len()];
+    let mut sums: Vec<[f64; 3]> = Vec::new();
+    for (t, tri) in triangles.iter().enumerate() {
+        for k in 0..3 {
+            let root = find(&mut parent, 3 * t + k);
+            if render_vertex[root] == u32::MAX {
+                render_vertex[root] = sums.len() as u32;
+                sums.push([0.0; 3]);
+                out.positions.extend(p(tri[k]).map(|c| c as f32));
+                out.face_ids.push(triangle_face[t]);
+            }
+            let r = render_vertex[root];
+            out.indices.push(r);
+            let e1 = sub(p(tri[(k + 1) % 3]), p(tri[k]));
+            let e2 = sub(p(tri[(k + 2) % 3]), p(tri[k]));
+            let angle = dot(cross(e1, e2), cross(e1, e2)).sqrt().atan2(dot(e1, e2));
+            let s = &mut sums[r as usize];
+            for i in 0..3 {
+                s[i] += angle * normals[t][i];
+            }
+        }
+    }
+    out.normals = sums
+        .into_iter()
+        .flat_map(|s| unit(s).map(|c| c as f32))
+        .collect();
+    out
+}
+
 impl Geometry {
     pub fn from_mesh(mesh: Mesh) -> Self {
         let p = |i: u32| mesh.vertices[i as usize];
-        let normals = triangle_normals(&mesh);
-        let edge_triangles = edge_triangles(&mesh);
+        let normals = triangle_normals(&mesh.vertices, &mesh.triangles);
+        let edge_triangles = edge_triangles(&mesh.triangles);
 
         let cos_face = FACE_ANGLE_DEG.to_radians().cos();
         let mut neighbours = vec![Vec::new(); mesh.triangles.len()];
@@ -208,75 +280,12 @@ impl Geometry {
     }
 
     pub fn render(&self) -> RenderMesh {
-        let mesh = &self.mesh;
-        let p = |i: u32| mesh.vertices[i as usize];
-        let normals = triangle_normals(mesh);
-        let cos_face = FACE_ANGLE_DEG.to_radians().cos();
-        let corner = |t: u32, v: u32| {
-            3 * t as usize
-                + mesh.triangles[t as usize]
-                    .iter()
-                    .position(|&w| w == v)
-                    .unwrap()
-        };
-        let mut parent: Vec<usize> = (0..3 * mesh.triangles.len()).collect();
-        fn find(parent: &mut [usize], mut i: usize) -> usize {
-            while parent[i] != i {
-                parent[i] = parent[parent[i]];
-                i = parent[i];
-            }
-            i
-        }
-        for (&(a, b), tris) in &edge_triangles(mesh) {
-            if let &[t1, t2] = &tris[..]
-                && self.triangle_face[t1 as usize] == self.triangle_face[t2 as usize]
-                && dot(normals[t1 as usize], normals[t2 as usize]) >= cos_face
-            {
-                for v in [a, b] {
-                    let (r1, r2) = (
-                        find(&mut parent, corner(t1, v)),
-                        find(&mut parent, corner(t2, v)),
-                    );
-                    parent[r1] = r2;
-                }
-            }
-        }
-
-        let mut out = RenderMesh {
-            positions: Vec::new(),
-            normals: Vec::new(),
-            indices: Vec::with_capacity(3 * mesh.triangles.len()),
-            face_ids: Vec::new(),
-            edge_positions: Vec::new(),
-            edge_ids: Vec::new(),
-        };
-        let mut render_vertex = vec![u32::MAX; parent.len()];
-        let mut sums: Vec<[f64; 3]> = Vec::new();
-        for (t, tri) in mesh.triangles.iter().enumerate() {
-            for k in 0..3 {
-                let root = find(&mut parent, 3 * t + k);
-                if render_vertex[root] == u32::MAX {
-                    render_vertex[root] = sums.len() as u32;
-                    sums.push([0.0; 3]);
-                    out.positions.extend(p(tri[k]).map(|c| c as f32));
-                    out.face_ids.push(self.triangle_face[t]);
-                }
-                let r = render_vertex[root];
-                out.indices.push(r);
-                let e1 = sub(p(tri[(k + 1) % 3]), p(tri[k]));
-                let e2 = sub(p(tri[(k + 2) % 3]), p(tri[k]));
-                let angle = dot(cross(e1, e2), cross(e1, e2)).sqrt().atan2(dot(e1, e2));
-                let s = &mut sums[r as usize];
-                for i in 0..3 {
-                    s[i] += angle * normals[t][i];
-                }
-            }
-        }
-        out.normals = sums
-            .into_iter()
-            .flat_map(|s| unit(s).map(|c| c as f32))
-            .collect();
-
+        let mut out = render_surface(
+            &self.mesh.vertices,
+            &self.mesh.triangles,
+            &self.triangle_face,
+        );
+        let p = |i: u32| self.mesh.vertices[i as usize];
         for (id, edge) in self.edges.iter().enumerate() {
             for w in edge.points.windows(2) {
                 out.edge_positions
@@ -285,5 +294,30 @@ impl Geometry {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_surface;
+
+    #[test]
+    fn surface_vertices_split_at_stl_faces() {
+        let positions = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+        ];
+        let triangles = [[0, 1, 2], [0, 3, 1]];
+        let merged = render_surface(&positions, &triangles, &[0, 0]);
+        let split = render_surface(&positions, &triangles, &[0, 1]);
+        assert_eq!(merged.positions.len(), 12);
+        assert_eq!(
+            merged.normals,
+            vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+        );
+        assert_eq!(split.positions.len(), 18);
+        assert_eq!(split.indices, vec![0, 1, 2, 3, 4, 5]);
     }
 }
