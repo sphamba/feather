@@ -1,0 +1,146 @@
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+use super::Point;
+use crate::geometry::bvh::{Bvh, local_thickness};
+use crate::geometry::{Geometry, cross, dot, edge_triangles, sub, triangle_normals};
+
+/// Target element size on a uniform background grid of nodes.
+pub struct SizeField {
+    lo: Point,
+    cell: f64,
+    n: [usize; 3],
+    h: Vec<f64>,
+}
+
+impl SizeField {
+    /// h(x) = min(h_global, thickness, curvature radius * k_curv, results(x)), gradient-limited with ratio g (h(y) <= h(x) + (g-1)|y-x|).
+    /// The first mesh uses twice the thickness; result-driven meshing uses half the thickness.
+    pub fn new(
+        geometry: &Geometry,
+        bvh: &Bvh,
+        h_global: f64,
+        k_curv: f64,
+        g: f64,
+        results: Option<&dyn Fn(Point) -> f64>,
+    ) -> Self {
+        let mesh = &geometry.mesh;
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in &mesh.vertices {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        if mesh.vertices.is_empty() {
+            (lo, hi) = ([0.0; 3], [0.0; 3]);
+        }
+        let ext = [0, 1, 2].map(|k| hi[k] - lo[k]);
+        let (min_ext, max_ext) = (
+            ext.iter().copied().fold(f64::INFINITY, f64::min),
+            ext.iter().copied().fold(0.0, f64::max),
+        );
+        // Ceiling: at most 64 cells per axis, so grading finer than bbox/64 is smeared. Upgrade: store h on the octree leaves.
+        let cell = (min_ext / 32.0).max(max_ext / 64.0);
+        let cell = if cell > 0.0 { cell } else { 1.0 };
+        let n = ext.map(|e| ((e / cell - 1e-9).ceil().max(1.0)) as usize + 1);
+        let index = |i: [usize; 3]| i[0] + n[0] * (i[1] + n[1] * i[2]);
+        let node = |i: usize| [i % n[0], i / n[0] % n[1], i / (n[0] * n[1])];
+        let position = |i: [usize; 3]| [0, 1, 2].map(|k| lo[k] + cell * i[k] as f64);
+
+        let mut h = vec![h_global; n[0] * n[1] * n[2]];
+        if let Some(r) = results {
+            for (i, v) in h.iter_mut().enumerate() {
+                *v = v.min(r(position(node(i))));
+            }
+        }
+
+        let p = |i: u32| mesh.vertices[i as usize];
+        let thickness_scale = if results.is_none() { 2.0 } else { 0.5 };
+        let mut source: Vec<f64> = local_thickness(mesh, bvh)
+            .iter()
+            .map(|t| t * thickness_scale)
+            .collect();
+        let normals = triangle_normals(mesh);
+        let area2 = |t: u32| {
+            let [a, b, c] = mesh.triangles[t as usize].map(p);
+            dot(cross(sub(b, a), sub(c, a)), cross(sub(b, a), sub(c, a))).sqrt()
+        };
+        for (&(a, b), tris) in &edge_triangles(mesh) {
+            let &[t0, t1] = &tris[..] else { continue };
+            if geometry.triangle_face[t0 as usize] != geometry.triangle_face[t1 as usize] {
+                continue;
+            }
+            let angle = dot(normals[t0 as usize], normals[t1 as usize])
+                .clamp(-1.0, 1.0)
+                .acos();
+            if angle > 0.0 {
+                let len = dot(sub(p(b), p(a)), sub(p(b), p(a))).sqrt();
+                let radius = (area2(t0) + area2(t1)) / (2.0 * len) / angle;
+                for v in [a, b] {
+                    source[v as usize] = source[v as usize].min(radius * k_curv);
+                }
+            }
+        }
+        for (v, &s) in source.iter().enumerate() {
+            if s < f64::INFINITY {
+                let c = [0, 1, 2].map(|k| {
+                    (((p(v as u32)[k] - lo[k]) / cell).floor().max(0.0) as usize).min(n[k] - 2)
+                });
+                for corner in 0..8 {
+                    let j = index([0, 1, 2].map(|k| c[k] + (corner >> k & 1)));
+                    h[j] = h[j].min(s);
+                }
+            }
+        }
+
+        let mut heap: BinaryHeap<_> = h
+            .iter()
+            .enumerate()
+            .map(|(i, v)| Reverse((v.to_bits(), i)))
+            .collect();
+        while let Some(Reverse((bits, i))) = heap.pop() {
+            if bits != h[i].to_bits() {
+                continue;
+            }
+            let c = node(i);
+            for d in 0..27 {
+                let o = [d % 3, d / 3 % 3, d / 9].map(|x| x as isize - 1);
+                let nb = [0, 1, 2].map(|k| c[k] as isize + o[k]);
+                if o == [0; 3] || (0..3).any(|k| nb[k] < 0 || nb[k] >= n[k] as isize) {
+                    continue;
+                }
+                let j = index(nb.map(|x| x as usize));
+                let cand = h[i]
+                    + (g - 1.0) * cell * ((o[0] * o[0] + o[1] * o[1] + o[2] * o[2]) as f64).sqrt();
+                if cand < h[j] {
+                    h[j] = cand;
+                    heap.push(Reverse((cand.to_bits(), j)));
+                }
+            }
+        }
+        SizeField { lo, cell, n, h }
+    }
+
+    /// Trilinear interpolation, clamped to the grid.
+    pub fn at(&self, p: Point) -> f64 {
+        let (mut i, mut t) = ([0; 3], [0.0; 3]);
+        for k in 0..3 {
+            let u = ((p[k] - self.lo[k]) / self.cell).clamp(0.0, (self.n[k] - 1) as f64);
+            let f = u.floor().min((self.n[k] - 2) as f64);
+            (i[k], t[k]) = (f as usize, u - f);
+        }
+        let mut sum = 0.0;
+        for corner in 0..8 {
+            let b = [0, 1, 2].map(|k| corner >> k & 1);
+            let w: f64 = (0..3)
+                .map(|k| if b[k] == 1 { t[k] } else { 1.0 - t[k] })
+                .product();
+            if w > 0.0 {
+                sum +=
+                    w * self.h[i[0] + b[0] + self.n[0] * (i[1] + b[1] + self.n[1] * (i[2] + b[2]))];
+            }
+        }
+        sum
+    }
+}

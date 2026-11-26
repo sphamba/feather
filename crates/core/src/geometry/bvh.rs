@@ -1,0 +1,377 @@
+use std::f64::consts::PI;
+
+use super::{cross, dot, sub, unit};
+use crate::stl::Mesh;
+
+type Point = [f64; 3];
+
+const LEAF_SIZE: usize = 4;
+/// Barill et al. 2018 accuracy parameter.
+const BETA: f64 = 2.0;
+const BARY_EPS: f64 = 1e-12;
+
+fn add(a: Point, b: Point) -> Point {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn scale(a: Point, s: f64) -> Point {
+    a.map(|c| c * s)
+}
+
+fn norm2(a: Point) -> f64 {
+    dot(a, a)
+}
+
+struct Node {
+    lo: Point,
+    hi: Point,
+    /// Far-field winding number data: area-weighted centroid, sum of area vectors `n`,
+    /// first moment `sum n (x - center)^T` and enclosing radius.
+    center: Point,
+    area: Point,
+    moment: [Point; 3],
+    radius: f64,
+    start: u32,
+    end: u32,
+    /// Index of the first child, the second is `left + 1`. 0 for a leaf.
+    left: u32,
+}
+
+pub struct Bvh {
+    nodes: Vec<Node>,
+    tris: Vec<u32>,
+    diag: f64,
+}
+
+fn corners(mesh: &Mesh, t: u32) -> [Point; 3] {
+    mesh.triangles[t as usize].map(|v| mesh.vertices[v as usize])
+}
+
+fn make_node(mesh: &Mesh, tris: &[u32], start: usize, end: usize) -> Node {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    let (mut area, mut weighted, mut total, mut mean) = ([0.0; 3], [0.0; 3], 0.0, [0.0; 3]);
+    for &t in &tris[start..end] {
+        let [a, b, c] = corners(mesh, t);
+        for p in [a, b, c] {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let n = scale(cross(sub(b, a), sub(c, a)), 0.5);
+        let s = norm2(n).sqrt();
+        let g = scale(add(add(a, b), c), 1.0 / 3.0);
+        area = add(area, n);
+        weighted = add(weighted, scale(g, s));
+        total += s;
+        mean = add(mean, g);
+    }
+    let center = if total > 0.0 {
+        scale(weighted, 1.0 / total)
+    } else {
+        scale(mean, 1.0 / (end - start).max(1) as f64)
+    };
+    let mut moment = [[0.0; 3]; 3];
+    for &t in &tris[start..end] {
+        let [a, b, c] = corners(mesh, t);
+        let n = scale(cross(sub(b, a), sub(c, a)), 0.5);
+        let g = sub(scale(add(add(a, b), c), 1.0 / 3.0), center);
+        for i in 0..3 {
+            moment[i] = add(moment[i], scale(g, n[i]));
+        }
+    }
+    let radius = tris[start..end]
+        .iter()
+        .flat_map(|&t| corners(mesh, t))
+        .map(|p| norm2(sub(p, center)))
+        .fold(0.0, f64::max)
+        .sqrt();
+    Node {
+        lo,
+        hi,
+        center,
+        area,
+        moment,
+        radius,
+        start: start as u32,
+        end: end as u32,
+        left: 0,
+    }
+}
+
+/// Ericson, Real-Time Collision Detection, 5.1.5.
+fn closest_on_triangle(p: Point, a: Point, b: Point, c: Point) -> Point {
+    let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
+    let (d1, d2) = (dot(ab, ap), dot(ac, ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let bp = sub(p, b);
+    let (d3, d4) = (dot(ab, bp), dot(ac, bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return add(a, scale(ab, d1 / (d1 - d3)));
+    }
+    let cp = sub(p, c);
+    let (d5, d6) = (dot(ab, cp), dot(ac, cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return add(a, scale(ac, d2 / (d2 - d6)));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return add(b, scale(sub(c, b), w));
+    }
+    let denom = 1.0 / (va + vb + vc);
+    add(a, add(scale(ab, vb * denom), scale(ac, vc * denom)))
+}
+
+/// Möller-Trumbore. Returns the line parameter `t` (in units of `d`), edges inclusive.
+fn intersect(o: Point, d: Point, [a, b, c]: [Point; 3]) -> Option<f64> {
+    let (e1, e2) = (sub(b, a), sub(c, a));
+    let pv = cross(d, e2);
+    let det = dot(e1, pv);
+    if det == 0.0 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let s = sub(o, a);
+    let u = dot(s, pv) * inv;
+    if !(-BARY_EPS..=1.0 + BARY_EPS).contains(&u) {
+        return None;
+    }
+    let q = cross(s, e1);
+    let v = dot(d, q) * inv;
+    if v < -BARY_EPS || u + v > 1.0 + BARY_EPS {
+        return None;
+    }
+    Some(dot(e2, q) * inv)
+}
+
+/// Van Oosterom-Strackee signed solid angle, positive when `q` is behind the triangle.
+fn solid_angle(q: Point, [a, b, c]: [Point; 3]) -> f64 {
+    let (a, b, c) = (sub(a, q), sub(b, q), sub(c, q));
+    let (la, lb, lc) = (norm2(a).sqrt(), norm2(b).sqrt(), norm2(c).sqrt());
+    let det = dot(a, cross(b, c));
+    let den = la * lb * lc + dot(a, b) * lc + dot(a, c) * lb + dot(b, c) * la;
+    2.0 * det.atan2(den)
+}
+
+fn box_dist2(n: &Node, p: Point) -> f64 {
+    (0..3)
+        .map(|k| (n.lo[k] - p[k]).max(p[k] - n.hi[k]).max(0.0).powi(2))
+        .sum()
+}
+
+/// Entry parameter of the line `o + t d` into the box within `[t0, t1]`, or `None`.
+fn box_entry(n: &Node, o: Point, d: Point, mut t0: f64, mut t1: f64) -> Option<f64> {
+    for k in 0..3 {
+        if d[k] == 0.0 {
+            if o[k] < n.lo[k] || o[k] > n.hi[k] {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = ((n.lo[k] - o[k]) / d[k], (n.hi[k] - o[k]) / d[k]);
+        let pad = 1e-12 * (b - a).abs().max(1.0);
+        t0 = t0.max(a.min(b) - pad);
+        t1 = t1.min(a.max(b) + pad);
+    }
+    (t0 <= t1).then_some(t0)
+}
+
+impl Bvh {
+    pub fn new(mesh: &Mesh) -> Self {
+        let mut tris: Vec<u32> = (0..mesh.triangles.len() as u32).collect();
+        let centroid = |t: u32| {
+            let [a, b, c] = corners(mesh, t);
+            scale(add(add(a, b), c), 1.0 / 3.0)
+        };
+        let mut nodes = vec![make_node(mesh, &tris, 0, tris.len())];
+        let mut stack = vec![0];
+        while let Some(i) = stack.pop() {
+            let (s, e) = (nodes[i].start as usize, nodes[i].end as usize);
+            if e - s <= LEAF_SIZE {
+                continue;
+            }
+            let mut lo = [f64::INFINITY; 3];
+            let mut hi = [f64::NEG_INFINITY; 3];
+            for &t in &tris[s..e] {
+                let g = centroid(t);
+                for k in 0..3 {
+                    lo[k] = lo[k].min(g[k]);
+                    hi[k] = hi[k].max(g[k]);
+                }
+            }
+            let axis = (0..3)
+                .max_by(|&a, &b| (hi[a] - lo[a]).total_cmp(&(hi[b] - lo[b])))
+                .unwrap();
+            let mid = (s + e) / 2;
+            tris[s..e].select_nth_unstable_by(mid - s, |&a, &b| {
+                centroid(a)[axis].total_cmp(&centroid(b)[axis])
+            });
+            nodes[i].left = nodes.len() as u32;
+            stack.extend([nodes.len(), nodes.len() + 1]);
+            nodes.push(make_node(mesh, &tris, s, mid));
+            nodes.push(make_node(mesh, &tris, mid, e));
+        }
+        let diag = norm2(sub(nodes[0].hi, nodes[0].lo)).sqrt();
+        Bvh {
+            nodes,
+            tris,
+            diag: if diag.is_finite() { diag } else { 0.0 },
+        }
+    }
+
+    /// Depth-first traversal. `f` gets each visited node and, for a leaf, its triangles.
+    /// It returns `true` to visit the children of an inner node.
+    fn traverse(&self, mut f: impl FnMut(&Node, &[u32]) -> bool) {
+        let mut stack = vec![0u32];
+        while let Some(i) = stack.pop() {
+            let n = &self.nodes[i as usize];
+            let leaf = n.left == 0;
+            let tris = if leaf {
+                &self.tris[n.start as usize..n.end as usize]
+            } else {
+                &[]
+            };
+            if f(n, tris) && !leaf {
+                stack.extend([n.left, n.left + 1]);
+            }
+        }
+    }
+
+    /// Nearest surface point: (distance, closest point, triangle index).
+    pub fn closest(&self, mesh: &Mesh, p: Point) -> (f64, Point, u32) {
+        let mut best = (f64::INFINITY, p, u32::MAX);
+        self.traverse(|n, tris| {
+            if box_dist2(n, p) > best.0 {
+                return false;
+            }
+            for &t in tris {
+                let [a, b, c] = corners(mesh, t);
+                let q = closest_on_triangle(p, a, b, c);
+                let d2 = norm2(sub(q, p));
+                if d2 < best.0 {
+                    best = (d2, q, t);
+                }
+            }
+            true
+        });
+        (best.0.sqrt(), best.1, best.2)
+    }
+
+    /// All intersections of the segment `a -> b`: (t in [0, 1], triangle), sorted by t,
+    /// with the duplicates at shared edges and vertices merged.
+    pub fn segment_hits(&self, mesh: &Mesh, a: Point, b: Point) -> Vec<(f64, u32)> {
+        let d = sub(b, a);
+        let mut hits = Vec::new();
+        self.traverse(|n, tris| {
+            if box_entry(n, a, d, 0.0, 1.0).is_none() {
+                return false;
+            }
+            for &t in tris {
+                if let Some(s) = intersect(a, d, corners(mesh, t))
+                    && (0.0..=1.0).contains(&s)
+                {
+                    hits.push((s, t));
+                }
+            }
+            true
+        });
+        hits.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        hits.dedup_by(|x, y| (x.0 - y.0).abs() < 1e-12);
+        hits
+    }
+
+    /// First hit of the ray `o + t d` with `t > eps`: (t, triangle).
+    pub fn ray(&self, mesh: &Mesh, o: Point, d: Point) -> Option<(f64, u32)> {
+        let eps = 1e-9 * self.diag / norm2(d).sqrt();
+        let mut best: Option<(f64, u32)> = None;
+        self.traverse(|n, tris| {
+            let far = best.map_or(f64::INFINITY, |b| b.0);
+            if box_entry(n, o, d, eps, far).is_none() {
+                return false;
+            }
+            for &t in tris {
+                if let Some(s) = intersect(o, d, corners(mesh, t))
+                    && s > eps
+                    && best.is_none_or(|b| s < b.0)
+                {
+                    best = Some((s, t));
+                }
+            }
+            true
+        });
+        best
+    }
+
+    /// Generalized winding number (Jacobson 2013) with the hierarchical evaluation of
+    /// Barill et al. 2018 (first-order expansion for nodes farther than `BETA` times their radius).
+    pub fn winding_number(&self, mesh: &Mesh, p: Point) -> f64 {
+        let root = &self.nodes[0];
+        if (0..3).any(|k| p[k] < root.lo[k] || p[k] > root.hi[k]) {
+            return 0.0;
+        }
+        let mut w = 0.0;
+        self.traverse(|n, tris| {
+            let r = sub(n.center, p);
+            let d2 = norm2(r);
+            if d2 > (BETA * n.radius).powi(2) {
+                let m = &n.moment;
+                let trace = m[0][0] + m[1][1] + m[2][2];
+                let rmr = (0..3).map(|i| r[i] * dot(m[i], r)).sum::<f64>();
+                w += (dot(r, n.area) + trace - 3.0 * rmr / d2) / d2.powf(1.5);
+                return false;
+            }
+            w += tris
+                .iter()
+                .map(|&t| solid_angle(p, corners(mesh, t)))
+                .sum::<f64>();
+            true
+        });
+        w / (4.0 * PI)
+    }
+
+    /// Signed distance, positive inside (winding number > 0.5).
+    pub fn signed_distance(&self, mesh: &Mesh, p: Point) -> f64 {
+        let d = self.closest(mesh, p).0;
+        if self.winding_number(mesh, p) > 0.5 {
+            d
+        } else {
+            -d
+        }
+    }
+}
+
+/// Local thickness per mesh vertex: distance to the first hit of the ray along the inward
+/// area-weighted vertex normal, `f64::INFINITY` if no hit.
+pub fn local_thickness(mesh: &Mesh, bvh: &Bvh) -> Vec<f64> {
+    let mut normals = vec![[0.0; 3]; mesh.vertices.len()];
+    for (t, tri) in mesh.triangles.iter().enumerate() {
+        let [a, b, c] = corners(mesh, t as u32);
+        let n = cross(sub(b, a), sub(c, a));
+        for &v in tri {
+            normals[v as usize] = add(normals[v as usize], n);
+        }
+    }
+    mesh.vertices
+        .iter()
+        .zip(normals)
+        .map(|(&p, n)| {
+            if norm2(n) == 0.0 {
+                return f64::INFINITY;
+            }
+            bvh.ray(mesh, p, scale(unit(n), -1.0))
+                .map_or(f64::INFINITY, |h| h.0)
+        })
+        .collect()
+}

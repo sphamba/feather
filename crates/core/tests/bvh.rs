@@ -1,0 +1,140 @@
+use feather_core::geometry::bvh::{Bvh, local_thickness};
+use feather_core::stl::{Mesh, parse};
+
+const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
+const CYLINDER: &[u8] = include_bytes!("../../../assets/cylinder.stl");
+const BRACKET: &[u8] = include_bytes!("../../../assets/bracket.stl");
+
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+fn bounds(mesh: &Mesh) -> ([f64; 3], [f64; 3]) {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in &mesh.vertices {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    (lo, hi)
+}
+
+/// Points in the bounding box enlarged by 20 % on each side.
+fn points(mesh: &Mesh, n: usize) -> Vec<[f64; 3]> {
+    let (lo, hi) = bounds(mesh);
+    let mut rng = Lcg(42);
+    (0..n)
+        .map(|_| [0, 1, 2].map(|k| lo[k] + (hi[k] - lo[k]) * (1.4 * rng.next() - 0.2)))
+        .collect()
+}
+
+fn exact_winding(mesh: &Mesh, q: [f64; 3]) -> f64 {
+    let sub = |a: [f64; 3]| [a[0] - q[0], a[1] - q[1], a[2] - q[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let len = |a: [f64; 3]| dot(a, a).sqrt();
+    mesh.triangles
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|v| sub(mesh.vertices[v as usize]));
+            let bc = [
+                b[1] * c[2] - b[2] * c[1],
+                b[2] * c[0] - b[0] * c[2],
+                b[0] * c[1] - b[1] * c[0],
+            ];
+            let den = len(a) * len(b) * len(c)
+                + dot(a, b) * len(c)
+                + dot(a, c) * len(b)
+                + dot(b, c) * len(a);
+            2.0 * dot(a, bc).atan2(den)
+        })
+        .sum::<f64>()
+        / (4.0 * std::f64::consts::PI)
+}
+
+fn check(bytes: &[u8]) {
+    let mesh = parse(bytes).unwrap();
+    let bvh = Bvh::new(&mesh);
+    let (lo, hi) = bounds(&mesh);
+    let far = [0, 1, 2].map(|k| hi[k] + 2.0 * (hi[k] - lo[k]) + 0.123);
+    let mut inside = 0;
+    for p in points(&mesh, 200) {
+        let (d, q, t) = bvh.closest(&mesh, p);
+        let brute = (0..mesh.triangles.len())
+            .map(|i| {
+                let single = Mesh {
+                    vertices: mesh.vertices.clone(),
+                    triangles: vec![mesh.triangles[i]],
+                };
+                Bvh::new(&single).closest(&single, p).0
+            })
+            .fold(f64::INFINITY, f64::min);
+        assert!((d - brute).abs() <= 1e-12 * (1.0 + brute), "{d} {brute}");
+        let dq = (0..3).map(|k| (q[k] - p[k]).powi(2)).sum::<f64>().sqrt();
+        assert!((dq - d).abs() <= 1e-12 * (1.0 + d) && (t as usize) < mesh.triangles.len());
+
+        let w = bvh.winding_number(&mesh, p);
+        let exact = exact_winding(&mesh, p);
+        assert!((w - exact).abs() < 1e-2, "{w} {exact}");
+        let parity = bvh.segment_hits(&mesh, p, far).len() % 2 == 1;
+        assert!(
+            (exact - if parity { 1.0 } else { 0.0 }).abs() < 1e-6,
+            "{exact}"
+        );
+        inside += parity as usize;
+
+        let s = bvh.signed_distance(&mesh, p);
+        assert_eq!(s, if parity { d } else { -d });
+    }
+    assert!(inside > 10 && inside < 190, "{inside}");
+}
+
+#[test]
+fn cube() {
+    check(CUBE);
+}
+
+#[test]
+fn cylinder() {
+    check(CYLINDER);
+}
+
+#[test]
+fn bracket() {
+    check(BRACKET);
+}
+
+#[test]
+fn cube_queries() {
+    let mesh = parse(CUBE).unwrap();
+    let bvh = Bvh::new(&mesh);
+    let hits = bvh.segment_hits(&mesh, [-3.0, 0.2, 0.3], [3.0, 0.2, 0.3]);
+    let t: Vec<f64> = hits.iter().map(|h| h.0).collect();
+    assert_eq!(t.len(), 2);
+    assert!((t[0] - 1.0 / 3.0).abs() < 1e-12 && (t[1] - 2.0 / 3.0).abs() < 1e-12);
+    // Through the diagonal edges of the side faces: one hit per face after merging.
+    assert_eq!(
+        bvh.segment_hits(&mesh, [-3.0, 0.0, 0.0], [3.0, 0.0, 0.0])
+            .len(),
+        2
+    );
+
+    let (t, _) = bvh.ray(&mesh, [0.0; 3], [0.0, 0.0, 2.0]).unwrap();
+    assert!((t - 0.5).abs() < 1e-12);
+    assert!(bvh.ray(&mesh, [0.0, 0.0, 1.5], [0.0, 0.0, 1.0]).is_none());
+
+    // A corner ray along any inward direction leaves the [-1, 1]^3 cube after a distance
+    // between the edge length 2 and the space diagonal 2√3.
+    for h in local_thickness(&mesh, &bvh) {
+        assert!((2.0 - 1e-9..=2.0 * 3f64.sqrt() + 1e-9).contains(&h), "{h}");
+    }
+}

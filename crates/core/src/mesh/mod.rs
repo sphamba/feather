@@ -1,0 +1,264 @@
+pub mod features;
+pub mod lattice;
+pub mod octree;
+pub mod quality;
+pub mod size;
+pub mod stuff;
+pub mod warp;
+
+use std::collections::HashMap;
+
+use crate::geometry::bvh::Bvh;
+use crate::geometry::{Geometry, cross, dot};
+use features::{FeatureError, check, feature_nodes, separation};
+use lattice::Lattice;
+use octree::Octree;
+use size::SizeField;
+
+pub type Point = [f64; 3];
+
+/// Geometric entity that a node must stay on. Ids index `Geometry::vertices`, `edges` and `faces`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lock {
+    Free,
+    Corner(u32),
+    Edge(u32),
+    Face(u32),
+}
+
+/// docs/mesh.md section 12. Angles in degrees.
+#[derive(Clone, Debug)]
+pub struct Params {
+    pub theta_max: f64,
+    pub k_curv: f64,
+    pub g: f64,
+    pub alpha_long: f64,
+    pub alpha_short: f64,
+    pub beta: f64,
+    pub lambda: f64,
+    pub theta_reject: f64,
+    pub d_max: f64,
+    pub max_depth: u32,
+    pub max_passes: u32,
+    /// Bounding box diagonal / 4 if not positive.
+    pub h_global: f64,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Params {
+            theta_max: 45.0,
+            k_curv: 0.5,
+            g: 1.5,
+            alpha_long: 0.24999,
+            alpha_short: 0.41189,
+            beta: 0.6,
+            lambda: 4.0,
+            theta_reject: 2.0,
+            d_max: 0.1,
+            max_depth: 12,
+            max_passes: 6,
+            h_global: 0.0,
+        }
+    }
+}
+
+pub struct TetMesh {
+    pub nodes: Vec<Point>,
+    pub locks: Vec<Lock>,
+    /// Positively oriented.
+    pub tets: Vec<[u32; 4]>,
+    pub warnings: Vec<String>,
+    pub passes: u32,
+}
+
+/// Points with a width threshold: a leaf that contains a point refines while its width is larger.
+struct Targets {
+    cell: f64,
+    all: Vec<(Point, f64)>,
+    grid: HashMap<[i64; 3], Vec<usize>>,
+}
+
+impl Targets {
+    fn push(&mut self, p: Point, w: f64) {
+        self.grid
+            .entry(p.map(|x| (x / self.cell).floor() as i64))
+            .or_default()
+            .push(self.all.len());
+        self.all.push((p, w));
+    }
+
+    fn wants(&self, lo: Point, w: f64) -> bool {
+        let hit =
+            |&(p, t): &(Point, f64)| w > t && (0..3).all(|k| (lo[k]..=lo[k] + w).contains(&p[k]));
+        let (a, b) = (
+            lo.map(|x| (x / self.cell).floor() as i64),
+            lo.map(|x| ((x + w) / self.cell).floor() as i64),
+        );
+        if (0..3)
+            .map(|k| (b[k] - a[k] + 1) as usize)
+            .product::<usize>()
+            > self.all.len()
+        {
+            return self.all.iter().any(hit);
+        }
+        (a[0]..=b[0]).any(|x| {
+            (a[1]..=b[1]).any(|y| {
+                (a[2]..=b[2]).any(|z| {
+                    self.grid
+                        .get(&[x, y, z])
+                        .is_some_and(|v| v.iter().any(|&i| hit(&self.all[i])))
+                })
+            })
+        })
+    }
+}
+
+/// Stages 1 to 7 of docs/mesh.md, with the pass loop of section 1.
+pub fn mesh(
+    geometry: &Geometry,
+    params: &Params,
+    results: Option<&dyn Fn(Point) -> f64>,
+    progress: &mut dyn FnMut(&str, u32),
+) -> Result<TetMesh, FeatureError> {
+    check(geometry)?;
+    let stl = &geometry.mesh;
+    let bvh = Bvh::new(stl);
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in &stl.vertices {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let ext = [0, 1, 2].map(|k| hi[k] - lo[k]);
+    let h_global = if params.h_global > 0.0 {
+        params.h_global
+    } else {
+        dot(ext, ext).sqrt() / 4.0
+    };
+    progress("size field", 0);
+    let size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
+    progress("feature nodes", 0);
+    let (nodes, segments) = feature_nodes(geometry, |p| size.at(p), params.theta_max.to_radians());
+    let width = ext.iter().copied().fold(0.0, f64::max) * 1.2;
+    let origin = [0, 1, 2].map(|k| (lo[k] + hi[k] - width) / 2.0);
+    let mut targets = Targets {
+        cell: width / 64.0,
+        all: vec![],
+        grid: HashMap::new(),
+    };
+    for (n, d) in nodes.iter().zip(separation(&nodes)) {
+        let target = if results.is_none() {
+            d.max(size.at(n.position))
+        } else {
+            d
+        };
+        targets.push(n.position, target);
+    }
+    // Continuation uses only signs, so it does not need closest-point distances.
+    let f = |p: Point| bvh.winding_number(stl, p) - 0.5;
+    let mut pass = 0;
+    let (stuffed, conflicts) = loop {
+        pass += 1;
+        progress("octree", pass);
+        // The first mesh uses at most 64 cells per axis; result fields enable the configured depth.
+        let max_depth = if results.is_none() {
+            params.max_depth.min(6)
+        } else {
+            params.max_depth
+        };
+        let octree = Octree::build(
+            origin,
+            width,
+            max_depth,
+            |q, w| {
+                let c = q.map(|x| x + w / 2.0);
+                let probe = (0..8)
+                    .map(|i| std::array::from_fn(|k| q[k] + w * ((i >> k) & 1) as f64))
+                    .chain([c]);
+                probe.map(|p| size.at(p)).fold(f64::INFINITY, f64::min) < w || targets.wants(q, w)
+            },
+            f,
+        );
+        progress("lattice", pass);
+        let lattice = Lattice::new(&octree);
+        progress("feature warp", pass);
+        let warp = warp::warp(&lattice, &nodes, &segments, params.beta, params.lambda);
+        progress("stuffing", pass);
+        let stuffed = stuff::stuff(
+            &lattice,
+            geometry,
+            &bvh,
+            &warp.locked,
+            params.alpha_long,
+            params.alpha_short,
+        );
+        progress("verification", pass);
+        let leaf = |p: Point| octree.leaf_containing(p).map_or(width, |l| l.1);
+        let mut conflicts = warp.conflicts;
+        conflicts.extend(&stuffed.conflicts);
+        conflicts.extend(quality::verify(
+            &stuffed,
+            &warp.paths,
+            stl,
+            &bvh,
+            params,
+            leaf,
+        ));
+        if conflicts.is_empty() || pass >= params.max_passes {
+            break (stuffed, conflicts);
+        }
+        let finest = width / (1u64 << max_depth) as f64;
+        let mut can_refine = false;
+        for &p in &conflicts {
+            if let Some((_, w)) = octree.leaf_containing(p)
+                && w > finest
+            {
+                // Without result sizes, conflicts do not refine below the first-mesh size field.
+                let requested = if results.is_none() {
+                    (w / 2.0).max(size.at(p))
+                } else {
+                    w / 2.0
+                };
+                if requested < w {
+                    can_refine = true;
+                    targets.push(p, requested);
+                }
+            }
+        }
+        if !can_refine {
+            break (stuffed, conflicts);
+        }
+    };
+    let mut warnings = vec![];
+    if !conflicts.is_empty() {
+        warnings.push(format!(
+            "The mesh has {} conflicts after {pass} passes. Some corners, edges or elements can be wrong.",
+            conflicts.len()
+        ));
+    }
+    let v_stl: f64 = stl
+        .triangles
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| stl.vertices[i as usize]);
+            dot(a, cross(b, c)) / 6.0
+        })
+        .sum();
+    let v_mesh = quality::report(&stuffed.nodes, &stuffed.tets).volume;
+    let error = (v_mesh - v_stl).abs() / v_stl;
+    if error > 0.01 {
+        warnings.push(format!(
+            "The mesh volume is different from the part volume by {:.1} %.",
+            100.0 * error
+        ));
+    }
+    Ok(TetMesh {
+        nodes: stuffed.nodes,
+        locks: stuffed.locks,
+        tets: stuffed.tets,
+        warnings,
+        passes: pass,
+    })
+}

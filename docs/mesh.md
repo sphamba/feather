@@ -1,0 +1,236 @@
+# Volume mesh generation
+
+This document gives the plan for the volume mesher in `crates/core/src/mesh/`. The mesher makes TET4 elements with isosurface stuffing (Labelle and Shewchuk, 2007) on a graded octree. Before the stuffing, it captures the corners and the sharp edges of the part. Section 10.5 of `PLAN.md` then converts the TET4 elements to TET10.
+
+## 1. Overview
+
+| #   | Stage         | Input                             | Output                                                       |
+| --- | ------------- | --------------------------------- | ------------------------------------------------------------ |
+| 1   | Size field    | Geometry, quality slider, results | Target size `h(x)`                                           |
+| 2   | Feature nodes | Corners, edges, `h(x)`            | Obligatory points on the corners and the sharp edges         |
+| 3   | Octree        | `h(x)`, feature nodes, conflicts  | Balanced graded octree                                       |
+| 4   | BCC lattice   | Octree                            | Lattice points, lattice edges, background tets               |
+| 5   | Feature warp  | Lattice, feature nodes            | Lattice points locked on the corners and edges, or conflicts |
+| 6   | Stuffing      | Lattice, signs, cut points        | TET4 mesh                                                    |
+| 7   | Verification  | TET4 mesh, geometry               | Accepted mesh, or conflicts                                  |
+| 8   | Quality       | TET4 mesh                         | Improved TET4 mesh                                           |
+| 9   | Tags          | TET4 mesh, geometry               | Corner, edge and face tags on the boundary nodes and faces   |
+
+If stage 5 or 7 finds conflicts, the mesher refines the octree at the conflicts and starts again from stage 3. The loop stops after `max_passes` passes. If conflicts remain, the mesher keeps the last mesh and shows a warning.
+
+The first mesh uses the smallest number of points that captures the features. Later meshes use a size field from the results of the previous solve (section 11).
+
+## 2. Inputs
+
+- [ ] `Geometry` (`crates/core/src/geometry.rs`):
+  - [ ] `mesh`: STL triangles, merged vertices, consistent orientation.
+  - [ ] `faces`: the triangle groups, separated at the sharp edges.
+  - [ ] `edges`: the sharp edges as vertex polylines. An edge is a closed loop if its first point is the same as its last point. `faces` gives the adjacent faces.
+  - [ ] `vertices`: the corners (the points where edges meet).
+- [ ] Geometry tools (`PLAN.md` section 10.1): BVH, unsigned distance, winding number, local thickness.
+- [ ] Quality slider: "Quick", "Normal" or "Accurate". It sets `h_global`.
+- [ ] Optional: the size field from a previous solve.
+
+Reject the part before meshing if an edge has 1 face (open boundary) or 3 or more faces (non-manifold). Tell the user to repair the STL file.
+
+## 3. Conventions
+
+- [ ] Use `f64` for all positions.
+- [ ] The implicit function `f(x)` is the signed distance to the STL surface. Its sign is **positive inside** and negative outside. Get the sign from the generalized winding number. Get the magnitude from the BVH.
+- [ ] Each lattice point has a sign: `+`, `-` or `0`. A point with `f = 0` and all warped points get the sign `0`.
+- [ ] Each node has a lock level: `Corner`, `Edge(id)`, `Face(id)`, or `Free`. Stages 6 and 8 must not move a locked node off its entity.
+
+## 4. Stage 1: size field
+
+Make `h(x)` from the minimum of these values:
+
+| Term      | Value                                     | Source                      |
+| --------- | ----------------------------------------- | --------------------------- |
+| Global    | `h_global` from the quality slider        | User                        |
+| Thickness | Local thickness / 2                       | `PLAN.md` 10.2              |
+| Curvature | Curvature radius × `k_curv`               | Face curvature from the STL |
+| Results   | Size from the previous solve (section 11) | Error estimator             |
+
+- [ ] Limit the gradient: `h(y) <= h(x) + (g - 1) · |y - x|`, with `g = 1.5`.
+- [ ] Scale `h` to stay in the DOF budget (`PLAN.md` 10.2).
+- [ ] For the first mesh, set `h_global` to a large value (for example, the bounding box diagonal / 4). The features and the thickness then control the size.
+
+## 5. Stage 2: feature nodes
+
+The feature nodes are the obligatory points. Each one has a position and an owner (corner id, or edge id and arc length position).
+
+### 5.1 Corners
+
+Make one feature node at each `Geometry::vertices` entry.
+
+### 5.2 Edges
+
+For each edge polyline:
+
+1. [x] Compute the cumulative arc length `s` and the cumulative turning angle `τ(s)`. The turning angle at a polyline point is the angle between the two adjacent segments.
+2. [x] Compute the measure `m(s) = ∫ ds / h(s) + τ(s) / θ_max`, with `θ_max = 45°`.
+3. [x] Compute the number of segments: `n = max(n_min, ceil(m(L)))`. Use `n_min = 1` for an open edge, and `n_min = 3` for a closed loop.
+4. [x] Place the points at equal steps of `m`. Interpolate the position along the polyline.
+5. [x] Do not duplicate the end points. The corners from 5.1 are the end points.
+
+With `θ_max = 45°`, a full circle gets 8 segments. The chord height is then `1 - cos(22.5°) = 7.6 %` of the radius.
+
+A closed loop without a corner has no fixed start point. Start at the polyline point with the largest turning angle.
+
+### 5.3 Feature segments
+
+Two consecutive points on an edge make a feature segment. Each feature segment must become a chain of mesh edges (stage 5).
+
+## 6. Stage 3: octree
+
+- [x] The root cube is the bounding box, made cubic and enlarged by 10 % on each side.
+- [x] Refine a leaf of width `w` while one of these conditions is true:
+  1. [x] `w > min h(x)` at the probe points of the leaf (the center and the 8 corners).
+  2. [x] The leaf has a refinement request from a conflict (stages 5 and 7).
+  3. [x] The leaf contains a feature node, and `w > d_i`. Here `d_i` is the distance from that feature node to the nearest other feature node. This a priori rule makes the conflicts less frequent.
+- [ ] Apply the conditions of Labelle and Shewchuk, section 5:
+  - [x] **Continuation condition.** If a leaf face has mixed signs (a `0` counts as both signs), the leaf on the other side of the face must have the same size. If a corner has the sign opposite to the center sign, or a zero sign, the 3 leaves that share faces at that corner must exist.
+  - [x] **Weak balance condition.** If an octant `o` meets an octree edge `e` with `|e| < width(o) / 2`, make every child of `o` that meets the interior of `e`.
+  - [ ] **Extra octant rule.** If a leaf has a violated center and a face with two opposite violated corners, add a leaf across that face.
+- [x] Limit the depth to `max_depth`.
+
+The continuation condition makes sure that only BCC tets meet the surface. The feature warp of stage 5 then works on a locally uniform BCC lattice.
+
+## 7. Stage 4: BCC lattice
+
+- [x] Lattice points: the corners of the leaves (black points) and the centers of the leaves (red points).
+- [x] Black edges join two black points, or two red points, along an axis. Their length is `w`. Red edges join a center to a corner. Their length is `√3/2 · w`.
+- [x] Background tets, from Labelle and Shewchuk, figure 7 and figure 10:
+  - [x] BCC tets between two face-adjacent leaves of the same size.
+  - [x] Quadrisected BCC tets on the coarse side of a level change.
+  - [x] Half-pyramids on the fine side. The half-pyramid diagonal must touch a corner or the center of the parent.
+- [x] Store, for each lattice point: its position, its sign, its lock level, its adjacent lattice edges, and the width `w` of its leaf.
+
+## 8. Stage 5: feature warp
+
+This stage puts lattice points on the corners and the sharp edges before the standard stuffing.
+
+### 8.1 Feature nodes
+
+For each feature node `p`, corners first:
+
+1. [x] Find the nearest lattice point `q` that is not locked.
+2. [x] If `|q - p| > β · w(q)`, add a conflict.
+3. [x] If another feature node also has `q` as its nearest point, add a conflict.
+4. [x] Else, move `q` to `p`, set its sign to `0`, and lock it (`Corner` or `Edge(id)`).
+
+### 8.2 Edge paths
+
+For each feature segment `(p_k, p_k+1)`, with lattice points `q_k` and `q_k+1`:
+
+1. [x] Find the shortest path from `q_k` to `q_k+1` in the lattice edge graph (Dijkstra). The cost of a lattice edge is its length plus `λ ×` the distance from its midpoint to the segment.
+2. [x] The path must not go through a locked point, except at its two ends.
+3. [x] Move each intermediate path point to the nearest point on the edge polyline between `p_k` and `p_k+1`. If the displacement is more than `β · w`, add a conflict. Else, set the sign to `0` and lock the point (`Edge(id)`).
+4. [x] If no path exists, add a conflict.
+
+### 8.3 Conflicts
+
+Each conflict gives the leaves that contain the points involved. Stage 3 refines these leaves in the next pass. Do all the checks of a pass before the refinement, so that one pass collects all the conflicts.
+
+## 9. Stage 6: stuffing
+
+Follow Labelle and Shewchuk, section 3. The locked points have the sign `0`. The standard rules then keep them in place.
+
+1. [x] **Signs.** Compute the sign of each lattice point that is not locked.
+2. [x] **Cut points.** For each lattice edge with one `+` end and one `-` end, compute the intersection of the edge with the STL triangles (BVH segment query). If the edge cuts the surface more than once, add a conflict, because the lattice is too coarse there.
+3. [x] **Warp.** A cut point `c` on edge `e` violates the end point `v` if `|c - v| < α · |e|`. Use `α_long` on black edges and `α_short` on red edges. Move each violated point that is not locked to a violating cut point. Set its sign to `0`, and remove the cut points on its adjacent edges. Do the points in a fixed order (by lattice index), so that the result is deterministic.
+4. [x] **Stencils.** For each background tet with at least one `+` vertex, use the stencil table (81 sign cases, 12 stencils, figure 3 of the paper). Use the diagonal rules for the quadrilateral faces:
+   - [x] A quad with a truncated black edge: use the diagonal that touches the cut point on that black edge.
+   - [x] A quad with a whole black edge `ab` and two cut points `c` and `d` (diagonals `ac` and `bd`): use the parity rule. If `a` and `b` are black points, use `ac` if `a` has an odd number of coordinates greater than the coordinates of `c`. Else use `bd`. If `a` and `b` are red points, use the opposite choice.
+5. [x] Output the non-BCC tets whole if they have at least one `+` vertex.
+6. [x] Discard the tets with 4 zero vertices. Option 4 of the paper (refine) is the upgrade path if this removes too much volume.
+
+Default parameters: `α_long = 0.24999`, `α_short = 0.41189` (the "min dihedral, safe" set). Without features, this set gives dihedral angles from 9.3171° to 161.6432°, and no background tet can invert.
+
+## 10. Stages 7 to 9: verification, quality, tags
+
+### 10.1 Verification
+
+Add a conflict for each of these failures:
+
+- [x] A feature segment chain is not a set of mesh edges.
+- [x] A tet has a volume `<= 0`.
+- [x] A tet has a minimum dihedral angle less than `θ_reject`.
+- [x] A boundary face centroid is farther than `d_max · w` from the STL surface.
+
+### 10.2 Quality
+
+- [ ] Use edge flips, face flips and smoothing (`PLAN.md` 10.3).
+- [ ] Move a `Free` node anywhere. Move a `Face` node only on its face (project to the STL). Move an `Edge` node only along its edge. Do not move a `Corner` node.
+- [ ] Do not accept a change that makes a tet invert, or that makes the minimum dihedral angle of the local cavity smaller.
+
+### 10.3 Tags
+
+- [ ] Tag each boundary node with its lock level. Tag the remaining boundary nodes with `Face(id)` from the nearest STL triangle (`Geometry::triangle_face`).
+- [ ] Tag each boundary face with its STL face (for supports, loads and skin elements).
+- [ ] Compare the mesh volume with the STL volume. Show a warning if the difference is more than 1 %.
+
+## 11. Refinement from the results
+
+1. [ ] After a solve, compute a target size `h_e` for each element from an error estimator (for example Zienkiewicz-Zhu stress recovery).
+2. [ ] Store `h_e` on the octree leaves of the previous mesh. Each leaf gets the minimum `h_e` of the elements whose centroid is in that leaf. The octree cubes are not deformed, so a point search goes down the tree directly.
+3. [ ] Make a new mesh from the start (stages 1 to 9). In stage 1, get the "Results" term from the stored octree.
+4. [ ] Transfer the fields to the new mesh if necessary (for example, the history for a restart).
+
+Making a new mesh is simpler and more robust than a local refinement of the deformed mesh. If remeshing is too slow for large parts, refine only the leaves that change, and stuff again only these leaves and their neighbors.
+
+## 12. Parameters
+
+| Name         | Default | Function                                                |
+| ------------ | ------- | ------------------------------------------------------- |
+| `θ_max`      | 45°     | Maximum turning angle for each edge segment             |
+| `k_curv`     | 0.5     | Curvature term of the size field (tune)                 |
+| `g`          | 1.5     | Maximum size ratio between neighbors                    |
+| `α_long`     | 0.24999 | Warp limit on black edges                               |
+| `α_short`    | 0.41189 | Warp limit on red edges                                 |
+| `β`          | 0.25    | Maximum feature warp, as a fraction of `w` (tune)       |
+| `λ`          | 4       | Distance weight in the edge path cost (tune)            |
+| `θ_reject`   | 2°      | Minimum dihedral angle after quality improvement (tune) |
+| `d_max`      | 0.1     | Maximum boundary deviation, as a fraction of `w` (tune) |
+| `max_depth`  | 12      | Maximum octree depth                                    |
+| `max_passes` | 6       | Maximum number of octree passes                         |
+
+## 13. Module layout
+
+| File                          | Content                                          |
+| ----------------------------- | ------------------------------------------------ |
+| `crates/core/src/mesh/mod.rs` | Pass loop, public `mesh()` function, progress    |
+| `mesh/size.rs`                | Size field                                       |
+| `mesh/features.rs`            | Feature nodes and feature segments               |
+| `mesh/octree.rs`              | Graded octree, balance and continuation rules    |
+| `mesh/lattice.rs`             | BCC lattice and background tets                  |
+| `mesh/warp.rs`                | Feature warp and edge paths                      |
+| `mesh/stuff.rs`               | Cut points, warp, stencil table                  |
+| `mesh/quality.rs`             | Quality measures, flips, smoothing, verification |
+
+- [ ] Send a progress message after each stage, and check for cancellation between the stages (`PLAN.md` section 4).
+
+## 14. Tests
+
+- [x] **Stencil table** (One BCC tet, all 81 cases): All output tets have a positive volume. The shared faces of two tets agree.
+- [x] **Smooth part** (Sphere): Dihedral angles in [9.3171°, 161.6432°] before the quality stage. Volume within 1 %.
+- [x] **Corners and flat edges** (Cube): 8 corner nodes at the exact positions. 12 edges are mesh edge chains. Volume within 0.1 %.
+- [x] **Curved edges** (Cylinder): At least 8 nodes on each circle. Both circles are mesh edge chains.
+- [ ] **Thin part** (Plate, thickness 1 mm): At least 2 elements through the thickness (TET10).
+- [ ] **Concave edge** (L-bracket): The concave edge is a mesh edge chain. No inverted tets.
+- [ ] **Acute corner** (Cone or thin wedge): The mesher ends. It shows a warning if conflicts remain.
+- [ ] **Refinement** (Cantilever beam): The new mesh is finer at the support. The tip displacement converges.
+- [x] **Determinism** (Any part): Two runs give the same mesh.
+
+## 15. Known limits
+
+- [ ] Near the feature warps, the angle bounds of the paper do not apply. Stage 7 detects bad elements, and stage 3 refines them.
+- [ ] At acute corners and acute edges (dihedral angle less than approximately 60°), the warp and the path search can fail at all depths. The mesher then keeps the best mesh and shows a warning.
+- [ ] A lattice point has 14 lattice edges. A corner where many edges meet can need a deeper octree before all its edge paths exist.
+
+## 16. References
+
+- F. Labelle and J. R. Shewchuk, "Isosurface stuffing: fast tetrahedral meshes with good dihedral angles", ACM SIGGRAPH 2007. https://people.eecs.berkeley.edu/~jrs/papers/stuffing.pdf
+- X. Gao, H. Shen, D. Panozzo, "Feature preserving octree-based hexahedral meshing", Computer Graphics Forum 38(5), 2019. The edge path method of section 8.2 comes from this paper.
+- M. S. Shephard and M. K. Georges, "Automatic three-dimensional mesh generation by the finite octree technique", IJNME 32, 1991.
+- Gmsh manual, `Mesh.MeshSizeFromCurvature`. https://gmsh.info/doc/texinfo/gmsh.html

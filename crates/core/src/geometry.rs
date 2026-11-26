@@ -1,3 +1,5 @@
+pub mod bvh;
+
 use std::collections::BTreeMap;
 
 use crate::stl::Mesh;
@@ -54,7 +56,7 @@ pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn unit(a: [f64; 3]) -> [f64; 3] {
+pub(crate) fn unit(a: [f64; 3]) -> [f64; 3] {
     let n = dot(a, a).sqrt();
     a.map(|c| c / n)
 }
