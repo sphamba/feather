@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ACCURACIES, useProjectStore, type Accuracy } from '@/stores/project'
+import { ACCURACIES, fmt, useProjectStore, type Accuracy } from '@/stores/project'
 import SegmentedControl from '../SegmentedControl.vue'
 
 const p = useProjectStore()
@@ -14,6 +14,26 @@ const accuracies = Object.entries(ACCURACIES) as [Accuracy, string][]
         <span class="mark" :class="{ ok: c.ok }" aria-hidden="true">{{ c.ok ? '✓' : '✗' }}</span>
         <span>{{ c.text }}<span class="sr-only">{{ c.ok ? ' Done.' : ' Not done.' }}</span></span>
       </li>
+    </ul>
+  </div>
+  <div class="field" :aria-busy="p.meshing">
+    <span class="label">Volume mesh</span>
+    <p class="help">Make a solid mesh for the test.</p>
+    <button class="btn ghost mesh" :disabled="!p.part || p.meshing" @click="p.generateMesh">
+      {{ p.meshing ? 'Making the mesh…' : p.volumeMesh ? 'Make the mesh again' : 'Make the mesh' }}
+    </button>
+    <p v-if="p.meshing" class="help" role="status">This can take some time.</p>
+    <p v-if="p.volumeMesh" class="help" aria-live="polite">
+      {{ fmt(p.volumeMesh.nodeCount) }} nodes, {{ fmt(p.volumeMesh.tetCount) }} tetrahedra,
+      {{ p.volumeMesh.passes }} passes.
+    </p>
+    <label v-if="p.volumeMesh" class="mesh-lines">
+      <input v-model="p.showMeshLines" type="checkbox" />
+      Show mesh lines
+    </label>
+    <p v-if="p.meshError" class="error" role="alert">{{ p.meshError }}</p>
+    <ul v-if="p.meshWarnings.length" class="warnings" aria-label="Mesh warnings">
+      <li v-for="warning in p.meshWarnings" :key="warning">{{ warning }}</li>
     </ul>
   </div>
   <div class="field">
@@ -39,6 +59,25 @@ const accuracies = Object.entries(ACCURACIES) as [Accuracy, string][]
 </template>
 
 <style scoped>
+.mesh {
+  justify-self: start;
+}
+.mesh-lines {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.mesh-lines input {
+  accent-color: var(--filament);
+}
+.warnings {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
 .checks {
   list-style: none;
   padding: 0;

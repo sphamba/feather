@@ -1,4 +1,4 @@
-import { bounds, type PartMesh } from '@/mesh'
+import { bounds, type GeneratedSurface, type PartMesh } from '@/mesh'
 import { Camera } from './camera'
 import blurFrag from './shaders/blur.frag.glsl?raw'
 import compositeFrag from './shaders/composite.frag.glsl?raw'
@@ -6,6 +6,8 @@ import edgeFrag from './shaders/edge.frag.glsl?raw'
 import edgeVert from './shaders/edge.vert.glsl?raw'
 import meshFrag from './shaders/mesh.frag.glsl?raw'
 import meshVert from './shaders/mesh.vert.glsl?raw'
+import lineFrag from './shaders/line.frag.glsl?raw'
+import lineVert from './shaders/line.vert.glsl?raw'
 import screenVert from './shaders/screen.vert.glsl?raw'
 import gtaoFrag from './shaders/gtao.frag.glsl?raw'
 
@@ -31,13 +33,22 @@ interface GpuMesh {
   edgeCount: number
 }
 
+interface GpuVolumeMesh {
+  vaos: WebGLVertexArrayObject[]
+  buffers: WebGLBuffer[]
+  indexCount: number
+  lineCount: number
+}
+
 export class Viewer {
   private gl: WebGL2RenderingContext
   private camera = new Camera()
-  private programs: Record<'mesh' | 'edge' | 'gtao' | 'blur' | 'composite', Program>
+  private programs: Record<'mesh' | 'line' | 'edge' | 'gtao' | 'blur' | 'composite', Program>
   private screen: WebGLVertexArrayObject
   private targets?: Targets
   private mesh?: GpuMesh
+  private volumeMesh?: GpuVolumeMesh
+  private showMeshLines = true
   private box?: [number[], number[]]
   private frame = 0
   private lost = false
@@ -55,6 +66,7 @@ export class Viewer {
     this.gl = gl
     this.programs = {
       mesh: this.program(meshVert, meshFrag),
+      line: this.program(lineVert, lineFrag),
       edge: this.program(edgeVert, edgeFrag),
       gtao: this.program(screenVert, gtaoFrag),
       blur: this.program(screenVert, blurFrag),
@@ -75,6 +87,7 @@ export class Viewer {
 
   setMesh(mesh: PartMesh) {
     const gl = this.gl
+    this.freeVolumeMesh()
     this.freeMesh()
     const buffers: WebGLBuffer[] = []
     const buffer = (target: number, data: Float32Array | Uint32Array) => {
@@ -112,6 +125,50 @@ export class Viewer {
     }
     this.box = bounds(mesh.positions)
     this.fit()
+  }
+
+  setVolumeMesh(mesh: GeneratedSurface | null) {
+    const gl = this.gl
+    this.freeVolumeMesh()
+    if (!mesh) {
+      this.request()
+      return
+    }
+    const buffers: WebGLBuffer[] = []
+    const buffer = (target: number, data: Float32Array | Uint32Array) => {
+      const b = gl.createBuffer()
+      gl.bindBuffer(target, b)
+      gl.bufferData(target, data, GL.STATIC_DRAW)
+      buffers.push(b)
+    }
+    const vaos = [gl.createVertexArray(), gl.createVertexArray()]
+    gl.bindVertexArray(vaos[0]!)
+    buffer(GL.ARRAY_BUFFER, mesh.positions)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
+    buffer(GL.ARRAY_BUFFER, mesh.normals)
+    gl.enableVertexAttribArray(1)
+    gl.vertexAttribPointer(1, 3, GL.FLOAT, false, 0, 0)
+    buffer(GL.ELEMENT_ARRAY_BUFFER, mesh.indices)
+    gl.bindVertexArray(vaos[1]!)
+    buffer(GL.ARRAY_BUFFER, mesh.positions)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
+    buffer(GL.ELEMENT_ARRAY_BUFFER, mesh.lineIndices)
+    gl.bindVertexArray(null)
+    this.volumeMesh = {
+      vaos,
+      buffers,
+      indexCount: mesh.indices.length,
+      lineCount: mesh.lineIndices.length,
+    }
+    this.request()
+  }
+
+  setShowMeshLines(show: boolean) {
+    if (this.showMeshLines === show) return
+    this.showMeshLines = show
+    this.request()
   }
 
   dispose() {
@@ -228,7 +285,7 @@ export class Viewer {
   }
 
   private draw() {
-    const { gl, targets, mesh, programs: p } = this
+    const { gl, targets, mesh, volumeMesh, programs: p } = this
     if (!targets) return
     const { width: w, height: h } = this.canvas
     const [hw, hh] = [Math.max(1, w >> 1), Math.max(1, h >> 1)]
@@ -243,6 +300,7 @@ export class Viewer {
     const [proj, invProj] = this.camera.projection()
     const radius = this.camera.radius * 0.15
     const lineWidth = 2 * devicePixelRatio
+    const indexCount = volumeMesh?.indexCount ?? mesh.indexCount
     const use = (program: Program, textures: Record<string, WebGLTexture>) => {
       gl.useProgram(program.program)
       Object.entries(textures).forEach(([name, t], i) => {
@@ -258,20 +316,31 @@ export class Viewer {
     gl.uniformMatrix4fv(u.uView!, false, view)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
     gl.uniform3f(u.uUp!, view[8]!, view[9]!, view[10]!)
-    gl.bindVertexArray(mesh.vaos[0]!)
+    gl.bindVertexArray(volumeMesh?.vaos[0] ?? mesh.vaos[0]!)
     gl.bindFramebuffer(GL.FRAMEBUFFER, main!)
     gl.drawBuffers([GL.NONE, GL.COLOR_ATTACHMENT1])
     gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT)
-    gl.drawElements(GL.TRIANGLES, mesh.indexCount, GL.UNSIGNED_INT, 0)
+    gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
 
     gl.bindFramebuffer(GL.FRAMEBUFFER, msaa!)
     gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT)
     gl.enable(GL.POLYGON_OFFSET_FILL)
     gl.polygonOffset(lineWidth / 2, 1)
-    gl.drawElements(GL.TRIANGLES, mesh.indexCount, GL.UNSIGNED_INT, 0)
+    gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
     gl.disable(GL.POLYGON_OFFSET_FILL)
 
     gl.depthMask(false)
+    if (this.showMeshLines && volumeMesh?.lineCount) {
+      gl.enable(GL.BLEND)
+      gl.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+      gl.lineWidth(1)
+      u = use(p.line, {})
+      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniformMatrix4fv(u.uProj!, false, proj)
+      gl.bindVertexArray(volumeMesh.vaos[1]!)
+      gl.drawElements(GL.LINES, volumeMesh.lineCount, GL.UNSIGNED_INT, 0)
+      gl.disable(GL.BLEND)
+    }
     u = use(p.edge, {})
     gl.uniformMatrix4fv(u.uView!, false, view)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
@@ -315,6 +384,13 @@ export class Viewer {
   private freeMesh() {
     this.mesh?.vaos.forEach((v) => this.gl.deleteVertexArray(v))
     this.mesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
+    this.mesh = undefined
+  }
+
+  private freeVolumeMesh() {
+    this.volumeMesh?.vaos.forEach((v) => this.gl.deleteVertexArray(v))
+    this.volumeMesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
+    this.volumeMesh = undefined
   }
 
   private ndc(x: number, y: number) {

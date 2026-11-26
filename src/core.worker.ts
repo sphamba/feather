@@ -1,20 +1,39 @@
-import init, { load_stl } from '@wasm'
-import { toMesh } from './mesh'
+import init, { load_stl, type Part } from '@wasm'
+import { toMesh, toVolumeMesh } from './mesh'
 
 const ready = init()
+let currentPart: Part | undefined
 
-async function load(bytes: Uint8Array) {
+type Request = { id: number; type: 'load'; bytes: Uint8Array } | { id: number; type: 'mesh' }
+
+async function handle(request: Request) {
   try {
     await ready
-    return { mesh: toMesh(load_stl(bytes)) }
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) }
+    if (request.type === 'mesh') {
+      if (!currentPart) throw new Error('Import a part before you make a mesh.')
+      return { volumeMesh: toVolumeMesh(currentPart.mesh()) }
+    }
+    const part = load_stl(request.bytes)
+    try {
+      const mesh = toMesh(part, false)
+      currentPart?.free()
+      currentPart = part
+      return { mesh }
+    } catch (error) {
+      part.free()
+      throw error
+    }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
   }
 }
 
-self.addEventListener('message', async (e: MessageEvent<{ id: number; bytes: Uint8Array }>) => {
-  const reply = await load(e.data.bytes)
-  const arrays = reply.mesh ? Object.values(reply.mesh) : []
-  const transfer = arrays.flatMap((v) => (ArrayBuffer.isView(v) ? [v.buffer as ArrayBuffer] : []))
+self.addEventListener('message', async (e: MessageEvent<Request>) => {
+  const reply = await handle(e.data)
+  const data = reply.mesh ?? reply.volumeMesh
+  const arrays = data ? Object.values(data) : []
+  const transfer = arrays.flatMap((value) =>
+    ArrayBuffer.isView(value) ? [value.buffer as ArrayBuffer] : [],
+  )
   self.postMessage({ id: e.data.id, ...reply }, { transfer })
 })

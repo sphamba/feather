@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, markRaw, reactive, ref, watch } from 'vue'
-import { loadStl, type PartMesh } from '@/core'
+import { loadStl, meshPart, type GeneratedMesh, type PartMesh } from '@/core'
 import { bounds } from '@/mesh'
 
 export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Check & solve', 'Results']
@@ -70,8 +70,14 @@ export const useProjectStore = defineStore('project', () => {
   const selfWeight = ref(false)
   let nextId = 1
   let importId = 0
+  let meshId = 0
 
   const accuracy = ref<Accuracy>('normal')
+  const volumeMesh = ref<GeneratedMesh | null>(null)
+  const meshing = ref(false)
+  const meshError = ref('')
+  const showMeshLines = ref(true)
+  const meshWarnings = computed(() => volumeMesh.value?.warnings ?? [])
   const solve = reactive({ running: false, progress: 0, stage: '' })
   const result = ref<Result | null>(null)
   const field = ref<'weak' | 'bend'>('weak')
@@ -138,6 +144,31 @@ export const useProjectStore = defineStore('project', () => {
     [],
   ])
 
+  function clearVolumeMesh() {
+    meshId++
+    volumeMesh.value = null
+    meshing.value = false
+    meshError.value = ''
+  }
+
+  async function generateMesh() {
+    if (!part.value || meshing.value) return
+    const id = ++meshId
+    volumeMesh.value = null
+    meshError.value = ''
+    meshing.value = true
+    try {
+      const mesh = await meshPart()
+      if (id !== meshId) return
+      volumeMesh.value = markRaw(mesh)
+    } catch (e) {
+      if (id === meshId)
+        meshError.value = `The mesh cannot be made: ${e instanceof Error ? e.message : e}.`
+    } finally {
+      if (id === meshId) meshing.value = false
+    }
+  }
+
   async function importBytes(name: string, bytes: Uint8Array) {
     const id = ++importId
     try {
@@ -146,6 +177,7 @@ export const useProjectStore = defineStore('project', () => {
       const [lo, hi] = bounds(mesh.positions)
       const size = hi.map((h, i) => h - lo[i]!)
       part.value = { name, triangles: mesh.indices.length / 3, size, mesh: markRaw(mesh) }
+      clearVolumeMesh()
       axes.value = [0, 1, 2]
       error.value = ''
     } catch (e) {
@@ -229,6 +261,11 @@ export const useProjectStore = defineStore('project', () => {
     loads,
     selfWeight,
     accuracy,
+    volumeMesh,
+    meshing,
+    meshError,
+    showMeshLines,
+    meshWarnings,
     solve,
     result,
     field,
@@ -244,6 +281,7 @@ export const useProjectStore = defineStore('project', () => {
     loadText,
     importBytes,
     importFile,
+    generateMesh,
     turn,
     addSupport,
     addLoad,

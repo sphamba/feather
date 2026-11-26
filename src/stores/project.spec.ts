@@ -3,18 +3,37 @@ import { initSync } from '@wasm'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
+import type { GeneratedMesh } from '@/mesh'
 import { useProjectStore } from './project'
+
+const core = vi.hoisted(() => ({ meshPart: vi.fn<() => Promise<GeneratedMesh>>() }))
 
 vi.mock('@/core', async () => {
   const { load_stl } = await import('@wasm')
   const { toMesh } = await import('@/mesh')
-  return { loadStl: async (bytes: Uint8Array) => toMesh(load_stl(bytes)) }
+  return {
+    loadStl: async (bytes: Uint8Array) => toMesh(load_stl(bytes)),
+    meshPart: core.meshPart,
+  }
 })
 
 beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg.wasm') }))
-beforeEach(() => setActivePinia(createPinia()))
+beforeEach(() => {
+  setActivePinia(createPinia())
+  core.meshPart.mockReset()
+})
 
 const cube = () => new Uint8Array(readFileSync('assets/cube_ascii.stl'))
+const generatedMesh = () => ({
+  positions: new Float32Array(12),
+  normals: new Float32Array(12),
+  indices: new Uint32Array([0, 1, 2]),
+  lineIndices: new Uint32Array([0, 1, 1, 2, 2, 0]),
+  warnings: ['Small cells remain.'],
+  passes: 2,
+  nodeCount: 4,
+  tetCount: 1,
+})
 
 it('imports an STL file and converts the size to mm', async () => {
   const p = useProjectStore()
@@ -30,6 +49,53 @@ it('shows an error for an invalid file', async () => {
   await p.importBytes('bad.stl', new Uint8Array([1, 2, 3]))
   expect(p.part).toBeNull()
   expect(p.error).not.toBe('')
+})
+
+it('makes a volume mesh and shows its warnings', async () => {
+  const p = useProjectStore()
+  const mesh = generatedMesh()
+  core.meshPart.mockResolvedValue(mesh)
+  await p.importBytes('cube.stl', cube())
+  const request = p.generateMesh()
+  expect(p.meshing).toBe(true)
+  p.generateMesh()
+  expect(core.meshPart).toHaveBeenCalledTimes(1)
+  await request
+  expect(p.meshing).toBe(false)
+  expect(p.volumeMesh).toBe(mesh)
+  expect(p.meshWarnings).toEqual(['Small cells remain.'])
+  await p.importBytes('new-cube.stl', cube())
+  expect(p.volumeMesh).toBeNull()
+  expect(p.meshWarnings).toEqual([])
+})
+
+it('shows a mesh error and clears the busy state', async () => {
+  const p = useProjectStore()
+  core.meshPart.mockRejectedValue(new Error('The surface is not closed'))
+  await p.importBytes('cube.stl', cube())
+  await p.generateMesh()
+  expect(p.meshing).toBe(false)
+  expect(p.volumeMesh).toBeNull()
+  expect(p.meshError).toContain('The surface is not closed')
+})
+
+it('ignores a stale mesh response after the part changes', async () => {
+  const p = useProjectStore()
+  let resolve!: (mesh: ReturnType<typeof generatedMesh>) => void
+  core.meshPart.mockImplementation(
+    () =>
+      new Promise<ReturnType<typeof generatedMesh>>((done) => {
+        resolve = done
+      }),
+  )
+  await p.importBytes('cube.stl', cube())
+  const request = p.generateMesh()
+  await p.importBytes('new-cube.stl', cube())
+  expect(p.meshing).toBe(false)
+  resolve(generatedMesh())
+  await request
+  expect(p.volumeMesh).toBeNull()
+  expect(p.meshError).toBe('')
 })
 
 it('swaps the other two axes when the part turns', () => {

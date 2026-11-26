@@ -11,11 +11,21 @@ let viewer: Viewer | undefined
 onMounted(() => {
   viewer = new Viewer(canvas.value!)
   if (p.part) viewer.setMesh(p.part.mesh)
+  viewer.setVolumeMesh(p.volumeMesh)
+  viewer.setShowMeshLines(p.showMeshLines)
 })
 onBeforeUnmount(() => viewer?.dispose())
 watch(
   () => p.part?.mesh,
   (mesh) => mesh && viewer?.setMesh(mesh),
+)
+watch(
+  () => p.volumeMesh,
+  (mesh) => viewer?.setVolumeMesh(mesh),
+)
+watch(
+  () => p.showMeshLines,
+  (show) => viewer?.setShowMeshLines(show),
 )
 const HINTS = [
   'Drag the part to turn it. Click a face to put it at the bottom.',
