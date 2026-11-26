@@ -1,6 +1,6 @@
 //! Isosurface stuffing stencils (Labelle and Shewchuk 2007, section 3.3).
 //!
-//! The filled region of a BCC tet is the polytope spanned by its nonnegative vertices and
+//! The filled region of a background tet is the polytope spanned by its nonnegative vertices and
 //! its cut points. Each tet face is clipped to a triangle or a quad, and each quad is split
 //! by the paper's diagonal rules, which only use data of that face, so adjacent tets agree.
 //! The polytope is then coned from an apex on the cut surface whose incident quads all have
@@ -27,7 +27,7 @@ pub enum Node {
     Cut(u32, u32),
 }
 
-/// One BCC background tet `[a, b, c, d]`: `(a, b)` and `(c, d)` are its two black edges.
+/// One background tet. A BCC tet is `[a, b, c, d]`, with black edges `(a, b)` and `(c, d)`.
 /// `black[k]` is true if vertex `k` is on the cubical lattice, false if on the shifted one.
 pub struct BccTet {
     pub ids: [u32; 4],
@@ -52,7 +52,10 @@ pub fn volume(p: [Point; 4]) -> f64 {
 
 /// The cut point that the chosen diagonal of quad face `(p, q, r)` touches (`p`, `q` positive,
 /// `r` negative).
-fn diagonal_cut(t: &BccTet, p: usize, q: usize, r: usize) -> Loc {
+fn diagonal_cut(t: &BccTet, mut p: usize, mut q: usize, r: usize, graded: bool) -> Loc {
+    if graded && t.ids[p] > t.ids[q] {
+        std::mem::swap(&mut p, &mut q);
+    }
     let bk = t.black;
     if bk[p] == bk[r] {
         return edge(p, r);
@@ -67,6 +70,10 @@ fn diagonal_cut(t: &BccTet, p: usize, q: usize, r: usize) -> Loc {
 
 /// Output tets, positively oriented, given cut point positions from `cut(i, j)`.
 pub fn stencil(t: &BccTet, cut: impl Fn(u32, u32) -> Point) -> Vec<[Node; 4]> {
+    stencil_mode(t, cut, false)
+}
+
+fn stencil_mode(t: &BccTet, cut: impl Fn(u32, u32) -> Point, graded: bool) -> Vec<[Node; 4]> {
     use Sign::*;
     let s = t.signs;
     if !s.contains(&Pos) {
@@ -94,7 +101,7 @@ pub fn stencil(t: &BccTet, cut: impl Fn(u32, u32) -> Point) -> Vec<[Node; 4]> {
                 let diag = (poly.len() == 4).then(|| {
                     let r = *f.iter().find(|&&k| s[k] == Neg).unwrap();
                     let pq: Vec<usize> = f.iter().copied().filter(|&k| k != r).collect();
-                    diagonal_cut(t, pq[0], pq[1], r)
+                    diagonal_cut(t, pq[0], pq[1], r, graded)
                 });
                 (o, poly, diag)
             })
@@ -109,7 +116,7 @@ pub fn stencil(t: &BccTet, cut: impl Fn(u32, u32) -> Point) -> Vec<[Node; 4]> {
                     .iter()
                     .all(|(_, poly, d)| d.is_none_or(|d| d == *v || !poly.contains(v)))
             })
-            .expect("BCC tet always has a valid apex");
+            .expect("background tet always has a valid apex");
         for (o, poly, d) in &faces {
             if apex.0 != *o && apex.1 != *o || poly.len() < 3 {
                 continue;
@@ -152,6 +159,7 @@ pub struct Stuffed {
     /// Positions where the lattice is too coarse (edge cut more than once, or a cut on a lattice
     /// edge that lies in an STL face); stage 3 refines there.
     pub conflicts: Vec<Point>,
+    pub non_bcc_conflicts: usize,
     /// Output node of each lattice point, `u32::MAX` if unused.
     pub lattice_node: Vec<u32>,
 }
@@ -178,6 +186,7 @@ pub fn stuff(
     locked: &[(u32, Point, Lock)],
     alpha_long: f64,
     alpha_short: f64,
+    graded_surface: bool,
 ) -> Stuffed {
     let mesh = &geometry.mesh;
     let face = |t: u32| geometry.triangle_face[t as usize];
@@ -208,6 +217,7 @@ pub fn stuff(
         })
         .collect();
     let mut conflicts = vec![];
+    let mut non_bcc_conflicts = 0;
     let mut cut: Vec<Option<(Point, u32)>> = lattice
         .edges
         .iter()
@@ -285,16 +295,17 @@ pub fn stuff(
             {
                 tets.push(t.map(Node::Lattice));
             }
-        } else if bcc {
+        } else if bcc || graded_surface {
             let b = BccTet {
                 ids: *t,
                 signs: s,
                 black: t.map(|i| lattice.black[i as usize]),
                 pos: t.map(|i| pos[i as usize]),
             };
-            tets.extend(stencil(&b, |i, j| at(Node::Cut(i, j))));
+            tets.extend(stencil_mode(&b, |i, j| at(Node::Cut(i, j)), graded_surface));
         } else if s.contains(&Sign::Pos) && s.contains(&Sign::Neg) {
             conflicts.push(centroid(t.map(|i| pos[i as usize])));
+            non_bcc_conflicts += 1;
         } else if s.contains(&Sign::Pos) {
             tets.push(t.map(Node::Lattice));
         }
@@ -347,6 +358,7 @@ pub fn stuff(
         locks,
         tets,
         conflicts,
+        non_bcc_conflicts,
         lattice_node: lid,
     }
 }
@@ -444,6 +456,30 @@ mod tests {
     }
 
     #[test]
+    fn graded_diagonal_uses_global_ids() {
+        let t = BccTet {
+            ids: [2, 1, 0, 3],
+            signs: [Sign::Pos, Sign::Pos, Sign::Neg, Sign::Zero],
+            black: [true; 4],
+            pos: [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.5, 0.5, 0.5],
+                [0.5, -0.5, 0.5],
+            ],
+        };
+        assert_eq!(diagonal_cut(&t, 0, 1, 2, true), edge(1, 2));
+        assert_eq!(
+            diagonal_cut(&t, 0, 1, 2, true),
+            diagonal_cut(&t, 1, 0, 2, true)
+        );
+        assert_ne!(
+            diagonal_cut(&t, 0, 1, 2, false),
+            diagonal_cut(&t, 0, 1, 2, true)
+        );
+    }
+
+    #[test]
     fn all_sign_cases() {
         let pos = [
             [0.0, 0.0, 0.0],
@@ -452,6 +488,14 @@ mod tests {
             [0.5, -0.5, 0.5],
         ];
         let tet_vol = volume(pos).abs();
+        let modes = [
+            ([true, true, false, false], false),
+            ([true, true, false, false], true),
+            ([true, true, true, false], true),
+            ([true, false, false, false], true),
+            ([true, false, true, false], true),
+            ([false, false, false, false], true),
+        ];
         let mut rng = Rng(7);
         for trial in 0..50 {
             let mut frac = [[0.5; 4]; 4];
@@ -469,14 +513,14 @@ mod tests {
                 Node::Lattice(i) => pos[i as usize],
                 Node::Cut(i, j) => cut(i, j),
             };
-            let run = |signs: [Sign; 4]| {
+            let run = |signs: [Sign; 4], black: [bool; 4], graded: bool| {
                 let t = BccTet {
                     ids: [0, 1, 2, 3],
                     signs,
-                    black: [true, true, false, false],
+                    black,
                     pos,
                 };
-                let out = stencil(&t, cut);
+                let out = stencil_mode(&t, cut, graded);
                 let face = |f: &[Node; 3]| {
                     let s: HashSet<u32> = f.iter().flat_map(|&n| support(n)).collect();
                     s.len() == 3 || on_cut_surface(f, |i| signs[i as usize])
@@ -489,24 +533,26 @@ mod tests {
             };
             for code in 0..81 {
                 let signs: [Sign; 4] = [0, 1, 2, 3].map(|k| SIGNS[code / 3usize.pow(k) % 3]);
-                let flip = signs.map(|s| SIGNS[2 - s as usize]);
-                let ((n, v), (_, w)) = (run(signs), run(flip));
-                let count = |x: Sign| signs.iter().filter(|&&s| s == x).count();
-                let expect = match (count(Sign::Pos), count(Sign::Zero), count(Sign::Neg)) {
-                    (0, ..) => 0,
-                    (_, _, 0) | (1, ..) => 1,
-                    (2, 1, _) => 2,
-                    _ => 3,
-                };
-                assert_eq!(n, expect, "{signs:?}");
-                let ncuts = (0..4)
-                    .flat_map(|k| (k + 1..4).map(move |l| (k, l)))
-                    .filter(|&(k, l)| {
-                        signs[k] != Sign::Zero && signs[l] != Sign::Zero && signs[k] != signs[l]
-                    })
-                    .count();
-                if signs != [Sign::Zero; 4] && (trial == 0 || ncuts < 4) {
-                    assert!((v + w - tet_vol).abs() < 1e-12, "{signs:?} {v} {w}");
+                for (black, graded) in modes {
+                    let flip = signs.map(|s| SIGNS[2 - s as usize]);
+                    let ((n, v), (_, w)) = (run(signs, black, graded), run(flip, black, graded));
+                    let count = |x: Sign| signs.iter().filter(|&&s| s == x).count();
+                    let expect = match (count(Sign::Pos), count(Sign::Zero), count(Sign::Neg)) {
+                        (0, ..) => 0,
+                        (_, _, 0) | (1, ..) => 1,
+                        (2, 1, _) => 2,
+                        _ => 3,
+                    };
+                    assert_eq!(n, expect, "{signs:?} {black:?}");
+                    let ncuts = (0..4)
+                        .flat_map(|k| (k + 1..4).map(move |l| (k, l)))
+                        .filter(|&(k, l)| {
+                            signs[k] != Sign::Zero && signs[l] != Sign::Zero && signs[k] != signs[l]
+                        })
+                        .count();
+                    if signs != [Sign::Zero; 4] && (trial == 0 || ncuts < 4) {
+                        assert!((v + w - tet_vol).abs() < 1e-12, "{signs:?} {v} {w}");
+                    }
                 }
             }
         }

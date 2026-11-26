@@ -3,5 +3,5 @@ precision highp float;
 layout(location = 0) out vec4 color;
 
 void main() {
-  color = vec4(0.16, 0.21, 0.26, 0.2);
+  color = vec4(0.16, 0.21, 0.26, 0.5);
 }

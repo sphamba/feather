@@ -17,6 +17,8 @@ use size::SizeField;
 
 pub type Point = [f64; 3];
 
+pub const GRADED_SURFACE: bool = false;
+
 /// Geometric entity that a node must stay on. Ids index `Geometry::vertices`, `edges` and `faces`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lock {
@@ -42,6 +44,7 @@ pub struct Params {
     pub d_max: f64,
     pub max_depth: u32,
     pub max_passes: u32,
+    pub graded_surface: bool,
     /// Bounding box diagonal / 4 if not positive.
     pub h_global: f64,
 }
@@ -62,6 +65,7 @@ impl Default for Params {
             d_max: 0.1,
             max_depth: 12,
             max_passes: 6,
+            graded_surface: GRADED_SURFACE,
             h_global: 0.0,
         }
     }
@@ -77,6 +81,7 @@ pub struct TetMesh {
     pub boundary_face_ids: Vec<u32>,
     pub warnings: Vec<String>,
     pub passes: u32,
+    pub conflict_counts: BTreeMap<String, usize>,
 }
 
 /// Points with a width threshold: a leaf that contains a point refines while its width is larger.
@@ -182,28 +187,41 @@ pub fn mesh(
     // Continuation uses only signs, so it does not need closest-point distances.
     let f = |p: Point| bvh.winding_number(stl, p) - 0.5;
     let mut pass = 0;
-    let (stuffed, conflicts, boundary_face_ids) = loop {
+    let (stuffed, conflicts, boundary_face_ids, conflict_counts) = loop {
         pass += 1;
         progress("octree", pass);
-        // The first mesh uses at most 64 cells per axis; result fields enable the configured depth.
-        let max_depth = if results.is_none() {
+        let size_max_depth = if results.is_none() {
             params.max_depth.min(6)
         } else {
             params.max_depth
         };
-        let octree = Octree::build(
-            origin,
-            width,
-            max_depth,
-            |q, w| {
-                let c = q.map(|x| x + w / 2.0);
-                let probe = (0..8)
-                    .map(|i| std::array::from_fn(|k| q[k] + w * ((i >> k) & 1) as f64))
-                    .chain([c]);
-                probe.map(|p| size.at(p)).fold(f64::INFINITY, f64::min) < w || targets.wants(q, w)
-            },
-            f,
-        );
+        let size_refine = |q: Point, w: f64| {
+            let c = q.map(|x| x + w / 2.0);
+            let probe = (0..8)
+                .map(|i| std::array::from_fn(|k| q[k] + w * ((i >> k) & 1) as f64))
+                .chain([c]);
+            probe.map(|p| size.at(p)).fold(f64::INFINITY, f64::min) < w
+        };
+        let feature_refine = |q: Point, w: f64| targets.wants(q, w);
+        let octree = if params.graded_surface {
+            Octree::build_graded(
+                origin,
+                width,
+                params.max_depth,
+                size_max_depth,
+                size_refine,
+                feature_refine,
+                f,
+            )
+        } else {
+            Octree::build(
+                origin,
+                width,
+                size_max_depth,
+                |q, w| size_refine(q, w) || feature_refine(q, w),
+                f,
+            )
+        };
         progress("lattice", pass);
         let lattice = Lattice::new(&octree);
         progress("feature warp", pass);
@@ -216,6 +234,7 @@ pub fn mesh(
             &warp.locked,
             params.alpha_long,
             params.alpha_short,
+            params.graded_surface,
         );
         progress("tags", pass);
         for face in boundary_triangles(&stuffed.tets) {
@@ -251,27 +270,37 @@ pub fn mesh(
             .collect();
         progress("verification", pass);
         let leaf = |p: Point| octree.leaf_containing(p).map_or(width, |l| l.1);
+        let feature_conflicts = warp.conflicts.len();
         let mut conflicts = warp.conflicts;
         conflicts.extend(&stuffed.conflicts);
-        conflicts.extend(quality::verify(
-            &stuffed,
-            &warp.paths,
-            stl,
-            &bvh,
-            params,
-            leaf,
-        ));
+        let verification = quality::verify(&stuffed, &warp.paths, stl, &bvh, params, leaf);
+        conflicts.extend(&verification.conflicts);
+        let conflict_counts = [
+            ("feature warp", feature_conflicts),
+            (
+                "stuffing",
+                stuffed.conflicts.len() - stuffed.non_bcc_conflicts,
+            ),
+            ("non-BCC mixed signs", stuffed.non_bcc_conflicts),
+            ("feature chains", verification.feature_chains),
+            ("dihedral angles", verification.dihedral),
+            ("boundary deviation", verification.boundary),
+        ]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(name, n)| (name.to_owned(), n))
+        .collect();
         if conflicts.is_empty() || pass >= params.max_passes {
-            break (stuffed, conflicts, boundary_face_ids);
+            break (stuffed, conflicts, boundary_face_ids, conflict_counts);
         }
-        let finest = width / (1u64 << max_depth) as f64;
+        let finest = width / (1u64 << octree.max_depth) as f64;
         let mut can_refine = false;
         for &p in &conflicts {
             if let Some((_, w)) = octree.leaf_containing(p)
                 && w > finest
             {
-                // Without result sizes, conflicts do not refine below the first-mesh size field.
-                let requested = if results.is_none() {
+                // Without grading or result sizes, conflicts stay above the first-mesh size field.
+                let requested = if results.is_none() && !params.graded_surface {
                     (w / 2.0).max(size.at(p))
                 } else {
                     w / 2.0
@@ -283,7 +312,7 @@ pub fn mesh(
             }
         }
         if !can_refine {
-            break (stuffed, conflicts, boundary_face_ids);
+            break (stuffed, conflicts, boundary_face_ids, conflict_counts);
         }
     };
     let mut warnings = vec![];
@@ -316,5 +345,6 @@ pub fn mesh(
         boundary_face_ids,
         warnings,
         passes: pass,
+        conflict_counts,
     })
 }

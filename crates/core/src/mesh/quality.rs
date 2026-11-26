@@ -609,6 +609,14 @@ fn mean<const N: usize>(p: [Point; N]) -> Point {
     [0, 1, 2].map(|k| p.iter().map(|q| q[k]).sum::<f64>() / N as f64)
 }
 
+#[derive(Default)]
+pub struct Verification {
+    pub conflicts: Vec<Point>,
+    pub feature_chains: usize,
+    pub dihedral: usize,
+    pub boundary: usize,
+}
+
 /// Stage 7 (docs/mesh.md section 10.1). `paths`: the lattice paths of the feature segments,
 /// from `Warp::paths`. `width(p)`: local lattice width. Returns the conflict positions.
 pub fn verify(
@@ -618,8 +626,8 @@ pub fn verify(
     bvh: &Bvh,
     params: &Params,
     width: impl Fn(Point) -> f64,
-) -> Vec<Point> {
-    let mut conflicts = vec![];
+) -> Verification {
+    let mut out = Verification::default();
     let mut edges = HashSet::new();
     let mut faces: HashMap<[u32; 3], u32> = HashMap::new();
     for t in &s.tets {
@@ -636,7 +644,8 @@ pub fn verify(
         for w in path.windows(2) {
             let [a, b] = [w[0].0, w[1].0].map(|i| s.lattice_node[i as usize]);
             if a == u32::MAX || b == u32::MAX || !edges.contains(&(a.min(b), a.max(b))) {
-                conflicts.push(mean([w[0].1, w[1].1]));
+                out.conflicts.push(mean([w[0].1, w[1].1]));
+                out.feature_chains += 1;
             }
         }
     }
@@ -644,18 +653,20 @@ pub fn verify(
         let p = t.map(|i| s.nodes[i as usize]);
         let min = dihedral_angles(p).into_iter().fold(f64::INFINITY, f64::min);
         if volume(p) <= 0.0 || min < params.theta_reject {
-            conflicts.push(mean(p));
+            out.conflicts.push(mean(p));
+            out.dihedral += 1;
         }
         for i in 0..4 {
             let mut f: [u32; 3] = std::array::from_fn(|k| t[(i + 1 + k) % 4]);
             f.sort_unstable();
             let c = mean(f.map(|i| s.nodes[i as usize]));
             if faces[&f] == 1 && bvh.closest(mesh, c).0 > params.d_max * width(c) {
-                conflicts.push(c);
+                out.conflicts.push(c);
+                out.boundary += 1;
             }
         }
     }
-    conflicts
+    out
 }
 
 #[cfg(test)]

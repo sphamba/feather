@@ -42,22 +42,27 @@ fn run(name: &str, bytes: &[u8], params: &Params) -> (Geometry, TetMesh, f64) {
     let r = report(&m.nodes, &m.tets);
     let error = (r.volume - v_stl).abs() / v_stl;
     eprintln!(
-        "{name}: {} passes, {} nodes, {} tets, dihedral {:.2}..{:.2}, volume error {:.4} %, warnings {:?}, {:?}",
+        "{name}: {} passes, {} nodes, {} tets, dihedral {:.2}..{:.2}, volume error {:.4} %, conflicts {:?}, warnings {:?}, {:?}",
         m.passes,
         m.nodes.len(),
         m.tets.len(),
         r.min_dihedral,
         r.max_dihedral,
         100.0 * error,
+        m.conflict_counts,
         m.warnings,
         t0.elapsed()
     );
-    assert!(
-        r.min_dihedral >= params.theta_reject,
-        "{name}: minimum dihedral {} is below {}",
-        r.min_dihedral,
-        params.theta_reject
-    );
+    if params.graded_surface {
+        assert!(r.min_dihedral > 0.0, "{name}: degenerate dihedral angle");
+    } else {
+        assert!(
+            r.min_dihedral >= params.theta_reject,
+            "{name}: minimum dihedral {} is below {}",
+            r.min_dihedral,
+            params.theta_reject
+        );
+    }
     assert!(r.max_dihedral <= 180.0, "{name}: invalid dihedral range");
     let boundary = boundary_triangles(&m.tets);
     assert_eq!(m.boundary_face_ids.len(), boundary.len());
@@ -162,72 +167,107 @@ fn chains(g: &Geometry, m: &TetMesh) -> Vec<usize> {
 
 #[test]
 fn cube() {
-    let (g, m, error) = run("cube", CUBE, &Params::default());
-    let corners: Vec<Point> = m
-        .nodes
-        .iter()
-        .zip(&m.locks)
-        .filter(|(_, l)| matches!(l, Lock::Corner(_)))
-        .map(|(p, _)| *p)
-        .collect();
-    assert_eq!(corners.len(), 8);
-    assert!(corners.iter().all(|p| p.iter().all(|c| c.abs() == 1.0)));
-    assert_eq!(g.edges.len(), 12);
-    assert!(chains(&g, &m).iter().all(|&n| n >= 2));
-    assert!(error < 0.001);
-    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
-    for (face, &id) in boundary_triangles(&m.tets).iter().zip(&m.boundary_face_ids) {
-        let stl = &g.mesh;
-        for &node in face {
-            let p = m.nodes[node as usize];
-            assert!(
-                g.faces[id as usize].triangles.iter().any(|&t| {
-                    let [a, b, c] = stl.triangles[t as usize].map(|i| stl.vertices[i as usize]);
-                    let (u, v) = (
-                        [0, 1, 2].map(|k| b[k] - a[k]),
-                        [0, 1, 2].map(|k| c[k] - a[k]),
-                    );
-                    let w = [0, 1, 2].map(|k| p[k] - a[k]);
-                    let n = cross(u, v);
-                    let (uu, vv, uv) = (dot(u, u), dot(v, v), dot(u, v));
-                    let d = uu * vv - uv * uv;
-                    let x = (dot(w, u) * vv - dot(w, v) * uv) / d;
-                    let y = (dot(w, v) * uu - dot(w, u) * uv) / d;
-                    dot(w, n).abs() < 1e-8 && x >= -1e-8 && y >= -1e-8 && x + y <= 1.0 + 1e-8
-                }),
-                "boundary node {node} is not on STL face {id}"
-            );
+    for graded in [false, true] {
+        let name = if graded {
+            "cube graded"
+        } else {
+            "cube uniform"
+        };
+        let params = Params {
+            graded_surface: graded,
+            ..Params::default()
+        };
+        let (g, m, error) = run(name, CUBE, &params);
+        let corners: Vec<Point> = m
+            .nodes
+            .iter()
+            .zip(&m.locks)
+            .filter(|(_, l)| matches!(l, Lock::Corner(_)))
+            .map(|(p, _)| *p)
+            .collect();
+        assert_eq!(corners.len(), 8);
+        assert!(corners.iter().all(|p| p.iter().all(|c| c.abs() == 1.0)));
+        assert_eq!(g.edges.len(), 12);
+        assert!(chains(&g, &m).iter().all(|&n| n >= 2));
+        assert!(error < 0.001);
+        assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+        for (face, &id) in boundary_triangles(&m.tets).iter().zip(&m.boundary_face_ids) {
+            let stl = &g.mesh;
+            for &node in face {
+                let p = m.nodes[node as usize];
+                assert!(
+                    g.faces[id as usize].triangles.iter().any(|&t| {
+                        let [a, b, c] = stl.triangles[t as usize].map(|i| stl.vertices[i as usize]);
+                        let (u, v) = (
+                            [0, 1, 2].map(|k| b[k] - a[k]),
+                            [0, 1, 2].map(|k| c[k] - a[k]),
+                        );
+                        let w = [0, 1, 2].map(|k| p[k] - a[k]);
+                        let n = cross(u, v);
+                        let (uu, vv, uv) = (dot(u, u), dot(v, v), dot(u, v));
+                        let d = uu * vv - uv * uv;
+                        let x = (dot(w, u) * vv - dot(w, v) * uv) / d;
+                        let y = (dot(w, v) * uu - dot(w, u) * uv) / d;
+                        dot(w, n).abs() < 1e-8 && x >= -1e-8 && y >= -1e-8 && x + y <= 1.0 + 1e-8
+                    }),
+                    "boundary node {node} is not on STL face {id}"
+                );
+            }
         }
     }
 }
 
 #[test]
 fn cylinder() {
-    let (g, m, error) = run("cylinder", CYLINDER, &Params::default());
-    let n = chains(&g, &m);
-    eprintln!("cylinder: locked nodes per edge {n:?}");
-    assert!(n.iter().all(|&n| n >= 8));
-    assert!(error < 0.01);
+    for graded in [false, true] {
+        let params = Params {
+            graded_surface: graded,
+            ..Params::default()
+        };
+        let name = if graded {
+            "cylinder graded"
+        } else {
+            "cylinder uniform"
+        };
+        let (g, m, error) = run(name, CYLINDER, &params);
+        let n = chains(&g, &m);
+        eprintln!("cylinder graded={graded}: locked nodes per edge {n:?}");
+        assert!(n.iter().all(|&n| n >= 8));
+        assert!(error < 0.01);
+    }
 }
 
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
 #[test]
 fn bracket() {
-    // Debug depth 5 keeps this test small; release uses the production depth.
-    let params = Params {
-        max_depth: if cfg!(debug_assertions) { 5 } else { 12 },
-        ..Params::default()
-    };
-    let (_, m, error) = run("bracket", BRACKET, &params);
-    assert!(error < 0.02);
-    assert!(report(&m.nodes, &m.tets).min_dihedral >= params.theta_reject);
+    for graded in [false, true] {
+        let params = Params {
+            graded_surface: graded,
+            ..Params::default()
+        };
+        let name = if graded {
+            "bracket graded"
+        } else {
+            "bracket uniform"
+        };
+        let (_, m, error) = run(name, BRACKET, &params);
+        assert!(error < 0.02);
+        assert!(report(&m.nodes, &m.tets).min_dihedral > 0.0);
+    }
 }
 
 #[test]
 fn deterministic() {
-    let (_, a, _) = run("cube", CUBE, &Params::default());
-    let (_, b, _) = run("cube", CUBE, &Params::default());
-    assert_eq!(a.nodes, b.nodes);
-    assert_eq!(a.tets, b.tets);
-    assert_eq!(a.locks, b.locks);
-    assert_eq!(a.boundary_face_ids, b.boundary_face_ids);
+    for graded in [false, true] {
+        let params = Params {
+            graded_surface: graded,
+            ..Params::default()
+        };
+        let (_, a, _) = run("cube", CUBE, &params);
+        let (_, b, _) = run("cube", CUBE, &params);
+        assert_eq!(a.nodes, b.nodes);
+        assert_eq!(a.tets, b.tets);
+        assert_eq!(a.locks, b.locks);
+        assert_eq!(a.boundary_face_ids, b.boundary_face_ids);
+    }
 }

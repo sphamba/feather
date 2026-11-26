@@ -56,9 +56,9 @@ Make `h(x)` from the minimum of these values:
 - [x] For the first mesh, set `h_global` to a large value (the bounding box diagonal / 4). The features and the thickness then control the size.
 - [x] The first mesh must be coarse and fast. Without a results term:
   - [x] The feature node rule of stage 3 uses `max(d_i, h(x))`, not `d_i`.
-  - [x] A conflict does not refine a leaf below `h(x)`.
-  - [x] The octree depth is at most 6 (64 cells on each axis).
-  - [x] Measured with the default parameters (release build): cube 432 tets, cylinder 1,904 tets, bracket 59,206 tets in 1.2 s.
+  - [x] Without graded surface mode, a conflict does not refine a leaf below `h(x)`. With graded surface mode, conflicts can refine to `max_depth` (section 6).
+  - [x] Size-field refinement uses at most depth 6 (64 cells on each axis). The feature and conflict depth limits depend on the surface mode (section 6).
+  - [x] Measured with graded surface mode disabled (release build): cube 432 tets, cylinder 1,951 tets, bracket 59,330 tets in 2.24 s.
 
 ## 5. Stage 2: feature nodes
 
@@ -94,12 +94,20 @@ Two consecutive points on an edge make a feature segment. Each feature segment m
   2. [x] The leaf has a refinement request from a conflict (stages 5 and 7).
   3. [x] The leaf contains a feature node, and `w > d_i`. Here `d_i` is the distance from that feature node to the nearest other feature node. This a priori rule makes the conflicts less frequent.
 - [ ] Apply the conditions of Labelle and Shewchuk, section 5:
-  - [x] **Continuation condition.** If a leaf face has mixed signs (a `0` counts as both signs), the leaf on the other side of the face must have the same size. If a corner has the sign opposite to the center sign, or a zero sign, the 3 leaves that share faces at that corner must exist.
+  - [x] **Continuation condition** (graded surface mode disabled). If a leaf face has mixed signs (a `0` counts as both signs), the leaf on the other side of the face must have the same size. If a corner has the sign opposite to the center sign, or a zero sign, the 3 leaves that share faces at that corner must exist.
   - [x] **Weak balance condition.** If an octant `o` meets an octree edge `e` with `|e| < width(o) / 2`, make every child of `o` that meets the interior of `e`.
   - [ ] **Extra octant rule.** If a leaf has a violated center and a face with two opposite violated corners, add a leaf across that face.
 - [x] Limit the depth to `max_depth`.
 
-The continuation condition makes sure that only BCC tets meet the surface. The feature warp of stage 5 then works on a locally uniform BCC lattice.
+### 6.1 Graded surface mode
+
+With `Params::graded_surface = true`:
+
+- [x] Omit the continuation condition. Mixed-sign non-BCC background tets are allowed, and stage 6 clips them.
+- [x] Keep the weak balance condition. The leaves on opposite sides of a mixed-sign face have a size ratio of at most 2:1.
+- [x] On the first mesh, stop size-field refinement at depth 6. Feature-node targets based on `max(d_i, h(x))` and conflict refinement, including feature-warp conflicts, can continue beyond depth 6 to `max_depth`. The size-field limit stays at depth 6.
+
+With graded surface mode disabled, the continuation condition makes sure that only BCC tets meet the surface. The feature warp of stage 5 then works on a locally uniform BCC lattice.
 
 ## 7. Stage 4: BCC lattice
 
@@ -143,14 +151,15 @@ Follow Labelle and Shewchuk, section 3. The locked points have the sign `0`. The
 
 1. [x] **Signs.** Compute the sign of each lattice point that is not locked.
 2. [x] **Cut points.** For each lattice edge with one `+` end and one `-` end, compute the intersection of the edge with the STL triangles (BVH segment query). If the edge cuts the surface more than once, add a conflict, because the lattice is too coarse there.
-3. [x] **Warp.** A cut point `c` on edge `e` violates the end point `v` if `|c - v| < α · |e|`. Use `α_long` on black edges and `α_short` on red edges. Move each violated point that is not locked to a violating cut point. Set its sign to `0`, and remove the cut points on its adjacent edges. Do the points in a fixed order (by lattice index), so that the result is deterministic. Do not warp a `+` point that anchors a locked point: a `+` point in a tet that has two locked vertices. Else no stencil keeps the locked points of an edge path.
-4. [x] **Stencils.** For each background tet with at least one `+` vertex, use the stencil table (81 sign cases, 12 stencils, figure 3 of the paper). Use the diagonal rules for the quadrilateral faces:
+3. [x] **Warp.** A cut point `c` on edge `e` violates the end point `v` if `|c - v| < α · |e|`. Use `α_long` on same-color axis-aligned edges and `α_short` on all other edges. Move each violated point that is not locked to a violating cut point. Set its sign to `0`, and remove the cut points on its adjacent edges. Do the points in a fixed order (by lattice index), so that the result is deterministic. Do not warp a `+` point that anchors a locked point: a `+` point in a tet that has two locked vertices. Else no stencil keeps the locked points of an edge path.
+4. [x] **Stencils.** For each BCC background tet with at least one `+` vertex, use the stencil table (81 sign cases, 12 stencils, figure 3 of the paper). In graded surface mode, use the stencils for every background tet with at least one `+` vertex, including non-BCC tets. Use the diagonal rules for the quadrilateral faces:
    - [x] A quad with a truncated black edge: use the diagonal that touches the cut point on that black edge.
    - [x] A quad with a whole black edge `ab` and two cut points `c` and `d` (diagonals `ac` and `bd`): use the parity rule. If `a` and `b` are black points, use `ac` if `a` has an odd number of coordinates greater than the coordinates of `c`. Else use `bd`. If `a` and `b` are red points, use the opposite choice.
-5. [x] Output the non-BCC tets whole if they have at least one `+` vertex.
+   - [x] In graded surface mode, order the two candidate vertices by global lattice index before applying the diagonal rules. The quad diagonal is then deterministic and independent of the local tet vertex order.
+5. [x] With graded surface mode disabled, output a non-BCC tet whole if it has at least one `+` vertex and no `-` vertex. A non-BCC tet with mixed signs adds a conflict. Graded surface mode uses its stencil instead.
 6. [x] Discard the tets with 4 zero vertices, except an inside tet with a locked vertex (it keeps the volume that the feature nodes enclose). Option 4 of the paper (refine) is the upgrade path if this removes too much volume.
 
-Default parameters: `α_long = 0.24999`, `α_short = 0.41189` (the "min dihedral, safe" set). Without features, this set gives dihedral angles from 9.3171° to 161.6432°, and no background tet can invert.
+Default parameters: `α_long = 0.24999`, `α_short = 0.41189` (the "min dihedral, safe" set). Without features and with graded surface mode disabled, this set gives dihedral angles from 9.3171° to 161.6432°, and no background tet can invert.
 
 ## 10. Stages 7 to 9: verification, quality, tags
 
@@ -162,6 +171,8 @@ Add a conflict for each of these failures:
 - [x] A tet has a volume `<= 0`.
 - [x] A tet has a minimum dihedral angle less than `θ_reject`.
 - [x] A boundary face centroid is farther than `d_max · w` from the STL surface.
+
+A mixed-sign non-BCC background tet is a conflict only with graded surface mode disabled. Graded surface mode clips it in stage 6; verification does not apply the continuation-mode conflict.
 
 ### 10.2 Quality
 
@@ -194,21 +205,23 @@ Making a new mesh is simpler and more robust than a local refinement of the defo
 
 ## 12. Parameters
 
-| Name             | Default | Function                                                                                                            |
-| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
-| `θ_max`          | 45°     | Maximum turning angle for each edge segment                                                                         |
-| `k_curv`         | 0.5     | Curvature term of the size field (tune)                                                                             |
-| `g`              | 1.5     | Maximum size ratio between neighbors                                                                                |
-| `α_long`         | 0.24999 | Warp limit on black edges                                                                                           |
-| `α_short`        | 0.41189 | Warp limit on red edges                                                                                             |
-| `β`              | 0.6     | Maximum feature warp, as a fraction of `w`. With 0.25, the cube corners stay free (8 conflicts, volume error 1.8 %) |
-| `λ`              | 4       | Distance weight in the edge path cost (tune)                                                                        |
-| `θ_quality`      | 15°     | Stage 8 improves the tets below this angle (tune)                                                                   |
-| `quality_rounds` | 10      | Maximum number of flip and smoothing rounds                                                                         |
-| `θ_reject`       | 2°      | Minimum dihedral angle after quality improvement (tune)                                                             |
-| `d_max`          | 0.1     | Maximum boundary deviation, as a fraction of `w` (tune)                                                             |
-| `max_depth`      | 12      | Maximum octree depth (6 for the first mesh)                                                                         |
-| `max_passes`     | 6       | Maximum number of octree passes                                                                                     |
+| Name                     | Default          | Function                                                                                                            |
+| ------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `θ_max`                  | 45°              | Maximum turning angle for each edge segment                                                                         |
+| `k_curv`                 | 0.5              | Curvature term of the size field (tune)                                                                             |
+| `g`                      | 1.5              | Maximum size ratio between neighbors                                                                                |
+| `α_long`                 | 0.24999          | Warp limit on same-color axis-aligned edges                                                                         |
+| `α_short`                | 0.41189          | Warp limit on all other edges                                                                                       |
+| `β`                      | 0.6              | Maximum feature warp, as a fraction of `w`. With 0.25, the cube corners stay free (8 conflicts, volume error 1.8 %) |
+| `λ`                      | 4                | Distance weight in the edge path cost (tune)                                                                        |
+| `θ_quality`              | 15°              | Stage 8 improves the tets below this angle (tune)                                                                   |
+| `quality_rounds`         | 10               | Maximum number of flip and smoothing rounds                                                                         |
+| `θ_reject`               | 2°               | Minimum dihedral angle after quality improvement (tune)                                                             |
+| `d_max`                  | 0.1              | Maximum boundary deviation, as a fraction of `w` (tune)                                                             |
+| `max_depth`              | 12               | Maximum octree depth; the first-mesh size field is capped at depth 6                                                |
+| `max_passes`             | 6                | Maximum number of octree passes                                                                                     |
+| `GRADED_SURFACE`         | `false`          | Global constant used by `Params::default()` to select graded surface mode                                           |
+| `Params::graded_surface` | `GRADED_SURFACE` | Per-mesh override: `true` selects graded surface mode; `false` uses continuation mode                               |
 
 ## 13. Module layout
 
@@ -230,21 +243,24 @@ Making a new mesh is simpler and more robust than a local refinement of the defo
 
 ## 14. Tests
 
-- [x] **Stencil table** (One BCC tet, all 81 cases): All output tets have a positive volume. The shared faces of two tets agree.
+- [x] **Stencil table** (BCC tet, all 81 sign cases in both modes; graded non-BCC variants): All output tets have a positive volume. The shared faces of two tets agree.
 - [x] **Smooth part** (Sphere): Dihedral angles in [9.3171°, 161.6432°] before the quality stage. Volume within 1 %.
-- [x] **Corners and flat edges** (Cube): 8 corner nodes at the exact positions. 12 edges are mesh edge chains. Volume within 0.1 %.
-- [x] **Curved edges** (Cylinder): At least 8 nodes on each circle. Both circles are mesh edge chains.
+- [x] **Graded conformity** (Icosphere): All output tets have positive volume. Each interior face has conforming orientation in its two adjacent tets.
+- [x] **Corners and flat edges** (Cube, both modes): 8 corner nodes at the exact positions. 12 edges are mesh edge chains. Volume within 0.1 %.
+- [x] **Curved edges** (Cylinder, both modes): At least 8 nodes on each circle. Both circles are mesh edge chains. Volume within 1 %.
+- [x] **Dual-mode integration** (Cube, cylinder and bracket): Run each part with graded surface mode enabled and disabled. The bracket test checks positive dihedral angles and volume within 2 %. It is ignored in debug builds and runs in release builds.
 - [ ] **Thin part** (Plate, thickness 1 mm): At least 2 elements through the thickness (TET10).
 - [ ] **Concave edge** (L-bracket): The concave edge is a mesh edge chain. No inverted tets.
 - [ ] **Acute corner** (Cone or thin wedge): The mesher ends. It shows a warning if conflicts remain.
 - [ ] **Refinement** (Cantilever beam): The new mesh is finer at the support. The tip displacement converges.
-- [x] **Determinism** (Any part): Two runs give the same mesh.
+- [x] **Determinism** (Cube, both modes): Two runs give the same mesh.
 
 ## 15. Known limits
 
 - [ ] Near the feature warps, the angle bounds of the paper do not apply. Stage 7 detects bad elements, and stage 3 refines them.
 - [ ] At acute corners and acute edges (dihedral angle less than approximately 60°), the warp and the path search can fail at all depths. The mesher then keeps the best mesh and shows a warning.
 - [ ] A lattice point has 14 lattice edges. A corner where many edges meet can need a deeper octree before all its edge paths exist.
+- [ ] The graded bracket does not meet the `θ_reject` target. In the release test, its dihedral range after 6 passes rounds to 0.00°–180.00°, with 3 dihedral conflicts remaining. The test requires positive dihedral angles and volume within 2 %.
 
 ## 16. References
 

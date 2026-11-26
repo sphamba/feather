@@ -231,6 +231,7 @@ mod tests {
             tets,
             warnings: vec!["test warning".into()],
             passes: 3,
+            conflict_counts: Default::default(),
         }
     }
 

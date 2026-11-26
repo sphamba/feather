@@ -99,6 +99,15 @@ fn run(
     bvh: &Bvh,
     locked: impl Fn(&Lattice) -> Vec<(u32, Point, Lock)>,
 ) -> Stuffed {
+    run_mode(geometry, bvh, locked, false)
+}
+
+fn run_mode(
+    geometry: &Geometry,
+    bvh: &Bvh,
+    locked: impl Fn(&Lattice) -> Vec<(u32, Point, Lock)>,
+    graded: bool,
+) -> Stuffed {
     let m = &geometry.mesh;
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for p in &m.vertices {
@@ -110,15 +119,22 @@ fn run(
     let width = (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f64::max) * 1.1;
     let origin = [0, 1, 2].map(|k| (lo[k] + hi[k] - width) / 2.0);
     let sd = |p: Point| bvh.signed_distance(m, p);
-    let octree = Octree::build(
-        origin,
-        width,
-        6,
-        |q, w| w > 0.1 && sd(q.map(|x| x + w / 2.0)).abs() < w,
-        sd,
-    );
+    let refine = |q: Point, w: f64| w > 0.1 && sd(q.map(|x| x + w / 2.0)).abs() < w;
+    let octree = if graded {
+        Octree::build_graded(origin, width, 6, 5, refine, |_, _| false, sd)
+    } else {
+        Octree::build(origin, width, 6, refine, sd)
+    };
     let lattice = Lattice::new(&octree);
-    stuff(&lattice, geometry, bvh, &locked(&lattice), ALPHA.0, ALPHA.1)
+    stuff(
+        &lattice,
+        geometry,
+        bvh,
+        &locked(&lattice),
+        ALPHA.0,
+        ALPHA.1,
+        graded,
+    )
 }
 
 fn mesh_volume(m: &Mesh) -> f64 {
@@ -202,6 +218,14 @@ fn sphere() {
             assert!(bvh.closest(&geometry.mesh, s.nodes[i as usize]).0 < 1e-9);
         }
     }
+}
+
+#[test]
+fn graded_sphere_conforms() {
+    let geometry = Geometry::from_mesh(icosphere(2));
+    let bvh = Bvh::new(&geometry.mesh);
+    let s = run_mode(&geometry, &bvh, |_| vec![], true);
+    check(&s);
 }
 
 #[test]

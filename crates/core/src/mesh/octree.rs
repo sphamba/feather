@@ -30,6 +30,38 @@ impl Octree {
         refine: impl Fn(Point, f64) -> bool,
         f: impl Fn(Point) -> f64,
     ) -> Self {
+        Self::build_inner(origin, width, max_depth, false, |_, p, w| refine(p, w), f)
+    }
+
+    /// Omits continuation requests. Size refinement stops at `size_max_depth`; feature and
+    /// conflict refinement can continue to `max_depth`.
+    pub fn build_graded(
+        origin: Point,
+        width: f64,
+        max_depth: u32,
+        size_max_depth: u32,
+        size_refine: impl Fn(Point, f64) -> bool,
+        feature_refine: impl Fn(Point, f64) -> bool,
+        f: impl Fn(Point) -> f64,
+    ) -> Self {
+        Self::build_inner(
+            origin,
+            width,
+            max_depth,
+            true,
+            |l, p, w| (l < size_max_depth && size_refine(p, w)) || feature_refine(p, w),
+            f,
+        )
+    }
+
+    fn build_inner(
+        origin: Point,
+        width: f64,
+        max_depth: u32,
+        graded_surface: bool,
+        refine: impl Fn(u32, Point, f64) -> bool,
+        f: impl Fn(Point) -> f64,
+    ) -> Self {
         let mut t = Octree {
             origin,
             width,
@@ -38,7 +70,7 @@ impl Octree {
         };
         let mut stack = vec![(0, [0; 3])];
         while let Some((l, q)) = stack.pop() {
-            if l < max_depth && refine(t.point(q), t.width_at(l)) {
+            if l < max_depth && refine(l, t.point(q), t.width_at(l)) {
                 stack.extend(t.split((l, q)));
             }
         }
@@ -56,7 +88,7 @@ impl Octree {
                 continue;
             }
             let mut todo = vec![];
-            t.requests(k, &mut sign, &mut todo);
+            t.requests(k, &mut sign, graded_surface, &mut todo);
             todo.sort_unstable();
             todo.dedup();
             for k in todo {
@@ -189,42 +221,51 @@ impl Octree {
     }
 
     /// Adds to `out` the leaves to split so that leaf `(l, q)` obeys the continuation and weak
-    /// balance conditions. The extra octant rule is skipped. Ceiling: it needs the cut points of
-    /// stage 6; upgrade by feeding the violated lattice points back as `refine` requests.
-    fn requests(&self, (l, q): Key, sign: &mut impl FnMut([i64; 3]) -> f64, out: &mut Vec<Key>) {
+    /// balance conditions. Graded surface mode skips continuation. Weak balance gives mixed-sign
+    /// faces the required 2:1 size limit. The extra octant rule is skipped. Ceiling: it needs the
+    /// cut points of stage 6; upgrade by feeding the violated lattice points back as `refine` requests.
+    fn requests(
+        &self,
+        (l, q): Key,
+        sign: &mut impl FnMut([i64; 3]) -> f64,
+        graded_surface: bool,
+        out: &mut Vec<Key>,
+    ) {
         let (s, r) = (self.size(l), self.size(0));
-        let fc = sign(q.map(|v| v + s / 2));
-        let fv: [f64; 8] = std::array::from_fn(|i| sign(corner(q, s, i)));
-        let mut need = vec![];
-        for a in 0..3 {
-            for t in 0..2 {
-                let face = (0..8).filter(|i| (i >> a) & 1 == t).map(|i| fv[i]);
-                let (lo, hi) =
-                    face.fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
-                if lo <= 0.0 && hi >= 0.0 && !need.contains(&(a, t)) {
-                    need.push((a, t));
-                }
-            }
-        }
-        for (i, v) in fv.iter().enumerate() {
-            if v * fc <= 0.0 {
-                for face in (0..3).map(|a| (a, (i >> a) & 1)) {
-                    if !need.contains(&face) {
-                        need.push(face);
+        if !graded_surface {
+            let fc = sign(q.map(|v| v + s / 2));
+            let fv: [f64; 8] = std::array::from_fn(|i| sign(corner(q, s, i)));
+            let mut need = vec![];
+            for a in 0..3 {
+                for t in 0..2 {
+                    let face = (0..8).filter(|i| (i >> a) & 1 == t).map(|i| fv[i]);
+                    let (lo, hi) =
+                        face.fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+                    if lo <= 0.0 && hi >= 0.0 && !need.contains(&(a, t)) {
+                        need.push((a, t));
                     }
                 }
             }
-        }
-        for (a, t) in need {
-            let mut n = q;
-            n[a] += if t == 1 { s } else { -s };
-            if !(0..r).contains(&n[a]) {
-                continue;
+            for (i, v) in fv.iter().enumerate() {
+                if v * fc <= 0.0 {
+                    for face in (0..3).map(|a| (a, (i >> a) & 1)) {
+                        if !need.contains(&face) {
+                            need.push(face);
+                        }
+                    }
+                }
             }
-            if !self.nodes.contains(&(l, n)) {
-                out.push(self.deepest((l, n)));
-            } else if !self.is_leaf((l, n)) {
-                out.push((l, q));
+            for (a, t) in need {
+                let mut n = q;
+                n[a] += if t == 1 { s } else { -s };
+                if !(0..r).contains(&n[a]) {
+                    continue;
+                }
+                if !self.nodes.contains(&(l, n)) {
+                    out.push(self.deepest((l, n)));
+                } else if !self.is_leaf((l, n)) {
+                    out.push((l, q));
+                }
             }
         }
         if l + 2 > self.max_depth {
@@ -260,7 +301,7 @@ fn t_point(origin: Point, unit: f64, k: [i64; 3]) -> Point {
 mod tests {
     use super::*;
 
-    fn assert_settled(t: &Octree, f: impl Fn(Point) -> f64) {
+    fn assert_settled(t: &Octree, f: impl Fn(Point) -> f64, graded_surface: bool) {
         let mut cache = HashMap::new();
         let mut sign = |k: [i64; 3]| {
             *cache
@@ -269,12 +310,69 @@ mod tests {
         };
         let mut todo = vec![];
         for k in t.leaf_keys() {
-            t.requests(k, &mut sign, &mut todo);
+            t.requests(k, &mut sign, graded_surface, &mut todo);
         }
         todo.sort_unstable();
         todo.dedup();
         todo.retain(|&k| k.0 < t.max_depth && t.nodes.contains(&k) && t.is_leaf(k));
         assert!(todo.is_empty(), "unsettled refinement requests: {todo:?}");
+    }
+
+    fn assert_mixed_faces_balanced(t: &Octree, f: impl Fn(Point) -> f64) {
+        let mut cache = HashMap::new();
+        let mut sign = |k: [i64; 3]| {
+            *cache
+                .entry(k)
+                .or_insert_with(|| f(t_point(t.origin, t.unit(), k)))
+        };
+        let (fine, r) = (t.size(t.max_depth), t.size(0));
+        for (l, q) in t.leaf_keys() {
+            let s = t.size(l);
+            let fc = sign(q.map(|v| v + s / 2));
+            let fv: [f64; 8] = std::array::from_fn(|i| sign(corner(q, s, i)));
+            let mut need = vec![];
+            for a in 0..3 {
+                for side in 0..2 {
+                    let face = (0..8).filter(|i| (i >> a) & 1 == side).map(|i| fv[i]);
+                    let (lo, hi) =
+                        face.fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+                    if lo <= 0.0 && hi >= 0.0 {
+                        need.push((a, side));
+                    }
+                }
+            }
+            for (i, v) in fv.iter().enumerate() {
+                if v * fc <= 0.0 {
+                    for face in (0..3).map(|a| (a, (i >> a) & 1)) {
+                        if !need.contains(&face) {
+                            need.push(face);
+                        }
+                    }
+                }
+            }
+            for (a, side) in need {
+                let mut n = q;
+                n[a] += if side == 1 { s } else { -s };
+                if !(0..r).contains(&n[a]) {
+                    continue;
+                }
+                let axes: Vec<_> = (0..3).filter(|&b| b != a).collect();
+                for u in (0..s).step_by(fine as usize) {
+                    for v in (0..s).step_by(fine as usize) {
+                        let mut p = n;
+                        p[a] += if side == 1 { 0 } else { s - 1 };
+                        p[axes[0]] = q[axes[0]] + u + fine / 2;
+                        p[axes[1]] = q[axes[1]] + v + fine / 2;
+                        let (_, w) = t.leaf_containing(t.point(p)).unwrap();
+                        let neighbor_l = (t.width / w).log2().round() as u32;
+                        assert!(
+                            l.abs_diff(neighbor_l) <= 1,
+                            "mixed face at {q:?} has levels {l} and {neighbor_l}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -291,7 +389,7 @@ mod tests {
             f,
         );
         assert!(t.leaf_keys().any(|(l, _)| l == t.max_depth));
-        assert_settled(&t, f);
+        assert_settled(&t, f, false);
     }
 
     #[test]
@@ -305,7 +403,41 @@ mod tests {
             f,
         );
         assert!(t.leaf_keys().any(|(l, _)| l >= 3));
-        assert_settled(&t, f);
+        assert_settled(&t, f, false);
+    }
+
+    #[test]
+    fn graded_refinement_has_independent_depth_limits() {
+        let t = Octree::build_graded(
+            [0.0; 3],
+            1.0,
+            5,
+            2,
+            |_, w| w > 0.25,
+            |p, w| w > 1.0 / 32.0 && p == [0.0; 3],
+            |_| 1.0,
+        );
+        assert!(t.leaf_keys().any(|(l, _)| l == 5));
+        assert_eq!(t.leaf_containing([0.875; 3]), Some(([0.75; 3], 0.25)));
+    }
+
+    #[test]
+    fn graded_surface_balances_mixed_faces_without_continuation() {
+        let f = |p: Point| p[0] + 0.5 * p[1] + 0.25 * p[2] - 0.17;
+        let unrefined = Octree::build_graded([0.0; 3], 1.0, 4, 0, |_, _| false, |_, _| false, f);
+        assert_eq!(unrefined.leaves().count(), 1);
+
+        let t = Octree::build_graded(
+            [0.0; 3],
+            1.0,
+            4,
+            0,
+            |_, _| false,
+            |p, w| w > 1.0 / 16.0 && p.iter().all(|&v| v < 0.25),
+            f,
+        );
+        assert_settled(&t, f, true);
+        assert_mixed_faces_balanced(&t, f);
     }
 
     #[test]
