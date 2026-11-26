@@ -640,10 +640,10 @@ pub fn improve(
             break;
         }
     }
+    let minimum = report(nodes, tets).min_dihedral - 1.0;
+    volumes.minimum = Some(minimum);
     let topology = Topology::new(nodes.len(), tets);
     for _ in 0..params.quality_rounds {
-        volumes.minimum =
-            Some((report(nodes, tets).min_dihedral - 1.0).max(2.0 * params.theta_reject));
         let mut corrected = false;
         for node in 0..nodes.len() as u32 {
             if matches!(locks[node as usize], Lock::Free | Lock::Corner(_)) {
