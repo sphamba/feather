@@ -15,6 +15,7 @@ pub struct Tetrahedron {
     pub removed: bool,
 }
 
+#[derive(Clone)]
 pub struct Delaunay {
     pub nodes: Vec<Point>,
     pub tets: Vec<Tetrahedron>,
@@ -159,13 +160,25 @@ impl Delaunay {
         ids
     }
 
-    pub fn insert_with_constraints<F>(&mut self, p: Point, mut can_cross: F) -> u32
+    pub fn insert_with_constraints<F>(&mut self, p: Point, can_cross: F) -> u32
+    where
+        F: FnMut(&[u32; 3]) -> bool,
+    {
+        self.try_insert_with_constraints(p, can_cross)
+            .expect("Delaunay cavity cannot be retriangulated at the inserted point")
+    }
+
+    pub(crate) fn try_insert_with_constraints<F>(
+        &mut self,
+        p: Point,
+        mut can_cross: F,
+    ) -> Option<u32>
     where
         F: FnMut(&[u32; 3]) -> bool,
     {
         self.validate_point(p);
         if let Some(&id) = self.point_ids.get(&point_key(p)) {
-            return id;
+            return Some(id);
         }
 
         let start = self.locate(p);
@@ -222,17 +235,16 @@ impl Delaunay {
         let new_node = u32::try_from(self.nodes.len()).expect("Delaunay has too many nodes");
         let first_new_tet =
             u32::try_from(self.tets.len()).expect("Delaunay has too many tetrahedra");
-        assert!(
-            boundary.iter().all(|base| {
-                Self::orient(
-                    self.nodes[base.nodes[0] as usize],
-                    self.nodes[base.nodes[1] as usize],
-                    self.nodes[base.nodes[2] as usize],
-                    p,
-                ) < 0.0
-            }),
-            "Delaunay cavity cannot be retriangulated at the inserted point"
-        );
+        if !boundary.iter().all(|base| {
+            Self::orient(
+                self.nodes[base.nodes[0] as usize],
+                self.nodes[base.nodes[1] as usize],
+                self.nodes[base.nodes[2] as usize],
+                p,
+            ) < 0.0
+        }) {
+            return None;
+        }
         let replacements = boundary;
         self.tets.reserve(replacements.len());
         self.cavity_marks.reserve(replacements.len());
@@ -279,7 +291,7 @@ impl Delaunay {
             }
         }
         self.last = first_new_tet;
-        new_node
+        Some(new_node)
     }
 
     pub const fn is_enclosing_node(node: u32) -> bool {

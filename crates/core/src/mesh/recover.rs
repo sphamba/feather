@@ -29,6 +29,102 @@ pub struct Recovered {
     pub face_steiner: usize,
 }
 
+/// Attempts one circumcenter split, rolling back if its children are not conforming.
+/// A non-conforming split requires persistent constrained recovery as the upgrade path.
+pub fn split_recovered_face(
+    recovered: &mut Recovered,
+    t: usize,
+    geometry: &Geometry,
+    max_points: usize,
+) -> Option<usize> {
+    if max_points == 0 {
+        return None;
+    }
+    let tri = recovered.boundary[t];
+    let points = tri.map(|node| recovered.delaunay.nodes[node as usize]);
+    let face = recovered.face_ids[t];
+    let center = circumcenter(points)?;
+    if !strictly_inside(points, center) {
+        return None;
+    }
+    let point = geometry
+        .faces
+        .get(face as usize)?
+        .triangles
+        .iter()
+        .map(|&t| {
+            let [a, b, c] =
+                geometry.mesh.triangles[t as usize].map(|i| geometry.mesh.vertices[i as usize]);
+            let q = closest_on_triangle(center, a, b, c);
+            (distance2(center, q), q)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))?
+        .1;
+    if !strictly_inside(points, point) {
+        return None;
+    }
+    let expected = recovered.delaunay.nodes.len() as u32;
+    let children = [
+        [tri[0], tri[1], expected],
+        [tri[1], tri[2], expected],
+        [tri[2], tri[0], expected],
+    ];
+    if children.into_iter().any(|child| {
+        let points = child.map(|node| {
+            if node == expected {
+                point
+            } else {
+                recovered.delaunay.nodes[node as usize]
+            }
+        });
+        !valid_triangle(points)
+    }) {
+        return None;
+    }
+    let backup = (
+        recovered.delaunay.clone(),
+        recovered.locks.clone(),
+        recovered.boundary.clone(),
+        recovered.face_ids.clone(),
+        recovered.warnings.clone(),
+    );
+    let parent = face_key(tri);
+    let surface: BTreeSet<_> = recovered.boundary.iter().copied().map(face_key).collect();
+    let id = recovered
+        .delaunay
+        .try_insert_with_constraints(point, |face| *face == parent || !surface.contains(face));
+    let mut incidence = BTreeMap::from([(parent, 0_usize)]);
+    for child in children {
+        incidence.insert(face_key(child), 0);
+    }
+    for (_, tet) in recovered.delaunay.live_tets() {
+        for face in FACES {
+            let key = face_key(face.map(|i| tet.nodes[i]));
+            if let Some(count) = incidence.get_mut(&key) {
+                *count += 1;
+            }
+        }
+    }
+    let complete = id == Some(expected)
+        && incidence[&parent] == 0
+        && children
+            .iter()
+            .all(|child| incidence[&face_key(*child)] == 2);
+    if !complete {
+        recovered.delaunay = backup.0;
+        recovered.locks = backup.1;
+        recovered.boundary = backup.2;
+        recovered.face_ids = backup.3;
+        recovered.warnings = backup.4;
+        return None;
+    }
+    recovered.locks.push(Lock::Face(face));
+    recovered.boundary[t] = children[0];
+    recovered.boundary.extend_from_slice(&children[1..]);
+    recovered.face_ids.extend_from_slice(&[face, face]);
+    Some(1)
+}
+
 struct Work<'a> {
     delaunay: Delaunay,
     locks: Vec<Lock>,

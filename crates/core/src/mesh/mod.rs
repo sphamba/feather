@@ -4,6 +4,7 @@ pub mod lattice;
 pub mod octree;
 pub mod quality;
 pub mod recover;
+pub mod refine;
 pub mod size;
 pub mod stuff;
 pub mod surface;

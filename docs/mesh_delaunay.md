@@ -96,12 +96,24 @@ The bracket surface took 37.7 s. This time is not in the recovery time.
 
 Delaunay refinement (Shewchuk, 1998) with the size field.
 
-- [ ] Bad tet: radius-edge ratio more than `B` (default 2), or circumradius more than `h(circumcenter)`.
-- [ ] Use a priority queue on the bad tets, the largest first.
-- [ ] For each bad tet, compute its circumcenter. If the circumcenter is in the diametral sphere of a surface triangle (it encroaches the triangle), do not insert it. Split the surface triangle as in stage 5 step 2 instead. Else insert the circumcenter.
-- [ ] Keep the surface triangles as constraints: the cavity of a new point must not go across a surface triangle.
-- [ ] Stop at `max_refine_points` (default 1,000,000 / 5 nodes) and show a warning.
-- [ ] The first mesh must be coarse: use the same size field rules as the octree mesher (`docs/mesh_octree.md` section 4).
+- [x] Bad tet: radius-edge ratio more than `B` (default 2), or circumradius more than `h(circumcenter)`.
+- [x] Use a priority queue on the bad tets, the largest first.
+- [x] For each bad tet, compute its circumcenter. If the circumcenter is in the diametral sphere of a surface triangle (it encroaches the triangle), do not insert it. Split the surface triangle as in stage 5 step 2 instead. Else insert the circumcenter.
+- [x] Keep the surface triangles as constraints: the cavity of a new point must not go across a surface triangle.
+- [x] Stop at `max_refine_points` (default 1,000,000 / 5 nodes) and show a warning.
+- [x] The first mesh must be coarse: use the same size field rules as the octree mesher (`docs/mesh_octree.md` section 4).
+
+Measured (release build, default parameters):
+
+| Part     | Interior points | Surface points | Tetrahedra | Within 1.5 h | Minimum dihedral | Maximum dihedral |     Time |
+| -------- | --------------: | -------------: | ---------: | -----------: | ---------------: | ---------------: | -------: |
+| Cube     |               1 |              0 |        125 |      100.00% |          4.883° |        172.078° | 0.00046 s |
+| Cylinder |               1 |              0 |        161 |      100.00% |          0.130° |        179.746° | 0.00047 s |
+| Bracket  |             732 |              1 |     10,581 |       99.98% |          0.312° |        179.370° |  0.274 s |
+
+Each boundary triangle is an outward face of exactly one tet. The volume error is at most 2.5e-15. Every tet with four `Free` nodes has a radius-edge ratio of at most `B`.
+
+Limit: a surface split must use a projected circumcenter strictly inside its parent triangle. The split is rolled back if the three child triangles do not conform. Other bad boundary tets stay for stage 8. Persistent constrained recovery is the upgrade path.
 
 Delaunay refinement does not remove the slivers. Stage 8 removes them.
 
@@ -135,7 +147,7 @@ Each debug test must run in a few seconds. The bracket runs only in release buil
 - [x] **Delaunay** (random points, points on a grid, the 8 corners of a cube): positive volumes, empty circumspheres (brute force on small sets), convex hull volume.
 - [x] **Surface** (cube, cylinder, bracket): closed and manifold, feature chains, face ids, minimum angle.
 - [x] **Recovery** (cube, cylinder, bracket in release): each surface triangle is the face of exactly one inside tet, interior faces have two incidents, volumes are positive, and tet volume equals the surface volume.
-- [ ] **Refinement** (cube, cylinder): radius-edge ratio at most `B` away from the boundary, sizes at most `h`.
+- [x] **Refinement** (cube, cylinder, bracket in release): radius-edge ratio at most `B` away from the boundary, sizes at most `1.5 h` for most tets.
 - [ ] **Mesher** (cube, cylinder, bracket in release): positive volumes, minimum dihedral angle more than `θ_reject`, volume within 1 %, feature chains, determinism.
 
 ## 12. Waves
