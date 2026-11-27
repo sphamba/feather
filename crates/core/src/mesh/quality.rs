@@ -442,7 +442,12 @@ fn perform_flips(
     changed
 }
 
-fn project_face(geometry: &Geometry, bvh: &Bvh, face: u32, p: Point) -> Option<(Point, u32)> {
+pub(crate) fn project_face(
+    geometry: &Geometry,
+    bvh: &Bvh,
+    face: u32,
+    p: Point,
+) -> Option<(Point, u32)> {
     let group = geometry.faces.get(face as usize)?;
     let (_, q, t) = bvh.closest(&geometry.mesh, p);
     if t != u32::MAX && geometry.triangle_face[t as usize] == face {
@@ -461,7 +466,7 @@ fn project_face(geometry: &Geometry, bvh: &Bvh, face: u32, p: Point) -> Option<(
     (best.2 != u32::MAX).then_some((best.1, best.2))
 }
 
-fn project_edge(geometry: &Geometry, edge: u32, p: Point) -> Option<(Point, Point)> {
+pub(crate) fn project_edge(geometry: &Geometry, edge: u32, p: Point) -> Option<(Point, Point)> {
     let points = &geometry.edges.get(edge as usize)?.points;
     let mut best = (f64::INFINITY, p, [0.0; 3]);
     for w in points.windows(2) {

@@ -9,6 +9,7 @@ pub mod refine;
 pub mod size;
 pub mod stuff;
 pub mod surface;
+pub mod tet10;
 pub mod warp;
 
 use std::collections::{BTreeMap, HashMap};
