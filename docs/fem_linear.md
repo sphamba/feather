@@ -262,9 +262,9 @@ File: `crates/core/src/solver/pmg.rs`.
 
 ### 17.4 Smoother (wave 7c)
 
-- [ ] `lambda_max(A, D)`: 10 steps of block Jacobi PCG on a fixed pseudo-random projected vector. Make the Lanczos tridiagonal matrix from the CG `α` and `β`. Get its largest eigenvalue with Sturm bisection.
-- [ ] `Chebyshev { degree, low, high }`: the standard three-term recurrence for `x ← x + p(D^-1 A) D^-1 (b - A x)`. Apply `Q` after each step.
-- [ ] Tests:
+- [x] `lambda_max(A, D)`: 10 steps of block Jacobi PCG on a fixed pseudo-random projected vector. Make the Lanczos tridiagonal matrix from the CG `α` and `β`. Get its largest eigenvalue with Sturm bisection.
+- [x] `Chebyshev { degree, low, high }`: the standard three-term recurrence for `x ← x + p(D^-1 A) D^-1 (b - A x)`. Apply `Q` after each step.
+- [x] Tests:
   - On a small matrix, `lambda_max` is within 10% of the dense largest eigenvalue of `D^-1 A`, and not more than it.
   - The smoother operator is symmetric: `y · S x = x · S y`.
   - The smoother decreases `‖e‖_A` for a random error.

@@ -1,0 +1,381 @@
+use crate::fem::assembly::BsrMatrix;
+use crate::solver::pcg::{BlockJacobi, Preconditioner, dot, project_in_place};
+
+/// Ten-step preconditioned CG/Lanczos estimate from docs/fem_linear.md section 17.4.
+pub fn lambda_max(
+    matrix: &BsrMatrix,
+    preconditioner: &mut dyn Preconditioner,
+    projectors: &[[[f64; 3]; 3]],
+) -> f64 {
+    let n_dof = 3 * matrix.n_nodes();
+    assert_eq!(projectors.len(), matrix.n_nodes());
+
+    let mut state = 0x4d595df4d0f33173_u64;
+    let mut residual: Vec<f64> = (0..n_dof)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+        })
+        .collect();
+    project_in_place(&mut residual, projectors);
+
+    let mut z = vec![0.0; n_dof];
+    let mut matrix_direction = vec![0.0; n_dof];
+    let mut direction = vec![0.0; n_dof];
+    preconditioner.apply(&residual, &mut z);
+    direction.copy_from_slice(&z);
+    let mut rz = dot(&residual, &z);
+    let mut diagonal = Vec::with_capacity(10);
+    let mut off_diagonal = Vec::with_capacity(9);
+    let mut previous_alpha = 0.0;
+    let mut previous_beta = 0.0;
+
+    for step in 0..10 {
+        if rz <= 0.0 || !rz.is_finite() {
+            break;
+        }
+        matrix.mat_vec_into(&direction, &mut matrix_direction);
+        let curvature = dot(&direction, &matrix_direction);
+        if curvature <= 0.0 || !curvature.is_finite() {
+            break;
+        }
+        let alpha = rz / curvature;
+        diagonal.push(
+            1.0 / alpha
+                + if step == 0 {
+                    0.0
+                } else {
+                    previous_beta / previous_alpha
+                },
+        );
+        if step > 0 {
+            off_diagonal.push(previous_beta.sqrt() / previous_alpha);
+        }
+        for i in 0..n_dof {
+            residual[i] -= alpha * matrix_direction[i];
+        }
+        project_in_place(&mut residual, projectors);
+        preconditioner.apply(&residual, &mut z);
+        let next_rz = dot(&residual, &z);
+        if next_rz <= 0.0 || !next_rz.is_finite() {
+            break;
+        }
+        let beta = next_rz / rz;
+        for i in 0..n_dof {
+            direction[i] = z[i] + beta * direction[i];
+        }
+        previous_alpha = alpha;
+        previous_beta = beta;
+        rz = next_rz;
+    }
+
+    largest_tridiagonal_eigenvalue(&diagonal, &off_diagonal)
+}
+
+fn sturm_count(diagonal: &[f64], off_diagonal: &[f64], value: f64) -> usize {
+    let mut count = 0;
+    let mut q = 0.0;
+    for i in 0..diagonal.len() {
+        if i == 0 {
+            q = diagonal[i] - value;
+        } else {
+            if q == 0.0 {
+                q = -f64::MIN_POSITIVE;
+            }
+            q = diagonal[i] - value - off_diagonal[i - 1].powi(2) / q;
+        }
+        if q <= 0.0 {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn largest_tridiagonal_eigenvalue(diagonal: &[f64], off_diagonal: &[f64]) -> f64 {
+    if diagonal.is_empty() {
+        return 0.0;
+    }
+    let mut low = 0.0;
+    let mut high = 0.0_f64;
+    for (i, &value) in diagonal.iter().enumerate() {
+        high = high.max(
+            value.abs()
+                + off_diagonal
+                    .get(i.wrapping_sub(1))
+                    .copied()
+                    .unwrap_or(0.0)
+                    .abs()
+                + off_diagonal.get(i).copied().unwrap_or(0.0).abs(),
+        );
+    }
+    for _ in 0..60 {
+        let middle = 0.5 * (low + high);
+        if sturm_count(diagonal, off_diagonal, middle) < diagonal.len() {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
+pub struct Chebyshev {
+    pub degree: usize,
+    pub low: f64,
+    pub high: f64,
+    preconditioner: BlockJacobi,
+    projectors: Vec<[[f64; 3]; 3]>,
+    residual: Vec<f64>,
+    scaled_residual: Vec<f64>,
+    matrix_x: Vec<f64>,
+    direction: Vec<f64>,
+}
+
+impl Chebyshev {
+    pub fn new(
+        matrix: &BsrMatrix,
+        projectors: &[[[f64; 3]; 3]],
+        preconditioner: BlockJacobi,
+        degree: usize,
+        low: f64,
+        high: f64,
+    ) -> Self {
+        assert_eq!(projectors.len(), matrix.n_nodes());
+        assert!(degree > 0 && 0.0 < low && low < high);
+        let n_dof = 3 * matrix.n_nodes();
+        Self {
+            degree,
+            low,
+            high,
+            preconditioner,
+            projectors: projectors.to_vec(),
+            residual: vec![0.0; n_dof],
+            scaled_residual: vec![0.0; n_dof],
+            matrix_x: vec![0.0; n_dof],
+            direction: vec![0.0; n_dof],
+        }
+    }
+
+    pub fn smooth(&mut self, matrix: &BsrMatrix, b: &[f64], x: &mut [f64]) {
+        assert_eq!(b.len(), x.len());
+        assert_eq!(x.len(), self.residual.len());
+        let theta = 0.5 * (self.high + self.low);
+        let delta = 0.5 * (self.high - self.low);
+        let sigma = theta / delta;
+        let mut rho = 1.0 / sigma;
+
+        for step in 0..self.degree {
+            matrix.mat_vec_into(x, &mut self.matrix_x);
+            for i in 0..x.len() {
+                self.residual[i] = b[i] - self.matrix_x[i];
+            }
+            self.preconditioner
+                .apply(&self.residual, &mut self.scaled_residual);
+            if step == 0 {
+                for i in 0..x.len() {
+                    self.direction[i] = self.scaled_residual[i] / theta;
+                }
+            } else {
+                let next_rho = 1.0 / (2.0 * sigma - rho);
+                for i in 0..x.len() {
+                    self.direction[i] = next_rho * rho * self.direction[i]
+                        + 2.0 * next_rho * self.scaled_residual[i] / delta;
+                }
+                rho = next_rho;
+            }
+            for i in 0..x.len() {
+                x[i] += self.direction[i];
+            }
+            project_in_place(x, &self.projectors);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+    fn test_matrix() -> BsrMatrix {
+        BsrMatrix {
+            n: 2,
+            row_offsets: vec![0, 2, 4],
+            columns: vec![0, 1, 0, 1],
+            values: vec![
+                [[4.0, 1.0, 0.2], [1.0, 3.0, -0.3], [0.2, -0.3, 2.5]],
+                [[-0.5, 0.1, 0.0], [0.2, -0.4, 0.0], [0.0, 0.1, -0.2]],
+                [[-0.5, 0.2, 0.0], [0.1, -0.4, 0.1], [0.0, 0.0, -0.2]],
+                [[3.5, 0.3, 0.1], [0.3, 3.2, -0.6], [0.1, -0.6, 2.8]],
+            ],
+        }
+    }
+
+    fn inverse_lower(l: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+        let mut inverse = [[0.0; 3]; 3];
+        for column in 0..3 {
+            for row in 0..3 {
+                let mut value = if row == column { 1.0 } else { 0.0 };
+                for k in 0..row {
+                    value -= l[row][k] * inverse[k][column];
+                }
+                inverse[row][column] = value / l[row][row];
+            }
+        }
+        inverse
+    }
+
+    fn dense_largest_eigenvalue(matrix: &BsrMatrix) -> f64 {
+        let mut scaled = [[0.0; 6]; 6];
+        for row in 0..matrix.n_nodes() {
+            let k = matrix.block(row, row).unwrap();
+            let mut l = [[0.0; 3]; 3];
+            for i in 0..3 {
+                for j in 0..=i {
+                    let mut value = k[i][j];
+                    for p in 0..j {
+                        value -= l[i][p] * l[j][p];
+                    }
+                    l[i][j] = if i == j {
+                        value.sqrt()
+                    } else {
+                        value / l[j][j]
+                    };
+                }
+            }
+            let left = inverse_lower(l);
+            for block in matrix.row_offsets[row]..matrix.row_offsets[row + 1] {
+                let column = matrix.columns[block];
+                let diagonal = matrix.block(column, column).unwrap();
+                let mut l = [[0.0; 3]; 3];
+                for i in 0..3 {
+                    for j in 0..=i {
+                        let mut value = diagonal[i][j];
+                        for p in 0..j {
+                            value -= l[i][p] * l[j][p];
+                        }
+                        l[i][j] = if i == j {
+                            value.sqrt()
+                        } else {
+                            value / l[j][j]
+                        };
+                    }
+                }
+                let right = inverse_lower(l);
+                let mut scaled_block = [[0.0; 3]; 3];
+                for i in 0..3 {
+                    for j in 0..3 {
+                        for a in 0..3 {
+                            for b in 0..3 {
+                                scaled_block[i][j] +=
+                                    left[i][a] * matrix.values[block][a][b] * right[j][b];
+                            }
+                        }
+                    }
+                }
+                for i in 0..3 {
+                    for j in 0..3 {
+                        scaled[3 * row + i][3 * column + j] = scaled_block[i][j];
+                    }
+                }
+            }
+        }
+
+        for _ in 0..100 {
+            let mut p = 0;
+            let mut q = 1;
+            let mut largest = 0.0;
+            for (i, row) in scaled.iter().enumerate() {
+                for (j, &value) in row.iter().enumerate().skip(i + 1) {
+                    if value.abs() > largest {
+                        largest = value.abs();
+                        p = i;
+                        q = j;
+                    }
+                }
+            }
+            if largest < 1e-13 {
+                break;
+            }
+            let apq = scaled[p][q];
+            let tau = (scaled[q][q] - scaled[p][p]) / (2.0 * apq);
+            let t = if tau >= 0.0 { 1.0 } else { -1.0 } / (tau.abs() + (1.0 + tau * tau).sqrt());
+            let c = 1.0 / (1.0 + t * t).sqrt();
+            let s = t * c;
+            for k in 0..6 {
+                if k != p && k != q {
+                    let akp = scaled[k][p];
+                    let akq = scaled[k][q];
+                    scaled[k][p] = c * akp - s * akq;
+                    scaled[p][k] = scaled[k][p];
+                    scaled[k][q] = s * akp + c * akq;
+                    scaled[q][k] = scaled[k][q];
+                }
+            }
+            scaled[p][p] -= t * apq;
+            scaled[q][q] += t * apq;
+            scaled[p][q] = 0.0;
+            scaled[q][p] = 0.0;
+        }
+        (0..6).map(|i| scaled[i][i]).fold(0.0, f64::max)
+    }
+
+    fn new_smoother(matrix: &BsrMatrix, degree: usize, low: f64, high: f64) -> Chebyshev {
+        let projectors = [IDENTITY; 2];
+        let preconditioner = BlockJacobi::new(matrix, &projectors).unwrap();
+        Chebyshev::new(matrix, &projectors, preconditioner, degree, low, high)
+    }
+
+    #[test]
+    fn lambda_max_matches_dense_scaled_spectrum() {
+        let matrix = test_matrix();
+        let projectors = [IDENTITY; 2];
+        let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
+        let actual = lambda_max(&matrix, &mut preconditioner, &projectors);
+        let expected = dense_largest_eigenvalue(&matrix);
+        assert!(actual <= expected + 1e-10, "{actual} > {expected}");
+        assert!(actual >= 0.9 * expected, "{actual} < {}", 0.9 * expected);
+    }
+
+    #[test]
+    fn smoother_operator_is_symmetric() {
+        let matrix = test_matrix();
+        let projectors = [IDENTITY; 2];
+        let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
+        let lambda = lambda_max(&matrix, &mut preconditioner, &projectors);
+        let x: Vec<f64> = (0..6).map(|i| (i as f64 - 2.5) / 3.0).collect();
+        let y: Vec<f64> = (0..6)
+            .map(|i| ((7 * i + 3) % 11) as f64 / 5.0 - 1.0)
+            .collect();
+        let mut sx = vec![0.0; 6];
+        let mut sy = vec![0.0; 6];
+        let mut smoother = new_smoother(&matrix, 3, 0.1 * lambda, 1.1 * lambda);
+        smoother.smooth(&matrix, &x, &mut sx);
+        smoother.smooth(&matrix, &y, &mut sy);
+        let left = dot(&y, &sx);
+        let right = dot(&x, &sy);
+        assert!((left - right).abs() < 1e-11, "{left} != {right}");
+    }
+
+    #[test]
+    fn smoother_decreases_energy_norm_of_random_error() {
+        let matrix = test_matrix();
+        let projectors = [IDENTITY; 2];
+        let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
+        let lambda = lambda_max(&matrix, &mut preconditioner, &projectors);
+        let solution: Vec<f64> = (0..6).map(|i| 0.2 + 0.1 * i as f64).collect();
+        let b = matrix.mat_vec(&solution);
+        let mut x: Vec<f64> = (0..6)
+            .map(|i| solution[i] - ((13 * i + 7) % 17) as f64 / 8.0 + 1.0)
+            .collect();
+        let error: Vec<f64> = solution.iter().zip(&x).map(|(s, x)| s - x).collect();
+        let before = dot(&error, &matrix.mat_vec(&error));
+        let mut smoother = new_smoother(&matrix, 2, 0.1 * lambda, 1.1 * lambda);
+        smoother.smooth(&matrix, &b, &mut x);
+        let error: Vec<f64> = solution.iter().zip(&x).map(|(s, x)| s - x).collect();
+        let after = dot(&error, &matrix.mat_vec(&error));
+        assert!(after < before, "{after} !< {before}");
+    }
+}

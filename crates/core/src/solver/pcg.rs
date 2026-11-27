@@ -16,7 +16,7 @@ fn project(x: &[f64], projectors: &[[[f64; 3]; 3]]) -> Vec<f64> {
     result
 }
 
-fn project_in_place(x: &mut [f64], projectors: &[[[f64; 3]; 3]]) {
+pub(crate) fn project_in_place(x: &mut [f64], projectors: &[[[f64; 3]; 3]]) {
     for (node, projector) in projectors.iter().enumerate() {
         let local = [x[3 * node], x[3 * node + 1], x[3 * node + 2]];
         for row in 0..3 {
@@ -29,7 +29,7 @@ fn project_in_place(x: &mut [f64], projectors: &[[[f64; 3]; 3]]) {
     }
 }
 
-fn dot(x: &[f64], y: &[f64]) -> f64 {
+pub(crate) fn dot(x: &[f64], y: &[f64]) -> f64 {
     x.iter().zip(y).map(|(&a, &b)| a * b).sum()
 }
 
