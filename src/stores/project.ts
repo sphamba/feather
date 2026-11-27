@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, markRaw, reactive, ref, watch } from 'vue'
 import { loadStl, meshPart, type GeneratedMesh, type PartMesh } from '@/core'
 import { bounds, faceAreas, faceSamples, type FaceSample } from '@/mesh'
+import { checkRigidBody } from '@/rigid'
 
 export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Check & solve', 'Results']
 
@@ -239,6 +240,14 @@ export const useProjectStore = defineStore('project', () => {
 
   const checks = computed(() => {
     const size = sizeMm.value ?? []
+    return [
+      {
+        ok: size.length > 0 && Math.min(...size) >= 1 && Math.max(...size) <= 2000,
+        text: 'The size is between 1 mm and 2 m.',
+      },
+    ]
+  })
+  const supportChecks = computed(() => {
     const itemChecks = [...supports.value, ...loads.value].map((item) => {
       const problem = validateSupportOrLoad(item)
       const name =
@@ -247,18 +256,40 @@ export const useProjectStore = defineStore('project', () => {
           : `${LOAD_KINDS[item.kind].label} load`
       return { ok: !problem, text: problem ? `${name}: ${problem}` : `${name} is valid.` }
     })
+    const rigid = part.value ? checkRigidBody(part.value.mesh, supports.value, axes.value) : null
+    const fixedFaces = new Set(
+      supports.value
+        .filter((support) => support.kind === 'fixed' && support.target.type === 'face')
+        .flatMap((support) => support.target.ids),
+    )
+    const loadOnFixedFace = loads.value.some((load) =>
+      load.faceIds.some((id) => fixedFaces.has(id)),
+    )
     return [
       { ok: supports.value.length > 0, text: 'The part is held.' },
       { ok: loads.value.length > 0 || selfWeight.value, text: 'At least one load is set.' },
       {
-        ok: size.length > 0 && Math.min(...size) >= 1 && Math.max(...size) <= 2000,
-        text: 'The size is between 1 mm and 2 m.',
+        ok: rigid?.held ?? false,
+        text: rigid?.message ?? 'Add supports to prevent all rigid-body motions.',
+      },
+      {
+        ok: !loadOnFixedFace,
+        text: loadOnFixedFace ? 'A load is on a fixed face.' : 'No load is on a fixed face.',
       },
       ...itemChecks,
     ]
   })
-  const canSolve = computed(() => !!part.value && checks.value.every((c) => c.ok))
-  const canGo = (i: number) => i === 0 || (!!part.value && (i < 4 || !!result.value))
+  const canSolve = computed(
+    () =>
+      !!part.value &&
+      checks.value.every((check) => check.ok) &&
+      supportChecks.value.every((check) => check.ok),
+  )
+  const canGo = (i: number) =>
+    i === 0 ||
+    (!!part.value &&
+      (i < 3 || supportChecks.value.every((check) => check.ok)) &&
+      (i < 4 || !!result.value))
 
   const summaries = computed(() => [
     part.value ? `${part.value.name}, ${sizeMm.value!.map(fmt).join(' × ')} mm` : '',
@@ -410,6 +441,10 @@ export const useProjectStore = defineStore('project', () => {
     }, 400)
   }
 
+  watch(supportChecks, (current) => {
+    if (step.value > 2 && current.some((check) => !check.ok)) step.value = 2
+  })
+
   watch(
     [
       part,
@@ -464,6 +499,7 @@ export const useProjectStore = defineStore('project', () => {
     wallThickness,
     verdict,
     checks,
+    supportChecks,
     canSolve,
     canGo,
     summaries,

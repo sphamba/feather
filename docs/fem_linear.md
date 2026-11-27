@@ -41,17 +41,17 @@ This document gives the plan for the first solve of milestone M1 in `PLAN.md`: l
 
 The support and load checks move from "Check & solve" to "Supports & loads" (`PLAN.md` section 7.5). They do not need the mesh.
 
-- [ ] Show the checks in `SupportsStep.vue`.
-- [ ] The "Next" button of "Supports & loads" stays disabled while a check fails. Change `canGo` so that steps 3 and 4 need all support and load checks.
-- [ ] If the current step is after "Supports & loads" and a check fails (for example, the user removes a support from the summary), go back to "Supports & loads".
-- [ ] Keep the size and the mesh checks in "Check & solve".
-- [ ] Rigid-body check. Use the STL vertices of the supported entities:
+- [x] Show the checks in `SupportsStep.vue`.
+- [x] The "Next" button of "Supports & loads" stays disabled while a check fails. Change `canGo` so that steps 3 and 4 need all support and load checks.
+- [x] If the current step is after "Supports & loads" and a check fails (for example, the user removes a support from the summary), go back to "Supports & loads".
+- [x] Keep the size and the mesh checks in "Check & solve".
+- [x] Rigid-body check. Use the STL vertices of the supported entities:
   - Fixed face: all vertices of its triangles. Fixed edge: its polyline points. Fixed vertex: its point. Each point blocks the 3 directions.
   - Rests on: each vertex of the face blocks the direction of the angle-weighted vertex normal of the face.
   - For each blocked direction `d` at a point `p`, add the row `[d, (p - c) × d] / s` to a 6-column matrix. `c` is the center of the bounding box and `s` is its diagonal.
   - Sum `AᵀA` (6 × 6). Compute its eigenvalues with the Jacobi method. The part is held if the smallest eigenvalue divided by the largest is more than `1e-10`.
   - If not, name the free motion from the eigenvector of the smallest eigenvalue ("The part can slide along X", "The part can turn around Z"). The animation of `PLAN.md` section 8.1 is a later upgrade.
-- [ ] Unit test (Vitest): a cube fixed on one face is held. A cube that rests on one face is not held (3 free motions). A cube that rests on 3 orthogonal faces is held.
+- [x] Unit test (Vitest): a cube fixed on one face is held. A cube that rests on one face is not held (3 free motions). A cube that rests on 3 orthogonal faces is held.
 
 ## 5. TET10 (stage 2)
 
@@ -71,21 +71,21 @@ The support and load checks move from "Check & solve" to "Supports & loads" (`PL
 
 ## 6. Element (stage 3)
 
-- [ ] Add the module `crates/core/src/fem/` with `shape.rs` (TET10 and TRI6), `quadrature.rs`, `elastic.rs` (isotropic `D`, 6 × 6 Voigt), `element.rs`.
-- [ ] TET10 shape functions, with `L = 1 - ξ - η - ζ`: `N_0 = L(2L - 1)`, `N_1 = ξ(2ξ - 1)`, `N_2 = η(2η - 1)`, `N_3 = ζ(2ζ - 1)`, `N_4 = 4ξL`, `N_5 = 4ξη`, `N_6 = 4ηL`, `N_7 = 4ζL`, `N_8 = 4ξζ`, `N_9 = 4ηζ`.
-- [ ] TRI6 shape functions, with `L = 1 - ξ - η`: `N_0 = L(2L - 1)`, `N_1 = ξ(2ξ - 1)`, `N_2 = η(2η - 1)`, `N_3 = 4ξL`, `N_4 = 4ξη`, `N_5 = 4ηL`.
-- [ ] Analytical derivatives of the shape functions.
-- [ ] Quadrature:
+- [x] Add the module `crates/core/src/fem/` with `shape.rs` (TET10 and TRI6), `quadrature.rs`, `elastic.rs` (isotropic `D`, 6 × 6 Voigt), `element.rs`.
+- [x] TET10 shape functions, with `L = 1 - ξ - η - ζ`: `N_0 = L(2L - 1)`, `N_1 = ξ(2ξ - 1)`, `N_2 = η(2η - 1)`, `N_3 = ζ(2ζ - 1)`, `N_4 = 4ξL`, `N_5 = 4ξη`, `N_6 = 4ηL`, `N_7 = 4ζL`, `N_8 = 4ξζ`, `N_9 = 4ηζ`.
+- [x] TRI6 shape functions, with `L = 1 - ξ - η`: `N_0 = L(2L - 1)`, `N_1 = ξ(2ξ - 1)`, `N_2 = η(2η - 1)`, `N_3 = 4ξL`, `N_4 = 4ξη`, `N_5 = 4ηL`.
+- [x] Analytical derivatives of the shape functions.
+- [x] Quadrature:
   - TET10 stiffness and mass: 4 points, `a = (5 - √5) / 20`, `b = (5 + 3√5) / 20`, weights `1/24`. This rule is exact for `BᵀDB` on a straight tet.
   - TRI6 tractions: 3 points `(1/6, 1/6)`, `(2/3, 1/6)`, `(1/6, 2/3)`, weights `1/6`.
-- [ ] Use `[[f64; 3]; 3]` for `J`. Add `det3` and `inv3`. Do not add a linear algebra crate.
-- [ ] Engineering shear strain in the Voigt vector (`γ = 2ε`).
-- [ ] Unit tests:
-  - [ ] Partition of unity: `Σ N_i = 1` and `Σ ∂N_i = 0` at random points.
-  - [ ] Derivatives against central finite differences.
-  - [ ] Quadrature: exact integrals of the monomials up to degree 2 on the reference tet and triangle.
-  - [ ] `K_e` is symmetric and has rank 24 (30 - 6 rigid-body modes).
-  - [ ] Patch test: a linear displacement field on a 2-tet mesh with straight and with moved mid nodes gives a constant stress.
+- [x] Use `[[f64; 3]; 3]` for `J`. Add `det3` and `inv3`. Do not add a linear algebra crate.
+- [x] Engineering shear strain in the Voigt vector (`γ = 2ε`).
+- [x] Unit tests:
+  - [x] Partition of unity: `Σ N_i = 1` and `Σ ∂N_i = 0` at random points.
+  - [x] Derivatives against central finite differences.
+  - [x] Quadrature: exact integrals of the monomials up to degree 2 on the reference tet and triangle.
+  - [x] `K_e` is symmetric and has rank 24 (30 - 6 rigid-body modes).
+  - [x] Patch test: a linear displacement field on a 2-tet mesh with straight and with moved mid nodes gives a constant stress.
 
 ## 7. Assembly and loads (stage 4)
 

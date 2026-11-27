@@ -333,10 +333,45 @@ it('checks each item and reports its first validation problem', () => {
   p.addSupport('fixed', { type: 'edge', ids: [2] })
   p.addLoad('pressure', [])
   p.updateLoad(p.loads[0]!.id, { value: 0 })
-  expect(p.checks.slice(3)).toEqual([
+  expect(p.supportChecks.slice(4)).toEqual([
     { ok: true, text: 'Fixed support is valid.' },
     { ok: false, text: 'Pressure load: Select at least one face.' },
   ])
+})
+
+it('keeps size checks separate and gates later steps on support checks', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  expect(p.checks).toEqual([{ ok: true, text: 'The size is between 1 mm and 2 m.' }])
+  expect(p.canGo(2)).toBe(true)
+  expect(p.canGo(3)).toBe(false)
+  expect(p.canSolve).toBe(false)
+
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addLoad('force', [1])
+  expect(p.canGo(3)).toBe(true)
+  expect(p.canGo(4)).toBe(false)
+  p.result = { safetyFactor: 2, maxBend: 1, maxVonMises: 1, weakest: '', cause: '' }
+  expect(p.canGo(4)).toBe(true)
+
+  p.updateLoad(p.loads[0]!.id, { faceIds: [0] })
+  expect(
+    p.supportChecks.some((check) => check.text === 'A load is on a fixed face.' && !check.ok),
+  ).toBe(true)
+  expect(p.canGo(3)).toBe(false)
+  expect(p.canGo(4)).toBe(false)
+  expect(p.canSolve).toBe(false)
+})
+
+it('returns to supports and loads when a later-step check fails', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addLoad('force', [1])
+  p.step = 3
+  p.removeSupport(p.supports[0]!.id)
+  await nextTick()
+  expect(p.step).toBe(2)
 })
 
 it('adds and updates items without validation, including empty selections', () => {

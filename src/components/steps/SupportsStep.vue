@@ -248,9 +248,45 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
       Self-weight is not included in the force totals because material density is not available.
     </p>
   </div>
+  <div class="field">
+    <span class="label">Checks</span>
+    <ul class="checks">
+      <li v-for="(c, i) in p.supportChecks" :key="i">
+        <span class="mark" :class="{ ok: c.ok }" aria-hidden="true">{{ c.ok ? '✓' : '✗' }}</span>
+        <span>{{ c.text }}<span class="sr-only">{{ c.ok ? ' Done.' : ' Not done.' }}</span></span>
+      </li>
+    </ul>
+  </div>
 </template>
 
 <style scoped>
+.checks {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+}
+.checks li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.mark {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--fail);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  flex: none;
+}
+.mark.ok {
+  background: var(--safe);
+}
 .items {
   list-style: none;
   margin: 0;
@@ -261,7 +297,7 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
 .items:empty {
   display: none;
 }
-li {
+.items > li {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
