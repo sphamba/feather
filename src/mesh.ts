@@ -63,7 +63,7 @@ export function faceSamples(mesh: PartMesh): FaceSample[] {
 
   const [lo, hi] = bounds(mesh.positions)
   const radius = Math.hypot(...hi.map((v, axis) => v - lo[axis]!)) / 2
-  const spacing = radius * 0.2
+  const spacing = radius * 0.35
   const faces = new Map<
     number,
     {
@@ -116,7 +116,7 @@ export function faceSamples(mesh: PartMesh): FaceSample[] {
     const count = Math.min(256, Math.max(1, Math.round((4 * face.area) / spacing ** 2)))
     const kept: FaceSample[] = []
     let triangleIndex = 0
-    for (let k = 0; k < count && kept.length < 32; k++) {
+    for (let k = 0; k < count && kept.length < 12; k++) {
       const target = ((k + 0.5) / count) * face.area
       while (
         triangleIndex + 1 < face.triangles.length &&

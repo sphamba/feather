@@ -107,8 +107,8 @@ it('spaces samples across long thin triangles and caches the result', () => {
     edgeCount: 0,
   }
   const samples = faceSamples(mesh)
-  const spacing = (Math.hypot(10, 10) / 2) * 0.2
-  const expected = Math.min(32, 100 / spacing ** 2)
+  const spacing = (Math.hypot(10, 10) / 2) * 0.35
+  const expected = Math.min(12, 100 / spacing ** 2)
   expect(samples.length).toBeGreaterThanOrEqual(expected / 2)
   expect(samples.length).toBeLessThanOrEqual(expected * 2)
   for (const [i, sample] of samples.entries()) {

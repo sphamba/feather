@@ -515,7 +515,7 @@ export class Viewer {
       gl.uniformMatrix4fv(u.uView!, false, view)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniform2f(u.uViewport!, w, h)
-      gl.uniform1f(u.uWidth!, 3 * devicePixelRatio)
+      gl.uniform1f(u.uWidth!, 4 * devicePixelRatio)
       gl.bindVertexArray(this.arrows.vao)
       gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.arrows.count)
     }
@@ -570,6 +570,7 @@ export class Viewer {
           gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
           gl.vertexAttribDivisor(location, 1)
         }
+        gl.vertexAttribI4ui(2, 0, 0, 0, 0)
         this.arrows = { vao, buffer, count: data.length / 6 }
       }
     }
