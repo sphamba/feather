@@ -3,5 +3,5 @@ members = ["crates/core"]
 resolver = "3"
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = true

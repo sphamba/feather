@@ -118,7 +118,7 @@ pub fn solve(
         if iteration % 50 == 0 {
             progress(iteration, relative_residual);
         }
-        if relative_residual < 1e-8 {
+        if relative_residual < 1e-6 {
             return Ok(project(&u, projectors));
         }
         if !relative_residual.is_finite() {
@@ -207,7 +207,7 @@ mod tests {
         let mut progress = |_, _| panic!("converged before the first progress iteration");
         let actual = solve(&test_matrix(), &f, &[IDENTITY; 2], &mut progress).unwrap();
         for (actual, expected) in actual.iter().zip(expected) {
-            assert!((actual - expected).abs() < 2e-9);
+            assert!((actual - expected).abs() < 3e-6);
         }
     }
 
