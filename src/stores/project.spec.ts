@@ -538,12 +538,14 @@ it('builds the flat solve request and converts the solution to file units', asyn
   p.updateLoad(p.loads[0]!.id, { unit: 'kg', value: 2, direction: [0, 0, -2] })
   p.addLoad('pressure', [2, 3])
   core.meshPart.mockImplementation(async (onProgress) => {
-    onProgress?.('Stuffing', 2)
+    onProgress?.('Quality', 1)
+    expect(p.meshProgress).toBe(0.75)
+    expect(p.solve).toMatchObject({ progress: 0, stage: 'Generate mesh' })
     return generatedMesh()
   })
   const returned = solution()
   core.solvePart.mockImplementation(async (_input, onProgress) => {
-    expect(p.solve.stage).toBe('Mesh: Stuffing')
+    expect(p.solve).toMatchObject({ progress: 0, stage: 'Solve' })
     onProgress?.(0, 10)
     expect(p.solve.progress).toBe(0)
     onProgress?.(50, 0.01)

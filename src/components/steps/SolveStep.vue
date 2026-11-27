@@ -2,10 +2,6 @@
 import { fmt, useProjectStore } from '@/stores/project'
 
 const p = useProjectStore()
-const solveProgress = () =>
-  p.solve.running && (p.solve.stage === 'Making the mesh' || p.solve.stage.startsWith('Mesh:'))
-    ? p.meshProgress
-    : p.solve.progress
 </script>
 
 <template>
@@ -20,9 +16,9 @@ const solveProgress = () =>
   </div>
   <div class="field" :aria-busy="p.meshing">
     <span class="label">Volume mesh</span>
-    <p class="help">Make a solid mesh for the test.</p>
+    <p class="help">Make a solid mesh for the simulation.</p>
     <button class="btn ghost mesh" :disabled="!p.part || p.meshing" @click="p.generateMesh">
-      {{ p.meshing ? 'Making the mesh…' : p.volumeMesh ? 'Make the mesh again' : 'Make the mesh' }}
+      {{ p.meshing ? 'Generating mesh…' : p.volumeMesh ? 'Regenerate mesh' : 'Generate mesh' }}
     </button>
     <p v-if="p.meshing" class="help" role="status">
       {{ p.meshStage || 'This can take some time.'
@@ -57,17 +53,17 @@ const solveProgress = () =>
       :disabled="!p.canSolve || p.meshing || p.solve.running"
       @click="p.runSolve"
     >
-      Run the test
+      Run simulation
     </button>
     <button v-if="p.solve.running" class="btn ghost" @click="p.stopSolve">Stop</button>
     <div
       class="bar"
       role="progressbar"
-      :aria-valuenow="Math.round(solveProgress() * 100)"
+      :aria-valuenow="Math.round(p.solve.progress * 100)"
       aria-valuemin="0"
       aria-valuemax="100"
     >
-      <i :style="{ width: `${solveProgress() * 100}%` }" />
+      <i :style="{ width: `${p.solve.progress * 100}%` }" />
     </div>
     <p class="help" aria-live="polite">{{ p.solve.stage }}</p>
     <p v-if="p.solve.error" class="error" role="alert">{{ p.solve.error }}</p>

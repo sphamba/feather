@@ -569,21 +569,20 @@ export const useProjectStore = defineStore('project', () => {
     Object.assign(solve, {
       running: true,
       progress: 0,
-      stage: volumeMesh.value ? 'Solve' : 'Making the mesh',
+      stage: volumeMesh.value ? 'Solve' : 'Generate mesh',
       error: '',
     })
     result.value = null
     try {
       if (!volumeMesh.value) {
-        await generateMesh((stage) => {
-          if (id === solveId) solve.stage = `Mesh: ${stage}`
-        })
+        await generateMesh()
         if (id !== solveId) return
         if (!volumeMesh.value) {
           solve.error = meshError.value || 'The mesh cannot be made.'
           return
         }
       }
+      solve.stage = 'Solve'
       const input = makeSolveInput(
         supports.value,
         loads.value,
