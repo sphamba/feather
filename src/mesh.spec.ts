@@ -107,10 +107,9 @@ it('spaces samples across long thin triangles and caches the result', () => {
     edgeCount: 0,
   }
   const samples = faceSamples(mesh)
-  const spacing = (Math.hypot(10, 10) / 2) * 0.35
-  const expected = Math.min(12, 100 / spacing ** 2)
-  expect(samples.length).toBeGreaterThanOrEqual(expected / 2)
-  expect(samples.length).toBeLessThanOrEqual(expected * 2)
+  const spacing = (Math.hypot(10, 10) / 2) * 0.05
+  expect(samples.length).toBeGreaterThanOrEqual(4)
+  expect(samples.length).toBeLessThanOrEqual(16)
   for (const [i, sample] of samples.entries()) {
     expect(sample.normal).toEqual([0, 0, 1])
     expect(sample.position[2]).toBe(0)
@@ -137,6 +136,6 @@ it('uses area-relative sample counts and is deterministic', () => {
   }
   const samples = faceSamples(mesh)
   expect(samples.filter((sample) => sample.faceId === 0).length).toBeGreaterThan(1)
-  expect(samples.filter((sample) => sample.faceId === 1)).toHaveLength(1)
+  expect(samples.filter((sample) => sample.faceId === 1)).toHaveLength(4)
   expect(faceSamples({ ...mesh, positions: new Float32Array(mesh.positions) })).toEqual(samples)
 })

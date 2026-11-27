@@ -17,7 +17,7 @@ onMounted(() => {
   viewer = new Viewer(canvas.value!, p.select)
   if (p.part) viewer.setMesh(p.part.mesh)
   viewer.setVolumeMesh(p.volumeMesh)
-  viewer.setShowMeshLines(p.showMeshLines)
+  viewer.setShowMeshLines(p.step === 3 && p.showMeshLines)
   viewer.setPicking(p.step === 2)
   viewer.setSelection(p.selection)
   updateSupportsAndLoads()
@@ -32,8 +32,8 @@ watch(
   (mesh) => viewer?.setVolumeMesh(mesh),
 )
 watch(
-  () => p.showMeshLines,
-  (show) => viewer?.setShowMeshLines(show),
+  () => [p.step, p.showMeshLines] as const,
+  ([step, show]) => viewer?.setShowMeshLines(step === 3 && show),
 )
 watch(
   () => p.step,

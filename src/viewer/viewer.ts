@@ -231,6 +231,12 @@ export class Viewer {
     buffer(GL.ARRAY_BUFFER, mesh.normals)
     gl.enableVertexAttribArray(1)
     gl.vertexAttribPointer(1, 3, GL.FLOAT, false, 0, 0)
+    const faceIds = new Uint32Array(mesh.positions.length / 3)
+    for (let i = 0; i < mesh.indices.length; i++)
+      faceIds[mesh.indices[i]!] = mesh.boundaryFaceIds[Math.floor(i / 3)]!
+    buffer(GL.ARRAY_BUFFER, faceIds)
+    gl.enableVertexAttribArray(2)
+    gl.vertexAttribIPointer(2, 1, GL.UNSIGNED_INT, 0, 0)
     buffer(GL.ELEMENT_ARRAY_BUFFER, mesh.indices)
     gl.bindVertexArray(vaos[1]!)
     buffer(GL.ARRAY_BUFFER, mesh.linePositions)
@@ -446,8 +452,7 @@ export class Viewer {
     const [proj, invProj] = this.camera.projection()
     const radius = this.camera.radius * 0.15
     const lineWidth = (stacked.matches ? 2 : 4) * devicePixelRatio
-    const surface =
-      this.picking || this.supports.length > 0 || this.loads.length > 0 ? undefined : volumeMesh
+    const surface = this.picking ? undefined : volumeMesh
     const indexCount = surface?.indexCount ?? mesh.indexCount
     const use = (program: Program, textures: Record<string, WebGLTexture>) => {
       gl.useProgram(program.program)
@@ -478,15 +483,15 @@ export class Viewer {
     gl.disable(GL.POLYGON_OFFSET_FILL)
 
     gl.depthMask(false)
-    if (this.showMeshLines && surface?.lineCount) {
+    if (this.showMeshLines && volumeMesh?.lineCount) {
       gl.enable(GL.BLEND)
       gl.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
       gl.lineWidth(1)
       u = use(p.line, {})
       gl.uniformMatrix4fv(u.uView!, false, view)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
-      gl.bindVertexArray(surface.vaos[1]!)
-      gl.drawElements(GL.LINES, surface.lineCount, GL.UNSIGNED_INT, 0)
+      gl.bindVertexArray(volumeMesh.vaos[1]!)
+      gl.drawElements(GL.LINES, volumeMesh.lineCount, GL.UNSIGNED_INT, 0)
       gl.disable(GL.BLEND)
     }
     gl.enable(GL.BLEND)
