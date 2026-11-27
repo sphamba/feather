@@ -20,6 +20,9 @@ void main() {
   uint index = uStateOffset + vEntityId;
   ivec2 coord = ivec2(int(index % uint(size.x)), int(index / uint(size.x)));
   uint state = texelFetch(uEntityState, coord, 0).r;
-  vec3 tint = state == 2u ? vec3(0.95, 0.45, 0.12) : vec3(0.2, 0.65, 0.95);
+  vec3 tint = state == 2u ? vec3(0.95, 0.45, 0.12)
+    : state == 3u ? vec3(0.118, 0.620, 0.416)
+    : state == 4u ? vec3(0.890, 0.659, 0.106)
+    : vec3(0.2, 0.65, 0.95);
   color = vec4((state == 0u ? EDGE : tint) * a, a);
 }

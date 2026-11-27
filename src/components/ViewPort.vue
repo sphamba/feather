@@ -8,6 +8,11 @@ const over = ref(false)
 const canvas = useTemplateRef('canvas')
 let viewer: Viewer | undefined
 
+function updateSupportsAndLoads() {
+  const show = p.step === 2 || p.step === 3
+  viewer?.setSupportsAndLoads(show ? p.supports : [], show ? p.loads : [], p.axes, p.unit)
+}
+
 onMounted(() => {
   viewer = new Viewer(canvas.value!, p.select)
   if (p.part) viewer.setMesh(p.part.mesh)
@@ -15,6 +20,7 @@ onMounted(() => {
   viewer.setShowMeshLines(p.showMeshLines)
   viewer.setPicking(p.step === 2)
   viewer.setSelection(p.selection)
+  updateSupportsAndLoads()
 })
 onBeforeUnmount(() => viewer?.dispose())
 watch(
@@ -36,6 +42,9 @@ watch(
     if (step !== 2) p.select(null)
   },
 )
+watch(() => [p.step, p.supports, p.loads, p.axes, p.unit] as const, updateSupportsAndLoads, {
+  deep: true,
+})
 watch(
   () => p.selection,
   (selection) => viewer?.setSelection(selection),

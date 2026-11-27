@@ -1,5 +1,7 @@
 import { bounds, type GeneratedMesh, type PartMesh } from '@/mesh'
+import { loadArrows, type Load, type Support, type Unit } from '@/stores/project'
 import { Camera } from './camera'
+import arrowFrag from './shaders/arrow.frag.glsl?raw'
 import blurFrag from './shaders/blur.frag.glsl?raw'
 import compositeFrag from './shaders/composite.frag.glsl?raw'
 import edgeFrag from './shaders/edge.frag.glsl?raw'
@@ -61,6 +63,7 @@ export class Viewer {
     | 'line'
     | 'edge'
     | 'vertex'
+    | 'arrow'
     | 'gtao'
     | 'blur'
     | 'composite',
@@ -69,7 +72,13 @@ export class Viewer {
   private screen: WebGLVertexArrayObject
   private targets?: Targets
   private mesh?: GpuMesh
+  private partMesh?: PartMesh
   private volumeMesh?: GpuVolumeMesh
+  private supports: Support[] = []
+  private loads: Load[] = []
+  private axes = [0, 1, 2]
+  private unit: Unit = 'mm'
+  private arrows?: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }
   private showMeshLines = true
   private picking = false
   private hover: EntityTarget | null = null
@@ -106,6 +115,7 @@ export class Viewer {
       line: this.program(lineVert, lineFrag),
       edge: this.program(edgeVert, edgeFrag),
       vertex: this.program(vertexVert, vertexFrag),
+      arrow: this.program(edgeVert, arrowFrag),
       gtao: this.program(screenVert, gtaoFrag),
       blur: this.program(screenVert, blurFrag),
       composite: this.program(screenVert, compositeFrag),
@@ -127,6 +137,7 @@ export class Viewer {
     const gl = this.gl
     this.freeVolumeMesh()
     this.freeMesh()
+    this.partMesh = mesh
     const buffers: WebGLBuffer[] = []
     const buffer = (target: number, data: Float32Array | Uint32Array) => {
       const b = gl.createBuffer()
@@ -195,6 +206,7 @@ export class Viewer {
     this.updateEntityState()
     this.box = bounds(mesh.positions)
     this.fit()
+    this.updateArrows()
   }
 
   setVolumeMesh(mesh: GeneratedMesh | null) {
@@ -251,6 +263,15 @@ export class Viewer {
   setSelection(selection: EntitySelection) {
     this.selected = { type: selection.type, ids: [...selection.ids] }
     this.updateEntityState()
+  }
+
+  setSupportsAndLoads(supports: Support[], loads: Load[], axes: number[], unit: Unit) {
+    this.supports = supports
+    this.loads = loads
+    this.axes = [...axes]
+    this.unit = unit
+    this.updateEntityState()
+    this.updateArrows()
   }
 
   dispose() {
@@ -371,6 +392,15 @@ export class Viewer {
   private updateEntityState() {
     if (!this.entityTexture) return
     this.entityState.fill(0)
+    for (const support of this.supports) {
+      const { type, ids } = support.target
+      for (const id of ids) {
+        if (id < 0 || id >= this.stateCount[type]) continue
+        const index = this.stateOffset[type] + id
+        if (support.kind === 'fixed') this.entityState[index] = 3
+        else if (this.entityState[index] !== 3) this.entityState[index] = 4
+      }
+    }
     if (this.picking) {
       const selectedOffset = this.stateOffset[this.selected.type]
       for (const id of this.selected.ids)
@@ -379,7 +409,7 @@ export class Viewer {
       if (this.hover) {
         const { type, id } = this.hover
         const index = this.stateOffset[type] + id
-        if (id >= 0 && id < this.stateCount[type] && this.entityState[index] === 0)
+        if (id >= 0 && id < this.stateCount[type] && this.entityState[index] !== 2)
           this.entityState[index] = 1
       }
     }
@@ -416,7 +446,8 @@ export class Viewer {
     const [proj, invProj] = this.camera.projection()
     const radius = this.camera.radius * 0.15
     const lineWidth = (stacked.matches ? 2 : 4) * devicePixelRatio
-    const surface = this.picking ? undefined : volumeMesh
+    const surface =
+      this.picking || this.supports.length > 0 || this.loads.length > 0 ? undefined : volumeMesh
     const indexCount = surface?.indexCount ?? mesh.indexCount
     const use = (program: Program, textures: Record<string, WebGLTexture>) => {
       gl.useProgram(program.program)
@@ -469,7 +500,7 @@ export class Viewer {
     gl.uniform1ui(u.uStateOffset!, this.stateOffset.edge)
     gl.bindVertexArray(mesh.vaos[1]!)
     gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
-    if (this.picking) {
+    if (this.picking || this.supports.some((support) => support.target.type === 'vertex')) {
       u = use(p.vertex, { uEntityState: this.entityTexture! })
       gl.uniformMatrix4fv(u.uView!, false, view)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
@@ -478,6 +509,15 @@ export class Viewer {
       gl.uniform1ui(u.uStateOffset!, this.stateOffset.vertex)
       gl.bindVertexArray(mesh.vaos[2]!)
       gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
+    }
+    if (this.arrows?.count) {
+      u = use(p.arrow, {})
+      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniformMatrix4fv(u.uProj!, false, proj)
+      gl.uniform2f(u.uViewport!, w, h)
+      gl.uniform1f(u.uWidth!, 3 * devicePixelRatio)
+      gl.bindVertexArray(this.arrows.vao)
+      gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.arrows.count)
     }
     gl.depthFunc(GL.LESS)
     gl.disable(GL.BLEND)
@@ -514,7 +554,39 @@ export class Viewer {
     gl.drawArrays(GL.TRIANGLES, 0, 3)
   }
 
+  private updateArrows() {
+    this.freeArrows()
+    if (this.partMesh) {
+      const data = loadArrows(this.loads, this.partMesh, this.axes, this.unit, this.camera.radius)
+      if (data.length) {
+        const gl = this.gl
+        const vao = gl.createVertexArray()
+        const buffer = gl.createBuffer()
+        gl.bindVertexArray(vao)
+        gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+        gl.bufferData(GL.ARRAY_BUFFER, data, GL.STATIC_DRAW)
+        for (const location of [0, 1]) {
+          gl.enableVertexAttribArray(location)
+          gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
+          gl.vertexAttribDivisor(location, 1)
+        }
+        this.arrows = { vao, buffer, count: data.length / 6 }
+      }
+    }
+    this.request()
+  }
+
+  private freeArrows() {
+    if (this.arrows) {
+      this.gl.deleteVertexArray(this.arrows.vao)
+      this.gl.deleteBuffer(this.arrows.buffer)
+      this.arrows = undefined
+    }
+  }
+
   private freeMesh() {
+    this.freeArrows()
+    this.partMesh = undefined
     this.mesh?.vaos.forEach((v) => this.gl.deleteVertexArray(v))
     this.mesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
     this.gl.deleteTexture(this.entityTexture ?? null)

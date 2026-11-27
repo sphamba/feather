@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, markRaw, reactive, ref, watch } from 'vue'
 import { loadStl, meshPart, type GeneratedMesh, type PartMesh } from '@/core'
-import { bounds, faceAreas } from '@/mesh'
+import { bounds, faceAreas, faceSamples, type FaceSample } from '@/mesh'
 
 export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Check & solve', 'Results']
 
@@ -82,6 +82,74 @@ export function loadResultant(
     }
   }
   return axes.map((i) => vector[i]!) as [number, number, number]
+}
+
+export function usageToPart(
+  direction: [number, number, number],
+  axes: number[],
+): [number, number, number] {
+  const vector: [number, number, number] = [0, 0, 0]
+  for (let usageAxis = 0; usageAxis < 3; usageAxis++)
+    vector[axes[usageAxis]!] = direction[usageAxis]!
+  return vector
+}
+
+export function loadArrows(
+  loads: Load[],
+  mesh: PartMesh,
+  axes: number[],
+  unit: Unit,
+  radius: number,
+): Float32Array {
+  const samples = faceSamples(mesh)
+  const areas = faceAreas(mesh)
+  const raw: { sample: FaceSample; direction: [number, number, number]; magnitude: number }[] = []
+  for (const load of loads) {
+    const faceIds = new Set(load.faceIds)
+    const selected = samples.filter((sample) => faceIds.has(sample.faceId))
+    const area = [...faceIds].reduce((sum, id) => sum + (areas[id]?.area ?? 0), 0)
+    if (load.kind === 'force') {
+      const direction = usageToPart(load.direction, axes)
+      const magnitude = Math.hypot(...direction)
+      if (!Number.isFinite(magnitude) || magnitude === 0 || area === 0) continue
+      const force = load.value * (load.unit === 'kg' ? 9.81 : 1)
+      for (const sample of selected)
+        raw.push({
+          sample,
+          direction: direction.map((n) => n / magnitude) as [number, number, number],
+          magnitude: Math.abs(force),
+        })
+    } else {
+      const pressure = load.value * (load.unit === 'kPa' ? 0.001 : 1) * UNITS[unit] ** 2
+      for (const sample of selected)
+        raw.push({
+          sample,
+          direction: sample.normal.map((n) => (load.sense === 'push' ? -n : n)) as [
+            number,
+            number,
+            number,
+          ],
+          magnitude: Math.abs(pressure * area),
+        })
+    }
+  }
+
+  const max = raw.reduce(
+    (peak, arrow) => (Number.isFinite(arrow.magnitude) ? Math.max(peak, arrow.magnitude) : peak),
+    0,
+  )
+  if (max === 0) return new Float32Array()
+  const arrows = new Float32Array(raw.length * 6)
+  for (const [i, { sample, direction, magnitude }] of raw.entries()) {
+    if (!Number.isFinite(magnitude) || magnitude <= 0) continue
+    const length = (radius * 0.4 * magnitude) / max
+    for (let axis = 0; axis < 3; axis++) {
+      const center = sample.position[axis]! + sample.normal[axis]! * length * 0.6
+      arrows[i * 6 + axis] = center - direction[axis]! * length * 0.5
+      arrows[i * 6 + 3 + axis] = center + direction[axis]! * length * 0.5
+    }
+  }
+  return arrows
 }
 
 export const fmt = (n: number) => n.toLocaleString('en', { maximumFractionDigits: 1 })

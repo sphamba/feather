@@ -5,7 +5,9 @@ import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { faceAreas, type GeneratedMesh } from '@/mesh'
 import {
+  loadArrows,
   loadResultant,
+  usageToPart,
   useProjectStore,
   validateSupportOrLoad,
   type Load,
@@ -75,6 +77,76 @@ it('computes the push resultant of 1 MPa pressure on one cube face', async () =>
   const resultant = loadResultant(load, mesh, p.axes, p.unit)
   for (const [axis, value] of vector.entries()) expect(resultant[axis]).toBeCloseTo(-value * 100)
   expect(Math.hypot(...resultant)).toBeCloseTo(400)
+})
+
+const forceLoad = (id: number, value: number, faceIds = [0]): Load => ({
+  id,
+  kind: 'force',
+  faceIds,
+  value,
+  unit: 'N',
+  direction: [0, 1, 0],
+})
+
+const pressureLoad = (id: number, faceIds: number[]): Load => ({
+  id,
+  kind: 'pressure',
+  faceIds,
+  value: 100,
+  unit: 'kPa',
+  sense: 'push',
+})
+
+it('converts usage vectors to part vectors with the inverse axes mapping', () => {
+  expect(usageToPart([1, 2, 3], [1, 2, 0])).toEqual([3, 1, 2])
+})
+
+it('scales spread force arrows by load and applies the usage-to-part direction', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const arrows = loadArrows(
+    [forceLoad(1, 10), forceLoad(2, 20, [0, 1, 2, 3, 4, 5])],
+    p.part!.mesh,
+    [0, 2, 1],
+    'mm',
+    100,
+  )
+  expect(arrows).toHaveLength(14 * 6)
+  const length = (arrow: number) =>
+    Math.hypot(
+      ...[0, 1, 2].map((axis) => arrows[arrow * 6 + 3 + axis]! - arrows[arrow * 6 + axis]!),
+    )
+  expect(length(0)).toBeCloseTo(20)
+  expect(length(2)).toBeCloseTo(40)
+  expect(length(13)).toBeCloseTo(40)
+  const direction = [0, 1, 2].map((axis) => (arrows[3 + axis]! - arrows[axis]!) / length(0))
+  expect(direction[0]).toBeCloseTo(0)
+  expect(direction[1]).toBeCloseTo(0)
+  expect(direction[2]).toBeCloseTo(1)
+})
+
+it('scales pressure arrows by total selected area and keeps local push directions', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const arrows = loadArrows(
+    [pressureLoad(1, [0]), pressureLoad(2, [0, 1])],
+    p.part!.mesh,
+    [0, 1, 2],
+    'mm',
+    100,
+  )
+  expect(arrows).toHaveLength(6 * 6)
+  const length = (arrow: number) =>
+    Math.hypot(
+      ...[0, 1, 2].map((axis) => arrows[arrow * 6 + 3 + axis]! - arrows[arrow * 6 + axis]!),
+    )
+  expect(length(0)).toBeCloseTo(20)
+  expect(length(2)).toBeCloseTo(40)
+  expect(length(5)).toBeCloseTo(40)
+  const zDirection = (arrow: number) =>
+    (arrows[arrow * 6 + 5]! - arrows[arrow * 6 + 2]!) / length(arrow)
+  expect(zDirection(0)).toBeCloseTo(1)
+  expect(zDirection(4)).toBeCloseTo(-1)
 })
 
 it('shows an error for an invalid file', async () => {

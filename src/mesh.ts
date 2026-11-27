@@ -49,6 +49,62 @@ export function faceAreas(mesh: PartMesh): FaceArea[] {
   return areas
 }
 
+export interface FaceSample {
+  faceId: number
+  position: [number, number, number]
+  normal: [number, number, number]
+  area: number
+}
+
+const faceSampleCache = new WeakMap<PartMesh, FaceSample[]>()
+
+export function faceSamples(mesh: PartMesh): FaceSample[] {
+  const cached = faceSampleCache.get(mesh)
+  if (cached) return cached
+
+  const samples: FaceSample[] = []
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const a = mesh.indices[i]! * 3
+    const b = mesh.indices[i + 1]! * 3
+    const c = mesh.indices[i + 2]! * 3
+    const ux = mesh.positions[b]! - mesh.positions[a]!
+    const uy = mesh.positions[b + 1]! - mesh.positions[a + 1]!
+    const uz = mesh.positions[b + 2]! - mesh.positions[a + 2]!
+    const vx = mesh.positions[c]! - mesh.positions[a]!
+    const vy = mesh.positions[c + 1]! - mesh.positions[a + 1]!
+    const vz = mesh.positions[c + 2]! - mesh.positions[a + 2]!
+    const cross: [number, number, number] = [
+      uy * vz - uz * vy,
+      uz * vx - ux * vz,
+      ux * vy - uy * vx,
+    ]
+    const twiceArea = Math.hypot(...cross)
+    if (twiceArea === 0) continue
+    samples.push({
+      faceId: mesh.triangleFace[i / 3]!,
+      position: [0, 1, 2].map(
+        (axis) =>
+          (mesh.positions[a + axis]! + mesh.positions[b + axis]! + mesh.positions[c + axis]!) / 3,
+      ) as [number, number, number],
+      normal: cross.map((n) => n / twiceArea) as [number, number, number],
+      area: twiceArea / 2,
+    })
+  }
+  const faces = new Map<number, FaceSample[]>()
+  for (const sample of samples) {
+    const face = faces.get(sample.faceId)
+    if (face) face.push(sample)
+    else faces.set(sample.faceId, [sample])
+  }
+  const sampled: FaceSample[] = []
+  for (const face of faces.values()) {
+    const stride = Math.ceil(face.length / 8)
+    for (let i = 0; i < face.length; i += stride) sampled.push(face[i]!)
+  }
+  faceSampleCache.set(mesh, sampled)
+  return sampled
+}
+
 export interface GeneratedSurface {
   positions: Float32Array
   normals: Float32Array
