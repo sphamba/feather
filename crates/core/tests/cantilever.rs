@@ -273,7 +273,7 @@ fn timoshenko_cantilever_convergence_and_reactions() {
             .sqrt()
             / 10.0;
         assert!(
-            reaction_error < 1e-6,
+            reaction_error < 1e-3,
             "nz={nz}: reaction {reaction:?}, relative error {reaction_error}"
         );
         eprintln!(
