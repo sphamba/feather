@@ -55,7 +55,8 @@ export interface Result {
 }
 
 export const fmt = (n: number) => n.toLocaleString('en', { maximumFractionDigits: 1 })
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+export const plural = (n: number, word: string) =>
+  `${n} ${n === 1 ? word : word === 'vertex' ? 'vertices' : `${word}s`}`
 
 export function validateSupportOrLoad(item: Support | Load): string {
   if ('target' in item) {
@@ -129,6 +130,14 @@ export const useProjectStore = defineStore('project', () => {
 
   const checks = computed(() => {
     const size = sizeMm.value ?? []
+    const itemChecks = [...supports.value, ...loads.value].map((item) => {
+      const problem = validateSupportOrLoad(item)
+      const name =
+        'target' in item
+          ? `${SUPPORT_KINDS[item.kind]} support`
+          : `${LOAD_KINDS[item.kind].label} load`
+      return { ok: !problem, text: problem ? `${name}: ${problem}` : `${name} is valid.` }
+    })
     return [
       { ok: supports.value.length > 0, text: 'The part is held.' },
       { ok: loads.value.length > 0 || selfWeight.value, text: 'At least one load is set.' },
@@ -136,6 +145,7 @@ export const useProjectStore = defineStore('project', () => {
         ok: size.length > 0 && Math.min(...size) >= 1 && Math.max(...size) <= 2000,
         text: 'The size is between 1 mm and 2 m.',
       },
+      ...itemChecks,
     ]
   })
   const canSolve = computed(() => !!part.value && checks.value.every((c) => c.ok))

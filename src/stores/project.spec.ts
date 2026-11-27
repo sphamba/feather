@@ -181,6 +181,17 @@ it('reports load selection, value and force direction errors', () => {
   }
 })
 
+it('checks each item and reports its first validation problem', () => {
+  const p = useProjectStore()
+  p.addSupport('fixed', { type: 'edge', ids: [2] })
+  p.addLoad('pressure', [])
+  p.updateLoad(p.loads[0]!.id, { value: 0 })
+  expect(p.checks.slice(3)).toEqual([
+    { ok: true, text: 'Fixed support is valid.' },
+    { ok: false, text: 'Pressure load: Select at least one face.' },
+  ])
+})
+
 it('adds and updates items without validation, including empty selections', () => {
   const p = useProjectStore()
   p.addSupport('rests', { type: 'face', ids: [] })

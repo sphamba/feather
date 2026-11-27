@@ -2,10 +2,12 @@
 import {
   LOAD_KINDS,
   SUPPORT_KINDS,
+  plural,
   useProjectStore,
   type Load,
   type LoadKind,
   type SupportKind,
+  type SupportTarget,
 } from '@/stores/project'
 import SegmentedControl from '../SegmentedControl.vue'
 
@@ -25,6 +27,52 @@ const pressureSenses = [
   ['pull', 'Pull'],
 ] as const
 const forceDirections = ['+X', '-X', '+Y', '-Y', '+Z', '-Z'].map((d) => [d, d] as const)
+
+function supportFits(kind: SupportKind) {
+  const { type, ids } = p.selection
+  return ids.length > 0 && (kind === 'fixed' || (type === 'face' && ids.length === 1))
+}
+
+function anySupportFits() {
+  return supportKinds.some(([kind]) => supportFits(kind))
+}
+
+function loadFits() {
+  return p.selection.type === 'face' && p.selection.ids.length > 0
+}
+
+function selectedTarget(): SupportTarget {
+  return { type: p.selection.type, ids: [...p.selection.ids] }
+}
+
+function addSupport(kind: SupportKind) {
+  if (!supportFits(kind)) return
+  p.addSupport(kind, selectedTarget())
+  p.select(null)
+}
+
+function addLoad(kind: LoadKind) {
+  if (!loadFits()) return
+  p.addLoad(kind, [...p.selection.ids])
+  p.select(null)
+}
+
+function changeSupport(id: number, kind: SupportKind) {
+  if (supportFits(kind)) p.updateSupport(id, { target: selectedTarget() })
+}
+
+function changeLoad(id: number) {
+  if (loadFits()) p.updateLoad(id, { faceIds: [...p.selection.ids] })
+}
+
+function selectTarget(type: SupportTarget['type'], ids: number[]) {
+  p.select(null)
+  for (const id of ids) p.select({ type, id }, true)
+}
+
+function targetText(target: SupportTarget) {
+  return plural(target.ids.length, target.type)
+}
 
 function updateValue(load: Load, event: Event) {
   const input = event.target as HTMLInputElement
@@ -49,16 +97,30 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
   <div class="field">
     <span class="label">Supports</span>
     <ul class="items">
-      <li v-for="s in p.supports" :key="s.id">
-        <span class="ico support" aria-hidden="true">⊗</span>
-        <div>
-          <b>{{ SUPPORT_KINDS[s.kind] }}</b>
-          <small>No face selected</small>
-        </div>
+      <li v-for="s in p.supports" :key="s.id" @click="selectTarget(s.target.type, s.target.ids)">
+        <button
+          class="target"
+          :aria-label="`Select ${SUPPORT_KINDS[s.kind]} target in viewer: ${targetText(s.target)}`"
+          @click.stop="selectTarget(s.target.type, s.target.ids)"
+        >
+          <span class="ico support" aria-hidden="true">⊗</span>
+          <div>
+            <b>{{ SUPPORT_KINDS[s.kind] }}</b>
+            <small>{{ targetText(s.target) }}</small>
+          </div>
+        </button>
+        <button
+          class="btn ghost small"
+          :disabled="!supportFits(s.kind)"
+          :aria-label="`Change ${SUPPORT_KINDS[s.kind]} target`"
+          @click.stop="changeSupport(s.id, s.kind)"
+        >
+          Change
+        </button>
         <button
           class="x"
           :aria-label="`Remove ${SUPPORT_KINDS[s.kind]}`"
-          @click="p.removeSupport(s.id)"
+          @click.stop="p.removeSupport(s.id)"
         >
           ×
         </button>
@@ -70,22 +132,32 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
         v-for="[kind, label] in supportKinds"
         :key="kind"
         class="btn ghost small"
-        @click="p.addSupport(kind, { type: 'face', ids: [] })"
+        :disabled="!supportFits(kind)"
+        @click="addSupport(kind)"
       >
         {{ label }}
       </button>
+      <span v-if="!anySupportFits()" class="help"
+        >Select faces, edges or vertices on the part.</span
+      >
     </div>
   </div>
   <div class="field">
     <span class="label">Loads</span>
     <ul class="items">
-      <li v-for="l in p.loads" :key="l.id">
-        <span class="ico load" aria-hidden="true">↓</span>
-        <div>
-          <b>{{ LOAD_KINDS[l.kind].label }}</b>
-          <small>No face selected</small>
-        </div>
-        <label class="value">
+      <li v-for="l in p.loads" :key="l.id" @click="selectTarget('face', l.faceIds)">
+        <button
+          class="target"
+          :aria-label="`Select ${LOAD_KINDS[l.kind].label} target in viewer: ${plural(l.faceIds.length, 'face')}`"
+          @click.stop="selectTarget('face', l.faceIds)"
+        >
+          <span class="ico load" aria-hidden="true">↓</span>
+          <div>
+            <b>{{ LOAD_KINDS[l.kind].label }}</b>
+            <small>{{ plural(l.faceIds.length, 'face') }}</small>
+          </div>
+        </button>
+        <label class="value" @click.stop>
           <input
             :value="l.value"
             type="number"
@@ -96,13 +168,21 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
           {{ l.unit }}
         </label>
         <button
+          class="btn ghost small"
+          :disabled="!loadFits()"
+          :aria-label="`Change ${LOAD_KINDS[l.kind].label} target`"
+          @click.stop="changeLoad(l.id)"
+        >
+          Change
+        </button>
+        <button
           class="x"
           :aria-label="`Remove ${LOAD_KINDS[l.kind].label}`"
-          @click="p.removeLoad(l.id)"
+          @click.stop="p.removeLoad(l.id)"
         >
           ×
         </button>
-        <div class="settings">
+        <div class="settings" @click.stop>
           <SegmentedControl
             v-if="l.kind === 'pressure'"
             :model-value="l.unit"
@@ -141,10 +221,12 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
         v-for="[kind, k] in loadKinds"
         :key="kind"
         class="btn ghost small"
-        @click="p.addLoad(kind, [])"
+        :disabled="!loadFits()"
+        @click="addLoad(kind)"
       >
         {{ k.label }}
       </button>
+      <span v-if="!loadFits()" class="help">Select one or more faces on the part.</span>
     </div>
     <label class="toggle"
       ><input v-model="p.selfWeight" type="checkbox" role="switch" /> Include the weight of the
@@ -213,8 +295,17 @@ li small {
   color: var(--muted);
   font-size: 18px;
 }
-li > div + .x {
-  margin-left: auto;
+.target {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
 }
 .toggle {
   display: flex;

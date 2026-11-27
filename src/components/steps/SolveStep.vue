@@ -10,7 +10,7 @@ const accuracies = Object.entries(ACCURACIES) as [Accuracy, string][]
   <div class="field">
     <span class="label">Checks</span>
     <ul class="checks">
-      <li v-for="c in p.checks" :key="c.text">
+      <li v-for="(c, i) in p.checks" :key="i">
         <span class="mark" :class="{ ok: c.ok }" aria-hidden="true">{{ c.ok ? '✓' : '✗' }}</span>
         <span>{{ c.text }}<span class="sr-only">{{ c.ok ? ' Done.' : ' Not done.' }}</span></span>
       </li>
