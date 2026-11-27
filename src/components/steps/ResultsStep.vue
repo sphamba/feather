@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { fmt, useProjectStore } from '@/stores/project'
 import SegmentedControl from '../SegmentedControl.vue'
 
@@ -7,6 +8,21 @@ const fields = [
   ['stress', 'Stress'],
   ['bend', 'Bend'],
 ] as const
+const colorModes = [
+  ['continuous', 'Continuous'],
+  ['bands', 'Bands'],
+] as const
+const colorMode = computed<'continuous' | 'bands'>({
+  get: () => (p.bands ? 'bands' : 'continuous'),
+  set: (value) => {
+    p.bands = value === 'bands' ? 10 : 0
+  },
+})
+
+function clampBands() {
+  const value = Math.round(Number(p.bands))
+  p.bands = Number.isFinite(value) ? Math.min(20, Math.max(2, value)) : 10
+}
 </script>
 
 <template>
@@ -24,6 +40,22 @@ const fields = [
     <div class="field">
       <span class="label">Show</span>
       <SegmentedControl v-model="p.field" :options="fields" label="Show" />
+      <div class="row">
+        <span class="help">Color scale</span>
+        <SegmentedControl v-model="colorMode" :options="colorModes" label="Color scale" />
+      </div>
+      <div v-if="p.bands" class="row">
+        <label class="help" for="bands">Number of bands</label>
+        <input
+          id="bands"
+          v-model.number="p.bands"
+          type="number"
+          min="2"
+          max="20"
+          step="1"
+          @change="clampBands"
+        />
+      </div>
       <div class="row">
         <label class="help" for="scale">Deformation scale</label>
         <input id="scale" v-model.number="p.scale" type="range" min="1" max="20" />

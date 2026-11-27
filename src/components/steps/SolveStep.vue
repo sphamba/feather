@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { ACCURACIES, fmt, useProjectStore, type Accuracy } from '@/stores/project'
-import SegmentedControl from '../SegmentedControl.vue'
+import { fmt, useProjectStore } from '@/stores/project'
 
 const p = useProjectStore()
-const accuracies = Object.entries(ACCURACIES) as [Accuracy, string][]
+const solveProgress = () =>
+  p.solve.running && (p.solve.stage === 'Making the mesh' || p.solve.stage.startsWith('Mesh:'))
+    ? p.meshProgress
+    : p.solve.progress
 </script>
 
 <template>
@@ -26,6 +28,16 @@ const accuracies = Object.entries(ACCURACIES) as [Accuracy, string][]
       {{ p.meshStage || 'This can take some time.'
       }}<span v-if="p.meshPass"> (pass {{ p.meshPass }})</span>
     </p>
+    <div
+      v-if="p.meshing"
+      class="bar"
+      role="progressbar"
+      :aria-valuenow="Math.round(p.meshProgress * 100)"
+      aria-valuemin="0"
+      aria-valuemax="100"
+    >
+      <i :style="{ width: `${p.meshProgress * 100}%` }" />
+    </div>
     <p v-if="p.volumeMesh" class="help" aria-live="polite">
       {{ fmt(p.volumeMesh.nodeCount) }} nodes, {{ fmt(p.volumeMesh.tetCount) }} tetrahedra,
       {{ p.volumeMesh.passes }} passes.
@@ -40,11 +52,6 @@ const accuracies = Object.entries(ACCURACIES) as [Accuracy, string][]
     </ul>
   </div>
   <div class="field">
-    <span class="label">Accuracy</span>
-    <SegmentedControl v-model="p.accuracy" :options="accuracies" label="Accuracy" />
-    <p class="help">More accuracy takes more time and memory.</p>
-  </div>
-  <div class="field">
     <button
       class="btn go"
       :disabled="!p.canSolve || p.meshing || p.solve.running"
@@ -56,11 +63,11 @@ const accuracies = Object.entries(ACCURACIES) as [Accuracy, string][]
     <div
       class="bar"
       role="progressbar"
-      :aria-valuenow="Math.round(p.solve.progress * 100)"
+      :aria-valuenow="Math.round(solveProgress() * 100)"
       aria-valuemin="0"
       aria-valuemax="100"
     >
-      <i :style="{ width: `${p.solve.progress * 100}%` }" />
+      <i :style="{ width: `${solveProgress() * 100}%` }" />
     </div>
     <p class="help" aria-live="polite">{{ p.solve.stage }}</p>
     <p v-if="p.solve.error" class="error" role="alert">{{ p.solve.error }}</p>

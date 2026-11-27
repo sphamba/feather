@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { fmt, useProjectStore } from '@/stores/project'
-import { deformationScale, type Result, type ResultField } from '@/viewer/result'
+import { deformationScale, resultGradient, type Result, type ResultField } from '@/viewer/result'
 import { Viewer } from '@/viewer/viewer'
 
 const p = useProjectStore()
@@ -13,6 +13,7 @@ const field = computed(() => p.field as ResultField)
 const maximum = computed(() =>
   field.value === 'stress' ? (result.value?.maxVonMises ?? 0) : (result.value?.maxBend ?? 0),
 )
+const ramp = computed(() => resultGradient(field.value, p.bands))
 
 function updateResults() {
   const value = result.value
@@ -24,6 +25,7 @@ function updateResults() {
   }
   viewer?.setResult(value.fields)
   viewer?.setField(field.value, maximum.value)
+  viewer?.setBands(p.bands)
   viewer?.setDeformation(
     deformationScale(p.volumeMesh.positions, value.fields.displacement, p.scale),
   )
@@ -54,7 +56,7 @@ watch(
   () => p.volumeMesh,
   (mesh) => viewer?.setVolumeMesh(mesh),
 )
-watch(() => [p.step, p.result, p.field, p.scale, p.volumeMesh] as const, updateResults)
+watch(() => [p.step, p.result, p.field, p.bands, p.scale, p.volumeMesh] as const, updateResults)
 watch(
   () => [p.step, p.showMeshLines] as const,
   ([step, show]) => viewer?.setShowMeshLines(step === 3 && show),
@@ -103,9 +105,10 @@ function drop(e: DragEvent) {
     <p v-else-if="HINTS[p.step]" class="hint">{{ HINTS[p.step] }}</p>
     <div v-if="p.step === 4 && result" class="legend">
       <b>{{ field === 'stress' ? 'Von Mises stress (MPa)' : 'Displacement (mm)' }}</b>
-      <div class="ramp" :class="field" />
+      <div class="ramp" :style="{ background: ramp }" />
       <div class="ends">
-        <span>0</span><span>{{ fmt(maximum / 2) }}</span><span>{{ fmt(maximum) }}</span>
+        <span>0</span><span v-if="!p.bands">{{ fmt(maximum / 2) }}</span
+        ><span>{{ fmt(maximum) }}</span>
       </div>
     </div>
   </section>
@@ -166,12 +169,6 @@ canvas {
   height: 10px;
   border-radius: 3px;
   margin: 6px 0 4px;
-}
-.ramp.stress {
-  background: linear-gradient(90deg, #1e9e6a, #9cc43a 50%, #e3c21b 68%, #ee8a1f 85%, #d33a2c);
-}
-.ramp.bend {
-  background: linear-gradient(90deg, #eef2ff, #7d93ec, #1a33a6);
 }
 .ends {
   display: flex;

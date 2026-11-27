@@ -80,6 +80,7 @@ export class Viewer {
   private field: ResultField = 'stress'
   private fieldMax = 1
   private deformation = 0
+  private bands = 0
   private colorMap: WebGLTexture
   private resultMarker?: {
     vao: WebGLVertexArrayObject
@@ -342,6 +343,13 @@ export class Viewer {
     this.request()
   }
 
+  setBands(n: number) {
+    const bands = n === 0 ? 0 : Math.min(20, Math.max(2, Math.round(n)))
+    if (this.bands === bands) return
+    this.bands = bands
+    this.request()
+  }
+
   setResultMarker(position: [number, number, number] | null) {
     if (position && this.resultMarker?.position.every((value, axis) => value === position[axis]))
       return
@@ -581,6 +589,7 @@ export class Viewer {
     gl.uniform1f(u.uDeformation!, this.deformation)
     gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
     gl.uniform1f(u.uMax!, this.fieldMax)
+    gl.uniform1i(u.uBands!, this.bands)
     gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
     gl.bindFramebuffer(GL.FRAMEBUFFER, main!)
     gl.drawBuffers([GL.NONE, GL.COLOR_ATTACHMENT1])

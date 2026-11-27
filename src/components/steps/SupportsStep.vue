@@ -245,7 +245,8 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
       part</label
     >
     <p v-if="p.selfWeight" class="help">
-      Self-weight is not included in the force totals because material density is not available.
+      Weight of the part: {{ fmt(p.partWeight) }} N
+      <span>({{ fmt((p.partWeight / 9.81) * 1000) }} g) with {{ p.filament }}.</span>
     </p>
   </div>
   <div class="field">

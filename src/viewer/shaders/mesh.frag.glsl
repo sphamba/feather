@@ -9,6 +9,7 @@ uniform highp usampler2D uEntityState;
 uniform sampler2D uColorMap;
 uniform bool uResult;
 uniform float uMax;
+uniform int uBands;
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 normal;
 
@@ -21,7 +22,11 @@ void main() {
   vec3 base = mix(SHADED, LIT, light);
   if (uResult) {
     float value = clamp(vScalar / max(uMax, 1e-20), 0.0, 1.0);
-    base = texture(uColorMap, vec2(value, 0.5)).rgb * light;
+    if (uBands > 0) {
+      float bands = float(uBands);
+      value = (min(floor(value * bands), bands - 1.0) + 0.5) / bands;
+    }
+    base = texture(uColorMap, vec2(value, 0.5)).rgb * mix(SHADED, LIT, light) / LIT;
   }
   ivec2 size = textureSize(uEntityState, 0);
   ivec2 coord = ivec2(int(vEntityId % uint(size.x)), int(vEntityId / uint(size.x)));

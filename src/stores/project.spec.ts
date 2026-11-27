@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { isReactive, nextTick } from 'vue'
 import type { SolutionData, SolveInput } from '@/core'
-import { faceAreas, faceSamples, type GeneratedMesh, type PartMesh } from '@/mesh'
+import { faceAreas, faceSamples, surfaceVolume, type GeneratedMesh, type PartMesh } from '@/mesh'
 import {
   loadArrows,
   loadResultant,
@@ -89,6 +89,23 @@ it('imports an STL file and converts the size to mm', async () => {
   p.unit = 'cm'
   expect(p.sizeMm).toEqual([20, 20, 20])
   expect(p.summaries[0]).toBe('cube.stl, 20 × 20 × 20 mm')
+})
+
+it('computes STL volume and part weight, then adds self-weight in usage -Z', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  expect(surfaceVolume(p.part!.mesh)).toBeCloseTo(8)
+  expect(p.partWeight).toBeCloseTo(1240 * 8 * 1e-9 * 9.81)
+
+  p.unit = 'cm'
+  const weight = 1240 * 8000 * 1e-9 * 9.81
+  expect(p.partWeight).toBeCloseTo(weight)
+  p.selfWeight = true
+  expect(p.totalLoad[0]).toBe(0)
+  expect(p.totalLoad[1]).toBe(0)
+  expect(p.totalLoad[2]).toBeCloseTo(-weight)
+  p.turn(0)
+  expect(p.totalLoad[2]).toBeCloseTo(-weight)
 })
 
 it('computes the push resultant of 1 MPa pressure on one cube face', async () => {

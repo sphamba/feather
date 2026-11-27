@@ -9,7 +9,7 @@ import {
   type PartMesh,
   type SolveInput,
 } from '@/core'
-import { bounds, faceAreas, faceSamples, type FaceSample } from '@/mesh'
+import { bounds, faceAreas, faceSamples, surfaceVolume, type FaceSample } from '@/mesh'
 import { checkRigidBody } from '@/rigid'
 import type { ResultField } from '@/viewer/result'
 
@@ -75,11 +75,30 @@ export const LOAD_KINDS = {
   force: { label: 'Force', unit: 'N', value: 10 },
   pressure: { label: 'Pressure', unit: 'kPa', value: 100 },
 }
-export const ACCURACIES = { quick: 'Quick', normal: 'Normal', accurate: 'Accurate' }
+
+const MESH_STAGES = [
+  'size field',
+  'feature nodes',
+  'surface remeshing',
+  'boundary recovery',
+  'refinement',
+  'quality',
+  'tags and checks',
+]
+const MAX_MESH_PASSES = 1
+
+function meshFraction(stage: string, pass: number) {
+  const index = MESH_STAGES.indexOf(stage.toLowerCase())
+  if (index < 0) return 0
+  return Math.min(
+    1,
+    (index + Math.max(0, Math.min(pass, MAX_MESH_PASSES))) /
+      (MESH_STAGES.length - 1 + MAX_MESH_PASSES),
+  )
+}
 
 export type SupportKind = keyof typeof SUPPORT_KINDS
 export type LoadKind = keyof typeof LOAD_KINDS
-export type Accuracy = keyof typeof ACCURACIES
 export interface SupportTarget {
   type: 'face' | 'edge' | 'vertex'
   ids: number[]
@@ -309,23 +328,31 @@ export const useProjectStore = defineStore('project', () => {
   let meshId = 0
   let solveId = 0
 
-  const accuracy = ref<Accuracy>('normal')
   const volumeMesh = ref<GeneratedMesh | null>(null)
   const meshing = ref(false)
   const meshStage = ref('')
   const meshPass = ref(0)
+  const meshProgress = ref(0)
   const meshError = ref('')
   const showMeshLines = ref(true)
   const meshWarnings = computed(() => volumeMesh.value?.warnings ?? [])
   const solve = reactive({ running: false, progress: 0, stage: '', error: '' })
   const result = ref<Result | null>(null)
   const field = ref<ResultField>('stress')
+  const bands = ref(0)
   const scale = ref(5)
 
   const sizeMm = computed(
     () => part.value && axes.value.map((i) => part.value!.size[i]! * UNITS[unit.value]),
   )
   const wallThickness = computed(() => walls.value * lineWidth.value)
+  const partVolume = computed(
+    () => (part.value ? surfaceVolume(part.value.mesh) : 0) * UNITS[unit.value] ** 3,
+  )
+  const partWeight = computed(() => {
+    const material = FILAMENTS.find((item) => item.id === filament.value) ?? FILAMENTS[0]!
+    return material.density * partVolume.value * 1e-9 * 9.81
+  })
   const loadText = (l: Load) => `${LOAD_KINDS[l.kind].label}, ${fmt(l.value)} ${l.unit}`
   const resultant = (load: Load) =>
     loadResultant(load, part.value?.mesh ?? null, axes.value, unit.value)
@@ -335,6 +362,7 @@ export const useProjectStore = defineStore('project', () => {
       const force = resultant(load)
       for (let i = 0; i < 3; i++) total[i] = total[i]! + force[i]!
     }
+    if (selfWeight.value) total[2] -= partWeight.value
     return total
   })
 
@@ -395,7 +423,7 @@ export const useProjectStore = defineStore('project', () => {
     part.value ? `${part.value.name}, ${sizeMm.value!.map(fmt).join(' × ')} mm` : '',
     `${filament.value}, ${infill.value} % ${pattern.value.toLowerCase()}, ${fmt(wallThickness.value)} mm walls`,
     `${plural(supports.value.length, 'support')}, ${plural(loads.value.length, 'load')}`,
-    `${ACCURACIES[accuracy.value]} accuracy`,
+    '',
     result.value
       ? `${fmt(result.value.maxBend)} mm max bend, ${fmt(result.value.maxVonMises)} MPa max stress`
       : '',
@@ -419,7 +447,7 @@ export const useProjectStore = defineStore('project', () => {
       ['Loads', loads.value.map(loadText).join('; ') || 'None'],
       ['Self-weight', selfWeight.value ? 'On' : 'Off'],
     ],
-    [['Accuracy', ACCURACIES[accuracy.value]]],
+    [],
     [],
   ])
 
@@ -429,6 +457,7 @@ export const useProjectStore = defineStore('project', () => {
     meshing.value = false
     meshStage.value = ''
     meshPass.value = 0
+    meshProgress.value = 0
     meshError.value = ''
   }
 
@@ -440,16 +469,19 @@ export const useProjectStore = defineStore('project', () => {
     meshError.value = ''
     meshStage.value = ''
     meshPass.value = 0
+    meshProgress.value = 0
     meshing.value = true
     try {
       const mesh = await meshPart((stage, pass) => {
         if (id !== meshId) return
         meshStage.value = stage
         meshPass.value = pass
+        meshProgress.value = Math.max(meshProgress.value, meshFraction(stage, pass))
         reportProgress?.(stage, pass)
       })
       if (id !== meshId) return
       volumeMesh.value = markRaw(mesh)
+      meshProgress.value = 1
     } catch (e) {
       if (id === meshId && !(e instanceof Error && e.name === 'AbortError'))
         meshError.value = `The mesh cannot be made: ${e instanceof Error ? e.message : e}.`
@@ -619,7 +651,6 @@ export const useProjectStore = defineStore('project', () => {
       supports,
       loads,
       selfWeight,
-      accuracy,
     ],
     () => {
       result.value = null
@@ -651,20 +682,22 @@ export const useProjectStore = defineStore('project', () => {
     loads,
     selection,
     selfWeight,
-    accuracy,
     volumeMesh,
     meshing,
     meshStage,
     meshPass,
+    meshProgress,
     meshError,
     showMeshLines,
     meshWarnings,
     solve,
     result,
     field,
+    bands,
     scale,
     sizeMm,
     wallThickness,
+    partWeight,
     checks,
     supportChecks,
     canSolve,

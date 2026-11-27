@@ -13,6 +13,25 @@ export interface PartMesh {
   edgeCount: number
 }
 
+export function surfaceVolume(mesh: PartMesh): number {
+  let volume = 0
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const a = mesh.indices[i]! * 3
+    const b = mesh.indices[i + 1]! * 3
+    const c = mesh.indices[i + 2]! * 3
+    volume +=
+      mesh.positions[a]! *
+        (mesh.positions[b + 1]! * mesh.positions[c + 2]! -
+          mesh.positions[b + 2]! * mesh.positions[c + 1]!) +
+      mesh.positions[a + 1]! *
+        (mesh.positions[b + 2]! * mesh.positions[c]! -
+          mesh.positions[b]! * mesh.positions[c + 2]!) +
+      mesh.positions[a + 2]! *
+        (mesh.positions[b]! * mesh.positions[c + 1]! - mesh.positions[b + 1]! * mesh.positions[c]!)
+  }
+  return volume / 6
+}
+
 type FaceArea = { area: number; vector: [number, number, number] }
 
 const faceAreaCache = new WeakMap<PartMesh, FaceArea[]>()

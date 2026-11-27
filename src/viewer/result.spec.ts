@@ -3,8 +3,8 @@ import { deformationScale, resultColorMap, type ResultField } from './result'
 
 describe('resultColorMap', () => {
   it.each([
-    ['stress', [30, 158, 106], [211, 58, 44]],
-    ['bend', [238, 242, 255], [26, 51, 166]],
+    ['stress', [0, 0, 4], [252, 255, 164]],
+    ['bend', [0, 0, 4], [252, 255, 164]],
   ] as [ResultField, number[], number[]][])(
     'uses the legend colors for %s',
     (field, first, last) => {
@@ -17,7 +17,7 @@ describe('resultColorMap', () => {
 
   it('interpolates between legend stops', () => {
     const map = resultColorMap('bend')
-    expect(Array.from(map.slice(127 * 3, 128 * 3))).toEqual([125, 147, 236])
+    expect(Array.from(map.slice(128 * 3, 129 * 3))).toEqual([188, 55, 84])
   })
 })
 
