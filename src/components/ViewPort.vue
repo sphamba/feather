@@ -9,10 +9,12 @@ const canvas = useTemplateRef('canvas')
 let viewer: Viewer | undefined
 
 onMounted(() => {
-  viewer = new Viewer(canvas.value!)
+  viewer = new Viewer(canvas.value!, p.selectFace)
   if (p.part) viewer.setMesh(p.part.mesh)
   viewer.setVolumeMesh(p.volumeMesh)
   viewer.setShowMeshLines(p.showMeshLines)
+  viewer.setPicking(p.step === 2)
+  viewer.setSelection(p.selection.ids)
 })
 onBeforeUnmount(() => viewer?.dispose())
 watch(
@@ -26,6 +28,18 @@ watch(
 watch(
   () => p.showMeshLines,
   (show) => viewer?.setShowMeshLines(show),
+)
+watch(
+  () => p.step,
+  (step) => {
+    viewer?.setPicking(step === 2)
+    if (step !== 2) p.selectFace(null)
+  },
+)
+watch(
+  () => p.selection,
+  (selection) => viewer?.setSelection(selection.ids),
+  { deep: true },
 )
 const HINTS = [
   'Drag the part to turn it. Click a face to put it at the bottom.',

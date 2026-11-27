@@ -6,6 +6,7 @@ import edgeFrag from './shaders/edge.frag.glsl?raw'
 import edgeVert from './shaders/edge.vert.glsl?raw'
 import meshFrag from './shaders/mesh.frag.glsl?raw'
 import meshVert from './shaders/mesh.vert.glsl?raw'
+import pickFrag from './shaders/pick.frag.glsl?raw'
 import lineFrag from './shaders/line.frag.glsl?raw'
 import lineVert from './shaders/line.vert.glsl?raw'
 import screenVert from './shaders/screen.vert.glsl?raw'
@@ -44,20 +45,34 @@ interface GpuVolumeMesh {
 export class Viewer {
   private gl: WebGL2RenderingContext
   private camera = new Camera()
-  private programs: Record<'mesh' | 'line' | 'edge' | 'gtao' | 'blur' | 'composite', Program>
+  private programs: Record<
+    'mesh' | 'pick' | 'line' | 'edge' | 'gtao' | 'blur' | 'composite',
+    Program
+  >
   private screen: WebGLVertexArrayObject
   private targets?: Targets
   private mesh?: GpuMesh
   private volumeMesh?: GpuVolumeMesh
   private showMeshLines = true
+  private picking = false
+  private hover: number | null = null
+  private selected: number[] = []
+  private faceState = new Uint8Array()
+  private faceCount = 0
+  private faceTextureSize: [number, number] = [1, 1]
+  private faceTexture?: WebGLTexture
   private box?: [number[], number[]]
   private frame = 0
   private lost = false
   private pointers = new Map<number, [number, number]>()
+  private down?: { id: number; x: number; y: number; dragged: boolean; multiple: boolean }
   private observer: ResizeObserver
   private events = new AbortController()
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private onSelect: (id: number | null, toggle: boolean) => void,
+  ) {
     const gl = canvas.getContext('webgl2', {
       antialias: false,
       premultipliedAlpha: true,
@@ -67,6 +82,7 @@ export class Viewer {
     this.gl = gl
     this.programs = {
       mesh: this.program(meshVert, meshFrag),
+      pick: this.program(meshVert, pickFrag),
       line: this.program(lineVert, lineFrag),
       edge: this.program(edgeVert, edgeFrag),
       gtao: this.program(screenVert, gtaoFrag),
@@ -124,6 +140,20 @@ export class Viewer {
       indexCount: mesh.indices.length,
       edgeCount: mesh.edgePositions.length / 6,
     }
+    this.faceCount = mesh.faceCount
+    const maxSize = gl.getParameter(GL.MAX_TEXTURE_SIZE) as number
+    const width = Math.max(1, Math.min(mesh.faceCount, maxSize))
+    const height = Math.max(1, Math.ceil(mesh.faceCount / width))
+    this.faceState = new Uint8Array(width * height)
+    this.faceTextureSize = [width, height]
+    this.faceTexture = gl.createTexture()
+    gl.bindTexture(GL.TEXTURE_2D, this.faceTexture)
+    gl.texStorage2D(GL.TEXTURE_2D, 1, GL.R8UI, width, height)
+    gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.NEAREST)
+    gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.NEAREST)
+    this.hover = null
+    this.selected = []
+    this.updateFaceState()
     this.box = bounds(mesh.positions)
     this.fit()
   }
@@ -170,6 +200,18 @@ export class Viewer {
     if (this.showMeshLines === show) return
     this.showMeshLines = show
     this.request()
+  }
+
+  setPicking(picking: boolean) {
+    if (this.picking === picking) return
+    this.picking = picking
+    this.hover = null
+    this.updateFaceState()
+  }
+
+  setSelection(ids: number[]) {
+    this.selected = [...ids]
+    this.updateFaceState()
   }
 
   dispose() {
@@ -272,16 +314,42 @@ export class Viewer {
       texture(GL.DEPTH_COMPONENT24, w, h, GL.NEAREST),
       texture(GL.R8, hw, hh, GL.LINEAR),
       texture(GL.R8, hw, hh, GL.LINEAR),
+      texture(GL.R32UI, w, h, GL.NEAREST),
     ]
-    const [color, normal, depth, ao0, ao1] = textures as [WebGLTexture, ...WebGLTexture[]]
+    const [color, normal, depth, ao0, ao1, id] = textures as [WebGLTexture, ...WebGLTexture[]]
     const framebuffers = [
       framebuffer([color, normal!], depth),
       framebuffer([ao0!]),
       framebuffer([ao1!]),
       msaa,
+      framebuffer([id!], depth),
     ]
     gl.bindFramebuffer(GL.FRAMEBUFFER, null)
     this.targets = { textures, renderbuffers, framebuffers }
+    this.request()
+  }
+
+  private updateFaceState() {
+    if (!this.faceTexture) return
+    this.faceState.fill(0)
+    if (this.picking) {
+      for (const id of this.selected) if (id >= 0 && id < this.faceCount) this.faceState[id] = 2
+      if (this.hover !== null && this.faceState[this.hover] === 0) this.faceState[this.hover] = 1
+    }
+    const gl = this.gl
+    gl.bindTexture(GL.TEXTURE_2D, this.faceTexture)
+    gl.pixelStorei(GL.UNPACK_ALIGNMENT, 1)
+    gl.texSubImage2D(
+      GL.TEXTURE_2D,
+      0,
+      0,
+      0,
+      ...this.faceTextureSize,
+      GL.RED_INTEGER,
+      GL.UNSIGNED_BYTE,
+      this.faceState,
+    )
+    gl.pixelStorei(GL.UNPACK_ALIGNMENT, 4)
     this.request()
   }
 
@@ -301,7 +369,8 @@ export class Viewer {
     const [proj, invProj] = this.camera.projection()
     const radius = this.camera.radius * 0.15
     const lineWidth = (stacked.matches ? 2 : 4) * devicePixelRatio
-    const indexCount = volumeMesh?.indexCount ?? mesh.indexCount
+    const surface = this.picking ? undefined : volumeMesh
+    const indexCount = surface?.indexCount ?? mesh.indexCount
     const use = (program: Program, textures: Record<string, WebGLTexture>) => {
       gl.useProgram(program.program)
       Object.entries(textures).forEach(([name, t], i) => {
@@ -313,11 +382,11 @@ export class Viewer {
     }
 
     gl.enable(GL.DEPTH_TEST)
-    let u = use(p.mesh, {})
+    let u = use(p.mesh, { uFaceState: this.faceTexture! })
     gl.uniformMatrix4fv(u.uView!, false, view)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
     gl.uniform3f(u.uUp!, view[8]!, view[9]!, view[10]!)
-    gl.bindVertexArray(volumeMesh?.vaos[0] ?? mesh.vaos[0]!)
+    gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
     gl.bindFramebuffer(GL.FRAMEBUFFER, main!)
     gl.drawBuffers([GL.NONE, GL.COLOR_ATTACHMENT1])
     gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT)
@@ -331,15 +400,15 @@ export class Viewer {
     gl.disable(GL.POLYGON_OFFSET_FILL)
 
     gl.depthMask(false)
-    if (this.showMeshLines && volumeMesh?.lineCount) {
+    if (this.showMeshLines && surface?.lineCount) {
       gl.enable(GL.BLEND)
       gl.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
       gl.lineWidth(1)
       u = use(p.line, {})
       gl.uniformMatrix4fv(u.uView!, false, view)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
-      gl.bindVertexArray(volumeMesh.vaos[1]!)
-      gl.drawElements(GL.LINES, volumeMesh.lineCount, GL.UNSIGNED_INT, 0)
+      gl.bindVertexArray(surface.vaos[1]!)
+      gl.drawElements(GL.LINES, surface.lineCount, GL.UNSIGNED_INT, 0)
       gl.disable(GL.BLEND)
     }
     gl.enable(GL.BLEND)
@@ -388,6 +457,8 @@ export class Viewer {
   private freeMesh() {
     this.mesh?.vaos.forEach((v) => this.gl.deleteVertexArray(v))
     this.mesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
+    this.gl.deleteTexture(this.faceTexture ?? null)
+    this.faceTexture = undefined
     this.mesh = undefined
   }
 
@@ -400,6 +471,39 @@ export class Viewer {
   private ndc(x: number, y: number) {
     const r = this.canvas.getBoundingClientRect()
     return [((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2] as const
+  }
+
+  private pick(x: number, y: number): number | null {
+    const { gl, targets, mesh } = this
+    if (!targets || !mesh) return null
+    const { width: w, height: h } = this.canvas
+    const [nx, ny] = this.ndc(x, y)
+    const px = Math.floor(((nx + 1) * w) / 2)
+    const py = Math.floor(((ny + 1) * h) / 2)
+    if (px < 0 || py < 0 || px >= w || py >= h) return null
+
+    gl.bindFramebuffer(GL.FRAMEBUFFER, targets.framebuffers[4]!)
+    gl.viewport(0, 0, w, h)
+    gl.enable(GL.DEPTH_TEST)
+    gl.clearBufferuiv(GL.COLOR, 0, new Uint32Array(4))
+    gl.clear(GL.DEPTH_BUFFER_BIT)
+    const u = this.programs.pick.u
+    gl.useProgram(this.programs.pick.program)
+    gl.uniformMatrix4fv(u.uView!, false, this.camera.view())
+    gl.uniformMatrix4fv(u.uProj!, false, this.camera.projection()[0])
+    gl.bindVertexArray(mesh.vaos[0]!)
+    gl.drawElements(GL.TRIANGLES, mesh.indexCount, GL.UNSIGNED_INT, 0)
+    const pixel = new Uint32Array(4)
+    gl.readPixels(px, py, 1, 1, GL.RGBA_INTEGER, GL.UNSIGNED_INT, pixel)
+    gl.bindFramebuffer(GL.FRAMEBUFFER, null)
+    gl.disable(GL.DEPTH_TEST)
+    return pixel[0] ? pixel[0]! - 1 : null
+  }
+
+  private setHover(id: number | null) {
+    if (this.hover === id) return
+    this.hover = id
+    this.updateFaceState()
   }
 
   private listen() {
@@ -416,11 +520,15 @@ export class Viewer {
       cancelAnimationFrame(this.frame)
     })
     on('contextmenu', (e) => e.preventDefault())
-    on('dblclick', () => this.fit())
+    on('dblclick', () => {
+      this.setHover(null)
+      this.fit()
+    })
     on(
       'wheel',
       (e) => {
         e.preventDefault()
+        this.setHover(null)
         this.camera.zoom(
           Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015)),
           ...this.ndc(e.clientX, e.clientY),
@@ -431,14 +539,55 @@ export class Viewer {
     )
     on('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId)
+      if (e.button === 0) {
+        if (this.down) this.down.multiple = true
+        else
+          this.down = {
+            id: e.pointerId,
+            x: e.clientX,
+            y: e.clientY,
+            dragged: false,
+            multiple: false,
+          }
+      }
+      this.setHover(null)
       this.pointers.set(e.pointerId, [e.clientX, e.clientY])
     })
-    const up = (e: PointerEvent) => this.pointers.delete(e.pointerId)
-    on('pointerup', up)
-    on('pointercancel', up)
+    on('pointerup', (e) => {
+      const down = this.down
+      if (down?.id === e.pointerId) {
+        this.down = undefined
+        if (
+          e.button === 0 &&
+          this.picking &&
+          !down.dragged &&
+          !down.multiple &&
+          this.pointers.size === 1
+        )
+          this.onSelect(this.pick(e.clientX, e.clientY), e.shiftKey)
+      }
+      this.pointers.delete(e.pointerId)
+    })
+    const cancel = (e: PointerEvent) => {
+      if (this.down?.id === e.pointerId) this.down = undefined
+      this.pointers.delete(e.pointerId)
+    }
+    on('pointercancel', cancel)
+    on('lostpointercapture', cancel)
+    on('pointerleave', () => {
+      if (!this.pointers.size) this.setHover(null)
+    })
     on('pointermove', (e) => {
       const last = this.pointers.get(e.pointerId)
-      if (!last) return
+      if (!last) {
+        if (this.picking && !this.pointers.size) this.setHover(this.pick(e.clientX, e.clientY))
+        return
+      }
+      if (
+        this.down?.id === e.pointerId &&
+        Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 4
+      )
+        this.down.dragged = true
       const before = [...this.pointers.values()]
       this.pointers.set(e.pointerId, [e.clientX, e.clientY])
       if (before.length === 1) {

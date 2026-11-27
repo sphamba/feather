@@ -5,8 +5,10 @@ layout(location = 2) in uint faceId;
 uniform mat4 uView;
 uniform mat4 uProj;
 out vec3 vNormal;
+flat out uint vFaceId;
 
 void main() {
   vNormal = mat3(uView) * normal;
+  vFaceId = faceId;
   gl_Position = uProj * uView * vec4(position, 1.0);
 }

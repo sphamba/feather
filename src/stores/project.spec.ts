@@ -211,15 +211,31 @@ it('adds and updates items without validation, including empty selections', () =
   expect(p.loads).toEqual([])
 })
 
+it('replaces and toggles face selections and clears on background clicks', () => {
+  const p = useProjectStore()
+  p.selectFace(0)
+  expect(p.selection).toEqual({ type: 'face', ids: [0] })
+  p.selectFace(1)
+  expect(p.selection.ids).toEqual([1])
+  p.selectFace(0, true)
+  expect(p.selection.ids).toEqual([1, 0])
+  p.selectFace(1, true)
+  expect(p.selection.ids).toEqual([0])
+  p.selectFace(null)
+  expect(p.selection.ids).toEqual([])
+})
+
 it('clears supports and loads when a new STL is loaded', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   p.addSupport('fixed', { type: 'face', ids: [0] })
   p.addLoad('pressure', [1])
+  p.selectFace(0)
   p.selfWeight = true
   await p.importBytes('new-cube.stl', cube())
   expect(p.supports).toEqual([])
   expect(p.loads).toEqual([])
+  expect(p.selection.ids).toEqual([])
   expect(p.selfWeight).toBe(true)
 })
 

@@ -1,7 +1,10 @@
 #version 300 es
 precision highp float;
+precision highp int;
 in vec3 vNormal;
+flat in uint vFaceId;
 uniform vec3 uUp;
+uniform highp usampler2D uFaceState;
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 normal;
 
@@ -11,6 +14,11 @@ const vec3 SHADED = vec3(0.663, 0.702, 0.745);
 void main() {
   vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
   float light = clamp(0.4 + 0.6 * dot(n, uUp) + 0.35 * n.x, 0.0, 1.0);
-  color = vec4(mix(SHADED, LIT, light), 1.0);
+  vec3 base = mix(SHADED, LIT, light);
+  ivec2 size = textureSize(uFaceState, 0);
+  ivec2 coord = ivec2(int(vFaceId % uint(size.x)), int(vFaceId / uint(size.x)));
+  uint state = texelFetch(uFaceState, coord, 0).r;
+  vec3 tint = state == 2u ? vec3(0.95, 0.45, 0.12) : vec3(0.2, 0.65, 0.95);
+  color = vec4(state == 0u ? base : mix(base, tint, 0.45), 1.0);
   normal = vec4(n * 0.5 + 0.5, 1.0);
 }

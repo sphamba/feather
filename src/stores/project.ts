@@ -92,6 +92,7 @@ export const useProjectStore = defineStore('project', () => {
 
   const supports = ref<Support[]>([])
   const loads = ref<Load[]>([])
+  const selection = ref<SupportTarget>({ type: 'face', ids: [] })
   const selfWeight = ref(false)
   let nextId = 1
   let importId = 0
@@ -214,6 +215,7 @@ export const useProjectStore = defineStore('project', () => {
       clearVolumeMesh()
       supports.value = []
       loads.value = []
+      selection.value = { type: 'face', ids: [] }
       axes.value = [0, 1, 2]
       error.value = ''
     } catch (e) {
@@ -231,6 +233,15 @@ export const useProjectStore = defineStore('project', () => {
     axes.value = a
   }
 
+  function selectFace(id: number | null, toggle = false) {
+    const selected = selection.value.ids
+    const ids = toggle
+      ? selected.includes(id!)
+        ? selected.filter((face) => face !== id)
+        : [...selected, id!]
+      : [id!]
+    selection.value = { type: 'face', ids: id === null ? [] : ids }
+  }
   function addSupport(kind: SupportKind, target: SupportTarget) {
     supports.value.push({ id: nextId++, kind, target })
   }
@@ -312,6 +323,7 @@ export const useProjectStore = defineStore('project', () => {
     lineWidth,
     supports,
     loads,
+    selection,
     selfWeight,
     accuracy,
     volumeMesh,
@@ -338,6 +350,7 @@ export const useProjectStore = defineStore('project', () => {
     importFile,
     generateMesh,
     turn,
+    selectFace,
     addSupport,
     addLoad,
     removeSupport,
