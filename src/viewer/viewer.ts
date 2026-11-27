@@ -1,6 +1,7 @@
 import { bounds, type GeneratedMesh, type PartMesh } from '@/mesh'
 import { loadArrows, type Load, type Support, type Unit } from '@/stores/project'
 import { Camera } from './camera'
+import { resultColorMap, type ResultField, type ResultFields } from './result'
 import arrowFrag from './shaders/arrow.frag.glsl?raw'
 import blurFrag from './shaders/blur.frag.glsl?raw'
 import compositeFrag from './shaders/composite.frag.glsl?raw'
@@ -48,6 +49,7 @@ interface GpuMesh {
 interface GpuVolumeMesh {
   vaos: WebGLVertexArrayObject[]
   buffers: WebGLBuffer[]
+  resultBuffers: WebGLBuffer[]
   indexCount: number
   lineCount: number
 }
@@ -74,6 +76,16 @@ export class Viewer {
   private mesh?: GpuMesh
   private partMesh?: PartMesh
   private volumeMesh?: GpuVolumeMesh
+  private resultFields: ResultFields | null = null
+  private field: ResultField = 'stress'
+  private fieldMax = 1
+  private deformation = 0
+  private colorMap: WebGLTexture
+  private resultMarker?: {
+    vao: WebGLVertexArrayObject
+    buffer: WebGLBuffer
+    position: [number, number, number]
+  }
   private supports: Support[] = []
   private loads: Load[] = []
   private axes = [0, 1, 2]
@@ -121,6 +133,23 @@ export class Viewer {
       composite: this.program(screenVert, compositeFrag),
     }
     this.screen = gl.createVertexArray()
+    this.colorMap = gl.createTexture()
+    gl.bindTexture(GL.TEXTURE_2D, this.colorMap)
+    gl.texStorage2D(GL.TEXTURE_2D, 1, GL.RGB8, 256, 1)
+    gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.LINEAR)
+    gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.LINEAR)
+    gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_WRAP_S, GL.CLAMP_TO_EDGE)
+    gl.texSubImage2D(
+      GL.TEXTURE_2D,
+      0,
+      0,
+      0,
+      256,
+      1,
+      GL.RGB,
+      GL.UNSIGNED_BYTE,
+      resultColorMap('stress'),
+    )
 
     this.observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry!.contentRect
@@ -247,8 +276,88 @@ export class Viewer {
     this.volumeMesh = {
       vaos,
       buffers,
+      resultBuffers: [],
       indexCount: mesh.indices.length,
       lineCount: mesh.lineIndices.length,
+    }
+    this.request()
+  }
+
+  setResult(fields: ResultFields | null) {
+    if (
+      this.resultFields === fields &&
+      (!fields || (this.volumeMesh?.resultBuffers.length ?? 0) === 2)
+    )
+      return
+    this.resultFields = fields
+    this.clearResultAttributes()
+    const surface = this.volumeMesh
+    if (fields && surface) {
+      const gl = this.gl
+      gl.bindVertexArray(surface.vaos[0]!)
+      for (const [location, data, size] of [
+        [3, fields.displacement, 3],
+        [4, fields[this.field], 1],
+      ] as const) {
+        const buffer = gl.createBuffer()
+        gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+        gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
+        gl.enableVertexAttribArray(location)
+        gl.vertexAttribPointer(location, size, GL.FLOAT, false, 0, 0)
+        surface.resultBuffers.push(buffer)
+      }
+      gl.bindVertexArray(null)
+    }
+    this.request()
+  }
+
+  setField(field: ResultField, max: number) {
+    if (this.field === field && this.fieldMax === max) return
+    this.field = field
+    this.fieldMax = max
+    const gl = this.gl
+    gl.bindTexture(GL.TEXTURE_2D, this.colorMap)
+    gl.texSubImage2D(
+      GL.TEXTURE_2D,
+      0,
+      0,
+      0,
+      256,
+      1,
+      GL.RGB,
+      GL.UNSIGNED_BYTE,
+      resultColorMap(field),
+    )
+    const buffer = this.volumeMesh?.resultBuffers[1]
+    if (buffer && this.resultFields) {
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+      gl.bufferData(GL.ARRAY_BUFFER, this.resultFields[field], GL.DYNAMIC_DRAW)
+    }
+    this.request()
+  }
+
+  setDeformation(k: number) {
+    if (this.deformation === k) return
+    this.deformation = k
+    this.request()
+  }
+
+  setResultMarker(position: [number, number, number] | null) {
+    if (position && this.resultMarker?.position.every((value, axis) => value === position[axis]))
+      return
+    this.freeResultMarker()
+    if (position) {
+      const gl = this.gl
+      const vao = gl.createVertexArray()
+      const buffer = gl.createBuffer()
+      gl.bindVertexArray(vao)
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+      gl.bufferData(GL.ARRAY_BUFFER, new Float32Array(position), GL.STATIC_DRAW)
+      gl.enableVertexAttribArray(0)
+      gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
+      gl.vertexAttribDivisor(0, 1)
+      gl.bindVertexArray(null)
+      this.resultMarker = { vao, buffer, position: [...position] }
     }
     this.request()
   }
@@ -465,10 +574,13 @@ export class Viewer {
     }
 
     gl.enable(GL.DEPTH_TEST)
-    let u = use(p.mesh, { uEntityState: this.entityTexture! })
+    let u = use(p.mesh, { uEntityState: this.entityTexture!, uColorMap: this.colorMap })
     gl.uniformMatrix4fv(u.uView!, false, view)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
     gl.uniform3f(u.uUp!, view[8]!, view[9]!, view[10]!)
+    gl.uniform1f(u.uDeformation!, this.deformation)
+    gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
+    gl.uniform1f(u.uMax!, this.fieldMax)
     gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
     gl.bindFramebuffer(GL.FRAMEBUFFER, main!)
     gl.drawBuffers([GL.NONE, GL.COLOR_ATTACHMENT1])
@@ -514,6 +626,16 @@ export class Viewer {
       gl.uniform1ui(u.uStateOffset!, this.stateOffset.vertex)
       gl.bindVertexArray(mesh.vaos[2]!)
       gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
+    }
+    if (this.resultMarker) {
+      u = use(p.vertex, { uEntityState: this.entityTexture! })
+      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniformMatrix4fv(u.uProj!, false, proj)
+      gl.uniform2f(u.uViewport!, w, h)
+      gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)
+      gl.uniform1ui(u.uStateOffset!, this.stateOffset.vertex)
+      gl.bindVertexArray(this.resultMarker.vao)
+      gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, 1)
     }
     if (this.arrows?.count) {
       u = use(p.arrow, {})
@@ -590,6 +712,26 @@ export class Viewer {
     }
   }
 
+  private clearResultAttributes() {
+    const surface = this.volumeMesh
+    if (!surface) return
+    const gl = this.gl
+    gl.bindVertexArray(surface.vaos[0]!)
+    gl.disableVertexAttribArray(3)
+    gl.disableVertexAttribArray(4)
+    gl.bindVertexArray(null)
+    surface.resultBuffers.forEach((buffer) => gl.deleteBuffer(buffer))
+    surface.resultBuffers = []
+  }
+
+  private freeResultMarker() {
+    if (this.resultMarker) {
+      this.gl.deleteVertexArray(this.resultMarker.vao)
+      this.gl.deleteBuffer(this.resultMarker.buffer)
+      this.resultMarker = undefined
+    }
+  }
+
   private freeMesh() {
     this.freeArrows()
     this.partMesh = undefined
@@ -601,8 +743,11 @@ export class Viewer {
   }
 
   private freeVolumeMesh() {
+    this.resultFields = null
+    this.freeResultMarker()
     this.volumeMesh?.vaos.forEach((v) => this.gl.deleteVertexArray(v))
     this.volumeMesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
+    this.volumeMesh?.resultBuffers.forEach((b) => this.gl.deleteBuffer(b))
     this.volumeMesh = undefined
   }
 
@@ -631,6 +776,7 @@ export class Viewer {
     gl.useProgram(p.pickFace.program)
     gl.uniformMatrix4fv(u.uView!, false, view)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
+    gl.uniform1f(u.uDeformation!, this.deformation)
     gl.uniform1ui(u.uType!, 0)
     gl.bindVertexArray(mesh.vaos[0]!)
     gl.drawElements(GL.TRIANGLES, mesh.indexCount, GL.UNSIGNED_INT, 0)

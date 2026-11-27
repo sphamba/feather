@@ -1,12 +1,34 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { useProjectStore } from '@/stores/project'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { fmt, useProjectStore } from '@/stores/project'
+import { deformationScale, type Result, type ResultField } from '@/viewer/result'
 import { Viewer } from '@/viewer/viewer'
 
 const p = useProjectStore()
 const over = ref(false)
 const canvas = useTemplateRef('canvas')
 let viewer: Viewer | undefined
+const result = computed(() => p.result as Result | null)
+const field = computed(() => p.field as ResultField)
+const maximum = computed(() =>
+  field.value === 'stress' ? (result.value?.maxVonMises ?? 0) : (result.value?.maxBend ?? 0),
+)
+
+function updateResults() {
+  const value = result.value
+  if (p.step !== 4 || !value?.fields || !p.volumeMesh) {
+    viewer?.setResult(null)
+    viewer?.setDeformation(0)
+    viewer?.setResultMarker(null)
+    return
+  }
+  viewer?.setResult(value.fields)
+  viewer?.setField(field.value, maximum.value)
+  viewer?.setDeformation(
+    deformationScale(p.volumeMesh.positions, value.fields.displacement, p.scale),
+  )
+  viewer?.setResultMarker(field.value === 'stress' ? value.maxVonMisesAt : value.maxBendAt)
+}
 
 function updateSupportsAndLoads() {
   const show = p.step === 2 || p.step === 3
@@ -21,6 +43,7 @@ onMounted(() => {
   viewer.setPicking(p.step === 2)
   viewer.setSelection(p.selection)
   updateSupportsAndLoads()
+  updateResults()
 })
 onBeforeUnmount(() => viewer?.dispose())
 watch(
@@ -31,6 +54,7 @@ watch(
   () => p.volumeMesh,
   (mesh) => viewer?.setVolumeMesh(mesh),
 )
+watch(() => [p.step, p.result, p.field, p.scale, p.volumeMesh] as const, updateResults)
 watch(
   () => [p.step, p.showMeshLines] as const,
   ([step, show]) => viewer?.setShowMeshLines(step === 3 && show),
@@ -77,17 +101,12 @@ function drop(e: DragEvent) {
     <canvas ref="canvas" aria-hidden="true" />
     <p v-if="!p.part" class="empty">Drop an STL file here</p>
     <p v-else-if="HINTS[p.step]" class="hint">{{ HINTS[p.step] }}</p>
-    <div v-if="p.step === 4 && p.result" class="legend">
-      <template v-if="p.field === 'weak'">
-        <b>Weak points</b>
-        <div class="ramp weak" />
-        <div class="ends"><span>Safe</span><span>Near the limit</span><span>Breaks</span></div>
-      </template>
-      <template v-else>
-        <b>Bend</b>
-        <div class="ramp bend" />
-        <div class="ends"><span>0 mm</span><span>{{ p.result.maxBend }} mm</span></div>
-      </template>
+    <div v-if="p.step === 4 && result" class="legend">
+      <b>{{ field === 'stress' ? 'Von Mises stress (MPa)' : 'Displacement (mm)' }}</b>
+      <div class="ramp" :class="field" />
+      <div class="ends">
+        <span>0</span><span>{{ fmt(maximum / 2) }}</span><span>{{ fmt(maximum) }}</span>
+      </div>
     </div>
   </section>
 </template>
@@ -148,7 +167,7 @@ canvas {
   border-radius: 3px;
   margin: 6px 0 4px;
 }
-.ramp.weak {
+.ramp.stress {
   background: linear-gradient(90deg, #1e9e6a, #9cc43a 50%, #e3c21b 68%, #ee8a1f 85%, #d33a2c);
 }
 .ramp.bend {

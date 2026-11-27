@@ -2,9 +2,13 @@
 precision highp float;
 precision highp int;
 in vec3 vNormal;
+in float vScalar;
 flat in uint vEntityId;
 uniform vec3 uUp;
 uniform highp usampler2D uEntityState;
+uniform sampler2D uColorMap;
+uniform bool uResult;
+uniform float uMax;
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 normal;
 
@@ -15,6 +19,10 @@ void main() {
   vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
   float light = clamp(0.4 + 0.6 * dot(n, uUp) + 0.35 * n.x, 0.0, 1.0);
   vec3 base = mix(SHADED, LIT, light);
+  if (uResult) {
+    float value = clamp(vScalar / max(uMax, 1e-20), 0.0, 1.0);
+    base = texture(uColorMap, vec2(value, 0.5)).rgb * light;
+  }
   ivec2 size = textureSize(uEntityState, 0);
   ivec2 coord = ivec2(int(vEntityId % uint(size.x)), int(vEntityId / uint(size.x)));
   uint state = texelFetch(uEntityState, coord, 0).r;

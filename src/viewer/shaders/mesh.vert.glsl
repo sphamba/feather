@@ -2,13 +2,18 @@
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in uint faceId;
+layout(location = 3) in vec3 displacement;
+layout(location = 4) in float scalar;
 uniform mat4 uView;
 uniform mat4 uProj;
+uniform float uDeformation;
 out vec3 vNormal;
+out float vScalar;
 flat out uint vEntityId;
 
 void main() {
   vNormal = mat3(uView) * normal;
+  vScalar = scalar;
   vEntityId = faceId;
-  gl_Position = uProj * uView * vec4(position, 1.0);
+  gl_Position = uProj * uView * vec4(position + uDeformation * displacement, 1.0);
 }

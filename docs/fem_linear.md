@@ -115,35 +115,35 @@ The solver works with a projector `P_n` (3 × 3) at each node. `P_n` removes the
 - [x] Start from `u = 0`. Stop when `‖r‖ / ‖P f‖ < 1e-8`. Stop with an error after `max(1000, 2 × n_dof)` iterations.
 - [x] If `pᵀ K p ≤ 0`, stop with the error "The part can move. Add a support." (The check of stage 1 must prevent this.)
 - [x] Send a progress message every 50 iterations: stage "Solve", iteration, relative residual.
-- [ ] Cancel: the UI terminates the worker and starts a new one. Keep the STL bytes in the store, so that the next request loads the part again. A shared cancel flag needs `SharedArrayBuffer` (`PLAN.md` section 4) and is a later upgrade.
+- [x] Cancel: the UI terminates the worker and starts a new one. Keep the STL bytes in the store, so that the next request loads the part again. A shared cancel flag needs `SharedArrayBuffer` (`PLAN.md` section 4) and is a later upgrade.
 - [x] Unit test: PCG on a small symmetric positive definite matrix gives the same result as a dense Cholesky solve in the test.
 
 ## 10. Post (stage 7)
 
-- [ ] Displacement magnitude at each node.
-- [ ] Stress `σ = D B u_e` at the 4 quadrature points of each tet. Von Mises from `σ`.
-- [ ] Nodal values: the 4 quadrature values give one linear field in the tet. Evaluate it at the 4 corners. Each mid node takes the average of its two corners. Average the values of the tets at each node, weighted by the tet volume.
-- [ ] Return the maximum displacement, the maximum von Mises stress (quadrature value, not the nodal value) and their positions.
-- [ ] Return the surface fields for the render vertices of stage 2 (displacement vector, `|u|`, von Mises). Send them as `Float32Array` and transfer them.
+- [x] Displacement magnitude at each node.
+- [x] Stress `σ = D B u_e` at the 4 quadrature points of each tet. Von Mises from `σ`.
+- [x] Nodal values: the 4 quadrature values give one linear field in the tet. Evaluate it at the 4 corners. Each mid node takes the average of its two corners. Average the values of the tets at each node, weighted by the tet volume.
+- [x] Return the maximum displacement, the maximum von Mises stress (quadrature value, not the nodal value) and their positions.
+- [x] Return the surface fields for the render vertices of stage 2 (displacement vector, `|u|`, von Mises). Send them as `Float32Array` and transfer them.
 
 ## 11. Display (stage 8)
 
-- [ ] Add the vertex attributes `scalar` (float) and `displacement` (vec3) to the mesh program.
-- [ ] Color map: a 256 × 1 texture with the colors of the current legend in `ViewPort.vue`. Map the scalar from `[0, max]`.
-- [ ] Two fields: "Stress" (`σ_vm` in MPa) and "Bend" (`|u|` in mm). Each legend goes from 0 to the maximum.
-- [ ] Deformed shape: `position + scale × displacement` in the vertex shader. The slider `p.scale` gives `scale`. Start with the scale that makes the maximum displacement 5% of the bounding box diagonal.
-- [ ] Show the numbers of the legend from the result. Show the maximum position with a marker.
+- [x] Add the vertex attributes `scalar` (float) and `displacement` (vec3) to the mesh program.
+- [x] Color map: a 256 × 1 texture with the colors of the current legend in `ViewPort.vue`. Map the scalar from `[0, max]`.
+- [x] Two fields: "Stress" (`σ_vm` in MPa) and "Bend" (`|u|` in mm). Each legend goes from 0 to the maximum.
+- [x] Deformed shape: `position + scale × displacement` in the vertex shader. The slider `p.scale` gives `scale`. Start with the scale that makes the maximum displacement 5% of the bounding box diagonal.
+- [x] Show the numbers of the legend from the result. Show the maximum position with a marker.
 
 ## 12. API and worker
 
-- [ ] `Part::solve(input) -> Solution` in `api.rs`. Inputs as flat typed arrays:
+- [x] `Part::solve(input) -> Solution` in `api.rs`. Inputs as flat typed arrays:
   - `material: [E, ν, ρ]`, `gravity: [gx, gy, gz]` (zero if self-weight is off), `scale`.
   - Supports: `fixed_faces`, `fixed_edges`, `fixed_vertices`, `rests_on_faces` (`Vec<u32>`).
   - Loads: `load_faces` (`Vec<u32>`, the face ids of all loads), `load_offsets` (`Vec<u32>`, start of each load in `load_faces`), `load_values` (`Vec<f64>`, 4 values for each load: kind `0` pressure or `1` force, then `p, 0, 0` or `Fx, Fy, Fz`, in MPa or N).
-- [ ] If the `Part` has no mesh, `solve` makes it first (`PLAN.md` section 8.2).
-- [ ] `Result` keeps `maxBend` and `maxVonMises`. Remove `safetyFactor`, `weakest`, `cause` and the verdict from the store and from `ResultsStep.vue`. The failure index of M2 (`PLAN.md` section 14) adds a verdict again.
-- [ ] Add the request `{ type: 'solve', ... }` to `src/core.ts` and `src/core.worker.ts`.
-- [ ] Replace the placeholder `runSolve` in `src/stores/project.ts`. Add the material values to `FILAMENTS` (`E`, `nu`, `density` from `docs/materials/README.md`). TPU uses `E = 30 MPa`, `ν = 0.49` until M3.
+- [x] If the `Part` has no mesh, `solve` makes it first (`PLAN.md` section 8.2).
+- [x] `Result` keeps `maxBend` and `maxVonMises`. Remove `safetyFactor`, `weakest`, `cause` and the verdict from the store and from `ResultsStep.vue`. The failure index of M2 (`PLAN.md` section 14) adds a verdict again.
+- [x] Add the request `{ type: 'solve', ... }` to `src/core.ts` and `src/core.worker.ts`.
+- [x] Replace the placeholder `runSolve` in `src/stores/project.ts`. Add the material values to `FILAMENTS` (`E`, `nu`, `density` from `docs/materials/README.md`). TPU uses `E = 30 MPa`, `ν = 0.49` until M3.
 
 ## 13. Cantilever benchmark
 
@@ -152,7 +152,7 @@ The solver works with a projector `P_n` (3 × 3) at each node. `P_n` removes the
 - [x] Reference (Timoshenko): `δ = P L³ / (3 E I) + P L / (κ G A)`, `κ = 5/6`.
 - [x] Meshes with 1, 2 and 4 elements through the height. The error decreases each time. The error on the finest mesh is less than 2%.
 - [x] Equilibrium: the reactions `K u - f` at the fixed nodes sum to `-P`, with a relative error less than `1e-6`.
-- [ ] End-to-end in Rust: `assets/bracket.stl`, mesh, solve, no error, finite values.
+- [x] End-to-end in Rust: `assets/bracket.stl`, mesh, solve, no error, finite values.
 
 ## 14. Waves
 
