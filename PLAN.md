@@ -150,15 +150,20 @@ Core crate modules (`crates/core/src/`):
 - [ ] Support one load case in the first version.
 - [ ] Add more load cases later (for example "normal use" and "drop on a table"), if the users ask for them.
 
-## 8. Phase 4: Check & solve
+### 7.5 Checks
 
-### 8.1 Checks
+These checks use the geometry, not the mesh. The "Next" button stays disabled while a check fails. If the user is at a later phase and a check fails, the application goes back to this phase. Refer to `docs/fem_linear.md` section 4.
 
 - [ ] The part has at least one support.
 - [ ] The part has at least one load (or self-weight).
 - [ ] The supports prevent all rigid-body motions. Make a 6-column matrix of the rigid-body modes, keep the rows of the constrained DOFs, and check that its rank is 6.
 - [ ] If the part can move, show which motion is free (for example "The part can turn around this axis") with an animation.
 - [ ] A load is not on a fixed face.
+
+## 8. Phase 4: Check & solve
+
+### 8.1 Checks
+
 - [ ] The material and the print direction are set.
 - [ ] The estimated number of DOFs, memory and time are in the limits.
 - [ ] Show each check with a green tick or a red cross and a short fix.
@@ -382,6 +387,8 @@ Core crate modules (`crates/core/src/`):
 - [ ] Phase 1 complete (unit check, usage orientation)
 
 ### M1: Linear isotropic analysis
+
+The plan for the TET10 mesh, the linear solve and the results is in `docs/fem_linear.md`.
 
 - [ ] Geometry tools and size field
 - [ ] Volume mesh and TET10

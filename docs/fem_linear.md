@@ -1,0 +1,178 @@
+# Linear elastic solve
+
+This document gives the plan for the first solve of milestone M1 in `PLAN.md`: linear elasticity, small strain, isotropic material, quadratic TET10 elements. The solve runs in the Web Worker. The large strain (M3) and the plasticity (M4) come later. They use the same shape functions, quadrature, assembly and solver.
+
+## 1. Overview
+
+| #   | Stage    | Input                        | Output                                   | Where                    |
+| --- | -------- | ---------------------------- | ---------------------------------------- | ------------------------ |
+| 1   | Checks   | Supports, loads, geometry    | Pass, or a message for each failed check | `src/stores`             |
+| 2   | TET10    | TET4 mesh, geometry          | TET10 mesh with curved boundary          | `crates/core/src/mesh`   |
+| 3   | Element  | Node positions, material     | Element stiffness `K_e` (30 × 30)        | `crates/core/src/fem`    |
+| 4   | Assembly | TET10 mesh, material         | Global `K` (CSR), load vector `f`        | `crates/core/src/fem`    |
+| 5   | Supports | Supports, TET10 mesh         | Projector at each node                   | `crates/core/src/fem`    |
+| 6   | Solve    | `K`, `f`, projectors         | Displacement `u`                         | `crates/core/src/solver` |
+| 7   | Post     | `u`, TET10 mesh, material    | Nodal `\|u\|`, nodal von Mises, maxima   | `crates/core/src/fem`    |
+| 8   | Display  | Surface fields, displacement | Color map, legend, deformed shape        | `src/viewer`             |
+
+## 2. Decisions
+
+| Item          | Decision                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------ |
+| Element       | TET10, node order of Akantu `_tetrahedron_10`                                                    |
+| Kernel        | Small strain: `K_e = Σ Bᵀ D B detJ w`. M3 adds a separate Total Lagrangian kernel.               |
+| Boundary      | Curved: the boundary mid-edge nodes move to the STL surface                                      |
+| Material      | Isotropic. `E = E_xy`, `ν = ν_xy` and the density of the filament preset. 100% infill, no walls. |
+| Supports      | Fixed and Rests on                                                                               |
+| Loads         | Pressure, force, self-weight                                                                     |
+| Linear solver | PCG with a 3 × 3 block Jacobi preconditioner, no new dependency                                  |
+| Thread        | The existing Web Worker (`src/core.worker.ts`)                                                   |
+| Results       | Displacement magnitude, von Mises stress, deformed shape                                         |
+| Tests         | Rust unit tests and the cantilever benchmark                                                     |
+
+## 3. Units and frames
+
+- [ ] The core uses mm, N, MPa, tonne (`PLAN.md` section 3).
+- [ ] The STL is in the file unit. The solve request gives `scale = UNITS[unit]` (mm for each file unit). The core multiplies the node positions by `scale`. The core returns the displacement in mm.
+- [ ] The mesh is in the part frame. The UI converts the force directions and the gravity from the usage frame to the part frame with `usageToPart` before the request.
+- [ ] Density: `ρ [t/mm³] = ρ [kg/m³] × 1e-12`. Gravity: `g = 9810 mm/s²`. Body force: `b = ρ g` in N/mm³.
+
+## 4. Checks (stage 1)
+
+The support and load checks move from "Check & solve" to "Supports & loads" (`PLAN.md` section 7.5). They do not need the mesh.
+
+- [ ] Show the checks in `SupportsStep.vue`.
+- [ ] The "Next" button of "Supports & loads" stays disabled while a check fails. Change `canGo` so that steps 3 and 4 need all support and load checks.
+- [ ] If the current step is after "Supports & loads" and a check fails (for example, the user removes a support from the summary), go back to "Supports & loads".
+- [ ] Keep the size and the mesh checks in "Check & solve".
+- [ ] Rigid-body check. Use the STL vertices of the supported entities:
+  - Fixed face: all vertices of its triangles. Fixed edge: its polyline points. Fixed vertex: its point. Each point blocks the 3 directions.
+  - Rests on: each vertex of the face blocks the direction of the angle-weighted vertex normal of the face.
+  - For each blocked direction `d` at a point `p`, add the row `[d, (p - c) × d] / s` to a 6-column matrix. `c` is the center of the bounding box and `s` is its diagonal.
+  - Sum `AᵀA` (6 × 6). Compute its eigenvalues with the Jacobi method. The part is held if the smallest eigenvalue divided by the largest is more than `1e-10`.
+  - If not, name the free motion from the eigenvector of the smallest eigenvalue ("The part can slide along X", "The part can turn around Z"). The animation of `PLAN.md` section 8.1 is a later upgrade.
+- [ ] Unit test (Vitest): a cube fixed on one face is held. A cube that rests on one face is not held (3 free motions). A cube that rests on 3 orthogonal faces is held.
+
+## 5. TET10 (stage 2)
+
+- [ ] Make one mid-edge node for each tet edge. Use a map from the sorted node pair to the node index. Put the node at the edge midpoint.
+- [ ] Use the Akantu node order: corners 0 to 3, then the mid nodes of the edges (0,1), (1,2), (2,0), (0,3), (1,3), (2,3).
+- [ ] Make the boundary TRI6 faces from `boundary_triangles(&tets)`, with the Akantu `_triangle_6` order: corners 0 to 2, then the mid nodes of the edges (0,1), (1,2), (2,0). Keep `boundary_face_ids`.
+- [ ] Give each mid node a `Lock`:
+  - Both ends on the same STL face, or the edge is on boundary triangles of only one face id: `Face(f)`.
+  - Both ends on the same sharp edge `e` (`Edge(e)` or a corner at an end of `e`): `Edge(e)`.
+  - Else: `Free`.
+- [ ] Move each `Face(f)` mid node with `project_face` and each `Edge(e)` mid node with `project_edge` (`mesh/quality.rs`). Make these two functions `pub(crate)`.
+- [ ] After each move, compute `detJ` at the 4 quadrature points and at the 10 nodes of each tet that contains the node. If one value is not positive, or if it is less than `0.1 ×` the value of the straight tet, put the node back at the midpoint.
+- [ ] Count the nodes that stay straight. Show a warning if they are more than 1% of the boundary mid nodes.
+- [ ] Keep the TET10 mesh in the Rust `Part` after the mesh request, so that the solve can use it. The mesh request returns the same render data as now.
+- [ ] Draw each TRI6 face as 4 linear triangles, so that the curved surface shows.
+- [ ] Unit test: the TET10 volume of a meshed `cylinder.stl` is nearer to `π r² h` than the TET4 volume.
+
+## 6. Element (stage 3)
+
+- [ ] Add the module `crates/core/src/fem/` with `shape.rs` (TET10 and TRI6), `quadrature.rs`, `elastic.rs` (isotropic `D`, 6 × 6 Voigt), `element.rs`.
+- [ ] Shape functions and derivatives as in Akantu `element_class_tetrahedron_10_inline_impl.hh` and `element_class_triangle_6_inline_impl.hh`.
+- [ ] Quadrature:
+  - TET10 stiffness and mass: 4 points, `a = (5 - √5) / 20`, `b = (5 + 3√5) / 20`, weights `1/24`. This rule is exact for `BᵀDB` on a straight tet.
+  - TRI6 tractions: 3 points `(1/6, 1/6)`, `(2/3, 1/6)`, `(1/6, 2/3)`, weights `1/6`.
+- [ ] Use `[[f64; 3]; 3]` for `J`. Add `det3` and `inv3`. Do not add a linear algebra crate.
+- [ ] Engineering shear strain in the Voigt vector (`γ = 2ε`).
+- [ ] Unit tests:
+  - [ ] Partition of unity: `Σ N_i = 1` and `Σ ∂N_i = 0` at random points.
+  - [ ] Derivatives against central finite differences.
+  - [ ] Quadrature: exact integrals of the monomials up to degree 2 on the reference tet and triangle.
+  - [ ] `K_e` is symmetric and has rank 24 (30 - 6 rigid-body modes).
+  - [ ] Patch test: a linear displacement field on a 2-tet mesh with straight and with moved mid nodes gives a constant stress.
+
+## 7. Assembly and loads (stage 4)
+
+- [ ] Make the CSR pattern once from the node adjacency of the tets. Use 3 × 3 blocks (BSR). Store the full matrix, not only one triangle, so that the matrix-vector product is simple.
+- [ ] Add each `K_e` into the blocks. Use a sorted column list in each row to find the position.
+- [ ] Self-weight: `f_i += ∫ N_i b dV` with the 4-point rule.
+- [ ] Pressure (dead load, `PLAN.md` section 7.3): `f_i += ∫ N_i p n dA` on each TRI6 face of the selected STL faces. Use `n dA = (∂x/∂ξ × ∂x/∂η) dξ dη` on the curved face. Push gives `p < 0` (along `-n`).
+- [ ] Force: the traction is `t = F / A`. `A` is the TRI6 area of all the selected faces, from the same 3-point rule. Then `f_i += ∫ N_i t dA`. Thus the sum of the nodal forces is exactly `F`.
+- [ ] Add the loads on the same face.
+- [ ] Unit test: the sum of the nodal forces of each load is equal to its resultant (force: `F`, pressure: `p ∫ n dA`, self-weight: `ρ g V`).
+
+## 8. Supports (stage 5)
+
+The solver works with a projector `P_n` (3 × 3) at each node. `P_n` removes the blocked directions. This is the same as the local rotation of the DOFs in `PLAN.md` section 11, but the matrix does not change.
+
+- [ ] Fixed face: all nodes of its TRI6 faces. Fixed edge: the nodes with `Edge(e)`, and the corner nodes at the ends of `e`. Fixed vertex: the node with `Corner(v)`. For these nodes, `P_n = 0`.
+- [ ] Rests on face `f`: at each node of its TRI6 faces, block the area-weighted average of the TRI6 normals of `f` at that node.
+- [ ] More than one Rests on at a node: block each normal. Orthonormalize the normals (Gram-Schmidt, drop a normal that is nearly parallel to the others). Three normals give `P_n = 0`.
+- [ ] Fixed wins: if a node is fixed, ignore its Rests on normals.
+- [ ] `P_n = I - Σ n_k n_kᵀ`.
+
+## 9. Solve (stage 6)
+
+- [ ] Add the module `crates/core/src/solver/` with `pcg.rs`.
+- [ ] Projected PCG: solve `P K P u = P f` with `u = P u`. Apply `P` to the residual and to the preconditioned residual.
+- [ ] Block Jacobi: at each node, invert `P_n K_nn P_n + (I - P_n)`, then apply `P_n`.
+- [ ] Start from `u = 0`. Stop when `‖r‖ / ‖P f‖ < 1e-8`. Stop with an error after `max(1000, 2 × n_dof)` iterations.
+- [ ] If `pᵀ K p ≤ 0`, stop with the error "The part can move. Add a support." (The check of stage 1 must prevent this.)
+- [ ] Send a progress message every 50 iterations: stage "Solve", iteration, relative residual.
+- [ ] Cancel: the UI terminates the worker and starts a new one. Keep the STL bytes in the store, so that the next request loads the part again. A shared cancel flag needs `SharedArrayBuffer` (`PLAN.md` section 4) and is a later upgrade.
+- [ ] Unit test: PCG on a small symmetric positive definite matrix gives the same result as a dense Cholesky solve in the test.
+
+## 10. Post (stage 7)
+
+- [ ] Displacement magnitude at each node.
+- [ ] Stress `σ = D B u_e` at the 4 quadrature points of each tet. Von Mises from `σ`.
+- [ ] Nodal values: the 4 quadrature values give one linear field in the tet. Evaluate it at the 4 corners. Each mid node takes the average of its two corners. Average the values of the tets at each node, weighted by the tet volume.
+- [ ] Return the maximum displacement, the maximum von Mises stress (quadrature value, not the nodal value) and their positions.
+- [ ] `Result.safetyFactor = tensile_z / max σ_vm`. This is conservative for an isotropic model. The Tsai-Hill failure index of M2 replaces it.
+- [ ] Return the surface fields for the render vertices of stage 2 (displacement vector, `|u|`, von Mises). Send them as `Float32Array` and transfer them.
+
+## 11. Display (stage 8)
+
+- [ ] Add the vertex attributes `scalar` (float) and `displacement` (vec3) to the mesh program.
+- [ ] Color map: a 256 × 1 texture with the colors of the current legend in `ViewPort.vue`. Map the scalar from `[0, max]`.
+- [ ] Field "weak": `σ_vm / tensile_z`, legend from 0 to 1 (red above 1). Field "bend": `|u|` in mm, legend from 0 to the maximum.
+- [ ] Deformed shape: `position + scale × displacement` in the vertex shader. The slider `p.scale` gives `scale`. Start with the scale that makes the maximum displacement 5% of the bounding box diagonal.
+- [ ] Show the numbers of the legend from the result. Show the maximum position with a marker.
+
+## 12. API and worker
+
+- [ ] `Part::solve(input) -> Solution` in `api.rs`. Inputs as flat typed arrays:
+  - `material: [E, ν, ρ]`, `gravity: [gx, gy, gz]` (zero if self-weight is off), `scale`.
+  - Supports: `fixed_faces`, `fixed_edges`, `fixed_vertices`, `rests_on_faces` (`Vec<u32>`).
+  - Loads: `load_faces` (`Vec<u32>`, the face ids of all loads), `load_offsets` (`Vec<u32>`, start of each load in `load_faces`), `load_values` (`Vec<f64>`, 4 values for each load: kind `0` pressure or `1` force, then `p, 0, 0` or `Fx, Fy, Fz`, in MPa or N).
+- [ ] If the `Part` has no mesh, `solve` makes it first (`PLAN.md` section 8.2).
+- [ ] Add the request `{ type: 'solve', ... }` to `src/core.ts` and `src/core.worker.ts`.
+- [ ] Replace the placeholder `runSolve` in `src/stores/project.ts`. Add the material values to `FILAMENTS` (`E`, `nu`, `density`, `tensileZ` from `docs/materials/README.md`). TPU uses `E = 30 MPa`, `ν = 0.49` until M3.
+
+## 13. Cantilever benchmark
+
+- [ ] Integration test `crates/core/tests/cantilever.rs`. Make the TET4 mesh of a box in the test (structured, 6 tets for each hexahedron), not with the mesher, so that the test checks only the FEM.
+- [ ] Beam: `L = 100 mm`, `b = h = 10 mm`, `E = 2000 MPa`, `ν = 0.3`. Fix the face `x = 0`. Apply the force `P = 10 N` along `-z` on the face `x = L`.
+- [ ] Reference (Timoshenko): `δ = P L³ / (3 E I) + P L / (κ G A)`, `κ = 5/6`.
+- [ ] Meshes with 1, 2 and 4 elements through the height. The error decreases each time. The error on the finest mesh is less than 2%.
+- [ ] Equilibrium: the reactions `K u - f` at the fixed nodes sum to `-P`, with a relative error less than `1e-6`.
+- [ ] End-to-end in Rust: `assets/bracket.stl`, mesh, solve, no error, finite values.
+
+## 14. Waves
+
+Each wave ends with green tests and one commit.
+
+| Wave | Content                                                    | Sections    |
+| ---- | ---------------------------------------------------------- | ----------- |
+| 1    | Checks in "Supports & loads", rigid-body check             | 4           |
+| 2    | `fem`: shape functions, quadrature, `D`, `K_e`, unit tests | 6           |
+| 3    | TET10 conversion, curved boundary, TRI6 faces              | 5           |
+| 4    | Assembly, loads, supports, PCG, cantilever benchmark       | 7, 8, 9, 13 |
+| 5    | Post, API, worker, store                                   | 10, 12      |
+| 6    | Viewer: color map, legend, deformed shape                  | 11          |
+
+Waves 1 and 2 do not depend on each other. Wave 3 needs wave 2 (the `detJ` check).
+
+## 15. Later
+
+| Item                                     | Add it when                               |
+| ---------------------------------------- | ----------------------------------------- |
+| Reactions in the UI                      | Users ask for the support forces          |
+| Memory and DOF estimate before the solve | A part reaches the 4 GB WebAssembly limit |
+| IC(0) or AMG preconditioner              | PCG needs more than about 2000 iterations |
+| rayon element loop                       | M5 (threads)                              |
+| Transversely isotropic `D`               | M2                                        |
