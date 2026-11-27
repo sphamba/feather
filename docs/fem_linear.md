@@ -166,19 +166,24 @@ Each wave ends with green tests and one commit.
 | 4    | Assembly, loads, supports, PCG, cantilever benchmark       | 7, 8, 9, 13 |
 | 5    | Post, API, worker, store                                   | 10, 12      |
 | 6    | Viewer: color map, legend, deformed shape                  | 11          |
+| 7a   | Preconditioner interface, flexible CG, exact progress      | 17.2        |
+| 7b   | p-multigrid transfer and Galerkin coarse matrix            | 17.3        |
+| 7c   | Chebyshev smoother and eigenvalue estimate                 | 17.4        |
+| 7d   | V-cycle preconditioner, coarse PCG, default solver         | 17.5        |
+| 7e   | Benchmark and tuning                                       | 17.6        |
 
 | 8 | Resting (can lift): active set contact | 16 |
 
-Waves 1 and 2 do not depend on each other. Wave 3 needs wave 2 (the `detJ` check). Wave 8 needs wave 7 (p-multigrid).
+Waves 1 and 2 do not depend on each other. Wave 3 needs wave 2 (the `detJ` check). Waves 7a to 7e are in sequence. 7b and 7c only need 7a and can run at the same time. Wave 8 needs wave 7d.
 
 ## 15. Later
 
-| Item                                     | Add it when                               |
-| ---------------------------------------- | ----------------------------------------- |
-| Memory and DOF estimate before the solve | A part reaches the 4 GB WebAssembly limit |
-| IC(0) or AMG preconditioner              | PCG needs more than about 2000 iterations |
-| rayon element loop                       | M5 (threads)                              |
-| Transversely isotropic `D`               | M2                                        |
+| Item                                     | Add it when                                         |
+| ---------------------------------------- | --------------------------------------------------- |
+| Memory and DOF estimate before the solve | A part reaches the 4 GB WebAssembly limit           |
+| SA-AMG below TET4 (section 17.7)         | The coarse PCG needs more than about 200 iterations |
+| rayon element loop                       | M5 (threads)                                        |
+| Transversely isotropic `D`               | M2                                                  |
 
 ## 16. Resting (can lift) (stage 9)
 
@@ -206,3 +211,90 @@ The solver uses a primal-dual active set loop around the linear solve. Each step
   - A partial contact case: at the end, `g ≤ 1e-9 · size` at all nodes and `λ_f ≥ 0` on all active faces.
 
 Friction (sticking up to `μ λ`) and a gap at the start are later items.
+
+## 17. p-multigrid preconditioner (stage 10)
+
+### 17.1 Design
+
+The preconditioner is a two-level V-cycle. The fine level is the TET10 mesh (p = 2). The coarse level is the TET4 mesh on the corner nodes of the same tets (p = 1). The corner nodes are the first nodes of `Tet10Mesh::nodes` (section 5), so coarse node `i` is fine node `i`.
+
+| Item          | Decision                                                                          |
+| ------------- | --------------------------------------------------------------------------------- |
+| Transfer      | `T = Q_f P Q_c`, restriction `T^T`                                                |
+| `P`           | Corner: identity. Mid-edge node of edge `(a, b)`: `(u_a + u_b) / 2`               |
+| `Q_c`         | The fine projector of the same corner node (section 8)                            |
+| Coarse matrix | Galerkin `A_c = T^T A T`, plus `I - Q_c` on the diagonal blocks                   |
+| Smoother      | Chebyshev, degree 2, on `D^-1 A`, `D` = projected 3 × 3 block Jacobi (section 9)  |
+| Interval      | `[0.1 λ, 1.1 λ]`, `λ` = largest eigenvalue of `D^-1 A` from 10 Lanczos steps      |
+| Cycle         | V(2, 2): 2 smoother calls before and 2 after the coarse correction                |
+| Coarse solve  | PCG with block Jacobi on `A_c`, to a relative residual of `1e-2` or 30 iterations |
+| Outer solver  | Flexible CG (the inner PCG is not a fixed linear operator)                        |
+| Precision     | `f64` everywhere                                                                  |
+
+Rules for all kernels, so that a later wave can add threads (WASM threads, `rayon`) with no change of algorithm:
+
+- Each loop writes only the output rows that it owns (one BSR row, one node, or one coarse node). No `+=` into rows of other nodes in a hot loop. Use gathers, not scatters.
+- Reductions (dot products, norms) use a fixed order.
+- `apply` does not allocate. Keep the work vectors in the preconditioner struct (`&mut self`).
+
+### 17.2 Interface, flexible CG, progress (wave 7a)
+
+- [ ] `BsrMatrix::mat_vec_into(&self, x, y)`: writes into `y`, no allocation. `mat_vec` calls it.
+- [ ] `BsrMatrix::pattern(n, cells)`: the sparsity of a mesh from its cells (TET10 or TET4). `assemble` uses it.
+- [ ] `trait Preconditioner { fn apply(&mut self, r: &[f64], z: &mut [f64]); }`. Move block Jacobi into `BlockJacobi`, which implements the trait. `pcg::solve` takes `&mut dyn Preconditioner`.
+- [ ] Flexible CG: `β = z_new · (r_new - r_old) / (z_old · r_old)` (Polak-Ribière). It is the same as the current `β` for a fixed preconditioner.
+- [ ] Progress every 10 iterations, and one last call with the exact iteration count at the end.
+- [ ] Test: the bracket and cantilever iteration counts with `BlockJacobi` stay within 2% of the current counts.
+
+### 17.3 Transfer and coarse matrix (wave 7b)
+
+File: `crates/core/src/solver/pmg.rs`.
+
+- [ ] `Transfer::new(n_nodes, tets, projectors)`: the number of corner nodes, the edge `(a, b)` of each mid-edge node, and for each corner the list of its mid-edge nodes (CSR). Check that all corner indices are lower than all mid-edge indices.
+- [ ] `prolong(z_c, z_f)`: loop over fine nodes. Corner `i`: `Q_f,i Q_c,i z_c,i`. Mid-edge node `m` of `(a, b)`: `Q_f,m (Q_c,a z_c,a + Q_c,b z_c,b) / 2`.
+- [ ] `restrict(r_f, r_c)`: loop over coarse nodes (gather). `r_c,i = Q_c,i (Q_f,i r_f,i + Σ_m Q_f,m r_f,m / 2)`, over the mid-edge nodes `m` of corner `i`.
+- [ ] `coarse_matrix(A)`: loop over coarse rows `i`. For each fine node `a` that `i` feeds (weight 1 or 1/2), for each block `A_ab`, for each corner `j` that feeds `b`: add `w_ia w_jb Q_c,i Q_f,a A_ab Q_f,b Q_c,j` to block `(i, j)`. Sparsity from `BsrMatrix::pattern` on the TET4 cells. Add `I - Q_c,i` to the diagonal blocks.
+- [ ] Tests:
+  - `y · prolong(x) = restrict(y) · x` for random vectors.
+  - A fixed mid-edge node gets zero from `prolong`.
+  - `A_c` is symmetric.
+  - On a straight mesh with no supports, `A_c` times each of the 6 rigid-body modes is near zero.
+
+### 17.4 Smoother (wave 7c)
+
+- [ ] `lambda_max(A, D)`: 10 steps of block Jacobi PCG on a fixed pseudo-random projected vector. Make the Lanczos tridiagonal matrix from the CG `α` and `β`. Get its largest eigenvalue with Sturm bisection.
+- [ ] `Chebyshev { degree, low, high }`: the standard three-term recurrence for `x ← x + p(D^-1 A) D^-1 (b - A x)`. Apply `Q` after each step.
+- [ ] Tests:
+  - On a small matrix, `lambda_max` is within 10% of the dense largest eigenvalue of `D^-1 A`, and not more than it.
+  - The smoother operator is symmetric: `y · S x = x · S y`.
+  - The smoother decreases `‖e‖_A` for a random error.
+
+### 17.5 V-cycle (wave 7d)
+
+- [ ] `Multigrid::new(A, tets, projectors)`: the transfer, `A_c`, the two block Jacobi inverses, `lambda_max` and the work vectors.
+- [ ] `apply(r, z)`: `z = 0`. Two smoother calls. `r_c = restrict(r - A z)`. Coarse PCG on `A_c`. `z += prolong(z_c)`. Two smoother calls.
+- [ ] `solve_linear` uses `Multigrid`. `BlockJacobi` stays as the smoother scaling and the coarse preconditioner.
+- [ ] Tests:
+  - The cantilever and bracket results stay within 0.5% of the block Jacobi results (max `|u|`, max von Mises).
+  - The outer iteration count is less than 1/5 of the block Jacobi count.
+  - All current tests pass.
+
+### 17.6 Benchmark and tuning (wave 7e)
+
+- [ ] Release timings (setup, solve, iterations) for the bracket, the 3 cantilever meshes and one cantilever mesh with about 200 000 DOFs. Compare with block Jacobi.
+- [ ] Try these settings and keep the one with the lowest total time:
+  - coarse solve: 5, 10 or 20 iterations, or `1e-2`,
+  - Chebyshev degree 1, 2 or 3,
+  - V(1, 1) or V(2, 2),
+  - lower bound 0.1 or 0.3.
+- [ ] Write the table of results in this section.
+
+### 17.7 Later
+
+| Item                                                             | Add it when                                            |
+| ---------------------------------------------------------------- | ------------------------------------------------------ |
+| Smoothed-aggregation AMG below TET4, with the 6 rigid-body modes | The coarse PCG needs more than about 200 iterations    |
+| `f32` preconditioner                                             | Memory bandwidth limits the time (measure it first)    |
+| Direct coarse solve (sparse Cholesky)                            | A symbolic factorization shows that the memory is safe |
+| Threads                                                          | M5. The kernels of 17.1 are ready for them.            |
+| Rebuild only `A_c` and `D` for each contact step                 | Wave 8                                                 |
