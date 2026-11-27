@@ -3,7 +3,7 @@ import { initSync } from '@wasm'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
-import { faceAreas, type GeneratedMesh } from '@/mesh'
+import { faceAreas, faceSamples, type GeneratedMesh } from '@/mesh'
 import {
   loadArrows,
   loadResultant,
@@ -88,7 +88,7 @@ const forceLoad = (id: number, value: number, faceIds = [0]): Load => ({
   direction: [0, 1, 0],
 })
 
-const pressureLoad = (id: number, faceIds: number[]): Load => ({
+const pressureLoad = (id: number, faceIds: number[]): Extract<Load, { kind: 'pressure' }> => ({
   id,
   kind: 'pressure',
   faceIds,
@@ -104,49 +104,64 @@ it('converts usage vectors to part vectors with the inverse axes mapping', () =>
 it('scales spread force arrows by load and applies the usage-to-part direction', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
+  const samples = faceSamples(p.part!.mesh)
+  const firstFaceCount = samples.filter((sample) => sample.faceId === 1).length
+  const count = firstFaceCount + samples.length
   const arrows = loadArrows(
-    [forceLoad(1, 10), forceLoad(2, 20, [0, 1, 2, 3, 4, 5])],
+    [forceLoad(1, 10, [1]), forceLoad(2, 20, [0, 1, 2, 3, 4, 5])],
     p.part!.mesh,
     [0, 2, 1],
     'mm',
     100,
   )
-  expect(arrows).toHaveLength(14 * 6)
+  expect(arrows).toHaveLength(count * 6)
   const length = (arrow: number) =>
     Math.hypot(
       ...[0, 1, 2].map((axis) => arrows[arrow * 6 + 3 + axis]! - arrows[arrow * 6 + axis]!),
     )
   expect(length(0)).toBeCloseTo(20)
-  expect(length(2)).toBeCloseTo(40)
-  expect(length(13)).toBeCloseTo(40)
+  expect(length(firstFaceCount)).toBeCloseTo(40)
+  expect(length(count - 1)).toBeCloseTo(40)
   const direction = [0, 1, 2].map((axis) => (arrows[3 + axis]! - arrows[axis]!) / length(0))
   expect(direction[0]).toBeCloseTo(0)
   expect(direction[1]).toBeCloseTo(0)
   expect(direction[2]).toBeCloseTo(1)
+  const sample = samples.find((candidate) => candidate.faceId === 1)!
+  expect(arrows[2]).toBeCloseTo(sample.position[2]! + 20 * 0.01)
+  expect(arrows[5]).toBeCloseTo(sample.position[2]! + 20 * 1.01)
 })
 
-it('scales pressure arrows by total selected area and keeps local push directions', async () => {
+it('scales pressure arrows by total selected area and anchors push and pull', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
+  const samples = faceSamples(p.part!.mesh)
+  const face0 = samples.filter((sample) => sample.faceId === 0)
+  const face1Count = samples.filter((sample) => sample.faceId === 1).length
+  const pull = 2 * face0.length + face1Count
+  const count = pull + face0.length
   const arrows = loadArrows(
-    [pressureLoad(1, [0]), pressureLoad(2, [0, 1])],
+    [pressureLoad(1, [0]), pressureLoad(2, [0, 1]), { ...pressureLoad(3, [0]), sense: 'pull' }],
     p.part!.mesh,
     [0, 1, 2],
     'mm',
     100,
   )
-  expect(arrows).toHaveLength(6 * 6)
+  expect(arrows).toHaveLength(count * 6)
   const length = (arrow: number) =>
     Math.hypot(
       ...[0, 1, 2].map((axis) => arrows[arrow * 6 + 3 + axis]! - arrows[arrow * 6 + axis]!),
     )
   expect(length(0)).toBeCloseTo(20)
-  expect(length(2)).toBeCloseTo(40)
-  expect(length(5)).toBeCloseTo(40)
+  expect(length(face0.length)).toBeCloseTo(40)
+  expect(length(pull - 1)).toBeCloseTo(40)
   const zDirection = (arrow: number) =>
     (arrows[arrow * 6 + 5]! - arrows[arrow * 6 + 2]!) / length(arrow)
   expect(zDirection(0)).toBeCloseTo(1)
-  expect(zDirection(4)).toBeCloseTo(-1)
+  expect(zDirection(2 * face0.length)).toBeCloseTo(-1)
+  expect(arrows[5]).toBeCloseTo(face0[0]!.position[2]! - 20 * 0.01)
+  expect(arrows[2]).toBeCloseTo(face0[0]!.position[2]! - 20 * 1.01)
+  expect(arrows[pull * 6 + 2]).toBeCloseTo(face0[0]!.position[2]! - 20 * 0.01)
+  expect(arrows[pull * 6 + 5]).toBeCloseTo(face0[0]!.position[2]! - 20 * 1.01)
 })
 
 it('shows an error for an invalid file', async () => {

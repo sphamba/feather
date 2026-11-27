@@ -90,27 +90,53 @@ it('computes unit-cube face areas and cancelling outward vectors', () => {
   expect(total).toEqual([0, 0, 0])
 })
 
-it('thins large faces with distributed stride samples and caches the result', () => {
-  const all = faceSamples(cube)
-  const oneFace: PartMesh = { ...cube, faceCount: 1, triangleFace: new Uint32Array(12) }
-  const sampled = faceSamples(oneFace)
-  expect(sampled.length).toBeLessThanOrEqual(8)
-  expect(sampled.map((sample) => sample.position)).toEqual(
-    [0, 2, 4, 6, 8, 10].map((i) => all[i]!.position),
-  )
-  expect(faceSamples(oneFace)).toBe(sampled)
+it('spaces samples across long thin triangles and caches the result', () => {
+  const positions: number[] = []
+  for (let i = 0; i < 10; i++)
+    positions.push(0, 0, 0, i + 1, 10, 0, i, 10, 0, 0, 0, 0, 10, i, 0, 10, i + 1, 0)
+  const mesh: PartMesh = {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(),
+    indices: Uint32Array.from({ length: positions.length / 3 }, (_, i) => i),
+    faceIds: new Uint32Array(),
+    edgePositions: new Float32Array(),
+    edgeIds: new Uint32Array(),
+    triangleFace: new Uint32Array(positions.length / 9),
+    vertexPositions: new Float32Array(),
+    faceCount: 1,
+    edgeCount: 0,
+  }
+  const samples = faceSamples(mesh)
+  const spacing = (Math.hypot(10, 10) / 2) * 0.2
+  const expected = Math.min(32, 100 / spacing ** 2)
+  expect(samples.length).toBeGreaterThanOrEqual(expected / 2)
+  expect(samples.length).toBeLessThanOrEqual(expected * 2)
+  for (const [i, sample] of samples.entries()) {
+    expect(sample.normal).toEqual([0, 0, 1])
+    expect(sample.position[2]).toBe(0)
+    for (const other of samples.slice(i + 1))
+      expect(
+        Math.hypot(...sample.position.map((v, axis) => v - other.position[axis]!)),
+      ).toBeGreaterThanOrEqual(spacing)
+  }
+  expect(faceSamples(mesh)).toBe(samples)
 })
 
-it('samples triangle areas, centroids and local outward normals by face', () => {
-  const samples = faceSamples(cube)
-  expect(samples).toHaveLength(12)
-  expect(samples.slice(0, 2).map((sample) => sample.position)).toEqual([
-    [1 / 3, 2 / 3, 0],
-    [2 / 3, 1 / 3, 0],
-  ])
-  for (const [faceId, face] of faces.entries()) {
-    const selected = samples.filter((sample) => sample.faceId === faceId)
-    expect(selected.reduce((sum, sample) => sum + sample.area, 0)).toBeCloseTo(1)
-    for (const sample of selected) expect(sample.normal).toEqual(face.normal)
+it('uses area-relative sample counts and is deterministic', () => {
+  const mesh: PartMesh = {
+    positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0, 9, 9, 0, 9.1, 9, 0, 9, 9.1, 0]),
+    normals: new Float32Array(),
+    indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
+    faceIds: new Uint32Array(),
+    edgePositions: new Float32Array(),
+    edgeIds: new Uint32Array(),
+    triangleFace: new Uint32Array([0, 1]),
+    vertexPositions: new Float32Array(),
+    faceCount: 2,
+    edgeCount: 0,
   }
+  const samples = faceSamples(mesh)
+  expect(samples.filter((sample) => sample.faceId === 0).length).toBeGreaterThan(1)
+  expect(samples.filter((sample) => sample.faceId === 1)).toHaveLength(1)
+  expect(faceSamples({ ...mesh, positions: new Float32Array(mesh.positions) })).toEqual(samples)
 })

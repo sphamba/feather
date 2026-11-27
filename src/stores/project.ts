@@ -143,10 +143,12 @@ export function loadArrows(
   for (const [i, { sample, direction, magnitude }] of raw.entries()) {
     if (!Number.isFinite(magnitude) || magnitude <= 0) continue
     const length = (radius * 0.4 * magnitude) / max
+    const inward = direction.reduce((dot, n, axis) => dot + n * sample.normal[axis]!, 0) < 0
     for (let axis = 0; axis < 3; axis++) {
-      const center = sample.position[axis]! + sample.normal[axis]! * length * 0.6
-      arrows[i * 6 + axis] = center - direction[axis]! * length * 0.5
-      arrows[i * 6 + 3 + axis] = center + direction[axis]! * length * 0.5
+      const surface = sample.position[axis]! + sample.normal[axis]! * length * 0.01
+      const tail = inward ? surface - direction[axis]! * length : surface
+      arrows[i * 6 + axis] = tail
+      arrows[i * 6 + 3 + axis] = inward ? surface : tail + direction[axis]! * length
     }
   }
   return arrows

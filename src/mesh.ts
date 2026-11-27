@@ -53,7 +53,6 @@ export interface FaceSample {
   faceId: number
   position: [number, number, number]
   normal: [number, number, number]
-  area: number
 }
 
 const faceSampleCache = new WeakMap<PartMesh, FaceSample[]>()
@@ -62,7 +61,22 @@ export function faceSamples(mesh: PartMesh): FaceSample[] {
   const cached = faceSampleCache.get(mesh)
   if (cached) return cached
 
-  const samples: FaceSample[] = []
+  const [lo, hi] = bounds(mesh.positions)
+  const radius = Math.hypot(...hi.map((v, axis) => v - lo[axis]!)) / 2
+  const spacing = radius * 0.2
+  const faces = new Map<
+    number,
+    {
+      area: number
+      triangles: {
+        a: number
+        b: number
+        c: number
+        normal: [number, number, number]
+        cumulative: number
+      }[]
+    }
+  >()
   for (let i = 0; i < mesh.indices.length; i += 3) {
     const a = mesh.indices[i]! * 3
     const b = mesh.indices[i + 1]! * 3
@@ -80,26 +94,57 @@ export function faceSamples(mesh: PartMesh): FaceSample[] {
     ]
     const twiceArea = Math.hypot(...cross)
     if (twiceArea === 0) continue
-    samples.push({
-      faceId: mesh.triangleFace[i / 3]!,
-      position: [0, 1, 2].map(
-        (axis) =>
-          (mesh.positions[a + axis]! + mesh.positions[b + axis]! + mesh.positions[c + axis]!) / 3,
-      ) as [number, number, number],
+    const faceId = mesh.triangleFace[i / 3]!
+    let face = faces.get(faceId)
+    if (!face) {
+      face = { area: 0, triangles: [] }
+      faces.set(faceId, face)
+    }
+    const area = twiceArea / 2
+    face.area += area
+    face.triangles.push({
+      a,
+      b,
+      c,
       normal: cross.map((n) => n / twiceArea) as [number, number, number],
-      area: twiceArea / 2,
+      cumulative: face.area,
     })
   }
-  const faces = new Map<number, FaceSample[]>()
-  for (const sample of samples) {
-    const face = faces.get(sample.faceId)
-    if (face) face.push(sample)
-    else faces.set(sample.faceId, [sample])
-  }
+
   const sampled: FaceSample[] = []
-  for (const face of faces.values()) {
-    const stride = Math.ceil(face.length / 8)
-    for (let i = 0; i < face.length; i += stride) sampled.push(face[i]!)
+  for (const [faceId, face] of faces) {
+    const count = Math.min(256, Math.max(1, Math.round((4 * face.area) / spacing ** 2)))
+    const kept: FaceSample[] = []
+    let triangleIndex = 0
+    for (let k = 0; k < count && kept.length < 32; k++) {
+      const target = ((k + 0.5) / count) * face.area
+      while (
+        triangleIndex + 1 < face.triangles.length &&
+        target > face.triangles[triangleIndex]!.cumulative
+      )
+        triangleIndex++
+      const { a, b, c, normal } = face.triangles[triangleIndex]!
+      let u = (0.5 + k * 0.7548776662466927) % 1
+      let v = (0.5 + k * 0.5698402909980532) % 1
+      if (u + v > 1) {
+        u = 1 - u
+        v = 1 - v
+      }
+      const position = [0, 1, 2].map(
+        (axis) =>
+          mesh.positions[a + axis]! +
+          u * (mesh.positions[b + axis]! - mesh.positions[a + axis]!) +
+          v * (mesh.positions[c + axis]! - mesh.positions[a + axis]!),
+      ) as [number, number, number]
+      if (
+        kept.every(
+          (sample) =>
+            Math.hypot(...position.map((value, axis) => value - sample.position[axis]!)) >= spacing,
+        )
+      )
+        kept.push({ faceId, position, normal })
+    }
+    sampled.push(...kept)
   }
   faceSampleCache.set(mesh, sampled)
   return sampled
