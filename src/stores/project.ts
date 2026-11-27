@@ -19,10 +19,9 @@ export const FILAMENTS = [
 ]
 export const DIRECTIONS = ['+Z', '−Z', '+X', '−X', '+Y', '−Y']
 export const PATTERNS = ['Gyroid', 'Grid', 'Cubic', 'Triangles', 'Lines']
-export const SUPPORT_KINDS = { fixed: 'Fixed', screw: 'Screw hole', rests: 'Rests on' }
+export const SUPPORT_KINDS = { fixed: 'Fixed', rests: 'Rests on' }
 export const LOAD_KINDS = {
-  weight: { label: 'Hanging weight', unit: 'kg', value: 1 },
-  force: { label: 'Push or pull', unit: 'N', value: 10 },
+  force: { label: 'Force', unit: 'N', value: 10 },
   pressure: { label: 'Pressure', unit: 'kPa', value: 100 },
 }
 export const ACCURACIES = { quick: 'Quick', normal: 'Normal', accurate: 'Accurate' }
@@ -30,15 +29,23 @@ export const ACCURACIES = { quick: 'Quick', normal: 'Normal', accurate: 'Accurat
 export type SupportKind = keyof typeof SUPPORT_KINDS
 export type LoadKind = keyof typeof LOAD_KINDS
 export type Accuracy = keyof typeof ACCURACIES
+export interface SupportTarget {
+  type: 'face' | 'edge' | 'vertex'
+  ids: number[]
+}
 export interface Support {
   id: number
   kind: SupportKind
+  target: SupportTarget
 }
-export interface Load {
+export type Load = {
   id: number
-  kind: LoadKind
   value: number
-}
+  faceIds: number[]
+} & (
+  | { kind: 'pressure'; unit: 'kPa' | 'MPa'; sense: 'push' | 'pull' }
+  | { kind: 'force'; unit: 'N' | 'kg'; direction: [number, number, number] }
+)
 export interface Result {
   safetyFactor: number
   maxBend: number
@@ -49,6 +56,24 @@ export interface Result {
 
 export const fmt = (n: number) => n.toLocaleString('en', { maximumFractionDigits: 1 })
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+export function validateSupportOrLoad(item: Support | Load): string {
+  if ('target' in item) {
+    const { kind, target } = item
+    if (target.ids.length === 0) return 'Select at least one entity.'
+    if (kind === 'rests' && (target.type !== 'face' || target.ids.length !== 1))
+      return 'Select exactly one face.'
+    return ''
+  }
+  if (item.faceIds.length === 0) return 'Select at least one face.'
+  if (!Number.isFinite(item.value) || item.value <= 0) return 'Enter a value greater than zero.'
+  if (
+    item.kind === 'force' &&
+    (!item.direction.every(Number.isFinite) || !item.direction.some((n) => n !== 0))
+  )
+    return 'Set a force direction that is not zero.'
+  return ''
+}
 
 export const useProjectStore = defineStore('project', () => {
   const step = ref(0)
@@ -99,8 +124,7 @@ export const useProjectStore = defineStore('project', () => {
           ? 'Near the limit'
           : 'Will break'
   })
-  const loadText = (l: Load) =>
-    `${LOAD_KINDS[l.kind].label}, ${fmt(l.value)} ${LOAD_KINDS[l.kind].unit}`
+  const loadText = (l: Load) => `${LOAD_KINDS[l.kind].label}, ${fmt(l.value)} ${l.unit}`
 
   const checks = computed(() => {
     const size = sizeMm.value ?? []
@@ -188,6 +212,8 @@ export const useProjectStore = defineStore('project', () => {
       const size = hi.map((h, i) => h - lo[i]!)
       part.value = { name, triangles: mesh.indices.length / 3, size, mesh: markRaw(mesh) }
       clearVolumeMesh()
+      supports.value = []
+      loads.value = []
       axes.value = [0, 1, 2]
       error.value = ''
     } catch (e) {
@@ -205,11 +231,28 @@ export const useProjectStore = defineStore('project', () => {
     axes.value = a
   }
 
-  const addSupport = (kind: SupportKind) => supports.value.push({ id: nextId++, kind })
-  const addLoad = (kind: LoadKind) =>
-    loads.value.push({ id: nextId++, kind, value: LOAD_KINDS[kind].value })
+  function addSupport(kind: SupportKind, target: SupportTarget) {
+    supports.value.push({ id: nextId++, kind, target })
+  }
+  function addLoad(kind: LoadKind, faceIds: number[]) {
+    const base = { id: nextId, faceIds }
+    const load: Load =
+      kind === 'pressure'
+        ? { ...base, kind, value: LOAD_KINDS.pressure.value, unit: 'kPa', sense: 'push' }
+        : { ...base, kind, value: LOAD_KINDS.force.value, unit: 'N', direction: [0, 0, -1] }
+    nextId++
+    loads.value.push(load)
+  }
   const removeSupport = (id: number) => (supports.value = supports.value.filter((s) => s.id !== id))
   const removeLoad = (id: number) => (loads.value = loads.value.filter((l) => l.id !== id))
+  function updateSupport(id: number, update: Partial<Omit<Support, 'id'>>) {
+    const support = supports.value.find((s) => s.id === id)
+    if (support) Object.assign(support, update)
+  }
+  function updateLoad(id: number, update: Partial<Load>) {
+    const load = loads.value.find((l) => l.id === id)
+    if (load) Object.assign(load, update, { id })
+  }
 
   // Placeholder solve with fixed results. Replace with the WebAssembly solver in a Web Worker.
   function runSolve() {
@@ -299,6 +342,8 @@ export const useProjectStore = defineStore('project', () => {
     addLoad,
     removeSupport,
     removeLoad,
+    updateSupport,
+    updateLoad,
     runSolve,
   }
 })

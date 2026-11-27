@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import type { GeneratedMesh } from '@/mesh'
-import { useProjectStore } from './project'
+import { useProjectStore, validateSupportOrLoad, type Load, type Support } from './project'
 
 const core = vi.hoisted(() => ({
   meshPart: vi.fn<(onProgress?: (stage: string, pass: number) => void) => Promise<GeneratedMesh>>(),
@@ -126,6 +126,103 @@ it('shows mesh progress and ignores progress from a stale request', async () => 
   await request
 })
 
+it('reports support selection errors', () => {
+  const fixed: Support = { id: 1, kind: 'fixed', target: { type: 'face', ids: [0, 2] } }
+  expect(validateSupportOrLoad(fixed)).toBe('')
+  expect(validateSupportOrLoad({ ...fixed, target: { type: 'edge', ids: [1] } })).toBe('')
+  expect(validateSupportOrLoad({ ...fixed, target: { type: 'vertex', ids: [3, 4] } })).toBe('')
+  expect(validateSupportOrLoad({ ...fixed, target: { type: 'face', ids: [] } })).toBe(
+    'Select at least one entity.',
+  )
+  expect(
+    validateSupportOrLoad({ ...fixed, kind: 'rests', target: { type: 'face', ids: [2] } }),
+  ).toBe('')
+  for (const target of [
+    { type: 'face', ids: [1, 2] },
+    { type: 'edge', ids: [1] },
+  ] as Support['target'][])
+    expect(validateSupportOrLoad({ ...fixed, kind: 'rests', target })).toBe(
+      'Select exactly one face.',
+    )
+})
+
+it('reports load selection, value and force direction errors', () => {
+  const pressure: Load = {
+    id: 1,
+    kind: 'pressure',
+    faceIds: [0, 2],
+    value: 100,
+    unit: 'kPa',
+    sense: 'push',
+  }
+  const force: Load = {
+    id: 2,
+    kind: 'force',
+    faceIds: [1],
+    value: 10,
+    unit: 'N',
+    direction: [0, 0, -1],
+  }
+  expect(validateSupportOrLoad(pressure)).toBe('')
+  expect(validateSupportOrLoad(force)).toBe('')
+  expect(validateSupportOrLoad({ ...force, direction: [1, 2, 3] })).toBe('')
+  for (const direction of [
+    [0, 0, 0],
+    [Number.NaN, 0, 1],
+    [Number.POSITIVE_INFINITY, 0, 1],
+  ] as [number, number, number][])
+    expect(validateSupportOrLoad({ ...force, direction })).toBe(
+      'Set a force direction that is not zero.',
+    )
+  for (const item of [pressure, force]) {
+    expect(validateSupportOrLoad({ ...item, faceIds: [] })).toBe('Select at least one face.')
+    for (const value of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+      expect(validateSupportOrLoad({ ...item, value })).toBe('Enter a value greater than zero.')
+  }
+})
+
+it('adds and updates items without validation, including empty selections', () => {
+  const p = useProjectStore()
+  p.addSupport('rests', { type: 'face', ids: [] })
+  const supportId = p.supports[0]!.id
+  expect(p.supports[0]!.target.ids).toEqual([])
+  expect(validateSupportOrLoad(p.supports[0]!)).toBe('Select at least one entity.')
+  p.updateSupport(supportId, { kind: 'fixed', target: { type: 'vertex', ids: [] } })
+  expect(p.supports[0]).toMatchObject({ kind: 'fixed', target: { type: 'vertex', ids: [] } })
+
+  p.addLoad('force', [])
+  const forceId = p.loads[0]!.id
+  expect(p.loads[0]).toMatchObject({ faceIds: [], value: 10, unit: 'N', direction: [0, 0, -1] })
+  expect(validateSupportOrLoad(p.loads[0]!)).toBe('Select at least one face.')
+  p.updateLoad(forceId, { value: 0, unit: 'kg', direction: [0, 0, 0] })
+  expect(p.loads[0]).toMatchObject({ value: 0, unit: 'kg', direction: [0, 0, 0] })
+
+  p.addLoad('pressure', [0, 1])
+  const pressureId = p.loads[1]!.id
+  expect(p.loads[1]).toMatchObject({ value: 100, unit: 'kPa', sense: 'push' })
+  p.updateLoad(pressureId, { value: 0, unit: 'MPa', sense: 'pull' })
+  expect(p.loads[1]).toMatchObject({ value: 0, unit: 'MPa', sense: 'pull' })
+  expect(validateSupportOrLoad(p.loads[1]!)).toBe('Enter a value greater than zero.')
+
+  p.removeSupport(supportId)
+  p.removeLoad(forceId)
+  p.removeLoad(pressureId)
+  expect(p.supports).toEqual([])
+  expect(p.loads).toEqual([])
+})
+
+it('clears supports and loads when a new STL is loaded', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addLoad('pressure', [1])
+  p.selfWeight = true
+  await p.importBytes('new-cube.stl', cube())
+  expect(p.supports).toEqual([])
+  expect(p.loads).toEqual([])
+  expect(p.selfWeight).toBe(true)
+})
+
 it('swaps the other two axes when the part turns', () => {
   const p = useProjectStore()
   p.turn(0)
@@ -137,8 +234,8 @@ it('solves only when the setup is complete, and clears the result on change', as
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   expect(p.canSolve).toBe(false)
-  p.addSupport('fixed')
-  p.addLoad('weight')
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addLoad('force', [1])
   expect(p.canSolve).toBe(true)
   p.runSolve()
   vi.runAllTimers()
