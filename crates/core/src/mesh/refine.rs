@@ -614,7 +614,7 @@ struct FeatureScan {
     invalid_tets: usize,
     invalid_boundary_triangles: usize,
     missing_open_edges: usize,
-    connectors: BTreeSet<(u32, u32)>,
+    connectors: BTreeSet<(u32, u32, Option<u32>)>,
 }
 
 impl FeatureScan {
@@ -731,7 +731,7 @@ impl<'a> FeatureChecker<'a> {
         element: &[u32],
         features: &[Option<NodeFeatures>],
         extra_faces: &BTreeSet<u32>,
-        connectors: &mut BTreeSet<(u32, u32)>,
+        connectors: &mut BTreeSet<(u32, u32, Option<u32>)>,
     ) -> bool {
         let mut invalid = false;
         for i in 0..element.len() {
@@ -747,7 +747,7 @@ impl<'a> FeatureChecker<'a> {
                     continue;
                 };
                 if self.conflict(a_features, b_features, extra_faces) {
-                    connectors.insert((a.min(b), a.max(b)));
+                    connectors.insert((a.min(b), a.max(b), None));
                     invalid = true;
                 }
             }
@@ -819,8 +819,8 @@ impl<'a> FeatureChecker<'a> {
             }
             missing_open_edges += 1;
             for &(a, b) in &mesh_edges {
-                if feature_edge(self.geometry, &refined.locks, a, b) == Some(e as u32) {
-                    connectors.insert((a, b));
+                if on_target_feature(self.geometry, &refined.locks, a, b, e as u32) {
+                    connectors.insert((a, b, Some(e as u32)));
                 }
             }
         }
@@ -831,6 +831,23 @@ impl<'a> FeatureChecker<'a> {
             connectors,
         }
     }
+}
+
+fn on_target_feature(geometry: &Geometry, locks: &[Lock], a: u32, b: u32, target: u32) -> bool {
+    let (Some(&Lock::Corner(ca)), Some(&Lock::Corner(cb))) =
+        (locks.get(a as usize), locks.get(b as usize))
+    else {
+        return feature_edge(geometry, locks, a, b) == Some(target);
+    };
+    let (Some(a), Some(b), Some(edge)) = (
+        geometry.vertices.get(ca as usize),
+        geometry.vertices.get(cb as usize),
+        geometry.edges.get(target as usize),
+    ) else {
+        return false;
+    };
+    let ends = [edge.points.first(), edge.points.last()];
+    ends.contains(&Some(&a.point)) && ends.contains(&Some(&b.point))
 }
 
 fn arc_position(edge: &crate::geometry::Edge, vertices: &[Point], p: Point) -> bool {
@@ -867,7 +884,13 @@ fn valid_child_triangle(parent: [Point; 3], child: [Point; 3]) -> bool {
 }
 
 /// Splits all incident elements, or returns without changing the mesh.
-fn bisect_feature_edge(refined: &mut Refined, geometry: &Geometry, a: u32, b: u32) -> Option<bool> {
+fn bisect_feature_edge(
+    refined: &mut Refined,
+    geometry: &Geometry,
+    a: u32,
+    b: u32,
+    target: Option<u32>,
+) -> Option<bool> {
     if a == b
         || refined.locks.len() != refined.nodes.len()
         || refined.boundary.len() != refined.face_ids.len()
@@ -899,7 +922,7 @@ fn bisect_feature_edge(refined: &mut Refined, geometry: &Geometry, a: u32, b: u3
     let surface = !tri_ids.is_empty();
     let (point, lock) = if !surface {
         (middle, Lock::Free)
-    } else if let Some(edge) = feature_edge(geometry, &refined.locks, a, b) {
+    } else if let Some(edge) = target.or_else(|| feature_edge(geometry, &refined.locks, a, b)) {
         (project_feature(geometry, middle, edge)?, Lock::Edge(edge))
     } else {
         let face = refined.face_ids[tri_ids[0]];
@@ -1031,7 +1054,7 @@ pub fn separate_features(
             break;
         }
         let mut candidates: Vec<_> = scan.connectors.iter().copied().collect();
-        candidates.sort_by(|&(a, b), &(c, d)| {
+        candidates.sort_by(|&(a, b, target), &(c, d, other_target)| {
             let length = |x, y| {
                 refined
                     .nodes
@@ -1041,21 +1064,21 @@ pub fn separate_features(
             };
             length(c, d)
                 .total_cmp(&length(a, b))
-                .then_with(|| (a, b).cmp(&(c, d)))
+                .then_with(|| (a, b, target).cmp(&(c, d, other_target)))
         });
         let mut success = false;
-        for (a, b) in candidates {
-            if failed.contains(&(a, b)) {
+        for (a, b, target) in candidates {
+            if failed.contains(&(a, b, target)) {
                 continue;
             }
-            if bisect_feature_edge(refined, geometry, a, b).is_some() {
+            if bisect_feature_edge(refined, geometry, a, b, target).is_some() {
                 inserted += 1;
                 failed.clear();
                 scan = checker.scan(refined);
                 success = true;
                 break;
             }
-            failed.insert((a, b));
+            failed.insert((a, b, target));
         }
         if !success {
             stop = Some("no valid bisection can make progress".to_string());
@@ -1352,6 +1375,55 @@ mod tests {
         assert_eq!(refined.face_ids.iter().filter(|&&f| f == 0).count(), 4);
         assert_eq!(refined.face_ids.iter().filter(|&&f| f == 1).count(), 2);
         assert_eq!(refined.surface_inserted, 1);
+    }
+
+    #[test]
+    fn missing_parallel_feature_uses_its_own_target_edge() {
+        let geometry = Geometry {
+            mesh: Mesh {
+                vertices: vec![
+                    [0.0, 0.0, 0.0],
+                    [2.0, 0.0, 0.0],
+                    [1.0, -1.0, 0.0],
+                    [1.0, 1.0, 0.0],
+                    [-10.0, -10.0, 0.0],
+                    [10.0, -10.0, 0.0],
+                    [0.0, 10.0, 0.0],
+                ],
+                triangles: vec![[4, 5, 6]],
+            },
+            triangle_face: vec![0],
+            faces: vec![Face { triangles: vec![0] }],
+            edges: vec![
+                Edge {
+                    points: vec![0, 2, 1],
+                    faces: vec![],
+                },
+                Edge {
+                    points: vec![0, 3, 1],
+                    faces: vec![],
+                },
+            ],
+            vertices: vec![Vertex { point: 0 }, Vertex { point: 1 }],
+        };
+        let mut refined = one_tet();
+        refined.locks = vec![Lock::Corner(0), Lock::Corner(1), Lock::Free, Lock::Free];
+        refined.warnings.clear();
+        refined.nodes.push([1.0, -1.0, 0.0]);
+        refined.locks.push(Lock::Edge(0));
+        assert_eq!(feature_edge(&geometry, &refined.locks, 0, 1), Some(0));
+        let scan = FeatureChecker::new(&geometry).scan(&refined);
+        assert_eq!(scan.missing_open_edges, 1);
+        assert!(scan.connectors.contains(&(0, 1, Some(1))));
+
+        let report = separate_features(&mut refined, &geometry, 1);
+        assert_eq!(report.inserted, 1);
+        assert_eq!(report.missing_open_edges, 0);
+        assert_eq!(report.invalid_tets, 0);
+        assert_eq!(report.invalid_boundary_triangles, 0);
+        assert_eq!(refined.locks[5], Lock::Edge(1));
+        assert_eq!(refined.nodes[5], [0.5, 0.5, 0.0]);
+        assert!(refined.warnings.is_empty());
     }
 
     #[test]
