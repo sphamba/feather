@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
@@ -92,6 +92,9 @@ fn run(name: &str, bytes: &[u8], params: &Params) -> (Geometry, TetMesh, f64) {
     for t in &m.tets {
         assert!(volume(t.map(|i| m.nodes[i as usize])) > 0.0, "{t:?}");
     }
+    if params.mesher == Mesher::Delaunay {
+        check_delaunay_features(name, &g, &m, &boundary);
+    }
     (g, m, error)
 }
 
@@ -103,6 +106,172 @@ fn edges(m: &TetMesh) -> HashSet<(u32, u32)> {
                 .map(|(i, j)| (t[i].min(t[j]), t[i].max(t[j])))
         })
         .collect()
+}
+
+fn arc_length(poly: &[Point], p: Point) -> f64 {
+    let mut s = 0.0;
+    let mut best = (f64::INFINITY, 0.0);
+    for w in poly.windows(2) {
+        let d: Point = [0, 1, 2].map(|k| w[1][k] - w[0][k]);
+        let l = dot(d, d).sqrt();
+        if l == 0.0 {
+            continue;
+        }
+        let t = ((0..3).map(|k| (p[k] - w[0][k]) * d[k]).sum::<f64>() / (l * l)).clamp(0.0, 1.0);
+        let q: Point = [0, 1, 2].map(|k| w[0][k] + t * d[k]);
+        let e = (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f64>();
+        if e < best.0 {
+            best = (e, s + t * l);
+        }
+        s += l;
+    }
+    best.1
+}
+
+fn check_delaunay_features(name: &str, g: &Geometry, m: &TetMesh, boundary: &[[u32; 3]]) {
+    let corner_of_vertex: HashMap<u32, u32> = g
+        .vertices
+        .iter()
+        .enumerate()
+        .map(|(id, vertex)| (vertex.point, id as u32))
+        .collect();
+    let mut corner_edges = vec![BTreeSet::new(); g.vertices.len()];
+    let mut corner_faces = vec![BTreeSet::new(); g.vertices.len()];
+    let edge_ends: Vec<[u32; 2]> = g
+        .edges
+        .iter()
+        .map(|edge| [edge.points[0], *edge.points.last().unwrap()])
+        .collect();
+    for (id, ends) in edge_ends.iter().enumerate() {
+        for end in ends {
+            if let Some(&corner) = corner_of_vertex.get(end) {
+                corner_edges[corner as usize].insert(id as u32);
+            }
+        }
+    }
+    let face_vertices: Vec<HashSet<u32>> = g
+        .faces
+        .iter()
+        .map(|face| {
+            face.triangles
+                .iter()
+                .flat_map(|&triangle| g.mesh.triangles[triangle as usize])
+                .collect()
+        })
+        .collect();
+    for (id, vertices) in face_vertices.iter().enumerate() {
+        for &vertex in vertices {
+            if let Some(&corner) = corner_of_vertex.get(&vertex) {
+                corner_faces[corner as usize].insert(id as u32);
+            }
+        }
+    }
+
+    let touched = |nodes: &[u32]| {
+        let mut feature_edges = BTreeSet::new();
+        let mut feature_faces = BTreeSet::new();
+        for &node in nodes {
+            match m.locks[node as usize] {
+                Lock::Free => {}
+                Lock::Corner(corner) => {
+                    feature_edges.extend(corner_edges[corner as usize].iter().copied());
+                    feature_faces.extend(corner_faces[corner as usize].iter().copied());
+                }
+                Lock::Edge(edge) => {
+                    feature_edges.insert(edge);
+                    feature_faces.extend(g.edges[edge as usize].faces.iter().copied());
+                }
+                Lock::Face(face) => {
+                    feature_faces.insert(face);
+                }
+            }
+        }
+        (feature_edges, feature_faces)
+    };
+    let check_contacts =
+        |element: &str, feature_edges: &BTreeSet<u32>, feature_faces: &BTreeSet<u32>| {
+            for &a in feature_edges {
+                for &b in feature_edges.iter().filter(|&&b| b > a) {
+                    assert!(
+                        edge_ends[a as usize]
+                            .iter()
+                            .any(|end| edge_ends[b as usize].contains(end)),
+                        "{name}: {element} touches disjoint Geometry edges {a} and {b}"
+                    );
+                }
+            }
+            for &a in feature_faces {
+                for &b in feature_faces.iter().filter(|&&b| b > a) {
+                    assert!(
+                        !face_vertices[a as usize].is_disjoint(&face_vertices[b as usize]),
+                        "{name}: {element} touches disjoint Geometry faces {a} and {b}"
+                    );
+                }
+            }
+        };
+
+    let boundary_owners: HashMap<[u32; 3], u32> = boundary
+        .iter()
+        .zip(&m.boundary_face_ids)
+        .map(|(triangle, &owner)| {
+            let mut key = *triangle;
+            key.sort_unstable();
+            (key, owner)
+        })
+        .collect();
+    for (id, tet) in m.tets.iter().enumerate() {
+        let (feature_edges, mut feature_faces) = touched(tet);
+        for mut triangle in [
+            [tet[0], tet[1], tet[2]],
+            [tet[0], tet[1], tet[3]],
+            [tet[0], tet[2], tet[3]],
+            [tet[1], tet[2], tet[3]],
+        ] {
+            triangle.sort_unstable();
+            if let Some(&owner) = boundary_owners.get(&triangle) {
+                feature_faces.insert(owner);
+            }
+        }
+        check_contacts(&format!("tet {id} {tet:?}"), &feature_edges, &feature_faces);
+    }
+    for (id, triangle) in boundary.iter().enumerate() {
+        let (feature_edges, mut feature_faces) = touched(triangle);
+        feature_faces.insert(m.boundary_face_ids[id]);
+        check_contacts(
+            &format!("boundary triangle {id} {triangle:?}"),
+            &feature_edges,
+            &feature_faces,
+        );
+    }
+
+    let used: HashSet<u32> = m.tets.iter().flatten().copied().collect();
+    for (id, edge) in g.edges.iter().enumerate() {
+        if edge.points[0] == *edge.points.last().unwrap() {
+            continue;
+        }
+        let poly: Vec<Point> = edge
+            .points
+            .iter()
+            .map(|&i| g.mesh.vertices[i as usize])
+            .collect();
+        let total: f64 = poly
+            .windows(2)
+            .map(|w| {
+                let d = [0, 1, 2].map(|k| w[1][k] - w[0][k]);
+                dot(d, d).sqrt()
+            })
+            .sum();
+        assert!(
+            used.iter().any(|&node| {
+                if m.locks[node as usize] != Lock::Edge(id as u32) {
+                    return false;
+                }
+                let s = arc_length(&poly, m.nodes[node as usize]);
+                s > 0.0 && s < total
+            }),
+            "{name}: open Geometry edge {id} has no interior Lock::Edge output node"
+        );
+    }
 }
 
 /// Checks that the locked nodes of each feature edge, ordered along the polyline, are joined by mesh edges.
@@ -122,23 +291,6 @@ fn chains(g: &Geometry, m: &TetMesh) -> Vec<usize> {
                 .iter()
                 .map(|&i| g.mesh.vertices[i as usize])
                 .collect();
-            let arc = |p: Point| {
-                let mut s = 0.0;
-                let mut best = (f64::INFINITY, 0.0);
-                for w in poly.windows(2) {
-                    let d: Point = [0, 1, 2].map(|k| w[1][k] - w[0][k]);
-                    let l = (0..3).map(|k| d[k] * d[k]).sum::<f64>().sqrt();
-                    let t = ((0..3).map(|k| (p[k] - w[0][k]) * d[k]).sum::<f64>() / (l * l))
-                        .clamp(0.0, 1.0);
-                    let q: Point = [0, 1, 2].map(|k| w[0][k] + t * d[k]);
-                    let e = (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f64>();
-                    if e < best.0 {
-                        best = (e, s + t * l);
-                    }
-                    s += l;
-                }
-                best.1
-            };
             let mut on: Vec<(f64, u32)> = (0..m.nodes.len())
                 .filter(|&i| {
                     m.locks[i] == Lock::Edge(id as u32)
@@ -146,7 +298,7 @@ fn chains(g: &Geometry, m: &TetMesh) -> Vec<usize> {
                             c == edge.points[0] || c == *edge.points.last().unwrap()
                         })
                 })
-                .map(|i| (arc(m.nodes[i]), i as u32))
+                .map(|i| (arc_length(&poly, m.nodes[i]), i as u32))
                 .collect();
             on.sort_by(|a, b| a.0.total_cmp(&b.0));
             let closed = edge.points[0] == *edge.points.last().unwrap();
@@ -282,11 +434,7 @@ fn deterministic() {
     }
 }
 
-fn run_delaunay(name: &str, bytes: &[u8]) -> (Geometry, TetMesh) {
-    let params = Params {
-        mesher: Mesher::Delaunay,
-        ..Params::default()
-    };
+fn run_delaunay_with_params(name: &str, bytes: &[u8], params: Params) -> (Geometry, TetMesh) {
     let (g, m, error) = run(name, bytes, &params);
     assert!(
         report(&m.nodes, &m.tets).min_dihedral > params.theta_reject,
@@ -298,11 +446,74 @@ fn run_delaunay(name: &str, bytes: &[u8]) -> (Geometry, TetMesh) {
     (g, m)
 }
 
+fn run_delaunay(name: &str, bytes: &[u8]) -> (Geometry, TetMesh) {
+    run_delaunay_with_params(
+        name,
+        bytes,
+        Params {
+            mesher: Mesher::Delaunay,
+            ..Params::default()
+        },
+    )
+}
+
 #[test]
 fn delaunay_cube() {
     let (g, m) = run_delaunay("delaunay cube", CUBE);
     check_cube_geometry(&g, &m);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
+}
+
+#[test]
+fn delaunay_coarse_cube() {
+    let (g, m) = run_delaunay_with_params(
+        "delaunay coarse cube",
+        CUBE,
+        Params {
+            mesher: Mesher::Delaunay,
+            h_global: 4.0,
+            ..Params::default()
+        },
+    );
+    check_cube_geometry(&g, &m);
+    assert!(chains(&g, &m).iter().all(|&n| n >= 2));
+}
+
+#[test]
+fn delaunay_best_effort_feature_warning() {
+    let g = Geometry::from_mesh(parse(CUBE).unwrap());
+    let m = mesh(
+        &g,
+        &Params {
+            mesher: Mesher::Delaunay,
+            h_global: 4.0,
+            max_refine_points: 0,
+            ..Params::default()
+        },
+        None,
+        &mut |_, _| {},
+    )
+    .expect("best-effort Delaunay meshing must return output");
+    assert!(
+        m.warnings.iter().any(|warning| {
+            warning.contains("Feature separation stopped")
+                && warning.contains("insertion budget 0 was reached")
+        }),
+        "{:?}",
+        m.warnings
+    );
+    assert!(
+        m.conflict_counts
+            .get("non-adjacent feature contacts")
+            .is_some_and(|&count| count > 0),
+        "{:?}",
+        m.conflict_counts
+    );
+    assert!(
+        m.tets
+            .iter()
+            .all(|tet| volume(tet.map(|i| m.nodes[i as usize])) > 0.0)
+    );
 }
 
 #[test]
