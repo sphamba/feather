@@ -86,7 +86,7 @@ Core crate modules (`crates/core/src/`):
 ### 6.1 Material presets
 
 - [ ] Make one JSON file with the material presets.
-- [ ] Include PLA, PETG, ABS, ASA, PA (nylon), PC and TPU 95A.
+- [ ] Include PLA, PETG, ABS, PA (nylon), PC and TPU 95A.
 - [ ] For each preset, store these values: density, model type (elastoplastic or hyperelastic), elastic constants in the layer plane (XY) and across layers (Z), shear modulus, yield and tensile strength in XY and Z, hardening, data source.
 - [ ] Use data from tests on printed samples, not on injection-molded samples. Write the source of each value.
 - [ ] Let the user make a custom material from a preset (advanced).
@@ -280,7 +280,7 @@ Core crate modules (`crates/core/src/`):
 - [ ] Test each material tangent against a finite-difference tangent.
 - [ ] Test objectivity: a rigid rotation gives zero stress.
 
-### 12.2 Elastoplastic (PLA, PETG, ABS, ASA, PA, PC)
+### 12.2 Elastoplastic (PLA, PETG, ABS, PA, PC)
 
 - [ ] Use logarithmic (Hencky) strain in the reference frame, with additive plasticity (Miehe, Apel and Lambrecht, 2002). This method keeps the small-strain return mapping and supports anisotropy.
 - [ ] Elasticity: transversely isotropic, linear in the logarithmic strain.

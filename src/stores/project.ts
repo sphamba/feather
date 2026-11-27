@@ -12,7 +12,6 @@ export const FILAMENTS = [
   { id: 'PLA', color: '#2f9e8f', note: 'Stiff and easy to print. It gets soft above 55 °C.' },
   { id: 'PETG', color: '#5aa9e6', note: 'Tougher than PLA. Good layer adhesion.' },
   { id: 'ABS', color: '#e0e3e6', note: 'Resists heat up to 90 °C. Can warp during the print.' },
-  { id: 'ASA', color: '#8b939c', note: 'Like ABS, and also resists sunlight.' },
   { id: 'Nylon', color: '#efe6cf', note: 'Tough and flexible. Absorbs water from the air.' },
   { id: 'PC', color: '#cfe3f2', note: 'Very strong and resists heat. Difficult to print.' },
   { id: 'TPU', color: '#f05d8a', note: 'Rubber-like. Bends a lot before it breaks.' },
