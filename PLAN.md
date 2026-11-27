@@ -81,6 +81,10 @@ Core crate modules (`crates/core/src/`):
 - [ ] Let the user turn the part freely with a gizmo (advanced).
 - [ ] Store the orientation as a rotation matrix. Do not change the STL vertices.
 
+### 5.4 Simplify geometry
+
+- [ ] Let the user remove the features smaller than a size (short edges, thin faces, small holes). A checkbox and a slider with a square root scale. The plan is in `docs/simplify.md`.
+
 ## 6. Phase 2: Material & print
 
 ### 6.1 Material presets

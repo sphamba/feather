@@ -1,0 +1,69 @@
+# Simplify geometry
+
+Small features (short edges, thin faces, small holes) make the mesher put many small elements near them. The "Simplify geometry" option removes the features that are smaller than a size that the user sets. The supports, the loads and the mesh then use the simplified geometry.
+
+## 1. Size
+
+| Item            | Value                                                         |
+| --------------- | ------------------------------------------------------------- |
+| Slider position | `t` from 0 to 1, step 0.01                                    |
+| Relative size   | `size = t²` (more precision for small sizes)                  |
+| Default         | Off, `t = 0.1` (`size = 0.01`)                                |
+| Absolute size   | `s = size · d`, `d` = diagonal of the STL bounding box        |
+| Source          | The original STL `Geometry`. Each change starts again from it |
+| `size = 0`, off | The original `Geometry`, with no change                       |
+
+## 2. Operations
+
+The STL mesh and the feature graph (`Geometry::edges`, `Geometry::vertices`) change. Operations 1 and 2 move STL vertices. Operation 3 only changes the face ids. Do operations 1 and 2 in rounds (at most 5). Each round finds the operations on the current `Geometry`, applies the ones that do not touch the same triangles, and makes the `Geometry` again with `Geometry::from_mesh`. Stop when a round applies no operation.
+
+| #   | Feature     | Condition                                                                                                                                                                                                                                                   | Change                                                                                                                                                                       |
+| --- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Close edges | A point `C` of an edge polyline is at a distance `δ < s` from a segment `PQ` of a different edge. The two edges touch the same face. `δ < g / 3`, `g` = shortest path from `C` to the closest point `C'` along the feature edges (`∞` if longer than `3 s`) | If `C'` is nearer than `s / 4` to `P` or `Q`, use that point as `C'`. Else split the STL edge `PQ` at `C'`. Collapse `C` into `C'`. Example: `A-B` and `A-C` become `A-C'-B` |
+| 2   | Short edges | An open edge with a polyline length `< s`                                                                                                                                                                                                                   | Collapse its points, one after the other, into its end vertex with more edges (the lower index if equal). The edge becomes a vertex                                          |
+| 3a  | Small loops | A closed edge (first point = last point) with a bounding box diagonal `< s`                                                                                                                                                                                 | Merge its two faces                                                                                                                                                          |
+| 3b  | Small faces | A face with a bounding box diagonal `< s`                                                                                                                                                                                                                   | Merge it into the adjacent face with the longest common edge                                                                                                                 |
+
+Rules for each collapse (operations 1 and 2):
+
+- The link condition: the common neighbors of the two vertices are only the third vertices of the triangles on their common STL edge. Else skip the collapse.
+- Remove the triangles that become flat (zero area). Weld the vertices at the same position.
+- Skip the collapse if the normal of a remaining moved triangle turns more than 60°.
+- Operation 1 needs a common face. Thus it closes a thin face. It does not close a thin wall (the two sides of a wall touch different faces).
+
+After operation 3, make the edges and the vertices again from the merged face ids. An edge between two merged faces disappears. A vertex between two edges that now have the same faces and a small turn disappears (the rule of `Geometry::from_mesh`).
+
+Ceiling: operations 1 and 2 do not check for self-intersections. Upgrade: a BVH test of the moved triangles against the other triangles.
+
+## 3. Checks
+
+- The result is closed and manifold (`features::check`).
+- The volume changes by less than 1 %. Else return the original `Geometry` and an error message.
+
+## 4. Implementation
+
+- [ ] Divide `Geometry::from_mesh` into the face segmentation and `Geometry::from_faces(mesh, triangle_face)`, which makes the edges and the vertices. `from_mesh` calls `from_faces`.
+- [ ] `crates/core/src/geometry/simplify.rs`: `simplify(geometry: &Geometry, size: f64) -> Result<Geometry, String>`, with the operations of section 2 and the checks of section 3. Reuse the helpers in `crates/core/src/geometry.rs` and the collapse checks of `crates/core/src/mesh/surface.rs` if they apply.
+- [ ] `Part` keeps the original `Geometry`. `Part::simplify(size)` makes `geometry` from the original, clears `bvh` and `fe`, and returns the same render data as `load_stl`.
+- [ ] Worker request `{ type: 'simplify', size }`. It returns the mesh as the `load` request does.
+- [ ] Store: `simplify` (boolean) and `simplifyT` (slider position). A change applies `size = simplify ? simplifyT² : 0`. It clears the volume mesh, the results, the supports, the loads and the selection (the face, edge and vertex ids change). An import resets both values.
+- [ ] `PartStep.vue`, after "Size": a field "Simplify geometry" with a checkbox. If on: a range input (0 to 1, step 0.01) that applies on `change`, the label "Remove features smaller than X mm" and the help "Removes short edges, thin faces and small holes. The supports and the loads are cleared." Disable the controls while it runs. Show the error message if the checks fail.
+
+## 5. Tests
+
+- [ ] Cube with a thin chamfer face on one edge (width `0.001 d`), `size = 0.01`: the chamfer face is gone, 6 faces, 12 edges, 8 vertices.
+- [ ] Plate with a hole of diameter `0.005 d`, `size = 0.01`: no loop edges, the STL triangles have no change.
+- [ ] Cube with one corner cut by a small triangle face: the cut becomes one vertex.
+- [ ] Plate with a thickness of `0.005 d`, `size = 0.01`: the volume changes by less than 1 % (the wall does not close).
+- [ ] `size = 0`: the same faces, edges and vertices as the original.
+- [ ] Bracket (`assets/bracket.stl`), `size = 0.01`, in release: closed and manifold, the volume within 1 %, the mesher gives a mesh. Write the feature edge and tet counts with and without simplification in this section.
+- [ ] Store test: a change of `simplifyT` clears the supports and the loads.
+
+## 6. Waves
+
+| Wave | Content                                                     | Files                                                                                                                       | Needs |
+| ---- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ----- |
+| S1   | `from_faces`, `simplify`, Rust tests                        | `crates/core/src/geometry.rs`, `crates/core/src/geometry/simplify.rs`                                                       | None  |
+| S2   | `Part::simplify`, worker, store, `PartStep.vue`, store test | `crates/core/src/api.rs`, `src/core.worker.ts`, `src/core.ts`, `src/stores/project.ts`, `src/components/steps/PartStep.vue` | S1    |
+
+S1 touches no file of waves 7a to 7e. It can run at the same time as them. S2 touches `api.rs`. Do not run it at the same time as a wave that changes `api.rs`.
