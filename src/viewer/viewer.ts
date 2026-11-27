@@ -287,9 +287,9 @@ export class Viewer {
     this.gl.getExtension('WEBGL_lose_context')?.loseContext()
   }
 
-  private fit() {
+  private fit(preserveRotation = false) {
     if (!this.box) return
-    this.camera.fit(...this.box)
+    this.camera.fit(...this.box, preserveRotation)
     this.request()
   }
 
@@ -688,7 +688,7 @@ export class Viewer {
     on('contextmenu', (e) => e.preventDefault())
     on('dblclick', () => {
       this.setHover(null)
-      this.fit()
+      this.fit(true)
     })
     on(
       'wheel',

@@ -12,12 +12,14 @@ export class Camera {
   radius = 1
   aspect = 1
 
-  fit(lo: number[], hi: number[]) {
+  fit(lo: number[], hi: number[], preserveRotation = false) {
     this.target = lo.map((l, i) => (l + hi[i]!) / 2)
     this.center = this.target
     this.radius = Math.max(Math.hypot(...hi.map((h, i) => h - lo[i]!)) / 2, 1e-6)
-    this.yaw = -45 * DEG
-    this.pitch = 30 * DEG
+    if (!preserveRotation) {
+      this.yaw = -45 * DEG
+      this.pitch = 30 * DEG
+    }
     const t = TAN * Math.min(1, this.aspect)
     this.dist = this.radius * Math.sqrt(1 + 1 / (t * t))
   }
