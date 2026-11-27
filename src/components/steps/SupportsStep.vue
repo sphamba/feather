@@ -2,6 +2,7 @@
 import {
   LOAD_KINDS,
   SUPPORT_KINDS,
+  fmt,
   plural,
   useProjectStore,
   type Load,
@@ -182,6 +183,13 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
         >
           ×
         </button>
+        <small class="resultant"
+          >Resultant: ({{ p.resultant(l).map(fmt).join(', ') }}) N. Magnitude:
+          {{ fmt(Math.hypot(...p.resultant(l))) }} N ({{
+            fmt(Math.hypot(...p.resultant(l)) / 9.81)
+          }}
+          kg).</small
+        >
         <div class="settings" @click.stop>
           <SegmentedControl
             v-if="l.kind === 'pressure'"
@@ -228,10 +236,17 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
       </button>
       <span v-if="!loadFits()" class="help">Select one or more faces on the part.</span>
     </div>
+    <p class="help">
+      Total: {{ fmt(Math.hypot(...p.totalLoad)) }} N ({{ fmt(Math.hypot(...p.totalLoad) / 9.81) }}
+      kg).
+    </p>
     <label class="toggle"
       ><input v-model="p.selfWeight" type="checkbox" role="switch" /> Include the weight of the
       part</label
     >
+    <p v-if="p.selfWeight" class="help">
+      Self-weight is not included in the force totals because material density is not available.
+    </p>
   </div>
 </template>
 
@@ -281,6 +296,9 @@ li small {
   margin-left: auto;
   font-size: 13px;
   color: var(--muted);
+}
+.resultant {
+  flex-basis: 100%;
 }
 .settings {
   flex-basis: 100%;

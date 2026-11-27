@@ -3,8 +3,14 @@ import { initSync } from '@wasm'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
-import type { GeneratedMesh } from '@/mesh'
-import { useProjectStore, validateSupportOrLoad, type Load, type Support } from './project'
+import { faceAreas, type GeneratedMesh } from '@/mesh'
+import {
+  loadResultant,
+  useProjectStore,
+  validateSupportOrLoad,
+  type Load,
+  type Support,
+} from './project'
 
 const core = vi.hoisted(() => ({
   meshPart: vi.fn<(onProgress?: (stage: string, pass: number) => void) => Promise<GeneratedMesh>>(),
@@ -47,6 +53,28 @@ it('imports an STL file and converts the size to mm', async () => {
   p.unit = 'cm'
   expect(p.sizeMm).toEqual([20, 20, 20])
   expect(p.summaries[0]).toBe('cube.stl, 20 × 20 × 20 mm')
+})
+
+it('computes the push resultant of 1 MPa pressure on one cube face', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.unit = 'cm'
+  const mesh = p.part!.mesh
+  const areas = faceAreas(mesh)
+  const faceId = areas.findIndex(({ vector }) => Math.hypot(...vector) > 0)
+  const vector = areas[faceId]!.vector
+
+  const load: Load = {
+    id: 1,
+    kind: 'pressure',
+    faceIds: [faceId],
+    value: 1,
+    unit: 'MPa',
+    sense: 'push',
+  }
+  const resultant = loadResultant(load, mesh, p.axes, p.unit)
+  for (const [axis, value] of vector.entries()) expect(resultant[axis]).toBeCloseTo(-value * 100)
+  expect(Math.hypot(...resultant)).toBeCloseTo(400)
 })
 
 it('shows an error for an invalid file', async () => {

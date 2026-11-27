@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, markRaw, reactive, ref, watch } from 'vue'
 import { loadStl, meshPart, type GeneratedMesh, type PartMesh } from '@/core'
-import { bounds } from '@/mesh'
+import { bounds, faceAreas } from '@/mesh'
 
 export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Check & solve', 'Results']
 
@@ -52,6 +52,36 @@ export interface Result {
   maxVonMises: number
   weakest: string
   cause: string
+}
+
+export function loadResultant(
+  load: Load,
+  mesh: PartMesh | null,
+  axes: number[],
+  unit: Unit,
+): [number, number, number] {
+  if (load.kind === 'force') {
+    const magnitude = Math.hypot(...load.direction)
+    if (magnitude === 0) return [0, 0, 0]
+    const force = load.value * (load.unit === 'kg' ? 9.81 : 1)
+    return load.direction.map((n) => (n / magnitude) * force) as [number, number, number]
+  }
+
+  const vector: [number, number, number] = [0, 0, 0]
+  if (mesh) {
+    const areas = faceAreas(mesh)
+    const pressure =
+      load.value *
+      (load.unit === 'kPa' ? 0.001 : 1) *
+      (load.sense === 'push' ? -1 : 1) *
+      UNITS[unit] ** 2
+    for (const id of load.faceIds) {
+      const face = areas[id]
+      if (!face) continue
+      for (let i = 0; i < 3; i++) vector[i] = vector[i]! + face.vector[i]! * pressure
+    }
+  }
+  return axes.map((i) => vector[i]!) as [number, number, number]
 }
 
 export const fmt = (n: number) => n.toLocaleString('en', { maximumFractionDigits: 1 })
@@ -127,6 +157,16 @@ export const useProjectStore = defineStore('project', () => {
           : 'Will break'
   })
   const loadText = (l: Load) => `${LOAD_KINDS[l.kind].label}, ${fmt(l.value)} ${l.unit}`
+  const resultant = (load: Load) =>
+    loadResultant(load, part.value?.mesh ?? null, axes.value, unit.value)
+  const totalLoad = computed<[number, number, number]>(() => {
+    const total: [number, number, number] = [0, 0, 0]
+    for (const load of loads.value) {
+      const force = resultant(load)
+      for (let i = 0; i < 3; i++) total[i] = total[i]! + force[i]!
+    }
+    return total
+  })
 
   const checks = computed(() => {
     const size = sizeMm.value ?? []
@@ -360,6 +400,8 @@ export const useProjectStore = defineStore('project', () => {
     summaries,
     details,
     loadText,
+    resultant,
+    totalLoad,
     importBytes,
     importFile,
     generateMesh,

@@ -13,6 +13,42 @@ export interface PartMesh {
   edgeCount: number
 }
 
+type FaceArea = { area: number; vector: [number, number, number] }
+
+const faceAreaCache = new WeakMap<PartMesh, FaceArea[]>()
+
+export function faceAreas(mesh: PartMesh): FaceArea[] {
+  const cached = faceAreaCache.get(mesh)
+  if (cached) return cached
+
+  const areas: FaceArea[] = Array.from({ length: mesh.faceCount }, () => ({
+    area: 0,
+    vector: [0, 0, 0],
+  }))
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const face = areas[mesh.triangleFace[i / 3]!]
+    if (!face) continue
+    const a = mesh.indices[i]! * 3
+    const b = mesh.indices[i + 1]! * 3
+    const c = mesh.indices[i + 2]! * 3
+    const ux = mesh.positions[b]! - mesh.positions[a]!
+    const uy = mesh.positions[b + 1]! - mesh.positions[a + 1]!
+    const uz = mesh.positions[b + 2]! - mesh.positions[a + 2]!
+    const vx = mesh.positions[c]! - mesh.positions[a]!
+    const vy = mesh.positions[c + 1]! - mesh.positions[a + 1]!
+    const vz = mesh.positions[c + 2]! - mesh.positions[a + 2]!
+    const x = uy * vz - uz * vy
+    const y = uz * vx - ux * vz
+    const z = ux * vy - uy * vx
+    face.area += Math.hypot(x, y, z) / 2
+    face.vector[0] += x / 2
+    face.vector[1] += y / 2
+    face.vector[2] += z / 2
+  }
+  faceAreaCache.set(mesh, areas)
+  return areas
+}
+
 export interface GeneratedSurface {
   positions: Float32Array
   normals: Float32Array
