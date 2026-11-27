@@ -9,12 +9,12 @@ const canvas = useTemplateRef('canvas')
 let viewer: Viewer | undefined
 
 onMounted(() => {
-  viewer = new Viewer(canvas.value!, p.selectFace)
+  viewer = new Viewer(canvas.value!, p.select)
   if (p.part) viewer.setMesh(p.part.mesh)
   viewer.setVolumeMesh(p.volumeMesh)
   viewer.setShowMeshLines(p.showMeshLines)
   viewer.setPicking(p.step === 2)
-  viewer.setSelection(p.selection.ids)
+  viewer.setSelection(p.selection)
 })
 onBeforeUnmount(() => viewer?.dispose())
 watch(
@@ -33,12 +33,12 @@ watch(
   () => p.step,
   (step) => {
     viewer?.setPicking(step === 2)
-    if (step !== 2) p.selectFace(null)
+    if (step !== 2) p.select(null)
   },
 )
 watch(
   () => p.selection,
-  (selection) => viewer?.setSelection(selection.ids),
+  (selection) => viewer?.setSelection(selection),
   { deep: true },
 )
 const HINTS = [

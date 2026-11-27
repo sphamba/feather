@@ -211,18 +211,24 @@ it('adds and updates items without validation, including empty selections', () =
   expect(p.loads).toEqual([])
 })
 
-it('replaces and toggles face selections and clears on background clicks', () => {
+it('replaces and toggles entity selections and clears on background clicks', () => {
   const p = useProjectStore()
-  p.selectFace(0)
+  p.select({ type: 'face', id: 0 })
   expect(p.selection).toEqual({ type: 'face', ids: [0] })
-  p.selectFace(1)
+  p.select({ type: 'face', id: 1 })
   expect(p.selection.ids).toEqual([1])
-  p.selectFace(0, true)
+  p.select({ type: 'face', id: 0 }, true)
   expect(p.selection.ids).toEqual([1, 0])
-  p.selectFace(1, true)
+  p.select({ type: 'face', id: 1 }, true)
   expect(p.selection.ids).toEqual([0])
-  p.selectFace(null)
-  expect(p.selection.ids).toEqual([])
+  p.select({ type: 'edge', id: 2 }, true)
+  expect(p.selection).toEqual({ type: 'edge', ids: [2] })
+  p.select({ type: 'edge', id: 3 }, true)
+  expect(p.selection).toEqual({ type: 'edge', ids: [2, 3] })
+  p.select({ type: 'vertex', id: 4 })
+  expect(p.selection).toEqual({ type: 'vertex', ids: [4] })
+  p.select(null)
+  expect(p.selection).toEqual({ type: 'vertex', ids: [] })
 })
 
 it('clears supports and loads when a new STL is loaded', async () => {
@@ -230,12 +236,12 @@ it('clears supports and loads when a new STL is loaded', async () => {
   await p.importBytes('cube.stl', cube())
   p.addSupport('fixed', { type: 'face', ids: [0] })
   p.addLoad('pressure', [1])
-  p.selectFace(0)
+  p.select({ type: 'vertex', id: 0 })
   p.selfWeight = true
   await p.importBytes('new-cube.stl', cube())
   expect(p.supports).toEqual([])
   expect(p.loads).toEqual([])
-  expect(p.selection.ids).toEqual([])
+  expect(p.selection).toEqual({ type: 'face', ids: [] })
   expect(p.selfWeight).toBe(true)
 })
 

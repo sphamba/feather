@@ -8,6 +8,7 @@ export interface PartMesh {
   edgePositions: Float32Array
   edgeIds: Uint32Array
   triangleFace: Uint32Array
+  vertexPositions: Float32Array
   faceCount: number
   edgeCount: number
 }
@@ -32,7 +33,7 @@ export interface GeneratedMesh extends GeneratedSurface {
 export function toMesh(part: Part, free = true): PartMesh {
   try {
     const { positions, normals, indices, faceIds, edgePositions, edgeIds, triangleFace } = part
-    const { faceCount, edgeCount } = part
+    const { vertexPositions, faceCount, edgeCount } = part
     return {
       positions,
       normals,
@@ -41,6 +42,7 @@ export function toMesh(part: Part, free = true): PartMesh {
       edgePositions,
       edgeIds,
       triangleFace,
+      vertexPositions,
       faceCount,
       edgeCount,
     }

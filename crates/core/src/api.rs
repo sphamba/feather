@@ -206,6 +206,15 @@ impl Part {
         self.geometry.triangle_face.clone()
     }
 
+    #[wasm_bindgen(getter, js_name = vertexPositions)]
+    pub fn vertex_positions(&self) -> Vec<f32> {
+        self.geometry
+            .vertices
+            .iter()
+            .flat_map(|vertex| self.geometry.mesh.vertices[vertex.point as usize].map(|x| x as f32))
+            .collect()
+    }
+
     #[wasm_bindgen(getter, js_name = faceCount)]
     pub fn face_count(&self) -> u32 {
         self.geometry.faces.len() as u32
@@ -220,7 +229,8 @@ impl Part {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::{cross, dot, sub};
+    use crate::geometry::{Vertex, cross, dot, sub};
+    use crate::stl::Mesh;
 
     fn fixture(nodes: Vec<[f64; 3]>, tets: Vec<[u32; 4]>) -> TetMesh {
         let node_count = nodes.len();
@@ -254,6 +264,26 @@ mod tests {
             let normal = cross(sub(b, a), sub(c, a));
             assert!(dot(normal, sub(opposite, a)) < 0.0);
         }
+    }
+
+    #[test]
+    fn part_vertex_positions_follow_geometry_vertex_ids() {
+        let geometry = Geometry {
+            mesh: Mesh {
+                vertices: vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+                triangles: vec![],
+            },
+            triangle_face: vec![],
+            faces: vec![],
+            edges: vec![],
+            vertices: vec![Vertex { point: 1 }, Vertex { point: 0 }],
+        };
+        let part = Part {
+            render: geometry.render(),
+            geometry,
+        };
+
+        assert_eq!(part.vertex_positions(), vec![4.0, 5.0, 6.0, 1.0, 2.0, 3.0]);
     }
 
     #[test]

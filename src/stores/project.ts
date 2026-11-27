@@ -233,14 +233,18 @@ export const useProjectStore = defineStore('project', () => {
     axes.value = a
   }
 
-  function selectFace(id: number | null, toggle = false) {
-    const selected = selection.value.ids
+  function select(target: { type: SupportTarget['type']; id: number } | null, toggle = false) {
+    if (target === null) {
+      selection.value = { ...selection.value, ids: [] }
+      return
+    }
+    const selected = selection.value.type === target.type ? selection.value.ids : []
     const ids = toggle
-      ? selected.includes(id!)
-        ? selected.filter((face) => face !== id)
-        : [...selected, id!]
-      : [id!]
-    selection.value = { type: 'face', ids: id === null ? [] : ids }
+      ? selected.includes(target.id)
+        ? selected.filter((id) => id !== target.id)
+        : [...selected, target.id]
+      : [target.id]
+    selection.value = { type: target.type, ids }
   }
   function addSupport(kind: SupportKind, target: SupportTarget) {
     supports.value.push({ id: nextId++, kind, target })
@@ -350,7 +354,7 @@ export const useProjectStore = defineStore('project', () => {
     importFile,
     generateMesh,
     turn,
-    selectFace,
+    select,
     addSupport,
     addLoad,
     removeSupport,

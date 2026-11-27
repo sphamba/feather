@@ -11,11 +11,18 @@ import lineFrag from './shaders/line.frag.glsl?raw'
 import lineVert from './shaders/line.vert.glsl?raw'
 import screenVert from './shaders/screen.vert.glsl?raw'
 import gtaoFrag from './shaders/gtao.frag.glsl?raw'
+import vertexFrag from './shaders/vertex.frag.glsl?raw'
+import vertexVert from './shaders/vertex.vert.glsl?raw'
 
 const GL = WebGL2RenderingContext
 const stacked = window.matchMedia('(max-width: 960px)')
 
 const span = (p: [number, number][]) => Math.hypot(p[0]![0] - p[1]![0], p[0]![1] - p[1]![1])
+
+type EntityType = 'face' | 'edge' | 'vertex'
+type EntityTarget = { type: EntityType; id: number }
+type EntitySelection = { type: EntityType; ids: number[] }
+const ENTITY_TYPES = ['face', 'edge', 'vertex'] as const
 
 interface Program {
   program: WebGLProgram
@@ -33,6 +40,7 @@ interface GpuMesh {
   buffers: WebGLBuffer[]
   indexCount: number
   edgeCount: number
+  vertexCount: number
 }
 
 interface GpuVolumeMesh {
@@ -46,7 +54,16 @@ export class Viewer {
   private gl: WebGL2RenderingContext
   private camera = new Camera()
   private programs: Record<
-    'mesh' | 'pick' | 'line' | 'edge' | 'gtao' | 'blur' | 'composite',
+    | 'mesh'
+    | 'pickFace'
+    | 'pickEdge'
+    | 'pickVertex'
+    | 'line'
+    | 'edge'
+    | 'vertex'
+    | 'gtao'
+    | 'blur'
+    | 'composite',
     Program
   >
   private screen: WebGLVertexArrayObject
@@ -55,12 +72,13 @@ export class Viewer {
   private volumeMesh?: GpuVolumeMesh
   private showMeshLines = true
   private picking = false
-  private hover: number | null = null
-  private selected: number[] = []
-  private faceState = new Uint8Array()
-  private faceCount = 0
-  private faceTextureSize: [number, number] = [1, 1]
-  private faceTexture?: WebGLTexture
+  private hover: EntityTarget | null = null
+  private selected: EntitySelection = { type: 'face', ids: [] }
+  private entityState = new Uint8Array()
+  private stateCount: Record<EntityType, number> = { face: 0, edge: 0, vertex: 0 }
+  private stateOffset: Record<EntityType, number> = { face: 0, edge: 0, vertex: 0 }
+  private entityTextureSize: [number, number] = [1, 1]
+  private entityTexture?: WebGLTexture
   private box?: [number[], number[]]
   private frame = 0
   private lost = false
@@ -71,7 +89,7 @@ export class Viewer {
 
   constructor(
     private canvas: HTMLCanvasElement,
-    private onSelect: (id: number | null, toggle: boolean) => void,
+    private onSelect: (target: EntityTarget | null, toggle: boolean) => void,
   ) {
     const gl = canvas.getContext('webgl2', {
       antialias: false,
@@ -82,9 +100,12 @@ export class Viewer {
     this.gl = gl
     this.programs = {
       mesh: this.program(meshVert, meshFrag),
-      pick: this.program(meshVert, pickFrag),
+      pickFace: this.program(meshVert, pickFrag),
+      pickEdge: this.program(edgeVert, pickFrag),
+      pickVertex: this.program(vertexVert, pickFrag),
       line: this.program(lineVert, lineFrag),
       edge: this.program(edgeVert, edgeFrag),
+      vertex: this.program(vertexVert, vertexFrag),
       gtao: this.program(screenVert, gtaoFrag),
       blur: this.program(screenVert, blurFrag),
       composite: this.program(screenVert, compositeFrag),
@@ -120,7 +141,7 @@ export class Viewer {
         gl.vertexAttribIPointer(location, size, GL.UNSIGNED_INT, 0, 0)
       else gl.vertexAttribPointer(location, size, GL.FLOAT, false, 0, 0)
     }
-    const vaos = [gl.createVertexArray(), gl.createVertexArray()]
+    const vaos = [gl.createVertexArray(), gl.createVertexArray(), gl.createVertexArray()]
     gl.bindVertexArray(vaos[0]!)
     attribute(0, mesh.positions, 3)
     attribute(1, mesh.normals, 3)
@@ -133,27 +154,45 @@ export class Viewer {
       gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
       gl.vertexAttribDivisor(location, 1)
     }
+    buffer(GL.ARRAY_BUFFER, mesh.edgeIds)
+    gl.enableVertexAttribArray(2)
+    gl.vertexAttribIPointer(2, 1, GL.UNSIGNED_INT, 8, 0)
+    gl.vertexAttribDivisor(2, 1)
+    gl.bindVertexArray(vaos[2]!)
+    attribute(0, mesh.vertexPositions, 3)
+    gl.vertexAttribDivisor(0, 1)
     gl.bindVertexArray(null)
     this.mesh = {
       vaos,
       buffers,
       indexCount: mesh.indices.length,
       edgeCount: mesh.edgePositions.length / 6,
+      vertexCount: mesh.vertexPositions.length / 3,
     }
-    this.faceCount = mesh.faceCount
+    this.stateCount = {
+      face: mesh.faceCount,
+      edge: mesh.edgeCount,
+      vertex: mesh.vertexPositions.length / 3,
+    }
+    this.stateOffset = {
+      face: 0,
+      edge: mesh.faceCount,
+      vertex: mesh.faceCount + mesh.edgeCount,
+    }
+    const count = mesh.faceCount + mesh.edgeCount + this.stateCount.vertex
     const maxSize = gl.getParameter(GL.MAX_TEXTURE_SIZE) as number
-    const width = Math.max(1, Math.min(mesh.faceCount, maxSize))
-    const height = Math.max(1, Math.ceil(mesh.faceCount / width))
-    this.faceState = new Uint8Array(width * height)
-    this.faceTextureSize = [width, height]
-    this.faceTexture = gl.createTexture()
-    gl.bindTexture(GL.TEXTURE_2D, this.faceTexture)
+    const width = Math.max(1, Math.min(count, maxSize))
+    const height = Math.max(1, Math.ceil(count / width))
+    this.entityState = new Uint8Array(width * height)
+    this.entityTextureSize = [width, height]
+    this.entityTexture = gl.createTexture()
+    gl.bindTexture(GL.TEXTURE_2D, this.entityTexture)
     gl.texStorage2D(GL.TEXTURE_2D, 1, GL.R8UI, width, height)
     gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.NEAREST)
     gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.NEAREST)
     this.hover = null
-    this.selected = []
-    this.updateFaceState()
+    this.selected = { type: 'face', ids: [] }
+    this.updateEntityState()
     this.box = bounds(mesh.positions)
     this.fit()
   }
@@ -206,12 +245,12 @@ export class Viewer {
     if (this.picking === picking) return
     this.picking = picking
     this.hover = null
-    this.updateFaceState()
+    this.updateEntityState()
   }
 
-  setSelection(ids: number[]) {
-    this.selected = [...ids]
-    this.updateFaceState()
+  setSelection(selection: EntitySelection) {
+    this.selected = { type: selection.type, ids: [...selection.ids] }
+    this.updateEntityState()
   }
 
   dispose() {
@@ -329,25 +368,33 @@ export class Viewer {
     this.request()
   }
 
-  private updateFaceState() {
-    if (!this.faceTexture) return
-    this.faceState.fill(0)
+  private updateEntityState() {
+    if (!this.entityTexture) return
+    this.entityState.fill(0)
     if (this.picking) {
-      for (const id of this.selected) if (id >= 0 && id < this.faceCount) this.faceState[id] = 2
-      if (this.hover !== null && this.faceState[this.hover] === 0) this.faceState[this.hover] = 1
+      const selectedOffset = this.stateOffset[this.selected.type]
+      for (const id of this.selected.ids)
+        if (id >= 0 && id < this.stateCount[this.selected.type])
+          this.entityState[selectedOffset + id] = 2
+      if (this.hover) {
+        const { type, id } = this.hover
+        const index = this.stateOffset[type] + id
+        if (id >= 0 && id < this.stateCount[type] && this.entityState[index] === 0)
+          this.entityState[index] = 1
+      }
     }
     const gl = this.gl
-    gl.bindTexture(GL.TEXTURE_2D, this.faceTexture)
+    gl.bindTexture(GL.TEXTURE_2D, this.entityTexture)
     gl.pixelStorei(GL.UNPACK_ALIGNMENT, 1)
     gl.texSubImage2D(
       GL.TEXTURE_2D,
       0,
       0,
       0,
-      ...this.faceTextureSize,
+      ...this.entityTextureSize,
       GL.RED_INTEGER,
       GL.UNSIGNED_BYTE,
-      this.faceState,
+      this.entityState,
     )
     gl.pixelStorei(GL.UNPACK_ALIGNMENT, 4)
     this.request()
@@ -382,7 +429,7 @@ export class Viewer {
     }
 
     gl.enable(GL.DEPTH_TEST)
-    let u = use(p.mesh, { uFaceState: this.faceTexture! })
+    let u = use(p.mesh, { uEntityState: this.entityTexture! })
     gl.uniformMatrix4fv(u.uView!, false, view)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
     gl.uniform3f(u.uUp!, view[8]!, view[9]!, view[10]!)
@@ -413,13 +460,26 @@ export class Viewer {
     }
     gl.enable(GL.BLEND)
     gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
-    u = use(p.edge, {})
+    gl.depthFunc(GL.LEQUAL)
+    u = use(p.edge, { uEntityState: this.entityTexture! })
     gl.uniformMatrix4fv(u.uView!, false, view)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
     gl.uniform2f(u.uViewport!, w, h)
     gl.uniform1f(u.uWidth!, lineWidth)
+    gl.uniform1ui(u.uStateOffset!, this.stateOffset.edge)
     gl.bindVertexArray(mesh.vaos[1]!)
     gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
+    if (this.picking) {
+      u = use(p.vertex, { uEntityState: this.entityTexture! })
+      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniformMatrix4fv(u.uProj!, false, proj)
+      gl.uniform2f(u.uViewport!, w, h)
+      gl.uniform1f(u.uWidth!, 6 * devicePixelRatio)
+      gl.uniform1ui(u.uStateOffset!, this.stateOffset.vertex)
+      gl.bindVertexArray(mesh.vaos[2]!)
+      gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
+    }
+    gl.depthFunc(GL.LESS)
     gl.disable(GL.BLEND)
     gl.depthMask(true)
     gl.disable(GL.DEPTH_TEST)
@@ -457,8 +517,8 @@ export class Viewer {
   private freeMesh() {
     this.mesh?.vaos.forEach((v) => this.gl.deleteVertexArray(v))
     this.mesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
-    this.gl.deleteTexture(this.faceTexture ?? null)
-    this.faceTexture = undefined
+    this.gl.deleteTexture(this.entityTexture ?? null)
+    this.entityTexture = undefined
     this.mesh = undefined
   }
 
@@ -473,8 +533,8 @@ export class Viewer {
     return [((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2] as const
   }
 
-  private pick(x: number, y: number): number | null {
-    const { gl, targets, mesh } = this
+  private pick(x: number, y: number): EntityTarget | null {
+    const { gl, targets, mesh, programs: p } = this
     if (!targets || !mesh) return null
     const { width: w, height: h } = this.canvas
     const [nx, ny] = this.ndc(x, y)
@@ -487,23 +547,51 @@ export class Viewer {
     gl.enable(GL.DEPTH_TEST)
     gl.clearBufferuiv(GL.COLOR, 0, new Uint32Array(4))
     gl.clear(GL.DEPTH_BUFFER_BIT)
-    const u = this.programs.pick.u
-    gl.useProgram(this.programs.pick.program)
-    gl.uniformMatrix4fv(u.uView!, false, this.camera.view())
-    gl.uniformMatrix4fv(u.uProj!, false, this.camera.projection()[0])
+    const view = this.camera.view()
+    const proj = this.camera.projection()[0]
+    let u = p.pickFace.u
+    gl.useProgram(p.pickFace.program)
+    gl.uniformMatrix4fv(u.uView!, false, view)
+    gl.uniformMatrix4fv(u.uProj!, false, proj)
+    gl.uniform1ui(u.uType!, 0)
     gl.bindVertexArray(mesh.vaos[0]!)
     gl.drawElements(GL.TRIANGLES, mesh.indexCount, GL.UNSIGNED_INT, 0)
+
+    gl.depthFunc(GL.LEQUAL)
+    u = p.pickEdge.u
+    gl.useProgram(p.pickEdge.program)
+    gl.uniformMatrix4fv(u.uView!, false, view)
+    gl.uniformMatrix4fv(u.uProj!, false, proj)
+    gl.uniform2f(u.uViewport!, w, h)
+    gl.uniform1f(u.uWidth!, 6 * devicePixelRatio)
+    gl.uniform1ui(u.uType!, 1)
+    gl.bindVertexArray(mesh.vaos[1]!)
+    gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
+
+    u = p.pickVertex.u
+    gl.useProgram(p.pickVertex.program)
+    gl.uniformMatrix4fv(u.uView!, false, view)
+    gl.uniformMatrix4fv(u.uProj!, false, proj)
+    gl.uniform2f(u.uViewport!, w, h)
+    gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)
+    gl.uniform1ui(u.uType!, 2)
+    gl.bindVertexArray(mesh.vaos[2]!)
+    gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
+    gl.depthFunc(GL.LESS)
+
     const pixel = new Uint32Array(4)
     gl.readPixels(px, py, 1, 1, GL.RGBA_INTEGER, GL.UNSIGNED_INT, pixel)
     gl.bindFramebuffer(GL.FRAMEBUFFER, null)
     gl.disable(GL.DEPTH_TEST)
-    return pixel[0] ? pixel[0]! - 1 : null
+    const value = pixel[0]!
+    if (!value) return null
+    return { type: ENTITY_TYPES[value >>> 30]!, id: (value & 0x3fffffff) - 1 }
   }
 
-  private setHover(id: number | null) {
-    if (this.hover === id) return
-    this.hover = id
-    this.updateFaceState()
+  private setHover(target: EntityTarget | null) {
+    if (this.hover?.type === target?.type && this.hover?.id === target?.id) return
+    this.hover = target
+    this.updateEntityState()
   }
 
   private listen() {
