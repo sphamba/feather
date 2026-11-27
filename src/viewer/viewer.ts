@@ -12,6 +12,7 @@ import screenVert from './shaders/screen.vert.glsl?raw'
 import gtaoFrag from './shaders/gtao.frag.glsl?raw'
 
 const GL = WebGL2RenderingContext
+const stacked = window.matchMedia('(max-width: 960px)')
 
 const span = (p: [number, number][]) => Math.hypot(p[0]![0] - p[1]![0], p[0]![1] - p[1]![1])
 
@@ -299,7 +300,7 @@ export class Viewer {
     const view = this.camera.view()
     const [proj, invProj] = this.camera.projection()
     const radius = this.camera.radius * 0.15
-    const lineWidth = 2 * devicePixelRatio
+    const lineWidth = (stacked.matches ? 2 : 4) * devicePixelRatio
     const indexCount = volumeMesh?.indexCount ?? mesh.indexCount
     const use = (program: Program, textures: Record<string, WebGLTexture>) => {
       gl.useProgram(program.program)
@@ -341,6 +342,8 @@ export class Viewer {
       gl.drawElements(GL.LINES, volumeMesh.lineCount, GL.UNSIGNED_INT, 0)
       gl.disable(GL.BLEND)
     }
+    gl.enable(GL.BLEND)
+    gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
     u = use(p.edge, {})
     gl.uniformMatrix4fv(u.uView!, false, view)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
@@ -348,6 +351,7 @@ export class Viewer {
     gl.uniform1f(u.uWidth!, lineWidth)
     gl.bindVertexArray(mesh.vaos[1]!)
     gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
+    gl.disable(GL.BLEND)
     gl.depthMask(true)
     gl.disable(GL.DEPTH_TEST)
 

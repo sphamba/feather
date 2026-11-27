@@ -20,8 +20,9 @@ void main() {
   vec2 corner = CORNERS[gl_VertexID];
   float along = corner.x * 2.0 - 1.0;
   vec4 p = corner.x > 0.0 ? pb : pa;
-  vec2 offset = (vec2(-d.y, d.x) * corner.y + d * along) * uWidth / uViewport;
+  vec2 offset = (vec2(-d.y, d.x) * corner.y + d * along) * (0.5 * uWidth + 1.0) * (2.0 / uViewport);
   gl_Position = vec4(p.xy + offset * p.w, p.zw);
   vLength = 2.0 * len / uWidth;
-  vLocal = vec2(corner.x * vLength + along, corner.y);
+  float pad = (0.5 * uWidth + 1.0) / (0.5 * uWidth);
+  vLocal = vec2(corner.x * vLength + along * pad, corner.y * pad);
 }
