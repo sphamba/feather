@@ -11,7 +11,7 @@ let viewer: Viewer | undefined
 const result = computed(() => p.result as Result | null)
 const field = computed(() => p.field as ResultField)
 const maximum = computed(() =>
-  field.value === 'stress' ? (result.value?.maxVonMises ?? 0) : (result.value?.maxBend ?? 0),
+  field.value === 'stress' ? (result.value?.maxVonMises ?? 0) : (result.value?.maxDeformation ?? 0),
 )
 const ramp = computed(() => resultGradient(field.value, p.bands))
 
@@ -29,7 +29,7 @@ function updateResults() {
   viewer?.setDeformation(
     deformationScale(p.volumeMesh.positions, value.fields.displacement, p.scale),
   )
-  viewer?.setResultMarker(field.value === 'stress' ? value.maxVonMisesAt : value.maxBendAt)
+  viewer?.setResultMarker(field.value === 'stress' ? value.maxVonMisesAt : value.maxDeformationAt)
 }
 
 function updateSupportsAndLoads() {
@@ -104,7 +104,7 @@ function drop(e: DragEvent) {
     <p v-if="!p.part" class="empty">Drop an STL file here</p>
     <p v-else-if="HINTS[p.step]" class="hint">{{ HINTS[p.step] }}</p>
     <div v-if="p.step === 4 && result" class="legend">
-      <b>{{ field === 'stress' ? 'Von Mises stress (MPa)' : 'Displacement (mm)' }}</b>
+      <b>{{ field === 'stress' ? 'Von Mises stress (MPa)' : 'Deformation (mm)' }}</b>
       <div class="ramp" :style="{ background: ramp }" />
       <div class="ends">
         <span>0</span><span v-if="!p.bands">{{ fmt(maximum / 2) }}</span

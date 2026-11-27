@@ -63,10 +63,10 @@ const generatedMesh = () => ({
 
 const solution = (): SolutionData => ({
   displacement: new Float32Array([30, 0, -20, 60, 0, 0, 0, 0, 0, 0, 0, 0]),
-  bend: new Float32Array([3, 6, 0, 0]),
+  deformation: new Float32Array([3, 6, 0, 0]),
   stress: new Float32Array([1, 2, 3, 4]),
-  maxBend: 6,
-  maxBendAt: [30, 40, 50],
+  maxDeformation: 6,
+  maxDeformationAt: [30, 40, 50],
   maxVonMises: 4,
   maxVonMisesAt: [60, 70, 80],
   iterations: 50,
@@ -403,13 +403,13 @@ it('keeps size checks separate and gates later steps on support checks', async (
   expect(p.canGo(3)).toBe(true)
   expect(p.canGo(4)).toBe(false)
   p.result = {
-    maxBend: 1,
-    maxBendAt: [0, 0, 0],
+    maxDeformation: 1,
+    maxDeformationAt: [0, 0, 0],
     maxVonMises: 1,
     maxVonMisesAt: [0, 0, 0],
     fields: {
       displacement: new Float32Array(),
-      bend: new Float32Array(),
+      deformation: new Float32Array(),
       stress: new Float32Array(),
     },
   }
@@ -516,7 +516,7 @@ it('solves only when the setup is complete, and clears the result on change', as
   core.solvePart.mockResolvedValue(solution())
   await p.runSolve()
   expect(p.step).toBe(4)
-  expect(p.result?.maxBend).toBe(6)
+  expect(p.result?.maxDeformation).toBe(6)
   expect(p.solve.error).toBe('')
   p.loads[0]!.value = 2
   await nextTick()
@@ -573,17 +573,17 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(p.solve).toMatchObject({ running: false, progress: 1, stage: 'Done', error: '' })
   expect(isReactive(p.result)).toBe(false)
   expect(p.result).toMatchObject({
-    maxBend: 6,
-    maxBendAt: [3, 4, 5],
+    maxDeformation: 6,
+    maxDeformationAt: [3, 4, 5],
     maxVonMises: 4,
     maxVonMisesAt: [6, 7, 8],
   })
   expect(p.result!.fields.displacement).toEqual(
     new Float32Array([3, 0, -2, 6, 0, 0, 0, 0, 0, 0, 0, 0]),
   )
-  expect(p.result!.fields.bend).toBe(returned.bend)
+  expect(p.result!.fields.deformation).toBe(returned.deformation)
   expect(p.result!.fields.stress).toBe(returned.stress)
-  expect(p.summaries[4]).toBe('6 mm max bend, 4 MPa max stress')
+  expect(p.summaries[4]).toBe('6 mm max deformation, 4 MPa max stress')
 })
 
 it('cancels a solve and ignores a late result from the cancelled request', async () => {
@@ -605,8 +605,8 @@ it('cancels a solve and ignores a late result from the cancelled request', async
 
   await p.runSolve()
   const current = p.result
-  expect(current?.maxBend).toBe(6)
-  finish({ ...solution(), maxBend: 100 })
+  expect(current?.maxDeformation).toBe(6)
+  finish({ ...solution(), maxDeformation: 100 })
   await cancelled
   expect(p.result).toBe(current)
   expect(p.solve.error).toBe('')

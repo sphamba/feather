@@ -6,7 +6,7 @@ import SegmentedControl from '../SegmentedControl.vue'
 const p = useProjectStore()
 const fields = [
   ['stress', 'Stress'],
-  ['bend', 'Bend'],
+  ['deformation', 'Deformation'],
 ] as const
 const colorModes = [
   ['continuous', 'Continuous'],
@@ -18,19 +18,14 @@ const colorMode = computed<'continuous' | 'bands'>({
     p.bands = value === 'bands' ? 10 : 0
   },
 })
-
-function clampBands() {
-  const value = Math.round(Number(p.bands))
-  p.bands = Number.isFinite(value) ? Math.min(20, Math.max(2, value)) : 10
-}
 </script>
 
 <template>
   <template v-if="p.result">
     <dl class="stats">
       <div>
-        <dt>Maximum bend</dt>
-        <dd>{{ fmt(p.result.maxBend) }} mm</dd>
+        <dt>Maximum deformation</dt>
+        <dd>{{ fmt(p.result.maxDeformation) }} mm</dd>
       </div>
       <div>
         <dt>Maximum von Mises</dt>
@@ -45,16 +40,8 @@ function clampBands() {
         <SegmentedControl v-model="colorMode" :options="colorModes" label="Color scale" />
       </div>
       <div v-if="p.bands" class="row">
-        <label class="help" for="bands">Number of bands</label>
-        <input
-          id="bands"
-          v-model.number="p.bands"
-          type="number"
-          min="2"
-          max="20"
-          step="1"
-          @change="clampBands"
-        />
+        <label class="help" for="bands">Number of bands: {{ p.bands }}</label>
+        <input id="bands" v-model.number="p.bands" type="range" min="2" max="20" step="1" />
       </div>
       <div class="row">
         <label class="help" for="scale">Deformation scale</label>

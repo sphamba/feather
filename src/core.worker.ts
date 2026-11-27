@@ -15,10 +15,10 @@ function toSolution(solution: Solution): SolutionData {
   try {
     return {
       displacement: solution.displacement,
-      bend: solution.bend,
+      deformation: solution.deformation,
       stress: solution.stress,
-      maxBend: solution.maxBend,
-      maxBendAt: [...solution.maxBendAt] as [number, number, number],
+      maxDeformation: solution.maxDeformation,
+      maxDeformationAt: [...solution.maxDeformationAt] as [number, number, number],
       maxVonMises: solution.maxVonMises,
       maxVonMisesAt: [...solution.maxVonMisesAt] as [number, number, number],
       iterations: solution.iterations,

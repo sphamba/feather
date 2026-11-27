@@ -7,10 +7,10 @@ use crate::mesh::Point;
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 
 pub struct Post {
-    pub bend: Vec<f64>,
+    pub deformation: Vec<f64>,
     pub stress: Vec<f64>,
-    pub max_bend: f64,
-    pub max_bend_at: Point,
+    pub max_deformation: f64,
+    pub max_deformation_at: Point,
     pub max_von_mises: f64,
     pub max_von_mises_at: Point,
 }
@@ -39,19 +39,19 @@ pub fn post_process(
 ) -> Post {
     assert_eq!(displacement.len(), 3 * nodes.len());
     let d = isotropic_d(material[0], material[1]);
-    let mut bend = Vec::with_capacity(nodes.len());
-    let mut max_bend = 0.0_f64;
-    let mut max_bend_at = [0.0; 3];
+    let mut deformation = Vec::with_capacity(nodes.len());
+    let mut max_deformation = 0.0_f64;
+    let mut max_deformation_at = [0.0; 3];
     for (node, &position) in nodes.iter().enumerate() {
         let value = (0..3)
             .map(|component| displacement[3 * node + component].powi(2))
             .sum::<f64>()
             .sqrt();
-        if value > max_bend {
-            max_bend = value;
-            max_bend_at = position;
+        if value > max_deformation {
+            max_deformation = value;
+            max_deformation_at = position;
         }
-        bend.push(value);
+        deformation.push(value);
     }
 
     let mut sums = vec![0.0; nodes.len()];
@@ -102,10 +102,10 @@ pub fn post_process(
         .collect();
 
     Post {
-        bend,
+        deformation,
         stress,
-        max_bend,
-        max_bend_at,
+        max_deformation,
+        max_deformation_at,
         max_von_mises,
         max_von_mises_at,
     }

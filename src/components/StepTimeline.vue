@@ -21,7 +21,7 @@ const PREVIEW = [
   'Filament, print direction, infill and walls.',
   'Where it is held and what pushes on it.',
   'Automatic checks, then the test.',
-  'Weak points, bend and tips.',
+  'Weak points, deformation and tips.',
 ]
 
 const pop = ref<{ step: number; left: number; top: number } | null>(null)

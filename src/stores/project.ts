@@ -62,7 +62,7 @@ export const FILAMENTS = [
   {
     id: 'TPU',
     color: '#f05d8a',
-    note: 'Rubber-like. Bends a lot before it breaks.',
+    note: 'Rubber-like. Deforms a lot before it breaks.',
     E: 30,
     nu: 0.49,
     density: 1220,
@@ -70,7 +70,7 @@ export const FILAMENTS = [
 ]
 export const DIRECTIONS = ['+Z', '−Z', '+X', '−X', '+Y', '−Y']
 export const PATTERNS = ['Gyroid', 'Grid', 'Cubic', 'Triangles', 'Lines']
-export const SUPPORT_KINDS = { fixed: 'Fixed', rests: 'Rests on' }
+export const SUPPORT_KINDS = { fixed: 'Fixed', rests: 'Resting' }
 export const LOAD_KINDS = {
   force: { label: 'Force', unit: 'N', value: 10 },
   pressure: { label: 'Pressure', unit: 'kPa', value: 100 },
@@ -119,12 +119,12 @@ export type Load = {
 )
 export interface ResultFields {
   displacement: Float32Array
-  bend: Float32Array
+  deformation: Float32Array
   stress: Float32Array
 }
 export interface Result {
-  maxBend: number
-  maxBendAt: [number, number, number]
+  maxDeformation: number
+  maxDeformationAt: [number, number, number]
   maxVonMises: number
   maxVonMisesAt: [number, number, number]
   fields: ResultFields
@@ -426,7 +426,7 @@ export const useProjectStore = defineStore('project', () => {
     `${plural(supports.value.length, 'support')}, ${plural(loads.value.length, 'load')}`,
     '',
     result.value
-      ? `${fmt(result.value.maxBend)} mm max bend, ${fmt(result.value.maxVonMises)} MPa max stress`
+      ? `${fmt(result.value.maxDeformation)} mm max deformation, ${fmt(result.value.maxVonMises)} MPa max stress`
       : '',
   ])
   const details = computed<[string, string][][]>(() => [
@@ -608,13 +608,13 @@ export const useProjectStore = defineStore('project', () => {
       const at = (point: [number, number, number]) =>
         point.map((value) => value / input.scale) as [number, number, number]
       result.value = markRaw({
-        maxBend: solution.maxBend,
-        maxBendAt: at(solution.maxBendAt),
+        maxDeformation: solution.maxDeformation,
+        maxDeformationAt: at(solution.maxDeformationAt),
         maxVonMises: solution.maxVonMises,
         maxVonMisesAt: at(solution.maxVonMisesAt),
         fields: {
           displacement,
-          bend: solution.bend,
+          deformation: solution.deformation,
           stress: solution.stress,
         },
       })

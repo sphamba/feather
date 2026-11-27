@@ -186,10 +186,10 @@ impl VolumeMesh {
 #[wasm_bindgen]
 pub struct Solution {
     displacement: Vec<f32>,
-    bend: Vec<f32>,
+    deformation: Vec<f32>,
     stress: Vec<f32>,
-    max_bend: f64,
-    max_bend_at: Vec<f64>,
+    max_deformation: f64,
+    max_deformation_at: Vec<f64>,
     max_von_mises: f64,
     max_von_mises_at: Vec<f64>,
     iterations: u32,
@@ -203,8 +203,8 @@ impl Solution {
     }
 
     #[wasm_bindgen(getter)]
-    pub fn bend(&self) -> Vec<f32> {
-        self.bend.clone()
+    pub fn deformation(&self) -> Vec<f32> {
+        self.deformation.clone()
     }
 
     #[wasm_bindgen(getter)]
@@ -212,14 +212,14 @@ impl Solution {
         self.stress.clone()
     }
 
-    #[wasm_bindgen(getter, js_name = maxBend)]
-    pub fn max_bend(&self) -> f64 {
-        self.max_bend
+    #[wasm_bindgen(getter, js_name = maxDeformation)]
+    pub fn max_deformation(&self) -> f64 {
+        self.max_deformation
     }
 
-    #[wasm_bindgen(getter, js_name = maxBendAt)]
-    pub fn max_bend_at(&self) -> Vec<f64> {
-        self.max_bend_at.clone()
+    #[wasm_bindgen(getter, js_name = maxDeformationAt)]
+    pub fn max_deformation_at(&self) -> Vec<f64> {
+        self.max_deformation_at.clone()
     }
 
     #[wasm_bindgen(getter, js_name = maxVonMises)]
@@ -382,7 +382,7 @@ impl Part {
             |mesh| mesh.surface_nodes,
         );
         let mut surface_displacement = Vec::with_capacity(3 * surface_nodes.len());
-        let mut bend = Vec::with_capacity(surface_nodes.len());
+        let mut deformation = Vec::with_capacity(surface_nodes.len());
         let mut stress = Vec::with_capacity(surface_nodes.len());
         for node in surface_nodes {
             let node = node as usize;
@@ -391,15 +391,15 @@ impl Part {
                     .iter()
                     .map(|&value| value as f32),
             );
-            bend.push(post.bend[node] as f32);
+            deformation.push(post.deformation[node] as f32);
             stress.push(post.stress[node] as f32);
         }
         Ok(Solution {
             displacement: surface_displacement,
-            bend,
+            deformation,
             stress,
-            max_bend: post.max_bend,
-            max_bend_at: post.max_bend_at.to_vec(),
+            max_deformation: post.max_deformation,
+            max_deformation_at: post.max_deformation_at.to_vec(),
             max_von_mises: post.max_von_mises,
             max_von_mises_at: post.max_von_mises_at.to_vec(),
             iterations,
@@ -651,15 +651,15 @@ mod tests {
                 None,
             )
             .unwrap();
-        assert_eq!(solution.bend().len(), surface_count);
+        assert_eq!(solution.deformation().len(), surface_count);
         assert_eq!(solution.stress().len(), surface_count);
         assert_eq!(solution.displacement().len(), 3 * surface_count);
         assert!(solution.displacement().iter().all(|v| v.is_finite()));
         assert!(solution.stress().iter().all(|v| v.is_finite()));
-        assert!(solution.max_bend() > 0.0);
+        assert!(solution.max_deformation() > 0.0);
         assert!(
             solution
-                .max_bend_at()
+                .max_deformation_at()
                 .iter()
                 .all(|&value| { value.abs() < 1e-10 || (value.abs() - 10.0).abs() < 1e-10 })
         );

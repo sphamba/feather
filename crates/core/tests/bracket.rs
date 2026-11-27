@@ -102,12 +102,17 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
     .unwrap();
     let result = post_process(&fe.nodes, &fe.tets, &displacement, material);
     assert!(displacement.iter().all(|value| value.is_finite()));
-    assert!(result.bend.iter().all(|value| value.is_finite()));
+    assert!(result.deformation.iter().all(|value| value.is_finite()));
     assert!(result.stress.iter().all(|value| value.is_finite()));
-    assert!(!result.bend.is_empty());
-    assert!(result.max_bend > 0.0 && result.max_bend.is_finite());
+    assert!(!result.deformation.is_empty());
+    assert!(result.max_deformation > 0.0 && result.max_deformation.is_finite());
     assert!(result.max_von_mises.is_finite());
-    assert!(result.max_bend_at.iter().all(|value| value.is_finite()));
+    assert!(
+        result
+            .max_deformation_at
+            .iter()
+            .all(|value| value.is_finite())
+    );
     assert!(
         result
             .max_von_mises_at
@@ -118,7 +123,7 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
         "bracket: fixed face {fixed}, loaded face {loaded}, axis {axis}, {} TET4, {} TET10 nodes, {iterations} reported iterations, max |u|={} mm, max Mises={} MPa, {:?}",
         linear.tets.len(),
         fe.nodes.len(),
-        result.max_bend,
+        result.max_deformation,
         result.max_von_mises,
         started.elapsed()
     );

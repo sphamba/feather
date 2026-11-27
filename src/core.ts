@@ -17,10 +17,10 @@ export interface SolveInput {
 
 export interface SolutionData {
   displacement: Float32Array
-  bend: Float32Array
+  deformation: Float32Array
   stress: Float32Array
-  maxBend: number
-  maxBendAt: [number, number, number]
+  maxDeformation: number
+  maxDeformationAt: [number, number, number]
   maxVonMises: number
   maxVonMisesAt: [number, number, number]
   iterations: number
