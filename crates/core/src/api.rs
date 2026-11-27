@@ -1,7 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wasm_bindgen::prelude::*;
 
+use crate::fem::loads::Load;
+use crate::fem::post::post_process;
+use crate::fem::solve_linear;
+use crate::fem::supports::Supports;
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, RenderMesh, render_surface};
 use crate::mesh::tet10::{Tet10Mesh, tet10};
@@ -14,6 +18,11 @@ extern "C" {
 
     #[wasm_bindgen(method, structural, js_name = call)]
     fn call(this: &MeshProgress, this_arg: &JsValue, stage: &str, pass: u32);
+
+    pub type SolveProgress;
+
+    #[wasm_bindgen(method, structural, js_name = call)]
+    fn report(this: &SolveProgress, this_arg: &JsValue, stage: &str, iteration: u32, residual: f64);
 }
 
 #[wasm_bindgen]
@@ -30,6 +39,8 @@ pub struct VolumeMesh {
     surface_positions: Vec<f32>,
     surface_normals: Vec<f32>,
     surface_indices: Vec<u32>,
+    /// Volume mesh node for each render surface vertex.
+    surface_nodes: Vec<u32>,
     tets: Vec<u32>,
     boundary_triangles: Vec<u32>,
     boundary_edges: Vec<u32>,
@@ -49,6 +60,24 @@ impl VolumeMesh {
             surface_face_ids.extend([id; 4]);
         }
         let surface = render_surface(&mesh.nodes, &surface_triangles, &surface_face_ids);
+        let node_by_position: BTreeMap<_, _> = mesh
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(node, position)| {
+                (
+                    position.map(|value| value as f32).map(f32::to_bits),
+                    node as u32,
+                )
+            })
+            .collect();
+        let surface_nodes = surface
+            .positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|position| node_by_position[&position.map(f32::to_bits)])
+            .collect();
         let mut edges = BTreeSet::new();
         for &[a, b, c, ab, bc, ca] in &mesh.faces {
             for (u, v) in [(a, ab), (ab, b), (b, bc), (bc, c), (c, ca), (ca, a)] {
@@ -60,6 +89,7 @@ impl VolumeMesh {
             surface_positions: surface.positions,
             surface_normals: surface.normals,
             surface_indices: surface.indices,
+            surface_nodes,
             tets: mesh.tets.iter().flatten().copied().collect(),
             boundary_triangles: mesh.faces.iter().flatten().copied().collect(),
             boundary_edges: edges.into_iter().flatten().collect(),
@@ -100,6 +130,11 @@ impl VolumeMesh {
     #[wasm_bindgen(getter, js_name = surfaceIndices)]
     pub fn surface_indices(&self) -> Vec<u32> {
         self.surface_indices.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = surfaceNodes)]
+    pub fn surface_nodes(&self) -> Vec<u32> {
+        self.surface_nodes.clone()
     }
 
     #[wasm_bindgen(getter)]
@@ -149,6 +184,61 @@ impl VolumeMesh {
 }
 
 #[wasm_bindgen]
+pub struct Solution {
+    displacement: Vec<f32>,
+    bend: Vec<f32>,
+    stress: Vec<f32>,
+    max_bend: f64,
+    max_bend_at: Vec<f64>,
+    max_von_mises: f64,
+    max_von_mises_at: Vec<f64>,
+    iterations: u32,
+}
+
+#[wasm_bindgen]
+impl Solution {
+    #[wasm_bindgen(getter)]
+    pub fn displacement(&self) -> Vec<f32> {
+        self.displacement.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn bend(&self) -> Vec<f32> {
+        self.bend.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn stress(&self) -> Vec<f32> {
+        self.stress.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = maxBend)]
+    pub fn max_bend(&self) -> f64 {
+        self.max_bend
+    }
+
+    #[wasm_bindgen(getter, js_name = maxBendAt)]
+    pub fn max_bend_at(&self) -> Vec<f64> {
+        self.max_bend_at.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = maxVonMises)]
+    pub fn max_von_mises(&self) -> f64 {
+        self.max_von_mises
+    }
+
+    #[wasm_bindgen(getter, js_name = maxVonMisesAt)]
+    pub fn max_von_mises_at(&self) -> Vec<f64> {
+        self.max_von_mises_at.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn iterations(&self) -> u32 {
+        self.iterations
+    }
+}
+
+#[wasm_bindgen]
 pub fn load_stl(bytes: &[u8]) -> Result<Part, JsError> {
     let geometry = Geometry::from_mesh(parse(bytes)?);
     let render = geometry.render();
@@ -184,6 +274,136 @@ impl Part {
         let result = VolumeMesh::from_tet10(&fe, linear.passes);
         self.fe = Some(fe);
         Ok(result)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn solve(
+        &mut self,
+        material: Vec<f64>,
+        gravity: Vec<f64>,
+        scale: f64,
+        fixed_faces: Vec<u32>,
+        fixed_edges: Vec<u32>,
+        fixed_vertices: Vec<u32>,
+        rests_on_faces: Vec<u32>,
+        load_faces: Vec<u32>,
+        load_offsets: Vec<u32>,
+        load_values: Vec<f64>,
+        callback: Option<SolveProgress>,
+    ) -> Result<Solution, JsError> {
+        if material.len() != 3 || gravity.len() != 3 {
+            return Err(JsError::new("Material and gravity must have 3 values."));
+        }
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(JsError::new("The unit scale must be positive."));
+        }
+        if !load_values.len().is_multiple_of(4) || load_offsets.len() != load_values.len() / 4 {
+            return Err(JsError::new("Invalid load array lengths."));
+        }
+        if load_offsets.first().is_some_and(|&offset| offset != 0)
+            || load_offsets
+                .windows(2)
+                .any(|offsets| offsets[0] > offsets[1])
+            || load_offsets
+                .last()
+                .is_some_and(|&offset| offset as usize > load_faces.len())
+        {
+            return Err(JsError::new("Invalid load face offsets."));
+        }
+        let loads = load_offsets
+            .iter()
+            .enumerate()
+            .map(|(index, &offset)| {
+                let start = offset as usize;
+                let end = load_offsets
+                    .get(index + 1)
+                    .map_or(load_faces.len(), |&end| end as usize);
+                let values = &load_values[4 * index..4 * index + 4];
+                let faces = load_faces[start..end].to_vec();
+                match values[0] {
+                    0.0 => Ok(Load::Pressure {
+                        faces,
+                        p: values[1],
+                    }),
+                    1.0 => Ok(Load::Force {
+                        faces,
+                        f: [values[1], values[2], values[3]],
+                    }),
+                    _ => Err(JsError::new("Load kind must be 0 or 1.")),
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let supports = Supports {
+            fixed_faces,
+            fixed_edges,
+            fixed_vertices,
+            rests_on_faces,
+        };
+        let generated = if self.fe.is_none() {
+            Some(self.mesh(None)?)
+        } else {
+            None
+        };
+        let fe = self.fe.as_ref().unwrap();
+        let nodes = fe
+            .nodes
+            .iter()
+            .map(|position| position.map(|value| scale * value))
+            .collect::<Vec<_>>();
+        let mut iterations = 0;
+        let mut progress = |iteration: usize, residual: f64| {
+            iterations = iteration as u32;
+            if let Some(callback) = &callback {
+                callback.report(&JsValue::UNDEFINED, "Solve", iteration as u32, residual);
+            }
+        };
+        let displacement = solve_linear(
+            &nodes,
+            &fe.tets,
+            &fe.faces,
+            &fe.face_ids,
+            &fe.locks,
+            Some(&self.geometry),
+            [material[0], material[1], material[2]],
+            [gravity[0], gravity[1], gravity[2]],
+            &supports,
+            &loads,
+            &mut progress,
+        )
+        .map_err(|error| JsError::new(&error))?;
+        let post = post_process(
+            &nodes,
+            &fe.tets,
+            &displacement,
+            [material[0], material[1], material[2]],
+        );
+        let surface_nodes = generated.map_or_else(
+            || VolumeMesh::from_tet10(fe, 0).surface_nodes,
+            |mesh| mesh.surface_nodes,
+        );
+        let mut surface_displacement = Vec::with_capacity(3 * surface_nodes.len());
+        let mut bend = Vec::with_capacity(surface_nodes.len());
+        let mut stress = Vec::with_capacity(surface_nodes.len());
+        for node in surface_nodes {
+            let node = node as usize;
+            surface_displacement.extend(
+                displacement[3 * node..3 * node + 3]
+                    .iter()
+                    .map(|&value| value as f32),
+            );
+            bend.push(post.bend[node] as f32);
+            stress.push(post.stress[node] as f32);
+        }
+        Ok(Solution {
+            displacement: surface_displacement,
+            bend,
+            stress,
+            max_bend: post.max_bend,
+            max_bend_at: post.max_bend_at.to_vec(),
+            max_von_mises: post.max_von_mises,
+            max_von_mises_at: post.max_von_mises_at.to_vec(),
+            iterations,
+        })
     }
 
     #[wasm_bindgen(getter)]
@@ -369,12 +589,80 @@ mod tests {
         assert_eq!(mesh.node_tags.len(), 2 * mesh.node_count() as usize);
         assert_eq!(mesh.boundary_face_ids, vec![0; 16]);
         assert_eq!(mesh.surface_indices.len(), 4 * 3 * 4);
+        let volume_positions = mesh.positions.as_chunks::<3>().0;
+        for (&node, position) in mesh
+            .surface_nodes
+            .iter()
+            .zip(mesh.surface_positions.as_chunks::<3>().0)
+        {
+            assert_eq!(position, &volume_positions[node as usize]);
+        }
         assert_eq!(mesh.warnings[0], "test warning");
         assert_eq!(mesh.warnings.len(), 2);
         assert_eq!(mesh.passes, 3);
         assert_eq!(mesh.node_count(), 10);
         assert_eq!(mesh.tet_count(), 1);
         assert_outward(&source, &mesh);
+    }
+
+    #[test]
+    fn scaled_part_solve_returns_surface_fields() {
+        let mut source = fixture(
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            vec![[0, 1, 2, 3]],
+        );
+        source.boundary_face_ids = vec![0, 1, 2, 3];
+        let geometry = Geometry {
+            mesh: Mesh {
+                vertices: vec![],
+                triangles: vec![],
+            },
+            triangle_face: vec![],
+            faces: vec![],
+            edges: vec![],
+            vertices: vec![],
+        };
+        let fe = tet10(&source, &geometry, &Bvh::new(&geometry.mesh));
+        let surface_count = VolumeMesh::from_tet10(&fe, 0).surface_positions.len() / 3;
+        let render = geometry.render();
+        let mut part = Part {
+            geometry,
+            render,
+            bvh: None,
+            fe: Some(fe),
+        };
+        let solution = part
+            .solve(
+                vec![2000.0, 0.3, 0.0],
+                vec![0.0; 3],
+                10.0,
+                vec![0],
+                vec![],
+                vec![],
+                vec![],
+                vec![3],
+                vec![0],
+                vec![1.0, 0.0, 0.0, 1.0],
+                None,
+            )
+            .unwrap();
+        assert_eq!(solution.bend().len(), surface_count);
+        assert_eq!(solution.stress().len(), surface_count);
+        assert_eq!(solution.displacement().len(), 3 * surface_count);
+        assert!(solution.displacement().iter().all(|v| v.is_finite()));
+        assert!(solution.stress().iter().all(|v| v.is_finite()));
+        assert!(solution.max_bend() > 0.0);
+        assert!(
+            solution
+                .max_bend_at()
+                .iter()
+                .all(|&value| { value.abs() < 1e-10 || (value.abs() - 10.0).abs() < 1e-10 })
+        );
     }
 
     #[test]
@@ -417,6 +705,7 @@ mod tests {
         }));
         assert_eq!(mesh.boundary_face_ids, vec![0; 24]);
         assert_eq!(mesh.surface_indices.len(), 6 * 4 * 3);
+        assert_eq!(mesh.surface_nodes.len() * 3, mesh.surface_positions.len());
         assert_eq!(mesh.node_count(), 14);
         assert_eq!(mesh.tet_count(), 2);
         assert_outward(&source, &mesh);

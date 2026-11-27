@@ -1,8 +1,17 @@
 import { defineStore } from 'pinia'
 import { computed, markRaw, reactive, ref, watch } from 'vue'
-import { loadStl, meshPart, type GeneratedMesh, type PartMesh } from '@/core'
+import {
+  cancelSolve,
+  loadStl,
+  meshPart,
+  solvePart,
+  type GeneratedMesh,
+  type PartMesh,
+  type SolveInput,
+} from '@/core'
 import { bounds, faceAreas, faceSamples, type FaceSample } from '@/mesh'
 import { checkRigidBody } from '@/rigid'
+import type { ResultField } from '@/viewer/result'
 
 export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Check & solve', 'Results']
 
@@ -10,12 +19,54 @@ export const UNITS = { mm: 1, cm: 10, m: 1000, inch: 25.4 }
 export type Unit = keyof typeof UNITS
 
 export const FILAMENTS = [
-  { id: 'PLA', color: '#2f9e8f', note: 'Stiff and easy to print. It gets soft above 55 °C.' },
-  { id: 'PETG', color: '#5aa9e6', note: 'Tougher than PLA. Good layer adhesion.' },
-  { id: 'ABS', color: '#e0e3e6', note: 'Resists heat up to 90 °C. Can warp during the print.' },
-  { id: 'Nylon', color: '#efe6cf', note: 'Tough and flexible. Absorbs water from the air.' },
-  { id: 'PC', color: '#cfe3f2', note: 'Very strong and resists heat. Difficult to print.' },
-  { id: 'TPU', color: '#f05d8a', note: 'Rubber-like. Bends a lot before it breaks.' },
+  {
+    id: 'PLA',
+    color: '#2f9e8f',
+    note: 'Stiff and easy to print. It gets soft above 55 °C.',
+    E: 2900,
+    nu: 0.36,
+    density: 1240,
+  },
+  {
+    id: 'PETG',
+    color: '#5aa9e6',
+    note: 'Tougher than PLA. Good layer adhesion.',
+    E: 1600,
+    nu: 0.38,
+    density: 1270,
+  },
+  {
+    id: 'ABS',
+    color: '#e0e3e6',
+    note: 'Resists heat up to 90 °C. Can warp during the print.',
+    E: 1900,
+    nu: 0.35,
+    density: 1040,
+  },
+  {
+    id: 'Nylon',
+    color: '#efe6cf',
+    note: 'Tough and flexible. Absorbs water from the air.',
+    E: 1200,
+    nu: 0.4,
+    density: 1040,
+  },
+  {
+    id: 'PC',
+    color: '#cfe3f2',
+    note: 'Very strong and resists heat. Difficult to print.',
+    E: 2000,
+    nu: 0.37,
+    density: 1200,
+  },
+  {
+    id: 'TPU',
+    color: '#f05d8a',
+    note: 'Rubber-like. Bends a lot before it breaks.',
+    E: 30,
+    nu: 0.49,
+    density: 1220,
+  },
 ]
 export const DIRECTIONS = ['+Z', '−Z', '+X', '−X', '+Y', '−Y']
 export const PATTERNS = ['Gyroid', 'Grid', 'Cubic', 'Triangles', 'Lines']
@@ -46,12 +97,17 @@ export type Load = {
   | { kind: 'pressure'; unit: 'kPa' | 'MPa'; sense: 'push' | 'pull' }
   | { kind: 'force'; unit: 'N' | 'kg'; direction: [number, number, number] }
 )
+export interface ResultFields {
+  displacement: Float32Array
+  bend: Float32Array
+  stress: Float32Array
+}
 export interface Result {
-  safetyFactor: number
   maxBend: number
+  maxBendAt: [number, number, number]
   maxVonMises: number
-  weakest: string
-  cause: string
+  maxVonMisesAt: [number, number, number]
+  fields: ResultFields
 }
 
 export function loadResultant(
@@ -176,10 +232,63 @@ export function validateSupportOrLoad(item: Support | Load): string {
   return ''
 }
 
+function makeSolveInput(
+  supports: Support[],
+  loads: Load[],
+  axes: number[],
+  unit: Unit,
+  filamentId: string,
+  selfWeight: boolean,
+): SolveInput {
+  const supportIds = (kind: SupportKind, type: SupportTarget['type']) =>
+    new Uint32Array(
+      supports
+        .filter((support) => support.kind === kind && support.target.type === type)
+        .flatMap((support) => support.target.ids),
+    )
+  const material = FILAMENTS.find((item) => item.id === filamentId) ?? FILAMENTS[0]!
+  const loadFaces = loads.flatMap((load) => load.faceIds)
+  const loadOffsets: number[] = []
+  const loadValues: number[] = []
+  let offset = 0
+  for (const load of loads) {
+    loadOffsets.push(offset)
+    offset += load.faceIds.length
+    if (load.kind === 'pressure') {
+      const pressure =
+        load.value * (load.unit === 'kPa' ? 0.001 : 1) * (load.sense === 'push' ? -1 : 1)
+      loadValues.push(0, pressure, 0, 0)
+    } else {
+      const direction = usageToPart(load.direction, axes)
+      const magnitude = Math.hypot(...direction)
+      const force = load.value * (load.unit === 'kg' ? 9.81 : 1)
+      loadValues.push(1, ...direction.map((value) => (value / magnitude) * force))
+    }
+  }
+  return {
+    material: new Float64Array([material.E, material.nu, material.density * 1e-12]),
+    gravity: new Float64Array(selfWeight ? usageToPart([0, 0, -9810], axes) : [0, 0, 0]),
+    scale: UNITS[unit],
+    fixedFaces: supportIds('fixed', 'face'),
+    fixedEdges: supportIds('fixed', 'edge'),
+    fixedVertices: supportIds('fixed', 'vertex'),
+    restsOnFaces: supportIds('rests', 'face'),
+    loadFaces: new Uint32Array(loadFaces),
+    loadOffsets: new Uint32Array(loadOffsets),
+    loadValues: new Float64Array(loadValues),
+  }
+}
+
 export const useProjectStore = defineStore('project', () => {
   const step = ref(0)
 
-  const part = ref<{ name: string; triangles: number; size: number[]; mesh: PartMesh } | null>(null)
+  const part = ref<{
+    name: string
+    triangles: number
+    size: number[]
+    mesh: PartMesh
+    bytes: Uint8Array
+  } | null>(null)
   const error = ref('')
   const unit = ref<Unit>('mm')
   const axes = ref([0, 1, 2])
@@ -198,6 +307,7 @@ export const useProjectStore = defineStore('project', () => {
   let nextId = 1
   let importId = 0
   let meshId = 0
+  let solveId = 0
 
   const accuracy = ref<Accuracy>('normal')
   const volumeMesh = ref<GeneratedMesh | null>(null)
@@ -207,25 +317,15 @@ export const useProjectStore = defineStore('project', () => {
   const meshError = ref('')
   const showMeshLines = ref(true)
   const meshWarnings = computed(() => volumeMesh.value?.warnings ?? [])
-  const solve = reactive({ running: false, progress: 0, stage: '' })
+  const solve = reactive({ running: false, progress: 0, stage: '', error: '' })
   const result = ref<Result | null>(null)
-  const field = ref<'weak' | 'bend'>('weak')
+  const field = ref<ResultField>('stress')
   const scale = ref(5)
 
   const sizeMm = computed(
     () => part.value && axes.value.map((i) => part.value!.size[i]! * UNITS[unit.value]),
   )
   const wallThickness = computed(() => walls.value * lineWidth.value)
-  const verdict = computed(() => {
-    const sf = result.value?.safetyFactor
-    return sf === undefined
-      ? ''
-      : sf >= 1.5
-        ? 'Strong enough'
-        : sf >= 1
-          ? 'Near the limit'
-          : 'Will break'
-  })
   const loadText = (l: Load) => `${LOAD_KINDS[l.kind].label}, ${fmt(l.value)} ${l.unit}`
   const resultant = (load: Load) =>
     loadResultant(load, part.value?.mesh ?? null, axes.value, unit.value)
@@ -296,7 +396,9 @@ export const useProjectStore = defineStore('project', () => {
     `${filament.value}, ${infill.value} % ${pattern.value.toLowerCase()}, ${fmt(wallThickness.value)} mm walls`,
     `${plural(supports.value.length, 'support')}, ${plural(loads.value.length, 'load')}`,
     `${ACCURACIES[accuracy.value]} accuracy`,
-    verdict.value,
+    result.value
+      ? `${fmt(result.value.maxBend)} mm max bend, ${fmt(result.value.maxVonMises)} MPa max stress`
+      : '',
   ])
   const details = computed<[string, string][][]>(() => [
     part.value
@@ -330,8 +432,9 @@ export const useProjectStore = defineStore('project', () => {
     meshError.value = ''
   }
 
-  async function generateMesh() {
+  async function generateMesh(onProgress?: ((stage: string, pass: number) => void) | PointerEvent) {
     if (!part.value || meshing.value) return
+    const reportProgress = typeof onProgress === 'function' ? onProgress : undefined
     const id = ++meshId
     volumeMesh.value = null
     meshError.value = ''
@@ -343,11 +446,12 @@ export const useProjectStore = defineStore('project', () => {
         if (id !== meshId) return
         meshStage.value = stage
         meshPass.value = pass
+        reportProgress?.(stage, pass)
       })
       if (id !== meshId) return
       volumeMesh.value = markRaw(mesh)
     } catch (e) {
-      if (id === meshId)
+      if (id === meshId && !(e instanceof Error && e.name === 'AbortError'))
         meshError.value = `The mesh cannot be made: ${e instanceof Error ? e.message : e}.`
     } finally {
       if (id === meshId) meshing.value = false
@@ -356,12 +460,19 @@ export const useProjectStore = defineStore('project', () => {
 
   async function importBytes(name: string, bytes: Uint8Array) {
     const id = ++importId
+    const retainedBytes = bytes.slice()
     try {
       const mesh = await loadStl(bytes)
       if (id !== importId) return
       const [lo, hi] = bounds(mesh.positions)
       const size = hi.map((h, i) => h - lo[i]!)
-      part.value = { name, triangles: mesh.indices.length / 3, size, mesh: markRaw(mesh) }
+      part.value = {
+        name,
+        triangles: mesh.indices.length / 3,
+        size,
+        mesh: markRaw(mesh),
+        bytes: markRaw(retainedBytes),
+      }
       clearVolumeMesh()
       supports.value = []
       loads.value = []
@@ -369,7 +480,7 @@ export const useProjectStore = defineStore('project', () => {
       axes.value = [0, 1, 2]
       error.value = ''
     } catch (e) {
-      if (id === importId)
+      if (id === importId && !(e instanceof Error && e.name === 'AbortError'))
         error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
     }
   }
@@ -419,26 +530,75 @@ export const useProjectStore = defineStore('project', () => {
     if (load) Object.assign(load, update, { id })
   }
 
-  // Placeholder solve with fixed results. Replace with the WebAssembly solver in a Web Worker.
-  function runSolve() {
-    const stages = ['Making the mesh', 'Load step 1 of 8', 'Load step 4 of 8', 'Load step 8 of 8']
-    Object.assign(solve, { running: true, progress: 0, stage: stages[0] })
-    let i = 0
-    const timer = setInterval(() => {
-      i++
-      Object.assign(solve, { progress: i / stages.length, stage: stages[i] ?? 'Done' })
-      if (i < stages.length) return
-      clearInterval(timer)
-      solve.running = false
-      result.value = {
-        safetyFactor: 1.2,
-        maxBend: 0.9,
-        maxVonMises: 24.1,
-        weakest: 'Inner corner',
-        cause: 'Layer adhesion',
+  async function runSolve() {
+    if (!canSolve.value || solve.running || meshing.value) return
+    const id = ++solveId
+    Object.assign(solve, {
+      running: true,
+      progress: 0,
+      stage: volumeMesh.value ? 'Solve' : 'Making the mesh',
+      error: '',
+    })
+    result.value = null
+    try {
+      if (!volumeMesh.value) {
+        await generateMesh((stage) => {
+          if (id === solveId) solve.stage = `Mesh: ${stage}`
+        })
+        if (id !== solveId) return
+        if (!volumeMesh.value) {
+          solve.error = meshError.value || 'The mesh cannot be made.'
+          return
+        }
       }
+      const input = makeSolveInput(
+        supports.value,
+        loads.value,
+        axes.value,
+        unit.value,
+        filament.value,
+        selfWeight.value,
+      )
+      const solution = await solvePart(input, (iteration, residual) => {
+        if (id !== solveId) return
+        solve.stage = `Solve iteration ${iteration}`
+        solve.progress = Number.isFinite(residual)
+          ? residual <= 0
+            ? 1
+            : Math.min(1, Math.max(0, -Math.log10(residual) / 8))
+          : 0
+      })
+      if (id !== solveId) return
+      const displacement = new Float32Array(solution.displacement.length)
+      for (let i = 0; i < displacement.length; i++)
+        displacement[i] = solution.displacement[i]! / input.scale
+      const at = (point: [number, number, number]) =>
+        point.map((value) => value / input.scale) as [number, number, number]
+      result.value = markRaw({
+        maxBend: solution.maxBend,
+        maxBendAt: at(solution.maxBendAt),
+        maxVonMises: solution.maxVonMises,
+        maxVonMisesAt: at(solution.maxVonMisesAt),
+        fields: {
+          displacement,
+          bend: solution.bend,
+          stress: solution.stress,
+        },
+      })
+      Object.assign(solve, { progress: 1, stage: 'Done' })
       step.value = 4
-    }, 400)
+    } catch (e) {
+      if (id === solveId && !(e instanceof Error && e.name === 'AbortError'))
+        solve.error = `The solve failed: ${e instanceof Error ? e.message : e}.`
+    } finally {
+      if (id === solveId) solve.running = false
+    }
+  }
+
+  function stopSolve() {
+    solveId++
+    cancelSolve()
+    Object.assign(solve, { running: false, progress: 0, stage: '', error: '' })
   }
 
   watch(supportChecks, (current) => {
@@ -461,9 +621,17 @@ export const useProjectStore = defineStore('project', () => {
       selfWeight,
       accuracy,
     ],
-    () => (result.value = null),
+    () => {
+      result.value = null
+      solveId++
+      if (solve.running) {
+        cancelSolve()
+        Object.assign(solve, { running: false, progress: 0, stage: '', error: '' })
+      }
+    },
     {
       deep: true,
+      flush: 'sync',
     },
   )
 
@@ -497,7 +665,6 @@ export const useProjectStore = defineStore('project', () => {
     scale,
     sizeMm,
     wallThickness,
-    verdict,
     checks,
     supportChecks,
     canSolve,
@@ -519,5 +686,6 @@ export const useProjectStore = defineStore('project', () => {
     updateSupport,
     updateLoad,
     runSolve,
+    stopSolve,
   }
 })

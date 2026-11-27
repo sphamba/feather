@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { initSync } from '@wasm'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { isReactive, nextTick } from 'vue'
+import type { SolutionData, SolveInput } from '@/core'
 import { faceAreas, faceSamples, type GeneratedMesh, type PartMesh } from '@/mesh'
 import {
   loadArrows,
@@ -16,6 +17,14 @@ import {
 
 const core = vi.hoisted(() => ({
   meshPart: vi.fn<(onProgress?: (stage: string, pass: number) => void) => Promise<GeneratedMesh>>(),
+  solvePart:
+    vi.fn<
+      (
+        input: SolveInput,
+        onProgress?: (iteration: number, residual: number) => void,
+      ) => Promise<SolutionData>
+    >(),
+  cancelSolve: vi.fn<() => void>(),
 }))
 
 vi.mock('@/core', async () => {
@@ -24,6 +33,8 @@ vi.mock('@/core', async () => {
   return {
     loadStl: async (bytes: Uint8Array) => toMesh(load_stl(bytes)),
     meshPart: core.meshPart,
+    solvePart: core.solvePart,
+    cancelSolve: core.cancelSolve,
   }
 })
 
@@ -31,6 +42,8 @@ beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg
 beforeEach(() => {
   setActivePinia(createPinia())
   core.meshPart.mockReset()
+  core.solvePart.mockReset()
+  core.cancelSolve.mockReset()
 })
 
 const cube = () => new Uint8Array(readFileSync('assets/cube_ascii.stl'))
@@ -47,6 +60,27 @@ const generatedMesh = () => ({
   nodeTags: new Uint32Array(8),
   boundaryFaceIds: new Uint32Array(1),
 })
+
+const solution = (): SolutionData => ({
+  displacement: new Float32Array([30, 0, -20, 60, 0, 0, 0, 0, 0, 0, 0, 0]),
+  bend: new Float32Array([3, 6, 0, 0]),
+  stress: new Float32Array([1, 2, 3, 4]),
+  maxBend: 6,
+  maxBendAt: [30, 40, 50],
+  maxVonMises: 4,
+  maxVonMisesAt: [60, 70, 80],
+  iterations: 50,
+})
+
+async function readyForSolve() {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addLoad('force', [1])
+  core.meshPart.mockResolvedValue(generatedMesh())
+  await p.generateMesh()
+  return p
+}
 
 it('imports an STL file and converts the size to mm', async () => {
   const p = useProjectStore()
@@ -351,7 +385,17 @@ it('keeps size checks separate and gates later steps on support checks', async (
   p.addLoad('force', [1])
   expect(p.canGo(3)).toBe(true)
   expect(p.canGo(4)).toBe(false)
-  p.result = { safetyFactor: 2, maxBend: 1, maxVonMises: 1, weakest: '', cause: '' }
+  p.result = {
+    maxBend: 1,
+    maxBendAt: [0, 0, 0],
+    maxVonMises: 1,
+    maxVonMisesAt: [0, 0, 0],
+    fields: {
+      displacement: new Float32Array(),
+      bend: new Float32Array(),
+      stress: new Float32Array(),
+    },
+  }
   expect(p.canGo(4)).toBe(true)
 
   p.updateLoad(p.loads[0]!.id, { faceIds: [0] })
@@ -445,19 +489,118 @@ it('swaps the other two axes when the part turns', () => {
 })
 
 it('solves only when the setup is complete, and clears the result on change', async () => {
-  vi.useFakeTimers()
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   expect(p.canSolve).toBe(false)
   p.addSupport('fixed', { type: 'face', ids: [0] })
   p.addLoad('force', [1])
   expect(p.canSolve).toBe(true)
-  p.runSolve()
-  vi.runAllTimers()
+  core.meshPart.mockResolvedValue(generatedMesh())
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
   expect(p.step).toBe(4)
-  expect(p.verdict).toBe('Near the limit')
+  expect(p.result?.maxBend).toBe(6)
+  expect(p.solve.error).toBe('')
   p.loads[0]!.value = 2
   await nextTick()
   expect(p.result).toBeNull()
-  vi.useRealTimers()
+})
+
+it('builds the flat solve request and converts the solution to file units', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.unit = 'cm'
+  p.filament = 'PETG'
+  p.turn(0)
+  p.selfWeight = true
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addSupport('fixed', { type: 'edge', ids: [2] })
+  p.addSupport('fixed', { type: 'vertex', ids: [3] })
+  p.addSupport('rests', { type: 'face', ids: [4] })
+  p.addLoad('force', [1])
+  p.updateLoad(p.loads[0]!.id, { unit: 'kg', value: 2, direction: [0, 0, -2] })
+  p.addLoad('pressure', [2, 3])
+  core.meshPart.mockImplementation(async (onProgress) => {
+    onProgress?.('Stuffing', 2)
+    return generatedMesh()
+  })
+  const returned = solution()
+  core.solvePart.mockImplementation(async (_input, onProgress) => {
+    expect(p.solve.stage).toBe('Mesh: Stuffing')
+    onProgress?.(0, 10)
+    expect(p.solve.progress).toBe(0)
+    onProgress?.(50, 0.01)
+    expect(p.solve.stage).toBe('Solve iteration 50')
+    expect(p.solve.progress).toBe(0.25)
+    onProgress?.(100, 0)
+    expect(p.solve.progress).toBe(1)
+    return returned
+  })
+
+  await p.runSolve()
+
+  expect(core.meshPart).toHaveBeenCalledTimes(1)
+  const input = core.solvePart.mock.calls[0]![0]
+  expect(input.scale).toBe(10)
+  expect(input.material).toEqual(new Float64Array([1600, 0.38, 1270e-12]))
+  expect(input.gravity).toEqual(new Float64Array([0, -9810, 0]))
+  expect(input.fixedFaces).toEqual(new Uint32Array([0]))
+  expect(input.fixedEdges).toEqual(new Uint32Array([2]))
+  expect(input.fixedVertices).toEqual(new Uint32Array([3]))
+  expect(input.restsOnFaces).toEqual(new Uint32Array([4]))
+  expect(input.loadFaces).toEqual(new Uint32Array([1, 2, 3]))
+  expect(input.loadOffsets).toEqual(new Uint32Array([0, 1]))
+  expect(input.loadValues).toEqual(new Float64Array([1, 0, -19.62, 0, 0, -0.1, 0, 0]))
+  expect(p.field).toBe('stress')
+  expect(p.step).toBe(4)
+  expect(p.solve).toMatchObject({ running: false, progress: 1, stage: 'Done', error: '' })
+  expect(isReactive(p.result)).toBe(false)
+  expect(p.result).toMatchObject({
+    maxBend: 6,
+    maxBendAt: [3, 4, 5],
+    maxVonMises: 4,
+    maxVonMisesAt: [6, 7, 8],
+  })
+  expect(p.result!.fields.displacement).toEqual(
+    new Float32Array([3, 0, -2, 6, 0, 0, 0, 0, 0, 0, 0, 0]),
+  )
+  expect(p.result!.fields.bend).toBe(returned.bend)
+  expect(p.result!.fields.stress).toBe(returned.stress)
+  expect(p.summaries[4]).toBe('6 mm max bend, 4 MPa max stress')
+})
+
+it('cancels a solve and ignores a late result from the cancelled request', async () => {
+  const p = await readyForSolve()
+  let finish!: (value: SolutionData) => void
+  core.solvePart
+    .mockImplementationOnce(
+      () =>
+        new Promise<SolutionData>((resolve) => {
+          finish = resolve
+        }),
+    )
+    .mockResolvedValueOnce(solution())
+  const cancelled = p.runSolve()
+  await vi.waitFor(() => expect(core.solvePart).toHaveBeenCalledTimes(1))
+  p.stopSolve()
+  expect(core.cancelSolve).toHaveBeenCalledTimes(1)
+  expect(p.solve).toMatchObject({ running: false, progress: 0, stage: '', error: '' })
+
+  await p.runSolve()
+  const current = p.result
+  expect(current?.maxBend).toBe(6)
+  finish({ ...solution(), maxBend: 100 })
+  await cancelled
+  expect(p.result).toBe(current)
+  expect(p.solve.error).toBe('')
+})
+
+it('reports solve errors and clears the busy state', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockRejectedValue(new Error('PCG did not converge'))
+  await p.runSolve()
+  expect(p.solve.running).toBe(false)
+  expect(p.solve.error).toContain('PCG did not converge')
+  expect(p.result).toBeNull()
+  expect(p.step).not.toBe(4)
 })

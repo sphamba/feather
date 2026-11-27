@@ -45,9 +45,14 @@ const accuracies = Object.entries(ACCURACIES) as [Accuracy, string][]
     <p class="help">More accuracy takes more time and memory.</p>
   </div>
   <div class="field">
-    <button class="btn go" :disabled="!p.canSolve || p.solve.running" @click="p.runSolve">
+    <button
+      class="btn go"
+      :disabled="!p.canSolve || p.meshing || p.solve.running"
+      @click="p.runSolve"
+    >
       Run the test
     </button>
+    <button v-if="p.solve.running" class="btn ghost" @click="p.stopSolve">Stop</button>
     <div
       class="bar"
       role="progressbar"
@@ -58,6 +63,7 @@ const accuracies = Object.entries(ACCURACIES) as [Accuracy, string][]
       <i :style="{ width: `${p.solve.progress * 100}%` }" />
     </div>
     <p class="help" aria-live="polite">{{ p.solve.stage }}</p>
+    <p v-if="p.solve.error" class="error" role="alert">{{ p.solve.error }}</p>
   </div>
 </template>
 

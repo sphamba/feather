@@ -2,29 +2,78 @@ import type { GeneratedMesh, PartMesh } from './mesh'
 
 export type { GeneratedMesh, PartMesh } from './mesh'
 
+export interface SolveInput {
+  material: Float64Array
+  gravity: Float64Array
+  scale: number
+  fixedFaces: Uint32Array
+  fixedEdges: Uint32Array
+  fixedVertices: Uint32Array
+  restsOnFaces: Uint32Array
+  loadFaces: Uint32Array
+  loadOffsets: Uint32Array
+  loadValues: Float64Array
+}
+
+export interface SolutionData {
+  displacement: Float32Array
+  bend: Float32Array
+  stress: Float32Array
+  maxBend: number
+  maxBendAt: [number, number, number]
+  maxVonMises: number
+  maxVonMisesAt: [number, number, number]
+  iterations: number
+}
+
+type MeshProgress = { stage: string; pass: number }
+type SolveProgress = { stage: 'Solve'; iteration: number; residual: number }
+type Progress = MeshProgress | SolveProgress
+
 type Response = {
   mesh?: PartMesh
   volumeMesh?: GeneratedMesh
+  solution?: SolutionData
   error?: string
-  progress?: { stage: string; pass: number }
+  progress?: Progress
 }
 type Pending = {
+  worker: Worker
   resolve: (response: Response) => void
   reject: (error: Error) => void
-  onProgress?: (stage: string, pass: number) => void
+  onProgress?: (progress: Progress) => void
 }
-type Request = { type: 'load'; bytes: Uint8Array } | { type: 'mesh' }
+type Request =
+  | { type: 'load'; bytes: Uint8Array }
+  | { type: 'mesh' }
+  | ({ type: 'solve' } & SolveInput)
 
 const pending = new Map<number, Pending>()
 let worker: Worker | undefined
+let loadedWorker: Worker | undefined
+let retainedBytes: Uint8Array | undefined
 let nextId = 0
+
+function cancelledError() {
+  const error = new Error('The operation was cancelled.')
+  error.name = 'AbortError'
+  return error
+}
+
+function rejectPending(error: Error, source?: Worker) {
+  for (const [id, p] of pending) {
+    if (source && p.worker !== source) continue
+    pending.delete(id)
+    p.reject(error)
+  }
+}
 
 function start() {
   const w = new Worker(new URL('./core.worker.ts', import.meta.url), { type: 'module' })
   w.addEventListener('message', ({ data }: MessageEvent<Response & { id: number }>) => {
     const p = pending.get(data.id)
     if (data.progress) {
-      p?.onProgress?.(data.progress.stage, data.progress.pass)
+      p?.onProgress?.(data.progress)
       return
     }
     pending.delete(data.id)
@@ -32,35 +81,96 @@ function start() {
     else p?.resolve(data)
   })
   w.addEventListener('error', (e) => {
-    for (const p of pending.values()) p.reject(new Error(e.message || 'The core did not start'))
-    pending.clear()
+    if (worker === w) worker = undefined
+    if (loadedWorker === w) loadedWorker = undefined
+    rejectPending(new Error(e.message || 'The core did not start'), w)
   })
   return w
 }
 
-function request(
+function send(
+  target: Worker,
   message: Request,
   transfer: Transferable[] = [],
-  onProgress?: (stage: string, pass: number) => void,
+  onProgress?: (progress: Progress) => void,
 ): Promise<Response> {
-  worker ??= start()
   const id = nextId++
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject, onProgress })
-    worker!.postMessage({ ...message, id }, transfer)
+    pending.set(id, { worker: target, resolve, reject, onProgress })
+    try {
+      target.postMessage({ ...message, id }, transfer)
+    } catch (error) {
+      pending.delete(id)
+      reject(error instanceof Error ? error : new Error(String(error)))
+    }
   })
 }
 
+async function loaded() {
+  const target = (worker ??= start())
+  if (loadedWorker === target) return target
+  if (!retainedBytes) throw new Error('Import a part first.')
+  const bytes = retainedBytes.slice()
+  const response = await send(target, { type: 'load', bytes }, [bytes.buffer as ArrayBuffer])
+  if (!response.mesh) throw new Error(response.error ?? 'The core did not return the part.')
+  if (worker !== target) throw cancelledError()
+  loadedWorker = target
+  return target
+}
+
+async function request(
+  message: Exclude<Request, { type: 'load' }>,
+  transfer: Transferable[] = [],
+  onProgress?: (progress: Progress) => void,
+): Promise<Response> {
+  const target = await loaded()
+  if (worker !== target) throw cancelledError()
+  return send(target, message, transfer, onProgress)
+}
+
+function arrayBuffers(value: object) {
+  const buffers = new Set<ArrayBuffer>()
+  for (const item of Object.values(value))
+    if (ArrayBuffer.isView(item)) buffers.add(item.buffer as ArrayBuffer)
+  return [...buffers]
+}
+
 export async function loadStl(bytes: Uint8Array): Promise<PartMesh> {
-  const response = await request({ type: 'load', bytes }, [bytes.buffer as ArrayBuffer])
+  const retained = bytes.slice()
+  const target = (worker ??= start())
+  const response = await send(target, { type: 'load', bytes }, [bytes.buffer as ArrayBuffer])
   if (!response.mesh) throw new Error('The core did not return the part.')
+  if (worker !== target) throw cancelledError()
+  retainedBytes = retained
+  loadedWorker = target
   return response.mesh
 }
 
 export async function meshPart(
   onProgress?: (stage: string, pass: number) => void,
 ): Promise<GeneratedMesh> {
-  const response = await request({ type: 'mesh' }, [], onProgress)
+  const response = await request({ type: 'mesh' }, [], (progress) => {
+    if ('pass' in progress) onProgress?.(progress.stage, progress.pass)
+  })
   if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
   return response.volumeMesh
+}
+
+export async function solvePart(
+  input: SolveInput,
+  onProgress?: (iteration: number, residual: number) => void,
+): Promise<SolutionData> {
+  const response = await request({ type: 'solve', ...input }, arrayBuffers(input), (progress) => {
+    if ('iteration' in progress) onProgress?.(progress.iteration, progress.residual)
+  })
+  if (!response.solution) throw new Error('The core did not return a solution.')
+  return response.solution
+}
+
+export function cancelSolve() {
+  const target = worker
+  worker = undefined
+  loadedWorker = undefined
+  target?.terminate()
+  rejectPending(cancelledError())
 }

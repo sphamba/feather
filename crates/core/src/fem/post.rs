@@ -1,0 +1,170 @@
+use crate::fem::elastic::isotropic_d;
+use crate::fem::element::{tet10_det_j, tet10_stresses};
+use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
+use crate::fem::shape::tet10_values;
+use crate::mesh::Point;
+
+const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+
+pub struct Post {
+    pub bend: Vec<f64>,
+    pub stress: Vec<f64>,
+    pub max_bend: f64,
+    pub max_bend_at: Point,
+    pub max_von_mises: f64,
+    pub max_von_mises_at: Point,
+}
+
+fn von_mises(stress: [f64; 6]) -> f64 {
+    (0.5 * ((stress[0] - stress[1]).powi(2)
+        + (stress[1] - stress[2]).powi(2)
+        + (stress[2] - stress[0]).powi(2))
+        + 3.0 * (stress[3].powi(2) + stress[4].powi(2) + stress[5].powi(2)))
+    .sqrt()
+}
+
+fn corner_values(quadrature: [f64; 4]) -> [f64; 4] {
+    // The four values fit a linear barycentric field, docs/fem_linear.md section 10.
+    let a = TET10_POINTS[0][0];
+    let b = 1.0 - 3.0 * a;
+    let sum = quadrature.iter().sum::<f64>();
+    quadrature.map(|value| (value - a * sum) / (b - a))
+}
+
+pub fn post_process(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    displacement: &[f64],
+    material: [f64; 3],
+) -> Post {
+    assert_eq!(displacement.len(), 3 * nodes.len());
+    let d = isotropic_d(material[0], material[1]);
+    let mut bend = Vec::with_capacity(nodes.len());
+    let mut max_bend = 0.0_f64;
+    let mut max_bend_at = [0.0; 3];
+    for (node, &position) in nodes.iter().enumerate() {
+        let value = (0..3)
+            .map(|component| displacement[3 * node + component].powi(2))
+            .sum::<f64>()
+            .sqrt();
+        if value > max_bend {
+            max_bend = value;
+            max_bend_at = position;
+        }
+        bend.push(value);
+    }
+
+    let mut sums = vec![0.0; nodes.len()];
+    let mut weights = vec![0.0; nodes.len()];
+    let mut max_von_mises = 0.0_f64;
+    let mut max_von_mises_at = [0.0; 3];
+    for tet in tets {
+        let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
+        let local_displacement: [f64; 30] =
+            std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
+        let quadrature = tet10_stresses(&positions, &d, &local_displacement).map(von_mises);
+        let values = corner_values(quadrature);
+        let mut volume = 0.0;
+        for (index, (&natural, weight)) in TET10_POINTS.iter().zip(TET10_WEIGHTS).enumerate() {
+            volume += tet10_det_j(&positions, natural) * weight;
+            if quadrature[index] > max_von_mises {
+                max_von_mises = quadrature[index];
+                let shape = tet10_values(natural[0], natural[1], natural[2]);
+                max_von_mises_at = std::array::from_fn(|component| {
+                    positions
+                        .iter()
+                        .zip(shape)
+                        .map(|(position, value)| value * position[component])
+                        .sum()
+                });
+            }
+        }
+        for corner in 0..4 {
+            sums[tet[corner] as usize] += volume * values[corner];
+            weights[tet[corner] as usize] += volume;
+        }
+        for (local, &[a, b]) in EDGES.iter().enumerate() {
+            let node = tet[local + 4] as usize;
+            sums[node] += volume * 0.5 * (values[a] + values[b]);
+            weights[node] += volume;
+        }
+    }
+    let stress = sums
+        .into_iter()
+        .zip(weights)
+        .map(|(sum, weight)| {
+            if weight > 0.0 {
+                (sum / weight).max(0.0)
+            } else {
+                0.0
+            }
+        })
+        .collect();
+
+    Post {
+        bend,
+        stress,
+        max_bend,
+        max_bend_at,
+        max_von_mises,
+        max_von_mises_at,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    #[test]
+    fn constant_stress_patch_has_the_same_nodal_von_mises_everywhere() {
+        let mut nodes = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+        ];
+        let source = [[0, 1, 2, 3], [0, 2, 1, 4]];
+        let mut edges = BTreeMap::new();
+        let mut tets = Vec::new();
+        for tet in source {
+            let mut quadratic = [0; 10];
+            quadratic[..4].copy_from_slice(&tet);
+            for (local, &[a, b]) in EDGES.iter().enumerate() {
+                let (a, b) = (tet[a], tet[b]);
+                let key = (a.min(b), a.max(b));
+                let node = *edges.entry(key).or_insert_with(|| {
+                    let index = nodes.len() as u32;
+                    nodes.push(std::array::from_fn(|component| {
+                        0.5 * (nodes[a as usize][component] + nodes[b as usize][component])
+                    }));
+                    index
+                });
+                quadratic[local + 4] = node;
+            }
+            tets.push(quadratic);
+        }
+
+        let displacement = nodes
+            .iter()
+            .flat_map(|p| {
+                [
+                    0.002 * p[0] + 0.00125 * p[1] - 0.0006 * p[2],
+                    0.00125 * p[0] - 0.001 * p[1] + 0.00105 * p[2],
+                    -0.0006 * p[0] + 0.00105 * p[1] + 0.0015 * p[2],
+                ]
+            })
+            .collect::<Vec<_>>();
+        let result = post_process(&nodes, &tets, &displacement, [2000.0, 0.3, 0.0]);
+        assert!(result.max_von_mises > 0.0);
+        for &stress in &result.stress {
+            assert!(
+                (stress - result.max_von_mises).abs() < 2e-11,
+                "{stress} != {}",
+                result.max_von_mises
+            );
+        }
+    }
+}

@@ -1,10 +1,32 @@
-import init, { load_stl, type Part } from '@wasm'
+import init, { load_stl, type Part, type Solution } from '@wasm'
+import type { SolutionData, SolveInput } from './core'
 import { toMesh, toVolumeMesh } from './mesh'
 
 const ready = init()
 let currentPart: Part | undefined
 
-type Request = { id: number; type: 'load'; bytes: Uint8Array } | { id: number; type: 'mesh' }
+type Request = (
+  | { type: 'load'; bytes: Uint8Array }
+  | { type: 'mesh' }
+  | ({ type: 'solve' } & SolveInput)
+) & { id: number }
+
+function toSolution(solution: Solution): SolutionData {
+  try {
+    return {
+      displacement: solution.displacement,
+      bend: solution.bend,
+      stress: solution.stress,
+      maxBend: solution.maxBend,
+      maxBendAt: [...solution.maxBendAt] as [number, number, number],
+      maxVonMises: solution.maxVonMises,
+      maxVonMisesAt: [...solution.maxVonMisesAt] as [number, number, number],
+      iterations: solution.iterations,
+    }
+  } finally {
+    solution.free()
+  }
+}
 
 async function handle(request: Request) {
   try {
@@ -16,6 +38,31 @@ async function handle(request: Request) {
           currentPart.mesh((stage: string, pass: number) => {
             self.postMessage({ id: request.id, progress: { stage, pass } }, { transfer: [] })
           }),
+        ),
+      }
+    }
+    if (request.type === 'solve') {
+      if (!currentPart) throw new Error('Import a part before you solve it.')
+      return {
+        solution: toSolution(
+          currentPart.solve(
+            request.material,
+            request.gravity,
+            request.scale,
+            request.fixedFaces,
+            request.fixedEdges,
+            request.fixedVertices,
+            request.restsOnFaces,
+            request.loadFaces,
+            request.loadOffsets,
+            request.loadValues,
+            (stage: string, iteration: number, residual: number) => {
+              self.postMessage(
+                { id: request.id, progress: { stage, iteration, residual } },
+                { transfer: [] },
+              )
+            },
+          ),
         ),
       }
     }
@@ -36,10 +83,10 @@ async function handle(request: Request) {
 
 self.addEventListener('message', async (e: MessageEvent<Request>) => {
   const reply = await handle(e.data)
-  const data = reply.mesh ?? reply.volumeMesh
-  const arrays = data ? Object.values(data) : []
-  const transfer = arrays.flatMap((value) =>
-    ArrayBuffer.isView(value) ? [value.buffer as ArrayBuffer] : [],
-  )
-  self.postMessage({ id: e.data.id, ...reply }, { transfer })
+  const data = reply.mesh ?? reply.volumeMesh ?? reply.solution
+  const buffers = new Set<ArrayBuffer>()
+  if (data)
+    for (const value of Object.values(data))
+      if (ArrayBuffer.isView(value)) buffers.add(value.buffer as ArrayBuffer)
+  self.postMessage({ id: e.data.id, ...reply }, { transfer: [...buffers] })
 })

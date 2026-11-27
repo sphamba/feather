@@ -2,6 +2,7 @@ pub mod assembly;
 pub mod elastic;
 pub mod element;
 pub mod loads;
+pub mod post;
 pub mod quadrature;
 pub mod shape;
 pub mod supports;
