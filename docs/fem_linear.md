@@ -250,11 +250,11 @@ Rules for all kernels, so that a later wave can add threads (WASM threads, `rayo
 
 File: `crates/core/src/solver/pmg.rs`.
 
-- [ ] `Transfer::new(n_nodes, tets, projectors)`: the number of corner nodes, the edge `(a, b)` of each mid-edge node, and for each corner the list of its mid-edge nodes (CSR). Check that all corner indices are lower than all mid-edge indices.
-- [ ] `prolong(z_c, z_f)`: loop over fine nodes. Corner `i`: `Q_f,i Q_c,i z_c,i`. Mid-edge node `m` of `(a, b)`: `Q_f,m (Q_c,a z_c,a + Q_c,b z_c,b) / 2`.
-- [ ] `restrict(r_f, r_c)`: loop over coarse nodes (gather). `r_c,i = Q_c,i (Q_f,i r_f,i + Σ_m Q_f,m r_f,m / 2)`, over the mid-edge nodes `m` of corner `i`.
-- [ ] `coarse_matrix(A)`: loop over coarse rows `i`. For each fine node `a` that `i` feeds (weight 1 or 1/2), for each block `A_ab`, for each corner `j` that feeds `b`: add `w_ia w_jb Q_c,i Q_f,a A_ab Q_f,b Q_c,j` to block `(i, j)`. Sparsity from `BsrMatrix::pattern` on the TET4 cells. Add `I - Q_c,i` to the diagonal blocks.
-- [ ] Tests:
+- [x] `Transfer::new(n_nodes, tets, projectors)`: the number of corner nodes, the edge `(a, b)` of each mid-edge node, and for each corner the list of its mid-edge nodes (CSR). Check that all corner indices are lower than all mid-edge indices.
+- [x] `prolong(z_c, z_f)`: loop over fine nodes. Corner `i`: `Q_f,i Q_c,i z_c,i`. Mid-edge node `m` of `(a, b)`: `Q_f,m (Q_c,a z_c,a + Q_c,b z_c,b) / 2`.
+- [x] `restrict(r_f, r_c)`: loop over coarse nodes (gather). `r_c,i = Q_c,i (Q_f,i r_f,i + Σ_m Q_f,m r_f,m / 2)`, over the mid-edge nodes `m` of corner `i`.
+- [x] `coarse_matrix(A)`: loop over coarse rows `i`. For each fine node `a` that `i` feeds (weight 1 or 1/2), for each block `A_ab`, for each corner `j` that feeds `b`: add `w_ia w_jb Q_c,i Q_f,a A_ab Q_f,b Q_c,j` to block `(i, j)`. Sparsity from `BsrMatrix::pattern` on the TET4 cells. Add `I - Q_c,i` to the diagonal blocks.
+- [x] Tests:
   - `y · prolong(x) = restrict(y) · x` for random vectors.
   - A fixed mid-edge node gets zero from `prolong`.
   - `A_c` is symmetric.
