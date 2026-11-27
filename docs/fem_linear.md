@@ -55,19 +55,19 @@ The support and load checks move from "Check & solve" to "Supports & loads" (`PL
 
 ## 5. TET10 (stage 2)
 
-- [ ] Make one mid-edge node for each tet edge. Use a map from the sorted node pair to the node index. Put the node at the edge midpoint.
-- [ ] Node order: corners 0 to 3, then the mid nodes of the edges (0,1), (1,2), (2,0), (0,3), (1,3), (2,3).
-- [ ] Make the boundary TRI6 faces from `boundary_triangles(&tets)`, with the order: corners 0 to 2, then the mid nodes of the edges (0,1), (1,2), (2,0). Keep `boundary_face_ids`.
-- [ ] Give each mid node a `Lock`:
+- [x] Make one mid-edge node for each tet edge. Use a map from the sorted node pair to the node index. Put the node at the edge midpoint.
+- [x] Node order: corners 0 to 3, then the mid nodes of the edges (0,1), (1,2), (2,0), (0,3), (1,3), (2,3).
+- [x] Make the boundary TRI6 faces from `boundary_triangles(&tets)`, with the order: corners 0 to 2, then the mid nodes of the edges (0,1), (1,2), (2,0). Keep `boundary_face_ids`.
+- [x] Give each mid node a `Lock`:
   - Both ends on the same STL face, or the edge is on boundary triangles of only one face id: `Face(f)`.
   - Both ends on the same sharp edge `e` (`Edge(e)` or a corner at an end of `e`): `Edge(e)`.
   - Else: `Free`.
-- [ ] Move each `Face(f)` mid node with `project_face` and each `Edge(e)` mid node with `project_edge` (`mesh/quality.rs`). Make these two functions `pub(crate)`.
-- [ ] After each move, compute `detJ` at the 4 quadrature points and at the 10 nodes of each tet that contains the node. If one value is not positive, or if it is less than `0.1 ×` the value of the straight tet, put the node back at the midpoint.
-- [ ] Count the nodes that stay straight. Show a warning if they are more than 1% of the boundary mid nodes.
-- [ ] Keep the TET10 mesh in the Rust `Part` after the mesh request, so that the solve can use it. The mesh request returns the same render data as now.
-- [ ] Draw each TRI6 face as 4 linear triangles, so that the curved surface shows.
-- [ ] Unit test: the TET10 volume of a meshed `cylinder.stl` is nearer to `π r² h` than the TET4 volume.
+- [x] Move each `Face(f)` mid node with `project_face` and each `Edge(e)` mid node with `project_edge` (`mesh/quality.rs`). Make these two functions `pub(crate)`.
+- [x] After each move, compute `detJ` at the 4 quadrature points and at the 10 nodes of each tet that contains the node. If one value is not positive, or if it is less than `0.1 ×` the value of the straight tet, put the node back at the midpoint.
+- [x] Count the nodes that stay straight. Show a warning if they are more than 1% of the boundary mid nodes.
+- [x] Keep the TET10 mesh in the Rust `Part` after the mesh request, so that the solve can use it. The mesh request returns the same render data as now.
+- [x] Draw each TRI6 face as 4 linear triangles, so that the curved surface shows.
+- [x] Unit test: the TET10 volume of a meshed `cylinder.stl` is nearer to the STL volume than the TET4 volume, with a relative error less than 0.2%.
 
 ## 6. Element (stage 3)
 
@@ -89,34 +89,34 @@ The support and load checks move from "Check & solve" to "Supports & loads" (`PL
 
 ## 7. Assembly and loads (stage 4)
 
-- [ ] Make the CSR pattern once from the node adjacency of the tets. Use 3 × 3 blocks (BSR). Store the full matrix, not only one triangle, so that the matrix-vector product is simple.
-- [ ] Add each `K_e` into the blocks. Use a sorted column list in each row to find the position.
-- [ ] Self-weight: `f_i += ∫ N_i b dV` with the 4-point rule.
-- [ ] Pressure (dead load, `PLAN.md` section 7.3): `f_i += ∫ N_i p n dA` on each TRI6 face of the selected STL faces. Use `n dA = (∂x/∂ξ × ∂x/∂η) dξ dη` on the curved face. Push gives `p < 0` (along `-n`).
-- [ ] Force: the traction is `t = F / A`. `A` is the TRI6 area of all the selected faces, from the same 3-point rule. Then `f_i += ∫ N_i t dA`. Thus the sum of the nodal forces is exactly `F`.
-- [ ] Add the loads on the same face.
-- [ ] Unit test: the sum of the nodal forces of each load is equal to its resultant (force: `F`, pressure: `p ∫ n dA`, self-weight: `ρ g V`).
+- [x] Make the CSR pattern once from the node adjacency of the tets. Use 3 × 3 blocks (BSR). Store the full matrix, not only one triangle, so that the matrix-vector product is simple.
+- [x] Add each `K_e` into the blocks. Use a sorted column list in each row to find the position.
+- [x] Self-weight: `f_i += ∫ N_i b dV` with the 4-point rule.
+- [x] Pressure (dead load, `PLAN.md` section 7.3): `f_i += ∫ N_i p n dA` on each TRI6 face of the selected STL faces. Use `n dA = (∂x/∂ξ × ∂x/∂η) dξ dη` on the curved face. Push gives `p < 0` (along `-n`).
+- [x] Force: the traction is `t = F / A`. `A` is the TRI6 area of all the selected faces, from the same 3-point rule. Then `f_i += ∫ N_i t dA`. Thus the sum of the nodal forces is exactly `F`.
+- [x] Add the loads on the same face.
+- [x] Unit test: the sum of the nodal forces of each load is equal to its resultant (force: `F`, pressure: `p ∫ n dA`, self-weight: `ρ g V`).
 
 ## 8. Supports (stage 5)
 
 The solver works with a projector `P_n` (3 × 3) at each node. `P_n` removes the blocked directions. This is the same as the local rotation of the DOFs in `PLAN.md` section 11, but the matrix does not change.
 
-- [ ] Fixed face: all nodes of its TRI6 faces. Fixed edge: the nodes with `Edge(e)`, and the corner nodes at the ends of `e`. Fixed vertex: the node with `Corner(v)`. For these nodes, `P_n = 0`.
-- [ ] Rests on face `f`: at each node of its TRI6 faces, block the area-weighted average of the TRI6 normals of `f` at that node.
-- [ ] More than one Rests on at a node: block each normal. Orthonormalize the normals (Gram-Schmidt, drop a normal that is nearly parallel to the others). Three normals give `P_n = 0`.
-- [ ] Fixed wins: if a node is fixed, ignore its Rests on normals.
-- [ ] `P_n = I - Σ n_k n_kᵀ`.
+- [x] Fixed face: all nodes of its TRI6 faces. Fixed edge: the nodes with `Edge(e)`, and the corner nodes at the ends of `e`. Fixed vertex: the node with `Corner(v)`. For these nodes, `P_n = 0`.
+- [x] Rests on face `f`: at each node of its TRI6 faces, block the area-weighted average of the TRI6 normals of `f` at that node.
+- [x] More than one Rests on at a node: block each normal. Orthonormalize the normals (Gram-Schmidt, drop a normal that is nearly parallel to the others). Three normals give `P_n = 0`.
+- [x] Fixed wins: if a node is fixed, ignore its Rests on normals.
+- [x] `P_n = I - Σ n_k n_kᵀ`.
 
 ## 9. Solve (stage 6)
 
-- [ ] Add the module `crates/core/src/solver/` with `pcg.rs`.
-- [ ] Projected PCG: solve `P K P u = P f` with `u = P u`. Apply `P` to the residual and to the preconditioned residual.
-- [ ] Block Jacobi: at each node, invert `P_n K_nn P_n + (I - P_n)`, then apply `P_n`.
-- [ ] Start from `u = 0`. Stop when `‖r‖ / ‖P f‖ < 1e-8`. Stop with an error after `max(1000, 2 × n_dof)` iterations.
-- [ ] If `pᵀ K p ≤ 0`, stop with the error "The part can move. Add a support." (The check of stage 1 must prevent this.)
-- [ ] Send a progress message every 50 iterations: stage "Solve", iteration, relative residual.
+- [x] Add the module `crates/core/src/solver/` with `pcg.rs`.
+- [x] Projected PCG: solve `P K P u = P f` with `u = P u`. Apply `P` to the residual and to the preconditioned residual.
+- [x] Block Jacobi: at each node, invert `P_n K_nn P_n + (I - P_n)`, then apply `P_n`.
+- [x] Start from `u = 0`. Stop when `‖r‖ / ‖P f‖ < 1e-8`. Stop with an error after `max(1000, 2 × n_dof)` iterations.
+- [x] If `pᵀ K p ≤ 0`, stop with the error "The part can move. Add a support." (The check of stage 1 must prevent this.)
+- [x] Send a progress message every 50 iterations: stage "Solve", iteration, relative residual.
 - [ ] Cancel: the UI terminates the worker and starts a new one. Keep the STL bytes in the store, so that the next request loads the part again. A shared cancel flag needs `SharedArrayBuffer` (`PLAN.md` section 4) and is a later upgrade.
-- [ ] Unit test: PCG on a small symmetric positive definite matrix gives the same result as a dense Cholesky solve in the test.
+- [x] Unit test: PCG on a small symmetric positive definite matrix gives the same result as a dense Cholesky solve in the test.
 
 ## 10. Post (stage 7)
 
@@ -147,11 +147,11 @@ The solver works with a projector `P_n` (3 × 3) at each node. `P_n` removes the
 
 ## 13. Cantilever benchmark
 
-- [ ] Integration test `crates/core/tests/cantilever.rs`. Make the TET4 mesh of a box in the test (structured, 6 tets for each hexahedron), not with the mesher, so that the test checks only the FEM.
-- [ ] Beam: `L = 100 mm`, `b = h = 10 mm`, `E = 2000 MPa`, `ν = 0.3`. Fix the face `x = 0`. Apply the force `P = 10 N` along `-z` on the face `x = L`.
-- [ ] Reference (Timoshenko): `δ = P L³ / (3 E I) + P L / (κ G A)`, `κ = 5/6`.
-- [ ] Meshes with 1, 2 and 4 elements through the height. The error decreases each time. The error on the finest mesh is less than 2%.
-- [ ] Equilibrium: the reactions `K u - f` at the fixed nodes sum to `-P`, with a relative error less than `1e-6`.
+- [x] Integration test `crates/core/tests/cantilever.rs`. Make the TET4 mesh of a box in the test (structured, 6 tets for each hexahedron), not with the mesher, so that the test checks only the FEM.
+- [x] Beam: `L = 100 mm`, `b = h = 10 mm`, `E = 2000 MPa`, `ν = 0.3`. Fix the face `x = 0`. Apply the force `P = 10 N` along `-z` on the face `x = L`.
+- [x] Reference (Timoshenko): `δ = P L³ / (3 E I) + P L / (κ G A)`, `κ = 5/6`.
+- [x] Meshes with 1, 2 and 4 elements through the height. The error decreases each time. The error on the finest mesh is less than 2%.
+- [x] Equilibrium: the reactions `K u - f` at the fixed nodes sum to `-P`, with a relative error less than `1e-6`.
 - [ ] End-to-end in Rust: `assets/bracket.stl`, mesh, solve, no error, finite values.
 
 ## 14. Waves
