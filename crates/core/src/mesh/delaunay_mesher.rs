@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::features::{FeatureError, check, feature_nodes};
+use super::features::{FeatureError, check, delaunay_feature_nodes};
 use super::size::SizeField;
 use super::stuff::volume;
 use super::{Params, Point, TetMesh, boundary_triangles, quality, recover, refine, surface};
@@ -40,7 +40,7 @@ pub fn mesh(
 
     let size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
     progress("size field", 0);
-    let (feature_nodes, feature_segments) = feature_nodes(
+    let (feature_nodes, feature_segments) = delaunay_feature_nodes(
         geometry,
         |p| size.at(p),
         params.delaunay_theta_max.to_radians(),

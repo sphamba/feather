@@ -75,6 +75,23 @@ pub fn feature_nodes(
     h: impl Fn(Point) -> f64,
     theta_max: f64,
 ) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
+    feature_nodes_impl(geometry, h, theta_max, 1)
+}
+
+pub fn delaunay_feature_nodes(
+    geometry: &Geometry,
+    h: impl Fn(Point) -> f64,
+    theta_max: f64,
+) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
+    feature_nodes_impl(geometry, h, theta_max, 2)
+}
+
+fn feature_nodes_impl(
+    geometry: &Geometry,
+    h: impl Fn(Point) -> f64,
+    theta_max: f64,
+    min_open_segments: usize,
+) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
     let pos = |i: u32| geometry.mesh.vertices[i as usize];
     let corner: HashMap<u32, u32> = geometry
         .vertices
@@ -136,7 +153,7 @@ pub fn feature_nodes(
             after[i] = before[i] + tau[i] / theta_max;
         }
         let total = after[k - 1];
-        let n = (if closed { 3 } else { 1 }).max((total - 1e-9).ceil() as usize);
+        let n = (if closed { 3 } else { min_open_segments }).max((total - 1e-9).ceil() as usize);
         let at = |(i, t): (usize, f64)| {
             if t > 0.0 {
                 lerp(pts[i], pts[i + 1], t)

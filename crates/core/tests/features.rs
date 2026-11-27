@@ -1,7 +1,9 @@
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::{Bvh, local_thickness};
 use feather_core::mesh::Lock;
-use feather_core::mesh::features::{FeatureNode, FeatureSegment, check, feature_nodes, separation};
+use feather_core::mesh::features::{
+    FeatureNode, FeatureSegment, check, delaunay_feature_nodes, feature_nodes, separation,
+};
 use feather_core::mesh::size::SizeField;
 use feather_core::stl::parse;
 
@@ -103,6 +105,33 @@ fn cube_huge_h() {
     );
     assert_consistent(&g, &nodes, &segments);
     assert!(separation(&nodes).iter().all(|&d| (d - 2.0).abs() < 1e-12));
+}
+
+#[test]
+fn delaunay_cube_huge_h() {
+    let g = geometry(CUBE);
+    let (nodes, segments) = delaunay_feature_nodes(&g, |_| 1e9, THETA);
+    assert_eq!(nodes.len(), 20);
+    assert_eq!(segments.len(), 24);
+    assert_consistent(&g, &nodes, &segments);
+    for (e, edge) in g.edges.iter().enumerate() {
+        let first = edge.points[0];
+        let last = *edge.points.last().unwrap();
+        if first == last {
+            continue;
+        }
+        let a = g.mesh.vertices[first as usize];
+        let b = g.mesh.vertices[last as usize];
+        assert!(
+            nodes.iter().any(|n| {
+                n.lock == Lock::Edge(e as u32)
+                    && on_segment(n.position, a, b)
+                    && dist(n.position, a) > 1e-9
+                    && dist(n.position, b) > 1e-9
+            }),
+            "open feature edge {e} has no strictly interior edge node"
+        );
+    }
 }
 
 #[test]
