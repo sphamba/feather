@@ -130,8 +130,8 @@ Core crate modules (`crates/core/src/`):
 ### 7.2 Supports
 
 - [ ] **Fixed** (faces, edges, vertices): the entity does not move (glued or clamped).
-- [ ] **Rests on** (one face only): the face does not move in its normal direction. It can slide. This is a bilateral approximation of contact. Contact is a later upgrade.
-- [ ] If Fixed and Rests on share nodes, Fixed wins.
+- [ ] **Resting** (one face only): the face does not move in its normal direction. It can slide. This is a bilateral approximation of contact. Contact is a later upgrade.
+- [ ] If Fixed and Resting share nodes, Fixed wins.
 - [ ] Show each support with an icon on the entity.
 
 ### 7.3 Loads
@@ -271,7 +271,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 - [ ] Implement the 6-node triangle membrane element: Total Lagrangian, plane stress, constant thickness, internal force and tangent (material part and geometric part).
 - [ ] Assemble a symmetric sparse matrix (CSR). Make the sparsity pattern once from the connectivity.
 - [ ] Apply the supports by elimination of the constrained DOFs.
-- [ ] Apply the "Rests on" support with a local rotation of the DOFs to the face normal. For each "Rests on" support at a node, block one direction: the average normal of its face at that node. If more than one "Rests on" support is at a node, block one direction for each support.
+- [ ] Apply the "Resting" support with a local rotation of the DOFs to the face normal. For each "Resting" support at a node, block one direction: the average normal of its face at that node. If more than one "Resting" support is at a node, block one direction for each support.
 - [ ] Parallelize the element loop with rayon (color the elements or use per-thread buffers).
 
 ## 12. Core: materials

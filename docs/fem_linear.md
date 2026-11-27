@@ -23,7 +23,7 @@ This document gives the plan for the first solve of milestone M1 in `PLAN.md`: l
 | Kernel        | Small strain: `K_e = Σ Bᵀ D B detJ w`. M3 adds a separate Total Lagrangian kernel.               |
 | Boundary      | Curved: the boundary mid-edge nodes move to the STL surface                                      |
 | Material      | Isotropic. `E = E_xy`, `ν = ν_xy` and the density of the filament preset. 100% infill, no walls. |
-| Supports      | Fixed and Rests on                                                                               |
+| Supports      | Fixed, Resting, Resting (can lift) (section 16)                                                  |
 | Loads         | Pressure, force, self-weight                                                                     |
 | Linear solver | PCG with a 3 × 3 block Jacobi preconditioner, no new dependency                                  |
 | Thread        | The existing Web Worker (`src/core.worker.ts`)                                                   |
@@ -47,7 +47,7 @@ The support and load checks move from "Check & solve" to "Supports & loads" (`PL
 - [x] Keep the size and the mesh checks in "Check & solve".
 - [x] Rigid-body check. Use the STL vertices of the supported entities:
   - Fixed face: all vertices of its triangles. Fixed edge: its polyline points. Fixed vertex: its point. Each point blocks the 3 directions.
-  - Rests on: each vertex of the face blocks the direction of the angle-weighted vertex normal of the face.
+  - Resting: each vertex of the face blocks the direction of the angle-weighted vertex normal of the face.
   - For each blocked direction `d` at a point `p`, add the row `[d, (p - c) × d] / s` to a 6-column matrix. `c` is the center of the bounding box and `s` is its diagonal.
   - Sum `AᵀA` (6 × 6). Compute its eigenvalues with the Jacobi method. The part is held if the smallest eigenvalue divided by the largest is more than `1e-10`.
   - If not, name the free motion from the eigenvector of the smallest eigenvalue ("The part can slide along X", "The part can turn around Z"). The animation of `PLAN.md` section 8.1 is a later upgrade.
@@ -102,9 +102,9 @@ The support and load checks move from "Check & solve" to "Supports & loads" (`PL
 The solver works with a projector `P_n` (3 × 3) at each node. `P_n` removes the blocked directions. This is the same as the local rotation of the DOFs in `PLAN.md` section 11, but the matrix does not change.
 
 - [x] Fixed face: all nodes of its TRI6 faces. Fixed edge: the nodes with `Edge(e)`, and the corner nodes at the ends of `e`. Fixed vertex: the node with `Corner(v)`. For these nodes, `P_n = 0`.
-- [x] Rests on face `f`: at each node of its TRI6 faces, block the area-weighted average of the TRI6 normals of `f` at that node.
-- [x] More than one Rests on at a node: block each normal. Orthonormalize the normals (Gram-Schmidt, drop a normal that is nearly parallel to the others). Three normals give `P_n = 0`.
-- [x] Fixed wins: if a node is fixed, ignore its Rests on normals.
+- [x] Resting face `f`: at each node of its TRI6 faces, block the area-weighted average of the TRI6 normals of `f` at that node.
+- [x] More than one Resting at a node: block each normal. Orthonormalize the normals (Gram-Schmidt, drop a normal that is nearly parallel to the others). Three normals give `P_n = 0`.
+- [x] Fixed wins: if a node is fixed, ignore its Resting normals.
 - [x] `P_n = I - Σ n_k n_kᵀ`.
 
 ## 9. Solve (stage 6)
@@ -167,7 +167,9 @@ Each wave ends with green tests and one commit.
 | 5    | Post, API, worker, store                                   | 10, 12      |
 | 6    | Viewer: color map, legend, deformed shape                  | 11          |
 
-Waves 1 and 2 do not depend on each other. Wave 3 needs wave 2 (the `detJ` check).
+| 8 | Resting (can lift): active set contact | 16 |
+
+Waves 1 and 2 do not depend on each other. Wave 3 needs wave 2 (the `detJ` check). Wave 8 needs wave 7 (p-multigrid).
 
 ## 15. Later
 
@@ -177,3 +179,30 @@ Waves 1 and 2 do not depend on each other. Wave 3 needs wave 2 (the `detJ` check
 | IC(0) or AMG preconditioner              | PCG needs more than about 2000 iterations |
 | rayon element loop                       | M5 (threads)                              |
 | Transversely isotropic `D`               | M2                                        |
+
+## 16. Resting (can lift) (stage 9)
+
+A "Resting (can lift)" face is frictionless contact with a rigid wall, with no gap at the start. The face can slide on the wall and can lift off, but it cannot go into the wall. At a node with the outward normal `n`:
+
+| Condition      | Equation                 | Meaning                                        |
+| -------------- | ------------------------ | ---------------------------------------------- |
+| No penetration | `g = u · n ≤ 0`          | The node does not go into the wall             |
+| Push only      | `λ = -(K u - f) · n ≥ 0` | The wall pushes on the part, it does not pull  |
+| Complementary  | `λ g = 0`                | The wall pushes only where the node touches it |
+
+The solver uses a primal-dual active set loop around the linear solve. Each step is a "Resting" solve (section 8) on the active faces only.
+
+- [ ] Support kind `lift` (UI "Resting (can lift)"), one face only, the same as "Resting". API: a new array `liftFaces`.
+- [ ] Decide contact for each TRI6 face, not for each node. The node forces of a TRI6 face are zero at the corners for a uniform pressure, so a node sign test is not reliable. Face values: `λ_f` = sum of `λ` at its 6 nodes, `g_f` = `u · n` at the face center (TRI6 shape functions).
+- [ ] Start with all faces active (the same as "Resting"). After each solve: an active face stays active if `λ_f > 0`, an open face becomes active if `g_f > 0`. A node is blocked if one or more active faces use it.
+- [ ] Stop when the active set does not change. Start each PCG solve from the last `u`. Stop with the error "The contact did not converge." after 20 steps.
+- [ ] Lift-off: after each update, do the rigid-body check of section 4 on the active set (port `src/rigid.ts` to Rust, 6 × 6). If the check fails, stop with "The part lifts off. Add a support or change the loads."
+- [ ] Stage 1 checks: a "Resting (can lift)" face counts as "Resting" (bilateral). The solve finds the lift-off.
+- [ ] Multigrid (wave 7): the projectors change at each step. Build the coarse matrix and the smoother again. Keep the rest.
+- [ ] Progress: stage "Contact k", then the PCG iterations.
+- [ ] Result: the state of each face of a "Resting (can lift)" support (touches or open). The viewer shows the open faces with a tint.
+- [ ] Tests:
+  - A clamped cantilever with a "Resting (can lift)" face under its free end. An upward load: the face opens and the result is the same as with no face. A downward load: the face stays active and the result is the same as "Resting".
+  - A partial contact case: at the end, `g ≤ 1e-9 · size` at all nodes and `λ_f ≥ 0` on all active faces.
+
+Friction (sticking up to `μ λ`) and a gap at the start are later items.
