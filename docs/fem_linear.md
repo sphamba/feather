@@ -19,7 +19,7 @@ This document gives the plan for the first solve of milestone M1 in `PLAN.md`: l
 
 | Item          | Decision                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------------ |
-| Element       | TET10, node order of Akantu `_tetrahedron_10`                                                    |
+| Element       | TET10, node order of section 5                                                                   |
 | Kernel        | Small strain: `K_e = Σ Bᵀ D B detJ w`. M3 adds a separate Total Lagrangian kernel.               |
 | Boundary      | Curved: the boundary mid-edge nodes move to the STL surface                                      |
 | Material      | Isotropic. `E = E_xy`, `ν = ν_xy` and the density of the filament preset. 100% infill, no walls. |
@@ -56,8 +56,8 @@ The support and load checks move from "Check & solve" to "Supports & loads" (`PL
 ## 5. TET10 (stage 2)
 
 - [ ] Make one mid-edge node for each tet edge. Use a map from the sorted node pair to the node index. Put the node at the edge midpoint.
-- [ ] Use the Akantu node order: corners 0 to 3, then the mid nodes of the edges (0,1), (1,2), (2,0), (0,3), (1,3), (2,3).
-- [ ] Make the boundary TRI6 faces from `boundary_triangles(&tets)`, with the Akantu `_triangle_6` order: corners 0 to 2, then the mid nodes of the edges (0,1), (1,2), (2,0). Keep `boundary_face_ids`.
+- [ ] Node order: corners 0 to 3, then the mid nodes of the edges (0,1), (1,2), (2,0), (0,3), (1,3), (2,3).
+- [ ] Make the boundary TRI6 faces from `boundary_triangles(&tets)`, with the order: corners 0 to 2, then the mid nodes of the edges (0,1), (1,2), (2,0). Keep `boundary_face_ids`.
 - [ ] Give each mid node a `Lock`:
   - Both ends on the same STL face, or the edge is on boundary triangles of only one face id: `Face(f)`.
   - Both ends on the same sharp edge `e` (`Edge(e)` or a corner at an end of `e`): `Edge(e)`.
@@ -72,7 +72,9 @@ The support and load checks move from "Check & solve" to "Supports & loads" (`PL
 ## 6. Element (stage 3)
 
 - [ ] Add the module `crates/core/src/fem/` with `shape.rs` (TET10 and TRI6), `quadrature.rs`, `elastic.rs` (isotropic `D`, 6 × 6 Voigt), `element.rs`.
-- [ ] Shape functions and derivatives as in Akantu `element_class_tetrahedron_10_inline_impl.hh` and `element_class_triangle_6_inline_impl.hh`.
+- [ ] TET10 shape functions, with `L = 1 - ξ - η - ζ`: `N_0 = L(2L - 1)`, `N_1 = ξ(2ξ - 1)`, `N_2 = η(2η - 1)`, `N_3 = ζ(2ζ - 1)`, `N_4 = 4ξL`, `N_5 = 4ξη`, `N_6 = 4ηL`, `N_7 = 4ζL`, `N_8 = 4ξζ`, `N_9 = 4ηζ`.
+- [ ] TRI6 shape functions, with `L = 1 - ξ - η`: `N_0 = L(2L - 1)`, `N_1 = ξ(2ξ - 1)`, `N_2 = η(2η - 1)`, `N_3 = 4ξL`, `N_4 = 4ξη`, `N_5 = 4ηL`.
+- [ ] Analytical derivatives of the shape functions.
 - [ ] Quadrature:
   - TET10 stiffness and mass: 4 points, `a = (5 - √5) / 20`, `b = (5 + 3√5) / 20`, weights `1/24`. This rule is exact for `BᵀDB` on a straight tet.
   - TRI6 tractions: 3 points `(1/6, 1/6)`, `(2/3, 1/6)`, `(1/6, 2/3)`, weights `1/6`.
@@ -122,14 +124,13 @@ The solver works with a projector `P_n` (3 × 3) at each node. `P_n` removes the
 - [ ] Stress `σ = D B u_e` at the 4 quadrature points of each tet. Von Mises from `σ`.
 - [ ] Nodal values: the 4 quadrature values give one linear field in the tet. Evaluate it at the 4 corners. Each mid node takes the average of its two corners. Average the values of the tets at each node, weighted by the tet volume.
 - [ ] Return the maximum displacement, the maximum von Mises stress (quadrature value, not the nodal value) and their positions.
-- [ ] `Result.safetyFactor = tensile_z / max σ_vm`. This is conservative for an isotropic model. The Tsai-Hill failure index of M2 replaces it.
 - [ ] Return the surface fields for the render vertices of stage 2 (displacement vector, `|u|`, von Mises). Send them as `Float32Array` and transfer them.
 
 ## 11. Display (stage 8)
 
 - [ ] Add the vertex attributes `scalar` (float) and `displacement` (vec3) to the mesh program.
 - [ ] Color map: a 256 × 1 texture with the colors of the current legend in `ViewPort.vue`. Map the scalar from `[0, max]`.
-- [ ] Field "weak": `σ_vm / tensile_z`, legend from 0 to 1 (red above 1). Field "bend": `|u|` in mm, legend from 0 to the maximum.
+- [ ] Two fields: "Stress" (`σ_vm` in MPa) and "Bend" (`|u|` in mm). Each legend goes from 0 to the maximum.
 - [ ] Deformed shape: `position + scale × displacement` in the vertex shader. The slider `p.scale` gives `scale`. Start with the scale that makes the maximum displacement 5% of the bounding box diagonal.
 - [ ] Show the numbers of the legend from the result. Show the maximum position with a marker.
 
@@ -140,8 +141,9 @@ The solver works with a projector `P_n` (3 × 3) at each node. `P_n` removes the
   - Supports: `fixed_faces`, `fixed_edges`, `fixed_vertices`, `rests_on_faces` (`Vec<u32>`).
   - Loads: `load_faces` (`Vec<u32>`, the face ids of all loads), `load_offsets` (`Vec<u32>`, start of each load in `load_faces`), `load_values` (`Vec<f64>`, 4 values for each load: kind `0` pressure or `1` force, then `p, 0, 0` or `Fx, Fy, Fz`, in MPa or N).
 - [ ] If the `Part` has no mesh, `solve` makes it first (`PLAN.md` section 8.2).
+- [ ] `Result` keeps `maxBend` and `maxVonMises`. Remove `safetyFactor`, `weakest`, `cause` and the verdict from the store and from `ResultsStep.vue`. The failure index of M2 (`PLAN.md` section 14) adds a verdict again.
 - [ ] Add the request `{ type: 'solve', ... }` to `src/core.ts` and `src/core.worker.ts`.
-- [ ] Replace the placeholder `runSolve` in `src/stores/project.ts`. Add the material values to `FILAMENTS` (`E`, `nu`, `density`, `tensileZ` from `docs/materials/README.md`). TPU uses `E = 30 MPa`, `ν = 0.49` until M3.
+- [ ] Replace the placeholder `runSolve` in `src/stores/project.ts`. Add the material values to `FILAMENTS` (`E`, `nu`, `density` from `docs/materials/README.md`). TPU uses `E = 30 MPa`, `ν = 0.49` until M3.
 
 ## 13. Cantilever benchmark
 
@@ -171,7 +173,6 @@ Waves 1 and 2 do not depend on each other. Wave 3 needs wave 2 (the `detJ` check
 
 | Item                                     | Add it when                               |
 | ---------------------------------------- | ----------------------------------------- |
-| Reactions in the UI                      | Users ask for the support forces          |
 | Memory and DOF estimate before the solve | A part reaches the 4 GB WebAssembly limit |
 | IC(0) or AMG preconditioner              | PCG needs more than about 2000 iterations |
 | rayon element loop                       | M5 (threads)                              |

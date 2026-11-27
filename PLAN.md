@@ -262,7 +262,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 
 ## 11. Core: finite elements
 
-- [ ] Implement the TET10 shape functions and their derivatives. Use the same node order as Akantu `_tetrahedron_10`.
+- [ ] Implement the TET10 shape functions and their derivatives. Use the node order of `docs/fem_linear.md` section 5.
 - [ ] Implement the quadrature rules for the tetrahedron and the 6-node triangle.
 - [ ] Use a Total Lagrangian formulation.
 - [ ] Compute the deformation gradient `F` at each quadrature point.
@@ -281,7 +281,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 - [ ] Use one trait for all materials: input `F` and history, output stress, tangent and new history.
 - [ ] Store the history (plastic strain, hardening variable) at each quadrature point.
 - [ ] Rotate the material frame so that its axis 3 is the print direction.
-- [ ] Give each material a plane-stress version for the skin. Iterate on the thickness strain so that the normal stress is zero. Use Akantu `plane_stress_toolbox` as the reference.
+- [ ] Give each material a plane-stress version for the skin. Iterate on the thickness strain so that the normal stress is zero.
 - [ ] Test each material tangent against a finite-difference tangent.
 - [ ] Test objectivity: a rigid rotation gives zero stress.
 
@@ -290,13 +290,13 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 - [ ] Use logarithmic (Hencky) strain in the reference frame, with additive plasticity (Miehe, Apel and Lambrecht, 2002). This method keeps the small-strain return mapping and supports anisotropy.
 - [ ] Elasticity: transversely isotropic, linear in the logarithmic strain.
 - [ ] Yield: Hill 1948 criterion, with the yield stresses in XY and Z.
-- [ ] Hardening: linear isotropic. Use Akantu `material_linear_isotropic_hardening` as the reference for the return mapping.
+- [ ] Hardening: linear isotropic. Use a radial return mapping.
 - [ ] Use the consistent (algorithmic) tangent.
 - [ ] Check that the Hill criterion gives the von Mises criterion when the XY and Z values are equal.
 
 ### 12.3 Hyperelastic (TPU)
 
-- [ ] Use a compressible neo-Hookean model. Use Akantu `material_neohookean` as the reference.
+- [ ] Use a compressible neo-Hookean model.
 - [ ] Use isotropic behaviour in the first version. Use the anisotropic failure index only.
 
 ### 12.4 Infill
@@ -367,7 +367,6 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 - [ ] Skin and core against fully meshed walls: on a small part, mesh the walls with tetrahedra and compare stiffness and failure index.
 - [ ] Cook's membrane: large-strain neo-Hookean reference values.
 - [ ] Uniaxial bar with plasticity: compare the force-displacement curve with the analytical curve.
-- [ ] Compare with Akantu on the same meshes and materials.
 
 ### 16.3 End-to-end
 
