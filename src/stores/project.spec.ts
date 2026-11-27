@@ -548,7 +548,7 @@ it('builds the flat solve request and converts the solution to file units', asyn
     expect(p.solve.progress).toBe(0)
     onProgress?.(50, 0.01)
     expect(p.solve.stage).toBe('Solve iteration 50')
-    expect(p.solve.progress).toBe(0.25)
+    expect(p.solve.progress).toBe(0.5)
     onProgress?.(100, 0)
     expect(p.solve.progress).toBe(1)
     return returned

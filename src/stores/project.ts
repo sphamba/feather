@@ -598,7 +598,7 @@ export const useProjectStore = defineStore('project', () => {
         solve.progress = Number.isFinite(residual)
           ? residual <= 0
             ? 1
-            : Math.min(1, Math.max(0, -Math.log10(residual) / 8))
+            : Math.min(1, Math.max(0, -Math.log10(residual) / 4))
           : 0
       })
       if (id !== solveId) return
