@@ -10,6 +10,8 @@ use feather_core::stl::parse;
 const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
 const CYLINDER: &[u8] = include_bytes!("../../../assets/cylinder.stl");
 const BRACKET: &[u8] = include_bytes!("../../../assets/bracket.stl");
+const THIN_PLATE: &[u8] = include_bytes!("../../../assets/thin_plate.stl");
+const WEDGE: &[u8] = include_bytes!("../../../assets/wedge.stl");
 
 fn dot(a: Point, b: Point) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -334,6 +336,22 @@ fn delaunay_bracket() {
             assert!(distance <= 0.25 * longest, "outside tetrahedron {tet:?}");
         }
     }
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn delaunay_thin_plate() {
+    let (g, m) = run_delaunay("delaunay thin plate", THIN_PLATE);
+    assert!(chains(&g, &m).iter().all(|&n| n >= 2));
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn delaunay_wedge() {
+    let (g, m) = run_delaunay("delaunay wedge", WEDGE);
+    assert!(chains(&g, &m).iter().all(|&n| n >= 2));
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
 }
 
 #[test]
