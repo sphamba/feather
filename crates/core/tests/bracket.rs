@@ -100,6 +100,11 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
         &mut |iteration, _| iterations = iteration,
     )
     .unwrap();
+    const BASELINE_ITERATIONS: usize = 1001;
+    assert!(
+        50 * iterations.abs_diff(BASELINE_ITERATIONS) <= BASELINE_ITERATIONS,
+        "bracket iterations {iterations} differ from {BASELINE_ITERATIONS} by more than 2%"
+    );
     let result = post_process(&fe.nodes, &fe.tets, &displacement, material);
     assert!(displacement.iter().all(|value| value.is_finite()));
     assert!(result.deformation.iter().all(|value| value.is_finite()));
@@ -120,7 +125,7 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
             .all(|value| value.is_finite())
     );
     eprintln!(
-        "bracket: fixed face {fixed}, loaded face {loaded}, axis {axis}, {} TET4, {} TET10 nodes, {iterations} reported iterations, max |u|={} mm, max Mises={} MPa, {:?}",
+        "bracket: fixed face {fixed}, loaded face {loaded}, axis {axis}, {} TET4, {} TET10 nodes, {iterations} iterations, max |u|={} mm, max Mises={} MPa, {:?}",
         linear.tets.len(),
         fe.nodes.len(),
         result.max_deformation,

@@ -15,6 +15,30 @@ impl BsrMatrix {
         assemble(nodes, tets, d)
     }
 
+    pub fn pattern<const N: usize>(n: usize, cells: &[[u32; N]]) -> Self {
+        let mut adjacency = vec![BTreeSet::new(); n];
+        for cell in cells {
+            for &row in cell {
+                adjacency[row as usize].extend(cell.iter().map(|&column| column as usize));
+            }
+        }
+
+        let mut row_offsets = Vec::with_capacity(n + 1);
+        let mut columns = Vec::new();
+        row_offsets.push(0);
+        for row in adjacency {
+            columns.extend(row);
+            row_offsets.push(columns.len());
+        }
+        let block_count = row_offsets.last().copied().unwrap();
+        Self {
+            row_offsets,
+            columns,
+            values: vec![[[0.0; 3]; 3]; block_count],
+            n,
+        }
+    }
+
     pub fn n_nodes(&self) -> usize {
         self.n
     }
@@ -27,8 +51,15 @@ impl BsrMatrix {
     }
 
     pub fn mat_vec(&self, x: &[f64]) -> Vec<f64> {
+        let mut y = vec![0.0; 3 * self.n];
+        self.mat_vec_into(x, &mut y);
+        y
+    }
+
+    pub fn mat_vec_into(&self, x: &[f64], y: &mut [f64]) {
         assert_eq!(x.len(), 3 * self.n);
-        let mut y = vec![0.0; x.len()];
+        assert_eq!(y.len(), 3 * self.n);
+        y.fill(0.0);
         for row in 0..self.n {
             for block in self.row_offsets[row]..self.row_offsets[row + 1] {
                 let column = self.columns[block];
@@ -40,32 +71,11 @@ impl BsrMatrix {
                 }
             }
         }
-        y
     }
 }
 
 pub fn assemble(nodes: &[Point], tets: &[[u32; 10]], d: &[[f64; 6]; 6]) -> BsrMatrix {
-    let mut adjacency = vec![BTreeSet::new(); nodes.len()];
-    for tet in tets {
-        for &row in tet {
-            adjacency[row as usize].extend(tet.iter().map(|&column| column as usize));
-        }
-    }
-
-    let mut row_offsets = Vec::with_capacity(nodes.len() + 1);
-    let mut columns = Vec::new();
-    row_offsets.push(0);
-    for row in adjacency {
-        columns.extend(row);
-        row_offsets.push(columns.len());
-    }
-    let block_count = row_offsets.last().copied().unwrap();
-    let mut matrix = BsrMatrix {
-        row_offsets,
-        columns,
-        values: vec![[[0.0; 3]; 3]; block_count],
-        n: nodes.len(),
-    };
+    let mut matrix = BsrMatrix::pattern(nodes.len(), tets);
 
     for tet in tets {
         let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
@@ -108,6 +118,37 @@ mod tests {
             [0.0, 0.5, 0.5],
         ];
         (nodes, [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]])
+    }
+
+    #[test]
+    fn mat_vec_into_matches_mat_vec() {
+        let (nodes, tets) = one_tet();
+        let matrix = assemble(&nodes, &tets, &isotropic_d(2000.0, 0.3));
+        let x: Vec<f64> = (0..30).map(|i| i as f64 / 7.0 - 2.0).collect();
+        let expected = matrix.mat_vec(&x);
+        let mut actual = vec![f64::NAN; x.len()];
+        matrix.mat_vec_into(&x, &mut actual);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn pattern_supports_tet4_and_tet10() {
+        let matrices = [
+            BsrMatrix::pattern(4, &[[3, 1, 0, 2]]),
+            BsrMatrix::pattern(10, &[[9, 7, 5, 3, 1, 8, 6, 4, 2, 0]]),
+        ];
+        for matrix in matrices {
+            let n = matrix.n_nodes();
+            assert_eq!(
+                matrix.row_offsets,
+                (0..=n).map(|row| row * n).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                matrix.columns,
+                (0..n).flat_map(|_| 0..n).collect::<Vec<_>>()
+            );
+            assert!(matrix.values.iter().all(|block| block == &[[0.0; 3]; 3]));
+        }
     }
 
     #[test]

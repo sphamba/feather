@@ -202,9 +202,10 @@ fn timoshenko_cantilever_convergence_and_reactions() {
     let mut errors = Vec::new();
     let started = Instant::now();
 
-    for nz in [1, 2, 4] {
+    for (nz, baseline_iterations) in [1, 2, 4].into_iter().zip([324, 626, 1241]) {
         let mesh = structured_box(nz);
         let locks = vec![Lock::Free; mesh.nodes.len()];
+        let mut iterations = 0;
         let u = solve_linear(
             &mesh.nodes,
             &mesh.tets,
@@ -216,9 +217,13 @@ fn timoshenko_cantilever_convergence_and_reactions() {
             [0.0; 3],
             &supports,
             &loads,
-            &mut |_, _| {},
+            &mut |iteration, _| iterations = iteration,
         )
         .unwrap();
+        assert!(
+            50 * iterations.abs_diff(baseline_iterations) <= baseline_iterations,
+            "nz={nz}: iterations {iterations} differ from {baseline_iterations} by more than 2%"
+        );
         assert_eq!(u.len(), 3 * mesh.nodes.len());
         assert!(u.iter().all(|u| u.is_finite()));
 
@@ -277,7 +282,7 @@ fn timoshenko_cantilever_convergence_and_reactions() {
             "nz={nz}: reaction {reaction:?}, relative error {reaction_error}"
         );
         eprintln!(
-            "nz={nz}: {} nodes, {} tets, tip={tip:.9} mm, reference={reference:.9} mm, error={:.4}%, reaction error={reaction_error:.3e}",
+            "nz={nz}: {} nodes, {} tets, iterations={iterations}, tip={tip:.9} mm, reference={reference:.9} mm, error={:.4}%, reaction error={reaction_error:.3e}",
             mesh.nodes.len(),
             mesh.tets.len(),
             100.0 * error

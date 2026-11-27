@@ -16,67 +16,92 @@ fn project(x: &[f64], projectors: &[[[f64; 3]; 3]]) -> Vec<f64> {
     result
 }
 
+fn project_in_place(x: &mut [f64], projectors: &[[[f64; 3]; 3]]) {
+    for (node, projector) in projectors.iter().enumerate() {
+        let local = [x[3 * node], x[3 * node + 1], x[3 * node + 2]];
+        for row in 0..3 {
+            let mut value = 0.0;
+            for column in 0..3 {
+                value += projector[row][column] * local[column];
+            }
+            x[3 * node + row] = value;
+        }
+    }
+}
+
 fn dot(x: &[f64], y: &[f64]) -> f64 {
     x.iter().zip(y).map(|(&a, &b)| a * b).sum()
 }
 
-fn preconditioner(
-    matrix: &BsrMatrix,
-    projectors: &[[[f64; 3]; 3]],
-) -> Result<Vec<[[f64; 3]; 3]>, String> {
-    let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let mut inverses = Vec::with_capacity(matrix.n_nodes());
-    for (node, p) in projectors.iter().enumerate() {
-        let k = matrix
-            .block(node, node)
-            .ok_or_else(|| "The stiffness matrix has no diagonal block.".to_string())?;
-        let mut m = [[0.0; 3]; 3];
-        for row in 0..3 {
-            for column in 0..3 {
-                for i in 0..3 {
-                    for j in 0..3 {
-                        m[row][column] += p[row][i] * k[i][j] * p[column][j];
+pub trait Preconditioner {
+    fn apply(&mut self, r: &[f64], z: &mut [f64]);
+}
+
+pub struct BlockJacobi {
+    projectors: Vec<[[f64; 3]; 3]>,
+    inverses: Vec<[[f64; 3]; 3]>,
+}
+
+impl BlockJacobi {
+    pub fn new(matrix: &BsrMatrix, projectors: &[[[f64; 3]; 3]]) -> Result<Self, String> {
+        if projectors.len() != matrix.n_nodes() {
+            return Err("Invalid solver input dimensions.".to_string());
+        }
+        let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let mut inverses = Vec::with_capacity(matrix.n_nodes());
+        for (node, p) in projectors.iter().enumerate() {
+            let k = matrix
+                .block(node, node)
+                .ok_or_else(|| "The stiffness matrix has no diagonal block.".to_string())?;
+            let mut m = [[0.0; 3]; 3];
+            for row in 0..3 {
+                for column in 0..3 {
+                    for i in 0..3 {
+                        for j in 0..3 {
+                            m[row][column] += p[row][i] * k[i][j] * p[column][j];
+                        }
                     }
+                    m[row][column] += identity[row][column] - p[row][column];
                 }
-                m[row][column] += identity[row][column] - p[row][column];
             }
+            let inverse = inv3(m);
+            if !inverse.iter().flatten().all(|value| value.is_finite()) {
+                return Err(MOVEMENT_ERROR.to_string());
+            }
+            inverses.push(inverse);
         }
-        let inverse = inv3(m);
-        if !inverse.iter().flatten().all(|value| value.is_finite()) {
-            return Err(MOVEMENT_ERROR.to_string());
-        }
-        inverses.push(inverse);
+        Ok(Self {
+            projectors: projectors.to_vec(),
+            inverses,
+        })
     }
-    Ok(inverses)
 }
 
-fn apply_preconditioner(
-    residual: &[f64],
-    projectors: &[[[f64; 3]; 3]],
-    inverses: &[[[f64; 3]; 3]],
-) -> Vec<f64> {
-    let mut result = vec![0.0; residual.len()];
-    for node in 0..projectors.len() {
-        let mut local = [0.0; 3];
-        for row in 0..3 {
-            for column in 0..3 {
-                local[row] += inverses[node][row][column] * residual[3 * node + column];
+impl Preconditioner for BlockJacobi {
+    fn apply(&mut self, r: &[f64], z: &mut [f64]) {
+        z.fill(0.0);
+        for node in 0..self.projectors.len() {
+            let mut local = [0.0; 3];
+            for row in 0..3 {
+                for column in 0..3 {
+                    local[row] += self.inverses[node][row][column] * r[3 * node + column];
+                }
             }
-        }
-        for row in 0..3 {
-            for column in 0..3 {
-                result[3 * node + row] += projectors[node][row][column] * local[column];
+            for row in 0..3 {
+                for column in 0..3 {
+                    z[3 * node + row] += self.projectors[node][row][column] * local[column];
+                }
             }
         }
     }
-    result
 }
 
-/// Projected PCG with block Jacobi preconditioning, from docs/fem_linear.md section 9.
+/// Projected flexible CG, from docs/fem_linear.md sections 9 and 17.2.
 pub fn solve(
     matrix: &BsrMatrix,
     f: &[f64],
     projectors: &[[[f64; 3]; 3]],
+    preconditioner: &mut dyn Preconditioner,
     progress: &mut dyn FnMut(usize, f64),
 ) -> Result<Vec<f64>, String> {
     let n_dof = 3 * matrix.n_nodes();
@@ -90,16 +115,18 @@ pub fn solve(
         return Ok(vec![0.0; n_dof]);
     }
 
-    let inverses = preconditioner(matrix, projectors)?;
     let mut u = vec![0.0; n_dof];
     let mut residual = b;
-    let mut z = apply_preconditioner(&residual, projectors, &inverses);
+    let mut old_residual = vec![0.0; n_dof];
+    let mut z = vec![0.0; n_dof];
+    preconditioner.apply(&residual, &mut z);
     let mut direction = z.clone();
+    let mut matrix_direction = vec![0.0; n_dof];
     let mut rz = dot(&residual, &z);
     let max_iterations = (2 * n_dof).max(1000);
 
     for iteration in 1..=max_iterations {
-        let matrix_direction = matrix.mat_vec(&direction);
+        matrix.mat_vec_into(&direction, &mut matrix_direction);
         let curvature = dot(&direction, &matrix_direction);
         if curvature <= 0.0 {
             return Err(MOVEMENT_ERROR.to_string());
@@ -109,25 +136,33 @@ pub fn solve(
         }
 
         let alpha = rz / curvature;
+        old_residual.copy_from_slice(&residual);
         for i in 0..n_dof {
             u[i] += alpha * direction[i];
             residual[i] -= alpha * matrix_direction[i];
         }
-        residual = project(&residual, projectors);
+        project_in_place(&mut residual, projectors);
         let relative_residual = dot(&residual, &residual).sqrt() / b_norm;
-        if iteration % 50 == 0 {
-            progress(iteration, relative_residual);
-        }
         if relative_residual < 1e-4 {
+            progress(iteration, relative_residual);
             return Ok(project(&u, projectors));
+        }
+        if iteration % 10 == 0 {
+            progress(iteration, relative_residual);
         }
         if !relative_residual.is_finite() {
             return Err(CONVERGENCE_ERROR.to_string());
         }
 
-        z = apply_preconditioner(&residual, projectors, &inverses);
+        preconditioner.apply(&residual, &mut z);
         let next_rz = dot(&residual, &z);
-        let beta = next_rz / rz;
+        let beta = z
+            .iter()
+            .zip(&residual)
+            .zip(&old_residual)
+            .map(|((&z, &r), &old_r)| z * (r - old_r))
+            .sum::<f64>()
+            / rz;
         for i in 0..n_dof {
             direction[i] = z[i] + beta * direction[i];
         }
@@ -204,8 +239,11 @@ mod tests {
         ];
         let f = [1.0, -2.0, 0.5, 3.0, 0.25, -1.5];
         let expected = dense_cholesky(dense, f);
-        let mut progress = |_, _| panic!("converged before the first progress iteration");
-        let actual = solve(&test_matrix(), &f, &[IDENTITY; 2], &mut progress).unwrap();
+        let matrix = test_matrix();
+        let projectors = [IDENTITY; 2];
+        let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
+        let mut progress = |_, _| {};
+        let actual = solve(&matrix, &f, &projectors, &mut preconditioner, &mut progress).unwrap();
         for (actual, expected) in actual.iter().zip(expected) {
             assert!((actual - expected).abs() < 3e-4);
         }
@@ -219,8 +257,17 @@ mod tests {
         let mut blocked_f = f;
         blocked_f[0] = 1000.0;
         let mut progress = |_, _| {};
-        let u = solve(&test_matrix(), &f, &projectors, &mut progress).unwrap();
-        let blocked_u = solve(&test_matrix(), &blocked_f, &projectors, &mut progress).unwrap();
+        let matrix = test_matrix();
+        let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
+        let u = solve(&matrix, &f, &projectors, &mut preconditioner, &mut progress).unwrap();
+        let blocked_u = solve(
+            &matrix,
+            &blocked_f,
+            &projectors,
+            &mut preconditioner,
+            &mut progress,
+        )
+        .unwrap();
         assert_eq!(u[0], 0.0);
         for (a, b) in u.iter().zip(blocked_u) {
             assert!((a - b).abs() < 2e-9);
@@ -230,10 +277,14 @@ mod tests {
     #[test]
     fn zero_projected_rhs_returns_zero_without_progress() {
         let mut progress = |_, _| panic!("zero right-hand side needs no iteration");
+        let matrix = test_matrix();
+        let projectors = [[[0.0; 3]; 3]; 2];
+        let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
         let u = solve(
-            &test_matrix(),
+            &matrix,
             &[100.0; 6],
-            &[[[0.0; 3]; 3]; 2],
+            &projectors,
+            &mut preconditioner,
             &mut progress,
         )
         .unwrap();
@@ -250,9 +301,11 @@ mod tests {
             IDENTITY,
         ];
         let f = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let projectors = [IDENTITY; 2];
+        let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
         let mut progress = |_, _| {};
         assert_eq!(
-            solve(&matrix, &f, &[IDENTITY; 2], &mut progress),
+            solve(&matrix, &f, &projectors, &mut preconditioner, &mut progress),
             Err(MOVEMENT_ERROR.to_string())
         );
     }

@@ -239,12 +239,12 @@ Rules for all kernels, so that a later wave can add threads (WASM threads, `rayo
 
 ### 17.2 Interface, flexible CG, progress (wave 7a)
 
-- [ ] `BsrMatrix::mat_vec_into(&self, x, y)`: writes into `y`, no allocation. `mat_vec` calls it.
-- [ ] `BsrMatrix::pattern(n, cells)`: the sparsity of a mesh from its cells (TET10 or TET4). `assemble` uses it.
-- [ ] `trait Preconditioner { fn apply(&mut self, r: &[f64], z: &mut [f64]); }`. Move block Jacobi into `BlockJacobi`, which implements the trait. `pcg::solve` takes `&mut dyn Preconditioner`.
-- [ ] Flexible CG: `β = z_new · (r_new - r_old) / (z_old · r_old)` (Polak-Ribière). It is the same as the current `β` for a fixed preconditioner.
-- [ ] Progress every 10 iterations, and one last call with the exact iteration count at the end.
-- [ ] Test: the bracket and cantilever iteration counts with `BlockJacobi` stay within 2% of the current counts.
+- [x] `BsrMatrix::mat_vec_into(&self, x, y)`: writes into `y`, no allocation. `mat_vec` calls it.
+- [x] `BsrMatrix::pattern(n, cells)`: the sparsity of a mesh from its cells (TET10 or TET4). `assemble` uses it.
+- [x] `trait Preconditioner { fn apply(&mut self, r: &[f64], z: &mut [f64]); }`. Move block Jacobi into `BlockJacobi`, which implements the trait. `pcg::solve` takes `&mut dyn Preconditioner`.
+- [x] Flexible CG: `β = z_new · (r_new - r_old) / (z_old · r_old)` (Polak-Ribière). It is the same as the current `β` for a fixed preconditioner.
+- [x] Progress every 10 iterations, and one last call with the exact iteration count at the end.
+- [x] Test: the bracket and cantilever iteration counts with `BlockJacobi` stay within 2% of the current counts.
 
 ### 17.3 Transfer and coarse matrix (wave 7b)
 
