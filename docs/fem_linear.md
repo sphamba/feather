@@ -216,7 +216,7 @@ Friction (sticking up to `μ λ`) and a gap at the start are later items.
 
 ### 17.1 Design
 
-The preconditioner is a two-level V-cycle. The fine level is the TET10 mesh (p = 2). The coarse level is the TET4 mesh on the corner nodes of the same tets (p = 1). The corner nodes are the first nodes of `Tet10Mesh::nodes` (section 5), so coarse node `i` is fine node `i`.
+The preconditioner is a two-level V-cycle. The sources and the comparisons are in `docs/p_multigrid_research.md`. The fine level is the TET10 mesh (p = 2). The coarse level is the TET4 mesh on the corner nodes of the same tets (p = 1). The corner nodes are the first nodes of `Tet10Mesh::nodes` (section 5), so coarse node `i` is fine node `i`.
 
 | Item          | Decision                                                                          |
 | ------------- | --------------------------------------------------------------------------------- |
