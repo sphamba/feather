@@ -515,7 +515,7 @@ export class Viewer {
       gl.uniformMatrix4fv(u.uView!, false, view)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniform2f(u.uViewport!, w, h)
-      gl.uniform1f(u.uWidth!, 4 * devicePixelRatio)
+      gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)
       gl.bindVertexArray(this.arrows.vao)
       gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.arrows.count)
     }
