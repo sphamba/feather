@@ -32,10 +32,10 @@ This document gives the plan for the first solve of milestone M1 in `PLAN.md`: l
 
 ## 3. Units and frames
 
-- [ ] The core uses mm, N, MPa, tonne (`PLAN.md` section 3).
-- [ ] The STL is in the file unit. The solve request gives `scale = UNITS[unit]` (mm for each file unit). The core multiplies the node positions by `scale`. The core returns the displacement in mm.
-- [ ] The mesh is in the part frame. The UI converts the force directions and the gravity from the usage frame to the part frame with `usageToPart` before the request.
-- [ ] Density: `ρ [t/mm³] = ρ [kg/m³] × 1e-12`. Gravity: `g = 9810 mm/s²`. Body force: `b = ρ g` in N/mm³.
+- [x] The core uses mm, N, MPa, tonne (`PLAN.md` section 3).
+- [x] The STL is in the file unit. The solve request gives `scale = UNITS[unit]` (mm for each file unit). The core multiplies the node positions by `scale`. The core returns the displacement in mm.
+- [x] The mesh is in the part frame. The UI converts the force directions and the gravity from the usage frame to the part frame with `usageToPart` before the request.
+- [x] Density: `ρ [t/mm³] = ρ [kg/m³] × 1e-12`. Gravity: `g = 9810 mm/s²`. Body force: `b = ρ g` in N/mm³.
 
 ## 4. Checks (stage 1)
 
