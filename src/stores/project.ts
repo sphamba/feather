@@ -83,6 +83,7 @@ const MESH_STAGES = [
   'boundary recovery',
   'refinement',
   'quality',
+  'feature separation',
   'tags and checks',
 ]
 const MAX_MESH_PASSES = 1
