@@ -80,6 +80,9 @@ pub fn mesh(
     );
     progress("quality", 1);
 
+    let separation = refine::separate_features(&mut refined, geometry, params.max_refine_points);
+    progress("feature separation", 1);
+
     let mut face_ids = BTreeMap::new();
     for (&triangle, &id) in refined.boundary.iter().zip(&refined.face_ids) {
         face_ids.insert(triangle_key(triangle), id);
@@ -122,11 +125,20 @@ pub fn mesh(
             params.theta_reject
         ));
     }
-    let conflict_counts = if bad_dihedral > 0 {
-        BTreeMap::from([("dihedral angles".to_owned(), bad_dihedral)])
-    } else {
-        BTreeMap::new()
-    };
+    let mut conflict_counts = BTreeMap::new();
+    if bad_dihedral > 0 {
+        conflict_counts.insert("dihedral angles".to_owned(), bad_dihedral);
+    }
+    let bad_features = separation.invalid_tets + separation.invalid_boundary_triangles;
+    if bad_features > 0 {
+        conflict_counts.insert("non-adjacent feature contacts".to_owned(), bad_features);
+    }
+    if separation.missing_open_edges > 0 {
+        conflict_counts.insert(
+            "open feature interiors".to_owned(),
+            separation.missing_open_edges,
+        );
+    }
 
     let v_stl: f64 = stl
         .triangles

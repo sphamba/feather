@@ -206,6 +206,76 @@ fn circumcenter(points: [Point; 3]) -> Option<Point> {
     center.iter().all(|x| x.is_finite()).then_some(center)
 }
 
+pub(super) fn project_face(geometry: &Geometry, p: Point, face: u32) -> Option<Point> {
+    geometry
+        .faces
+        .get(face as usize)?
+        .triangles
+        .iter()
+        .map(|&t| {
+            let [a, b, c] =
+                geometry.mesh.triangles[t as usize].map(|i| geometry.mesh.vertices[i as usize]);
+            let q = closest_on_triangle(p, a, b, c);
+            (distance2(p, q), q)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|x| x.1)
+}
+
+pub(super) fn project_feature(geometry: &Geometry, p: Point, edge: u32) -> Option<Point> {
+    let points = &geometry.edges.get(edge as usize)?.points;
+    points
+        .windows(2)
+        .map(|segment| {
+            let a = geometry.mesh.vertices[segment[0] as usize];
+            let b = geometry.mesh.vertices[segment[1] as usize];
+            let d = sub(b, a);
+            let length2 = dot(d, d);
+            let t = if length2 == 0.0 {
+                0.0
+            } else {
+                (dot(sub(p, a), d) / length2).clamp(0.0, 1.0)
+            };
+            let q = [0, 1, 2].map(|k| a[k] + t * d[k]);
+            (distance2(p, q), q)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|x| x.1)
+}
+
+fn corner_on_edge(geometry: &Geometry, corner: u32, edge: u32) -> bool {
+    let Some(vertex) = geometry.vertices.get(corner as usize) else {
+        return false;
+    };
+    let Some(points) = geometry.edges.get(edge as usize).map(|edge| &edge.points) else {
+        return false;
+    };
+    points.first() == Some(&vertex.point) || points.last() == Some(&vertex.point)
+}
+
+pub(super) fn feature_edge(geometry: &Geometry, locks: &[Lock], a: u32, b: u32) -> Option<u32> {
+    use Lock::{Corner, Edge};
+    let la = *locks.get(a as usize)?;
+    let lb = *locks.get(b as usize)?;
+    match (la, lb) {
+        (Edge(ea), Edge(eb)) if ea == eb => Some(ea),
+        (Corner(c), Edge(e)) | (Edge(e), Corner(c)) if corner_on_edge(geometry, c, e) => Some(e),
+        (Corner(ca), Corner(cb)) => {
+            let a = geometry.vertices.get(ca as usize)?.point;
+            let b = geometry.vertices.get(cb as usize)?.point;
+            geometry
+                .edges
+                .iter()
+                .position(|edge| {
+                    let ends = [edge.points.first(), edge.points.last()];
+                    ends.contains(&Some(&a)) && ends.contains(&Some(&b))
+                })
+                .map(|edge| edge as u32)
+        }
+        _ => None,
+    }
+}
+
 impl Work<'_> {
     fn add_tet_keys(&mut self, nodes: [u32; 4]) {
         for a in 0..4 {
@@ -245,81 +315,6 @@ impl Work<'_> {
         }
     }
 
-    fn project_face(&self, p: Point, face: u32) -> Option<Point> {
-        self.geometry
-            .faces
-            .get(face as usize)?
-            .triangles
-            .iter()
-            .map(|&t| {
-                let [a, b, c] = self.geometry.mesh.triangles[t as usize]
-                    .map(|i| self.geometry.mesh.vertices[i as usize]);
-                let q = closest_on_triangle(p, a, b, c);
-                (distance2(p, q), q)
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|x| x.1)
-    }
-
-    fn project_feature(&self, p: Point, edge: u32) -> Option<Point> {
-        let points = &self.geometry.edges.get(edge as usize)?.points;
-        points
-            .windows(2)
-            .map(|segment| {
-                let a = self.geometry.mesh.vertices[segment[0] as usize];
-                let b = self.geometry.mesh.vertices[segment[1] as usize];
-                let d = sub(b, a);
-                let length2 = dot(d, d);
-                let t = if length2 == 0.0 {
-                    0.0
-                } else {
-                    (dot(sub(p, a), d) / length2).clamp(0.0, 1.0)
-                };
-                let q = [0, 1, 2].map(|k| a[k] + t * d[k]);
-                (distance2(p, q), q)
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|x| x.1)
-    }
-
-    fn corner_on_edge(&self, corner: u32, edge: u32) -> bool {
-        let Some(vertex) = self.geometry.vertices.get(corner as usize) else {
-            return false;
-        };
-        let Some(points) = self
-            .geometry
-            .edges
-            .get(edge as usize)
-            .map(|edge| &edge.points)
-        else {
-            return false;
-        };
-        points.first() == Some(&vertex.point) || points.last() == Some(&vertex.point)
-    }
-
-    fn feature_edge(&self, a: u32, b: u32) -> Option<u32> {
-        use Lock::{Corner, Edge};
-        let la = self.locks[a as usize];
-        let lb = self.locks[b as usize];
-        match (la, lb) {
-            (Edge(ea), Edge(eb)) if ea == eb => Some(ea),
-            (Corner(c), Edge(e)) | (Edge(e), Corner(c)) if self.corner_on_edge(c, e) => Some(e),
-            (Corner(ca), Corner(cb)) => {
-                let a = self.geometry.vertices.get(ca as usize)?.point;
-                let b = self.geometry.vertices.get(cb as usize)?.point;
-                self.geometry
-                    .edges
-                    .iter()
-                    .position(|edge| {
-                        let ends = [edge.points.first(), edge.points.last()];
-                        ends.contains(&Some(&a)) && ends.contains(&Some(&b))
-                    })
-                    .map(|edge| edge as u32)
-            }
-            _ => None,
-        }
-    }
-
     fn insert_surface_point(&mut self, p: Point, lock: Lock) -> Option<u32> {
         let expected = self.delaunay.nodes.len() as u32;
         let first_new_tet = self.delaunay.tets.len() as u32;
@@ -355,15 +350,15 @@ impl Work<'_> {
             ));
             return None;
         }
-        let feature = self.feature_edge(a, b);
+        let feature = feature_edge(self.geometry, &self.locks, a, b);
         let face = self.face_ids[incident[0] as usize];
         let pa = self.delaunay.nodes[a as usize];
         let pb = self.delaunay.nodes[b as usize];
         let midpoint = midpoint(pa, pb);
         let point = if let Some(edge) = feature {
-            self.project_feature(midpoint, edge)
+            project_feature(self.geometry, midpoint, edge)
         } else {
-            self.project_face(midpoint, face)
+            project_face(self.geometry, midpoint, face)
         };
         let Some(point) = point else {
             self.warnings.push(format!(
@@ -421,7 +416,7 @@ impl Work<'_> {
         let face = self.face_ids[t];
         let points = tri.map(|v| self.delaunay.nodes[v as usize]);
         let center = circumcenter(points)?;
-        let point = self.project_face(center, face)?;
+        let point = project_face(self.geometry, center, face)?;
         let replacements = [
             [tri[0], tri[1], 0],
             [tri[1], tri[2], 0],

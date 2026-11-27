@@ -1,10 +1,13 @@
 //! Delaunay refinement with surface encroachment handling.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, BinaryHeap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
 
 use super::delaunay::Delaunay;
-use super::recover::{Recovered, split_recovered_face};
+use super::recover::{
+    Recovered, feature_edge, project_face, project_feature, split_recovered_face,
+};
+use super::stuff::volume;
 use super::{Lock, Point};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot, sub};
@@ -581,5 +584,805 @@ pub fn refine(
         warnings: recovered.warnings,
         interior_inserted,
         surface_inserted,
+    }
+}
+
+/// Best-effort result of separating non-adjacent geometric features.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FeatureSeparationReport {
+    pub inserted: usize,
+    pub invalid_tets: usize,
+    pub invalid_boundary_triangles: usize,
+    pub missing_open_edges: usize,
+}
+
+#[derive(Clone, Default)]
+struct NodeFeatures {
+    edges: BTreeSet<u32>,
+    faces: BTreeSet<u32>,
+}
+
+struct FeatureChecker<'a> {
+    geometry: &'a Geometry,
+    corner_edges: Vec<BTreeSet<u32>>,
+    corner_faces: Vec<BTreeSet<u32>>,
+    edge_ends: Vec<[Option<u32>; 2]>,
+    face_vertices: Vec<BTreeSet<u32>>,
+}
+
+struct FeatureScan {
+    invalid_tets: usize,
+    invalid_boundary_triangles: usize,
+    missing_open_edges: usize,
+    connectors: BTreeSet<(u32, u32)>,
+}
+
+impl FeatureScan {
+    fn residual(&self) -> usize {
+        self.invalid_tets + self.invalid_boundary_triangles + self.missing_open_edges
+    }
+}
+
+impl<'a> FeatureChecker<'a> {
+    fn new(geometry: &'a Geometry) -> Self {
+        let corners: BTreeMap<u32, usize> = geometry
+            .vertices
+            .iter()
+            .enumerate()
+            .map(|(c, vertex)| (vertex.point, c))
+            .collect();
+        let mut corner_edges = vec![BTreeSet::new(); geometry.vertices.len()];
+        let edge_ends: Vec<_> = geometry
+            .edges
+            .iter()
+            .map(|edge| [edge.points.first().copied(), edge.points.last().copied()])
+            .collect();
+        for (e, ends) in edge_ends.iter().enumerate() {
+            for point in ends.iter().flatten() {
+                if let Some(&c) = corners.get(point) {
+                    corner_edges[c].insert(e as u32);
+                }
+            }
+        }
+        let face_vertices: Vec<_> = geometry
+            .faces
+            .iter()
+            .map(|face| {
+                face.triangles
+                    .iter()
+                    .filter_map(|&t| geometry.mesh.triangles.get(t as usize))
+                    .flat_map(|tri| tri.iter().copied())
+                    .collect()
+            })
+            .collect();
+        let mut corner_faces = vec![BTreeSet::new(); geometry.vertices.len()];
+        for (f, vertices) in face_vertices.iter().enumerate() {
+            for vertex in vertices {
+                if let Some(&c) = corners.get(vertex) {
+                    corner_faces[c].insert(f as u32);
+                }
+            }
+        }
+        Self {
+            geometry,
+            corner_edges,
+            corner_faces,
+            edge_ends,
+            face_vertices,
+        }
+    }
+
+    fn edges_adjacent(&self, a: u32, b: u32) -> bool {
+        a == b
+            || self
+                .edge_ends
+                .get(a as usize)
+                .zip(self.edge_ends.get(b as usize))
+                .is_some_and(|(a, b)| {
+                    a.iter()
+                        .flatten()
+                        .any(|v| b.iter().flatten().any(|w| v == w))
+                })
+    }
+
+    fn faces_adjacent(&self, a: u32, b: u32) -> bool {
+        a == b
+            || self
+                .face_vertices
+                .get(a as usize)
+                .zip(self.face_vertices.get(b as usize))
+                .is_some_and(|(a, b)| !a.is_disjoint(b))
+    }
+
+    fn features(&self, lock: Lock) -> Option<NodeFeatures> {
+        match lock {
+            Lock::Free => Some(NodeFeatures::default()),
+            Lock::Corner(c) => Some(NodeFeatures {
+                edges: self.corner_edges.get(c as usize)?.clone(),
+                faces: self.corner_faces.get(c as usize)?.clone(),
+            }),
+            Lock::Edge(e) => {
+                let edge = self.geometry.edges.get(e as usize)?;
+                Some(NodeFeatures {
+                    edges: BTreeSet::from([e]),
+                    faces: edge.faces.iter().copied().collect(),
+                })
+            }
+            Lock::Face(f) => Some(NodeFeatures {
+                edges: BTreeSet::new(),
+                faces: BTreeSet::from([f]),
+            }),
+        }
+    }
+
+    fn conflict(&self, a: &NodeFeatures, b: &NodeFeatures, extra_faces: &BTreeSet<u32>) -> bool {
+        a.edges
+            .iter()
+            .any(|&e| b.edges.iter().any(|&f| !self.edges_adjacent(e, f)))
+            || a.faces.union(extra_faces).any(|&f| {
+                b.faces
+                    .union(extra_faces)
+                    .any(|&g| !self.faces_adjacent(f, g))
+            })
+    }
+
+    fn element_conflicts(
+        &self,
+        element: &[u32],
+        features: &[Option<NodeFeatures>],
+        extra_faces: &BTreeSet<u32>,
+        connectors: &mut BTreeSet<(u32, u32)>,
+    ) -> bool {
+        let mut invalid = false;
+        for i in 0..element.len() {
+            for j in i + 1..element.len() {
+                let (a, b) = (element[i], element[j]);
+                if a == b {
+                    continue;
+                }
+                let (Some(a_features), Some(b_features)) = (
+                    features.get(a as usize).and_then(Option::as_ref),
+                    features.get(b as usize).and_then(Option::as_ref),
+                ) else {
+                    continue;
+                };
+                if self.conflict(a_features, b_features, extra_faces) {
+                    connectors.insert((a.min(b), a.max(b)));
+                    invalid = true;
+                }
+            }
+        }
+        invalid
+    }
+
+    fn strict_interior(&self, nodes: &[Point], locks: &[Lock], edge: u32) -> bool {
+        let Some(polyline) = self.geometry.edges.get(edge as usize) else {
+            return false;
+        };
+        nodes.iter().zip(locks).any(|(&p, &lock)| {
+            lock == Lock::Edge(edge) && arc_position(polyline, &self.geometry.mesh.vertices, p)
+        })
+    }
+
+    fn scan(&self, refined: &Refined) -> FeatureScan {
+        let features: Vec<_> = refined
+            .locks
+            .iter()
+            .map(|&lock| self.features(lock))
+            .collect();
+        let mut boundary_faces: BTreeMap<[u32; 3], BTreeSet<u32>> = BTreeMap::new();
+        for (tri, &face) in refined.boundary.iter().zip(&refined.face_ids) {
+            boundary_faces
+                .entry(face_key(*tri))
+                .or_default()
+                .insert(face);
+        }
+        let mut connectors = BTreeSet::new();
+        let mut mesh_edges = BTreeSet::new();
+        let mut invalid_tets = 0;
+        for tet in &refined.tets {
+            for i in 0..4 {
+                for j in i + 1..4 {
+                    if tet[i] != tet[j] {
+                        mesh_edges.insert((tet[i].min(tet[j]), tet[i].max(tet[j])));
+                    }
+                }
+            }
+            let mut extra_faces = BTreeSet::new();
+            for face in FACES {
+                if let Some(faces) = boundary_faces.get(&face_key(face.map(|i| tet[i]))) {
+                    extra_faces.extend(faces);
+                }
+            }
+            if self.element_conflicts(tet, &features, &extra_faces, &mut connectors) {
+                invalid_tets += 1;
+            }
+        }
+        let mut invalid_boundary_triangles = 0;
+        for (tri, &face) in refined.boundary.iter().zip(&refined.face_ids) {
+            for i in 0..3 {
+                let (a, b) = (tri[i], tri[(i + 1) % 3]);
+                if a != b {
+                    mesh_edges.insert((a.min(b), a.max(b)));
+                }
+            }
+            if self.element_conflicts(tri, &features, &BTreeSet::from([face]), &mut connectors) {
+                invalid_boundary_triangles += 1;
+            }
+        }
+        let mut missing_open_edges = 0;
+        for (e, edge) in self.geometry.edges.iter().enumerate() {
+            if edge.points.first() == edge.points.last()
+                || self.strict_interior(&refined.nodes, &refined.locks, e as u32)
+            {
+                continue;
+            }
+            missing_open_edges += 1;
+            for &(a, b) in &mesh_edges {
+                if feature_edge(self.geometry, &refined.locks, a, b) == Some(e as u32) {
+                    connectors.insert((a, b));
+                }
+            }
+        }
+        FeatureScan {
+            invalid_tets,
+            invalid_boundary_triangles,
+            missing_open_edges,
+            connectors,
+        }
+    }
+}
+
+fn arc_position(edge: &crate::geometry::Edge, vertices: &[Point], p: Point) -> bool {
+    let mut best = (f64::INFINITY, 0.0);
+    let mut base = 0.0;
+    for segment in edge.points.windows(2) {
+        let (Some(&a), Some(&b)) = (
+            vertices.get(segment[0] as usize),
+            vertices.get(segment[1] as usize),
+        ) else {
+            return false;
+        };
+        let d = sub(b, a);
+        let length2 = dot(d, d);
+        if length2 > 0.0 && length2.is_finite() {
+            let t = (dot(sub(p, a), d) / length2).clamp(0.0, 1.0);
+            let q = [0, 1, 2].map(|k| a[k] + t * d[k]);
+            let distance = distance2(p, q);
+            if distance.total_cmp(&best.0).is_lt() {
+                best = (distance, base + t * length2.sqrt());
+            }
+            base += length2.sqrt();
+        }
+    }
+    best.0.is_finite() && best.1 > 0.0 && best.1 < base
+}
+
+fn valid_child_triangle(parent: [Point; 3], child: [Point; 3]) -> bool {
+    let normal = cross(sub(parent[1], parent[0]), sub(parent[2], parent[0]));
+    let child_normal = cross(sub(child[1], child[0]), sub(child[2], child[0]));
+    dot(normal, normal) > 0.0
+        && dot(normal, child_normal).is_finite()
+        && dot(normal, child_normal) > 0.0
+}
+
+/// Splits all incident elements, or returns without changing the mesh.
+fn bisect_feature_edge(refined: &mut Refined, geometry: &Geometry, a: u32, b: u32) -> Option<bool> {
+    if a == b
+        || refined.locks.len() != refined.nodes.len()
+        || refined.boundary.len() != refined.face_ids.len()
+    {
+        return None;
+    }
+    let (&pa, &pb) = (
+        refined.nodes.get(a as usize)?,
+        refined.nodes.get(b as usize)?,
+    );
+    let middle = midpoint(pa, pb);
+    let tet_ids: Vec<_> = refined
+        .tets
+        .iter()
+        .enumerate()
+        .filter(|(_, tet)| tet.contains(&a) && tet.contains(&b))
+        .map(|(i, _)| i)
+        .collect();
+    let tri_ids: Vec<_> = refined
+        .boundary
+        .iter()
+        .enumerate()
+        .filter(|(_, tri)| tri.contains(&a) && tri.contains(&b))
+        .map(|(i, _)| i)
+        .collect();
+    if tet_ids.is_empty() && tri_ids.is_empty() {
+        return None;
+    }
+    let surface = !tri_ids.is_empty();
+    let (point, lock) = if !surface {
+        (middle, Lock::Free)
+    } else if let Some(edge) = feature_edge(geometry, &refined.locks, a, b) {
+        (project_feature(geometry, middle, edge)?, Lock::Edge(edge))
+    } else {
+        let face = refined.face_ids[tri_ids[0]];
+        if tri_ids.iter().any(|&t| refined.face_ids[t] != face) {
+            return None;
+        }
+        (project_face(geometry, middle, face)?, Lock::Face(face))
+    };
+    if !point.iter().all(|x| x.is_finite())
+        || point == pa
+        || point == pb
+        || refined.nodes.contains(&point)
+    {
+        return None;
+    }
+    let m = u32::try_from(refined.nodes.len()).ok()?;
+    let position = |node| {
+        if node == m {
+            Some(point)
+        } else {
+            refined.nodes.get(node as usize).copied()
+        }
+    };
+    let mut tet_replacements = BTreeMap::new();
+    for &id in &tet_ids {
+        let tet = refined.tets[id];
+        let mut unique = tet.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        if unique.len() != 4 {
+            return None;
+        }
+        let i = tet.iter().position(|&v| v == a)?;
+        let j = tet.iter().position(|&v| v == b)?;
+        let rest: Vec<_> = (0..4).filter(|&k| k != i && k != j).collect();
+        let mut order = [i, j, rest[0], rest[1]];
+        let inversions = (0..4)
+            .flat_map(|i| (i + 1..4).map(move |j| (i, j)))
+            .filter(|&(i, j)| order[i] > order[j])
+            .count();
+        if inversions % 2 == 1 {
+            order.swap(2, 3);
+        }
+        let oriented = order.map(|k| tet[k]);
+        let children = [
+            [oriented[0], m, oriented[2], oriented[3]],
+            [m, oriented[1], oriented[2], oriented[3]],
+        ];
+        if children.into_iter().any(|child| {
+            let points = child.map(|node| position(node).unwrap_or([f64::NAN; 3]));
+            let v = volume(points);
+            !v.is_finite() || v <= 0.0
+        }) {
+            return None;
+        }
+        tet_replacements.insert(id, children);
+    }
+    let mut tri_replacements = BTreeMap::new();
+    for &id in &tri_ids {
+        let tri = refined.boundary[id];
+        let &c = tri.iter().find(|&&v| v != a && v != b)?;
+        if tri.iter().copied().collect::<BTreeSet<_>>().len() != 3 {
+            return None;
+        }
+        let forward = (0..3).any(|k| tri[k] == a && tri[(k + 1) % 3] == b);
+        let children = if forward {
+            [[a, m, c], [m, b, c]]
+        } else {
+            [[b, m, c], [m, a, c]]
+        };
+        let parent = tri.map(|node| position(node).unwrap_or([f64::NAN; 3]));
+        if children.into_iter().any(|child| {
+            !valid_child_triangle(
+                parent,
+                child.map(|node| position(node).unwrap_or([f64::NAN; 3])),
+            )
+        }) {
+            return None;
+        }
+        tri_replacements.insert(id, children);
+    }
+    let mut tets = Vec::with_capacity(refined.tets.len() + tet_ids.len());
+    for (i, &tet) in refined.tets.iter().enumerate() {
+        if let Some(children) = tet_replacements.get(&i) {
+            tets.extend_from_slice(children);
+        } else {
+            tets.push(tet);
+        }
+    }
+    let mut boundary = Vec::with_capacity(refined.boundary.len() + tri_ids.len());
+    let mut face_ids = Vec::with_capacity(refined.face_ids.len() + tri_ids.len());
+    for (i, &tri) in refined.boundary.iter().enumerate() {
+        if let Some(children) = tri_replacements.get(&i) {
+            boundary.extend_from_slice(children);
+            face_ids.extend_from_slice(&[refined.face_ids[i]; 2]);
+        } else {
+            boundary.push(tri);
+            face_ids.push(refined.face_ids[i]);
+        }
+    }
+    refined.nodes.push(point);
+    refined.locks.push(lock);
+    refined.tets = tets;
+    refined.boundary = boundary;
+    refined.face_ids = face_ids;
+    if surface {
+        refined.surface_inserted += 1;
+    } else {
+        refined.interior_inserted += 1;
+    }
+    Some(surface)
+}
+
+/// Separates non-adjacent features by deterministic longest-edge bisection.
+/// On a stall or exhausted budget, retains the best-effort mesh and records all residuals.
+pub fn separate_features(
+    refined: &mut Refined,
+    geometry: &Geometry,
+    max_points: usize,
+) -> FeatureSeparationReport {
+    let checker = FeatureChecker::new(geometry);
+    let mut scan = checker.scan(refined);
+    let mut inserted = 0;
+    let mut failed = BTreeSet::new();
+    let mut stop = None;
+    while scan.residual() > 0 {
+        if inserted >= max_points {
+            stop = Some(format!("insertion budget {max_points} was reached"));
+            break;
+        }
+        let mut candidates: Vec<_> = scan.connectors.iter().copied().collect();
+        candidates.sort_by(|&(a, b), &(c, d)| {
+            let length = |x, y| {
+                refined
+                    .nodes
+                    .get(x as usize)
+                    .zip(refined.nodes.get(y as usize))
+                    .map_or(f64::INFINITY, |(&p, &q)| distance2(p, q))
+            };
+            length(c, d)
+                .total_cmp(&length(a, b))
+                .then_with(|| (a, b).cmp(&(c, d)))
+        });
+        let mut success = false;
+        for (a, b) in candidates {
+            if failed.contains(&(a, b)) {
+                continue;
+            }
+            if bisect_feature_edge(refined, geometry, a, b).is_some() {
+                inserted += 1;
+                failed.clear();
+                scan = checker.scan(refined);
+                success = true;
+                break;
+            }
+            failed.insert((a, b));
+        }
+        if !success {
+            stop = Some("no valid bisection can make progress".to_string());
+            break;
+        }
+    }
+    let report = FeatureSeparationReport {
+        inserted,
+        invalid_tets: scan.invalid_tets,
+        invalid_boundary_triangles: scan.invalid_boundary_triangles,
+        missing_open_edges: scan.missing_open_edges,
+    };
+    if let Some(reason) = stop {
+        refined.warnings.push(format!(
+            "Feature separation stopped because {reason}: {} invalid tets, {} invalid boundary triangles, {} missing open edges, {inserted} insertions.",
+            report.invalid_tets, report.invalid_boundary_triangles, report.missing_open_edges
+        ));
+    }
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::{Edge, Face, Vertex};
+    use crate::mesh::boundary_triangles;
+    use crate::stl::Mesh;
+
+    fn adjacency_geometry() -> Geometry {
+        Geometry {
+            mesh: Mesh {
+                vertices: (0..8).map(|i| [i as f64, 0.0, 0.0]).collect(),
+                triangles: vec![[0, 1, 2], [2, 3, 4], [5, 6, 7]],
+            },
+            triangle_face: vec![0, 1, 2],
+            faces: vec![
+                Face { triangles: vec![0] },
+                Face { triangles: vec![1] },
+                Face { triangles: vec![2] },
+            ],
+            edges: vec![
+                Edge {
+                    points: vec![0, 1],
+                    faces: vec![0],
+                },
+                Edge {
+                    points: vec![1, 3],
+                    faces: vec![1],
+                },
+                Edge {
+                    points: vec![5, 6],
+                    faces: vec![2],
+                },
+            ],
+            vertices: vec![Vertex { point: 1 }],
+        }
+    }
+
+    #[test]
+    fn feature_adjacency_includes_closure_endpoints_and_corner_only_faces() {
+        let geometry = adjacency_geometry();
+        let checker = FeatureChecker::new(&geometry);
+        assert!(checker.edges_adjacent(0, 1));
+        assert!(!checker.edges_adjacent(0, 2));
+        assert!(checker.faces_adjacent(0, 1));
+        assert!(!checker.faces_adjacent(0, 2));
+    }
+
+    #[test]
+    fn corner_lock_expands_to_all_incident_features() {
+        let geometry = adjacency_geometry();
+        let checker = FeatureChecker::new(&geometry);
+        let features = checker.features(Lock::Corner(0)).unwrap();
+        assert_eq!(features.edges, BTreeSet::from([0, 1]));
+        assert_eq!(features.faces, BTreeSet::from([0]));
+    }
+
+    fn conflict_geometry(surface: bool) -> Geometry {
+        let mut vertices = if surface {
+            vec![[-10.0, -10.0, 0.0], [10.0, -10.0, 0.0], [0.0, 10.0, 0.0]]
+        } else {
+            vec![]
+        };
+        vertices.extend([
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [1.0, 2.0, 0.0],
+        ]);
+        let first = vertices.len() - 4;
+        Geometry {
+            mesh: Mesh {
+                vertices,
+                triangles: if surface { vec![[0, 1, 2]] } else { vec![] },
+            },
+            triangle_face: if surface { vec![0] } else { vec![] },
+            faces: if surface {
+                vec![Face { triangles: vec![0] }]
+            } else {
+                vec![]
+            },
+            edges: vec![
+                Edge {
+                    points: vec![first as u32, first as u32 + 1, first as u32],
+                    faces: vec![],
+                },
+                Edge {
+                    points: vec![first as u32 + 2, first as u32 + 3, first as u32 + 2],
+                    faces: vec![],
+                },
+            ],
+            vertices: vec![],
+        }
+    }
+
+    fn one_tet() -> Refined {
+        let tets = vec![[0, 1, 2, 3]];
+        Refined {
+            nodes: vec![
+                [0.0, 0.0, 0.0],
+                [2.0, 0.0, 0.0],
+                [1.0, 2.0, 0.0],
+                [1.0, 0.5, 2.0],
+            ],
+            locks: vec![Lock::Edge(0), Lock::Edge(1), Lock::Free, Lock::Free],
+            boundary: boundary_triangles(&tets),
+            tets,
+            face_ids: vec![0; 4],
+            warnings: vec!["existing warning".to_string()],
+            interior_inserted: 0,
+            surface_inserted: 0,
+        }
+    }
+
+    #[test]
+    fn one_tet_conflict_is_repaired_atomically() {
+        let geometry = conflict_geometry(true);
+        let mut refined = one_tet();
+        let report = separate_features(&mut refined, &geometry, 1);
+        assert_eq!(report.inserted, 1);
+        assert_eq!(report.invalid_tets, 0);
+        assert_eq!(report.invalid_boundary_triangles, 0);
+        assert_eq!(report.missing_open_edges, 0);
+        assert_eq!(refined.tets.len(), 2);
+        assert_eq!(refined.boundary.len(), 6);
+        assert_eq!(refined.face_ids, vec![0; 6]);
+        assert_eq!(refined.locks[4], Lock::Face(0));
+        assert!(
+            refined
+                .tets
+                .iter()
+                .all(|tet| volume(tet.map(|i| refined.nodes[i as usize])) > 0.0)
+        );
+        assert!(
+            refined
+                .tets
+                .iter()
+                .all(|tet| !(tet.contains(&0) && tet.contains(&1)))
+        );
+        assert_eq!(refined.warnings, ["existing warning"]);
+        assert_eq!(refined.surface_inserted, 1);
+    }
+
+    #[test]
+    fn shared_edge_split_is_conforming_and_conserves_volume() {
+        let r = 3.0_f64.sqrt() / 2.0;
+        let nodes = vec![
+            [0.0, 0.0, 5.0],
+            [0.0, 0.0, -5.0],
+            [1.0, 0.0, 0.0],
+            [-0.5, r, 0.0],
+            [-0.5, -r, 0.0],
+        ];
+        let tets: Vec<_> = (0..3)
+            .map(|i| {
+                let mut tet = [0, 1, 2 + i, 2 + (i + 1) % 3];
+                if volume(tet.map(|i| nodes[i as usize])) < 0.0 {
+                    tet.swap(2, 3);
+                }
+                tet
+            })
+            .collect();
+        let before: f64 = tets
+            .iter()
+            .map(|tet| volume(tet.map(|i| nodes[i as usize])))
+            .sum();
+        let mut refined = Refined {
+            nodes,
+            locks: vec![
+                Lock::Edge(0),
+                Lock::Edge(1),
+                Lock::Free,
+                Lock::Free,
+                Lock::Free,
+            ],
+            boundary: boundary_triangles(&tets),
+            tets,
+            face_ids: vec![0; 6],
+            warnings: vec![],
+            interior_inserted: 0,
+            surface_inserted: 0,
+        };
+        let geometry = conflict_geometry(false);
+        let report = separate_features(&mut refined, &geometry, 1);
+        assert_eq!(report.inserted, 1);
+        assert_eq!(report.invalid_tets, 0);
+        assert_eq!(refined.tets.len(), 6);
+        assert_eq!(refined.locks[5], Lock::Free);
+        assert!(
+            refined
+                .tets
+                .iter()
+                .all(|tet| !(tet.contains(&0) && tet.contains(&1)))
+        );
+        let after: f64 = refined
+            .tets
+            .iter()
+            .map(|tet| volume(tet.map(|i| refined.nodes[i as usize])))
+            .sum();
+        assert!((after - before).abs() < 1e-12 * before);
+        assert_eq!(refined.boundary, boundary_triangles(&refined.tets));
+        assert_eq!(refined.interior_inserted, 1);
+    }
+
+    fn open_chain_geometry() -> Geometry {
+        Geometry {
+            mesh: Mesh {
+                vertices: vec![
+                    [0.0, 0.0, 0.0],
+                    [2.0, 0.0, 0.0],
+                    [-1.0, -1.0, 0.0],
+                    [1.0, -1.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [2.0, 1.0, 0.0],
+                ],
+                triangles: vec![[2, 3, 4], [3, 4, 5]],
+            },
+            triangle_face: vec![0, 1],
+            faces: vec![Face { triangles: vec![0] }, Face { triangles: vec![1] }],
+            edges: vec![Edge {
+                points: vec![0, 1],
+                faces: vec![],
+            }],
+            vertices: vec![Vertex { point: 0 }, Vertex { point: 1 }],
+        }
+    }
+
+    #[test]
+    fn endpoint_edge_lock_does_not_supply_open_feature_interior() {
+        let geometry = open_chain_geometry();
+        let mut refined = Refined {
+            nodes: vec![[0.0, 0.0, 0.0]],
+            locks: vec![Lock::Edge(0)],
+            tets: vec![],
+            boundary: vec![],
+            face_ids: vec![],
+            warnings: vec![],
+            interior_inserted: 0,
+            surface_inserted: 0,
+        };
+        let report = separate_features(&mut refined, &geometry, 2);
+        assert_eq!(report.missing_open_edges, 1);
+        assert_eq!(report.inserted, 0);
+        refined.nodes[0] = [1.0, 0.0, 0.0];
+        refined.warnings.clear();
+        assert_eq!(
+            separate_features(&mut refined, &geometry, 0).missing_open_edges,
+            0
+        );
+        assert!(refined.warnings.is_empty());
+    }
+
+    #[test]
+    fn feature_chain_bisection_preserves_locks_and_mixed_face_ids() {
+        let geometry = open_chain_geometry();
+        let mut refined = one_tet();
+        refined.locks = vec![Lock::Corner(0), Lock::Corner(1), Lock::Free, Lock::Free];
+        refined.warnings.clear();
+        for (i, tri) in refined.boundary.iter().enumerate() {
+            if face_key(*tri) == [0, 1, 3] {
+                refined.face_ids[i] = 1;
+            }
+        }
+        let scan = FeatureChecker::new(&geometry).scan(&refined);
+        assert_eq!(scan.invalid_tets, 0);
+        assert_eq!(scan.missing_open_edges, 1);
+        let report = separate_features(&mut refined, &geometry, 1);
+        assert_eq!(report.inserted, 1);
+        assert_eq!(report.missing_open_edges, 0);
+        assert_eq!(report.invalid_tets, 0);
+        assert_eq!(report.invalid_boundary_triangles, 0);
+        assert_eq!(refined.locks[4], Lock::Edge(0));
+        assert_eq!(refined.nodes[4], [1.0, 0.0, 0.0]);
+        assert_eq!(refined.face_ids.iter().filter(|&&f| f == 0).count(), 4);
+        assert_eq!(refined.face_ids.iter().filter(|&&f| f == 1).count(), 2);
+        assert_eq!(refined.surface_inserted, 1);
+    }
+
+    #[test]
+    fn budget_warning_reports_residuals_without_changing_mesh() {
+        let geometry = conflict_geometry(true);
+        let mut refined = one_tet();
+        let tets = refined.tets.clone();
+        let report = separate_features(&mut refined, &geometry, 0);
+        assert_eq!(report.inserted, 0);
+        assert_eq!(report.invalid_tets, 1);
+        assert_eq!(report.invalid_boundary_triangles, 2);
+        assert_eq!(refined.tets, tets);
+        assert_eq!(refined.warnings.len(), 2);
+        assert!(refined.warnings[1].contains("insertion budget 0"));
+        assert!(refined.warnings[1].contains(
+            "1 invalid tets, 2 invalid boundary triangles, 0 missing open edges, 0 insertions"
+        ));
+    }
+
+    #[test]
+    fn failed_bisection_stops_with_residual_warning() {
+        let mut geometry = conflict_geometry(true);
+        geometry.faces.clear();
+        let mut refined = one_tet();
+        let tets = refined.tets.clone();
+        let report = separate_features(&mut refined, &geometry, 2);
+        assert_eq!(report.inserted, 0);
+        assert_eq!(report.invalid_tets, 1);
+        assert_eq!(report.invalid_boundary_triangles, 2);
+        assert_eq!(refined.tets, tets);
+        assert_eq!(refined.warnings.len(), 2);
+        assert!(refined.warnings[1].contains("no valid bisection"));
     }
 }
