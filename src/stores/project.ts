@@ -117,7 +117,7 @@ export function loadArrows(
         raw.push({
           sample,
           direction: direction.map((n) => n / magnitude) as [number, number, number],
-          magnitude: Math.abs(force),
+          magnitude: Math.abs(force / area),
         })
     } else {
       const pressure = load.value * (load.unit === 'kPa' ? 0.001 : 1) * UNITS[unit] ** 2
@@ -129,7 +129,7 @@ export function loadArrows(
             number,
             number,
           ],
-          magnitude: Math.abs(pressure * area),
+          magnitude: Math.abs(pressure),
         })
     }
   }

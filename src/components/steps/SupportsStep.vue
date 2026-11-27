@@ -265,7 +265,7 @@ li {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 10px 4px;
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px 12px;
@@ -297,6 +297,9 @@ li small {
   font-size: 13px;
   color: var(--muted);
 }
+.value input {
+  width: 10ch;
+}
 .resultant {
   flex-basis: 100%;
 }
@@ -308,6 +311,7 @@ li small {
   gap: 8px;
 }
 .x {
+  padding: 0;
   border: 0;
   background: none;
   color: var(--muted);
