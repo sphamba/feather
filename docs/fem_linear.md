@@ -200,6 +200,7 @@ The solver uses a primal-dual active set loop around the linear solve. Each step
 - [x] Support kind `lift` (UI "Resting (can lift)"), one face only, the same as "Resting". API: a new array `liftFaces`.
 - [x] Decide contact for each TRI6 face, not for each node. The node forces of a TRI6 face are zero at the corners for a uniform pressure, so a node sign test is not reliable. Face values: `λ_f` = sum of `λ` at its 6 nodes, `g_f` = `u · n` at the face center (TRI6 shape functions).
 - [x] Start with all faces active (the same as "Resting"). After each solve: an active face stays active if `λ_f > 0`, an open face becomes active if `g_f > 0`. A node is blocked if one or more active faces use it.
+- [x] If the face active set repeats, continue with active nodes. A face is active if at least one of its nodes is active. This permits contact on a part of a TRI6 face.
 - [x] Stop when the active set does not change. Start each PCG solve from the last `u`. Stop with the error "The contact did not converge." after 20 steps.
 - [x] Lift-off: after each update, do the rigid-body check of section 4 on the active set (port `src/rigid.ts` to Rust, 6 × 6). If the check fails, stop with "The part lifts off. Add a support or change the loads."
 - [x] Stage 1 checks: a "Resting (can lift)" face counts as "Resting" (bilateral). The solve finds the lift-off.

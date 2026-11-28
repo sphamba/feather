@@ -4,8 +4,8 @@ use feather_core::fem::assembly::BsrMatrix;
 use feather_core::fem::elastic::isotropic_d;
 use feather_core::fem::loads::{Load, load_vector};
 use feather_core::fem::post::{Post, post_process};
-use feather_core::fem::solve_linear;
 use feather_core::fem::supports::{Supports, projectors};
+use feather_core::fem::{solve_linear, solve_linear_contact};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::tet10::{Tet10Mesh, tet10};
@@ -201,6 +201,230 @@ fn release_benchmark() {
     );
     assert!(
         (result.max_von_mises - reference.max_von_mises).abs() <= 0.005 * reference.max_von_mises
+    );
+}
+
+#[test]
+fn bracket_back_contact_converges_without_penetration_or_tension() {
+    let mut case = bracket_case();
+    let linear = mesh(&case.geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
+    case.fe = tet10(&linear, &case.geometry, &Bvh::new(&case.geometry.mesh));
+    let wall = (0..case.geometry.faces.len())
+        .find(|&id| {
+            case.geometry.faces[id].triangles.iter().all(|&triangle| {
+                case.geometry.mesh.triangles[triangle as usize]
+                    .iter()
+                    .all(|&node| case.geometry.mesh.vertices[node as usize][0].abs() < 1e-12)
+            })
+        })
+        .unwrap() as u32;
+    let fixed = (0..case.geometry.faces.len())
+        .filter(|&id| {
+            case.geometry.faces[id].triangles.iter().all(|&triangle| {
+                case.geometry.mesh.triangles[triangle as usize]
+                    .iter()
+                    .all(|&node| case.geometry.mesh.vertices[node as usize][0] <= 15.0)
+            }) && {
+                let area_normal =
+                    case.geometry.faces[id]
+                        .triangles
+                        .iter()
+                        .fold([0.0; 3], |sum, &triangle| {
+                            let [a, b, c] = case.geometry.mesh.triangles[triangle as usize]
+                                .map(|node| case.geometry.mesh.vertices[node as usize]);
+                            let ab: [f64; 3] = std::array::from_fn(|axis| b[axis] - a[axis]);
+                            let ac: [f64; 3] = std::array::from_fn(|axis| c[axis] - a[axis]);
+                            [
+                                sum[0] + ab[1] * ac[2] - ab[2] * ac[1],
+                                sum[1] + ab[2] * ac[0] - ab[0] * ac[2],
+                                sum[2] + ab[0] * ac[1] - ab[1] * ac[0],
+                            ]
+                        });
+                area_normal.iter().map(|v| v * v).sum::<f64>() < 1.0
+            }
+        })
+        .map(|id| id as u32)
+        .collect::<Vec<_>>();
+    let load = (0..case.geometry.faces.len())
+        .filter(|&id| {
+            case.geometry.faces[id].triangles.iter().all(|&triangle| {
+                case.geometry.mesh.triangles[triangle as usize]
+                    .iter()
+                    .all(|&node| case.geometry.mesh.vertices[node as usize][2].abs() < 1e-12)
+            })
+        })
+        .max_by_key(|&id| case.geometry.faces[id].triangles.len())
+        .unwrap() as u32;
+    assert_eq!(fixed.len(), 2);
+    let supports = Supports {
+        fixed_faces: fixed,
+        lift_faces: vec![wall],
+        ..Supports::default()
+    };
+    let mut last = (String::new(), 0, f64::NAN);
+    let result = solve_linear_contact(
+        &case.fe.nodes,
+        &case.fe.tets,
+        &case.fe.faces,
+        &case.fe.face_ids,
+        &case.fe.locks,
+        Some(&case.geometry),
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports,
+        &[Load::Pressure {
+            faces: vec![load],
+            p: -0.1,
+        }],
+        &mut |stage, iteration, residual| {
+            if stage != last.0 {
+                if !last.0.is_empty() {
+                    eprintln!("{}: iteration={} residual={:.3e}", last.0, last.1, last.2);
+                }
+                last.0 = stage.to_string();
+            }
+            last.1 = iteration;
+            last.2 = residual;
+        },
+    );
+    eprintln!("{}: iteration={} residual={:.3e}", last.0, last.1, last.2);
+    let result = result.unwrap();
+    assert!(result.displacement.iter().all(|value| value.is_finite()));
+    let size = (0..3)
+        .map(|axis| {
+            let (lo, hi) = case
+                .fe
+                .nodes
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), point| {
+                    (lo.min(point[axis]), hi.max(point[axis]))
+                });
+            (hi - lo).powi(2)
+        })
+        .sum::<f64>()
+        .sqrt();
+    let wall_faces: Vec<usize> = case
+        .fe
+        .face_ids
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &id)| (id == wall).then_some(index))
+        .collect();
+    for &index in &wall_faces {
+        assert!(result.gaps[index] <= 1e-9 * size);
+        if result.active[index] {
+            assert!(result.forces[index] >= -1e-9, "tension on face {index}");
+        }
+        for &node in &case.fe.faces[index] {
+            let penetration = -result.displacement[3 * node as usize];
+            assert!(
+                penetration <= 1e-9 * size,
+                "penetration at node {node}: {penetration}"
+            );
+        }
+    }
+    let material = [2000.0, 0.3, 0.0];
+    let loads = [Load::Pressure {
+        faces: vec![load],
+        p: -0.1,
+    }];
+    let matrix = BsrMatrix::assemble(
+        &case.fe.nodes,
+        &case.fe.tets,
+        &isotropic_d(material[0], material[1]),
+    );
+    let f = load_vector(
+        &case.fe.nodes,
+        &case.fe.tets,
+        &case.fe.faces,
+        &case.fe.face_ids,
+        material[2],
+        [0.0; 3],
+        &loads,
+    );
+    let mut reaction = matrix.mat_vec(&result.displacement);
+    for (reaction, load) in reaction.iter_mut().zip(&f) {
+        *reaction -= load;
+    }
+    let mut supported = vec![false; case.fe.nodes.len()];
+    let mut fixed_nodes = vec![false; case.fe.nodes.len()];
+    for ((face, &id), &active) in case
+        .fe
+        .faces
+        .iter()
+        .zip(&case.fe.face_ids)
+        .zip(&result.active)
+    {
+        if supports.fixed_faces.contains(&id) {
+            for &node in face {
+                supported[node as usize] = true;
+                fixed_nodes[node as usize] = true;
+            }
+        } else if id == wall && active {
+            for &node in face {
+                supported[node as usize] = true;
+            }
+        }
+    }
+    let load_norm = f.iter().map(|value| value * value).sum::<f64>().sqrt();
+    let free_residual = reaction
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(&supported)
+        .filter(|(_, supported)| !**supported)
+        .flat_map(|(node, _)| node)
+        .map(|value| value * value)
+        .sum::<f64>()
+        .sqrt();
+    assert!(
+        free_residual <= 1e-3 * load_norm,
+        "free-node residual: {free_residual}"
+    );
+    for &index in &wall_faces {
+        for &node in &case.fe.faces[index] {
+            let node = node as usize;
+            if fixed_nodes[node] {
+                continue;
+            }
+            let gap = -result.displacement[3 * node];
+            let force = reaction[3 * node];
+            if gap < -1e-9 * size {
+                assert!(
+                    force.abs() <= 1e-3 * load_norm,
+                    "reaction {force} at open node {node}"
+                );
+            } else {
+                assert!(
+                    force >= -1e-6 * load_norm,
+                    "tension at node {node}: force {force}, gap {gap}"
+                );
+            }
+        }
+    }
+    for axis in 0..3 {
+        let applied = f.iter().skip(axis).step_by(3).sum::<f64>();
+        let support_reaction = reaction
+            .iter()
+            .skip(axis)
+            .step_by(3)
+            .enumerate()
+            .filter(|(node, _)| supported[*node])
+            .map(|(_, value)| value)
+            .sum::<f64>();
+        let imbalance = support_reaction + applied;
+        assert!(
+            imbalance.abs() <= 1e-3 * load_norm,
+            "load imbalance on axis {axis}: {imbalance}"
+        );
+    }
+    let active = wall_faces
+        .iter()
+        .filter(|&&index| result.active[index])
+        .count();
+    eprintln!(
+        "default bracket contact: {active}/{} active TRI6 faces",
+        wall_faces.len()
     );
 }
 

@@ -1,6 +1,7 @@
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::supports::{
-    Supports, constraints, contact_values, project_constraints, rigid_body_held,
+    Supports, constraints, contact_values, nodal_constraints, nodal_contact_values,
+    project_constraints, rigid_body_held,
 };
 use crate::geometry::Geometry;
 use crate::mesh::{Lock, Point};
@@ -53,10 +54,24 @@ pub fn solve(
         .map(|id| supports.lift_faces.contains(id))
         .collect();
     let mut displacement = vec![0.0; 3 * nodes.len()];
+    let mut history = vec![active.clone()];
+    let mut nodal_active: Option<Vec<bool>> = None;
 
     for step in 1..=20 {
-        let (current, active_face_ids) = active_supports(supports, face_ids, &active);
-        let directions = constraints(nodes, faces, &active_face_ids, locks, geometry, &current);
+        let directions = if let Some(nodal_active) = &nodal_active {
+            nodal_constraints(
+                nodes,
+                faces,
+                face_ids,
+                locks,
+                geometry,
+                supports,
+                nodal_active,
+            )
+        } else {
+            let (current, active_face_ids) = active_supports(supports, face_ids, &active);
+            constraints(nodes, faces, &active_face_ids, locks, geometry, &current)
+        };
         let projectors = project_constraints(&directions);
         let mut preconditioner = Multigrid::new(matrix, tets, &projectors)?;
         let stage = if contact {
@@ -88,6 +103,66 @@ pub fn solve(
             &displacement,
             &reaction,
         );
+        if let Some(current) = &mut nodal_active {
+            let (nodal_gaps, nodal_forces) = nodal_contact_values(
+                nodes,
+                faces,
+                face_ids,
+                locks,
+                geometry,
+                supports,
+                &displacement,
+                &reaction,
+            );
+            let next: Vec<bool> = current
+                .iter()
+                .zip(&nodal_gaps)
+                .zip(&nodal_forces)
+                .map(
+                    |((&active, &gap), &force)| {
+                        if active { force > 0.0 } else { gap > 0.0 }
+                    },
+                )
+                .collect();
+            if next == *current {
+                let mut gaps = gaps;
+                let mut forces = forces;
+                let active = faces
+                    .iter()
+                    .zip(face_ids)
+                    .zip(gaps.iter_mut())
+                    .zip(forces.iter_mut())
+                    .map(|(((face, id), gap), force)| {
+                        if supports.lift_faces.contains(id) {
+                            *gap = face
+                                .iter()
+                                .map(|node| nodal_gaps[*node as usize])
+                                .fold(f64::NEG_INFINITY, f64::max);
+                            *force = face
+                                .iter()
+                                .filter(|node| current[**node as usize])
+                                .map(|node| nodal_forces[*node as usize])
+                                .sum();
+                        }
+                        supports.lift_faces.contains(id)
+                            && face.iter().any(|node| current[*node as usize])
+                    })
+                    .collect();
+                return Ok(ContactSolution {
+                    displacement,
+                    active,
+                    gaps,
+                    forces,
+                });
+            }
+            let directions =
+                nodal_constraints(nodes, faces, face_ids, locks, geometry, supports, &next);
+            if !rigid_body_held(nodes, &directions) {
+                return Err("The part lifts off. Add a support or change the loads.".to_string());
+            }
+            *current = next;
+            continue;
+        }
         let next: Vec<bool> = active
             .iter()
             .zip(&gaps)
@@ -108,12 +183,25 @@ pub fn solve(
                 forces,
             });
         }
+        if history.contains(&next) {
+            let mut nodes_active = vec![false; nodes.len()];
+            for ((face, id), &active) in faces.iter().zip(face_ids).zip(&active) {
+                if active && supports.lift_faces.contains(id) {
+                    for node in face {
+                        nodes_active[*node as usize] = true;
+                    }
+                }
+            }
+            nodal_active = Some(nodes_active);
+            continue;
+        }
         let (following, active_face_ids) = active_supports(supports, face_ids, &next);
         let directions = constraints(nodes, faces, &active_face_ids, locks, geometry, &following);
         if !rigid_body_held(nodes, &directions) {
             return Err("The part lifts off. Add a support or change the loads.".to_string());
         }
         active = next;
+        history.push(active.clone());
     }
     Err("The contact did not converge.".to_string())
 }

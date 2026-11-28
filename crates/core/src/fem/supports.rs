@@ -122,6 +122,54 @@ fn support_data(
     (fixed, rest_faces, normals)
 }
 
+fn selected_constraints(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    supports: &Supports,
+    active: Option<&[bool]>,
+) -> Vec<Vec<Point>> {
+    let (fixed, rest_faces, normals) =
+        support_data(nodes, faces, face_ids, locks, geometry, supports);
+    let mut constraints = Vec::with_capacity(nodes.len());
+    for node in 0..nodes.len() {
+        if fixed[node] {
+            constraints.push(vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+            continue;
+        }
+        let mut basis: Vec<Point> = Vec::new();
+        for (slot, directions) in normals[node].iter().enumerate() {
+            if active.is_some_and(|active| !active[node])
+                && supports.lift_faces.contains(&rest_faces[slot])
+            {
+                continue;
+            }
+            for normal in directions {
+                if dot(*normal, *normal) == 0.0 {
+                    continue;
+                }
+                let mut direction = unit(*normal);
+                for _ in 0..2 {
+                    for other in &basis {
+                        let projection = dot(direction, *other);
+                        for component in 0..3 {
+                            direction[component] -= projection * other[component];
+                        }
+                    }
+                }
+                let length = dot(direction, direction).sqrt();
+                if length > 1e-10 {
+                    basis.push(direction.map(|component| component / length));
+                }
+            }
+        }
+        constraints.push(basis);
+    }
+    constraints
+}
+
 pub(crate) fn constraints(
     nodes: &[Point],
     faces: &[[u32; 6]],
@@ -130,35 +178,32 @@ pub(crate) fn constraints(
     geometry: Option<&Geometry>,
     supports: &Supports,
 ) -> Vec<Vec<Point>> {
-    let (fixed, _, normals) = support_data(nodes, faces, face_ids, locks, geometry, supports);
-    let mut constraints = Vec::with_capacity(nodes.len());
-    for node in 0..nodes.len() {
-        if fixed[node] {
-            constraints.push(vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
-            continue;
-        }
-        let mut basis: Vec<Point> = Vec::new();
-        for normal in normals[node].iter().flatten() {
-            if dot(*normal, *normal) == 0.0 {
-                continue;
-            }
-            let mut direction = unit(*normal);
-            for _ in 0..2 {
-                for other in &basis {
-                    let projection = dot(direction, *other);
-                    for component in 0..3 {
-                        direction[component] -= projection * other[component];
-                    }
-                }
-            }
-            let length = dot(direction, direction).sqrt();
-            if length > 1e-10 {
-                basis.push(direction.map(|component| component / length));
-            }
-        }
-        constraints.push(basis);
-    }
-    constraints
+    selected_constraints(nodes, faces, face_ids, locks, geometry, supports, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn nodal_constraints(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    supports: &Supports,
+    active: &[bool],
+) -> Vec<Vec<Point>> {
+    let mut current = supports.clone();
+    current
+        .rests_on_faces
+        .extend(supports.lift_faces.iter().copied());
+    selected_constraints(
+        nodes,
+        faces,
+        face_ids,
+        locks,
+        geometry,
+        &current,
+        Some(active),
+    )
 }
 
 pub(crate) fn project_constraints(constraints: &[Vec<Point>]) -> Vec<[[f64; 3]; 3]> {
@@ -245,6 +290,50 @@ pub(crate) fn contact_values(
             }
         }
         gaps[index] = dot(center, normal);
+    }
+    (gaps, forces)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn nodal_contact_values(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    supports: &Supports,
+    displacement: &[f64],
+    reaction: &[f64],
+) -> (Vec<f64>, Vec<f64>) {
+    let mut current = supports.clone();
+    current
+        .rests_on_faces
+        .extend(supports.lift_faces.iter().copied());
+    let (fixed, rest_faces, normals) =
+        support_data(nodes, faces, face_ids, locks, geometry, &current);
+    let mut gaps = vec![0.0; nodes.len()];
+    let mut forces = vec![0.0; nodes.len()];
+    for node in 0..nodes.len() {
+        if fixed[node] {
+            continue;
+        }
+        let displacement = std::array::from_fn(|component| displacement[3 * node + component]);
+        let reaction = std::array::from_fn(|component| reaction[3 * node + component]);
+        let mut contact_normals = normals[node]
+            .iter()
+            .zip(&rest_faces)
+            .filter(|(_, id)| supports.lift_faces.contains(id))
+            .flat_map(|(directions, _)| directions)
+            .peekable();
+        if contact_normals.peek().is_some() {
+            gaps[node] = f64::NEG_INFINITY;
+            forces[node] = f64::INFINITY;
+        }
+        for normal in contact_normals {
+            let normal = unit(*normal);
+            gaps[node] = gaps[node].max(dot(displacement, normal));
+            forces[node] = forces[node].min(-dot(reaction, normal));
+        }
     }
     (gaps, forces)
 }
