@@ -13,36 +13,40 @@ The bracket has no sharp STL edge inside a face. Its faces, edges and vertices d
 
 ## 1. Geometry
 
-- [ ] An STL edge is a feature edge if it does not have 2 triangles, if its 2 triangles are on different faces, or if their normal angle is `FACE_ANGLE_DEG` or more. Use the same test as the face growth.
-- [ ] `Edge::faces` keeps one face id for each triangle, sorted, without removal of duplicates. An edge inside one face has `faces = [f, f]`. `features::check` then stays correct (1 = open, 3 or more = not manifold).
-- [ ] A free end has one edge. It is a vertex (the current rule for an end with one edge).
-- [ ] Find all code that reads `Edge::faces`. Make sure that it accepts `[f, f]` (supports, feature separation, `simplify.rs`).
+- [x] An STL edge is a feature edge if it does not have 2 triangles, if its 2 triangles are on different faces, or if their normal angle is `FACE_ANGLE_DEG` or more. Use the same test as the face growth.
+- [x] `Edge::faces` keeps one face id for each triangle, sorted, without removal of duplicates. An edge inside one face has `faces = [f, f]`. `features::check` then stays correct (1 = open, 3 or more = not manifold).
+- [x] A free end has one edge. It is a vertex (the current rule for an end with one edge).
+- [x] Find all code that reads `Edge::faces`. Make sure that it accepts `[f, f]` (supports, feature separation, `simplify.rs`).
 
 ## 2. Mesher
 
-- [ ] Surface remeshing and feature separation: the edges inside one face are feature edges like the others (locked chains, `Edge(id)` nodes). Find the rules that assume two different faces on an edge, and change only these.
-- [ ] Projection to a face (`project_face` in `surface.rs`, the TET10 mid-edge projection in `tet10.rs`): at an acute edge inside one face, the closest STL triangle can be on the other side. Use only the triangles with a normal within 90° of the normal of the node's triangle. Make this change only if the teardrop test shows a node on the wrong side.
-- [ ] The size field: check that the curvature term does not make very small elements along the new edges. The sharp edge is not a curvature.
+- [x] Surface remeshing and feature separation: the edges inside one face are feature edges like the others (locked chains, `Edge(id)` nodes). Find the rules that assume two different faces on an edge, and change only these.
+- [x] Projection to a face (`project_face` in `surface.rs`, the TET10 mid-edge projection in `tet10.rs`): at an acute edge inside one face, the closest STL triangle can be on the other side. Use only the triangles with a normal within 90° of the normal of the node's triangle. Make this change only if the teardrop test shows a node on the wrong side.
+- [x] The size field: check that the curvature term does not make very small elements along the new edges. The sharp edge is not a curvature.
 
 ## 3. Supports and loads
 
-- [ ] "Resting" (`fem/supports.rs`) now adds one normal for each node and each face. At a node on an edge inside the face, it adds the average normal of the two sides, which is wrong. Collect the normals of the triangles of the face at the node, in groups with an angle below `FACE_ANGLE_DEG` between them. Each group gives one direction.
-- [ ] Pressure and force use the triangle normals and areas. No change. Check it with the teardrop test.
-- [ ] The viewer: the selection of the new edges and vertices works like for the other edges and vertices. The shading already divides the normals at sharp STL edges (`render_surface`). No change.
-- [ ] `src/rigid.ts`: check that the rigid-body check does not assume one normal for each face.
+- [x] "Resting" (`fem/supports.rs`) now adds one normal for each node and each face. At a node on an edge inside the face, it adds the average normal of the two sides, which is wrong. Collect the normals of the triangles of the face at the node, in groups with an angle below `FACE_ANGLE_DEG` between them. Each group gives one direction.
+- [x] Pressure and force use the triangle normals and areas. No change. Check it with the teardrop test.
+- [x] The viewer: the selection of the new edges and vertices works like for the other edges and vertices. The shading already divides the normals at sharp STL edges (`render_surface`). No change.
+- [x] `src/rigid.ts`: check that the rigid-body check does not assume one normal for each face.
 
 ## 4. Simplify geometry
 
-- [ ] Operation 3 of `docs/simplify.md` merges faces but does not change the STL. With section 1, the sharp STL edges between the merged faces become edges again. `Geometry` keeps the set of STL edges that the simplification makes smooth. `from_faces` does not make them feature edges. `simplify.rs` adds the STL edges of the removed loops and of the common edges of the merged faces.
-- [ ] `simplify.rs` accepts edges with `faces = [f, f]`. Operation 3a does not apply to them (one face only). A small loop of this type is made smooth (added to the set) instead.
+- [x] Operation 3 of `docs/simplify.md` merges faces but does not change the STL. With section 1, the sharp STL edges between the merged faces become edges again. `Geometry` keeps the set of STL edges that the simplification makes smooth. `from_faces` does not make them feature edges. `simplify.rs` adds the STL edges of the removed loops and of the common edges of the merged faces.
+- [x] `simplify.rs` accepts edges with `faces = [f, f]`. Operation 3a does not apply to them (one face only). A small loop of this type is made smooth (added to the set) instead.
 
 ## 5. Tests
 
-- [ ] Geometry of `assets/teardrop.stl`: 3 faces, 4 edges, 3 vertices, `features::check` passes. Each sharp STL edge is in an edge.
-- [ ] Mesh of `assets/teardrop.stl` in release: closed and manifold, the volume within 1 %, the feature chains of the 4 edges, the minimum dihedral angle above `θ_reject`.
-- [ ] Solve on `assets/teardrop.stl`: bottom face fixed, a force on the top face. The result is finite and the reaction check passes.
-- [ ] "Resting" on the side face: the projector of a node on the side edge removes the two side normals (rank 1 left).
-- [ ] The bracket, cube and cylinder tests pass with no change of counts.
+- [x] Geometry of `assets/teardrop.stl`: 3 faces, 4 edges, 3 vertices, `features::check` passes. Each sharp STL edge is in an edge.
+- [x] Mesh of `assets/teardrop.stl` in release: closed and manifold, the volume within 1 %, the feature chains of the 4 edges, the minimum dihedral angle above `θ_reject`.
+- [x] Solve on `assets/teardrop.stl`: bottom face fixed, a force on the top face. The result is finite and the reaction check passes.
+- [x] "Resting" on the side face: the projector of a node on the side edge removes the two side normals (rank 1 left).
+- [x] The bracket, cube and cylinder tests pass with no change of counts.
+
+Results: the teardrop now has 3 faces, 4 edges and 3 vertices. The bracket keeps 19 faces, 41 edges and 20 vertices. `src/rigid.ts` uses the normal of each render vertex, so it needs no change. The teardrop tests did not show a projection to the wrong side, so the projection code has no change. The sharp same-face STL edges do not contribute to the curvature size.
+
+The release teardrop test uses `h_global = diagonal / 16`. It gives 409 nodes, 1,315 tetrahedra, a minimum dihedral angle of 15.021° and a volume error of 0.425 %. The force solve is finite, its reaction check passes and the Resting projector has rank 1 at the side edge. The Delaunay recovery bounds include all STL vertices, which also bounds projected Steiner points.
 
 ## 6. Wave
 

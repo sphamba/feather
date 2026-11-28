@@ -3,7 +3,9 @@ use std::collections::BinaryHeap;
 
 use super::Point;
 use crate::geometry::bvh::{Bvh, local_thickness};
-use crate::geometry::{Geometry, cross, dot, edge_triangles, sub, triangle_normals};
+use crate::geometry::{
+    FACE_ANGLE_DEG, Geometry, cross, dot, edge_triangles, sub, triangle_normals,
+};
 
 /// Target element size on a uniform background grid of nodes.
 pub struct SizeField {
@@ -68,12 +70,13 @@ impl SizeField {
         };
         for (&(a, b), tris) in &edge_triangles(&mesh.triangles) {
             let &[t0, t1] = &tris[..] else { continue };
-            if geometry.triangle_face[t0 as usize] != geometry.triangle_face[t1 as usize] {
+            let alignment = dot(normals[t0 as usize], normals[t1 as usize]);
+            if geometry.triangle_face[t0 as usize] != geometry.triangle_face[t1 as usize]
+                || alignment < FACE_ANGLE_DEG.to_radians().cos()
+            {
                 continue;
             }
-            let angle = dot(normals[t0 as usize], normals[t1 as usize])
-                .clamp(-1.0, 1.0)
-                .acos();
+            let angle = alignment.clamp(-1.0, 1.0).acos();
             if angle > 0.0 {
                 let len = dot(sub(p(b), p(a)), sub(p(b), p(a))).sqrt();
                 let radius = (area2(t0) + area2(t1)) / (2.0 * len) / angle;

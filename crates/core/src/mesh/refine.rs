@@ -1134,6 +1134,7 @@ mod tests {
                 },
             ],
             vertices: vec![Vertex { point: 1 }],
+            smoothed_edges: Default::default(),
         }
     }
 
@@ -1191,6 +1192,7 @@ mod tests {
                 },
             ],
             vertices: vec![],
+            smoothed_edges: Default::default(),
         }
     }
 
@@ -1323,6 +1325,7 @@ mod tests {
                 faces: vec![],
             }],
             vertices: vec![Vertex { point: 0 }, Vertex { point: 1 }],
+            smoothed_edges: Default::default(),
         }
     }
 
@@ -1405,6 +1408,7 @@ mod tests {
                 },
             ],
             vertices: vec![Vertex { point: 0 }, Vertex { point: 1 }],
+            smoothed_edges: Default::default(),
         };
         let mut refined = one_tet();
         refined.locks = vec![Lock::Corner(0), Lock::Corner(1), Lock::Free, Lock::Free];

@@ -548,14 +548,18 @@ fn merge_small_features(geometry: &Geometry, size: f64) -> Geometry {
         .collect();
     let mut parent: Vec<u32> = (0..geometry.faces.len() as u32).collect();
     let mut merged = vec![false; geometry.faces.len()];
+    let mut smoothed_edges = geometry.smoothed_edges.clone();
     for edge in &geometry.edges {
         if edge.points[0] == *edge.points.last().unwrap()
             && bounding_diagonal(&geometry.mesh, edge.points.iter().copied()) < size
             && edge.faces.len() == 2
         {
-            merge(&mut parent, edge.faces[0], edge.faces[1]);
-            merged[edge.faces[0] as usize] = true;
-            merged[edge.faces[1] as usize] = true;
+            smoothed_edges.extend(edge.points.windows(2).map(|w| key(w[0], w[1])));
+            if edge.faces[0] != edge.faces[1] {
+                merge(&mut parent, edge.faces[0], edge.faces[1]);
+                merged[edge.faces[0] as usize] = true;
+                merged[edge.faces[1] as usize] = true;
+            }
         }
     }
     for face in 0..geometry.faces.len() as u32 {
@@ -584,12 +588,24 @@ fn merge_small_features(geometry: &Geometry, size: f64) -> Geometry {
             merged[other as usize] = true;
         }
     }
-    let triangle_face = geometry
+    let triangle_face: Vec<u32> = geometry
         .triangle_face
         .iter()
         .map(|&face| root(&mut parent, face))
         .collect();
-    Geometry::from_faces(geometry.mesh.clone(), triangle_face)
+    for (&edge, triangles) in &edge_triangles(&geometry.mesh.triangles) {
+        if let &[a, b] = &triangles[..] {
+            let before = [
+                geometry.triangle_face[a as usize],
+                geometry.triangle_face[b as usize],
+            ];
+            let after = [triangle_face[a as usize], triangle_face[b as usize]];
+            if before[0] != before[1] && after[0] == after[1] {
+                smoothed_edges.insert(edge);
+            }
+        }
+    }
+    Geometry::from_faces_with_smoothed_edges(geometry.mesh.clone(), triangle_face, smoothed_edges)
 }
 
 fn volume(mesh: &Mesh) -> f64 {

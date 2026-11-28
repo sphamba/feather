@@ -509,6 +509,7 @@ mod tests {
             faces: vec![],
             edges: vec![],
             vertices: vec![],
+            smoothed_edges: Default::default(),
         };
         let converted = tet10(source, &geometry, &Bvh::new(&geometry.mesh));
         VolumeMesh::from_tet10(&converted, source.passes)
@@ -546,6 +547,7 @@ mod tests {
             faces: vec![],
             edges: vec![],
             vertices: vec![Vertex { point: 1 }, Vertex { point: 0 }],
+            smoothed_edges: Default::default(),
         };
         let part = Part {
             original: geometry.clone(),
@@ -645,6 +647,7 @@ mod tests {
             faces: vec![],
             edges: vec![],
             vertices: vec![],
+            smoothed_edges: Default::default(),
         };
         let fe = tet10(&source, &geometry, &Bvh::new(&geometry.mesh));
         let surface_count = VolumeMesh::from_tet10(&fe, 0).surface_positions.len() / 3;

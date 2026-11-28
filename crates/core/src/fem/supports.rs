@@ -1,6 +1,6 @@
 use crate::fem::quadrature::{TRI6_POINTS, TRI6_WEIGHTS};
 use crate::fem::shape::tri6_derivatives;
-use crate::geometry::{Geometry, cross, dot, unit};
+use crate::geometry::{FACE_ANGLE_DEG, Geometry, cross, dot, unit};
 use crate::mesh::{Lock, Point};
 
 #[derive(Default)]
@@ -66,7 +66,7 @@ pub fn projectors(
     let mut rest_faces = supports.rests_on_faces.clone();
     rest_faces.sort_unstable();
     rest_faces.dedup();
-    let mut normals = vec![vec![[0.0; 3]; rest_faces.len()]; nodes.len()];
+    let mut normals: Vec<Vec<Vec<Point>>> = vec![vec![Vec::new(); rest_faces.len()]; nodes.len()];
     for (face, &id) in faces.iter().zip(face_ids) {
         let Ok(slot) = rest_faces.binary_search(&id) else {
             continue;
@@ -103,8 +103,16 @@ pub fn projectors(
             let normal = cross(tangents[0], tangents[1]);
             if dot(normal, normal) > 0.0 {
                 let normal = unit(normal);
-                for component in 0..3 {
-                    normals[node as usize][slot][component] += area * normal[component];
+                let groups = &mut normals[node as usize][slot];
+                let group = groups
+                    .iter()
+                    .position(|sum| dot(unit(*sum), normal) >= FACE_ANGLE_DEG.to_radians().cos());
+                if let Some(group) = group {
+                    for component in 0..3 {
+                        groups[group][component] += area * normal[component];
+                    }
+                } else {
+                    groups.push(normal.map(|component| area * component));
                 }
             }
         }
@@ -117,7 +125,7 @@ pub fn projectors(
             continue;
         }
         let mut basis: Vec<Point> = Vec::new();
-        for normal in &normals[node] {
+        for normal in normals[node].iter().flatten() {
             if dot(*normal, *normal) == 0.0 {
                 continue;
             }

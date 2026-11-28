@@ -1,7 +1,7 @@
 pub mod bvh;
 pub mod simplify;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::stl::Mesh;
 
@@ -17,7 +17,8 @@ pub struct Face {
 }
 
 /// `points`: mesh vertex polyline, closed loop if first == last.
-/// `faces`: sorted unique adjacent face ids (1 = open boundary, 3+ = non-manifold).
+/// `faces`: one adjacent face id per triangle, sorted, with duplicates kept
+/// (1 = open boundary, 3+ = non-manifold).
 #[derive(Clone)]
 pub struct Edge {
     pub points: Vec<u32>,
@@ -36,6 +37,8 @@ pub struct Geometry {
     pub faces: Vec<Face>,
     pub edges: Vec<Edge>,
     pub vertices: Vec<Vertex>,
+    /// STL edges with sorted vertex ids that simplification makes smooth.
+    pub smoothed_edges: BTreeSet<(u32, u32)>,
 }
 
 pub struct RenderMesh {
@@ -206,6 +209,14 @@ impl Geometry {
     }
 
     pub fn from_faces(mesh: Mesh, triangle_face: Vec<u32>) -> Self {
+        Self::from_faces_with_smoothed_edges(mesh, triangle_face, BTreeSet::new())
+    }
+
+    pub(crate) fn from_faces_with_smoothed_edges(
+        mesh: Mesh,
+        triangle_face: Vec<u32>,
+        smoothed_edges: BTreeSet<(u32, u32)>,
+    ) -> Self {
         let p = |i: u32| mesh.vertices[i as usize];
         let edge_triangles = edge_triangles(&mesh.triangles);
         assert_eq!(triangle_face.len(), mesh.triangles.len());
@@ -227,12 +238,15 @@ impl Geometry {
             .map(|triangles| Face { triangles })
             .collect::<Vec<_>>();
 
+        let normals = triangle_normals(&mesh.vertices, &mesh.triangles);
+        let cos_face = FACE_ANGLE_DEG.to_radians().cos();
         let mut feature: Vec<((u32, u32), Vec<u32>)> = Vec::new();
         for (&e, tris) in &edge_triangles {
             let mut f: Vec<u32> = tris.iter().map(|&t| triangle_face[t as usize]).collect();
             f.sort_unstable();
-            f.dedup();
-            if tris.len() != 2 || f.len() != 1 {
+            let sharp = tris.len() == 2
+                && dot(normals[tris[0] as usize], normals[tris[1] as usize]) < cos_face;
+            if !smoothed_edges.contains(&e) && (tris.len() != 2 || f[0] != f[1] || sharp) {
                 feature.push((e, f));
             }
         }
@@ -304,6 +318,7 @@ impl Geometry {
             faces,
             edges,
             vertices,
+            smoothed_edges,
         }
     }
 

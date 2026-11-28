@@ -237,6 +237,7 @@ mod tests {
             faces: vec![Face { triangles: vec![0] }],
             edges: vec![],
             vertices: vec![],
+            smoothed_edges: Default::default(),
         };
         let bvh = Bvh::new(&geometry.mesh);
         (geometry, bvh)

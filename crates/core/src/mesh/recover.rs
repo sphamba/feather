@@ -583,7 +583,7 @@ pub fn recover(
         face_ids,
     } = surface;
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for p in &nodes {
+    for p in nodes.iter().chain(&geometry.mesh.vertices) {
         for k in 0..3 {
             lo[k] = lo[k].min(p[k]);
             hi[k] = hi[k].max(p[k]);
