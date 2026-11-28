@@ -3,6 +3,7 @@ use std::fmt;
 
 use crate::geometry::{cross, dot, edge_triangles, sub};
 
+#[derive(Clone)]
 pub struct Mesh {
     pub vertices: Vec<[f64; 3]>,
     pub triangles: Vec<[u32; 3]>,

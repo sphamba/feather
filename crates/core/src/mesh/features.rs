@@ -20,6 +20,7 @@ pub struct FeatureSegment {
 pub enum FeatureError {
     OpenEdge(u32),
     NonManifoldEdge(u32),
+    NoElements,
 }
 
 impl fmt::Display for FeatureError {
@@ -33,6 +34,9 @@ impl fmt::Display for FeatureError {
                 f,
                 "edge {e} has three or more faces, the part is not manifold. Repair the STL file"
             ),
+            FeatureError::NoElements => {
+                f.write_str("the mesh has no elements. Use a smaller simplification size")
+            }
         }
     }
 }

@@ -1,4 +1,5 @@
 pub mod bvh;
+pub mod simplify;
 
 use std::collections::BTreeMap;
 
@@ -10,21 +11,25 @@ pub const FACE_ANGLE_DEG: f64 = 30.0;
 /// Maximum turning angle between two consecutive segments of the same edge.
 pub const EDGE_ANGLE_DEG: f64 = 30.0;
 
+#[derive(Clone)]
 pub struct Face {
     pub triangles: Vec<u32>,
 }
 
 /// `points`: mesh vertex polyline, closed loop if first == last.
 /// `faces`: sorted unique adjacent face ids (1 = open boundary, 3+ = non-manifold).
+#[derive(Clone)]
 pub struct Edge {
     pub points: Vec<u32>,
     pub faces: Vec<u32>,
 }
 
+#[derive(Clone)]
 pub struct Vertex {
     pub point: u32,
 }
 
+#[derive(Clone)]
 pub struct Geometry {
     pub mesh: Mesh,
     pub triangle_face: Vec<u32>,
@@ -163,7 +168,6 @@ pub fn render_surface(
 
 impl Geometry {
     pub fn from_mesh(mesh: Mesh) -> Self {
-        let p = |i: u32| mesh.vertices[i as usize];
         let normals = triangle_normals(&mesh.vertices, &mesh.triangles);
         let edge_triangles = edge_triangles(&mesh.triangles);
 
@@ -178,12 +182,13 @@ impl Geometry {
             }
         }
         let mut triangle_face = vec![u32::MAX; mesh.triangles.len()];
-        let mut faces = Vec::new();
+        let mut face_count = 0;
         for seed in 0..mesh.triangles.len() as u32 {
             if triangle_face[seed as usize] != u32::MAX {
                 continue;
             }
-            let id = faces.len() as u32;
+            let id = face_count;
+            face_count += 1;
             triangle_face[seed as usize] = id;
             let mut triangles = vec![seed];
             let mut i = 0;
@@ -196,8 +201,31 @@ impl Geometry {
                 }
                 i += 1;
             }
-            faces.push(Face { triangles });
         }
+        Self::from_faces(mesh, triangle_face)
+    }
+
+    pub fn from_faces(mesh: Mesh, triangle_face: Vec<u32>) -> Self {
+        let p = |i: u32| mesh.vertices[i as usize];
+        let edge_triangles = edge_triangles(&mesh.triangles);
+        assert_eq!(triangle_face.len(), mesh.triangles.len());
+        let mut grouped: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for (t, &face) in triangle_face.iter().enumerate() {
+            grouped.entry(face).or_default().push(t as u32);
+        }
+        let remap: BTreeMap<u32, u32> = grouped
+            .keys()
+            .enumerate()
+            .map(|(id, &face)| (face, id as u32))
+            .collect();
+        let triangle_face = triangle_face
+            .iter()
+            .map(|face| remap[face])
+            .collect::<Vec<_>>();
+        let faces = grouped
+            .into_values()
+            .map(|triangles| Face { triangles })
+            .collect::<Vec<_>>();
 
         let mut feature: Vec<((u32, u32), Vec<u32>)> = Vec::new();
         for (&e, tris) in &edge_triangles {

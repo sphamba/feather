@@ -83,6 +83,9 @@ pub fn mesh(
     let separation = refine::separate_features(&mut refined, geometry, params.max_refine_points);
     progress("feature separation", 1);
 
+    if refined.tets.is_empty() {
+        return Err(FeatureError::NoElements);
+    }
     let mut face_ids = BTreeMap::new();
     for (&triangle, &id) in refined.boundary.iter().zip(&refined.face_ids) {
         face_ids.insert(triangle_key(triangle), id);

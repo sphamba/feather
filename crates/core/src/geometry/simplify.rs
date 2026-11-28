@@ -1,0 +1,639 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use super::{Edge, Geometry, cross, dot, edge_triangles, sub, triangle_normals};
+use crate::stl::Mesh;
+
+fn norm(a: [f64; 3]) -> f64 {
+    dot(a, a).sqrt()
+}
+
+fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+    norm(sub(a, b))
+}
+
+fn key(a: u32, b: u32) -> (u32, u32) {
+    (a.min(b), a.max(b))
+}
+
+fn diagonal(mesh: &Mesh) -> f64 {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in &mesh.vertices {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    dist(lo, hi)
+}
+
+fn bounding_diagonal(mesh: &Mesh, points: impl Iterator<Item = u32>) -> f64 {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in points.map(|i| mesh.vertices[i as usize]) {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    if lo[0] == f64::INFINITY {
+        0.0
+    } else {
+        dist(lo, hi)
+    }
+}
+
+fn vertex_triangles(mesh: &Mesh) -> Vec<Vec<u32>> {
+    let mut incident = vec![Vec::new(); mesh.vertices.len()];
+    for (t, tri) in mesh.triangles.iter().enumerate() {
+        for &v in tri {
+            incident[v as usize].push(t as u32);
+        }
+    }
+    incident
+}
+
+fn neighbours(mesh: &Mesh, v: u32) -> BTreeSet<u32> {
+    mesh.triangles
+        .iter()
+        .filter(|tri| tri.contains(&v))
+        .flat_map(|tri| tri.iter().copied())
+        .filter(|&w| w != v)
+        .collect()
+}
+
+fn pinch(
+    mesh: &Mesh,
+    triangle_face: &[u32],
+    normals: &[[f64; 3]],
+    a: u32,
+    b: u32,
+    removed: &BTreeSet<u32>,
+    closed_face: Option<u32>,
+) -> bool {
+    let incident = |v| {
+        let mut sums = BTreeMap::<u32, [f64; 3]>::new();
+        for (t, tri) in mesh.triangles.iter().enumerate() {
+            let face = triangle_face[t];
+            if tri.contains(&v) && !removed.contains(&(t as u32)) && Some(face) != closed_face {
+                let sum = sums.entry(face).or_insert([0.0; 3]);
+                for k in 0..3 {
+                    sum[k] += normals[t][k];
+                }
+            }
+        }
+        sums
+    };
+    let at_a = incident(a);
+    let at_b = incident(b);
+    at_a.values().any(|n1| {
+        at_b.values()
+            .any(|n2| dot(*n1, *n2) <= -0.5 * norm(*n1) * norm(*n2))
+    })
+}
+
+fn can_collapse(
+    mesh: &Mesh,
+    triangle_face: &[u32],
+    a: u32,
+    b: u32,
+    closed_face: Option<u32>,
+) -> Option<Vec<u32>> {
+    if a == b {
+        return None;
+    }
+    let edges = edge_triangles(&mesh.triangles);
+    let removed = edges.get(&key(a, b))?;
+    if removed.len() != 2 {
+        return None;
+    }
+    let opposite: BTreeSet<u32> = removed
+        .iter()
+        .map(|&t| {
+            *mesh.triangles[t as usize]
+                .iter()
+                .find(|&&v| v != a && v != b)
+                .unwrap()
+        })
+        .collect();
+    if neighbours(mesh, a)
+        .intersection(&neighbours(mesh, b))
+        .copied()
+        .collect::<BTreeSet<_>>()
+        != opposite
+    {
+        return None;
+    }
+    let removed: Vec<u32> = removed.clone();
+    let removed_set: BTreeSet<_> = removed.iter().copied().collect();
+    let normals = triangle_normals(&mesh.vertices, &mesh.triangles);
+    if pinch(
+        mesh,
+        triangle_face,
+        &normals,
+        a,
+        b,
+        &removed_set,
+        closed_face,
+    ) {
+        return None;
+    }
+    let scale = diagonal(mesh).max(1.0);
+    for (t, tri) in mesh.triangles.iter().enumerate() {
+        if !tri.contains(&a) || removed_set.contains(&(t as u32)) {
+            continue;
+        }
+        let old = tri.map(|i| mesh.vertices[i as usize]);
+        let new = tri.map(|i| {
+            if i == a {
+                mesh.vertices[b as usize]
+            } else {
+                mesh.vertices[i as usize]
+            }
+        });
+        let n0 = cross(sub(old[1], old[0]), sub(old[2], old[0]));
+        let n1 = cross(sub(new[1], new[0]), sub(new[2], new[0]));
+        let (l0, l1) = (norm(n0), norm(n1));
+        if l1 <= scale * scale * 1e-12 {
+            continue;
+        }
+        if l0 == 0.0 || dot(n0, n1) < 0.5 * l0 * l1 {
+            return None;
+        }
+    }
+    Some(removed)
+}
+
+fn collapse(
+    mesh: &mut Mesh,
+    triangle_face: &[u32],
+    a: u32,
+    b: u32,
+    closed_face: Option<u32>,
+) -> bool {
+    if can_collapse(mesh, triangle_face, a, b, closed_face).is_none() {
+        return false;
+    }
+    for tri in &mut mesh.triangles {
+        for v in tri {
+            if *v == a {
+                *v = b;
+            }
+        }
+    }
+    true
+}
+
+fn split(
+    mesh: &mut Mesh,
+    triangle_face: &mut Vec<u32>,
+    a: u32,
+    b: u32,
+    p: [f64; 3],
+) -> Option<u32> {
+    let incident = edge_triangles(&mesh.triangles).remove(&key(a, b))?;
+    let m = mesh.vertices.len() as u32;
+    mesh.vertices.push(p);
+    for t in incident {
+        let tri = mesh.triangles[t as usize];
+        let c = *tri.iter().find(|&&v| v != a && v != b).unwrap();
+        let forward = (0..3).any(|k| tri[k] == a && tri[(k + 1) % 3] == b);
+        let pair = if forward {
+            [[a, m, c], [m, b, c]]
+        } else {
+            [[b, m, c], [m, a, c]]
+        };
+        mesh.triangles[t as usize] = pair[0];
+        mesh.triangles.push(pair[1]);
+        triangle_face.push(triangle_face[t as usize]);
+    }
+    Some(m)
+}
+
+fn compact(mesh: Mesh) -> Mesh {
+    let scale = diagonal(&mesh).max(1.0);
+    let mut welded = HashMap::new();
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    for tri in mesh.triangles {
+        let mut new = [0; 3];
+        for (k, &v) in tri.iter().enumerate() {
+            let p = mesh.vertices[v as usize];
+            let code = p.map(|c| if c == 0.0 { 0.0 } else { c }.to_bits());
+            new[k] = *welded.entry(code).or_insert_with(|| {
+                vertices.push(p);
+                vertices.len() as u32 - 1
+            });
+        }
+        if new[0] == new[1] || new[1] == new[2] || new[2] == new[0] {
+            continue;
+        }
+        let p = new.map(|i| vertices[i as usize]);
+        let n = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+        if norm(n) > scale * scale * 1e-12 {
+            triangles.push(new);
+        }
+    }
+    Mesh {
+        vertices,
+        triangles,
+    }
+}
+
+fn touched(incident: &[Vec<u32>], points: impl Iterator<Item = u32>) -> BTreeSet<u32> {
+    points
+        .flat_map(|v| incident[v as usize].iter().copied())
+        .collect()
+}
+
+struct Close {
+    c: u32,
+    p: u32,
+    q: u32,
+    target: [f64; 3],
+    closed_face: u32,
+    delta: f64,
+    touched: BTreeSet<u32>,
+}
+
+fn polyline_length(mesh: &Mesh, points: &[u32]) -> f64 {
+    points
+        .windows(2)
+        .map(|w| dist(mesh.vertices[w[0] as usize], mesh.vertices[w[1] as usize]))
+        .sum()
+}
+
+fn feature_graph(geometry: &Geometry, size: f64) -> BTreeMap<u32, Vec<(u32, f64)>> {
+    let mut graph = BTreeMap::new();
+    for edge in &geometry.edges {
+        for w in edge.points.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let length = dist(
+                geometry.mesh.vertices[a as usize],
+                geometry.mesh.vertices[b as usize],
+            );
+            if length >= size {
+                graph.entry(a).or_insert_with(Vec::new).push((b, length));
+                graph.entry(b).or_insert_with(Vec::new).push((a, length));
+            }
+        }
+    }
+    graph
+}
+
+fn feature_distances(
+    graph: &BTreeMap<u32, Vec<(u32, f64)>>,
+    start: u32,
+    limit: f64,
+) -> BTreeMap<u32, f64> {
+    let mut distances = BTreeMap::from([(start, 0.0)]);
+    let mut visited = BTreeSet::new();
+    loop {
+        let next = distances
+            .iter()
+            .filter(|(v, d)| !visited.contains(*v) && **d <= limit)
+            .min_by(|a, b| a.1.total_cmp(b.1).then_with(|| a.0.cmp(b.0)))
+            .map(|(&v, &d)| (v, d));
+        let Some((v, d)) = next else {
+            break;
+        };
+        visited.insert(v);
+        for &(w, length) in graph.get(&v).into_iter().flatten() {
+            let candidate = d + length;
+            if candidate <= limit && candidate < *distances.get(&w).unwrap_or(&f64::INFINITY) {
+                distances.insert(w, candidate);
+            }
+        }
+    }
+    distances
+}
+
+fn same_face(a: &Edge, b: &Edge) -> bool {
+    a.faces.iter().any(|f| b.faces.contains(f))
+}
+
+fn close_operations(geometry: &Geometry, size: f64) -> Vec<Close> {
+    let graph = feature_graph(geometry, size);
+    let incident = vertex_triangles(&geometry.mesh);
+    let mut distance_cache = BTreeMap::new();
+    let mut operations = Vec::new();
+    for (edge_id, edge) in geometry.edges.iter().enumerate() {
+        let count = if edge.points[0] == *edge.points.last().unwrap() {
+            edge.points.len() - 1
+        } else {
+            edge.points.len()
+        };
+        for &c in &edge.points[..count] {
+            let position = geometry.mesh.vertices[c as usize];
+            let mut best: Option<Close> = None;
+            for (other_id, other) in geometry.edges.iter().enumerate() {
+                if edge_id == other_id || !same_face(edge, other) {
+                    continue;
+                }
+                for segment in other.points.windows(2) {
+                    let [p, q] = [segment[0], segment[1]];
+                    if c == p || c == q {
+                        continue;
+                    }
+                    let (pp, qq) = (
+                        geometry.mesh.vertices[p as usize],
+                        geometry.mesh.vertices[q as usize],
+                    );
+                    let direction = sub(qq, pp);
+                    let length2 = dot(direction, direction);
+                    if length2 == 0.0 {
+                        continue;
+                    }
+                    let t = (dot(sub(position, pp), direction) / length2).clamp(0.0, 1.0);
+                    let projection = [0, 1, 2].map(|k| pp[k] + t * direction[k]);
+                    let delta = dist(position, projection);
+                    if delta >= size {
+                        continue;
+                    }
+                    let distances = distance_cache
+                        .entry(c)
+                        .or_insert_with(|| feature_distances(&graph, c, 3.0 * size));
+                    let path = (distances.get(&p).unwrap_or(&f64::INFINITY) + dist(projection, pp))
+                        .min(distances.get(&q).unwrap_or(&f64::INFINITY) + dist(projection, qq));
+                    let path = if path > 3.0 * size {
+                        f64::INFINITY
+                    } else {
+                        path
+                    };
+                    if delta >= path / 3.0 {
+                        continue;
+                    }
+                    let target = if dist(projection, pp) < size / 4.0 {
+                        pp
+                    } else if dist(projection, qq) < size / 4.0 {
+                        qq
+                    } else {
+                        projection
+                    };
+                    let closed_face = *edge
+                        .faces
+                        .iter()
+                        .find(|&&face| other.faces.contains(&face))
+                        .unwrap();
+                    let candidate = Close {
+                        c,
+                        p,
+                        q,
+                        target,
+                        closed_face,
+                        delta,
+                        touched: touched(&incident, [c, p, q].into_iter()),
+                    };
+                    if best.as_ref().is_none_or(|old| {
+                        (candidate.delta, candidate.c, candidate.p, candidate.q)
+                            < (old.delta, old.c, old.p, old.q)
+                    }) {
+                        best = Some(candidate);
+                    }
+                }
+            }
+            if let Some(operation) = best {
+                operations.push(operation);
+            }
+        }
+    }
+    operations.sort_by(|a, b| {
+        a.delta
+            .total_cmp(&b.delta)
+            .then_with(|| (a.c, a.p, a.q).cmp(&(b.c, b.p, b.q)))
+    });
+    operations
+}
+
+struct Short {
+    points: Vec<u32>,
+    target_first: bool,
+    touched: BTreeSet<u32>,
+}
+
+fn short_operations(geometry: &Geometry, size: f64) -> Vec<Short> {
+    let incident = vertex_triangles(&geometry.mesh);
+    let mut valence = BTreeMap::new();
+    for edge in &geometry.edges {
+        for &v in [&edge.points[0], edge.points.last().unwrap()] {
+            *valence.entry(v).or_insert(0) += 1;
+        }
+    }
+    geometry
+        .edges
+        .iter()
+        .filter(|edge| {
+            edge.points[0] != *edge.points.last().unwrap()
+                && polyline_length(&geometry.mesh, &edge.points) < size
+        })
+        .map(|edge| {
+            let first = edge.points[0];
+            let last = *edge.points.last().unwrap();
+            let first_key = (valence.get(&first).copied().unwrap_or(0), !first);
+            let last_key = (valence.get(&last).copied().unwrap_or(0), !last);
+            Short {
+                points: edge.points.clone(),
+                target_first: first_key >= last_key,
+                touched: touched(&incident, edge.points.iter().copied()),
+            }
+        })
+        .collect()
+}
+
+fn collapse_round(geometry: &Geometry, size: f64) -> Option<Mesh> {
+    let mut mesh = geometry.mesh.clone();
+    let mut triangle_face = geometry.triangle_face.clone();
+    let mut used = BTreeSet::new();
+    let mut changed = false;
+    for operation in close_operations(geometry, size) {
+        if !used.is_disjoint(&operation.touched) {
+            continue;
+        }
+        let backup = mesh.clone();
+        let backup_face = triangle_face.clone();
+        let target = if operation.target == mesh.vertices[operation.p as usize] {
+            operation.p
+        } else if operation.target == mesh.vertices[operation.q as usize] {
+            operation.q
+        } else {
+            split(
+                &mut mesh,
+                &mut triangle_face,
+                operation.p,
+                operation.q,
+                operation.target,
+            )
+            .unwrap_or(u32::MAX)
+        };
+        if target != u32::MAX
+            && collapse(
+                &mut mesh,
+                &triangle_face,
+                operation.c,
+                target,
+                Some(operation.closed_face),
+            )
+        {
+            used.extend(operation.touched);
+            changed = true;
+        } else {
+            mesh = backup;
+            triangle_face = backup_face;
+        }
+    }
+    for operation in short_operations(geometry, size) {
+        if !used.is_disjoint(&operation.touched) {
+            continue;
+        }
+        let target = if operation.target_first {
+            operation.points[0]
+        } else {
+            *operation.points.last().unwrap()
+        };
+        let order: Box<dyn Iterator<Item = u32>> = if operation.target_first {
+            Box::new(operation.points[1..].iter().copied())
+        } else {
+            Box::new(
+                operation.points[..operation.points.len() - 1]
+                    .iter()
+                    .rev()
+                    .copied(),
+            )
+        };
+        let mut applied = false;
+        for point in order {
+            if !collapse(&mut mesh, &triangle_face, point, target, None) {
+                break;
+            }
+            applied = true;
+            changed = true;
+        }
+        if applied {
+            used.extend(operation.touched);
+        }
+    }
+    changed.then(|| compact(mesh))
+}
+
+fn root(parent: &mut [u32], mut i: u32) -> u32 {
+    while parent[i as usize] != i {
+        parent[i as usize] = parent[parent[i as usize] as usize];
+        i = parent[i as usize];
+    }
+    i
+}
+
+fn merge(parent: &mut [u32], a: u32, b: u32) {
+    let (a, b) = (root(parent, a), root(parent, b));
+    if a != b {
+        parent[b as usize] = a;
+    }
+}
+
+fn merge_small_features(geometry: &Geometry, size: f64) -> Geometry {
+    let small: Vec<bool> = geometry
+        .faces
+        .iter()
+        .map(|face| {
+            bounding_diagonal(
+                &geometry.mesh,
+                face.triangles
+                    .iter()
+                    .flat_map(|&t| geometry.mesh.triangles[t as usize]),
+            ) < size
+        })
+        .collect();
+    let lengths: Vec<f64> = geometry
+        .edges
+        .iter()
+        .map(|edge| polyline_length(&geometry.mesh, &edge.points))
+        .collect();
+    let mut parent: Vec<u32> = (0..geometry.faces.len() as u32).collect();
+    let mut merged = vec![false; geometry.faces.len()];
+    for edge in &geometry.edges {
+        if edge.points[0] == *edge.points.last().unwrap()
+            && bounding_diagonal(&geometry.mesh, edge.points.iter().copied()) < size
+            && edge.faces.len() == 2
+        {
+            merge(&mut parent, edge.faces[0], edge.faces[1]);
+            merged[edge.faces[0] as usize] = true;
+            merged[edge.faces[1] as usize] = true;
+        }
+    }
+    for face in 0..geometry.faces.len() as u32 {
+        if !small[face as usize] || merged[face as usize] {
+            continue;
+        }
+        let mut adjacent = None;
+        for (edge, &length) in geometry.edges.iter().zip(&lengths) {
+            if !edge.faces.contains(&face) {
+                continue;
+            }
+            let Some(&other) = edge
+                .faces
+                .iter()
+                .find(|&&other| other != face && !small[other as usize] && !merged[other as usize])
+            else {
+                continue;
+            };
+            if adjacent.is_none_or(|(_, best)| length > best) {
+                adjacent = Some((other, length));
+            }
+        }
+        if let Some((other, _)) = adjacent {
+            merge(&mut parent, face, other);
+            merged[face as usize] = true;
+            merged[other as usize] = true;
+        }
+    }
+    let triangle_face = geometry
+        .triangle_face
+        .iter()
+        .map(|&face| root(&mut parent, face))
+        .collect();
+    Geometry::from_faces(geometry.mesh.clone(), triangle_face)
+}
+
+fn volume(mesh: &Mesh) -> f64 {
+    mesh.triangles
+        .iter()
+        .map(|tri| {
+            let [a, b, c] = tri.map(|i| mesh.vertices[i as usize]);
+            dot(a, cross(b, c)) / 6.0
+        })
+        .sum()
+}
+
+/// Removes feature details smaller than `size` times the bounding box diagonal.
+pub fn simplify(geometry: &Geometry, size: f64) -> Result<Geometry, String> {
+    if size <= 0.0 {
+        return Ok(geometry.clone());
+    }
+    let size = size * diagonal(&geometry.mesh);
+    let original_volume = volume(&geometry.mesh);
+    let mut current = geometry.clone();
+    for _ in 0..5 {
+        let Some(mesh) = collapse_round(&current, size) else {
+            break;
+        };
+        let next = Geometry::from_mesh(mesh);
+        if next.edges.len() > current.edges.len() || next.vertices.len() > current.vertices.len() {
+            break;
+        }
+        current = next;
+    }
+    let merged = merge_small_features(&current, size);
+    if merged.edges.len() <= current.edges.len() && merged.vertices.len() <= current.vertices.len()
+    {
+        current = merged;
+    }
+    crate::mesh::features::check(&current).map_err(|error| error.to_string())?;
+    let new_volume = volume(&current.mesh);
+    let change =
+        (new_volume - original_volume).abs() / original_volume.abs().max(f64::MIN_POSITIVE);
+    if change >= 0.01 {
+        return Err(format!(
+            "The volume changes by {:.3} %. It must change by less than 1 %",
+            100.0 * change
+        ));
+    }
+    Ok(current)
+}
