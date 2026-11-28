@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { deformationScale, resultColorMap, type ResultField } from './result'
+import { deformationScale, resultColorMap, safetyMarkerLabel, type ResultField } from './result'
+
+it('labels the weak point with safety factor and stress', () => {
+  expect(safetyMarkerLabel({ minSafetyFactor: 1.55, minSafetyStress: 31 })).toBe('SF 1.6, 31 MPa')
+})
 
 describe('resultColorMap', () => {
   it.each([

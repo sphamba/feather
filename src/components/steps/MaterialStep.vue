@@ -5,7 +5,7 @@ import SegmentedControl from '../SegmentedControl.vue'
 
 const p = useProjectStore()
 const directions = DIRECTIONS.map((d) => [d, d] as const)
-const note = computed(() => FILAMENTS.find((f) => f.id === p.filament)?.note)
+const selected = computed(() => FILAMENTS.find((f) => f.id === p.filament))
 </script>
 
 <template>
@@ -21,11 +21,22 @@ const note = computed(() => FILAMENTS.find((f) => f.id === p.filament)?.note)
         <span class="spool" :style="{ background: f.color }" />{{ f.id }}
       </button>
     </div>
-    <p class="help">{{ p.filament }}: {{ note }}</p>
+    <p class="help">{{ p.filament }}: {{ selected?.note }}</p>
+    <div class="strengths">
+      <label>
+        <span>In-plane strength (MPa)</span>
+        <input v-model.number="p.strengthXY" type="number" min="0.1" step="0.1" />
+      </label>
+      <label>
+        <span>Layer strength (MPa)</span>
+        <input v-model.number="p.strengthZ" type="number" min="0.1" step="0.1" />
+      </label>
+    </div>
+    <p class="help">Preset source: {{ selected?.source }}</p>
   </div>
   <div class="field">
     <span class="label">Print direction</span>
-    <p class="help">Direction from the print bed to the nozzle, in the axes of the part.</p>
+    <p class="help">Direction from the print bed to the nozzle, in the usage axes.</p>
     <SegmentedControl v-model="p.direction" :options="directions" label="Print direction" />
   </div>
   <div class="field">
@@ -75,6 +86,17 @@ const note = computed(() => FILAMENTS.find((f) => f.id === p.filament)?.note)
   align-items: center;
   gap: 6px;
   font-size: 14px;
+}
+.strengths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.strengths label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
 }
 .chips button[aria-pressed='true'] {
   border-color: var(--ink);

@@ -1,7 +1,11 @@
 import { bounds } from '@/mesh'
+import { fmt, type Result } from '@/stores/project'
 
 export type { Result, ResultFields } from '@/stores/project'
 export type ResultField = 'stress' | 'deformation'
+
+export const safetyMarkerLabel = (result: Pick<Result, 'minSafetyFactor' | 'minSafetyStress'>) =>
+  `SF ${fmt(result.minSafetyFactor)}, ${fmt(result.minSafetyStress)} MPa`
 
 const PLASMA = [
   [0.050383, 0.029803, 0.527975],

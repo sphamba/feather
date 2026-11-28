@@ -28,6 +28,9 @@ export const FILAMENTS = [
     E: 2900,
     nu: 0.36,
     density: 1240,
+    strengthXY: 51,
+    strengthZ: 17,
+    source: 'Prusament PLA TDS v1.1',
   },
   {
     id: 'PETG',
@@ -36,6 +39,9 @@ export const FILAMENTS = [
     E: 1600,
     nu: 0.38,
     density: 1270,
+    strengthXY: 47,
+    strengthZ: 18,
+    source: 'Prusament PETG TDS v1.1',
   },
   {
     id: 'ABS',
@@ -44,6 +50,9 @@ export const FILAMENTS = [
     E: 1900,
     nu: 0.35,
     density: 1040,
+    strengthXY: 33,
+    strengthZ: 28,
+    source: 'Bambu Lab ABS TDS v3.0',
   },
   {
     id: 'Nylon',
@@ -52,6 +61,9 @@ export const FILAMENTS = [
     E: 1200,
     nu: 0.4,
     density: 1040,
+    strengthXY: 78,
+    strengthZ: 45.8,
+    source: 'Polymaker PolyMide CoPA TDS v5.4, dry',
   },
   {
     id: 'PC',
@@ -60,6 +72,9 @@ export const FILAMENTS = [
     E: 2000,
     nu: 0.37,
     density: 1200,
+    strengthXY: 53.44,
+    strengthZ: 41.43,
+    source: 'Polymaker PolyMax PC TDS v5.5',
   },
   {
     id: 'TPU',
@@ -68,6 +83,9 @@ export const FILAMENTS = [
     E: 30,
     nu: 0.49,
     density: 1220,
+    strengthXY: 29.6,
+    strengthZ: 23.2,
+    source: 'Bambu Lab TPU 95A TDS v2.0, dry',
   },
 ]
 export const DIRECTIONS = ['+Z', '−Z', '+X', '−X', '+Y', '−Y']
@@ -125,6 +143,15 @@ export interface ResultFields {
   stress: Float32Array
 }
 export interface Result {
+  stressComponents: Float32Array
+  nodePositions: Float32Array
+  surfaceNodes: Uint32Array
+  fi: Float32Array
+  cause: Uint8Array
+  minSafetyFactor: number
+  minSafetyFactorAt: [number, number, number]
+  minSafetyStress: number
+  weakestCause: 'material' | 'layers'
   maxDeformation: number
   maxDeformationAt: [number, number, number]
   maxVonMises: number
@@ -132,6 +159,11 @@ export interface Result {
   openFaces: Uint32Array
   fields: ResultFields
 }
+
+type StressResult = Omit<
+  Result,
+  'fi' | 'cause' | 'minSafetyFactor' | 'minSafetyFactorAt' | 'minSafetyStress' | 'weakestCause'
+>
 
 export function loadResultant(
   load: Load,
@@ -171,6 +203,92 @@ export function usageToPart(
   for (let usageAxis = 0; usageAxis < 3; usageAxis++)
     vector[axes[usageAxis]!] = direction[usageAxis]!
   return vector
+}
+
+export function printDirection(direction: string, axes: number[]): [number, number, number] {
+  const vector: [number, number, number] = [0, 0, 0]
+  vector['XYZ'.indexOf(direction[1]!)] = direction[0] === '+' ? 1 : -1
+  return usageToPart(vector, axes)
+}
+
+export function safetyVerdict(sf: number) {
+  return sf >= 2 ? 'Strong enough' : sf >= 1 ? 'Near the limit' : 'Will break'
+}
+
+function nodeFailure(
+  stress: Float32Array,
+  node: number,
+  d: [number, number, number],
+  strengthXY: number,
+  strengthZ: number,
+): [number, number, number] {
+  const i = node * 6
+  const [xx, yy, zz, yz, zx, xy] = [
+    stress[i]!,
+    stress[i + 1]!,
+    stress[i + 2]!,
+    stress[i + 3]!,
+    stress[i + 4]!,
+    stress[i + 5]!,
+  ]
+  const sd = [
+    xx * d[0] + xy * d[1] + zx * d[2],
+    xy * d[0] + yy * d[1] + yz * d[2],
+    zx * d[0] + yz * d[1] + zz * d[2],
+  ]
+  const normal = d[0] * sd[0]! + d[1] * sd[1]! + d[2] * sd[2]!
+  const shear = Math.hypot(...sd.map((value, axis) => value - normal * d[axis]!))
+  const vm = Math.sqrt(
+    0.5 * ((xx - yy) ** 2 + (yy - zz) ** 2 + (zz - xx) ** 2) + 3 * (yz ** 2 + zx ** 2 + xy ** 2),
+  )
+  const material = vm / strengthXY
+  const layers = (Math.max(normal, 0) + shear) / strengthZ
+  return [Math.max(material, layers), Number(layers > material), vm]
+}
+
+export function updateSafety(
+  result: StressResult,
+  direction: string,
+  axes: number[],
+  strengthXY: number,
+  strengthZ: number,
+): Result {
+  const d = printDirection(direction, axes)
+  const count = result.stressComponents.length / 6
+  const allFI = new Float32Array(count)
+  const allCause = new Uint8Array(count)
+  let maxFI = 0
+  let weakest = 0
+  let weakestStress = 0
+  for (let node = 0; node < count; node++) {
+    const [fi, cause, vm] = nodeFailure(result.stressComponents, node, d, strengthXY, strengthZ)
+    allFI[node] = fi
+    allCause[node] = cause
+    if (fi > maxFI) {
+      maxFI = fi
+      weakest = node
+      weakestStress = vm
+    }
+  }
+  const fi = new Float32Array(result.surfaceNodes.length)
+  const cause = new Uint8Array(result.surfaceNodes.length)
+  result.surfaceNodes.forEach((node, index) => {
+    fi[index] = allFI[node]!
+    cause[index] = allCause[node]!
+  })
+  return {
+    ...result,
+    fi,
+    cause,
+    minSafetyFactor: 1 / maxFI,
+    minSafetyFactorAt: Array.from(result.nodePositions.subarray(weakest * 3, weakest * 3 + 3)) as [
+      number,
+      number,
+      number,
+    ],
+    minSafetyStress: weakestStress,
+    weakestCause: allCause[weakest] ? 'layers' : 'material',
+  }
 }
 
 export function loadArrows(
@@ -326,6 +444,8 @@ export const useProjectStore = defineStore('project', () => {
 
   const filament = ref('PLA')
   const direction = ref('+Z')
+  const strengthXY = ref(FILAMENTS[0]!.strengthXY)
+  const strengthZ = ref(FILAMENTS[0]!.strengthZ)
   const infill = ref(20)
   const pattern = ref('Gyroid')
   const walls = ref(3)
@@ -362,6 +482,7 @@ export const useProjectStore = defineStore('project', () => {
     () => part.value && axes.value.map((i) => part.value!.size[i]! * UNITS[unit.value]),
   )
   const wallThickness = computed(() => walls.value * lineWidth.value)
+  const verdict = computed(() => (result.value ? safetyVerdict(result.value.minSafetyFactor) : ''))
   const partVolume = computed(
     () => (part.value ? surfaceVolume(part.value.mesh) : 0) * UNITS[unit.value] ** 3,
   )
@@ -660,7 +781,10 @@ export const useProjectStore = defineStore('project', () => {
         volumeMesh.value = markRaw(refinedMesh)
         refinedMesh = null
       }
-      result.value = markRaw({
+      const solved: StressResult = {
+        stressComponents: solution.stressComponents,
+        nodePositions: volumeMesh.value!.linePositions.slice(),
+        surfaceNodes: solution.surfaceNodes,
         maxDeformation: solution.maxDeformation,
         maxDeformationAt: at(solution.maxDeformationAt),
         maxVonMises: solution.maxVonMises,
@@ -671,7 +795,10 @@ export const useProjectStore = defineStore('project', () => {
           deformation: solution.deformation,
           stress: solution.stress,
         },
-      })
+      }
+      result.value = markRaw(
+        updateSafety(solved, direction.value, axes.value, strengthXY.value, strengthZ.value),
+      )
       Object.assign(solve, { progress: 1, stage: 'Done' })
       outdated.value = false
       step.value = 4
@@ -733,25 +860,39 @@ export const useProjectStore = defineStore('project', () => {
     outdated.value = false
   }
 
+  watch(
+    filament,
+    (id) => {
+      const material = FILAMENTS.find((item) => item.id === id) ?? FILAMENTS[0]!
+      strengthXY.value = material.strengthXY
+      strengthZ.value = material.strengthZ
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
+    [direction, strengthXY, strengthZ],
+    () => {
+      if (result.value)
+        result.value = markRaw(
+          updateSafety(
+            result.value,
+            direction.value,
+            axes.value,
+            strengthXY.value,
+            strengthZ.value,
+          ),
+        )
+    },
+    { flush: 'sync' },
+  )
+
   watch(supportChecks, (current) => {
     if (step.value > 2 && current.some((check) => !check.ok)) step.value = 2
   })
 
   watch(
-    [
-      part,
-      unit,
-      axes,
-      filament,
-      direction,
-      infill,
-      pattern,
-      walls,
-      lineWidth,
-      supports,
-      loads,
-      selfWeight,
-    ],
+    [part, unit, axes, filament, infill, pattern, walls, lineWidth, supports, loads, selfWeight],
     () => {
       result.value = null
       outdated.value = false
@@ -784,6 +925,9 @@ export const useProjectStore = defineStore('project', () => {
     pattern,
     walls,
     lineWidth,
+    strengthXY,
+    strengthZ,
+    verdict,
     supports,
     loads,
     selection,

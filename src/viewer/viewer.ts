@@ -113,6 +113,7 @@ export class Viewer {
   constructor(
     private canvas: HTMLCanvasElement,
     private onSelect: (target: EntityTarget | null, toggle: boolean) => void,
+    private onMarkerMove: (position: { x: number; y: number; visible: boolean } | null) => void,
   ) {
     const gl = canvas.getContext('webgl2', {
       antialias: false,
@@ -368,6 +369,11 @@ export class Viewer {
       gl.bindVertexArray(null)
       this.resultMarker = { vao, buffer, position: [...position] }
     }
+    this.request()
+  }
+
+  showWeakPoint(point: [number, number, number]) {
+    this.camera.focus(point)
     this.request()
   }
 
@@ -696,6 +702,15 @@ export class Viewer {
     gl.viewport(0, 0, w, h)
     use(p.composite, { uColor: color!, uAo: ao0! })
     gl.drawArrays(GL.TRIANGLES, 0, 3)
+    this.onMarkerMove(
+      this.resultMarker
+        ? this.camera.project(
+            this.resultMarker.position,
+            this.canvas.clientWidth,
+            this.canvas.clientHeight,
+          )
+        : null,
+    )
   }
 
   private updateArrows() {

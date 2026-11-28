@@ -10,6 +10,17 @@ The Results step shows the minimum safety factor and the location of the highest
 | Values                    | From the manufacturer data sheets (Prusament, Bambu Lab, Polymaker). If a data sheet gives no Z value, use a value from a published test and give it as the source. Do not guess a value |
 | Custom material           | The user can change `strengthXY` and `strengthZ`                                                                                                                                         |
 
+| Preset | `strengthXY` (MPa) | `strengthZ` (MPa) | Source |
+| ------ | -----------------: | ----------------: | ------ |
+| PLA | 51 | 17 | [Prusament PLA TDS v1.1](https://prusament.com/wp-content/uploads/2022/10/PLA_Prusament_TDS_2021_10_EN.pdf), horizontal tensile yield and interlayer adhesion |
+| PETG | 47 | 18 | [Prusament PETG TDS v1.1](https://prusament.com/wp-content/uploads/2022/10/PETG_Prusament_TDS_2021_10_EN.pdf), horizontal tensile yield and interlayer adhesion |
+| ABS | 33 | 28 | [Bambu Lab ABS TDS v3.0](https://wiki.bambulab.com/filament-acc/abs-asa-pc/bambu_abs_technical_data_sheet_v3.pdf), X-Y and Z tensile strength |
+| Nylon | 78 | 45.8 | [Polymaker PolyMide CoPA TDS v5.4](https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/nylon/polymide-tm-copa), dry X-Y and Z tensile strength |
+| PC | 53.44 | 41.43 | [Polymaker PolyMax PC TDS v5.5](https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/polycarbonate/polymax-tm-pc), X-Y and Z tensile strength |
+| TPU | 29.6 | 23.2 | [Bambu Lab TPU 95A TDS v2.0](https://3dstore.ch/shop/ProdukteDetails/Bambu_TPU_95A_Technical_Data_Sheet.pdf), dry X-Y and Z tensile strength |
+
+The Prusament vertical XZ specimens are in-plane specimens. Their interlayer adhesion values give the Z strength. ABS, Nylon, PC and TPU sheets report tensile strength, not a separate yield value.
+
 ## 2. Failure index
 
 At each node, with the print direction `d` (the "Material & print" step) and the stress tensor `σ`:
@@ -21,9 +32,9 @@ At each node, with the print direction `d` (the "Material & print" step) and the
 | Node          | `FI = max(FI_m, FI_z)`, and the cause (material or layers)                                  |                     |
 | Safety factor | `SF = 1 / max FI`                                                                           |                     |
 
-- [ ] `post.rs` keeps the 6 stress components at each node (it has them before the von Mises step). It returns `fi` at each node, the cause, `min_safety_factor` and its position.
-- [ ] `api.rs`, worker, store: the new fields of `Result`. The input gets `strengthXY`, `strengthZ` and `d`.
-- [ ] A change of the print direction or of the strength computes `FI` again from the kept stress, with no new solve.
+- [x] `post.rs` keeps the 6 stress components at each node (it has them before the von Mises step). It returns `stressComponents` for all nodes and `surfaceNodes` for the display fields.
+- [x] The store computes `FI`, the cause, `minSafetyFactor` and its position from the components. The solve input and the core result have no strength or direction fields.
+- [x] A change of the print direction or of the strength computes `FI` again from the kept stress, with no new solve.
 
 ## 3. Display proposals
 
@@ -36,13 +47,13 @@ At each node, with the print direction `d` (the "Material & print" step) and the
 | E   | List of the 3 weakest regions: the local minima of SF that are more than 10 % of the bounding box diagonal apart. Each line shows SF, the cause, and a "Show" button                                                                                                                 | Store and `ResultsStep.vue`                         | Medium |
 | F   | Hint at a stress peak at a sharp inner edge or at the edge of a fixed face. The value at such a point increases with each refinement. The text: "The highest stress is at a sharp corner. The real value is probably lower. Add a fillet or look at the next weak point."            | Store, from the feature edges and the support faces | Medium |
 
-- [ ] This task: A, B and C. D, E and F are later items.
+- [x] This task: A, B and C. D, E and F are later items.
 
 ## 4. Tests
 
-- [ ] `post.rs`: a bar in tension along `d` gives `FI_z = σ / strengthZ`. The same bar with `d` across the bar gives `FI_z = 0` and `FI = FI_m`.
-- [ ] Store test: the safety factor and the verdict for SF = 0.5, 1.5 and 3. A change of the print direction changes `FI` without a solve.
-- [ ] Viewer spec: the "Show" button moves the camera target to the weak point. The marker label shows the safety factor and the stress.
+- [x] Store test: a bar in tension along `d` gives `FI_z = σ / strengthZ`. The same bar with `d` across the bar gives `FI_z = 0` and `FI = FI_m`.
+- [x] Store test: the safety factor and the verdict for SF = 0.5, 1.5 and 3. A change of the print direction changes `FI` without a solve.
+- [x] Viewer spec: the "Show" button moves the camera target to the weak point. The marker label shows the safety factor and the stress.
 
 ## 5. Wave
 

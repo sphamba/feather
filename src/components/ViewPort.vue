@@ -1,24 +1,33 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { fmt, useProjectStore } from '@/stores/project'
-import { deformationScale, resultGradient, type Result, type ResultField } from '@/viewer/result'
+import {
+  deformationScale,
+  resultGradient,
+  safetyMarkerLabel,
+  type Result,
+  type ResultField,
+} from '@/viewer/result'
 import { Viewer } from '@/viewer/viewer'
 
 const p = useProjectStore()
 const over = ref(false)
 const canvas = useTemplateRef('canvas')
 let viewer: Viewer | undefined
+const marker = ref<{ x: number; y: number; visible: boolean } | null>(null)
 const result = computed(() => p.result as Result | null)
 const field = computed(() => p.field as ResultField)
 const maximum = computed(() =>
   field.value === 'stress' ? (result.value?.maxVonMises ?? 0) : (result.value?.maxDeformation ?? 0),
 )
 const ramp = computed(() => resultGradient(field.value, p.bands))
+const markerText = computed(() => (result.value ? safetyMarkerLabel(result.value) : ''))
 
 function updateResults() {
   const value = result.value
   viewer?.setOpenFaces(p.step === 4 && value ? value.openFaces : [])
   if (p.step !== 4 || !value?.fields || !p.volumeMesh) {
+    marker.value = null
     viewer?.setResult(null)
     viewer?.setDeformation(0)
     viewer?.setResultMarker(null)
@@ -30,7 +39,13 @@ function updateResults() {
   viewer?.setDeformation(
     deformationScale(p.volumeMesh.positions, value.fields.displacement, p.scale),
   )
-  viewer?.setResultMarker(field.value === 'stress' ? value.maxVonMisesAt : value.maxDeformationAt)
+  viewer?.setResultMarker(
+    field.value === 'stress' ? value.minSafetyFactorAt : value.maxDeformationAt,
+  )
+}
+
+function showWeakPoint() {
+  if (result.value) viewer?.showWeakPoint(result.value.minSafetyFactorAt)
 }
 
 function updateSupportsAndLoads() {
@@ -39,7 +54,7 @@ function updateSupportsAndLoads() {
 }
 
 onMounted(() => {
-  viewer = new Viewer(canvas.value!, p.select)
+  viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position))
   if (p.part) viewer.setMesh(p.part.mesh)
   viewer.setVolumeMesh(p.volumeMesh)
   viewer.setShowMeshLines(p.step === 3 && p.showMeshLines)
@@ -47,8 +62,12 @@ onMounted(() => {
   viewer.setSelection(p.selection)
   updateSupportsAndLoads()
   updateResults()
+  window.addEventListener('show-weak-point', showWeakPoint)
 })
-onBeforeUnmount(() => viewer?.dispose())
+onBeforeUnmount(() => {
+  window.removeEventListener('show-weak-point', showWeakPoint)
+  viewer?.dispose()
+})
 watch(
   () => p.part?.mesh,
   (mesh) => mesh && viewer?.setMesh(mesh, p.simplifying),
@@ -103,6 +122,13 @@ function drop(e: DragEvent) {
     @drop.prevent="drop"
   >
     <canvas ref="canvas" aria-hidden="true" />
+    <div
+      v-if="p.step === 4 && field === 'stress' && result && marker?.visible"
+      class="marker-label"
+      :style="{ left: `${marker.x}px`, top: `${marker.y}px` }"
+    >
+      {{ markerText }}
+    </div>
     <p v-if="!p.part" class="empty">Drop an STL file here</p>
     <p v-else-if="HINTS[p.step]" class="hint">{{ HINTS[p.step] }}</p>
     <div v-if="p.step === 4 && result" class="legend">
@@ -155,6 +181,18 @@ canvas {
   padding: 6px 10px;
   font-size: 13px;
   color: var(--muted);
+}
+.marker-label {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - 10px));
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 7px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
 }
 .legend {
   position: absolute;

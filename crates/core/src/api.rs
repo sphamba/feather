@@ -193,6 +193,8 @@ pub struct Solution {
     displacement: Vec<f32>,
     deformation: Vec<f32>,
     stress: Vec<f32>,
+    stress_components: Vec<f32>,
+    surface_nodes: Vec<u32>,
     max_deformation: f64,
     max_deformation_at: Vec<f64>,
     max_von_mises: f64,
@@ -216,6 +218,16 @@ impl Solution {
     #[wasm_bindgen(getter)]
     pub fn stress(&self) -> Vec<f32> {
         self.stress.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = stressComponents)]
+    pub fn stress_components(&self) -> Vec<f32> {
+        self.stress_components.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = surfaceNodes)]
+    pub fn surface_nodes(&self) -> Vec<u32> {
+        self.surface_nodes.clone()
     }
 
     #[wasm_bindgen(getter, js_name = maxDeformation)]
@@ -499,8 +511,8 @@ impl Part {
         let mut surface_displacement = Vec::with_capacity(3 * surface_nodes.len());
         let mut deformation = Vec::with_capacity(surface_nodes.len());
         let mut stress = Vec::with_capacity(surface_nodes.len());
-        for node in surface_nodes {
-            let node = node as usize;
+        for &surface_node in &surface_nodes {
+            let node = surface_node as usize;
             surface_displacement.extend(
                 displacement[3 * node..3 * node + 3]
                     .iter()
@@ -513,6 +525,13 @@ impl Part {
             displacement: surface_displacement,
             deformation,
             stress,
+            stress_components: post
+                .stress_components
+                .iter()
+                .flatten()
+                .map(|&value| value as f32)
+                .collect(),
+            surface_nodes,
             max_deformation: post.max_deformation,
             max_deformation_at: post.max_deformation_at.to_vec(),
             max_von_mises: post.max_von_mises,

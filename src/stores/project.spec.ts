@@ -8,7 +8,9 @@ import { faceAreas, faceSamples, surfaceVolume, type GeneratedMesh, type PartMes
 import {
   loadArrows,
   loadResultant,
+  safetyVerdict,
   usageToPart,
+  updateSafety,
   useProjectStore,
   validateSupportOrLoad,
   type Load,
@@ -72,6 +74,10 @@ const solution = (): SolutionData => ({
   displacement: new Float32Array([30, 0, -20, 60, 0, 0, 0, 0, 0, 0, 0, 0]),
   deformation: new Float32Array([3, 6, 0, 0]),
   stress: new Float32Array([1, 2, 3, 4]),
+  stressComponents: new Float32Array([
+    0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  ]),
+  surfaceNodes: new Uint32Array([0, 1, 2, 3]),
   maxDeformation: 6,
   maxDeformationAt: [30, 40, 50],
   maxVonMises: 4,
@@ -409,6 +415,15 @@ it('keeps size checks separate and gates later steps on support checks', async (
   expect(p.canGo(3)).toBe(true)
   expect(p.canGo(4)).toBe(false)
   p.result = {
+    stressComponents: new Float32Array(6),
+    nodePositions: new Float32Array(3),
+    surfaceNodes: new Uint32Array([0]),
+    fi: new Float32Array([0]),
+    cause: new Uint8Array([0]),
+    minSafetyFactor: 1,
+    minSafetyFactorAt: [0, 0, 0],
+    minSafetyStress: 0,
+    weakestCause: 'material',
     maxDeformation: 1,
     maxDeformationAt: [0, 0, 0],
     maxVonMises: 1,
@@ -623,6 +638,67 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(p.result!.fields.deformation).toBe(returned.deformation)
   expect(p.result!.fields.stress).toBe(returned.stress)
   expect(p.summaries[4]).toBe('6 mm max deformation, 4 MPa max stress')
+})
+
+it('computes layer and material failure from axial tension', () => {
+  const stress: Parameters<typeof updateSafety>[0] = {
+    stressComponents: new Float32Array([0, 0, 40, 0, 0, 0]),
+    nodePositions: new Float32Array([1, 2, 3]),
+    surfaceNodes: new Uint32Array([0]),
+    maxDeformation: 0,
+    maxDeformationAt: [0, 0, 0],
+    maxVonMises: 40,
+    maxVonMisesAt: [0, 0, 0],
+    openFaces: new Uint32Array(),
+    fields: {
+      displacement: new Float32Array(),
+      deformation: new Float32Array(),
+      stress: new Float32Array(),
+    },
+  }
+
+  const along = updateSafety(stress, '+Z', [0, 1, 2], 50, 20)
+  expect(along.fi[0]).toBeCloseTo(2)
+  expect(along.cause[0]).toBe(1)
+  expect(along.minSafetyFactor).toBeCloseTo(0.5)
+  expect(along.weakestCause).toBe('layers')
+
+  const across = updateSafety(stress, '+X', [0, 1, 2], 50, 20)
+  expect(across.fi[0]).toBeCloseTo(0.8)
+  expect(across.cause[0]).toBe(0)
+  expect(across.minSafetyFactor).toBeCloseTo(1.25)
+  expect(across.weakestCause).toBe('material')
+})
+
+it.each([
+  [0.5, 'Will break'],
+  [1.5, 'Near the limit'],
+  [3, 'Strong enough'],
+])('reports the verdict for safety factor %s', (sf, text) => {
+  expect(safetyVerdict(sf)).toBe(text)
+})
+
+it('recomputes safety after strength and direction changes without a solve', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  const stress = p.result!.minSafetyStress
+  for (const [sf, verdict] of [
+    [0.5, 'Will break'],
+    [1.5, 'Near the limit'],
+    [3, 'Strong enough'],
+  ] as const) {
+    p.strengthXY = stress * sf
+    expect(p.result!.minSafetyFactor).toBeCloseTo(sf)
+    expect(p.verdict).toBe(verdict)
+  }
+
+  const components = p.result!.stressComponents
+  p.direction = '+X'
+  expect(p.result!.minSafetyFactor).toBeCloseTo(17 / 40)
+  expect(p.result!.weakestCause).toBe('layers')
+  expect(p.result!.stressComponents).toBe(components)
+  expect(core.solvePart).toHaveBeenCalledTimes(1)
 })
 
 it('cancels a solve and ignores a late result from the cancelled request', async () => {

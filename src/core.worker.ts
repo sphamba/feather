@@ -19,6 +19,8 @@ function toSolution(solution: Solution): SolutionData {
       displacement: solution.displacement,
       deformation: solution.deformation,
       stress: solution.stress,
+      stressComponents: solution.stressComponents,
+      surfaceNodes: solution.surfaceNodes,
       maxDeformation: solution.maxDeformation,
       maxDeformationAt: [...solution.maxDeformationAt] as [number, number, number],
       maxVonMises: solution.maxVonMises,

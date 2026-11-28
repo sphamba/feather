@@ -20,6 +20,8 @@ export interface SolutionData {
   displacement: Float32Array
   deformation: Float32Array
   stress: Float32Array
+  stressComponents: Float32Array
+  surfaceNodes: Uint32Array
   maxDeformation: number
   maxDeformationAt: [number, number, number]
   maxVonMises: number

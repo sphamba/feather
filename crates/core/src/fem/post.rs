@@ -9,6 +9,7 @@ const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 pub struct Post {
     pub deformation: Vec<f64>,
     pub stress: Vec<f64>,
+    pub stress_components: Vec<[f64; 6]>,
     pub max_deformation: f64,
     pub max_deformation_at: Point,
     pub max_von_mises: f64,
@@ -55,6 +56,7 @@ pub fn post_process(
     }
 
     let mut sums = vec![0.0; nodes.len()];
+    let mut component_sums = vec![[0.0; 6]; nodes.len()];
     let mut weights = vec![0.0; nodes.len()];
     let mut max_von_mises = 0.0_f64;
     let mut max_von_mises_at = [0.0; 3];
@@ -62,8 +64,11 @@ pub fn post_process(
         let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
         let local_displacement: [f64; 30] =
             std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
-        let quadrature = tet10_stresses(&positions, &d, &local_displacement).map(von_mises);
+        let tensors = tet10_stresses(&positions, &d, &local_displacement);
+        let quadrature = tensors.map(von_mises);
         let values = corner_values(quadrature);
+        let component_values: [[f64; 4]; 6] =
+            std::array::from_fn(|component| corner_values(tensors.map(|stress| stress[component])));
         let mut volume = 0.0;
         for (index, (&natural, weight)) in TET10_POINTS.iter().zip(TET10_WEIGHTS).enumerate() {
             volume += tet10_det_j(&positions, natural) * weight;
@@ -80,15 +85,35 @@ pub fn post_process(
             }
         }
         for corner in 0..4 {
-            sums[tet[corner] as usize] += volume * values[corner];
-            weights[tet[corner] as usize] += volume;
+            let node = tet[corner] as usize;
+            sums[node] += volume * values[corner];
+            for component in 0..6 {
+                component_sums[node][component] += volume * component_values[component][corner];
+            }
+            weights[node] += volume;
         }
         for (local, &[a, b]) in EDGES.iter().enumerate() {
             let node = tet[local + 4] as usize;
             sums[node] += volume * 0.5 * (values[a] + values[b]);
+            for component in 0..6 {
+                component_sums[node][component] += volume
+                    * 0.5
+                    * (component_values[component][a] + component_values[component][b]);
+            }
             weights[node] += volume;
         }
     }
+    let stress_components = component_sums
+        .into_iter()
+        .zip(&weights)
+        .map(|(sum, &weight)| {
+            if weight > 0.0 {
+                sum.map(|value| value / weight)
+            } else {
+                [0.0; 6]
+            }
+        })
+        .collect();
     let stress = sums
         .into_iter()
         .zip(weights)
@@ -104,6 +129,7 @@ pub fn post_process(
     Post {
         deformation,
         stress,
+        stress_components,
         max_deformation,
         max_deformation_at,
         max_von_mises,

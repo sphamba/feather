@@ -22,6 +22,33 @@ it('fits the view without changing rotation when requested', () => {
   expect(camera.dist).toBeCloseTo(camera.radius * Math.sqrt(1 + 1 / tangent ** 2))
 })
 
+it('focuses the weak point and keeps zoom when it is visible', () => {
+  const camera = new Camera()
+  camera.fit([-10, -10, -10], [10, 10, 10])
+  const dist = camera.dist
+  camera.focus([0, 0, 0])
+  expect(camera.target).toEqual([0, 0, 0])
+  expect(camera.dist).toBe(dist)
+
+  camera.focus([1000, 0, 0])
+  expect(camera.target).toEqual([1000, 0, 0])
+})
+
+it('moves the viewer camera to the weak point', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const camera = new Camera()
+  const request = vi.fn<() => void>()
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    camera,
+    request,
+  }) as InstanceType<typeof Viewer>
+  viewer.showWeakPoint([1, 2, 3])
+  expect(camera.target).toEqual([1, 2, 3])
+  expect(request).toHaveBeenCalledOnce()
+})
+
 it('preserves the camera for simplified surfaces and fits new parts', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', vi.fn<() => void>())

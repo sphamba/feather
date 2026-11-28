@@ -39,6 +39,45 @@ export class Camera {
     this.dist = dist
   }
 
+  focus(point: number[]) {
+    const { right, up, back } = this.basis()
+    const delta = point.map((value, axis) => value - this.target[axis]!)
+    const dot = (vector: number[]) =>
+      vector.reduce((sum, value, axis) => sum + value * delta[axis]!, 0)
+    const depth = this.dist - dot(back)
+    const visible =
+      depth > 0 &&
+      Math.abs(dot(right)) <= depth * TAN * this.aspect &&
+      Math.abs(dot(up)) <= depth * TAN
+    const eye = this.target.map((value, axis) => value + back[axis]! * this.dist)
+    this.target = [...point]
+    if (visible) return
+
+    const offset = eye.map((value, axis) => value - point[axis]!)
+    const length = Math.max(Math.hypot(...offset), 1e-12)
+    this.yaw = Math.atan2(offset[1]!, offset[0]!)
+    this.pitch = Math.asin(clamp(offset[2]! / length, -1, 1))
+    const t = TAN * Math.min(1, this.aspect)
+    this.dist = this.radius * Math.sqrt(1 + 1 / (t * t))
+  }
+
+  project(point: number[], width: number, height: number) {
+    const { right, up, back } = this.basis()
+    const eye = this.target.map((value, axis) => value + back[axis]! * this.dist)
+    const delta = point.map((value, axis) => value - eye[axis]!)
+    const dot = (vector: number[]) =>
+      vector.reduce((sum, value, axis) => sum + value * delta[axis]!, 0)
+    const z = dot(back)
+    const w = Math.max(-z, 1e-12)
+    const nx = dot(right) / (w * TAN * this.aspect)
+    const ny = dot(up) / (w * TAN)
+    return {
+      x: ((nx + 1) * width) / 2,
+      y: ((1 - ny) * height) / 2,
+      visible: z < 0 && Math.abs(nx) <= 1 && Math.abs(ny) <= 1,
+    }
+  }
+
   view() {
     const { right: r, up: u, back: b } = this.basis()
     const eye = this.target.map((t, i) => t + b[i]! * this.dist)

@@ -19,10 +19,31 @@ const colorMode = computed<'continuous' | 'bands'>({
   },
 })
 const refineLimited = computed(() => p.meshWarnings.includes('The mesh is at the size limit.'))
+const safetyClass = computed(() =>
+  !p.result || p.result.minSafetyFactor >= 2
+    ? 'safe'
+    : p.result.minSafetyFactor >= 1
+      ? 'near'
+      : 'fail',
+)
+const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
 </script>
 
 <template>
   <template v-if="p.result">
+    <div class="safety" :class="safetyClass">
+      <div class="summary">
+        <div>
+          <span>Minimum safety factor</span>
+          <strong>{{ fmt(p.result.minSafetyFactor) }}×</strong>
+        </div>
+        <button class="btn ghost small" @click="showWeakPoint">Show</button>
+      </div>
+      <p>
+        <b>{{ p.verdict }}</b>,
+        {{ p.result.weakestCause === 'layers' ? 'Layers separate' : 'Material yields' }}.
+      </p>
+    </div>
     <p v-if="p.outdated" class="help" role="status">Outdated: a new simulation is in progress.</p>
     <dl class="stats">
       <div>
@@ -74,6 +95,38 @@ const refineLimited = computed(() => p.meshWarnings.includes('The mesh is at the
 </template>
 
 <style scoped>
+.safety {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+}
+.safety.safe {
+  color: var(--safe);
+}
+.safety.near {
+  color: var(--warn);
+}
+.safety.fail {
+  color: var(--fail);
+}
+.summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.summary span {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+.summary strong {
+  color: var(--ink);
+  font-size: 34px;
+  font-variant-numeric: tabular-nums;
+}
 .stats {
   display: grid;
   grid-template-columns: 1fr 1fr;
