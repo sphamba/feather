@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use crate::fem::elastic::{core_material, isotropic_d, plane_stress};
+use crate::fem::elastic::{INFILL_MODULUS_C, INFILL_MODULUS_N, core_material, plane_stress};
 use crate::fem::membrane::{TRI6_MEMBRANE_POINTS, tri6_membrane_stresses};
 use crate::fem::nonlinear::NonlinearQuadratureState;
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
@@ -47,7 +47,6 @@ const TRI6_NATURAL_NODES: [[f64; 2]; 6] = [
 pub enum Region {
     Skin = 0,
     Core = 1,
-    Solid = 2,
 }
 
 type NonlinearStates<'a> = (
@@ -59,12 +58,14 @@ pub struct Post {
     pub deformation: Vec<f64>,
     pub stress: Vec<f64>,
     pub stress_components: Vec<[f64; 6]>,
+    pub core_stress_components: Vec<[f64; 6]>,
     pub regions: Vec<Region>,
     pub max_deformation: f64,
     pub max_deformation_at: Point,
     pub max_von_mises: f64,
     pub max_von_mises_at: Point,
     pub deformation_gradients: Vec<[[f64; 3]; 3]>,
+    pub core_deformation_gradients: Vec<[[f64; 3]; 3]>,
 }
 
 fn tensor_voigt(tensor: [[f64; 3]; 3]) -> [f64; 6] {
@@ -149,7 +150,7 @@ pub fn post_process(
         nodes,
         tets,
         &[],
-        &SkinRegions::solid(tets.len()),
+        &SkinRegions::solid(),
         displacement,
         material,
         1.0,
@@ -215,8 +216,7 @@ fn post_process_impl(
     nonlinear: Option<NonlinearStates<'_>>,
 ) -> Post {
     assert_eq!(displacement.len(), 3 * nodes.len());
-    assert_eq!(regions.solid_tets.len(), tets.len());
-    let solid_d = isotropic_d(material[0], material[1]);
+    assert_eq!(regions.thickness.len(), regions.faces.len());
     let core_d = core_material(material[0], material[1], infill);
     let mut deformation = vec![0.0; nodes.len()];
     for_chunks_mut(&mut deformation, 4096, |start, values| {
@@ -256,19 +256,13 @@ fn post_process_impl(
     for_chunks(tets.len(), 4096, |range| {
         for index in range {
             let tet = &tets[index];
-            let region = usize::from(regions.solid_tets[index]);
-            let d = if regions.solid_tets[index] {
-                &solid_d
-            } else {
-                &core_d
-            };
             let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
             let local_displacement: [f64; 30] =
                 std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
             let tensors = if let Some((tet_quadrature, _)) = nonlinear {
                 tet_quadrature[index].map(|state| tensor_voigt(state.cauchy))
             } else {
-                tet10_stresses(&positions, d, &local_displacement)
+                tet10_stresses(&positions, &core_d, &local_displacement)
             };
             let gradients = nonlinear.map(|(tet_quadrature, _)| {
                 tet_quadrature[index].map(|state| state.deformation_gradient)
@@ -306,7 +300,7 @@ fn post_process_impl(
             assert!(
                 tet_posts[index]
                     .set(TetPost {
-                        region,
+                        region: 0,
                         values,
                         component_values,
                         gradient_values,
@@ -410,6 +404,11 @@ fn post_process_impl(
     let mut skin_gradient_sums = vec![[[0.0; 3]; 3]; gradient_nodes];
     let mut skin_counts = vec![0_usize; nodes.len()];
     let skin_c = plane_stress(material[0], material[1]);
+    let skin_stress_scale = if infill >= 1.0 {
+        1.0
+    } else {
+        1.0 / (1.0 - INFILL_MODULUS_C * infill.powf(INFILL_MODULUS_N))
+    };
     let skin_posts: Vec<_> = (0..regions.faces.len()).map(|_| OnceLock::new()).collect();
     for_chunks(regions.faces.len(), 4096, |range| {
         for skin_index in range {
@@ -418,7 +417,8 @@ fn post_process_impl(
             let local_displacement: [f64; 18] =
                 std::array::from_fn(|i| displacement[3 * face[i / 3] as usize + i % 3]);
             let tensors = if let Some((_, skin_quadrature)) = nonlinear {
-                skin_quadrature[skin_index].map(|state| tensor_voigt(state.cauchy))
+                skin_quadrature[skin_index]
+                    .map(|state| tensor_voigt(state.cauchy).map(|value| skin_stress_scale * value))
             } else {
                 tri6_membrane_stresses(&positions, &local_displacement, &skin_c)
             };
@@ -517,33 +517,38 @@ fn post_process_impl(
             let node = start + node;
             *region = if skin_counts[node] > 0 {
                 Region::Skin
-            } else if weights[1][node] > 0.0 {
-                Region::Solid
             } else {
                 Region::Core
             };
         }
     });
-    let mut nodal_stress = vec![([0.0; 6], 0.0); nodes.len()];
+    let mut nodal_stress = vec![([0.0; 6], [0.0; 6], 0.0); nodes.len()];
     for_chunks_mut(&mut nodal_stress, 4096, |start, values| {
-        for (node, (output_components, output_stress)) in values.iter_mut().enumerate() {
+        for (node, (output_components, core_components, output_stress)) in
+            values.iter_mut().enumerate()
+        {
             let node = start + node;
+            let weight = weights[0][node];
+            if weight > 0.0 {
+                *core_components = component_sums[0][node].map(|value| value / weight);
+                *output_components = *core_components;
+                *output_stress = (sums[0][node] / weight).max(0.0);
+            }
             if skin_counts[node] > 0 {
                 let components = skin_sums[node].map(|value| value / skin_counts[node] as f64);
                 *output_components = components;
                 *output_stress = von_mises(components).max(0.0);
-                continue;
-            }
-            let region = if weights[1][node] > 0.0 { 1 } else { 0 };
-            let weight = weights[region][node];
-            if weight > 0.0 {
-                let components = component_sums[region][node].map(|value| value / weight);
-                *output_components = components;
-                *output_stress = (sums[region][node] / weight).max(0.0);
             }
         }
     });
-    let (stress_components, stress): (Vec<_>, Vec<_>) = nodal_stress.into_iter().unzip();
+    let mut stress_components = Vec::with_capacity(nodes.len());
+    let mut core_stress_components = Vec::with_capacity(nodes.len());
+    let mut stress = Vec::with_capacity(nodes.len());
+    for (components, core_components, value) in nodal_stress {
+        stress_components.push(components);
+        core_stress_components.push(core_components);
+        stress.push(value);
+    }
     let mut deformation_gradients =
         vec![[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]; gradient_nodes];
     for_chunks_mut(&mut deformation_gradients, 4096, |start, values| {
@@ -562,16 +567,30 @@ fn post_process_impl(
         }
     });
 
+    let mut core_deformation_gradients =
+        vec![[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]; gradient_nodes];
+    for_chunks_mut(&mut core_deformation_gradients, 4096, |start, values| {
+        for (node, gradient) in values.iter_mut().enumerate() {
+            let node = start + node;
+            let weight = weights[0][node];
+            if weight > 0.0 {
+                *gradient = gradient_sums[0][node].map(|row| row.map(|value| value / weight));
+            }
+        }
+    });
+
     Post {
         deformation,
         stress,
         stress_components,
+        core_stress_components,
         regions: regions_at_nodes,
         max_deformation,
         max_deformation_at,
         max_von_mises,
         max_von_mises_at,
         deformation_gradients,
+        core_deformation_gradients,
     }
 }
 
@@ -666,7 +685,7 @@ mod tests {
             .collect();
         let regions = SkinRegions {
             faces: (0..faces.len()).collect(),
-            solid_tets: vec![true; tets.len()],
+            thickness: vec![0.2; faces.len()],
         };
         let displacement: Vec<_> = nodes
             .iter()

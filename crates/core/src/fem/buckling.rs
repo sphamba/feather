@@ -1,6 +1,6 @@
 use crate::fem::SkinRegions;
 use crate::fem::assembly::BsrMatrix;
-use crate::fem::elastic::{core_material, isotropic_d, plane_stress};
+use crate::fem::elastic::{core_material, plane_stress};
 use crate::fem::element::tet10_stresses;
 use crate::fem::geometric::assemble_geometric;
 use crate::fem::membrane::tri6_membrane_stresses;
@@ -70,7 +70,6 @@ pub fn check(
     tets: &[[u32; 10]],
     faces: &[[u32; 6]],
     regions: Option<&SkinRegions>,
-    wall_thickness: f64,
     infill: f64,
     material: [f64; 3],
     stiffness: &BsrMatrix,
@@ -80,25 +79,20 @@ pub fn check(
     progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<Buckling, String> {
     progress("Assembly", 0, f64::NAN, 0.0);
-    let solid = isotropic_d(material[0], material[1]);
     let core = core_material(material[0], material[1], infill);
     let tet_stresses: Vec<_> = tets
         .iter()
-        .enumerate()
-        .map(|(index, tet)| {
+        .map(|tet| {
             let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
             let local_displacement: [f64; 30] =
                 std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
-            let d = if regions.is_none_or(|regions| regions.solid_tets[index]) {
-                &solid
-            } else {
-                &core
-            };
-            tet10_stresses(&positions, d, &local_displacement)
+            tet10_stresses(&positions, &core, &local_displacement)
         })
         .collect();
-    let empty = Vec::new();
-    let skin_faces = regions.map_or(&empty, |regions| &regions.faces);
+    let empty_faces = Vec::new();
+    let empty_thickness = Vec::new();
+    let skin_faces = regions.map_or(&empty_faces, |regions| &regions.faces);
+    let thickness = regions.map_or(&empty_thickness, |regions| &regions.thickness);
     let membrane = plane_stress(material[0], material[1]);
     let skin_stresses: Vec<_> = skin_faces
         .iter()
@@ -128,7 +122,7 @@ pub fn check(
         faces,
         skin_faces,
         &skin_stresses,
-        wall_thickness,
+        thickness,
     );
     for block in &mut a.values {
         for row in block {

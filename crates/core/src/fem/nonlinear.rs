@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::contact::{ActiveSet, ActiveSetUpdate, ContactSolution, MAX_ACTIVE_SET_STEPS};
-use crate::fem::elastic::{core_material, isotropic_d, plane_stress};
+use crate::fem::elastic::{core_material, wall_material};
 use crate::fem::element::{det3, tet10_gradients};
 use crate::fem::geometric::{
     add_element, tet10_geometric_stiffness, tri6_membrane_geometric_stiffness,
@@ -481,7 +481,6 @@ fn assemble_nonlinear(
     faces: &[[u32; 6]],
     face_ids: &[u32],
     regions: &SkinRegions,
-    wall_thickness: f64,
     infill: f64,
     material: [f64; 3],
     loads: &[Load],
@@ -489,9 +488,8 @@ fn assemble_nonlinear(
     displacement: &[f64],
 ) -> Result<NonlinearAssembly, String> {
     let current = deformed_nodes(nodes, displacement);
-    let solid = isotropic_d(material[0], material[1]);
     let core = core_material(material[0], material[1], infill);
-    let skin = plane_stress(material[0], material[1]);
+    let skin = wall_material(material[0], material[1], infill);
     let mut assembly = NonlinearAssembly {
         matrix: BsrMatrix::pattern(nodes.len(), tets),
         preconditioner_matrix: None,
@@ -507,12 +505,8 @@ fn assemble_nonlinear(
             let reference: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
             let local: [f64; 30] =
                 std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
-            let d = if regions.solid_tets[index] {
-                &solid
-            } else {
-                &core
-            };
-            let element = tet10_nonlinear(&reference, &local, d).map_err(|error| error.to_string());
+            let element =
+                tet10_nonlinear(&reference, &local, &core).map_err(|error| error.to_string());
             assert!(tet_elements[index].set(element).is_ok());
         }
     });
@@ -528,8 +522,9 @@ fn assemble_nonlinear(
             let reference: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
             let local: [f64; 18] =
                 std::array::from_fn(|i| displacement[3 * face[i / 3] as usize + i % 3]);
-            let element = tri6_membrane_nonlinear(&reference, &local, &skin, wall_thickness)
-                .map_err(|error| error.to_string());
+            let element =
+                tri6_membrane_nonlinear(&reference, &local, &skin, regions.thickness[skin_index])
+                    .map_err(|error| error.to_string());
             assert!(skin_elements[skin_index].set(element).is_ok());
         }
     });
@@ -718,7 +713,6 @@ pub fn solve_nonlinear(
     locks: &[Lock],
     geometry: Option<&Geometry>,
     regions: &SkinRegions,
-    wall_thickness: f64,
     infill: f64,
     material: [f64; 3],
     gravity: [f64; 3],
@@ -726,7 +720,7 @@ pub fn solve_nonlinear(
     loads: &[Load],
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
 ) -> Result<NonlinearSolution, String> {
-    assert_eq!(regions.solid_tets.len(), tets.len());
+    assert_eq!(regions.thickness.len(), regions.faces.len());
     let mut dead = dead_load_vector(
         nodes,
         tets,
@@ -739,34 +733,12 @@ pub fn solve_nonlinear(
         gravity,
         loads,
     );
-    let solid_tets: Vec<_> = tets
-        .iter()
-        .zip(&regions.solid_tets)
-        .filter_map(|(tet, &solid)| solid.then_some(*tet))
-        .collect();
-    if !solid_tets.is_empty() && infill < 1.0 {
-        let extra = dead_load_vector(
-            nodes,
-            &solid_tets,
-            faces,
-            face_ids,
-            locks,
-            geometry,
-            1.0,
-            material[2] * (1.0 - infill),
-            gravity,
-            &[],
-        );
-        for (value, extra) in dead.iter_mut().zip(extra) {
-            *value += extra;
-        }
-    }
     add_skin_weight(
         nodes,
         faces,
         &regions.faces,
-        material[2],
-        wall_thickness,
+        &regions.thickness,
+        material[2] * (1.0 - infill),
         gravity,
         &mut dead,
     );
@@ -865,7 +837,6 @@ pub fn solve_nonlinear(
                                 faces,
                                 face_ids,
                                 regions,
-                                wall_thickness,
                                 infill,
                                 material,
                                 loads,

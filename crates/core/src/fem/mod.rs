@@ -25,14 +25,14 @@ use supports::Supports;
 
 pub struct SkinRegions {
     pub faces: Vec<usize>,
-    pub solid_tets: Vec<bool>,
+    pub thickness: Vec<f64>,
 }
 
 impl SkinRegions {
-    pub fn solid(tet_count: usize) -> Self {
+    pub fn solid() -> Self {
         Self {
             faces: vec![],
-            solid_tets: vec![true; tet_count],
+            thickness: vec![],
         }
     }
 }
@@ -60,62 +60,33 @@ fn face_frame(positions: &[Point; 6]) -> (Point, Point) {
 
 pub fn classify_skin(
     nodes: &[Point],
-    tets: &[[u32; 10]],
     faces: &[[u32; 6]],
     geometry: Option<(&Geometry, &Bvh)>,
     wall_thickness: f64,
     infill: f64,
 ) -> SkinRegions {
-    if infill >= 1.0 {
-        return SkinRegions::solid(tets.len());
+    if infill >= 1.0 || wall_thickness <= 0.0 {
+        return SkinRegions::solid();
     }
-    let thin: Vec<bool> = faces
+    let skin_faces = (0..faces.len()).collect::<Vec<_>>();
+    let thickness = skin_faces
         .iter()
-        .map(|face| {
+        .map(|&index| {
             let Some((geometry, bvh)) = geometry else {
-                return false;
+                return wall_thickness;
             };
+            let face = &faces[index];
             let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
             let (center, normal) = face_frame(&positions);
             bvh.ray(&geometry.mesh, center, normal.map(|value| -value))
-                .is_some_and(|(distance, _)| distance < 2.0 * wall_thickness)
+                .map_or(wall_thickness, |(distance, _)| {
+                    wall_thickness.min(distance / 2.0)
+                })
         })
         .collect();
-    let solid_tets = if thin.iter().any(|&thin| thin) {
-        let boundary = crate::stl::Mesh {
-            vertices: nodes.to_vec(),
-            triangles: faces
-                .iter()
-                .map(|face| face[..3].try_into().unwrap())
-                .collect(),
-        };
-        let boundary_bvh = Bvh::new(&boundary);
-        tets.iter()
-            .map(|tet| {
-                let center = std::array::from_fn(|component| {
-                    tet[..4]
-                        .iter()
-                        .map(|&node| nodes[node as usize][component])
-                        .sum::<f64>()
-                        / 4.0
-                });
-                let nearest = boundary_bvh.closest(&boundary, center).2 as usize;
-                thin[nearest]
-            })
-            .collect()
-    } else {
-        vec![false; tets.len()]
-    };
     SkinRegions {
-        faces: if wall_thickness > 0.0 {
-            thin.iter()
-                .enumerate()
-                .filter_map(|(index, &thin)| (!thin).then_some(index))
-                .collect()
-        } else {
-            vec![]
-        },
-        solid_tets,
+        faces: skin_faces,
+        thickness,
     }
 }
 
@@ -151,19 +122,20 @@ pub fn solve_linear_contact(
     )
 }
 
-fn add_skin_weight(
+pub fn add_skin_weight(
     nodes: &[Point],
     faces: &[[u32; 6]],
     skin_faces: &[usize],
+    thickness: &[f64],
     density: f64,
-    wall_thickness: f64,
     gravity: [f64; 3],
     f: &mut [f64],
 ) {
+    assert_eq!(thickness.len(), skin_faces.len());
     if density == 0.0 || gravity == [0.0; 3] {
         return;
     }
-    for &index in skin_faces {
+    for (&index, &thickness) in skin_faces.iter().zip(thickness) {
         let face = &faces[index];
         let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
         for (&natural, weight) in TRI6_POINTS.iter().zip(TRI6_WEIGHTS) {
@@ -178,7 +150,7 @@ fn add_skin_weight(
                 }
             }
             let normal = cross(tangents[0], tangents[1]);
-            let factor = density * wall_thickness * dot(normal, normal).sqrt() * weight;
+            let factor = density * thickness * dot(normal, normal).sqrt() * weight;
             for (local, &node) in face.iter().enumerate() {
                 for component in 0..3 {
                     f[3 * node as usize + component] += values[local] * factor * gravity[component];
@@ -197,7 +169,6 @@ pub fn solve_linear_contact_skin(
     locks: &[Lock],
     geometry: Option<&Geometry>,
     regions: &SkinRegions,
-    wall_thickness: f64,
     infill: f64,
     material: [f64; 3],
     gravity: [f64; 3],
@@ -210,11 +181,9 @@ pub fn solve_linear_contact_skin(
         tets,
         faces,
         &regions.faces,
-        &regions.solid_tets,
-        &isotropic_d(material[0], material[1]),
+        &regions.thickness,
         &elastic::core_material(material[0], material[1], infill),
-        &elastic::plane_stress(material[0], material[1]),
-        wall_thickness,
+        &elastic::wall_material(material[0], material[1], infill),
     );
     let mut f = load_vector(
         nodes,
@@ -228,34 +197,12 @@ pub fn solve_linear_contact_skin(
         gravity,
         loads,
     );
-    let solid: Vec<_> = tets
-        .iter()
-        .zip(&regions.solid_tets)
-        .filter_map(|(tet, &solid)| solid.then_some(*tet))
-        .collect();
-    if !solid.is_empty() && infill < 1.0 {
-        let extra = load_vector(
-            nodes,
-            &solid,
-            faces,
-            face_ids,
-            locks,
-            geometry,
-            1.0,
-            material[2] * (1.0 - infill),
-            gravity,
-            &[],
-        );
-        for (value, extra) in f.iter_mut().zip(extra) {
-            *value += extra;
-        }
-    }
     add_skin_weight(
         nodes,
         faces,
         &regions.faces,
-        material[2],
-        wall_thickness,
+        &regions.thickness,
+        material[2] * (1.0 - infill),
         gravity,
         &mut f,
     );
@@ -273,7 +220,6 @@ pub fn solve_linear_skin(
     locks: &[Lock],
     geometry: Option<&Geometry>,
     regions: &SkinRegions,
-    wall_thickness: f64,
     infill: f64,
     material: [f64; 3],
     gravity: [f64; 3],
@@ -289,7 +235,6 @@ pub fn solve_linear_skin(
         locks,
         geometry,
         regions,
-        wall_thickness,
         infill,
         material,
         gravity,
@@ -349,7 +294,7 @@ mod tests {
         let thickness = 0.4;
         let gravity = [10.0, -20.0, 9810.0];
         let mut f = vec![0.0; 18];
-        add_skin_weight(&nodes, &faces, &[0], density, thickness, gravity, &mut f);
+        add_skin_weight(&nodes, &faces, &[0], &[thickness], density, gravity, &mut f);
         for component in 0..3 {
             let resultant = f
                 .as_chunks::<3>()

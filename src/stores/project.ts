@@ -176,6 +176,7 @@ export interface StudyEntry {
 export interface Result {
   mesh: GeneratedMesh
   stressComponents: Float32Array
+  coreStressComponents?: Float32Array
   nodeRegions: Uint8Array
   nodePositions: Float32Array
   volumeDisplacement: Float32Array
@@ -197,6 +198,7 @@ export interface Result {
   maxStrain: number
   openFaces: Uint32Array
   deformationGradients?: Float32Array
+  coreDeformationGradients?: Float32Array
   fields: ResultFields
 }
 
@@ -315,23 +317,38 @@ export function updateSafety(
       strengthXY,
       strengthZ,
     )
+    const coreGradients = result.coreDeformationGradients
+    let coreNodeDirection = nodeDirection
+    if (coreGradients?.length === count * 9) {
+      const offset = node * 9
+      const mapped = [0, 1, 2].map((row) =>
+        d.reduce(
+          (sum, value, column) => sum + coreGradients[offset + row * 3 + column]! * value,
+          0,
+        ),
+      )
+      const length = Math.hypot(...mapped)
+      if (length > 0)
+        coreNodeDirection = mapped.map((value) => value / length) as [number, number, number]
+    }
+    const [coreFI, , coreVm] = nodeFailure(
+      result.coreStressComponents ?? result.stressComponents,
+      node,
+      coreNodeDirection,
+      strengthXY * coreStrength,
+      strengthZ * coreStrength,
+    )
     const core = result.nodeRegions[node] === 1
-    const fi = core
-      ? nodeFailure(
-          result.stressComponents,
-          node,
-          nodeDirection,
-          strengthXY * coreStrength,
-          strengthZ * coreStrength,
-        )[0]
-      : solidFI
-    const cause = core ? 2 : solidCause
+    const wall = result.nodeRegions[node] === 0 && result.coreStressComponents !== undefined
+    const infillFails = (core || wall) && coreFI > solidFI
+    const fi = core ? coreFI : wall ? Math.max(solidFI, coreFI) : solidFI
+    const cause = infillFails || core ? 2 : solidCause
     allFI[node] = fi
     allCause[node] = cause
     if (fi > maxFI) {
       maxFI = fi
       weakest = node
-      weakestStress = vm
+      weakestStress = infillFails ? coreVm : vm
     }
   }
   const fi = new Float32Array(result.surfaceNodes.length)
@@ -797,8 +814,7 @@ export const useProjectStore = defineStore('project', () => {
       ? faceAreas(part.value.mesh).reduce((sum, face) => sum + face.area, 0) *
         UNITS[unit.value] ** 2
       : 0
-    const volume =
-      fraction === 1 ? partVolume.value : fraction * partVolume.value + wallThickness.value * area
+    const volume = fraction * partVolume.value + (1 - fraction) * wallThickness.value * area
     return material.density * volume * 1e-9 * 9.81
   })
   const loadText = (load: Load) => {
@@ -1247,6 +1263,7 @@ export const useProjectStore = defineStore('project', () => {
       const solved: StressResult = {
         mesh,
         stressComponents: solution.stressComponents,
+        coreStressComponents: solution.coreStressComponents,
         nodeRegions: solution.nodeRegions,
         nodePositions,
         volumeDisplacement,
@@ -1261,6 +1278,7 @@ export const useProjectStore = defineStore('project', () => {
         note: solution.note,
         openFaces: solution.openFaces,
         deformationGradients: solution.deformationGradients,
+        coreDeformationGradients: solution.coreDeformationGradients,
         fields: {
           displacement,
           deformation: solution.deformation,

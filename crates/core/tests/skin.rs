@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use feather_core::fem::elastic::{INFILL_MODULUS_C, INFILL_MODULUS_N};
-use feather_core::fem::loads::Load;
-use feather_core::fem::post::{Region, post_process_skin};
+use feather_core::fem::loads::{Load, load_vector};
+use feather_core::fem::post::{Region, post_process, post_process_skin};
 use feather_core::fem::supports::Supports;
-use feather_core::fem::{SkinRegions, classify_skin, solve_linear, solve_linear_skin};
+use feather_core::fem::{
+    SkinRegions, add_skin_weight, classify_skin, solve_linear, solve_linear_contact_skin,
+    solve_linear_skin,
+};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::{Lock, Mesher, Params, boundary_triangles, mesh};
@@ -127,13 +130,7 @@ fn structured_box(dimensions: [f64; 3], counts: [usize; 3]) -> Mesh {
     }
 }
 
-fn solve(
-    mesh: &Mesh,
-    regions: &SkinRegions,
-    thickness: f64,
-    infill: f64,
-    load: [f64; 3],
-) -> Vec<f64> {
+fn solve(mesh: &Mesh, regions: &SkinRegions, infill: f64, load: [f64; 3]) -> Vec<f64> {
     let loads = [Load::Force {
         faces: vec![1],
         f: load,
@@ -150,7 +147,6 @@ fn solve(
         &vec![Lock::Free; mesh.nodes.len()],
         None,
         regions,
-        thickness,
         infill,
         [2000.0, 0.3, 0.0],
         [0.0; 3],
@@ -161,15 +157,16 @@ fn solve(
     .unwrap()
 }
 
-fn long_side_regions(mesh: &Mesh) -> SkinRegions {
+fn long_side_regions(mesh: &Mesh, thickness: f64) -> SkinRegions {
+    let faces: Vec<_> = mesh
+        .face_ids
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &id)| (id >= 2).then_some(index))
+        .collect();
     SkinRegions {
-        faces: mesh
-            .face_ids
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &id)| (id >= 2).then_some(index))
-            .collect(),
-        solid_tets: vec![false; mesh.tets.len()],
+        thickness: vec![thickness; faces.len()],
+        faces,
     }
 }
 
@@ -194,16 +191,18 @@ fn skin_and_core_bar_matches_axial_stiffness() {
     const A: f64 = 4.0;
     const T: f64 = 0.2;
     const INFILL: f64 = 0.5;
+    const FORCE: f64 = 2.0;
     let mesh = structured_box([L, A, A], [6, 1, 1]);
-    let regions = long_side_regions(&mesh);
-    let displacement = solve(&mesh, &regions, T, INFILL, [1.0, 0.0, 0.0]);
-    let actual = L / tip_average(&mesh, &displacement, 0);
+    let regions = long_side_regions(&mesh, T);
+    let displacement = solve(&mesh, &regions, INFILL, [FORCE, 0.0, 0.0]);
+    let actual = FORCE / tip_average(&mesh, &displacement, 0);
     let core_e = INFILL_MODULUS_C * 2000.0 * INFILL.powf(INFILL_MODULUS_N);
-    let expected = core_e * A * A + 4.0 * 2000.0 * T * A;
+    let expected = (core_e * A * A + 4.0 * (2000.0 - core_e) * T * A) / L;
     assert!(
         (actual - expected).abs() < 0.02 * expected,
         "axial stiffness {actual} != {expected}"
     );
+    eprintln!("skin and core bar: actual {actual:.9} N/mm, reference {expected:.9} N/mm");
     let result = post_process_skin(
         &mesh.nodes,
         &mesh.tets,
@@ -234,16 +233,25 @@ fn sandwich_beam_matches_skin_and_core_bending_stiffness() {
     const T: f64 = 0.25;
     const INFILL: f64 = 0.4;
     let mesh = structured_box([L, B, H], [12, 1, 1]);
-    let regions = long_side_regions(&mesh);
-    let displacement = solve(&mesh, &regions, T, INFILL, [0.0, 0.0, -1.0]);
+    let regions = long_side_regions(&mesh, T);
+    let displacement = solve(&mesh, &regions, INFILL, [0.0, 0.0, -1.0]);
     let actual = -tip_average(&mesh, &displacement, 2);
     let core_e = INFILL_MODULUS_C * 2000.0 * INFILL.powf(INFILL_MODULUS_N);
     let core_i = B * H.powi(3) / 12.0;
-    let skin_i = 2.0 * B * T * (H / 2.0).powi(2) + 2.0 * T * H.powi(3) / 12.0;
-    let expected = L.powi(3) / (3.0 * (core_e * core_i + 2000.0 * skin_i));
+    let surface_skin_i = 2.0 * B * T * (H / 2.0).powi(2) + 2.0 * T * H.powi(3) / 12.0;
+    let real_skin_i = 2.0 * B * T * ((H - T) / 2.0).powi(2) + 2.0 * T * (H - T).powi(3) / 12.0;
+    let wall_e = 2000.0 - core_e;
+    let expected = L.powi(3) / (3.0 * (core_e * core_i + wall_e * surface_skin_i));
+    let real = L.powi(3) / (3.0 * (core_e * core_i + wall_e * real_skin_i));
     assert!(
         (actual - expected).abs() < 0.05 * expected,
         "tip displacement {actual} != {expected}"
+    );
+    let real_error = (actual - real).abs() / real;
+    assert!(real_error <= 2.0 * T / H, "real wall error {real_error}");
+    eprintln!(
+        "sandwich: actual {actual:.9} mm, surface {expected:.9} mm, real {real:.9} mm, real-wall error {:.3} %",
+        100.0 * real_error
     );
 }
 
@@ -273,14 +281,14 @@ fn full_infill_is_identical_to_the_solid_solve() {
         &mut |_, _, _| {},
     )
     .unwrap();
-    let regions = SkinRegions::solid(mesh.tets.len());
-    let skin = solve(&mesh, &regions, 0.2, 1.0, [2.0, 0.0, -1.0]);
+    let regions = SkinRegions::solid();
+    let skin = solve(&mesh, &regions, 1.0, [2.0, 0.0, -1.0]);
     assert_eq!(solid, skin);
 }
 
-fn thin_geometry() -> Geometry {
+fn thin_geometry(dimensions: [f64; 3]) -> Geometry {
     Geometry::from_mesh(StlMesh {
-        vertices: vec![
+        vertices: [
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
@@ -289,7 +297,9 @@ fn thin_geometry() -> Geometry {
             [1.0, 0.0, 1.0],
             [0.0, 1.0, 1.0],
             [1.0, 1.0, 1.0],
-        ],
+        ]
+        .map(|point| std::array::from_fn(|axis| point[axis] * dimensions[axis]))
+        .to_vec(),
         triangles: vec![
             [0, 2, 1],
             [1, 2, 3],
@@ -308,40 +318,199 @@ fn thin_geometry() -> Geometry {
 }
 
 #[test]
-fn thin_part_uses_only_solid_tets() {
-    let mesh = structured_box([1.0, 1.0, 1.0], [1, 1, 1]);
-    let geometry = thin_geometry();
+fn thin_plate_matches_axial_stiffness() {
+    const L: f64 = 60.0;
+    const W: f64 = 4.0;
+    const D: f64 = 1.0;
+    const T: f64 = 0.6;
+    const INFILL: f64 = 0.4;
+    const FORCE: f64 = 2.0;
+    let mesh = structured_box([L, W, D], [6, 2, 1]);
+    let geometry = thin_geometry([L, W, D]);
     let bvh = Bvh::new(&geometry.mesh);
-    let regions = classify_skin(
+    let classified = classify_skin(&mesh.nodes, &mesh.faces, Some((&geometry, &bvh)), T, INFILL);
+    assert_eq!(classified.faces.len(), mesh.faces.len());
+    let mut regions = SkinRegions {
+        faces: Vec::new(),
+        thickness: Vec::new(),
+    };
+    for ((&face, &id), &thickness) in classified
+        .faces
+        .iter()
+        .zip(&mesh.face_ids)
+        .zip(&classified.thickness)
+    {
+        if id >= 4 {
+            regions.faces.push(face);
+            regions.thickness.push(thickness);
+        }
+    }
+    assert!(
+        regions
+            .thickness
+            .iter()
+            .all(|&thickness| thickness == D / 2.0)
+    );
+    let displacement = solve(&mesh, &regions, INFILL, [FORCE, 0.0, 0.0]);
+    let actual = FORCE / tip_average(&mesh, &displacement, 0);
+    let expected = 2000.0 * D * W / L;
+    assert!(
+        (actual - expected).abs() < 0.02 * expected,
+        "thin plate stiffness {actual} != {expected}"
+    );
+    eprintln!("thin plate: actual {actual:.9} N/mm, reference {expected:.9} N/mm");
+}
+
+#[test]
+fn surface_stress_is_as_smooth_as_the_solid_solve() {
+    const L: f64 = 120.0;
+    const B: f64 = 8.0;
+    const H: f64 = 8.0;
+    const T: f64 = 0.25;
+    const INFILL: f64 = 0.2;
+    let mesh = structured_box([L, B, H], [12, 1, 1]);
+    let regions = long_side_regions(&mesh, T);
+    let skin_displacement = solve(&mesh, &regions, INFILL, [0.0, 0.0, -1.0]);
+    let skin = post_process_skin(
         &mesh.nodes,
         &mesh.tets,
         &mesh.faces,
-        Some((&geometry, &bvh)),
-        0.6,
-        0.4,
+        &regions,
+        &skin_displacement,
+        [2000.0, 0.3, 0.0],
+        INFILL,
     );
-    assert!(regions.faces.is_empty());
-    assert!(regions.solid_tets.iter().all(|&solid| solid));
-    let thin = solve(&mesh, &regions, 0.6, 0.4, [0.0, 0.0, -1.0]);
-    let solid = solve(
-        &mesh,
-        &SkinRegions::solid(mesh.tets.len()),
-        0.0,
+    let loads = [Load::Force {
+        faces: vec![1],
+        f: [0.0, 0.0, -1.0],
+    }];
+    let supports = Supports {
+        fixed_faces: vec![0],
+        ..Supports::default()
+    };
+    let solid_displacement = solve_linear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &vec![Lock::Free; mesh.nodes.len()],
+        None,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports,
+        &loads,
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    let solid = post_process(
+        &mesh.nodes,
+        &mesh.tets,
+        &solid_displacement,
+        [2000.0, 0.3, 0.0],
+    );
+    let mut edge: Vec<_> = mesh
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, point)| point[1] == 0.0 && point[2] == H)
+        .map(|(node, point)| (point[0], node))
+        .collect();
+    edge.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let jump = |stress: &[f64]| {
+        edge.windows(2)
+            .map(|pair| (stress[pair[0].1] - stress[pair[1].1]).abs())
+            .fold(0.0_f64, f64::max)
+    };
+    let skin_jump = jump(&skin.stress);
+    let solid_jump = jump(&solid.stress);
+    let ratio = skin_jump / solid_jump;
+    assert!(ratio <= 1.5, "smoothness ratio {ratio}");
+    eprintln!(
+        "smoothness: skin jump {skin_jump:.9} MPa, solid jump {solid_jump:.9} MPa, ratio {ratio:.6}"
+    );
+}
+
+#[test]
+fn self_weight_resultant_matches_wall_and_infill_mass() {
+    const L: f64 = 12.0;
+    const W: f64 = 3.0;
+    const H: f64 = 2.0;
+    const T: f64 = 0.2;
+    const INFILL: f64 = 0.3;
+    const DENSITY: f64 = 1.2e-9;
+    let mesh = structured_box([L, W, H], [2, 1, 1]);
+    let regions = classify_skin(&mesh.nodes, &mesh.faces, None, T, INFILL);
+    let supports = Supports {
+        fixed_faces: vec![0],
+        ..Supports::default()
+    };
+    let solution = solve_linear_contact_skin(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &vec![Lock::Free; mesh.nodes.len()],
+        None,
+        &regions,
+        INFILL,
+        [2000.0, 0.3, DENSITY],
+        [0.0, 0.0, -9810.0],
+        &supports,
+        &[],
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    let reaction = solution.matrix.mat_vec(&solution.displacement);
+    let fixed: BTreeSet<_> = mesh
+        .faces
+        .iter()
+        .zip(&mesh.face_ids)
+        .filter(|(_, id)| **id == 0)
+        .flat_map(|(face, _)| face.iter().copied())
+        .collect();
+    let mut applied = load_vector(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &vec![Lock::Free; mesh.nodes.len()],
+        None,
         1.0,
-        [0.0, 0.0, -1.0],
+        DENSITY * INFILL,
+        [0.0, 0.0, -9810.0],
+        &[],
     );
-    assert_eq!(thin, solid);
+    add_skin_weight(
+        &mesh.nodes,
+        &mesh.faces,
+        &regions.faces,
+        &regions.thickness,
+        DENSITY * (1.0 - INFILL),
+        [0.0, 0.0, -9810.0],
+        &mut applied,
+    );
+    let actual = fixed
+        .iter()
+        .map(|&node| reaction[3 * node as usize + 2] - applied[3 * node as usize + 2])
+        .sum::<f64>();
+    let area = 2.0 * (L * W + L * H + W * H);
+    let expected = DENSITY * (INFILL * L * W * H + (1.0 - INFILL) * T * area) * 9810.0;
+    assert!(
+        (actual - expected).abs() < 1e-3 * expected.abs(),
+        "weight resultant {actual} != {expected}"
+    );
+    eprintln!("self weight: actual {actual:.12} N, reference {expected:.12} N");
 }
 
 #[cfg(feature = "threads")]
 #[test]
 fn solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
     let mesh = structured_box([120.0, 8.0, 8.0], [12, 1, 1]);
-    let regions = long_side_regions(&mesh);
+    let regions = long_side_regions(&mesh, 0.25);
     let infill = 0.4;
     let material = [2000.0, 0.3, 0.0];
     let run = || {
-        let displacement = solve(&mesh, &regions, 0.25, infill, [0.0, 0.0, -1.0]);
+        let displacement = solve(&mesh, &regions, infill, [0.0, 0.0, -1.0]);
         let post = post_process_skin(
             &mesh.nodes,
             &mesh.tets,
@@ -369,6 +538,10 @@ fn solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
         assert_eq!(parallel.deformation, serial.deformation);
         assert_eq!(parallel.stress, serial.stress);
         assert_eq!(parallel.stress_components, serial.stress_components);
+        assert_eq!(
+            parallel.core_stress_components,
+            serial.core_stress_components
+        );
         assert_eq!(parallel.regions, serial.regions);
         assert_eq!(parallel.max_deformation, serial.max_deformation);
         assert_eq!(parallel.max_deformation_at, serial.max_deformation_at);
@@ -448,32 +621,8 @@ fn bracket_skin_keeps_multigrid_iterations_near_the_solid_solve() {
         fixed_faces: vec![fixed],
         ..Supports::default()
     };
-    let started = std::time::Instant::now();
-    let thick_regions = classify_skin(
-        &fe.nodes,
-        &fe.tets,
-        &fe.faces,
-        Some((&geometry, &bvh)),
-        2.0,
-        0.3,
-    );
-    let thin_faces = fe.faces.len() - thick_regions.faces.len();
-    assert!(thin_faces > 0);
-    eprintln!(
-        "classify_skin: {} tets, {} faces, {thin_faces} thin faces, {:?}",
-        fe.tets.len(),
-        fe.faces.len(),
-        started.elapsed()
-    );
-    let solid_regions = SkinRegions::solid(fe.tets.len());
-    let skin_regions = classify_skin(
-        &fe.nodes,
-        &fe.tets,
-        &fe.faces,
-        Some((&geometry, &bvh)),
-        0.2,
-        0.3,
-    );
+    let solid_regions = SkinRegions::solid();
+    let skin_regions = classify_skin(&fe.nodes, &fe.faces, Some((&geometry, &bvh)), 0.2, 0.3);
     let mut solid_iterations = 0;
     let solid = solve_linear_skin(
         &fe.nodes,
@@ -483,7 +632,6 @@ fn bracket_skin_keeps_multigrid_iterations_near_the_solid_solve() {
         &fe.locks,
         Some(&geometry),
         &solid_regions,
-        0.0,
         1.0,
         [2000.0, 0.3, 0.0],
         [0.0; 3],
@@ -501,7 +649,6 @@ fn bracket_skin_keeps_multigrid_iterations_near_the_solid_solve() {
         &fe.locks,
         Some(&geometry),
         &skin_regions,
-        0.2,
         0.3,
         [2000.0, 0.3, 0.0],
         [0.0; 3],

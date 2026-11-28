@@ -12,11 +12,20 @@ pub fn plane_stress(young: f64, poisson: f64) -> [[f64; 3]; 3] {
     ]
 }
 
+fn core_modulus(young: f64, infill: f64) -> f64 {
+    if infill >= 1.0 {
+        young
+    } else {
+        INFILL_MODULUS_C * young * infill.powf(INFILL_MODULUS_N)
+    }
+}
+
 pub fn core_material(young: f64, poisson: f64, infill: f64) -> [[f64; 6]; 6] {
-    isotropic_d(
-        INFILL_MODULUS_C * young * infill.powf(INFILL_MODULUS_N),
-        poisson,
-    )
+    isotropic_d(core_modulus(young, infill), poisson)
+}
+
+pub fn wall_material(young: f64, poisson: f64, infill: f64) -> [[f64; 3]; 3] {
+    plane_stress(young - core_modulus(young, infill), poisson)
 }
 
 pub fn core_strength_scale(infill: f64) -> f64 {
@@ -46,7 +55,14 @@ mod tests {
         assert!((c[0][0] - 2133.3333333333335).abs() < 1e-10);
         assert!((c[0][1] - 533.3333333333334).abs() < 1e-10);
         assert_eq!(c[2][2], 800.0);
-        assert_eq!(core_material(2000.0, 0.25, 1.0), isotropic_d(740.0, 0.25));
+        assert_eq!(core_material(2000.0, 0.25, 1.0), isotropic_d(2000.0, 0.25));
+        assert_eq!(
+            wall_material(2000.0, 0.25, 0.5),
+            plane_stress(
+                2000.0 - INFILL_MODULUS_C * 2000.0 * 0.5_f64.powf(INFILL_MODULUS_N),
+                0.25
+            )
+        );
         assert!((core_strength_scale(0.2) - 1.32 * 0.2_f64.powf(1.89)).abs() < 1e-15);
         assert_eq!(core_strength_scale(0.95), 1.0);
     }

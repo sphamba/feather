@@ -209,7 +209,7 @@ fn add_computed_elements<const N: usize, C>(
 }
 
 pub fn assemble(nodes: &[Point], tets: &[[u32; 10]], d: &D) -> BsrMatrix {
-    assemble_impl(nodes, tets, |_| *d, &[], &[], &[[0.0; 3]; 3], 0.0)
+    assemble_impl(nodes, tets, |_| *d, &[], &[], &[], &[[0.0; 3]; 3])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -218,23 +218,19 @@ pub fn assemble_skin(
     tets: &[[u32; 10]],
     faces: &[[u32; 6]],
     skin_faces: &[usize],
-    solid_tets: &[bool],
-    solid: &D,
+    thickness: &[f64],
     core: &D,
     plane_stress: &[[f64; 3]; 3],
-    wall_thickness: f64,
 ) -> BsrMatrix {
-    assert_eq!(solid_tets.len(), tets.len());
+    assert_eq!(thickness.len(), skin_faces.len());
     assemble_impl(
         nodes,
         tets,
-        |index| {
-            if solid_tets[index] { *solid } else { *core }
-        },
+        |_| *core,
         faces,
         skin_faces,
+        thickness,
         plane_stress,
-        wall_thickness,
     )
 }
 
@@ -244,8 +240,8 @@ fn assemble_impl(
     tet_d: impl Fn(usize) -> D + Sync,
     faces: &[[u32; 6]],
     skin_faces: &[usize],
+    thickness: &[f64],
     plane_stress: &[[f64; 3]; 3],
-    wall_thickness: f64,
 ) -> BsrMatrix {
     let skin: Vec<&[u32; 6]> = skin_faces.iter().map(|&index| &faces[index]).collect();
     let mut matrix = BsrMatrix::pattern(nodes.len(), tets);
@@ -257,7 +253,7 @@ fn assemble_impl(
     add_computed_elements(&mut matrix, &skin, |index| {
         let face = skin[index];
         let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-        tri6_membrane_stiffness(&positions, plane_stress, wall_thickness)
+        tri6_membrane_stiffness(&positions, plane_stress, thickness[index])
     });
     matrix
 }
@@ -304,11 +300,9 @@ mod tests {
             &tets,
             &[[0, 2, 1, 6, 5, 4]],
             &[0],
-            &[false],
-            &d,
+            &[0.2],
             &isotropic_d(100.0, 0.3),
-            &crate::fem::elastic::plane_stress(2000.0, 0.3),
-            0.2,
+            &crate::fem::elastic::plane_stress(1900.0, 0.3),
         );
         assert_eq!(solid.row_offsets, skin.row_offsets);
         assert_eq!(solid.columns, skin.columns);

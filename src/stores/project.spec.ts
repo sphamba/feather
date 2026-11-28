@@ -108,7 +108,7 @@ const solution = (): SolutionData => ({
   stressComponents: new Float32Array([
     0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   ]),
-  nodeRegions: new Uint8Array([2, 2, 2, 2]),
+  nodeRegions: new Uint8Array([0, 0, 0, 0]),
   surfaceNodes: new Uint32Array([0, 1, 2, 3]),
   maxDeformation: 6,
   maxDeformationAt: [30, 40, 50],
@@ -185,13 +185,13 @@ it('computes the skin and core weight, then adds self-weight in usage -Z', async
   p.walls = 1
   p.lineWidth = 0.5
   expect(surfaceVolume(p.part!.mesh)).toBeCloseTo(8)
-  expect(p.partWeight).toBeCloseTo(1240 * (0.2 * 8 + 0.5 * 24) * 1e-9 * 9.81)
+  expect(p.partWeight).toBeCloseTo(1240 * (0.2 * 8 + 0.8 * 0.5 * 24) * 1e-9 * 9.81)
 
   p.infill = 100
   expect(p.partWeight).toBeCloseTo(1240 * 8 * 1e-9 * 9.81)
   p.infill = 20
   p.unit = 'cm'
-  const weight = 1240 * (0.2 * 8000 + 0.5 * 2400) * 1e-9 * 9.81
+  const weight = 1240 * (0.2 * 8000 + 0.8 * 0.5 * 2400) * 1e-9 * 9.81
   expect(p.partWeight).toBeCloseTo(weight)
   p.selfWeight = true
   expect(p.totalLoad[0]).toBe(0)
@@ -650,7 +650,7 @@ it('keeps size checks separate and gates later steps on support checks', async (
   p.result = {
     mesh: generatedMesh(),
     stressComponents: new Float32Array(6),
-    nodeRegions: new Uint8Array([2]),
+    nodeRegions: new Uint8Array([1]),
     nodePositions: new Float32Array(3),
     volumeDisplacement: new Float32Array(),
     surfaceNodes: new Uint32Array([0]),
@@ -1127,7 +1127,7 @@ it('computes layer and material failure from axial tension', () => {
   const stress: Parameters<typeof updateSafety>[0] = {
     mesh: generatedMesh(),
     stressComponents: new Float32Array([0, 0, 40, 0, 0, 0]),
-    nodeRegions: new Uint8Array([2]),
+    nodeRegions: new Uint8Array([0]),
     nodePositions: new Float32Array([1, 2, 3]),
     volumeDisplacement: new Float32Array(),
     surfaceNodes: new Uint32Array([0]),
@@ -1177,6 +1177,20 @@ it('computes layer and material failure from axial tension', () => {
   expect(skin.fi[0]).toBeCloseTo(2)
   expect(skin.weakestCause).toBe('layers')
 
+  const wallWithInfill = updateSafety(
+    {
+      ...stress,
+      coreStressComponents: new Float32Array([0, 0, 4, 0, 0, 0]),
+      nodeRegions: new Uint8Array([0]),
+    },
+    [0, 0, 1],
+    50,
+    20,
+    0.2,
+  )
+  expect(wallWithInfill.fi[0]).toBeCloseTo(0.2 / coreStrength)
+  expect(wallWithInfill.weakestCause).toBe('infill')
+
   const infillNode = updateSafety(
     { ...stress, nodeRegions: new Uint8Array([1]) },
     [0, 0, 1],
@@ -1187,6 +1201,38 @@ it('computes layer and material failure from axial tension', () => {
   expect(infillNode.fi[0]).toBeCloseTo(2 / coreStrength)
   expect(infillNode.cause[0]).toBe(2)
   expect(infillNode.weakestCause).toBe('infill')
+})
+
+it('uses the tet deformation gradient for infill failure at a wall', () => {
+  const components = new Float32Array([0, 0, 40, 0, 0, 0])
+  const stress: Parameters<typeof updateSafety>[0] = {
+    mesh: generatedMesh(),
+    stressComponents: components,
+    coreStressComponents: components,
+    nodeRegions: new Uint8Array([0]),
+    nodePositions: new Float32Array([1, 2, 3]),
+    volumeDisplacement: new Float32Array(),
+    surfaceNodes: new Uint32Array([0]),
+    maxDeformation: 0,
+    maxDeformationAt: [0, 0, 0],
+    maxDeformationNode: 0,
+    maxVonMises: 40,
+    maxVonMisesAt: [0, 0, 0],
+    loadFraction: 1,
+    maxStrain: 0,
+    openFaces: new Uint32Array(),
+    deformationGradients: new Float32Array([0, 0, 1, 0, 1, 0, -1, 0, 0]),
+    coreDeformationGradients: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]),
+    fields: {
+      displacement: new Float32Array(),
+      deformation: new Float32Array(),
+      stress: new Float32Array(),
+    },
+  }
+  const coreStrength = Math.min(1, 1.32 * 0.2 ** 1.89)
+  const result = updateSafety(stress, [0, 0, 1], 50, 20, 0.2)
+  expect(result.fi[0]).toBeCloseTo(2 / coreStrength)
+  expect(result.cause[0]).toBe(2)
 })
 
 it.each([

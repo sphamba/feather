@@ -30,6 +30,7 @@ export interface SolutionData {
   deformation: Float32Array
   stress: Float32Array
   stressComponents: Float32Array
+  coreStressComponents?: Float32Array
   nodeRegions: Uint8Array
   surfaceNodes: Uint32Array
   maxDeformation: number
@@ -42,6 +43,7 @@ export interface SolutionData {
   maxStrain: number
   note?: string
   deformationGradients?: Float32Array
+  coreDeformationGradients?: Float32Array
 }
 
 type MeshProgress = { stage: string; pass: number }

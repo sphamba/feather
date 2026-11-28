@@ -44,6 +44,7 @@ function toSolution(solution: Solution): SolutionData {
       deformation: solution.deformation,
       stress: solution.stress,
       stressComponents: solution.stressComponents,
+      coreStressComponents: solution.coreStressComponents,
       nodeRegions: solution.nodeRegions,
       surfaceNodes: solution.surfaceNodes,
       maxDeformation: solution.maxDeformation,
@@ -56,6 +57,7 @@ function toSolution(solution: Solution): SolutionData {
       maxStrain: solution.maxStrain,
       note: solution.note,
       deformationGradients: solution.deformationGradients,
+      coreDeformationGradients: solution.coreDeformationGradients,
     }
   } finally {
     solution.free()

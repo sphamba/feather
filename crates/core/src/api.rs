@@ -44,7 +44,6 @@ struct LastSolve {
     displacement: Vec<f64>,
     projectors: Vec<[[f64; 3]; 3]>,
     regions: Option<SkinRegions>,
-    wall_thickness: f64,
     infill: f64,
     material: [f64; 3],
     scale: f64,
@@ -241,6 +240,7 @@ pub struct Solution {
     deformation: Vec<f32>,
     stress: Vec<f32>,
     stress_components: Vec<f32>,
+    core_stress_components: Vec<f32>,
     node_regions: Vec<u8>,
     surface_nodes: Vec<u32>,
     max_deformation: f64,
@@ -253,6 +253,7 @@ pub struct Solution {
     max_strain: f64,
     note: Option<String>,
     deformation_gradients: Vec<f32>,
+    core_deformation_gradients: Vec<f32>,
 }
 
 #[wasm_bindgen]
@@ -280,6 +281,11 @@ impl Solution {
     #[wasm_bindgen(getter, js_name = stressComponents)]
     pub fn stress_components(&self) -> Vec<f32> {
         self.stress_components.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = coreStressComponents)]
+    pub fn core_stress_components(&self) -> Vec<f32> {
+        self.core_stress_components.clone()
     }
 
     #[wasm_bindgen(getter, js_name = nodeRegions)]
@@ -340,6 +346,11 @@ impl Solution {
     #[wasm_bindgen(getter, js_name = deformationGradients)]
     pub fn deformation_gradients(&self) -> Vec<f32> {
         self.deformation_gradients.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = coreDeformationGradients)]
+    pub fn core_deformation_gradients(&self) -> Vec<f32> {
+        self.core_deformation_gradients.clone()
     }
 }
 
@@ -587,14 +598,17 @@ impl Part {
             let bvh = self
                 .bvh
                 .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
-            Some(classify_skin(
+            let mut regions = classify_skin(
                 &fe.nodes,
-                &fe.tets,
                 &fe.faces,
                 Some((&self.geometry, bvh)),
                 wall_thickness / scale,
                 infill,
-            ))
+            );
+            for thickness in &mut regions.thickness {
+                *thickness *= scale;
+            }
+            Some(regions)
         } else {
             None
         };
@@ -610,7 +624,7 @@ impl Part {
             Linear(crate::fem::contact::ContactSolution),
             Nonlinear(crate::fem::nonlinear::NonlinearSolution),
         }
-        let solid_regions = SkinRegions::solid(fe.tets.len());
+        let solid_regions = SkinRegions::solid();
         let active_regions = regions.as_ref().unwrap_or(&solid_regions);
         let solution = if large_rotation {
             crate::fem::nonlinear::solve_nonlinear(
@@ -621,7 +635,6 @@ impl Part {
                 &fe.locks,
                 Some(solve_geometry),
                 active_regions,
-                wall_thickness,
                 infill,
                 [material[0], material[1], material[2]],
                 [gravity[0], gravity[1], gravity[2]],
@@ -639,7 +652,6 @@ impl Part {
                 &fe.locks,
                 Some(solve_geometry),
                 regions,
-                wall_thickness,
                 infill,
                 [material[0], material[1], material[2]],
                 [gravity[0], gravity[1], gravity[2]],
@@ -791,7 +803,6 @@ impl Part {
             displacement,
             projectors,
             regions,
-            wall_thickness,
             infill,
             material: [material[0], material[1], material[2]],
             scale,
@@ -809,6 +820,12 @@ impl Part {
                 .flatten()
                 .map(|&value| value as f32)
                 .collect(),
+            core_stress_components: post
+                .core_stress_components
+                .iter()
+                .flatten()
+                .map(|&value| value as f32)
+                .collect(),
             node_regions: post.regions.iter().map(|&region| region as u8).collect(),
             surface_nodes,
             max_deformation: post.max_deformation,
@@ -822,6 +839,13 @@ impl Part {
             note,
             deformation_gradients: post
                 .deformation_gradients
+                .iter()
+                .flatten()
+                .flatten()
+                .map(|&value| value as f32)
+                .collect(),
+            core_deformation_gradients: post
+                .core_deformation_gradients
                 .iter()
                 .flatten()
                 .flatten()
@@ -869,7 +893,6 @@ impl Part {
             &fe.tets,
             &fe.faces,
             state.regions.as_ref(),
-            state.wall_thickness,
             state.infill,
             state.material,
             &state.matrix,
@@ -1144,12 +1167,24 @@ mod tests {
                     vec![0],
                     vec![1.0, 0.0, 0.0, 1.0],
                     None,
-                    None,
-                    None,
+                    Some(0.2),
+                    Some(0.5),
                     Some(large_rotation),
                 )
                 .unwrap();
             assert_eq!(solution.deformation().len(), surface_count);
+            assert_eq!(solution.core_stress_components().len(), 60);
+            assert!(
+                part.last_solve
+                    .as_ref()
+                    .unwrap()
+                    .regions
+                    .as_ref()
+                    .unwrap()
+                    .thickness
+                    .iter()
+                    .all(|&thickness| thickness == 0.2)
+            );
             assert_eq!(solution.stress().len(), surface_count);
             assert_eq!(solution.displacement().len(), 3 * surface_count);
             assert_eq!(solution.volume_displacement().len(), 3 * 10);

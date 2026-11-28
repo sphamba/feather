@@ -208,6 +208,7 @@ fn solve_with_supports(
     supports: &Supports,
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
 ) -> Result<NonlinearSolution, String> {
+    let infill = if regions.faces.is_empty() { 1.0 } else { 0.5 };
     solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
@@ -216,8 +217,7 @@ fn solve_with_supports(
         &vec![Lock::Free; mesh.nodes.len()],
         None,
         regions,
-        0.2,
-        0.5,
+        infill,
         [2000.0, 0.3, 0.0],
         [0.0; 3],
         supports,
@@ -271,14 +271,15 @@ fn relative_difference(actual: &[f64], reference: &[f64]) -> f64 {
 }
 
 fn long_side_regions(mesh: &Mesh) -> SkinRegions {
+    let faces: Vec<_> = mesh
+        .face_ids
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &id)| (id >= 2).then_some(index))
+        .collect();
     SkinRegions {
-        faces: mesh
-            .face_ids
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &id)| (id >= 2).then_some(index))
-            .collect(),
-        solid_tets: vec![false; mesh.tets.len()],
+        thickness: vec![0.2; faces.len()],
+        faces,
     }
 }
 
@@ -290,7 +291,7 @@ fn small_load_matches_linear_solid_and_skin() {
         f: [2.0e-3, 0.0, -1.0e-3],
     }];
     let locks = vec![Lock::Free; mesh.nodes.len()];
-    let solid_regions = SkinRegions::solid(mesh.tets.len());
+    let solid_regions = SkinRegions::solid();
     let linear = solve_linear(
         &mesh.nodes,
         &mesh.tets,
@@ -330,7 +331,6 @@ fn small_load_matches_linear_solid_and_skin() {
         &locks,
         None,
         &skin_regions,
-        0.2,
         0.5,
         [2000.0, 0.3, 0.0],
         [0.0; 3],
@@ -373,7 +373,7 @@ fn tip_moment_bends_cantilever_to_half_circle() {
         faces: vec![1],
         m: [0.0, 0.0, moment],
     }];
-    let result = solve(&mesh, &SkinRegions::solid(mesh.tets.len()), &loads);
+    let result = solve(&mesh, &SkinRegions::solid(), &loads);
     let actual = tip_displacement(&mesh, &result.contact.displacement, 1);
     let expected = 2.0 * L / PI;
     let axial = tip_position(&mesh, &result.contact.displacement, 0);
@@ -403,7 +403,7 @@ fn large_tip_force_matches_elastica_deflection() {
         faces: vec![1],
         f: [0.0, force, 0.0],
     }];
-    let result = solve(&mesh, &SkinRegions::solid(mesh.tets.len()), &loads);
+    let result = solve(&mesh, &SkinRegions::solid(), &loads);
     let actual = tip_displacement(&mesh, &result.contact.displacement, 1);
     let expected = 0.493 * L;
     assert_eq!(result.load_fraction, 1.0);
@@ -434,7 +434,7 @@ fn nonlinear_beam_contacts_lift_face_without_penetration() {
     }];
     let result = solve_with_supports(
         &mesh,
-        &SkinRegions::solid(mesh.tets.len()),
+        &SkinRegions::solid(),
         &loads,
         &supports,
         &mut |_, _, _, _| false,
@@ -480,7 +480,7 @@ fn progress_stop_returns_cached_complete_load_step() {
     let mut load_step_calls = 0;
     let result = solve_with_supports(
         &mesh,
-        &SkinRegions::solid(mesh.tets.len()),
+        &SkinRegions::solid(),
         &loads,
         &supports(),
         &mut |stage, iteration, _, _| {
@@ -533,7 +533,7 @@ fn nonlinear_progress_is_monotone_and_reaches_one() {
     let mut load_step_calls = 0;
     solve_with_supports(
         &mesh,
-        &SkinRegions::solid(mesh.tets.len()),
+        &SkinRegions::solid(),
         &loads,
         &supports(),
         &mut |stage, iteration, _, p| {
@@ -580,7 +580,7 @@ fn unstable_shallow_arch_returns_partial_step_with_note() {
     }];
     let result = solve_with_supports(
         &mesh,
-        &SkinRegions::solid(mesh.tets.len()),
+        &SkinRegions::solid(),
         &loads,
         &supports,
         &mut |_, _, _, _| false,

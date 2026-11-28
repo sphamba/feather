@@ -134,10 +134,11 @@ pub fn assemble_geometric(
     faces: &[[u32; 6]],
     skin_faces: &[usize],
     skin_stresses: &[[[f64; 6]; 6]],
-    wall_thickness: f64,
+    thickness: &[f64],
 ) -> BsrMatrix {
     assert_eq!(tet_stresses.len(), tets.len());
     assert_eq!(skin_stresses.len(), skin_faces.len());
+    assert_eq!(thickness.len(), skin_faces.len());
     let mut tet_stiffness = vec![[[0.0; 30]; 30]; tets.len()];
     for_chunks_mut(&mut tet_stiffness, 4096, |start, output| {
         for (local, output) in output.iter_mut().enumerate() {
@@ -158,7 +159,7 @@ pub fn assemble_geometric(
             *output = tri6_membrane_geometric_stiffness(
                 &positions,
                 &skin_stresses[index],
-                wall_thickness,
+                thickness[index],
             );
         }
     });
@@ -312,7 +313,7 @@ mod tests {
         let positions: [Point; 10] = nodes.clone().try_into().unwrap();
         let skin_positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
         let skin_stress = [-40.0, 25.0, 0.0, 0.0, 0.0, 12.0];
-        let solid = assemble_geometric(&nodes, &[tet], &[[STRESS; 4]], &[], &[], &[], 0.0);
+        let solid = assemble_geometric(&nodes, &[tet], &[[STRESS; 4]], &[], &[], &[], &[]);
         let combined = assemble_geometric(
             &nodes,
             &[tet],
@@ -320,7 +321,7 @@ mod tests {
             &[face],
             &[0],
             &[[skin_stress; 6]],
-            0.4,
+            &[0.4],
         );
         let tet_stiffness = tet10_geometric_stiffness(&positions, &[STRESS; 4]);
         let skin_stiffness =
