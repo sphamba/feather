@@ -5,9 +5,100 @@
     <link rel="icon" href="/favicon.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Feather</title>
+    <style>
+      .app-loading {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: grid;
+        place-items: center;
+        padding: 1.5rem;
+        background: #f3f5f7;
+        color: #18212b;
+        font-family: 'Schibsted Grotesk', 'Helvetica Neue', Arial, sans-serif;
+        text-align: center;
+      }
+      .app-loading__content {
+        width: min(18rem, 100%);
+      }
+      .app-loading__title {
+        margin: 0;
+        font-size: 1.125rem;
+        font-weight: 600;
+      }
+      .app-loading__bar {
+        height: 0.25rem;
+        margin: 1.25rem 0 0.75rem;
+        overflow: hidden;
+        border-radius: 999px;
+        background: rgb(39 71 216 / 16%);
+      }
+      .app-loading__bar span {
+        display: block;
+        width: 40%;
+        height: 100%;
+        border-radius: inherit;
+        background: #2747d8;
+        animation: app-loading 1.4s ease-in-out infinite;
+      }
+      .app-loading__description {
+        margin: 0;
+        font-size: 0.875rem;
+      }
+      .app-loading[data-error] .app-loading__bar {
+        display: none;
+      }
+      .app-loading[data-error] .app-loading__description {
+        margin-top: 0.75rem;
+      }
+      @keyframes app-loading {
+        from {
+          transform: translateX(-100%);
+        }
+        to {
+          transform: translateX(350%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .app-loading__bar span {
+          width: 100%;
+          opacity: 0.35;
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="app-loading" class="app-loading" role="status" aria-live="polite" aria-atomic="true">
+      <div class="app-loading__content">
+        <p class="app-loading__title">Loading Feather</p>
+        <div class="app-loading__bar" aria-hidden="true"><span></span></div>
+        <p class="app-loading__description">Loading the app</p>
+      </div>
+    </div>
     <div id="app"></div>
+    <script>
+      ;(() => {
+        const showStartupError = (event) => {
+          const loader = document.getElementById('app-loading')
+          if (!loader) return
+          loader.setAttribute('role', 'alert')
+          loader.setAttribute('aria-live', 'assertive')
+          loader.dataset.error = 'true'
+          const title = loader.querySelector('.app-loading__title')
+          const description = loader.querySelector('.app-loading__description')
+          if (title) title.textContent = 'Feather could not start'
+          if (description) {
+            const reason = event?.detail ?? event?.reason ?? event?.error
+            const message = reason?.message ?? reason
+            description.textContent = `${message || 'The app or one of its resources could not load.'} Reload the page to try again.`
+          }
+        }
+        window.addEventListener('error', showStartupError, true)
+        window.addEventListener('unhandledrejection', showStartupError)
+        window.addEventListener('feather-startup-error', showStartupError)
+      })()
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
