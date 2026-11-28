@@ -41,16 +41,19 @@ The mesher already accepts `results: Option<&dyn Fn(Point) -> f64>`, which `Size
 
 ### 4.1 Steps, progress and outdated results
 
-| Item                       | Decision                                                                                                                                                                                    |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Step name                  | "Check & solve" becomes "Solve" (`STEPS` in `src/stores/project.ts`, `PLAN.md` sections 2 and 8)                                                                                            |
-| Progress                   | The "Solve" step shows the mesh bar and the simulation bar, as for "Run simulation". "Refine simulation" goes to this step. The Results step does not show a progress bar                   |
-| Old result while it runs   | `runSolve` keeps the current result and sets `outdated = true` (it does not clear the result at the start). A new result replaces it and sets `outdated = false`                            |
-| Fail or stop               | The old result stays, with `outdated = false` (it is still correct for its mesh)                                                                                                            |
-| Input change               | No change: a change of the part, the material, the supports or the loads clears the result (the old result is wrong, not only outdated)                                                     |
-| Results step while it runs | The user can open it (`canGo(4)` is true if a result exists). It shows the old result with the text "Outdated: a new simulation is in progress." The "Refine simulation" button is disabled |
-| Timeline, "Solve" step     | While a mesh or a solve runs, the summary shows the stage and the percentage ("Generating mesh, 40 %", "Solving, 60 %"), and the step has a busy mark. It shows this on all steps           |
-| Timeline, Results step     | The summary is "Outdated" while `outdated` is true                                                                                                                                          |
+| Item                       | Decision                                                                                                                                                                                                                                                                                                                                                          |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Step name                  | "Check & solve" becomes "Solve" (`STEPS` in `src/stores/project.ts`, `PLAN.md` sections 2 and 8)                                                                                                                                                                                                                                                                  |
+| Progress                   | The "Solve" step shows the mesh bar and the simulation bar, as for "Run simulation". "Refine simulation" goes to this step. The Results step does not show a progress bar                                                                                                                                                                                         |
+| Old result while it runs   | `runSolve` keeps the current result and sets `outdated = true` (it does not clear the result at the start). A new result replaces it and sets `outdated = false`                                                                                                                                                                                                  |
+| Fail or stop               | The old result stays, with `outdated = false` (it is still correct for its mesh)                                                                                                                                                                                                                                                                                  |
+| Mesh of a result           | `Result` keeps the mesh it was solved on. The viewer draws the Results step with `result.mesh`, and the other steps with `volumeMesh`. `refine()` sets `volumeMesh` to the new mesh as soon as it exists, so the Solve step shows the new mesh and its statistics during the solve. If the solve fails or stops, `volumeMesh` goes back to the mesh of the result |
+| Input change               | No change: a change of the part, the material, the supports or the loads clears the result (the old result is wrong, not only outdated)                                                                                                                                                                                                                           |
+| Results step while it runs | The user can open it (`canGo(4)` is true if a result exists). It shows the old result with the text "Outdated: a new simulation is in progress." The "Refine simulation" button is disabled                                                                                                                                                                       |
+| Timeline, "Solve" step     | While a mesh or a solve runs, the summary shows the stage and the percentage ("Generating mesh, 40 %", "Solving, 60 %"), and the step has a busy mark. It shows this on all steps                                                                                                                                                                                 |
+| Timeline, Results step     | The summary is "Outdated" while `outdated` is true                                                                                                                                                                                                                                                                                                                |
+
+- [ ] Mesh of a result (the row above): replace the pending mesh of `refine()` with `result.mesh`.
 
 ## 5. Tests
 
@@ -58,15 +61,15 @@ The mesher already accepts `results: Option<&dyn Fn(Point) -> f64>`, which `Size
 - [x] `target_size`: `N_new` is within 1 % of `2 N` on random `ε_e`. The clamp keeps `h_new` in `[h_e / 4, h_e]`.
 - [x] Cantilever (release): one refinement gives between 1.5 × and 2.6 × the corner nodes. The tip displacement error against Timoshenko beam theory decreases.
 - [x] Bracket (release): one refinement. The mean `h_e` near the point of the maximum von Mises stress decreases more than the mean `h_e` of all tets. The maximum von Mises stress changes by less than the change of the first refinement on a second refinement (convergence).
-- [x] Store test: `refine()` keeps the supports and the loads, and replaces the mesh and the result. While it runs, `step` is the "Solve" step, `outdated` is true and the old result is still there. After a failure, the old result stays and `outdated` is false.
+- [x] Store test: `refine()` keeps the supports and the loads, and replaces the mesh and the result. While it runs, `step` is the "Solve" step, `outdated` is true and the old result is still there. After a failure, the old result stays and `outdated` is false. While the refined solve runs, `volumeMesh` is the new mesh and `result.mesh` is the old mesh. After a failure, `volumeMesh` is the old mesh again.
 
 R1 release results with the common thickness term:
 
-| Case | Corner nodes | Node ratio | Measurements |
-| ---- | -----------: | ---------: | ------------ |
-| Cantilever first refinement | 480 to 1160 | 2.4167 | Tip 0.126814560 to 0.127105767 mm. Timoshenko error 1.5606 % to 1.3345 %. Largest indicator at x = 2.5482 mm. |
-| Bracket first refinement | 2714 to 6577 | 2.4234 | Mean `h_e` 3.781868 to 2.547863 mm. Mean `h_e` near the initial maximum stress 3.098832 to 1.465832 mm. |
-| Bracket second refinement | 6577 to 16457 | 2.5022 | Maximum von Mises 2.178331, 2.473083, 2.425151 MPa. Changes 0.294752 and 0.047931 MPa. |
+| Case                        |  Corner nodes | Node ratio | Measurements                                                                                                  |
+| --------------------------- | ------------: | ---------: | ------------------------------------------------------------------------------------------------------------- |
+| Cantilever first refinement |   480 to 1160 |     2.4167 | Tip 0.126814560 to 0.127105767 mm. Timoshenko error 1.5606 % to 1.3345 %. Largest indicator at x = 2.5482 mm. |
+| Bracket first refinement    |  2714 to 6577 |     2.4234 | Mean `h_e` 3.781868 to 2.547863 mm. Mean `h_e` near the initial maximum stress 3.098832 to 1.465832 mm.       |
+| Bracket second refinement   | 6577 to 16457 |     2.5022 | Maximum von Mises 2.178331, 2.473083, 2.425151 MPa. Changes 0.294752 and 0.047931 MPa.                        |
 
 ## 6. Waves
 
