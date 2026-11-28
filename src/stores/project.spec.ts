@@ -1,15 +1,17 @@
 import { readFileSync } from 'node:fs'
-import { initSync } from '@wasm'
+import { initSync, load_stl } from '@wasm'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { isReactive, nextTick } from 'vue'
 import type { SolutionData, SolveInput } from '@/core'
+import type { ConfirmOptions } from '@/dialog'
 import { identityRotation, partToUsage, type Rotation } from '@/orientation'
 import {
   faceAreas,
   faceSamples,
   meanNormal,
   surfaceVolume,
+  toMesh,
   type GeneratedMesh,
   type PartMesh,
 } from '@/mesh'
@@ -27,6 +29,7 @@ import {
 } from './project'
 
 const core = vi.hoisted(() => ({
+  loadStl: vi.fn<(bytes: Uint8Array) => Promise<PartMesh>>(),
   meshPart: vi.fn<(onProgress?: (stage: string, pass: number) => void) => Promise<GeneratedMesh>>(),
   refinePart:
     vi.fn<(onProgress?: (stage: string, pass: number) => void) => Promise<GeneratedMesh>>(),
@@ -39,13 +42,14 @@ const core = vi.hoisted(() => ({
       ) => Promise<SolutionData>
     >(),
   cancelSolve: vi.fn<() => void>(),
+  askConfirm: vi.fn<(options: ConfirmOptions) => Promise<boolean>>(),
 }))
 
-vi.mock('@/core', async () => {
-  const { load_stl } = await import('@wasm')
-  const { toMesh } = await import('@/mesh')
+vi.mock('@/dialog', () => ({ askConfirm: core.askConfirm }))
+
+vi.mock('@/core', () => {
   return {
-    loadStl: async (bytes: Uint8Array) => toMesh(load_stl(bytes)),
+    loadStl: core.loadStl,
     meshPart: core.meshPart,
     refinePart: core.refinePart,
     simplifyPart: core.simplifyPart,
@@ -57,11 +61,13 @@ vi.mock('@/core', async () => {
 beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg.wasm') }))
 beforeEach(() => {
   setActivePinia(createPinia())
+  core.loadStl.mockReset().mockImplementation(async (bytes) => toMesh(load_stl(bytes)))
   core.meshPart.mockReset()
   core.refinePart.mockReset()
   core.simplifyPart.mockReset()
   core.solvePart.mockReset()
   core.cancelSolve.mockReset()
+  core.askConfirm.mockReset()
 })
 
 const cube = () => new Uint8Array(readFileSync('assets/cube_ascii.stl'))
@@ -106,6 +112,20 @@ async function readyForSolve() {
   p.addLoad('force', { type: 'face', ids: [1] })
   core.meshPart.mockResolvedValue(generatedMesh())
   await p.generateMesh()
+  return p
+}
+
+async function startedStudy() {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  core.refinePart.mockResolvedValue({
+    ...generatedMesh(),
+    nodeCount: 8,
+    tetCount: 2,
+    linePositions: new Float32Array([2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+  })
+  await p.refine()
   return p
 }
 
@@ -1081,4 +1101,211 @@ it('keeps the old result and clears outdated after refinement failures', async (
   expect(p.outdated).toBe(false)
   expect(p.solve.error).toContain('PCG did not converge')
   expect(p.step).toBe(3)
+})
+
+it('records initial and refined results and detects a moved weak point', async () => {
+  const p = await startedStudy()
+  expect(p.studyStarted).toBe(true)
+  expect(p.study.map((entry) => entry.tets)).toEqual([1, 2])
+  expect(p.study.map((entry) => entry.nodes)).toEqual([4, 8])
+  expect(p.study[0]).toMatchObject({
+    stress: p.result!.minSafetyStress,
+    at: [0, 0, 0],
+    moved: false,
+  })
+  expect(p.study[0]!.safetyFactor).toBeCloseTo(51 / (40 * Math.sqrt(3)))
+  expect(p.study[1]).toMatchObject({ at: [2, 0, 0], moved: true })
+
+  core.refinePart.mockResolvedValueOnce({ ...generatedMesh(), nodeCount: 16, tetCount: 4 })
+  await p.refine()
+  expect(p.study).toHaveLength(3)
+  expect(p.study.map((entry) => entry.tets)).toEqual([1, 2, 4])
+  expect(p.study[2]).toMatchObject({
+    stress: p.result!.minSafetyStress,
+    moved: true,
+  })
+})
+
+it('does not add a stopped refinement to the study', async () => {
+  const p = await startedStudy()
+  const entries = p.study.map((entry) => ({ ...entry }))
+  const oldResult = p.result
+  core.refinePart.mockResolvedValueOnce({ ...generatedMesh(), nodeCount: 16, tetCount: 4 })
+  let finish!: (value: SolutionData) => void
+  core.solvePart.mockImplementationOnce(
+    () =>
+      new Promise<SolutionData>((resolve) => {
+        finish = resolve
+      }),
+  )
+
+  const request = p.refine()
+  await vi.waitFor(() => expect(core.solvePart).toHaveBeenCalledTimes(3))
+  p.stopSolve()
+  finish(solution())
+  await request
+
+  expect(p.study).toEqual(entries)
+  expect(p.result).toBe(oldResult)
+})
+
+it('accepts an internal generate guard and starts a new one-entry study', async () => {
+  const p = await startedStudy()
+  core.askConfirm.mockResolvedValueOnce(true)
+  core.meshPart.mockResolvedValueOnce({ ...generatedMesh(), nodeCount: 28, tetCount: 7 })
+  p.volumeMesh = null
+
+  await p.runSolve()
+
+  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(p.studyStarted).toBe(false)
+  expect(p.study).toHaveLength(1)
+  expect(p.study[0]).toMatchObject({ tets: 7, nodes: 28 })
+})
+
+it('restores loads and keeps results when study deletion is cancelled', async () => {
+  const p = await startedStudy()
+  const result = p.result
+  const study = p.study
+  const load = p.loads[0] as Extract<Load, { kind: 'force' }>
+  const value = load.vector[2]!
+  core.askConfirm.mockResolvedValueOnce(false)
+  core.loadStl.mockClear()
+  core.meshPart.mockClear()
+  core.solvePart.mockClear()
+
+  load.vector[2] = value + 2
+  expect(p.loads[0]).toMatchObject({ vector: [0, 0, value + 2] })
+  await vi.waitFor(() => expect(p.loads[0]).toMatchObject({ vector: [0, 0, value] }))
+
+  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(core.askConfirm).toHaveBeenCalledWith({
+    title: 'Delete convergence study',
+    text: 'This change deletes the convergence study (2 meshes).',
+    confirm: 'Delete study',
+    danger: true,
+  })
+  expect(p.result).toBe(result)
+  expect(p.study).toBe(study)
+  expect(core.loadStl).not.toHaveBeenCalled()
+  expect(core.meshPart).not.toHaveBeenCalled()
+  expect(core.solvePart).not.toHaveBeenCalled()
+})
+
+it('restores the rotation when study deletion is cancelled', async () => {
+  const p = await startedStudy()
+  const result = p.result
+  const study = p.study
+  const mesh = p.volumeMesh
+  const rotation = [...p.rotation]
+  core.askConfirm.mockResolvedValueOnce(false)
+  core.loadStl.mockClear()
+  core.meshPart.mockClear()
+  core.solvePart.mockClear()
+
+  p.turn(0, 90)
+  await vi.waitFor(() => expect(p.rotation).toEqual(rotation))
+
+  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(p.result).toBe(result)
+  expect(p.study).toBe(study)
+  expect(p.volumeMesh).toBe(mesh)
+  expect(core.loadStl).not.toHaveBeenCalled()
+  expect(core.meshPart).not.toHaveBeenCalled()
+  expect(core.solvePart).not.toHaveBeenCalled()
+})
+
+it('clears the result and study after confirmation, without asking for a single entry', async () => {
+  const p = await startedStudy()
+  const load = p.loads[0] as Extract<Load, { kind: 'force' }>
+  core.askConfirm.mockResolvedValueOnce(true)
+  load.vector[2] = load.vector[2]! + 1
+  await vi.waitFor(() => expect(p.result).toBeNull())
+  expect(p.study).toEqual([])
+
+  await p.runSolve()
+  load.vector[2] = load.vector[2]! + 1
+  await nextTick()
+  expect(p.result).toBeNull()
+  expect(p.study).toEqual([])
+  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+})
+
+it('does not start a mesh when study deletion is cancelled', async () => {
+  const p = await startedStudy()
+  const result = p.result
+  const study = p.study
+  const mesh = p.volumeMesh
+  core.askConfirm.mockResolvedValueOnce(false)
+  core.meshPart.mockClear()
+
+  await p.generateMesh()
+
+  expect(core.meshPart).not.toHaveBeenCalled()
+  expect(p.meshing).toBe(false)
+  expect(p.volumeMesh).toBe(mesh)
+  expect(p.result).toBe(result)
+  expect(p.study).toBe(study)
+})
+
+it('asks before an STL replacement and leaves core and store untouched on cancel', async () => {
+  const p = await startedStudy()
+  const part = p.part
+  const result = p.result
+  const study = p.study
+  const mesh = p.volumeMesh
+  core.askConfirm.mockResolvedValueOnce(false)
+  core.loadStl.mockClear()
+
+  await p.importBytes('replacement.stl', cube())
+
+  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(core.loadStl).not.toHaveBeenCalled()
+  expect(p.part).toBe(part)
+  expect(p.result).toBe(result)
+  expect(p.study).toBe(study)
+  expect(p.volumeMesh).toBe(mesh)
+})
+
+it('asks before simplification and leaves core and store untouched on cancel', async () => {
+  const p = await startedStudy()
+  const part = p.part
+  const result = p.result
+  const study = p.study
+  const mesh = p.volumeMesh
+  const supports = p.supports
+  const loads = p.loads
+  core.askConfirm.mockResolvedValueOnce(false)
+
+  await p.applySimplify()
+
+  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(core.simplifyPart).not.toHaveBeenCalled()
+  expect(p.part).toBe(part)
+  expect(p.result).toBe(result)
+  expect(p.study).toBe(study)
+  expect(p.volumeMesh).toBe(mesh)
+  expect(p.supports).toBe(supports)
+  expect(p.loads).toBe(loads)
+})
+
+it('finishes simplification after asking and clears the old study once', async () => {
+  const p = await startedStudy()
+  const oldMesh = p.part!.mesh
+  const simplified = { ...oldMesh, positions: oldMesh.positions.map((value) => value + 1) }
+  core.askConfirm.mockResolvedValueOnce(true)
+  core.simplifyPart.mockResolvedValueOnce(simplified)
+
+  await p.applySimplify()
+
+  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(core.simplifyPart).toHaveBeenCalledTimes(1)
+  expect(core.askConfirm.mock.invocationCallOrder[0]!).toBeLessThan(
+    core.simplifyPart.mock.invocationCallOrder[0]!,
+  )
+  expect(p.part!.mesh).toBe(simplified)
+  expect(p.volumeMesh).toBeNull()
+  expect(p.result).toBeNull()
+  expect(p.study).toEqual([])
+  expect(p.simplifying).toBe(false)
 })

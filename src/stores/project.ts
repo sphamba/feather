@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, markRaw, reactive, ref, watch } from 'vue'
+import { computed, markRaw, reactive, ref, toRaw, watch } from 'vue'
 import {
   cancelSolve,
   loadStl,
@@ -21,6 +21,7 @@ import {
   type Rotation,
 } from '@/orientation'
 import { checkRigidBody } from '@/rigid'
+import { askConfirm } from '@/dialog'
 import type { ResultField } from '@/viewer/result'
 
 export { usageToPart } from '@/orientation'
@@ -159,6 +160,15 @@ export interface ResultFields {
   deformation: Float32Array
   stress: Float32Array
 }
+export interface StudyEntry {
+  tets: number
+  nodes: number
+  stress: number
+  safetyFactor: number
+  at: [number, number, number]
+  moved?: boolean
+}
+
 export interface Result {
   mesh: GeneratedMesh
   stressComponents: Float32Array
@@ -673,6 +683,8 @@ export const useProjectStore = defineStore('project', () => {
   const meshWarnings = computed(() => volumeMesh.value?.warnings ?? [])
   const solve = reactive({ running: false, progress: 0, stage: '', error: '' })
   const result = ref<Result | null>(null)
+  const study = ref<StudyEntry[]>([])
+  const studyStarted = computed(() => study.value.length >= 2)
   const outdated = ref(false)
   const refinedFrom = ref<number | null>(null)
   const field = ref<ResultField>('stress')
@@ -829,7 +841,100 @@ export const useProjectStore = defineStore('project', () => {
     refinedFrom.value = null
   }
 
+  type WatchedSnapshot = {
+    part: typeof part.value
+    unit: Unit
+    rotation: Rotation
+    filament: string
+    infill: number
+    walls: number
+    lineWidth: number
+    supports: Support[]
+    loads: Load[]
+    selfWeight: boolean
+  }
+  let snapshot: WatchedSnapshot | null = null
+  let restoring = false
+
+  function takeSnapshot(): WatchedSnapshot {
+    return {
+      part: part.value,
+      unit: unit.value,
+      rotation: structuredClone(toRaw(rotation.value)),
+      filament: filament.value,
+      infill: infill.value,
+      walls: walls.value,
+      lineWidth: lineWidth.value,
+      supports: structuredClone(toRaw(supports.value)),
+      loads: structuredClone(toRaw(loads.value)),
+      selfWeight: selfWeight.value,
+    }
+  }
+
+  function restoreSnapshot(saved: WatchedSnapshot) {
+    restoring = true
+    try {
+      part.value = saved.part
+      unit.value = saved.unit
+      rotation.value = structuredClone(saved.rotation)
+      filament.value = saved.filament
+      infill.value = saved.infill
+      walls.value = saved.walls
+      lineWidth.value = saved.lineWidth
+      supports.value = structuredClone(saved.supports)
+      loads.value = structuredClone(saved.loads)
+      selfWeight.value = saved.selfWeight
+    } finally {
+      restoring = false
+    }
+  }
+
+  function confirmStudyDelete() {
+    return askConfirm({
+      title: 'Delete convergence study',
+      text: `This change deletes the convergence study (${study.value.length} meshes).`,
+      confirm: 'Delete study',
+      danger: true,
+    })
+  }
+
+  function clearResultAndStudy() {
+    result.value = null
+    study.value = []
+    outdated.value = false
+    refinedFrom.value = null
+    solveId++
+    if (solve.running) {
+      cancelSolve()
+      Object.assign(solve, { running: false, progress: 0, stage: '', error: '' })
+    }
+  }
+
+  function studyEntry(solved: Result, previous?: StudyEntry): StudyEntry {
+    const diagonal = part.value ? Math.hypot(...part.value.size) : Infinity
+    const moved =
+      previous !== undefined &&
+      Math.hypot(...solved.minSafetyFactorAt.map((value, axis) => value - previous.at[axis]!)) >
+        diagonal * 0.1
+    return {
+      tets: solved.mesh.tetCount,
+      nodes: solved.mesh.nodeCount,
+      stress: solved.minSafetyStress,
+      safetyFactor: solved.minSafetyFactor,
+      at: solved.minSafetyFactorAt,
+      moved,
+    }
+  }
+
   async function generateMesh(onProgress?: ((stage: string, pass: number) => void) | PointerEvent) {
+    if (!part.value || meshing.value) return
+    if (studyStarted.value) {
+      if (!(await confirmStudyDelete())) return
+      result.value = null
+      study.value = []
+      outdated.value = false
+      refinedFrom.value = null
+    }
     if (!part.value || meshing.value) return
     const reportProgress = typeof onProgress === 'function' ? onProgress : undefined
     const id = ++meshId
@@ -861,6 +966,10 @@ export const useProjectStore = defineStore('project', () => {
 
   async function applySimplify() {
     if (!part.value) return
+    if (studyStarted.value) {
+      if (!(await confirmStudyDelete())) return
+      clearResultAndStudy()
+    }
     const id = ++simplifyId
     const size = simplify.value ? simplifyT.value ** 2 : 0
     clearVolumeMesh()
@@ -882,6 +991,10 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function importBytes(name: string, bytes: Uint8Array) {
+    if (studyStarted.value) {
+      if (!(await confirmStudyDelete())) return
+      clearResultAndStudy()
+    }
     const id = ++importId
     const retainedBytes = bytes.slice()
     simplifyId++
@@ -983,7 +1096,7 @@ export const useProjectStore = defineStore('project', () => {
     Object.assign(load, update, { id })
   }
 
-  async function runSolve() {
+  async function runSolve(addToStudy = false) {
     if (!canSolve.value || solve.running || meshing.value) return
     const id = ++solveId
     Object.assign(solve, {
@@ -1065,7 +1178,7 @@ export const useProjectStore = defineStore('project', () => {
           stress: solution.stress,
         },
       }
-      result.value = markRaw(
+      const nextResult = markRaw(
         updateSafety(
           solved,
           printDirection.value,
@@ -1074,6 +1187,11 @@ export const useProjectStore = defineStore('project', () => {
           infill.value / 100,
         ),
       )
+      const previous = addToStudy ? study.value[study.value.length - 1] : undefined
+      const entry = studyEntry(nextResult, previous)
+      study.value = addToStudy ? [...study.value, entry] : [entry]
+      result.value = nextResult
+      if (studyStarted.value) snapshot = takeSnapshot()
       Object.assign(solve, { progress: 1, stage: 'Done' })
       outdated.value = false
       step.value = 4
@@ -1123,7 +1241,7 @@ export const useProjectStore = defineStore('project', () => {
       if (id === meshId) meshing.value = false
     }
     volumeMesh.value = markRaw(mesh)
-    await runSolve()
+    await runSolve(true)
     if (solve.stage === 'Done') refinedFrom.value = oldNodeCount
     else if (result.value) volumeMesh.value = result.value.mesh
   }
@@ -1168,15 +1286,18 @@ export const useProjectStore = defineStore('project', () => {
 
   watch(
     [part, unit, rotation, filament, infill, walls, lineWidth, supports, loads, selfWeight],
-    () => {
-      result.value = null
-      outdated.value = false
-      refinedFrom.value = null
-      solveId++
-      if (solve.running) {
-        cancelSolve()
-        Object.assign(solve, { running: false, progress: 0, stage: '', error: '' })
+    async () => {
+      if (restoring) return
+      if (!studyStarted.value) {
+        clearResultAndStudy()
+        return
       }
+      const saved = snapshot!
+      if (!(await confirmStudyDelete())) {
+        restoreSnapshot(saved)
+        return
+      }
+      clearResultAndStudy()
     },
     {
       deep: true,
@@ -1216,6 +1337,8 @@ export const useProjectStore = defineStore('project', () => {
     meshWarnings,
     solve,
     result,
+    study,
+    studyStarted,
     outdated,
     refinedFrom,
     field,

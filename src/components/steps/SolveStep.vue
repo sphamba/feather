@@ -55,7 +55,7 @@ const p = useProjectStore()
     <button
       class="btn go"
       :disabled="!p.canSolve || p.meshing || p.solve.running"
-      @click="p.runSolve"
+      @click="p.runSolve()"
     >
       Run simulation
     </button>

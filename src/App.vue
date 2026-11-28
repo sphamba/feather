@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppDialog from './components/AppDialog.vue'
 import StepTimeline from './components/StepTimeline.vue'
 import ViewPort from './components/ViewPort.vue'
 </script>
@@ -15,6 +16,7 @@ import ViewPort from './components/ViewPort.vue'
     <nav aria-label="Steps"><StepTimeline /></nav>
     <ViewPort />
   </main>
+  <AppDialog />
 </template>
 
 <style scoped>

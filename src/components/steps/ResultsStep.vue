@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { fmt, useProjectStore } from '@/stores/project'
+import ConvergenceChart from '../ConvergenceChart.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 
 const p = useProjectStore()
@@ -101,6 +102,7 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       <p v-if="p.refinedFrom !== null && p.result" class="help">
         Mesh: {{ fmt(p.result.mesh.nodeCount) }} nodes, was {{ fmt(p.refinedFrom) }} nodes
       </p>
+      <ConvergenceChart v-if="p.studyStarted" :entries="p.study" />
     </div>
   </template>
 </template>

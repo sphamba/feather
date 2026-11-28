@@ -26,7 +26,7 @@ A custom inline SVG in a new component `src/components/ConvergenceChart.vue`, wi
 | Summary       | A line below the chart: "Change from the previous mesh: +3.2 %". Then one verdict (section 3)                                                                                                                     |
 | Accessibility | `role="img"` with an `aria-label` that gives the summary, and a visually hidden table (`sr-only`) with the values of each entry                                                                                   |
 
-- [ ] `chartTicks(min, max)` and `logTicks(min, max)` are pure functions in the component script or in `src/viewer/result.ts`, with tests.
+- [x] `chartTicks(min, max)` and `logTicks(min, max)` are pure functions in the component script or in `src/viewer/result.ts`, with tests.
 
 ## 3. Verdict
 
@@ -59,16 +59,16 @@ A custom inline SVG in a new component `src/components/ConvergenceChart.vue`, wi
 
 ## 6. Tasks
 
-- [ ] `src/stores/project.ts`: `study`, the entries in `runSolve` and `refine`, `studyStarted`, the guard in the clear watcher and in `generateMesh`.
-- [ ] `src/dialog.ts`, `src/components/AppDialog.vue` and `src/App.vue`: the dialog of section 5.
-- [ ] `src/components/ConvergenceChart.vue` and `src/components/steps/ResultsStep.vue`: the chart and the verdict, below the "Refine simulation" field.
+- [x] `src/stores/project.ts`: `study`, the entries in `runSolve` and `refine`, `studyStarted`, the guard in the clear watcher and in `generateMesh`.
+- [x] `src/dialog.ts`, `src/components/AppDialog.vue` and `src/App.vue`: the dialog of section 5.
+- [x] `src/components/ConvergenceChart.vue` and `src/components/steps/ResultsStep.vue`: the chart and the verdict, below the "Refine simulation" field.
 
 ## 7. Tests
 
-- [ ] Store: a solve and 2 refine solves give 3 entries with the tetrahedra and the stress. A stopped refine adds no entry. A new initial mesh solve starts a new study.
-- [ ] Store: with a started study, a change of the loads with `askConfirm` (mocked) false restores the loads and keeps the result and the study. With true, it clears both. With 1 entry, no dialog shows. `generateMesh` with false does not start a mesh.
-- [ ] Dialog: `askConfirm` resolves true on the confirm button and false on Cancel and on Escape. The cancel button has the focus at open. The focus goes back after close.
-- [ ] Chart: `logTicks(3000, 120000)` gives 10⁴ and 10⁵. `chartTicks(0, 37)` gives 0, 10, 20, 30, 40. The verdict for 3 increasing values with an increasing change is the sharp corner text. The hollow dot shows for a moved entry.
+- [x] Store: a solve and 2 refine solves give 3 entries with the tetrahedra and the stress. A stopped refine adds no entry. A new initial mesh solve starts a new study.
+- [x] Store: with a started study, a change of the loads with `askConfirm` (mocked) false restores the loads and keeps the result and the study. With true, it clears both. With 1 entry, no dialog shows. `generateMesh` with false does not start a mesh.
+- [x] Dialog: `askConfirm` resolves true on the confirm button and false on Cancel and on Escape. The cancel button has the focus at open. The focus goes back after close.
+- [x] Chart: `logTicks(3000, 120000)` gives 10⁴ and 10⁵. `chartTicks(0, 37)` gives 0, 10, 20, 30, 40. The verdict for 3 increasing values with an increasing change is the sharp corner text. The hollow dot shows for a moved entry.
 
 ## 8. Waves
 
