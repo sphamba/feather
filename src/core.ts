@@ -16,6 +16,7 @@ export interface SolveInput {
   loadValues: Float64Array
   wallThickness: number
   infill: number
+  largeRotation?: boolean
 }
 
 export interface BucklingData {
@@ -37,6 +38,9 @@ export interface SolutionData {
   maxVonMisesAt: [number, number, number]
   iterations: number
   openFaces: Uint32Array
+  loadFraction: number
+  maxStrain: number
+  deformationGradients?: Float32Array
 }
 
 type MeshProgress = { stage: string; pass: number }

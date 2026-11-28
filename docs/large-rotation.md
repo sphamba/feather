@@ -32,24 +32,25 @@ An opt-in solve mode for parts that turn a lot but stay at a small strain, for e
 
 ## 3. API
 
-- [ ] `api.rs`: a `largeRotation` flag in the solve input. The result gets `loadFraction` (1 when complete) and `maxStrain`.
-- [ ] `src/core.ts` and `src/core.worker.ts`: pass the flag and the new values. The progress messages show the stages of section 2.
+- [x] `api.rs`: a `largeRotation` flag in the solve input. The result gets `loadFraction` (1 when complete) and `maxStrain`.
+- [x] `src/core.ts` and `src/core.worker.ts`: pass the flag and the new values. The progress messages show the stages of section 2.
 
 ## 4. Tasks
 
-- [ ] `crates/core/src/fem/nonlinear.rs`: the TET10 and TRI6 internal force and tangent, the Newton loop, the load steps.
-- [ ] `crates/core/src/fem/mod.rs`, `fem/contact.rs`, `fem/loads.rs`: the nonlinear path, the deformed gap, the follower pressure.
-- [ ] `crates/core/src/fem/post.rs`: the Cauchy stress and the turned layer normal.
+- [x] `crates/core/src/fem/nonlinear.rs`: the TET10 and TRI6 internal force and tangent, the Newton loop, the load steps.
+- [x] `crates/core/src/fem/mod.rs`, `fem/loads.rs`: the nonlinear path and the follower pressure.
+- [ ] `crates/core/src/fem/contact.rs`: the nonlinear contact loop and the deformed gap.
+- [x] `crates/core/src/fem/post.rs`: the Cauchy stress and the turned layer normal.
 - [ ] `src/stores/project.ts`, `src/components/steps/SolveStep.vue`, `src/components/steps/ResultsStep.vue`: the toggle, the hint, the advice and the strain note.
 
 ## 5. Tests
 
-- [ ] Patch test: a rigid rotation of 90° of a cube gives zero stress and zero internal force (the linear solve gives a large false stress).
-- [ ] A small load gives the linear result within 0.5 %.
-- [ ] Tangent check: the tangent agrees with a finite difference of the internal force within 1e-5 for a random deformed TET10 and TRI6.
-- [ ] Cantilever with a tip moment `M = π E I / L`: the beam bends to a half circle. The tip position agrees with the elastica within 2 %.
-- [ ] Cantilever with a large tip force: the tip deflection agrees with the elastica table (for example `F L² / (E I) = 2` gives a vertical deflection of 0.493 L) within 2 %.
-- [ ] Pressure on a deformed face: the resultant follows the deformed normal.
+- [x] Patch test: a rigid rotation of 90° of a cube gives zero stress and zero internal force (the linear solve gives a large false stress).
+- [x] A small load gives the linear result within 0.5 %.
+- [x] Tangent check: the tangent agrees with a finite difference of the internal force within 1e-5 for a random deformed TET10 and TRI6.
+- [x] Cantilever with a tip moment `M = π E I / L`: the beam bends to a half circle. The tip position agrees with the elastica within 2 %.
+- [x] Cantilever with a large tip force: the tip deflection agrees with the elastica table (for example `F L² / (E I) = 2` gives a vertical deflection of 0.493 L) within 2 %.
+- [x] Pressure on a deformed face: the resultant follows the deformed normal.
 - [ ] Contact: a beam that bends down to a resting face gets no penetration, and the contact force balances the load.
 - [ ] Stop and failure: a load beyond a snap-through gives a partial result with `loadFraction` less than 1.
 - [ ] Store: the toggle clears the result. The advice shows for a linear result with a rotation of 10°, and its button starts a solve with the toggle on.

@@ -30,6 +30,9 @@ function toSolution(solution: Solution): SolutionData {
       maxVonMisesAt: [...solution.maxVonMisesAt] as [number, number, number],
       iterations: solution.iterations,
       openFaces: solution.openFaces,
+      loadFraction: solution.loadFraction,
+      maxStrain: solution.maxStrain,
+      deformationGradients: solution.deformationGradients,
     }
   } finally {
     solution.free()
@@ -101,6 +104,7 @@ async function handle(request: Request) {
             },
             request.wallThickness,
             request.infill,
+            request.largeRotation ?? false,
           ),
         ),
       }

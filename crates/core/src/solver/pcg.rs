@@ -115,6 +115,26 @@ pub fn solve_from(
     preconditioner: &mut dyn Preconditioner,
     progress: &mut dyn FnMut(usize, f64),
 ) -> Result<Vec<f64>, String> {
+    solve_from_with_tolerance(
+        matrix,
+        f,
+        projectors,
+        initial,
+        1e-4,
+        preconditioner,
+        progress,
+    )
+}
+
+pub fn solve_from_with_tolerance(
+    matrix: &BsrMatrix,
+    f: &[f64],
+    projectors: &[[[f64; 3]; 3]],
+    initial: &[f64],
+    tolerance: f64,
+    preconditioner: &mut dyn Preconditioner,
+    progress: &mut dyn FnMut(usize, f64),
+) -> Result<Vec<f64>, String> {
     let n_dof = 3 * matrix.n_nodes();
     if f.len() != n_dof
         || projectors.len() != matrix.n_nodes()
@@ -142,7 +162,7 @@ pub fn solve_from(
         }
         project_in_place(&mut residual, projectors);
         let relative_residual = dot(&residual, &residual).sqrt() / b_norm;
-        if relative_residual < 1e-4 {
+        if relative_residual < tolerance {
             progress(0, relative_residual);
             return Ok(u);
         }
@@ -173,7 +193,7 @@ pub fn solve_from(
         }
         project_in_place(&mut residual, projectors);
         let relative_residual = dot(&residual, &residual).sqrt() / b_norm;
-        if relative_residual < 1e-4 {
+        if relative_residual < tolerance {
             progress(iteration, relative_residual);
             return Ok(project(&u, projectors));
         }
@@ -199,6 +219,199 @@ pub fn solve_from(
         rz = next_rz;
     }
 
+    Err(CONVERGENCE_ERROR.to_string())
+}
+
+fn dense_solve(
+    matrix: &BsrMatrix,
+    f: &[f64],
+    projectors: &[[[f64; 3]; 3]],
+) -> Result<Vec<f64>, String> {
+    let n = 3 * matrix.n_nodes();
+    let mut a = vec![0.0; n * n];
+    for row in 0..matrix.n_nodes() {
+        for block in matrix.row_offsets[row]..matrix.row_offsets[row + 1] {
+            let column = matrix.columns[block];
+            let stiffness = matrix.values[block];
+            for i in 0..3 {
+                for j in 0..3 {
+                    let mut value = 0.0;
+                    for k in 0..3 {
+                        for l in 0..3 {
+                            value +=
+                                projectors[row][i][k] * stiffness[k][l] * projectors[column][l][j];
+                        }
+                    }
+                    a[n * (3 * row + i) + 3 * column + j] = value;
+                }
+            }
+        }
+        for i in 0..3 {
+            for j in 0..3 {
+                a[n * (3 * row + i) + 3 * row + j] +=
+                    usize::from(i == j) as f64 - projectors[row][i][j];
+            }
+        }
+    }
+    let mut b = project(f, projectors);
+    for column in 0..n {
+        let pivot = (column..n)
+            .max_by(|&row, &other| {
+                a[n * row + column]
+                    .abs()
+                    .total_cmp(&a[n * other + column].abs())
+            })
+            .unwrap();
+        if a[n * pivot + column].abs() <= f64::EPSILON {
+            return Err(MOVEMENT_ERROR.to_string());
+        }
+        if pivot != column {
+            for j in 0..n {
+                a.swap(n * column + j, n * pivot + j);
+            }
+            b.swap(column, pivot);
+        }
+        for row in column + 1..n {
+            let factor = a[n * row + column] / a[n * column + column];
+            a[n * row + column] = 0.0;
+            for j in column + 1..n {
+                a[n * row + j] -= factor * a[n * column + j];
+            }
+            b[row] -= factor * b[column];
+        }
+    }
+    let mut u = vec![0.0; n];
+    for row in (0..n).rev() {
+        let mut value = b[row];
+        for column in row + 1..n {
+            value -= a[n * row + column] * u[column];
+        }
+        u[row] = value / a[n * row + row];
+    }
+    Ok(project(&u, projectors))
+}
+
+/// GMRES, or dense LU for small nonsymmetric follower-pressure systems.
+pub fn solve_nonsymmetric_with_tolerance(
+    matrix: &BsrMatrix,
+    f: &[f64],
+    projectors: &[[[f64; 3]; 3]],
+    tolerance: f64,
+    preconditioner: &mut dyn Preconditioner,
+    progress: &mut dyn FnMut(usize, f64),
+) -> Result<Vec<f64>, String> {
+    const RESTART: usize = 30;
+    let n_dof = 3 * matrix.n_nodes();
+    if f.len() != n_dof || projectors.len() != matrix.n_nodes() {
+        return Err("Invalid solver input dimensions.".to_string());
+    }
+    if n_dof <= 2500 {
+        return dense_solve(matrix, f, projectors);
+    }
+    let rhs = project(f, projectors);
+    let b_norm = dot(&rhs, &rhs).sqrt();
+    let mut u = vec![0.0; n_dof];
+    if b_norm == 0.0 {
+        return Ok(u);
+    }
+    let mut basis = vec![0.0; (RESTART + 1) * n_dof];
+    let mut directions = vec![0.0; RESTART * n_dof];
+    let mut hessenberg = vec![0.0; RESTART * (RESTART + 1)];
+    let mut cosines = [0.0; RESTART];
+    let mut sines = [0.0; RESTART];
+    let mut transformed = [0.0; RESTART + 1];
+    let mut coefficients = [0.0; RESTART];
+    let mut work = vec![0.0; n_dof];
+    let mut preconditioned = vec![0.0; n_dof];
+    let max_iterations = (2 * n_dof).max(10_000);
+    let mut total_iterations = 0;
+    while total_iterations < max_iterations {
+        let matrix_u = matrix.mat_vec(&u);
+        for i in 0..n_dof {
+            work[i] = rhs[i] - matrix_u[i];
+        }
+        project_in_place(&mut work, projectors);
+        let beta = dot(&work, &work).sqrt();
+        if beta / b_norm < tolerance {
+            progress(total_iterations, beta / b_norm);
+            return Ok(u);
+        }
+        basis[..n_dof].copy_from_slice(&work);
+        for value in &mut basis[..n_dof] {
+            *value /= beta;
+        }
+        transformed.fill(0.0);
+        transformed[0] = beta;
+        for column in 0..RESTART {
+            if total_iterations == max_iterations {
+                break;
+            }
+            total_iterations += 1;
+            let vector = &basis[column * n_dof..(column + 1) * n_dof];
+            preconditioner.apply(vector, &mut preconditioned);
+            directions[column * n_dof..(column + 1) * n_dof].copy_from_slice(&preconditioned);
+            matrix.mat_vec_into(&preconditioned, &mut work);
+            project_in_place(&mut work, projectors);
+            for row in 0..=column {
+                let h = dot(&work, &basis[row * n_dof..(row + 1) * n_dof]);
+                hessenberg[row * RESTART + column] = h;
+                for i in 0..n_dof {
+                    work[i] -= h * basis[row * n_dof + i];
+                }
+            }
+            let next = dot(&work, &work).sqrt();
+            hessenberg[(column + 1) * RESTART + column] = next;
+            if next > 0.0 {
+                let next_basis = &mut basis[(column + 1) * n_dof..(column + 2) * n_dof];
+                for i in 0..n_dof {
+                    next_basis[i] = work[i] / next;
+                }
+            }
+            for row in 0..column {
+                let a = hessenberg[row * RESTART + column];
+                let b = hessenberg[(row + 1) * RESTART + column];
+                hessenberg[row * RESTART + column] = cosines[row] * a + sines[row] * b;
+                hessenberg[(row + 1) * RESTART + column] = -sines[row] * a + cosines[row] * b;
+            }
+            let diagonal = hessenberg[column * RESTART + column];
+            let norm = (diagonal * diagonal + next * next).sqrt();
+            if norm == 0.0 || !norm.is_finite() {
+                return Err(CONVERGENCE_ERROR.to_string());
+            }
+            cosines[column] = diagonal / norm;
+            sines[column] = next / norm;
+            hessenberg[column * RESTART + column] = norm;
+            hessenberg[(column + 1) * RESTART + column] = 0.0;
+            transformed[column + 1] = -sines[column] * transformed[column];
+            transformed[column] *= cosines[column];
+            let relative_residual = transformed[column + 1].abs() / b_norm;
+            if total_iterations % 10 == 0 {
+                progress(total_iterations, relative_residual);
+            }
+            if !relative_residual.is_finite() {
+                return Err(CONVERGENCE_ERROR.to_string());
+            }
+            if relative_residual < tolerance || column + 1 == RESTART {
+                for row in (0..=column).rev() {
+                    let mut value = transformed[row];
+                    for upper in row + 1..=column {
+                        value -= hessenberg[row * RESTART + upper] * coefficients[upper];
+                    }
+                    coefficients[row] = value / hessenberg[row * RESTART + row];
+                }
+                for row in 0..=column {
+                    for i in 0..n_dof {
+                        u[i] += coefficients[row] * directions[row * n_dof + i];
+                    }
+                }
+                if relative_residual < tolerance {
+                    progress(total_iterations, relative_residual);
+                    return Ok(project(&u, projectors));
+                }
+                break;
+            }
+        }
+    }
     Err(CONVERGENCE_ERROR.to_string())
 }
 
@@ -280,6 +493,35 @@ mod tests {
     }
 
     #[test]
+    fn nonsymmetric_solver_matches_dense_cholesky_on_spd_matrix() {
+        let dense = [
+            [4.0, 1.0, 0.2, -0.5, 0.1, 0.0],
+            [1.0, 3.0, -0.3, 0.2, -0.4, 0.0],
+            [0.2, -0.3, 2.5, 0.0, 0.1, -0.2],
+            [-0.5, 0.2, 0.0, 3.5, 0.3, 0.1],
+            [0.1, -0.4, 0.1, 0.3, 3.2, -0.6],
+            [0.0, 0.0, -0.2, 0.1, -0.6, 2.8],
+        ];
+        let f = [1.0, -2.0, 0.5, 3.0, 0.25, -1.5];
+        let expected = dense_cholesky(dense, f);
+        let matrix = test_matrix();
+        let projectors = [IDENTITY; 2];
+        let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
+        let actual = solve_nonsymmetric_with_tolerance(
+            &matrix,
+            &f,
+            &projectors,
+            1e-10,
+            &mut preconditioner,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        for (actual, expected) in actual.iter().zip(expected) {
+            assert!(actual - expected < 1e-9, "{actual} != {expected}");
+        }
+    }
+
+    #[test]
     fn projected_rhs_ignores_constrained_load() {
         let mut projectors = [IDENTITY; 2];
         projectors[0][0][0] = 0.0;
@@ -332,6 +574,47 @@ mod tests {
         for (actual, expected) in u.iter().zip(initial) {
             assert!((actual - expected).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn custom_tolerance_accepts_warm_start() {
+        let matrix = test_matrix();
+        let projectors = [IDENTITY; 2];
+        let f = [1.0, -2.0, 0.5, 3.0, 0.25, -1.5];
+        let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
+        let mut initial = solve(
+            &matrix,
+            &f,
+            &projectors,
+            &mut preconditioner,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        for value in &mut initial {
+            *value += 0.001;
+        }
+        let matrix_initial = matrix.mat_vec(&initial);
+        let residual: Vec<_> = f
+            .iter()
+            .zip(matrix_initial)
+            .map(|(&f, matrix_initial)| f - matrix_initial)
+            .collect();
+        let relative_residual = dot(&residual, &residual).sqrt() / dot(&f, &f).sqrt();
+        assert!(relative_residual > 1e-4 && relative_residual < 0.1);
+
+        let mut iterations = Vec::new();
+        let u = solve_from_with_tolerance(
+            &matrix,
+            &f,
+            &projectors,
+            &initial,
+            0.1,
+            &mut preconditioner,
+            &mut |iteration, _| iterations.push(iteration),
+        )
+        .unwrap();
+        assert_eq!(iterations, [0]);
+        assert_eq!(u, initial);
     }
 
     #[test]

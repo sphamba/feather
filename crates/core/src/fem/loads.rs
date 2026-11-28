@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use crate::fem::element::tet10_det_j;
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS, TRI6_POINTS, TRI6_WEIGHTS};
 use crate::fem::shape::{tet10_values, tri6_derivatives, tri6_values};
-use crate::geometry::{Geometry, cross, dot, sub};
+use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
 
 pub enum Load {
@@ -14,6 +14,10 @@ pub enum Load {
     Force {
         faces: Vec<u32>,
         f: [f64; 3],
+    },
+    Moment {
+        faces: Vec<u32>,
+        m: [f64; 3],
     },
     EdgeForce {
         edges: Vec<u32>,
@@ -30,11 +34,14 @@ pub enum Load {
 struct Sample {
     point: Point,
     values: [f64; 6],
+    derivatives: [[f64; 2]; 6],
+    tangents: [[f64; 3]; 2],
+    normal: Point,
     area: f64,
+    weight: f64,
 }
 
-fn face_samples(nodes: &[Point], face: &[u32; 6]) -> Vec<Sample> {
-    let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+fn position_samples(positions: &[Point; 6]) -> Vec<Sample> {
     TRI6_POINTS
         .iter()
         .zip(TRI6_WEIGHTS)
@@ -61,10 +68,99 @@ fn face_samples(nodes: &[Point], face: &[u32; 6]) -> Vec<Sample> {
             Sample {
                 point,
                 values,
+                derivatives,
+                tangents,
+                normal,
                 area: dot(normal, normal).sqrt() * weight,
+                weight,
             }
         })
         .collect()
+}
+
+fn face_samples(nodes: &[Point], face: &[u32; 6]) -> Vec<Sample> {
+    let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+    position_samples(&positions)
+}
+
+fn pressure_face_vector(positions: &[Point; 6], p: f64, load_fraction: f64) -> [f64; 18] {
+    let mut result = [0.0; 18];
+    for sample in position_samples(positions) {
+        for local in 0..6 {
+            for component in 0..3 {
+                result[3 * local + component] += sample.values[local]
+                    * p
+                    * load_fraction
+                    * sample.normal[component]
+                    * sample.weight;
+            }
+        }
+    }
+    result
+}
+
+/// Assemble pressure on deformed positions at the given load fraction.
+pub fn follower_pressure_vector(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    loads: &[Load],
+    load_fraction: f64,
+) -> Vec<f64> {
+    let mut result = vec![0.0; 3 * nodes.len()];
+    for load in loads {
+        let Load::Pressure { faces: selected, p } = load else {
+            continue;
+        };
+        for (face, &id) in faces.iter().zip(face_ids) {
+            if !selected.contains(&id) {
+                continue;
+            }
+            let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+            let local = pressure_face_vector(&positions, *p, load_fraction);
+            for (local_node, &node) in face.iter().enumerate() {
+                for component in 0..3 {
+                    result[3 * node as usize + component] += local[3 * local_node + component];
+                }
+            }
+        }
+    }
+    result
+}
+
+/// Return `d f_external / d u` for one deformed TRI6 pressure face.
+///
+/// Rows and columns use local DOF `3 * node + component`. The matrix is
+/// generally nonsymmetric. Its symmetric part can be used by a symmetric solver.
+pub fn follower_pressure_face_tangent(
+    positions: &[Point; 6],
+    p: f64,
+    load_fraction: f64,
+) -> [[f64; 18]; 18] {
+    let mut result = [[0.0; 18]; 18];
+    for sample in position_samples(positions) {
+        for row_node in 0..6 {
+            for column_node in 0..6 {
+                for column_component in 0..3 {
+                    let mut delta_tangent0 = [0.0; 3];
+                    let mut delta_tangent1 = [0.0; 3];
+                    delta_tangent0[column_component] = sample.derivatives[column_node][0];
+                    delta_tangent1[column_component] = sample.derivatives[column_node][1];
+                    let first = cross(delta_tangent0, sample.tangents[1]);
+                    let second = cross(sample.tangents[0], delta_tangent1);
+                    for row_component in 0..3 {
+                        result[3 * row_node + row_component][3 * column_node + column_component] +=
+                            sample.values[row_node]
+                                * p
+                                * load_fraction
+                                * sample.weight
+                                * (first[row_component] + second[row_component]);
+                    }
+                }
+            }
+        }
+    }
+    result
 }
 
 fn add_force_samples(
@@ -302,7 +398,8 @@ fn add_localized_force(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn load_vector(
+/// Assemble gravity and non-pressure loads on reference positions.
+pub fn dead_load_vector(
     nodes: &[Point],
     tets: &[[u32; 10]],
     faces: &[[u32; 6]],
@@ -336,34 +433,7 @@ pub fn load_vector(
         .then(|| face_adjacency(faces));
     for load in loads {
         match load {
-            Load::Pressure { faces: selected, p } => {
-                for (face, &id) in faces.iter().zip(face_ids) {
-                    if !selected.contains(&id) {
-                        continue;
-                    }
-                    let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-                    for (&natural, weight) in TRI6_POINTS.iter().zip(TRI6_WEIGHTS) {
-                        let values = tri6_values(natural[0], natural[1]);
-                        let derivatives = tri6_derivatives(natural[0], natural[1]);
-                        let mut tangents = [[0.0; 3]; 2];
-                        for (position, derivative) in positions.iter().zip(derivatives) {
-                            for coordinate in 0..2 {
-                                for component in 0..3 {
-                                    tangents[coordinate][component] +=
-                                        position[component] * derivative[coordinate];
-                                }
-                            }
-                        }
-                        let normal = cross(tangents[0], tangents[1]);
-                        for (local, &node) in face.iter().enumerate() {
-                            for component in 0..3 {
-                                result[3 * node as usize + component] +=
-                                    values[local] * p * normal[component] * weight;
-                            }
-                        }
-                    }
-                }
-            }
+            Load::Pressure { .. } | Load::Moment { .. } => {}
             Load::Force { faces: selected, f } => {
                 let loaded = faces
                     .iter()
@@ -413,6 +483,267 @@ pub fn load_vector(
                 }
             }
         }
+    }
+    result
+}
+
+fn face_area_normal(positions: &[Point; 6]) -> (f64, Point) {
+    let derivatives = tri6_derivatives(1.0 / 3.0, 1.0 / 3.0);
+    let mut tangents = [[0.0; 3]; 2];
+    for (position, derivative) in positions.iter().zip(derivatives) {
+        for axis in 0..2 {
+            for component in 0..3 {
+                tangents[axis][component] += position[component] * derivative[axis];
+            }
+        }
+    }
+    let normal = cross(tangents[0], tangents[1]);
+    (0.5 * dot(normal, normal).sqrt(), unit(normal))
+}
+
+fn orthogonal_rotation(covariance: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut eigenvectors = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut symmetric: [[f64; 3]; 3] = std::array::from_fn(|row| {
+        std::array::from_fn(|column| {
+            (0..3)
+                .map(|k| covariance[k][row] * covariance[k][column])
+                .sum()
+        })
+    });
+    for _ in 0..30 {
+        let (p, q) = (0..3)
+            .flat_map(|row| (row + 1..3).map(move |column| (row, column)))
+            .max_by(|&(a, b), &(c, d)| symmetric[a][b].abs().total_cmp(&symmetric[c][d].abs()))
+            .unwrap();
+        let scale = symmetric
+            .iter()
+            .flatten()
+            .fold(0.0_f64, |a, b| a.max(b.abs()));
+        if symmetric[p][q].abs() <= 1e-14 * scale.max(1.0) {
+            break;
+        }
+        let tau = (symmetric[q][q] - symmetric[p][p]) / (2.0 * symmetric[p][q]);
+        let t = if tau >= 0.0 { 1.0 } else { -1.0 } / (tau.abs() + (1.0 + tau * tau).sqrt());
+        let c = 1.0 / (1.0 + t * t).sqrt();
+        let s = t * c;
+        for values in &mut symmetric {
+            let kp = values[p];
+            let kq = values[q];
+            values[p] = c * kp - s * kq;
+            values[q] = s * kp + c * kq;
+        }
+        for k in 0..3 {
+            let pk = symmetric[p][k];
+            let qk = symmetric[q][k];
+            symmetric[p][k] = c * pk - s * qk;
+            symmetric[q][k] = s * pk + c * qk;
+            let vp = eigenvectors[k][p];
+            let vq = eigenvectors[k][q];
+            eigenvectors[k][p] = c * vp - s * vq;
+            eigenvectors[k][q] = s * vp + c * vq;
+        }
+    }
+    let mut rotation = [[0.0; 3]; 3];
+    for source in 0..3 {
+        let axis = std::array::from_fn(|row| {
+            (0..3)
+                .map(|column| covariance[row][column] * eigenvectors[column][source])
+                .sum::<f64>()
+        });
+        let length = dot(axis, axis).sqrt().max(f64::MIN_POSITIVE);
+        for row in 0..3 {
+            for column in 0..3 {
+                rotation[row][column] += axis[row] / length * eigenvectors[column][source];
+            }
+        }
+    }
+    rotation
+}
+
+pub fn moment_face_vector(
+    reference: &[Point; 6],
+    current: &[Point; 6],
+    moment: [f64; 3],
+    load_fraction: f64,
+) -> [f64; 18] {
+    let (area, reference_normal) = face_area_normal(reference);
+    let (_, current_normal) = face_area_normal(current);
+    let mut center = [0.0; 3];
+    let mut current_center = [0.0; 3];
+    let mut inertia = [[0.0; 3]; 3];
+    let mut covariance = [[0.0; 3]; 3];
+    let samples = face_samples(reference, &[0, 1, 2, 3, 4, 5]);
+    let current_samples = face_samples(current, &[0, 1, 2, 3, 4, 5]);
+    for sample in &samples {
+        for component in 0..3 {
+            center[component] += sample.area * sample.point[component] / area;
+        }
+    }
+    for sample in &current_samples {
+        for component in 0..3 {
+            current_center[component] += sample.area * sample.point[component] / area;
+        }
+    }
+    for sample in &samples {
+        let r = sub(sample.point, center);
+        let length_squared = dot(r, r);
+        for row in 0..3 {
+            for column in 0..3 {
+                inertia[row][column] += sample.area
+                    * (if row == column { length_squared } else { 0.0 } - r[row] * r[column]);
+            }
+        }
+    }
+    let axis_vector = {
+        let inverse = crate::fem::element::inv3(inertia);
+        std::array::from_fn(|row| {
+            (0..3)
+                .map(|column| inverse[row][column] * moment[column])
+                .sum()
+        })
+    };
+    let mut reference_force = [0.0; 18];
+    for sample in &samples {
+        let r = sub(sample.point, center);
+        let traction = cross(axis_vector, r);
+        for node in 0..6 {
+            for component in 0..3 {
+                reference_force[3 * node + component] +=
+                    load_fraction * sample.values[node] * sample.area * traction[component];
+            }
+        }
+    }
+    let mut second_moment = 0.0;
+    for (sample, current_sample) in samples.iter().zip(&current_samples) {
+        let r = sub(sample.point, center);
+        let current_r = sub(current_sample.point, current_center);
+        second_moment += sample.area * dot(r, r);
+        for row in 0..3 {
+            for column in 0..3 {
+                covariance[row][column] += sample.area * current_r[row] * r[column];
+            }
+        }
+    }
+    for row in 0..3 {
+        for column in 0..3 {
+            covariance[row][column] +=
+                second_moment * current_normal[row] * reference_normal[column];
+        }
+    }
+    let rotation = orthogonal_rotation(covariance);
+    let mut result = [0.0; 18];
+    for node in 0..6 {
+        for row in 0..3 {
+            for column in 0..3 {
+                result[3 * node + row] +=
+                    rotation[row][column] * reference_force[3 * node + column];
+            }
+        }
+    }
+    result
+}
+
+pub fn follower_moment_vector(
+    reference_nodes: &[Point],
+    current_nodes: &[Point],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    loads: &[Load],
+    load_fraction: f64,
+) -> Vec<f64> {
+    let mut result = vec![0.0; 3 * reference_nodes.len()];
+    for load in loads {
+        let Load::Moment { faces: selected, m } = load else {
+            continue;
+        };
+        let area: f64 = faces
+            .iter()
+            .zip(face_ids)
+            .filter(|(_, id)| selected.contains(id))
+            .map(|(face, _)| {
+                let positions: [Point; 6] =
+                    std::array::from_fn(|i| reference_nodes[face[i] as usize]);
+                face_area_normal(&positions).0
+            })
+            .sum();
+        for (face, &id) in faces.iter().zip(face_ids) {
+            if !selected.contains(&id) {
+                continue;
+            }
+            let reference: [Point; 6] = std::array::from_fn(|i| reference_nodes[face[i] as usize]);
+            let current: [Point; 6] = std::array::from_fn(|i| current_nodes[face[i] as usize]);
+            let share = face_area_normal(&reference).0 / area;
+            let local = moment_face_vector(
+                &reference,
+                &current,
+                m.map(|value| share * value),
+                load_fraction,
+            );
+            for (local_node, &node) in face.iter().enumerate() {
+                for component in 0..3 {
+                    result[3 * node as usize + component] += local[3 * local_node + component];
+                }
+            }
+        }
+    }
+    result
+}
+
+pub fn moment_vector(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    loads: &[Load],
+    load_fraction: f64,
+) -> Vec<f64> {
+    follower_moment_vector(nodes, nodes, faces, face_ids, loads, load_fraction)
+}
+
+pub fn moment_face_tangent(
+    reference: &[Point; 6],
+    current: &[Point; 6],
+    moment: [f64; 3],
+    load_fraction: f64,
+) -> [[f64; 18]; 18] {
+    let step = 1e-6;
+    let mut tangent = [[0.0; 18]; 18];
+    for column in 0..18 {
+        let mut plus = *current;
+        let mut minus = *current;
+        plus[column / 3][column % 3] += step;
+        minus[column / 3][column % 3] -= step;
+        let f_plus = moment_face_vector(reference, &plus, moment, load_fraction);
+        let f_minus = moment_face_vector(reference, &minus, moment, load_fraction);
+        for row in 0..18 {
+            tangent[row][column] = (f_plus[row] - f_minus[row]) / (2.0 * step);
+        }
+    }
+    tangent
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn load_vector(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    scale: f64,
+    density: f64,
+    gravity: [f64; 3],
+    loads: &[Load],
+) -> Vec<f64> {
+    let mut result = dead_load_vector(
+        nodes, tets, faces, face_ids, locks, geometry, scale, density, gravity, loads,
+    );
+    let pressure = follower_pressure_vector(nodes, faces, face_ids, loads, 1.0);
+    for (value, pressure) in result.iter_mut().zip(pressure) {
+        *value += pressure;
+    }
+    let moment = moment_vector(nodes, faces, face_ids, loads, 1.0);
+    for (value, moment) in result.iter_mut().zip(moment) {
+        *value += moment;
     }
     result
 }
@@ -520,5 +851,62 @@ mod tests {
             &loads,
         );
         close(resultant(&f), [0.0, 0.0, -p * 0.5]);
+    }
+
+    #[test]
+    fn follower_pressure_rotates_and_its_tangent_matches_finite_differences() {
+        let (nodes, _, faces, face_ids) = one_tet();
+        let nodes: Vec<_> = nodes
+            .into_iter()
+            .map(|point| [point[0], -point[2], point[1]])
+            .collect();
+        let p = -2.5;
+        let load_fraction = 0.4;
+        let loads = [Load::Pressure { faces: vec![7], p }];
+        let f = follower_pressure_vector(&nodes, &faces, &face_ids, &loads, load_fraction);
+        close(resultant(&f), [0.0, p * load_fraction * 0.5, 0.0]);
+
+        let positions: [Point; 6] = std::array::from_fn(|i| nodes[faces[0][i] as usize]);
+        let tangent = follower_pressure_face_tangent(&positions, p, load_fraction);
+        let step = 1e-6;
+        for column in 0..18 {
+            let mut plus = positions;
+            let mut minus = positions;
+            plus[column / 3][column % 3] += step;
+            minus[column / 3][column % 3] -= step;
+            let f_plus = pressure_face_vector(&plus, p, load_fraction);
+            let f_minus = pressure_face_vector(&minus, p, load_fraction);
+            for row in 0..18 {
+                let expected = (f_plus[row] - f_minus[row]) / (2.0 * step);
+                assert!(
+                    (tangent[row][column] - expected).abs() < 1e-8,
+                    "entry ({row}, {column}): {} != {expected}",
+                    tangent[row][column]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn moment_follows_an_exact_rigid_rotation() {
+        let (nodes, _, faces, _) = one_tet();
+        let reference: [Point; 6] = std::array::from_fn(|i| nodes[faces[0][i] as usize]);
+        let current = reference.map(|p| [-p[1], p[0], p[2]]);
+        let force = moment_face_vector(&reference, &current, [0.0, 0.0, 3.0], 1.0);
+        close(resultant(&force), [0.0, 0.0, 0.0]);
+        let center = current.iter().fold([0.0; 3], |sum, p| {
+            std::array::from_fn(|i| sum[i] + p[i] / 6.0)
+        });
+        let mut actual = [0.0; 3];
+        for node in 0..6 {
+            let contribution = cross(
+                sub(current[node], center),
+                [force[3 * node], force[3 * node + 1], force[3 * node + 2]],
+            );
+            for i in 0..3 {
+                actual[i] += contribution[i];
+            }
+        }
+        close(actual, [0.0, 0.0, 3.0]);
     }
 }

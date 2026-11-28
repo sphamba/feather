@@ -118,7 +118,7 @@ pub fn tri6_membrane_geometric_stiffness(
     stiffness
 }
 
-fn add_element<const N: usize>(
+pub(crate) fn add_element<const N: usize>(
     matrix: &mut BsrMatrix,
     cell: &[u32; N],
     stiffness: impl Fn(usize, usize) -> f64,

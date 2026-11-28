@@ -4,7 +4,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::loads::Load;
-use crate::fem::post::{post_process, post_process_skin};
+use crate::fem::post::{post_process, post_process_nonlinear, post_process_skin};
 use crate::fem::refine::{indicator, refine_mesh};
 use crate::fem::supports::Supports;
 use crate::fem::{SkinRegions, classify_skin, solve_linear_contact, solve_linear_contact_skin};
@@ -39,6 +39,7 @@ struct LastSolve {
     material: [f64; 3],
     scale: f64,
     surface_nodes: Vec<u32>,
+    large_rotation: bool,
 }
 
 #[wasm_bindgen]
@@ -238,6 +239,9 @@ pub struct Solution {
     max_von_mises_at: Vec<f64>,
     iterations: u32,
     open_faces: Vec<u32>,
+    load_fraction: f64,
+    max_strain: f64,
+    deformation_gradients: Vec<f32>,
 }
 
 #[wasm_bindgen]
@@ -305,6 +309,21 @@ impl Solution {
     #[wasm_bindgen(getter, js_name = openFaces)]
     pub fn open_faces(&self) -> Vec<u32> {
         self.open_faces.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = loadFraction)]
+    pub fn load_fraction(&self) -> f64 {
+        self.load_fraction
+    }
+
+    #[wasm_bindgen(getter, js_name = maxStrain)]
+    pub fn max_strain(&self) -> f64 {
+        self.max_strain
+    }
+
+    #[wasm_bindgen(getter, js_name = deformationGradients)]
+    pub fn deformation_gradients(&self) -> Vec<f32> {
+        self.deformation_gradients.clone()
     }
 }
 
@@ -436,6 +455,7 @@ impl Part {
         callback: Option<SolveProgress>,
         wall_thickness: Option<f64>,
         infill: Option<f64>,
+        large_rotation: Option<bool>,
     ) -> Result<Solution, JsError> {
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
@@ -526,6 +546,12 @@ impl Part {
             rests_on_faces,
             lift_faces,
         };
+        let large_rotation = large_rotation.unwrap_or(false);
+        if large_rotation && !supports.lift_faces.is_empty() {
+            return Err(JsError::new(
+                "Large rotations with contact are not available yet.",
+            ));
+        }
         let generated = if self.fe.is_none() {
             Some(self.mesh(None)?)
         } else {
@@ -567,7 +593,31 @@ impl Part {
             geometry
         });
         let solve_geometry = scaled_geometry.as_ref().unwrap_or(&self.geometry);
-        let solution = if let Some(regions) = &regions {
+        enum CompletedSolve {
+            Linear(crate::fem::contact::ContactSolution),
+            Nonlinear(crate::fem::nonlinear::NonlinearSolution),
+        }
+        let solid_regions = SkinRegions::solid(fe.tets.len());
+        let active_regions = regions.as_ref().unwrap_or(&solid_regions);
+        let solution = if large_rotation {
+            crate::fem::nonlinear::solve_nonlinear(
+                &nodes,
+                &fe.tets,
+                &fe.faces,
+                &fe.face_ids,
+                &fe.locks,
+                Some(solve_geometry),
+                active_regions,
+                wall_thickness,
+                infill,
+                [material[0], material[1], material[2]],
+                [gravity[0], gravity[1], gravity[2]],
+                &supports,
+                &loads,
+                &mut progress,
+            )
+            .map(CompletedSolve::Nonlinear)
+        } else if let Some(regions) = &regions {
             solve_linear_contact_skin(
                 &nodes,
                 &fe.tets,
@@ -584,6 +634,7 @@ impl Part {
                 &loads,
                 &mut progress,
             )
+            .map(CompletedSolve::Linear)
         } else {
             solve_linear_contact(
                 &nodes,
@@ -598,6 +649,7 @@ impl Part {
                 &loads,
                 &mut progress,
             )
+            .map(CompletedSolve::Linear)
         };
         let solution = match solution {
             Ok(solution) => solution,
@@ -612,6 +664,50 @@ impl Part {
             }
         };
         self.refine_backup = None;
+        let (solution, post, load_fraction, max_strain) = match solution {
+            CompletedSolve::Linear(solution) => {
+                let post = if let Some(regions) = &regions {
+                    post_process_skin(
+                        &nodes,
+                        &fe.tets,
+                        &fe.faces,
+                        regions,
+                        &solution.displacement,
+                        [material[0], material[1], material[2]],
+                        infill,
+                    )
+                } else {
+                    post_process(
+                        &nodes,
+                        &fe.tets,
+                        &solution.displacement,
+                        [material[0], material[1], material[2]],
+                    )
+                };
+                (solution, post, 1.0, 0.0)
+            }
+            CompletedSolve::Nonlinear(solution) => {
+                let crate::fem::nonlinear::NonlinearSolution {
+                    contact,
+                    tet_quadrature,
+                    skin_quadrature,
+                    load_fraction,
+                    max_strain,
+                } = solution;
+                let post = post_process_nonlinear(
+                    &nodes,
+                    &fe.tets,
+                    &fe.faces,
+                    active_regions,
+                    &contact.displacement,
+                    [material[0], material[1], material[2]],
+                    infill,
+                    &tet_quadrature,
+                    &skin_quadrature,
+                );
+                (contact, post, load_fraction, max_strain)
+            }
+        };
         let open_faces = supports
             .lift_faces
             .iter()
@@ -632,31 +728,19 @@ impl Part {
             projectors,
             ..
         } = solution;
-        let post = if let Some(regions) = &regions {
-            post_process_skin(
-                &nodes,
-                &fe.tets,
-                &fe.faces,
-                regions,
-                &displacement,
-                [material[0], material[1], material[2]],
-                infill,
-            )
+        if large_rotation {
+            self.h_e = None;
+            self.epsilon_e = None;
         } else {
-            post_process(
-                &nodes,
-                &fe.tets,
-                &displacement,
-                [material[0], material[1], material[2]],
-            )
-        };
-        let unscaled = displacement
-            .iter()
-            .map(|value| value / scale)
-            .collect::<Vec<_>>();
-        let (h_e, epsilon_e) = indicator(fe, &unscaled, [material[0], material[1], material[2]]);
-        self.h_e = Some(h_e);
-        self.epsilon_e = Some(epsilon_e);
+            let unscaled = displacement
+                .iter()
+                .map(|value| value / scale)
+                .collect::<Vec<_>>();
+            let (h_e, epsilon_e) =
+                indicator(fe, &unscaled, [material[0], material[1], material[2]]);
+            self.h_e = Some(h_e);
+            self.epsilon_e = Some(epsilon_e);
+        }
         let surface_nodes = generated.map_or_else(
             || VolumeMesh::from_tet10(fe, 0).surface_nodes,
             |mesh| mesh.surface_nodes,
@@ -685,6 +769,7 @@ impl Part {
             material: [material[0], material[1], material[2]],
             scale,
             surface_nodes: surface_nodes.clone(),
+            large_rotation,
         });
         Ok(Solution {
             displacement: surface_displacement,
@@ -705,6 +790,15 @@ impl Part {
             max_von_mises_at: post.max_von_mises_at.to_vec(),
             iterations,
             open_faces,
+            load_fraction,
+            max_strain,
+            deformation_gradients: post
+                .deformation_gradients
+                .iter()
+                .flatten()
+                .flatten()
+                .map(|&value| value as f32)
+                .collect(),
         })
     }
 
@@ -727,6 +821,11 @@ impl Part {
             .last_solve
             .as_ref()
             .ok_or_else(|| JsError::new("Solve before checking buckling."))?;
+        if state.large_rotation {
+            return Err(JsError::new(
+                "The linear buckling check is not available for a large-rotation result.",
+            ));
+        }
         let nodes = fe
             .nodes
             .iter()
@@ -1014,6 +1113,7 @@ mod tests {
                 vec![3],
                 vec![0],
                 vec![1.0, 0.0, 0.0, 1.0],
+                None,
                 None,
                 None,
                 None,

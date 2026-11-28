@@ -193,6 +193,7 @@ export interface Result {
   maxVonMises: number
   maxVonMisesAt: [number, number, number]
   openFaces: Uint32Array
+  deformationGradients?: Float32Array
   fields: ResultFields
 }
 
@@ -293,10 +294,21 @@ export function updateSafety(
   let weakest = 0
   let weakestStress = 0
   for (let node = 0; node < count; node++) {
+    const gradients = result.deformationGradients
+    let nodeDirection = d
+    if (gradients?.length === count * 9) {
+      const offset = node * 9
+      const mapped = [0, 1, 2].map((row) =>
+        d.reduce((sum, value, column) => sum + gradients[offset + row * 3 + column]! * value, 0),
+      )
+      const length = Math.hypot(...mapped)
+      if (length > 0)
+        nodeDirection = mapped.map((value) => value / length) as [number, number, number]
+    }
     const [solidFI, solidCause, vm] = nodeFailure(
       result.stressComponents,
       node,
-      d,
+      nodeDirection,
       strengthXY,
       strengthZ,
     )
@@ -305,7 +317,7 @@ export function updateSafety(
       ? nodeFailure(
           result.stressComponents,
           node,
-          d,
+          nodeDirection,
           strengthXY * coreStrength,
           strengthZ * coreStrength,
         )[0]
@@ -1271,6 +1283,7 @@ export const useProjectStore = defineStore('project', () => {
         maxVonMises: solution.maxVonMises,
         maxVonMisesAt: at(solution.maxVonMisesAt),
         openFaces: solution.openFaces,
+        deformationGradients: solution.deformationGradients,
         fields: {
           displacement,
           deformation: solution.deformation,

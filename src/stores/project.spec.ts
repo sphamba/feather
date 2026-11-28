@@ -116,6 +116,8 @@ const solution = (): SolutionData => ({
   maxVonMisesAt: [60, 70, 80],
   iterations: 50,
   openFaces: new Uint32Array([4]),
+  loadFraction: 1,
+  maxStrain: 0,
 })
 
 async function readyForSolve() {
