@@ -99,6 +99,23 @@ const fields = [
   ['stress', 'Stress'],
   ['deformation', 'Deformation'],
 ] as const
+const showFields = computed(() => [
+  ...fields,
+  ...(hasBucklingMode.value ? [['buckling', 'Buckling'] as const] : []),
+])
+const showField = computed({
+  get: () => (p.bucklingMode === null ? p.field : 'buckling'),
+  set: (value: 'stress' | 'deformation' | 'buckling') => {
+    if (value === 'buckling') {
+      const selected = bucklingModes.value.find(([mode]) => Number(mode) - 1 === p.bucklingMode)
+      const first = selected ?? bucklingModes.value[0]
+      p.bucklingMode = first ? Number(first[0]) - 1 : null
+    } else {
+      p.field = value
+      p.bucklingMode = null
+    }
+  },
+})
 const colorModes = [
   ['continuous', 'Continuous'],
   ['bands', 'Bands'],
@@ -201,13 +218,11 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       </dl>
     </div>
     <div class="field">
-      <template v-if="hasBucklingMode">
+      <span class="label">Show</span>
+      <SegmentedControl v-model="showField" :options="showFields" label="Show" />
+      <template v-if="showField === 'buckling'">
         <span class="label">Buckling mode</span>
         <SegmentedControl v-model="bucklingMode" :options="bucklingModes" label="Buckling mode" />
-      </template>
-      <template v-else>
-        <span class="label">Show</span>
-        <SegmentedControl v-model="p.field" :options="fields" label="Show" />
       </template>
       <div class="row">
         <span class="help">Color scale</span>
@@ -217,7 +232,7 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
         <label class="help" for="bands">Number of bands: {{ p.bands }}</label>
         <input id="bands" v-model.number="p.bands" type="range" min="2" max="20" step="1" />
       </div>
-      <div v-if="!hasBucklingMode" class="row">
+      <div v-if="showField !== 'buckling'" class="row">
         <label class="help" for="scale">Deformation scale</label>
         <input id="scale" v-model.number="p.scale" type="range" min="1" max="20" />
         <output for="scale">{{ p.scale }}×</output>

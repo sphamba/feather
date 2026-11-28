@@ -1,15 +1,44 @@
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createApp, type App } from 'vue'
+import { createApp, nextTick, type App } from 'vue'
 import type { BucklingData } from '@/core'
 import { useProjectStore, type Result } from '@/stores/project'
 import ResultsStep from './ResultsStep.vue'
+
+const viewerMocks = vi.hoisted(() => ({
+  setBuckling: vi.fn<(result: BucklingData | null, mode: number) => void>(),
+}))
+
+vi.mock('@/viewer/viewer', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/viewer/viewer')>()
+  return {
+    ...actual,
+    Viewer: function () {
+      return new Proxy(
+        {},
+        {
+          get: (_, key) => {
+            if (key === 'setBuckling') return viewerMocks.setBuckling
+            return vi.fn<() => void>()
+          },
+        },
+      )
+    },
+  }
+})
+
+vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+vi.stubGlobal(
+  'matchMedia',
+  vi.fn(() => ({ matches: false })),
+)
 
 const apps: App[] = []
 
 afterEach(() => {
   for (const app of apps) app.unmount()
   apps.length = 0
+  viewerMocks.setBuckling.mockClear()
 })
 
 function render(
@@ -106,6 +135,37 @@ it('offers only the available positive buckling modes and selects through the st
 
   buttons[1]!.dispatchEvent(new Event('click'))
   expect(p.bucklingMode).toBe(1)
+})
+
+it('returns to normal results without deleting buckling data', async () => {
+  const host = render(5, 'material', false, {
+    factors: new Float64Array([2, 4]),
+    modes: new Float32Array([1, 0, 0, 0, 1, 0]),
+  })
+  const p = useProjectStore()
+  const buckling = p.buckling
+  p.step = 4
+  const viewApp = createApp((await import('../ViewPort.vue')).default)
+  apps.push(viewApp)
+  viewApp.use(getActivePinia()!)
+  viewApp.mount(document.createElement('div'))
+  await nextTick()
+  expect(p.bucklingMode).toBe(0)
+  expect(viewerMocks.setBuckling).toHaveBeenLastCalledWith(buckling, 0)
+
+  const deformation = Array.from(host.querySelectorAll('[aria-label="Show"] button')).find(
+    (button) => button.textContent?.trim() === 'Deformation',
+  )
+  expect(deformation).toBeDefined()
+  deformation!.dispatchEvent(new Event('click'))
+  await nextTick()
+
+  expect(host.querySelector('[aria-label="Buckling mode"]')).toBeNull()
+  expect(host.querySelector('#scale')).not.toBeNull()
+  expect(host.querySelector('.buckling-result')).not.toBeNull()
+  expect(p.bucklingMode).toBeNull()
+  expect(p.buckling).toBe(buckling)
+  expect(viewerMocks.setBuckling).toHaveBeenLastCalledWith(null, 0)
 })
 
 it('offers a large-rotation solve for a triangle rotated by 10 degrees', () => {

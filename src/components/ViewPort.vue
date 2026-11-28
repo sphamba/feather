@@ -116,7 +116,7 @@ function onSupportHighlight(event: Event) {
 }
 
 function updateBuckling() {
-  viewer?.setBuckling(p.buckling, p.bucklingMode ?? 0)
+  viewer?.setBuckling(p.bucklingMode === null ? null : p.buckling, p.bucklingMode ?? 0)
 }
 
 onMounted(() => {
