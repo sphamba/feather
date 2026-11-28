@@ -37,29 +37,41 @@ A custom inline SVG in a new component `src/components/ConvergenceChart.vue`, wi
 | An entry has `moved: true`                                                          | "The weak point moved. Refine again to check the new point."                                                     |
 | Other                                                                               | "Refine again to check the convergence."                                                                         |
 
-## 4. Confirm
+## 4. Confirmation
 
-| Item    | Decision                                                                                                                                                                                                                                                     |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Changes | All the changes that clear the result now (the store watcher on the part, the unit, the orientation, the filament, the infill, the walls, the line width, the supports, the loads and the self weight), plus "Generate mesh" for a new initial mesh          |
-| Dialog  | If the study is started, the native `confirm()`: "This change deletes the convergence study (N meshes). Continue?". Ceiling: the browser dialog style. Upgrade: a `<dialog>` element with the app style                                                      |
-| Cancel  | The change is undone. The store keeps a snapshot of the watched values (`structuredClone` of the supports and the loads) when the study starts and after each accepted change. On cancel, the watcher writes the snapshot back and does not clear the result |
-| OK      | As now: the result and the study are cleared. After this, the next changes do not ask again                                                                                                                                                                  |
-| Mesh    | `generateMesh` asks before it starts. On cancel, it does nothing                                                                                                                                                                                             |
+| Item    | Decision                                                                                                                                                                                                                                                                                            |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Changes | All the changes that clear the result now (the store watcher on the part, the unit, the orientation, the filament, the infill, the walls, the line width, the supports, the loads and the self weight), plus "Generate mesh" for a new initial mesh                                                 |
+| Dialog  | If the study is started, the app dialog of section 5: "This change deletes the convergence study (N meshes).", with the buttons "Cancel" and "Delete study". The answer is asynchronous: the new value shows until the user answers. The dialog is modal, so no other change can occur in this time |
+| Cancel  | The change is undone (also with Escape). The store keeps a snapshot of the watched values (`structuredClone` of the supports and the loads) when the study starts and after each accepted change. On cancel, the watcher writes the snapshot back and does not clear the result                     |
+| OK      | As now: the result and the study are cleared. After this, the next changes do not ask again                                                                                                                                                                                                         |
+| Mesh    | `generateMesh` asks before it starts. On cancel, it does nothing                                                                                                                                                                                                                                    |
 
-## 5. Tasks
+## 5. Dialog component
+
+| Item      | Decision                                                                                                                                                                                                                                                                                        |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Component | `src/components/AppDialog.vue`, one instance in `App.vue`. It uses the native `<dialog>` element with `showModal()`, so the focus trap, Escape and the backdrop come from the browser                                                                                                           |
+| API       | `askConfirm({ title, text, confirm, cancel = 'Cancel', danger = false }): Promise<boolean>` in `src/dialog.ts`. A second call while a dialog is open waits for the first answer. The store calls `askConfirm` and does not import the component                                                 |
+| Style     | The panel style of `src/styles.css`: `--panel` background, `--line` border, 12 px radius, the shadow of `.pop` in `StepTimeline.vue`, the `.btn` and `.btn.ghost` buttons. A `danger` confirm button uses `--fail`. The backdrop is `rgba(24, 33, 43, 0.35)`. Width: `min(420px, 100vw - 32px)` |
+| Focus     | The cancel button gets the focus at open (the safe answer). The focus goes back to the element that had it before                                                                                                                                                                               |
+| Use       | The app has no other dialogs now. All the next dialogs use `askConfirm` or this component                                                                                                                                                                                                       |
+
+## 6. Tasks
 
 - [ ] `src/stores/project.ts`: `study`, the entries in `runSolve` and `refine`, `studyStarted`, the guard in the clear watcher and in `generateMesh`.
+- [ ] `src/dialog.ts`, `src/components/AppDialog.vue` and `src/App.vue`: the dialog of section 5.
 - [ ] `src/components/ConvergenceChart.vue` and `src/components/steps/ResultsStep.vue`: the chart and the verdict, below the "Refine simulation" field.
 
-## 6. Tests
+## 7. Tests
 
 - [ ] Store: a solve and 2 refine solves give 3 entries with the tetrahedra and the stress. A stopped refine adds no entry. A new initial mesh solve starts a new study.
-- [ ] Store: with a started study, a change of the loads with `confirm` false restores the loads and keeps the result and the study. With `confirm` true, it clears both. With 1 entry, no dialog shows. `generateMesh` with `confirm` false does not start a mesh.
+- [ ] Store: with a started study, a change of the loads with `askConfirm` (mocked) false restores the loads and keeps the result and the study. With true, it clears both. With 1 entry, no dialog shows. `generateMesh` with false does not start a mesh.
+- [ ] Dialog: `askConfirm` resolves true on the confirm button and false on Cancel and on Escape. The cancel button has the focus at open. The focus goes back after close.
 - [ ] Chart: `logTicks(3000, 120000)` gives 10⁴ and 10⁵. `chartTicks(0, 37)` gives 0, 10, 20, 30, 40. The verdict for 3 increasing values with an increasing change is the sharp corner text. The hollow dot shows for a moved entry.
 
-## 7. Waves
+## 8. Waves
 
-| Wave | Content         | Files                                                                                                                                | Needs                                                             |
-| ---- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| CV1  | Sections 1 to 6 | `src/stores/project.ts`, `src/stores/project.spec.ts`, `src/components/ConvergenceChart.vue`, `src/components/steps/ResultsStep.vue` | The orientation task (it changes the watched values of the store) |
+| Wave | Content         | Files                                                                                                                                                                                                | Needs                                                             |
+| ---- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| CV1  | Sections 1 to 7 | `src/stores/project.ts`, `src/stores/project.spec.ts`, `src/components/ConvergenceChart.vue`, `src/components/steps/ResultsStep.vue`, `src/dialog.ts`, `src/components/AppDialog.vue`, `src/App.vue` | The orientation task (it changes the watched values of the store) |
