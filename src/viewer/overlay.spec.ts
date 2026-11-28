@@ -2,40 +2,24 @@ import { expect, it } from 'vitest'
 import { Camera } from './camera'
 import { boxDimensions, gizmoAxes } from './overlay'
 
-const point = (x: number, y: number) => ({ x, y, visible: true })
+it('moves each dimension line in part space by 5% of the largest side', () => {
+  const lines = boxDimensions([10, 20, 30], [110, 60, 90])
 
-it('offsets dimensions outward in screen pixels and places labels beyond the lines', () => {
-  const [line] = boxDimensions(
-    [{ from: point(100, 100), to: point(200, 100), middle: point(150, 100) }],
-    point(150, 150),
-  )
-
-  expect(line).toEqual({
-    from: point(100, 84),
-    to: point(200, 84),
-    middle: point(150, 72),
-    extensions: [
-      { from: point(100, 100), to: point(100, 84) },
-      { from: point(200, 100), to: point(200, 84) },
-    ],
-  })
+  expect(lines).toEqual([
+    { from: [10, 15, 25], to: [110, 15, 25], middle: [60, 15, 25] },
+    { from: [5, 20, 25], to: [5, 60, 25], middle: [5, 40, 25] },
+    { from: [5, 15, 30], to: [5, 15, 90], middle: [5, 15, 60] },
+  ])
 })
 
-it('keeps dimension and label padding constant when the projected box scale changes', () => {
-  for (const scale of [0.25, 4]) {
-    const [line] = boxDimensions(
-      [
-        {
-          from: point(100 * scale, 100 * scale),
-          to: point(200 * scale, 100 * scale),
-          middle: point(150 * scale, 100 * scale),
-        },
-      ],
-      point(150 * scale, 150 * scale),
-    )
-    expect(Math.hypot(line!.from.x - 100 * scale, line!.from.y - 100 * scale)).toBeCloseTo(16)
-    expect(Math.hypot(line!.middle.x - 150 * scale, line!.middle.y - 100 * scale)).toBeCloseTo(28)
-  }
+it('does not modify the bounding-box inputs', () => {
+  const lo: [number, number, number] = [1, 2, 3]
+  const hi: [number, number, number] = [4, 6, 8]
+
+  boxDimensions(lo, hi)
+
+  expect(lo).toEqual([1, 2, 3])
+  expect(hi).toEqual([4, 6, 8])
 })
 
 it('projects usage axes and labels with the original camera view', () => {

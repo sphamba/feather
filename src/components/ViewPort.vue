@@ -212,15 +212,6 @@ function drop(e: DragEvent) {
     <canvas ref="canvas" aria-hidden="true" />
     <svg v-if="p.step === 0 && p.part && overlay?.box" class="bbox" aria-hidden="true">
       <g v-for="(line, axis) in overlay.box" :key="`lines-${axis}`">
-        <line
-          v-for="(extension, end) in line.extensions"
-          :key="end"
-          class="extension"
-          :x1="extension.from.x"
-          :y1="extension.from.y"
-          :x2="extension.to.x"
-          :y2="extension.to.y"
-        />
         <line :x1="line.from.x" :y1="line.from.y" :x2="line.to.x" :y2="line.to.y" />
       </g>
       <text
@@ -299,9 +290,6 @@ canvas {
 .bbox line {
   stroke: var(--ink);
   stroke-width: 3;
-}
-.bbox line.extension {
-  stroke-width: 1.5;
 }
 .bbox text {
   fill: var(--ink);

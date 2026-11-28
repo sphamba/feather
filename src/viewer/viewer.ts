@@ -1558,17 +1558,20 @@ export class Viewer {
         const [lo, hi] = this.partBox
         const project = (point: number[]) =>
           this.camera.project(point, this.canvas.clientWidth, this.canvas.clientHeight)
-        const lines = [0, 1, 2].map((axis) => {
-          const to = [...lo]
-          to[axis] = hi[axis]!
-          return {
-            from: project(lo),
-            to: project(to),
-            middle: project(to.map((value, index) => (value + lo[index]!) / 2)),
-          }
-        })
         const projectedBoxCenter = project(lo.map((value, axis) => (value + hi[axis]!) / 2))
-        box = boxDimensions(lines, projectedBoxCenter)
+        box = boxDimensions(lo, hi).map((line) => {
+          const from = project(line.from)
+          const to = project(line.to)
+          const middle = project(line.middle)
+          const x = middle.x - projectedBoxCenter.x
+          const y = middle.y - projectedBoxCenter.y
+          const away = Math.hypot(x, y)
+          if (away) {
+            middle.x += (12 * x) / away
+            middle.y += (12 * y) / away
+          }
+          return { from, to, middle }
+        })
       }
       this.options.onOverlay?.({ box, gizmo: gizmoAxes(view) })
     }

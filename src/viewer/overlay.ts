@@ -1,3 +1,5 @@
+import type { Vector3 } from '@/orientation'
+
 export interface ScreenPoint {
   x: number
   y: number
@@ -15,7 +17,6 @@ export interface BoxDimension {
   from: ScreenPoint
   to: ScreenPoint
   middle: ScreenPoint
-  extensions: { from: ScreenPoint; to: ScreenPoint }[]
 }
 
 export interface ViewerOverlay {
@@ -23,39 +24,14 @@ export interface ViewerOverlay {
   gizmo: GizmoAxis[]
 }
 
-export function boxDimensions(
-  lines: { from: ScreenPoint; to: ScreenPoint; middle: ScreenPoint }[],
-  center: ScreenPoint,
-  padding = 16,
-): BoxDimension[] {
-  return lines.map((line) => {
-    const dx = line.to.x - line.from.x
-    const dy = line.to.y - line.from.y
-    const length = Math.hypot(dx, dy)
-    let nx = length ? -dy / length : line.middle.x - center.x
-    let ny = length ? dx / length : line.middle.y - center.y
-    const normalLength = Math.hypot(nx, ny) || 1
-    nx /= normalLength
-    ny /= normalLength
-    const side = (line.middle.x - center.x) * nx + (line.middle.y - center.y) * ny >= 0 ? 1 : -1
-    nx *= side
-    ny *= side
-    const offset = (point: ScreenPoint, distance: number) => ({
-      ...point,
-      x: point.x + nx * distance,
-      y: point.y + ny * distance,
-    })
-    const from = offset(line.from, padding)
-    const to = offset(line.to, padding)
-    return {
-      from,
-      to,
-      middle: offset(line.middle, padding + 12),
-      extensions: [
-        { from: line.from, to: from },
-        { from: line.to, to },
-      ],
-    }
+export function boxDimensions(lo: readonly number[], hi: readonly number[]) {
+  const d = 0.05 * Math.max(...hi.map((value, axis) => value - lo[axis]!))
+  return [0, 1, 2].map((axis) => {
+    const from = lo.map((value, other) => value - (other === axis ? 0 : d)) as Vector3
+    const to = [...from] as Vector3
+    to[axis] = hi[axis]!
+    const middle = from.map((value, index) => (value + to[index]!) / 2) as Vector3
+    return { from, to, middle }
   })
 }
 
