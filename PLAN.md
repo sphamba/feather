@@ -84,6 +84,7 @@ Core crate modules (`crates/core/src/`):
 ### 5.4 Simplify geometry
 
 - [ ] Let the user remove the features smaller than a size (short edges, thin faces, small holes). A checkbox and a slider with a square root scale. The plan is in `docs/simplify.md`.
+- [ ] Find the sharp edges inside one face (a face that touches itself, an edge with a free end). The plan is in `docs/seams.md`.
 
 ## 6. Phase 2: Material & print
 

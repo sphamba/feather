@@ -1,0 +1,50 @@
+# Sharp edges inside one face
+
+A face is a set of STL triangles that touch with a normal angle below `FACE_ANGLE_DEG` (section 10.1 of `PLAN.md`). A curved face can go around and touch itself at a sharp edge (the side of `assets/teardrop.stl`). A sharp edge can also stop inside a face at a free end (the top of `assets/teardrop.stl`). Both sides of these edges are on the same face. `Geometry::from_mesh` finds an edge only between two different faces, so it does not find them.
+
+| `teardrop.stl`             | Now      | After this task                         |
+| -------------------------- | -------- | --------------------------------------- |
+| Faces                      | 3        | 3                                       |
+| Edges                      | 2 (rims) | 4 (2 rims, the side edge, the top edge) |
+| Vertices                   | 2 (tips) | 3 (the two tips, the free end)          |
+| Sharp STL edges in no edge | 2        | 0                                       |
+
+The bracket has no sharp STL edge inside a face. Its faces, edges and vertices do not change.
+
+## 1. Geometry
+
+- [ ] An STL edge is a feature edge if it does not have 2 triangles, if its 2 triangles are on different faces, or if their normal angle is `FACE_ANGLE_DEG` or more. Use the same test as the face growth.
+- [ ] `Edge::faces` keeps one face id for each triangle, sorted, without removal of duplicates. An edge inside one face has `faces = [f, f]`. `features::check` then stays correct (1 = open, 3 or more = not manifold).
+- [ ] A free end has one edge. It is a vertex (the current rule for an end with one edge).
+- [ ] Find all code that reads `Edge::faces`. Make sure that it accepts `[f, f]` (supports, feature separation, `simplify.rs`).
+
+## 2. Mesher
+
+- [ ] Surface remeshing and feature separation: the edges inside one face are feature edges like the others (locked chains, `Edge(id)` nodes). Find the rules that assume two different faces on an edge, and change only these.
+- [ ] Projection to a face (`project_face` in `surface.rs`, the TET10 mid-edge projection in `tet10.rs`): at an acute edge inside one face, the closest STL triangle can be on the other side. Use only the triangles with a normal within 90° of the normal of the node's triangle. Make this change only if the teardrop test shows a node on the wrong side.
+- [ ] The size field: check that the curvature term does not make very small elements along the new edges. The sharp edge is not a curvature.
+
+## 3. Supports and loads
+
+- [ ] "Resting" (`fem/supports.rs`) now adds one normal for each node and each face. At a node on an edge inside the face, it adds the average normal of the two sides, which is wrong. Collect the normals of the triangles of the face at the node, in groups with an angle below `FACE_ANGLE_DEG` between them. Each group gives one direction.
+- [ ] Pressure and force use the triangle normals and areas. No change. Check it with the teardrop test.
+- [ ] The viewer: the selection of the new edges and vertices works like for the other edges and vertices. The shading already divides the normals at sharp STL edges (`render_surface`). No change.
+- [ ] `src/rigid.ts`: check that the rigid-body check does not assume one normal for each face.
+
+## 4. Simplify geometry
+
+- [ ] `simplify.rs` accepts edges with `faces = [f, f]`. The small-loop rule (merge the two faces) does not apply to them. Ceiling: an edge inside one face is not simplified. Upgrade: a list of STL edges that `from_faces` keeps smooth.
+
+## 5. Tests
+
+- [ ] Geometry of `assets/teardrop.stl`: 3 faces, 4 edges, 3 vertices, `features::check` passes. Each sharp STL edge is in an edge.
+- [ ] Mesh of `assets/teardrop.stl` in release: closed and manifold, the volume within 1 %, the feature chains of the 4 edges, the minimum dihedral angle above `θ_reject`.
+- [ ] Solve on `assets/teardrop.stl`: bottom face fixed, a force on the top face. The result is finite and the reaction check passes.
+- [ ] "Resting" on the side face: the projector of a node on the side edge removes the two side normals (rank 1 left).
+- [ ] The bracket, cube and cylinder tests pass with no change of counts.
+
+## 6. Wave
+
+| Wave | Content         | Files                                                                                                                                                | Needs            |
+| ---- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| G1   | Sections 1 to 5 | `crates/core/src/geometry.rs`, `crates/core/src/geometry/simplify.rs`, `crates/core/src/mesh/*.rs`, `crates/core/src/fem/supports.rs`, new test file | S1 (simplify.rs) |
