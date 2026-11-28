@@ -459,11 +459,60 @@ fn run_delaunay(name: &str, bytes: &[u8]) -> (Geometry, TetMesh) {
     )
 }
 
+fn mesh_fingerprint(mesh: &TetMesh) -> u64 {
+    let mut hash = 0xcbf29ce484222325_u64;
+    let mut write = |value: u64| {
+        for byte in value.to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    };
+    write(mesh.nodes.len() as u64);
+    for point in &mesh.nodes {
+        for coordinate in point.map(f64::to_bits) {
+            write(coordinate);
+        }
+    }
+    write(mesh.tets.len() as u64);
+    for tet in &mesh.tets {
+        for node in tet {
+            write(u64::from(*node));
+        }
+    }
+    write(mesh.locks.len() as u64);
+    for lock in &mesh.locks {
+        let (tag, id) = match *lock {
+            Lock::Free => (0, None),
+            Lock::Corner(id) => (1, Some(id)),
+            Lock::Edge(id) => (2, Some(id)),
+            Lock::Face(id) => (3, Some(id)),
+        };
+        write(tag);
+        if let Some(id) = id {
+            write(u64::from(id));
+        }
+    }
+    write(mesh.boundary_face_ids.len() as u64);
+    for &id in &mesh.boundary_face_ids {
+        write(u64::from(id));
+    }
+    hash
+}
+
+fn assert_mesh_fingerprint(name: &str, mesh: &TetMesh, expected: u64) {
+    assert_eq!(
+        mesh_fingerprint(mesh),
+        expected,
+        "{name}: mesh fingerprint changed"
+    );
+}
+
 #[test]
 fn delaunay_cube() {
     let (g, m) = run_delaunay("delaunay cube", CUBE);
     check_cube_geometry(&g, &m);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
+    assert_mesh_fingerprint("delaunay cube", &m, 0xb0813ff3c47d9cb2);
 }
 
 #[test]
@@ -479,6 +528,7 @@ fn delaunay_coarse_cube() {
     );
     check_cube_geometry(&g, &m);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
+    assert_mesh_fingerprint("delaunay coarse cube", &m, 0xae41e98ebfdf3877);
 }
 
 #[test]
@@ -524,12 +574,14 @@ fn delaunay_cylinder() {
     let n = chains(&g, &m);
     eprintln!("delaunay cylinder: locked nodes per circle {n:?}");
     assert!(n.iter().all(|&n| n >= 8));
+    assert_mesh_fingerprint("delaunay cylinder", &m, 0xba96242aa8eabfaa);
 }
 
 #[cfg_attr(debug_assertions, ignore = "run with --release")]
 #[test]
 fn delaunay_bracket() {
     let (g, m) = run_delaunay("delaunay bracket", BRACKET);
+    assert_mesh_fingerprint("delaunay bracket", &m, 0xa446f79f0d318f8b);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
     let bvh = Bvh::new(&g.mesh);
@@ -555,6 +607,7 @@ fn delaunay_bracket() {
 #[test]
 fn delaunay_thin_plate() {
     let (g, m) = run_delaunay("delaunay thin plate", THIN_PLATE);
+    assert_mesh_fingerprint("delaunay thin plate", &m, 0x65c4e7724cbd78cf);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
 }
@@ -563,6 +616,7 @@ fn delaunay_thin_plate() {
 #[test]
 fn delaunay_wedge() {
     let (g, m) = run_delaunay("delaunay wedge", WEDGE);
+    assert_mesh_fingerprint("delaunay wedge", &m, 0xee86bbe2ce100501);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
 }

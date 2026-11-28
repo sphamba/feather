@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
+use std::hash::Hash;
 
 use super::delaunay::Delaunay;
 use super::recover::{
@@ -82,6 +83,39 @@ fn face_key(mut face: [u32; 3]) -> [u32; 3] {
 fn tet_key(mut tet: [u32; 4]) -> [u32; 4] {
     tet.sort_unstable();
     tet
+}
+
+fn change_count<K: Ord + Copy>(counts: &mut BTreeMap<K, usize>, key: K, count: usize, add: bool) {
+    if add {
+        *counts.entry(key).or_default() += count;
+        return;
+    }
+    let remaining = counts.get_mut(&key).expect("missing counted entity");
+    *remaining = remaining
+        .checked_sub(count)
+        .expect("counted entity underflow");
+    if *remaining == 0 {
+        counts.remove(&key);
+    }
+}
+
+fn change_hash_count<K: Eq + Hash + Copy>(
+    counts: &mut HashMap<K, usize>,
+    key: K,
+    count: usize,
+    add: bool,
+) {
+    if add {
+        *counts.entry(key).or_default() += count;
+        return;
+    }
+    let remaining = counts.get_mut(&key).expect("missing counted entity");
+    *remaining = remaining
+        .checked_sub(count)
+        .expect("counted entity underflow");
+    if *remaining == 0 {
+        counts.remove(&key);
+    }
 }
 
 fn centroid(points: &[Point]) -> Point {
@@ -596,7 +630,10 @@ pub struct FeatureSeparationReport {
     pub missing_open_edges: usize,
 }
 
-#[derive(Clone, Default)]
+type Connector = (u32, u32, Option<u32>);
+type MeshEdge = (u32, u32);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct NodeFeatures {
     edges: BTreeSet<u32>,
     faces: BTreeSet<u32>,
@@ -610,16 +647,186 @@ struct FeatureChecker<'a> {
     face_vertices: Vec<BTreeSet<u32>>,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
 struct FeatureScan {
     invalid_tets: usize,
     invalid_boundary_triangles: usize,
     missing_open_edges: usize,
-    connectors: BTreeSet<(u32, u32, Option<u32>)>,
+    connectors: HashMap<Connector, usize>,
+    mesh_edges: HashMap<MeshEdge, usize>,
+    boundary_faces: BTreeMap<[u32; 3], BTreeMap<u32, usize>>,
+    features: Vec<Option<NodeFeatures>>,
+    locks: Vec<Lock>,
+    open_edges: BTreeMap<u32, BTreeSet<MeshEdge>>,
+}
+
+#[derive(Default)]
+struct ElementContribution {
+    invalid: bool,
+    connectors: HashMap<Connector, usize>,
+    mesh_edges: HashMap<MeshEdge, usize>,
 }
 
 impl FeatureScan {
     fn residual(&self) -> usize {
         self.invalid_tets + self.invalid_boundary_triangles + self.missing_open_edges
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.invalid_tets += other.invalid_tets;
+        self.invalid_boundary_triangles += other.invalid_boundary_triangles;
+        for (connector, count) in other.connectors {
+            *self.connectors.entry(connector).or_default() += count;
+        }
+        for (edge, count) in other.mesh_edges {
+            *self.mesh_edges.entry(edge).or_default() += count;
+        }
+    }
+
+    fn apply_contribution(
+        &mut self,
+        checker: &FeatureChecker,
+        contribution: &ElementContribution,
+        add: bool,
+    ) {
+        for (&connector, &count) in &contribution.connectors {
+            change_hash_count(&mut self.connectors, connector, count, add);
+        }
+        for (&edge, &count) in &contribution.mesh_edges {
+            self.apply_mesh_edge(checker, edge, count, add);
+        }
+    }
+
+    fn apply_tet(
+        &mut self,
+        checker: &FeatureChecker,
+        contribution: &ElementContribution,
+        add: bool,
+    ) {
+        if contribution.invalid {
+            if add {
+                self.invalid_tets += 1;
+            } else {
+                self.invalid_tets -= 1;
+            }
+        }
+        self.apply_contribution(checker, contribution, add);
+    }
+
+    fn apply_boundary(
+        &mut self,
+        checker: &FeatureChecker,
+        contribution: &ElementContribution,
+        add: bool,
+    ) {
+        if contribution.invalid {
+            if add {
+                self.invalid_boundary_triangles += 1;
+            } else {
+                self.invalid_boundary_triangles -= 1;
+            }
+        }
+        self.apply_contribution(checker, contribution, add);
+    }
+
+    fn apply_mesh_edge(
+        &mut self,
+        checker: &FeatureChecker,
+        edge: MeshEdge,
+        count: usize,
+        add: bool,
+    ) {
+        let previous = self.mesh_edges.get(&edge).copied().unwrap_or(0);
+        change_hash_count(&mut self.mesh_edges, edge, count, add);
+        if add && previous == 0 {
+            for (&target, edges) in &mut self.open_edges {
+                if on_target_feature(checker.geometry, &self.locks, edge.0, edge.1, target)
+                    && edges.insert(edge)
+                {
+                    change_hash_count(
+                        &mut self.connectors,
+                        (edge.0, edge.1, Some(target)),
+                        1,
+                        true,
+                    );
+                }
+            }
+        } else if !add && previous == count {
+            for (&target, edges) in &mut self.open_edges {
+                if edges.remove(&edge) {
+                    change_hash_count(
+                        &mut self.connectors,
+                        (edge.0, edge.1, Some(target)),
+                        1,
+                        false,
+                    );
+                }
+            }
+        }
+    }
+
+    fn satisfy_open_edge(&mut self, target: u32) {
+        let Some(edges) = self.open_edges.remove(&target) else {
+            return;
+        };
+        self.missing_open_edges -= 1;
+        for (a, b) in edges {
+            change_hash_count(&mut self.connectors, (a, b, Some(target)), 1, false);
+        }
+    }
+
+    fn update(&mut self, checker: &FeatureChecker, change: &FeatureChange) {
+        for tet in &change.removed_tets {
+            let contribution = checker.tet_contribution(&self.features, tet, &self.boundary_faces);
+            self.apply_tet(checker, &contribution, false);
+        }
+        for &(tri, face) in &change.removed_boundary {
+            let contribution = checker.boundary_contribution(&self.features, &tri, face);
+            self.apply_boundary(checker, &contribution, false);
+        }
+        for &(tri, face) in &change.removed_boundary {
+            let key = face_key(tri);
+            let empty = {
+                let faces = self
+                    .boundary_faces
+                    .get_mut(&key)
+                    .expect("missing boundary face contribution");
+                change_count(faces, face, 1, false);
+                faces.is_empty()
+            };
+            if empty {
+                self.boundary_faces.remove(&key);
+            }
+        }
+
+        self.features.push(checker.features(change.lock));
+        self.locks.push(change.lock);
+        for &(tri, face) in &change.added_boundary {
+            *self
+                .boundary_faces
+                .entry(face_key(tri))
+                .or_default()
+                .entry(face)
+                .or_default() += 1;
+        }
+        for &(tri, face) in &change.added_boundary {
+            let contribution = checker.boundary_contribution(&self.features, &tri, face);
+            self.apply_boundary(checker, &contribution, true);
+        }
+        for tet in &change.added_tets {
+            let contribution = checker.tet_contribution(&self.features, tet, &self.boundary_faces);
+            self.apply_tet(checker, &contribution, true);
+        }
+        if let Lock::Edge(target) = change.lock
+            && self.open_edges.contains_key(&target)
+            && checker.strict_interior(
+                std::slice::from_ref(&change.point),
+                std::slice::from_ref(&change.lock),
+                target,
+            )
+        {
+            self.satisfy_open_edge(target);
+        }
     }
 }
 
@@ -731,7 +938,7 @@ impl<'a> FeatureChecker<'a> {
         element: &[u32],
         features: &[Option<NodeFeatures>],
         extra_faces: &BTreeSet<u32>,
-        connectors: &mut BTreeSet<(u32, u32, Option<u32>)>,
+        connectors: &mut HashMap<Connector, usize>,
     ) -> bool {
         let mut invalid = false;
         for i in 0..element.len() {
@@ -747,12 +954,64 @@ impl<'a> FeatureChecker<'a> {
                     continue;
                 };
                 if self.conflict(a_features, b_features, extra_faces) {
-                    connectors.insert((a.min(b), a.max(b), None));
+                    change_hash_count(connectors, (a.min(b), a.max(b), None), 1, true);
                     invalid = true;
                 }
             }
         }
         invalid
+    }
+
+    fn tet_contribution(
+        &self,
+        features: &[Option<NodeFeatures>],
+        tet: &[u32; 4],
+        boundary_faces: &BTreeMap<[u32; 3], BTreeMap<u32, usize>>,
+    ) -> ElementContribution {
+        let mut contribution = ElementContribution::default();
+        for i in 0..4 {
+            for j in i + 1..4 {
+                if tet[i] != tet[j] {
+                    change_hash_count(
+                        &mut contribution.mesh_edges,
+                        (tet[i].min(tet[j]), tet[i].max(tet[j])),
+                        1,
+                        true,
+                    );
+                }
+            }
+        }
+        let mut extra_faces = BTreeSet::new();
+        for face in FACES {
+            if let Some(faces) = boundary_faces.get(&face_key(face.map(|i| tet[i]))) {
+                extra_faces.extend(faces.keys().copied());
+            }
+        }
+        contribution.invalid =
+            self.element_conflicts(tet, features, &extra_faces, &mut contribution.connectors);
+        contribution
+    }
+
+    fn boundary_contribution(
+        &self,
+        features: &[Option<NodeFeatures>],
+        tri: &[u32; 3],
+        face: u32,
+    ) -> ElementContribution {
+        let mut contribution = ElementContribution::default();
+        for i in 0..3 {
+            let (a, b) = (tri[i], tri[(i + 1) % 3]);
+            if a != b {
+                change_hash_count(&mut contribution.mesh_edges, (a.min(b), a.max(b)), 1, true);
+            }
+        }
+        contribution.invalid = self.element_conflicts(
+            tri,
+            features,
+            &BTreeSet::from([face]),
+            &mut contribution.connectors,
+        );
+        contribution
     }
 
     fn strict_interior(&self, nodes: &[Point], locks: &[Lock], edge: u32) -> bool {
@@ -770,66 +1029,77 @@ impl<'a> FeatureChecker<'a> {
             .iter()
             .map(|&lock| self.features(lock))
             .collect();
-        let mut boundary_faces: BTreeMap<[u32; 3], BTreeSet<u32>> = BTreeMap::new();
+        let mut boundary_faces: BTreeMap<[u32; 3], BTreeMap<u32, usize>> = BTreeMap::new();
         for (tri, &face) in refined.boundary.iter().zip(&refined.face_ids) {
-            boundary_faces
+            *boundary_faces
                 .entry(face_key(*tri))
                 .or_default()
-                .insert(face);
+                .entry(face)
+                .or_default() += 1;
         }
-        let mut connectors = BTreeSet::new();
-        let mut mesh_edges = BTreeSet::new();
-        let mut invalid_tets = 0;
-        for tet in &refined.tets {
-            for i in 0..4 {
-                for j in i + 1..4 {
-                    if tet[i] != tet[j] {
-                        mesh_edges.insert((tet[i].min(tet[j]), tet[i].max(tet[j])));
+        let mut scan = crate::par::map_reduce(
+            refined.tets.len(),
+            4096,
+            |range| {
+                let mut local = FeatureScan::default();
+                for tet in &refined.tets[range] {
+                    for i in 0..4 {
+                        for j in i + 1..4 {
+                            if tet[i] != tet[j] {
+                                change_hash_count(
+                                    &mut local.mesh_edges,
+                                    (tet[i].min(tet[j]), tet[i].max(tet[j])),
+                                    1,
+                                    true,
+                                );
+                            }
+                        }
+                    }
+                    let mut extra_faces = BTreeSet::new();
+                    for face in FACES {
+                        if let Some(faces) = boundary_faces.get(&face_key(face.map(|i| tet[i]))) {
+                            extra_faces.extend(faces.keys().copied());
+                        }
+                    }
+                    if self.element_conflicts(tet, &features, &extra_faces, &mut local.connectors) {
+                        local.invalid_tets += 1;
                     }
                 }
-            }
-            let mut extra_faces = BTreeSet::new();
-            for face in FACES {
-                if let Some(faces) = boundary_faces.get(&face_key(face.map(|i| tet[i]))) {
-                    extra_faces.extend(faces);
-                }
-            }
-            if self.element_conflicts(tet, &features, &extra_faces, &mut connectors) {
-                invalid_tets += 1;
-            }
-        }
-        let mut invalid_boundary_triangles = 0;
+                local
+            },
+            |mut a, b| {
+                a.merge(b);
+                a
+            },
+        )
+        .unwrap_or_default();
+        scan.features = features;
+        scan.locks.clone_from(&refined.locks);
+        scan.boundary_faces = boundary_faces;
         for (tri, &face) in refined.boundary.iter().zip(&refined.face_ids) {
-            for i in 0..3 {
-                let (a, b) = (tri[i], tri[(i + 1) % 3]);
-                if a != b {
-                    mesh_edges.insert((a.min(b), a.max(b)));
-                }
-            }
-            if self.element_conflicts(tri, &features, &BTreeSet::from([face]), &mut connectors) {
-                invalid_boundary_triangles += 1;
-            }
+            let contribution = self.boundary_contribution(&scan.features, tri, face);
+            scan.apply_boundary(self, &contribution, true);
         }
-        let mut missing_open_edges = 0;
         for (e, edge) in self.geometry.edges.iter().enumerate() {
             if edge.points.first() == edge.points.last()
                 || self.strict_interior(&refined.nodes, &refined.locks, e as u32)
             {
                 continue;
             }
-            missing_open_edges += 1;
-            for &(a, b) in &mesh_edges {
-                if on_target_feature(self.geometry, &refined.locks, a, b, e as u32) {
-                    connectors.insert((a, b, Some(e as u32)));
-                }
+            scan.missing_open_edges += 1;
+            let target = e as u32;
+            let edges: BTreeSet<_> = scan
+                .mesh_edges
+                .keys()
+                .filter(|&&(a, b)| on_target_feature(self.geometry, &refined.locks, a, b, target))
+                .copied()
+                .collect();
+            for &(a, b) in &edges {
+                change_hash_count(&mut scan.connectors, (a, b, Some(target)), 1, true);
             }
+            scan.open_edges.insert(target, edges);
         }
-        FeatureScan {
-            invalid_tets,
-            invalid_boundary_triangles,
-            missing_open_edges,
-            connectors,
-        }
+        scan
     }
 }
 
@@ -883,6 +1153,15 @@ fn valid_child_triangle(parent: [Point; 3], child: [Point; 3]) -> bool {
         && dot(normal, child_normal) > 0.0
 }
 
+struct FeatureChange {
+    point: Point,
+    lock: Lock,
+    removed_tets: Vec<[u32; 4]>,
+    added_tets: Vec<[u32; 4]>,
+    removed_boundary: Vec<([u32; 3], u32)>,
+    added_boundary: Vec<([u32; 3], u32)>,
+}
+
 /// Splits all incident elements, or returns without changing the mesh.
 fn bisect_feature_edge(
     refined: &mut Refined,
@@ -890,7 +1169,7 @@ fn bisect_feature_edge(
     a: u32,
     b: u32,
     target: Option<u32>,
-) -> Option<bool> {
+) -> Option<FeatureChange> {
     if a == b
         || refined.locks.len() != refined.nodes.len()
         || refined.boundary.len() != refined.face_ids.len()
@@ -1004,10 +1283,22 @@ fn bisect_feature_edge(
         }
         tri_replacements.insert(id, children);
     }
+    let mut change = FeatureChange {
+        point,
+        lock,
+        removed_tets: tet_ids.iter().map(|&id| refined.tets[id]).collect(),
+        removed_boundary: tri_ids
+            .iter()
+            .map(|&id| (refined.boundary[id], refined.face_ids[id]))
+            .collect(),
+        added_tets: vec![],
+        added_boundary: vec![],
+    };
     let mut tets = Vec::with_capacity(refined.tets.len() + tet_ids.len());
     for (i, &tet) in refined.tets.iter().enumerate() {
         if let Some(children) = tet_replacements.get(&i) {
             tets.extend_from_slice(children);
+            change.added_tets.extend_from_slice(children);
         } else {
             tets.push(tet);
         }
@@ -1018,6 +1309,9 @@ fn bisect_feature_edge(
         if let Some(children) = tri_replacements.get(&i) {
             boundary.extend_from_slice(children);
             face_ids.extend_from_slice(&[refined.face_ids[i]; 2]);
+            change
+                .added_boundary
+                .extend(children.map(|tri| (tri, refined.face_ids[i])));
         } else {
             boundary.push(tri);
             face_ids.push(refined.face_ids[i]);
@@ -1033,7 +1327,7 @@ fn bisect_feature_edge(
     } else {
         refined.interior_inserted += 1;
     }
-    Some(surface)
+    Some(change)
 }
 
 /// Separates non-adjacent features by deterministic longest-edge bisection.
@@ -1042,6 +1336,15 @@ pub fn separate_features(
     refined: &mut Refined,
     geometry: &Geometry,
     max_points: usize,
+) -> FeatureSeparationReport {
+    separate_features_impl(refined, geometry, max_points, |_, _| {})
+}
+
+fn separate_features_impl(
+    refined: &mut Refined,
+    geometry: &Geometry,
+    max_points: usize,
+    mut after_insertion: impl FnMut(&Refined, &FeatureScan),
 ) -> FeatureSeparationReport {
     let checker = FeatureChecker::new(geometry);
     let mut scan = checker.scan(refined);
@@ -1053,7 +1356,7 @@ pub fn separate_features(
             stop = Some(format!("insertion budget {max_points} was reached"));
             break;
         }
-        let mut candidates: Vec<_> = scan.connectors.iter().copied().collect();
+        let mut candidates: Vec<_> = scan.connectors.keys().copied().collect();
         candidates.sort_by(|&(a, b, target), &(c, d, other_target)| {
             let length = |x, y| {
                 refined
@@ -1071,10 +1374,11 @@ pub fn separate_features(
             if failed.contains(&(a, b, target)) {
                 continue;
             }
-            if bisect_feature_edge(refined, geometry, a, b, target).is_some() {
+            if let Some(change) = bisect_feature_edge(refined, geometry, a, b, target) {
                 inserted += 1;
                 failed.clear();
-                scan = checker.scan(refined);
+                scan.update(&checker, &change);
+                after_insertion(refined, &scan);
                 success = true;
                 break;
             }
@@ -1418,7 +1722,7 @@ mod tests {
         assert_eq!(feature_edge(&geometry, &refined.locks, 0, 1), Some(0));
         let scan = FeatureChecker::new(&geometry).scan(&refined);
         assert_eq!(scan.missing_open_edges, 1);
-        assert!(scan.connectors.contains(&(0, 1, Some(1))));
+        assert!(scan.connectors.contains_key(&(0, 1, Some(1))));
 
         let report = separate_features(&mut refined, &geometry, 1);
         assert_eq!(report.inserted, 1);
@@ -1428,6 +1732,95 @@ mod tests {
         assert_eq!(refined.locks[5], Lock::Edge(1));
         assert_eq!(refined.nodes[5], [0.5, 0.5, 0.0]);
         assert!(refined.warnings.is_empty());
+    }
+
+    #[cfg(feature = "threads")]
+    #[test]
+    fn parallel_feature_scan_is_identical_with_one_and_four_threads() {
+        let geometry = conflict_geometry(false);
+        let checker = FeatureChecker::new(&geometry);
+        let mut refined = one_tet();
+        refined.tets = vec![refined.tets[0]; 20_480];
+        refined.boundary.clear();
+        refined.face_ids.clear();
+        let scan = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| checker.scan(&refined))
+        };
+        assert_eq!(scan(1), scan(4));
+    }
+
+    #[test]
+    fn incremental_open_edges_match_full_scan_after_every_insertion() {
+        let mut refined = one_tet();
+        refined.locks = vec![
+            Lock::Corner(0),
+            Lock::Corner(1),
+            Lock::Corner(2),
+            Lock::Free,
+        ];
+        refined.warnings.clear();
+        let geometry = Geometry {
+            mesh: Mesh {
+                vertices: refined.nodes.clone(),
+                triangles: vec![[0, 1, 2]],
+            },
+            triangle_face: vec![0],
+            faces: vec![Face { triangles: vec![0] }],
+            edges: vec![
+                Edge {
+                    points: vec![0, 1],
+                    faces: vec![0],
+                },
+                Edge {
+                    points: vec![1, 2],
+                    faces: vec![0],
+                },
+            ],
+            vertices: (0..3).map(|point| Vertex { point }).collect(),
+            smoothed_edges: Default::default(),
+        };
+        let checker = FeatureChecker::new(&geometry);
+        let mut checked = 0;
+        let report = separate_features_impl(&mut refined, &geometry, 4, |refined, scan| {
+            checked += 1;
+            assert_eq!(scan, &checker.scan(refined));
+        });
+        assert_eq!(report.inserted, 2);
+        assert_eq!(
+            (
+                report.invalid_tets,
+                report.invalid_boundary_triangles,
+                report.missing_open_edges
+            ),
+            (0, 0, 0)
+        );
+        assert_eq!(checked, report.inserted);
+    }
+
+    #[test]
+    fn incremental_feature_scan_matches_full_scan_after_every_insertion() {
+        let mut geometry = conflict_geometry(true);
+        geometry.edges = (0..4)
+            .map(|point| Edge {
+                points: vec![point, point],
+                faces: vec![],
+            })
+            .collect();
+        let mut refined = one_tet();
+        refined.locks = (0..4).map(Lock::Edge).collect();
+        refined.warnings.clear();
+        let checker = FeatureChecker::new(&geometry);
+        let mut checked = 0;
+        let report = separate_features_impl(&mut refined, &geometry, 32, |refined, scan| {
+            checked += 1;
+            assert_eq!(scan, &checker.scan(refined));
+        });
+        assert_eq!(checked, report.inserted);
+        assert!(report.inserted >= 3);
     }
 
     #[test]

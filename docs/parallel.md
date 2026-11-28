@@ -55,6 +55,7 @@ The Delaunay mesher of `docs/mesh_delaunay.md` has stages with independent work 
 | Quality and checks                       | The dihedral angles, the volume check and the warnings: `map_reduce`                                                                                                                                                                                         |
 | TET10 midside nodes                      | The edge list is made serially, the projection of each midside node to the surface uses `for_chunks`                                                                                                                                                         |
 | Smoothing and warp                       | Jacobi form (the new position from the old positions), so `for_chunks` gives the same result. Ceiling: if the current smoothing is Gauss-Seidel, the result changes once when it becomes Jacobi; the mesh tests set the new reference                        |
+| Feature separation                       | Build the first scan with `map_reduce` over fixed tet chunks. After each bisection, update only the changed element and edge contributions. Keep the candidate sort deterministic                                                                            | Fewer full scans, parallel first scan |
 | Delaunay insertion, recovery, refinement | Serial. Ceiling: one shared cavity structure. Upgrade: divide the box into octants with a layer of locked points, mesh each octant in parallel and join them. Do this only if the serial stages take more than half of the mesh time after the other changes |
 
 ## 5. Measurement
@@ -90,7 +91,18 @@ The large cube uses `h_global = diagonal / 67` and has 304,851 tets. Times are f
 | Large cube |       4 |      5.5 | 1,169.5 |  190.6 |    84.2 | 8,809.8 | 3,034.0 |  711.2 |    299.9 |  252.3 | 772.8 | 15,329.9 |   1.17× |
 | Large cube |       8 |      5.4 |   719.5 |  193.8 |    87.5 | 8,961.8 | 3,121.7 |  718.6 |    309.6 |  248.0 | 765.2 | 15,131.2 |   1.19× |
 
-The 1.5× mesh target is not reached. Delaunay insertion, recovery, refinement, feature separation and smoothing stay serial.
+Feature separation uses an incremental scan after the first full scan. Hash maps count the shared connectors and mesh edges. The first scan uses fixed chunks of 4096 tets. The complete candidate sort keeps the result independent of the thread count.
+
+Times are from one native release run before the change and one after it, in milliseconds. Total time includes the other mesh stages and run-to-run variation.
+
+| Case       | Threads | Separate before | Separate after | Total before | Total after |
+| ---------- | ------: | --------------: | -------------: | -----------: | ----------: |
+| Bracket    |       1 |           842.9 |           17.2 |      1,993.1 |     1,175.6 |
+| Bracket    |       4 |           833.2 |           16.8 |      1,564.3 |       743.4 |
+| Large cube |       1 |           285.8 |          231.1 |     16,086.6 |    16,843.2 |
+| Large cube |       4 |           282.7 |          110.2 |     13,915.1 |    13,651.0 |
+
+The 1.5× mesh target is not reached. Delaunay insertion, recovery and refinement stay serial. Feature separation keeps serial bisections, and smoothing stays serial.
 
 ## 6. Tasks
 
