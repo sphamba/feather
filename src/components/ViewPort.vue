@@ -17,6 +17,7 @@ const ramp = computed(() => resultGradient(field.value, p.bands))
 
 function updateResults() {
   const value = result.value
+  viewer?.setOpenFaces(p.step === 4 && value ? value.openFaces : [])
   if (p.step !== 4 || !value?.fields || !p.volumeMesh) {
     viewer?.setResult(null)
     viewer?.setDeformation(0)

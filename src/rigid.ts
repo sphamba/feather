@@ -10,7 +10,7 @@ export interface RigidMesh {
 }
 
 export interface RigidSupport {
-  kind: 'fixed' | 'rests'
+  kind: 'fixed' | 'rests' | 'lift'
   target: { type: 'face' | 'edge' | 'vertex'; ids: number[] }
 }
 

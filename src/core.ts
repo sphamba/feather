@@ -10,6 +10,7 @@ export interface SolveInput {
   fixedEdges: Uint32Array
   fixedVertices: Uint32Array
   restsOnFaces: Uint32Array
+  liftFaces: Uint32Array
   loadFaces: Uint32Array
   loadOffsets: Uint32Array
   loadValues: Float64Array
@@ -24,10 +25,11 @@ export interface SolutionData {
   maxVonMises: number
   maxVonMisesAt: [number, number, number]
   iterations: number
+  openFaces: Uint32Array
 }
 
 type MeshProgress = { stage: string; pass: number }
-type SolveProgress = { stage: 'Solve'; iteration: number; residual: number }
+type SolveProgress = { stage: string; iteration: number; residual: number }
 type Progress = MeshProgress | SolveProgress
 
 type Response = {
@@ -165,10 +167,10 @@ export async function meshPart(
 
 export async function solvePart(
   input: SolveInput,
-  onProgress?: (iteration: number, residual: number) => void,
+  onProgress?: (stage: string, iteration: number, residual: number) => void,
 ): Promise<SolutionData> {
   const response = await request({ type: 'solve', ...input }, arrayBuffers(input), (progress) => {
-    if ('iteration' in progress) onProgress?.(progress.iteration, progress.residual)
+    if ('iteration' in progress) onProgress?.(progress.stage, progress.iteration, progress.residual)
   })
   if (!response.solution) throw new Error('The core did not return a solution.')
   return response.solution

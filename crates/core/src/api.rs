@@ -4,7 +4,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::fem::loads::Load;
 use crate::fem::post::post_process;
-use crate::fem::solve_linear;
+use crate::fem::solve_linear_contact;
 use crate::fem::supports::Supports;
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, RenderMesh, render_surface};
@@ -194,6 +194,7 @@ pub struct Solution {
     max_von_mises: f64,
     max_von_mises_at: Vec<f64>,
     iterations: u32,
+    open_faces: Vec<u32>,
 }
 
 #[wasm_bindgen]
@@ -236,6 +237,11 @@ impl Solution {
     #[wasm_bindgen(getter)]
     pub fn iterations(&self) -> u32 {
         self.iterations
+    }
+
+    #[wasm_bindgen(getter, js_name = openFaces)]
+    pub fn open_faces(&self) -> Vec<u32> {
+        self.open_faces.clone()
     }
 }
 
@@ -304,6 +310,7 @@ impl Part {
         fixed_edges: Vec<u32>,
         fixed_vertices: Vec<u32>,
         rests_on_faces: Vec<u32>,
+        lift_faces: Vec<u32>,
         load_faces: Vec<u32>,
         load_offsets: Vec<u32>,
         load_values: Vec<f64>,
@@ -356,6 +363,7 @@ impl Part {
             fixed_edges,
             fixed_vertices,
             rests_on_faces,
+            lift_faces,
         };
         let generated = if self.fe.is_none() {
             Some(self.mesh(None)?)
@@ -369,13 +377,13 @@ impl Part {
             .map(|position| position.map(|value| scale * value))
             .collect::<Vec<_>>();
         let mut iterations = 0;
-        let mut progress = |iteration: usize, residual: f64| {
+        let mut progress = |stage: &str, iteration: usize, residual: f64| {
             iterations = iteration as u32;
             if let Some(callback) = &callback {
-                callback.report(&JsValue::UNDEFINED, "Solve", iteration as u32, residual);
+                callback.report(&JsValue::UNDEFINED, stage, iteration as u32, residual);
             }
         };
-        let displacement = solve_linear(
+        let solution = solve_linear_contact(
             &nodes,
             &fe.tets,
             &fe.faces,
@@ -389,6 +397,21 @@ impl Part {
             &mut progress,
         )
         .map_err(|error| JsError::new(&error))?;
+        let open_faces = supports
+            .lift_faces
+            .iter()
+            .copied()
+            .filter(|id| {
+                let mut states = fe
+                    .face_ids
+                    .iter()
+                    .zip(&solution.active)
+                    .filter(|(face_id, _)| *face_id == id)
+                    .map(|(_, active)| active);
+                states.next().is_some_and(|active| !active) && states.all(|active| !active)
+            })
+            .collect();
+        let displacement = solution.displacement;
         let post = post_process(
             &nodes,
             &fe.tets,
@@ -421,6 +444,7 @@ impl Part {
             max_von_mises: post.max_von_mises,
             max_von_mises_at: post.max_von_mises_at.to_vec(),
             iterations,
+            open_faces,
         })
     }
 
@@ -665,6 +689,7 @@ mod tests {
                 vec![0.0; 3],
                 10.0,
                 vec![0],
+                vec![],
                 vec![],
                 vec![],
                 vec![],

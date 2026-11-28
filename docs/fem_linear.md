@@ -197,16 +197,16 @@ A "Resting (can lift)" face is frictionless contact with a rigid wall, with no g
 
 The solver uses a primal-dual active set loop around the linear solve. Each step is a "Resting" solve (section 8) on the active faces only.
 
-- [ ] Support kind `lift` (UI "Resting (can lift)"), one face only, the same as "Resting". API: a new array `liftFaces`.
-- [ ] Decide contact for each TRI6 face, not for each node. The node forces of a TRI6 face are zero at the corners for a uniform pressure, so a node sign test is not reliable. Face values: `λ_f` = sum of `λ` at its 6 nodes, `g_f` = `u · n` at the face center (TRI6 shape functions).
-- [ ] Start with all faces active (the same as "Resting"). After each solve: an active face stays active if `λ_f > 0`, an open face becomes active if `g_f > 0`. A node is blocked if one or more active faces use it.
-- [ ] Stop when the active set does not change. Start each PCG solve from the last `u`. Stop with the error "The contact did not converge." after 20 steps.
-- [ ] Lift-off: after each update, do the rigid-body check of section 4 on the active set (port `src/rigid.ts` to Rust, 6 × 6). If the check fails, stop with "The part lifts off. Add a support or change the loads."
-- [ ] Stage 1 checks: a "Resting (can lift)" face counts as "Resting" (bilateral). The solve finds the lift-off.
-- [ ] Multigrid (wave 7): the projectors change at each step. Build the coarse matrix and the smoother again. Keep the rest.
-- [ ] Progress: stage "Contact k", then the PCG iterations.
-- [ ] Result: the state of each face of a "Resting (can lift)" support (touches or open). The viewer shows the open faces with a tint.
-- [ ] Tests:
+- [x] Support kind `lift` (UI "Resting (can lift)"), one face only, the same as "Resting". API: a new array `liftFaces`.
+- [x] Decide contact for each TRI6 face, not for each node. The node forces of a TRI6 face are zero at the corners for a uniform pressure, so a node sign test is not reliable. Face values: `λ_f` = sum of `λ` at its 6 nodes, `g_f` = `u · n` at the face center (TRI6 shape functions).
+- [x] Start with all faces active (the same as "Resting"). After each solve: an active face stays active if `λ_f > 0`, an open face becomes active if `g_f > 0`. A node is blocked if one or more active faces use it.
+- [x] Stop when the active set does not change. Start each PCG solve from the last `u`. Stop with the error "The contact did not converge." after 20 steps.
+- [x] Lift-off: after each update, do the rigid-body check of section 4 on the active set (port `src/rigid.ts` to Rust, 6 × 6). If the check fails, stop with "The part lifts off. Add a support or change the loads."
+- [x] Stage 1 checks: a "Resting (can lift)" face counts as "Resting" (bilateral). The solve finds the lift-off.
+- [x] Multigrid (wave 7): the projectors change at each step. Build the coarse matrix and the smoother again. Keep the rest.
+- [x] Progress: stage "Contact k", then the PCG iterations.
+- [x] Result: the state of each face of a "Resting (can lift)" support (touches or open). The viewer shows the open faces with a tint.
+- [x] Tests:
   - A clamped cantilever with a "Resting (can lift)" face under its free end. An upward load: the face opens and the result is the same as with no face. A downward load: the face stays active and the result is the same as "Resting".
   - A partial contact case: at the end, `g ≤ 1e-9 · size` at all nodes and `λ_f ≥ 0` on all active faces.
 

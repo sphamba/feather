@@ -1,14 +1,15 @@
 use crate::fem::quadrature::{TRI6_POINTS, TRI6_WEIGHTS};
-use crate::fem::shape::tri6_derivatives;
+use crate::fem::shape::{tri6_derivatives, tri6_values};
 use crate::geometry::{FACE_ANGLE_DEG, Geometry, cross, dot, unit};
 use crate::mesh::{Lock, Point};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Supports {
     pub fixed_faces: Vec<u32>,
     pub fixed_edges: Vec<u32>,
     pub fixed_vertices: Vec<u32>,
     pub rests_on_faces: Vec<u32>,
+    pub lift_faces: Vec<u32>,
 }
 
 const TRI6_NATURAL: [[f64; 2]; 6] = [
@@ -20,14 +21,14 @@ const TRI6_NATURAL: [[f64; 2]; 6] = [
     [0.0, 0.5],
 ];
 
-pub fn projectors(
+fn support_data(
     nodes: &[Point],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
     supports: &Supports,
-) -> Vec<[[f64; 3]; 3]> {
+) -> (Vec<bool>, Vec<u32>, Vec<Vec<Vec<Point>>>) {
     let mut fixed = vec![false; nodes.len()];
     for (face, &id) in faces.iter().zip(face_ids) {
         if supports.fixed_faces.contains(&id) {
@@ -118,10 +119,22 @@ pub fn projectors(
         }
     }
 
-    let mut projectors = Vec::with_capacity(nodes.len());
+    (fixed, rest_faces, normals)
+}
+
+pub(crate) fn constraints(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    supports: &Supports,
+) -> Vec<Vec<Point>> {
+    let (fixed, _, normals) = support_data(nodes, faces, face_ids, locks, geometry, supports);
+    let mut constraints = Vec::with_capacity(nodes.len());
     for node in 0..nodes.len() {
         if fixed[node] {
-            projectors.push([[0.0; 3]; 3]);
+            constraints.push(vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
             continue;
         }
         let mut basis: Vec<Point> = Vec::new();
@@ -143,20 +156,187 @@ pub fn projectors(
                 basis.push(direction.map(|component| component / length));
             }
         }
-        let mut projector = [[0.0; 3]; 3];
-        for (i, row) in projector.iter_mut().enumerate() {
-            row[i] = 1.0;
-        }
-        for normal in basis {
-            for i in 0..3 {
-                for j in 0..3 {
-                    projector[i][j] -= normal[i] * normal[j];
+        constraints.push(basis);
+    }
+    constraints
+}
+
+pub(crate) fn project_constraints(constraints: &[Vec<Point>]) -> Vec<[[f64; 3]; 3]> {
+    constraints
+        .iter()
+        .map(|basis| {
+            let mut projector = [[0.0; 3]; 3];
+            for (i, row) in projector.iter_mut().enumerate() {
+                row[i] = 1.0;
+            }
+            for normal in basis {
+                for i in 0..3 {
+                    for j in 0..3 {
+                        projector[i][j] -= normal[i] * normal[j];
+                    }
+                }
+            }
+            projector
+        })
+        .collect()
+}
+
+pub fn projectors(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    supports: &Supports,
+) -> Vec<[[f64; 3]; 3]> {
+    project_constraints(&constraints(
+        nodes, faces, face_ids, locks, geometry, supports,
+    ))
+}
+
+pub(crate) fn contact_values(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    lift_faces: &[u32],
+    displacement: &[f64],
+    reaction: &[f64],
+) -> (Vec<f64>, Vec<f64>) {
+    let supports = Supports {
+        rests_on_faces: lift_faces.to_vec(),
+        ..Supports::default()
+    };
+    let (_, lift_ids, normals) = support_data(nodes, faces, face_ids, &[], None, &supports);
+    let mut gaps = vec![0.0; faces.len()];
+    let mut forces = vec![0.0; faces.len()];
+    for (index, (face, &id)) in faces.iter().zip(face_ids).enumerate() {
+        let Ok(slot) = lift_ids.binary_search(&id) else {
+            continue;
+        };
+        let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+        let derivatives = tri6_derivatives(1.0 / 3.0, 1.0 / 3.0);
+        let mut tangents = [[0.0; 3]; 2];
+        for (position, derivative) in positions.iter().zip(derivatives) {
+            for coordinate in 0..2 {
+                for component in 0..3 {
+                    tangents[coordinate][component] += position[component] * derivative[coordinate];
                 }
             }
         }
-        projectors.push(projector);
+        let normal = cross(tangents[0], tangents[1]);
+        if dot(normal, normal) == 0.0 {
+            continue;
+        }
+        let normal = unit(normal);
+        let values = tri6_values(1.0 / 3.0, 1.0 / 3.0);
+        let mut center = [0.0; 3];
+        for (local, &node) in face.iter().enumerate() {
+            let node = node as usize;
+            for component in 0..3 {
+                center[component] += values[local] * displacement[3 * node + component];
+            }
+            let reaction = [
+                reaction[3 * node],
+                reaction[3 * node + 1],
+                reaction[3 * node + 2],
+            ];
+            for normal in &normals[node][slot] {
+                forces[index] -= dot(reaction, unit(*normal));
+            }
+        }
+        gaps[index] = dot(center, normal);
     }
-    projectors
+    (gaps, forces)
+}
+
+pub(crate) fn rigid_body_held(nodes: &[Point], constraints: &[Vec<Point>]) -> bool {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for point in nodes {
+        for component in 0..3 {
+            lo[component] = lo[component].min(point[component]);
+            hi[component] = hi[component].max(point[component]);
+        }
+    }
+    let center: Point = std::array::from_fn(|component| 0.5 * (lo[component] + hi[component]));
+    let diagonal = (0..3)
+        .map(|component| (hi[component] - lo[component]).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    let scale = if diagonal.is_finite() && diagonal > 0.0 {
+        diagonal
+    } else {
+        1.0
+    };
+    let mut matrix = [[0.0; 6]; 6];
+    for (point, directions) in nodes.iter().zip(constraints) {
+        for &direction in directions {
+            let r = [
+                point[0] - center[0],
+                point[1] - center[1],
+                point[2] - center[2],
+            ];
+            let moment = cross(r, direction);
+            let row = [
+                direction[0],
+                direction[1],
+                direction[2],
+                moment[0],
+                moment[1],
+                moment[2],
+            ];
+            for i in 0..6 {
+                for j in 0..6 {
+                    matrix[i][j] += row[i] * row[j] / scale.powi(2);
+                }
+            }
+        }
+    }
+    for _ in 0..100 {
+        let size = (0..6).map(|i| matrix[i][i].abs()).fold(0.0, f64::max);
+        let mut largest_off_diagonal = 0.0_f64;
+        for p in 0..5 {
+            for q in p + 1..6 {
+                let pq = matrix[p][q];
+                largest_off_diagonal = largest_off_diagonal.max(pq.abs());
+                if size == 0.0 || pq.abs() <= size * 1e-15 {
+                    continue;
+                }
+                let pp = matrix[p][p];
+                let qq = matrix[q][q];
+                let tau = (qq - pp) / (2.0 * pq);
+                let t =
+                    if tau >= 0.0 { 1.0 } else { -1.0 } / (tau.abs() + (1.0 + tau * tau).sqrt());
+                let c = 1.0 / (1.0 + t * t).sqrt();
+                let s = t * c;
+                matrix[p][p] = pp - t * pq;
+                matrix[q][q] = qq + t * pq;
+                matrix[p][q] = 0.0;
+                matrix[q][p] = 0.0;
+                for k in 0..6 {
+                    if k != p && k != q {
+                        let kp = matrix[k][p];
+                        let kq = matrix[k][q];
+                        matrix[k][p] = c * kp - s * kq;
+                        matrix[p][k] = matrix[k][p];
+                        matrix[k][q] = s * kp + c * kq;
+                        matrix[q][k] = matrix[k][q];
+                    }
+                }
+            }
+        }
+        if size == 0.0 || largest_off_diagonal <= size * 1e-15 {
+            break;
+        }
+    }
+    let largest = (0..6).map(|i| matrix[i][i]).fold(0.0, f64::max);
+    let smallest = (0..6).map(|i| matrix[i][i]).fold(f64::INFINITY, f64::min);
+    let ratio = if largest > 0.0 {
+        smallest / largest
+    } else {
+        0.0
+    };
+    ratio.is_finite() && ratio > 1e-10
 }
 
 #[cfg(test)]

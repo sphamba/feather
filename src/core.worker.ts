@@ -23,6 +23,7 @@ function toSolution(solution: Solution): SolutionData {
       maxVonMises: solution.maxVonMises,
       maxVonMisesAt: [...solution.maxVonMisesAt] as [number, number, number],
       iterations: solution.iterations,
+      openFaces: solution.openFaces,
     }
   } finally {
     solution.free()
@@ -59,6 +60,7 @@ async function handle(request: Request) {
             request.fixedEdges,
             request.fixedVertices,
             request.restsOnFaces,
+            request.liftFaces,
             request.loadFaces,
             request.loadOffsets,
             request.loadValues,

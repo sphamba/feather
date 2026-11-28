@@ -104,19 +104,49 @@ pub fn solve(
     preconditioner: &mut dyn Preconditioner,
     progress: &mut dyn FnMut(usize, f64),
 ) -> Result<Vec<f64>, String> {
+    solve_from(matrix, f, projectors, &[], preconditioner, progress)
+}
+
+pub fn solve_from(
+    matrix: &BsrMatrix,
+    f: &[f64],
+    projectors: &[[[f64; 3]; 3]],
+    initial: &[f64],
+    preconditioner: &mut dyn Preconditioner,
+    progress: &mut dyn FnMut(usize, f64),
+) -> Result<Vec<f64>, String> {
     let n_dof = 3 * matrix.n_nodes();
-    if f.len() != n_dof || projectors.len() != matrix.n_nodes() {
+    if f.len() != n_dof
+        || projectors.len() != matrix.n_nodes()
+        || (!initial.is_empty() && initial.len() != n_dof)
+    {
         return Err("Invalid solver input dimensions.".to_string());
     }
 
     let b = project(f, projectors);
     let b_norm = dot(&b, &b).sqrt();
+    let mut u = if initial.is_empty() {
+        vec![0.0; n_dof]
+    } else {
+        project(initial, projectors)
+    };
     if b_norm == 0.0 {
-        return Ok(vec![0.0; n_dof]);
+        return Ok(u);
     }
 
-    let mut u = vec![0.0; n_dof];
     let mut residual = b;
+    if !initial.is_empty() {
+        let matrix_u = matrix.mat_vec(&u);
+        for (value, matrix_u) in residual.iter_mut().zip(matrix_u) {
+            *value -= matrix_u;
+        }
+        project_in_place(&mut residual, projectors);
+        let relative_residual = dot(&residual, &residual).sqrt() / b_norm;
+        if relative_residual < 1e-4 {
+            progress(0, relative_residual);
+            return Ok(u);
+        }
+    }
     let mut old_residual = vec![0.0; n_dof];
     let mut z = vec![0.0; n_dof];
     preconditioner.apply(&residual, &mut z);
@@ -271,6 +301,36 @@ mod tests {
         assert_eq!(u[0], 0.0);
         for (a, b) in u.iter().zip(blocked_u) {
             assert!((a - b).abs() < 2e-9);
+        }
+    }
+
+    #[test]
+    fn warm_start_uses_the_supplied_solution() {
+        let matrix = test_matrix();
+        let projectors = [IDENTITY; 2];
+        let f = [1.0, -2.0, 0.5, 3.0, 0.25, -1.5];
+        let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
+        let initial = solve(
+            &matrix,
+            &f,
+            &projectors,
+            &mut preconditioner,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        let mut iterations = Vec::new();
+        let u = solve_from(
+            &matrix,
+            &f,
+            &projectors,
+            &initial,
+            &mut preconditioner,
+            &mut |iteration, _| iterations.push(iteration),
+        )
+        .unwrap();
+        assert_eq!(iterations, [0]);
+        for (actual, expected) in u.iter().zip(initial) {
+            assert!((actual - expected).abs() < 1e-12);
         }
     }
 

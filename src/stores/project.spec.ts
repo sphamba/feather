@@ -22,7 +22,7 @@ const core = vi.hoisted(() => ({
     vi.fn<
       (
         input: SolveInput,
-        onProgress?: (iteration: number, residual: number) => void,
+        onProgress?: (stage: string, iteration: number, residual: number) => void,
       ) => Promise<SolutionData>
     >(),
   cancelSolve: vi.fn<() => void>(),
@@ -73,6 +73,7 @@ const solution = (): SolutionData => ({
   maxVonMises: 4,
   maxVonMisesAt: [60, 70, 80],
   iterations: 50,
+  openFaces: new Uint32Array([4]),
 })
 
 async function readyForSolve() {
@@ -335,16 +336,14 @@ it('reports support selection errors', () => {
   expect(validateSupportOrLoad({ ...fixed, target: { type: 'face', ids: [] } })).toBe(
     'Select at least one entity.',
   )
-  expect(
-    validateSupportOrLoad({ ...fixed, kind: 'rests', target: { type: 'face', ids: [2] } }),
-  ).toBe('')
-  for (const target of [
-    { type: 'face', ids: [1, 2] },
-    { type: 'edge', ids: [1] },
-  ] as Support['target'][])
-    expect(validateSupportOrLoad({ ...fixed, kind: 'rests', target })).toBe(
-      'Select exactly one face.',
-    )
+  for (const kind of ['rests', 'lift'] as const) {
+    expect(validateSupportOrLoad({ ...fixed, kind, target: { type: 'face', ids: [2] } })).toBe('')
+    for (const target of [
+      { type: 'face', ids: [1, 2] },
+      { type: 'edge', ids: [1] },
+    ] as Support['target'][])
+      expect(validateSupportOrLoad({ ...fixed, kind, target })).toBe('Select exactly one face.')
+  }
 })
 
 it('reports load selection, value and force direction errors', () => {
@@ -410,6 +409,7 @@ it('keeps size checks separate and gates later steps on support checks', async (
     maxDeformationAt: [0, 0, 0],
     maxVonMises: 1,
     maxVonMisesAt: [0, 0, 0],
+    openFaces: new Uint32Array(),
     fields: {
       displacement: new Float32Array(),
       deformation: new Float32Array(),
@@ -562,6 +562,7 @@ it('builds the flat solve request and converts the solution to file units', asyn
   p.addSupport('fixed', { type: 'edge', ids: [2] })
   p.addSupport('fixed', { type: 'vertex', ids: [3] })
   p.addSupport('rests', { type: 'face', ids: [4] })
+  p.addSupport('lift', { type: 'face', ids: [5] })
   p.addLoad('force', [1])
   p.updateLoad(p.loads[0]!.id, { unit: 'kg', value: 2, direction: [0, 0, -2] })
   p.addLoad('pressure', [2, 3])
@@ -574,12 +575,14 @@ it('builds the flat solve request and converts the solution to file units', asyn
   const returned = solution()
   core.solvePart.mockImplementation(async (_input, onProgress) => {
     expect(p.solve).toMatchObject({ progress: 0, stage: 'Solve' })
-    onProgress?.(0, 10)
+    onProgress?.('Solve', 0, 10)
     expect(p.solve.progress).toBe(0)
-    onProgress?.(50, 0.01)
+    onProgress?.('Solve', 50, 0.01)
     expect(p.solve.stage).toBe('Solve iteration 50')
     expect(p.solve.progress).toBe(0.5)
-    onProgress?.(100, 0)
+    onProgress?.('Contact 2', 0, Number.NaN)
+    expect(p.solve.stage).toBe('Contact 2')
+    onProgress?.('Solve', 100, 0)
     expect(p.solve.progress).toBe(1)
     return returned
   })
@@ -595,6 +598,7 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(input.fixedEdges).toEqual(new Uint32Array([2]))
   expect(input.fixedVertices).toEqual(new Uint32Array([3]))
   expect(input.restsOnFaces).toEqual(new Uint32Array([4]))
+  expect(input.liftFaces).toEqual(new Uint32Array([5]))
   expect(input.loadFaces).toEqual(new Uint32Array([1, 2, 3]))
   expect(input.loadOffsets).toEqual(new Uint32Array([0, 1]))
   expect(input.loadValues).toEqual(new Float64Array([1, 0, -19.62, 0, 0, -0.1, 0, 0]))
@@ -607,6 +611,7 @@ it('builds the flat solve request and converts the solution to file units', asyn
     maxDeformationAt: [3, 4, 5],
     maxVonMises: 4,
     maxVonMisesAt: [6, 7, 8],
+    openFaces: new Uint32Array([4]),
   })
   expect(p.result!.fields.displacement).toEqual(
     new Float32Array([3, 0, -2, 6, 0, 0, 0, 0, 0, 0, 0, 0]),

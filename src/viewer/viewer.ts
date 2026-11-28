@@ -88,6 +88,7 @@ export class Viewer {
     position: [number, number, number]
   }
   private supports: Support[] = []
+  private openFaces = new Set<number>()
   private loads: Load[] = []
   private axes = [0, 1, 2]
   private unit: Unit = 'mm'
@@ -388,6 +389,11 @@ export class Viewer {
     this.updateEntityState()
   }
 
+  setOpenFaces(faces: Iterable<number>) {
+    this.openFaces = new Set(faces)
+    this.updateEntityState()
+  }
+
   setSupportsAndLoads(supports: Support[], loads: Load[], axes: number[], unit: Unit) {
     this.supports = supports
     this.loads = loads
@@ -524,6 +530,8 @@ export class Viewer {
         else if (this.entityState[index] !== 3) this.entityState[index] = 4
       }
     }
+    for (const id of this.openFaces)
+      if (id >= 0 && id < this.stateCount.face) this.entityState[id] = 5
     if (this.picking) {
       const selectedOffset = this.stateOffset[this.selected.type]
       for (const id of this.selected.ids)

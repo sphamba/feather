@@ -34,6 +34,7 @@ void main() {
   vec3 tint = state == 2u ? vec3(0.95, 0.45, 0.12)
     : state == 3u ? vec3(0.118, 0.620, 0.416)
     : state == 4u ? vec3(0.890, 0.659, 0.106)
+    : state == 5u ? vec3(0.55, 0.35, 0.85)
     : vec3(0.2, 0.65, 0.95);
   color = vec4(state == 0u ? base : mix(base, tint, 0.45), 1.0);
   normal = vec4(n * 0.5 + 0.5, 1.0);

@@ -71,7 +71,7 @@ export const FILAMENTS = [
 ]
 export const DIRECTIONS = ['+Z', '−Z', '+X', '−X', '+Y', '−Y']
 export const PATTERNS = ['Gyroid', 'Grid', 'Cubic', 'Triangles', 'Lines']
-export const SUPPORT_KINDS = { fixed: 'Fixed', rests: 'Resting' }
+export const SUPPORT_KINDS = { fixed: 'Fixed', rests: 'Resting', lift: 'Resting (can lift)' }
 export const LOAD_KINDS = {
   force: { label: 'Force', unit: 'N', value: 10 },
   pressure: { label: 'Pressure', unit: 'kPa', value: 100 },
@@ -128,6 +128,7 @@ export interface Result {
   maxDeformationAt: [number, number, number]
   maxVonMises: number
   maxVonMisesAt: [number, number, number]
+  openFaces: Uint32Array
   fields: ResultFields
 }
 
@@ -239,7 +240,10 @@ export function validateSupportOrLoad(item: Support | Load): string {
   if ('target' in item) {
     const { kind, target } = item
     if (target.ids.length === 0) return 'Select at least one entity.'
-    if (kind === 'rests' && (target.type !== 'face' || target.ids.length !== 1))
+    if (
+      (kind === 'rests' || kind === 'lift') &&
+      (target.type !== 'face' || target.ids.length !== 1)
+    )
       return 'Select exactly one face.'
     return ''
   }
@@ -294,6 +298,7 @@ function makeSolveInput(
     fixedEdges: supportIds('fixed', 'edge'),
     fixedVertices: supportIds('fixed', 'vertex'),
     restsOnFaces: supportIds('rests', 'face'),
+    liftFaces: supportIds('lift', 'face'),
     loadFaces: new Uint32Array(loadFaces),
     loadOffsets: new Uint32Array(loadOffsets),
     loadValues: new Float64Array(loadValues),
@@ -624,9 +629,9 @@ export const useProjectStore = defineStore('project', () => {
         filament.value,
         selfWeight.value,
       )
-      const solution = await solvePart(input, (iteration, residual) => {
+      const solution = await solvePart(input, (stage, iteration, residual) => {
         if (id !== solveId) return
-        solve.stage = `Solve iteration ${iteration}`
+        solve.stage = stage === 'Solve' || iteration > 0 ? `${stage} iteration ${iteration}` : stage
         solve.progress = Number.isFinite(residual)
           ? residual <= 0
             ? 1
@@ -644,6 +649,7 @@ export const useProjectStore = defineStore('project', () => {
         maxDeformationAt: at(solution.maxDeformationAt),
         maxVonMises: solution.maxVonMises,
         maxVonMisesAt: at(solution.maxVonMisesAt),
+        openFaces: solution.openFaces,
         fields: {
           displacement,
           deformation: solution.deformation,
