@@ -185,6 +185,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 - [ ] Let the user stop the solve and see the results of the last converged load step.
 - [ ] If the solve does not converge, tell the user the load at which it stopped and what this means ("The part probably fails at about 70 % of this load").
 - [ ] Opt-in large rotations with a small strain, for compliant mechanisms (`docs/large-rotation.md`).
+- [ ] Buckling: a linear buckling check of the result, then a nonlinear buckling solve (`docs/buckling.md`).
 
 ## 9. Phase 5: Results
 

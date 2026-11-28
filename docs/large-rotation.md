@@ -56,8 +56,8 @@ An opt-in solve mode for parts that turn a lot but stay at a small strain, for e
 
 ## 6. Waves
 
-| Wave | Content                                  | Files                                                                                                                 | Needs                             |
-| ---- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| NL1  | Section 2 without contact, tests 1 to 6  | `crates/core/src/fem/nonlinear.rs`, `fem/mod.rs`, `fem/loads.rs`, `fem/post.rs`, `api.rs`, `crates/core/tests/*`      | None                              |
-| NL2  | Contact, stop and failure, tests 7 and 8 | `crates/core/src/fem/contact.rs`, `fem/nonlinear.rs`, `crates/core/tests/*`                                           | NL1                               |
-| NL3  | Sections 1 and 3, test 9                 | `src/stores/project.ts`, `src/core*.ts`, `src/components/steps/SolveStep.vue`, `src/components/steps/ResultsStep.vue` | NL1, and CV1 (the watched values) |
+| Wave | Content                                  | Files                                                                                                                 | Needs                                                                    |
+| ---- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| NL1  | Section 2 without contact, tests 1 to 6  | `crates/core/src/fem/nonlinear.rs`, `fem/mod.rs`, `fem/loads.rs`, `fem/post.rs`, `api.rs`, `crates/core/tests/*`      | B1 of `docs/buckling.md` (the geometric stiffness in `fem/geometric.rs`) |
+| NL2  | Contact, stop and failure, tests 7 and 8 | `crates/core/src/fem/contact.rs`, `fem/nonlinear.rs`, `crates/core/tests/*`                                           | NL1                                                                      |
+| NL3  | Sections 1 and 3, test 9                 | `src/stores/project.ts`, `src/core*.ts`, `src/components/steps/SolveStep.vue`, `src/components/steps/ResultsStep.vue` | NL1, and CV1 (the watched values)                                        |
