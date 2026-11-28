@@ -11,7 +11,7 @@ import {
   type PartMesh,
   type SolveInput,
 } from '@/core'
-import { bounds, faceAreas, faceSamples, surfaceVolume, type FaceSample } from '@/mesh'
+import { bounds, faceAreas, faceSamples, meanNormal, surfaceVolume, type FaceSample } from '@/mesh'
 import { checkRigidBody } from '@/rigid'
 import type { ResultField } from '@/viewer/result'
 
@@ -88,7 +88,6 @@ export const FILAMENTS = [
     source: 'Bambu Lab TPU 95A TDS v2.0, dry',
   },
 ]
-export const DIRECTIONS = ['+Z', '−Z', '+X', '−X', '+Y', '−Y']
 export const PATTERNS = ['Gyroid', 'Grid', 'Cubic', 'Triangles', 'Lines']
 export const SUPPORT_KINDS = { fixed: 'Fixed', rests: 'Resting', lift: 'Resting (can lift)' }
 export const LOAD_KINDS = {
@@ -206,12 +205,6 @@ export function usageToPart(
   return vector
 }
 
-export function printDirection(direction: string, axes: number[]): [number, number, number] {
-  const vector: [number, number, number] = [0, 0, 0]
-  vector['XYZ'.indexOf(direction[1]!)] = direction[0] === '+' ? 1 : -1
-  return usageToPart(vector, axes)
-}
-
 export function safetyVerdict(sf: number) {
   return sf >= 2 ? 'Strong enough' : sf >= 1 ? 'Near the limit' : 'Will break'
 }
@@ -249,12 +242,10 @@ function nodeFailure(
 
 export function updateSafety(
   result: StressResult,
-  direction: string,
-  axes: number[],
+  d: [number, number, number],
   strengthXY: number,
   strengthZ: number,
 ): Result {
-  const d = printDirection(direction, axes)
   const count = result.stressComponents.length / 6
   const allFI = new Float32Array(count)
   const allCause = new Uint8Array(count)
@@ -444,7 +435,8 @@ export const useProjectStore = defineStore('project', () => {
   const axes = ref([0, 1, 2])
 
   const filament = ref('PLA')
-  const direction = ref('+Z')
+  const printDirection = ref<[number, number, number]>([0, 0, 1])
+  const printFace = ref<number | null>(null)
   const strengthXY = ref(FILAMENTS[0]!.strengthXY)
   const strengthZ = ref(FILAMENTS[0]!.strengthZ)
   const infill = ref(20)
@@ -482,6 +474,15 @@ export const useProjectStore = defineStore('project', () => {
     () => part.value && axes.value.map((i) => part.value!.size[i]! * UNITS[unit.value]),
   )
   const wallThickness = computed(() => walls.value * lineWidth.value)
+  const printSummary = computed(() => {
+    const usage = axes.value.map((axis) => printDirection.value[axis]!)
+    const axis = usage.findIndex((value) => Math.abs(Math.abs(value) - 1) < 1e-6)
+    if (axis >= 0 && usage.every((value, index) => index === axis || Math.abs(value) < 1e-6))
+      return `Printed with usage ${usage[axis]! < 0 ? '−' : '+'}${'XYZ'[axis]} up`
+    return printFace.value === null
+      ? 'Custom print direction'
+      : `Face down: face ${printFace.value + 1}`
+  })
   const verdict = computed(() => (result.value ? safetyVerdict(result.value.minSafetyFactor) : ''))
   const partVolume = computed(
     () => (part.value ? surfaceVolume(part.value.mesh) : 0) * UNITS[unit.value] ** 3,
@@ -581,7 +582,7 @@ export const useProjectStore = defineStore('project', () => {
       : [],
     [
       ['Filament', filament.value],
-      ['Print direction', direction.value],
+      ['Print direction', printSummary.value],
       ['Infill', `${infill.value} %, ${pattern.value.toLowerCase()}`],
       ['Walls', `${walls.value} × ${fmt(lineWidth.value)} mm = ${fmt(wallThickness.value)} mm`],
     ],
@@ -682,6 +683,8 @@ export const useProjectStore = defineStore('project', () => {
       simplifyT.value = 0.1
       simplifyError.value = ''
       axes.value = [0, 1, 2]
+      printDirection.value = usageToPart([0, 0, 1], axes.value)
+      printFace.value = null
       error.value = ''
     } catch (e) {
       if (id === importId && !(e instanceof Error && e.name === 'AbortError'))
@@ -696,6 +699,14 @@ export const useProjectStore = defineStore('project', () => {
     const a = [...axes.value]
     ;[a[i], a[j]] = [a[j]!, a[i]!]
     axes.value = a
+  }
+
+  function setPrintFace(face: number) {
+    if (!part.value) return
+    const { normal, flat } = meanNormal(part.value.mesh, face)
+    if (!flat) return
+    printDirection.value = normal.map((value) => -value) as [number, number, number]
+    printFace.value = face
   }
 
   function select(target: { type: SupportTarget['type']; id: number } | null, toggle = false) {
@@ -795,7 +806,7 @@ export const useProjectStore = defineStore('project', () => {
         },
       }
       result.value = markRaw(
-        updateSafety(solved, direction.value, axes.value, strengthXY.value, strengthZ.value),
+        updateSafety(solved, printDirection.value, strengthXY.value, strengthZ.value),
       )
       Object.assign(solve, { progress: 1, stage: 'Done' })
       outdated.value = false
@@ -869,17 +880,11 @@ export const useProjectStore = defineStore('project', () => {
   )
 
   watch(
-    [direction, strengthXY, strengthZ],
+    [printDirection, strengthXY, strengthZ],
     () => {
       if (result.value)
         result.value = markRaw(
-          updateSafety(
-            result.value,
-            direction.value,
-            axes.value,
-            strengthXY.value,
-            strengthZ.value,
-          ),
+          updateSafety(result.value, printDirection.value, strengthXY.value, strengthZ.value),
         )
     },
     { flush: 'sync' },
@@ -918,7 +923,7 @@ export const useProjectStore = defineStore('project', () => {
     unit,
     axes,
     filament,
-    direction,
+    printDirection,
     infill,
     pattern,
     walls,
@@ -962,6 +967,7 @@ export const useProjectStore = defineStore('project', () => {
     applySimplify,
     generateMesh,
     turn,
+    setPrintFace,
     select,
     addSupport,
     addLoad,

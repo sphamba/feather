@@ -8,11 +8,13 @@ uniform mat4 uView;
 uniform mat4 uProj;
 uniform float uDeformation;
 out vec3 vNormal;
+out vec3 vPosition;
 out float vScalar;
 flat out uint vEntityId;
 
 void main() {
   vNormal = mat3(uView) * normal;
+  vPosition = position;
   vScalar = scalar;
   vEntityId = faceId;
   gl_Position = uProj * uView * vec4(position + uDeformation * displacement, 1.0);

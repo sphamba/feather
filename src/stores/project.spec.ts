@@ -4,7 +4,14 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { isReactive, nextTick } from 'vue'
 import type { SolutionData, SolveInput } from '@/core'
-import { faceAreas, faceSamples, surfaceVolume, type GeneratedMesh, type PartMesh } from '@/mesh'
+import {
+  faceAreas,
+  faceSamples,
+  meanNormal,
+  surfaceVolume,
+  type GeneratedMesh,
+  type PartMesh,
+} from '@/mesh'
 import {
   loadArrows,
   loadResultant,
@@ -103,6 +110,20 @@ it('imports an STL file and converts the size to mm', async () => {
   p.unit = 'cm'
   expect(p.sizeMm).toEqual([20, 20, 20])
   expect(p.summaries[0]).toBe('cube.stl, 20 × 20 × 20 mm')
+})
+
+it('sets the print direction from a face and keeps it in the part frame', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  expect(p.printDirection).toEqual([0, 0, 1])
+  expect(p.details[1]).toContainEqual(['Print direction', 'Printed with usage +Z up'])
+
+  const normal = meanNormal(p.part!.mesh, 0).normal
+  p.setPrintFace(0)
+  expect(p.printDirection).toEqual(normal.map((value) => -value))
+  const direction = [...p.printDirection]
+  p.turn(0)
+  expect(p.printDirection).toEqual(direction)
 })
 
 it('computes STL volume and part weight, then adds self-weight in usage -Z', async () => {
@@ -659,13 +680,13 @@ it('computes layer and material failure from axial tension', () => {
     },
   }
 
-  const along = updateSafety(stress, '+Z', [0, 1, 2], 50, 20)
+  const along = updateSafety(stress, [0, 0, 1], 50, 20)
   expect(along.fi[0]).toBeCloseTo(2)
   expect(along.cause[0]).toBe(1)
   expect(along.minSafetyFactor).toBeCloseTo(0.5)
   expect(along.weakestCause).toBe('layers')
 
-  const across = updateSafety(stress, '+X', [0, 1, 2], 50, 20)
+  const across = updateSafety(stress, [1, 0, 0], 50, 20)
   expect(across.fi[0]).toBeCloseTo(0.8)
   expect(across.cause[0]).toBe(0)
   expect(across.minSafetyFactor).toBeCloseTo(1.25)
@@ -696,7 +717,7 @@ it('recomputes safety after strength and direction changes without a solve', asy
   }
 
   const components = p.result!.stressComponents
-  p.direction = '+X'
+  p.printDirection = [1, 0, 0]
   expect(p.result!.minSafetyFactor).toBeCloseTo(17 / 40)
   expect(p.result!.weakestCause).toBe('layers')
   expect(p.result!.stressComponents).toBe(components)

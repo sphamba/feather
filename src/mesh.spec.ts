@@ -1,5 +1,18 @@
-import { expect, it } from 'vitest'
-import { faceAreas, faceSamples, type PartMesh } from './mesh'
+import { readFileSync } from 'node:fs'
+import { initSync, load_stl } from '@wasm'
+import { beforeAll, expect, it } from 'vitest'
+import {
+  bounds,
+  faceAreas,
+  faceSamples,
+  meanNormal,
+  placeOnPlate,
+  plateSize,
+  toMesh,
+  type PartMesh,
+} from './mesh'
+
+beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg.wasm') }))
 
 const faces = [
   {
@@ -119,6 +132,80 @@ it('spaces samples across long thin triangles and caches the result', () => {
       ).toBeGreaterThanOrEqual(spacing)
   }
   expect(faceSamples(mesh)).toBe(samples)
+})
+
+it.each([
+  [150, 20],
+  [200, 20],
+  [201, 50],
+  [4000, 500],
+])('chooses the plate for a diagonal of %s mm', (diagonal, size) => {
+  expect(plateSize(diagonal)).toBe(size)
+})
+
+it('uses the diagonal in mm for a part in inches', () => {
+  expect(plateSize(Math.hypot(2, 3, 6) * 25.4)).toBe(20)
+})
+
+it('measures mean normals and rejects a cylindrical side face', () => {
+  expect(meanNormal(cube, 0)).toEqual({ normal: [0, 0, -1], flat: true })
+
+  const segments = 64
+  const positions: number[] = []
+  const indices: number[] = []
+  for (let i = 0; i < segments; i++) {
+    const a = (2 * Math.PI * i) / segments
+    const b = (2 * Math.PI * (i + 1)) / segments
+    const vertex = positions.length / 3
+    positions.push(
+      Math.cos(a),
+      Math.sin(a),
+      0,
+      Math.cos(b),
+      Math.sin(b),
+      0,
+      Math.cos(b),
+      Math.sin(b),
+      1,
+      Math.cos(a),
+      Math.sin(a),
+      1,
+    )
+    indices.push(vertex, vertex + 1, vertex + 2, vertex, vertex + 2, vertex + 3)
+  }
+  const cylinder: PartMesh = {
+    ...cube,
+    positions: new Float32Array(positions),
+    normals: new Float32Array(),
+    indices: new Uint32Array(indices),
+    triangleFace: new Uint32Array(indices.length / 3),
+    faceCount: 1,
+  }
+  expect(meanNormal(cylinder, 0).flat).toBe(false)
+})
+
+it('puts each cube face on the plate with its normal along -Z', () => {
+  for (let face = 0; face < cube.faceCount; face++) {
+    const { normal, flat } = meanNormal(cube, face)
+    expect(flat).toBe(true)
+    const placed = placeOnPlate(cube, normal.map((value) => -value) as [number, number, number])
+    const placedNormal = meanNormal(placed, face).normal
+    expect(placedNormal[0]).toBeCloseTo(0)
+    expect(placedNormal[1]).toBeCloseTo(0)
+    expect(placedNormal[2]).toBeCloseTo(-1)
+    for (let i = 0; i < placed.indices.length; i++) {
+      if (placed.triangleFace[i / 3] !== face) continue
+      expect(placed.positions[placed.indices[i]! * 3 + 2]).toBeCloseTo(0)
+    }
+  }
+})
+
+it('places the bracket on the plate without changing face ids', () => {
+  const mesh = toMesh(load_stl(new Uint8Array(readFileSync('assets/bracket.stl'))))
+  const length = Math.hypot(1, 2, 3)
+  const placed = placeOnPlate(mesh, [1 / length, 2 / length, 3 / length])
+  expect(bounds(placed.positions)[0][2]).toBeCloseTo(0)
+  expect(placed.faceIds).toBe(mesh.faceIds)
 })
 
 it('uses area-relative sample counts and is deterministic', () => {

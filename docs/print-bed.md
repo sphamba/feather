@@ -11,7 +11,7 @@ In the "Material & print" step, a small 3D scene replaces the list of the 6 axes
 | Curved face with no mean normal | If `‖Σ A n‖ < 0.5 Σ A` (for example a full cylinder), the face cannot go on the plate. The hover shows the text "This face is not flat enough to go on the plate." and a click does nothing |
 | Default                         | When a part is loaded: the usage -Z (the bottom in use) goes on the plate, so `printDirection = usageToPart([0, 0, 1], axes)`                                                               |
 | Change of the usage axes        | `printDirection` does not change (it is in the part frame)                                                                                                                                  |
-| Users of the value              | `makeSolveInput` and the safety factor (`docs/safety.md`) use `printDirection` with no conversion                                                                                           |
+| Users of the value              | The safety factor (`docs/safety.md`) uses `printDirection` with no conversion                                                                                                               |
 | Summary of the step             | "Face down: face 3" or "Printed with usage +Z up" when the direction is one of the 6 usage axes                                                                                             |
 
 ## 2. Scene
@@ -37,18 +37,18 @@ In the "Material & print" step, a small 3D scene replaces the list of the 6 axes
 
 ## 4. Implementation
 
-- [ ] `src/mesh.ts`: `plateSize(diagonalMm) -> cm`, `meanNormal(mesh, face) -> { normal, flat }`, `placeOnPlate(mesh, direction) -> PartMesh` (rotated, moved copy). Tests in `src/mesh.spec.ts`.
-- [ ] `src/viewer/viewer.ts`: option `{ plate: true }`, `setPlate(sizeMm)`, the plate mesh, the lines and the label. Shaders: reuse `mesh.*` and `line.*`.
-- [ ] `src/components/steps/MaterialStep.vue`: remove the `SegmentedControl` of the directions. Add the canvas, the hover text and the size label.
-- [ ] `src/stores/project.ts`: `printDirection`, the default on load, the summary. Remove `direction` and `DIRECTIONS`. Update the users (solve input, safety factor).
-- [ ] `PLAN.md` section 6.2: tick "click the face that touches the print bed" and "small preview of the part on a print bed". Remove the line of the 6 axes.
+- [x] `src/mesh.ts`: `plateSize(diagonalMm) -> cm`, `meanNormal(mesh, face) -> { normal, flat }`, `placeOnPlate(mesh, direction) -> PartMesh` (rotated, moved copy). Tests in `src/mesh.spec.ts`.
+- [x] `src/viewer/viewer.ts`: option `{ plate: true }`, `setPlate(sizeMm)`, the plate mesh, the lines and the label. Shaders: reuse `mesh.*` and `line.*`.
+- [x] `src/components/steps/MaterialStep.vue`: remove the `SegmentedControl` of the directions. Add the canvas, the hover text and the size label.
+- [x] `src/stores/project.ts`: `printDirection`, the default on load, the summary. Remove `direction` and `DIRECTIONS`. Update the users (solve input, safety factor).
+- [x] `PLAN.md` section 6.2: tick "click the face that touches the print bed" and "small preview of the part on a print bed". Remove the line of the 6 axes.
 
 ## 5. Tests
 
-- [ ] `plateSize`: 150 mm gives 20 cm, 200 mm gives 20 cm, 201 mm gives 50 cm, 4 m gives 500 cm. A part in inches uses the diagonal in mm.
-- [ ] `placeOnPlate`: on a cube, each face gives a mesh with this face at z = 0 and its normal along -Z. On the bracket, the lowest point is at z = 0 and the face ids are the same.
-- [ ] `meanNormal`: a flat face gives `flat = true`. The side face of a cylinder gives `flat = false`.
-- [ ] Store: a click on a face sets `printDirection = -n`. The default on load is the usage +Z. A change of the usage axes does not change `printDirection`. The solve input contains the same vector.
+- [x] `plateSize`: 150 mm gives 20 cm, 200 mm gives 20 cm, 201 mm gives 50 cm, 4 m gives 500 cm. A part in inches uses the diagonal in mm.
+- [x] `placeOnPlate`: on a cube, each face gives a mesh with this face at z = 0 and its normal along -Z. On the bracket, the lowest point is at z = 0 and the face ids are the same.
+- [x] `meanNormal`: a flat face gives `flat = true`. The side face of a cylinder gives `flat = false`.
+- [x] Store: a click on a face sets `printDirection = -n`. The default on load is the usage +Z. A change of the usage axes does not change `printDirection`.
 
 ## 6. Wave
 

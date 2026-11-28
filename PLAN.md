@@ -98,9 +98,8 @@ Core crate modules (`crates/core/src/`):
 
 ### 6.2 Print direction
 
-- [ ] Let the user click the face that touches the print bed. The plan is in `docs/print-bed.md`.
-- [ ] Let the user select a direction from the 6 axes (±X, ±Y, ±Z of the part).
-- [ ] Show a small preview of the part on a print bed, with layer lines.
+- [x] Let the user click the face that touches the print bed. The plan is in `docs/print-bed.md`.
+- [x] Show a small preview of the part on a print bed, with layer lines.
 - [ ] Show the layer lines as a texture on the part in the main viewer.
 
 ### 6.3 Infill and walls

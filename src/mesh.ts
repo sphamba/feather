@@ -68,6 +68,22 @@ export function faceAreas(mesh: PartMesh): FaceArea[] {
   return areas
 }
 
+export function meanNormal(
+  mesh: PartMesh,
+  face: number,
+): { normal: [number, number, number]; flat: boolean } {
+  const { area, vector } = faceAreas(mesh)[face] ?? { area: 0, vector: [0, 0, 0] }
+  const length = Math.hypot(...vector)
+  return {
+    normal: (length ? vector.map((value) => value / length) : [0, 0, 0]) as [
+      number,
+      number,
+      number,
+    ],
+    flat: area > 0 && length >= 0.5 * area,
+  }
+}
+
 export interface FaceSample {
   faceId: number
   position: [number, number, number]
@@ -239,4 +255,50 @@ export function bounds(positions: Float32Array): [number[], number[]] {
     hi[i % 3] = Math.max(hi[i % 3]!, v)
   })
   return [lo, hi]
+}
+
+export function plateSize(diagonalMm: number): number {
+  const target = Math.max(20, diagonalMm / 10)
+  const magnitude = 10 ** Math.floor(Math.log10(target))
+  return [1, 2, 5, 10].find((value) => value * magnitude >= target)! * magnitude
+}
+
+export function placeOnPlate(mesh: PartMesh, direction: [number, number, number]): PartMesh {
+  const d = direction.map((value) => value / Math.hypot(...direction))
+  const sine = Math.hypot(d[0]!, d[1]!)
+  const cosine = d[2]!
+  const axis = sine ? [d[1]! / sine, -d[0]! / sine, 0] : [1, 0, 0]
+  const rotate = (data: Float32Array) => {
+    const result = new Float32Array(data.length)
+    for (let i = 0; i < data.length; i += 3) {
+      const [x, y, z] = [data[i]!, data[i + 1]!, data[i + 2]!]
+      if (!sine) {
+        result[i] = x
+        result[i + 1] = cosine > 0 ? y : -y
+        result[i + 2] = cosine > 0 ? z : -z
+        continue
+      }
+      const dot = axis[0]! * x + axis[1]! * y
+      result[i] = x * cosine + axis[1]! * z * sine + axis[0]! * dot * (1 - cosine)
+      result[i + 1] = y * cosine - axis[0]! * z * sine + axis[1]! * dot * (1 - cosine)
+      result[i + 2] = z * cosine + (axis[0]! * y - axis[1]! * x) * sine
+    }
+    return result
+  }
+  const rotated = rotate(mesh.positions)
+  const [lo, hi] = bounds(rotated)
+  const offset = [-(lo[0]! + hi[0]!) / 2, -(lo[1]! + hi[1]!) / 2, -lo[2]!]
+  const move = (data: Float32Array) => {
+    for (let i = 0; i < data.length; i += 3)
+      for (let component = 0; component < 3; component++)
+        data[i + component] = data[i + component]! + offset[component]!
+    return data
+  }
+  return {
+    ...mesh,
+    positions: move(rotated),
+    normals: rotate(mesh.normals),
+    edgePositions: move(rotate(mesh.edgePositions)),
+    vertexPositions: move(rotate(mesh.vertexPositions)),
+  }
 }

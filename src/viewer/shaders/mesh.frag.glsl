@@ -2,6 +2,7 @@
 precision highp float;
 precision highp int;
 in vec3 vNormal;
+in vec3 vPosition;
 in float vScalar;
 flat in uint vEntityId;
 uniform vec3 uUp;
@@ -10,6 +11,9 @@ uniform sampler2D uColorMap;
 uniform bool uResult;
 uniform float uMax;
 uniform int uBands;
+uniform bool uPlate;
+uniform float uPlateSize;
+uniform sampler2D uLabel;
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 normal;
 
@@ -20,6 +24,12 @@ void main() {
   vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
   float light = clamp(0.4 + 0.6 * dot(n, uUp) + 0.35 * n.x, 0.0, 1.0);
   vec3 base = mix(SHADED, LIT, light);
+  if (uPlate) {
+    base *= vec3(0.114, 0.129, 0.149);
+    vec2 uv = (vPosition.xy / uPlateSize + vec2(0.46)) / vec2(0.36, 0.08);
+    if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0))))
+      base = mix(base, vec3(1.0), texture(uLabel, uv).a);
+  }
   if (uResult) {
     float value = clamp(vScalar / max(uMax, 1e-20), 0.0, 1.0);
     if (uBands > 0) {
@@ -30,7 +40,7 @@ void main() {
   }
   ivec2 size = textureSize(uEntityState, 0);
   ivec2 coord = ivec2(int(vEntityId % uint(size.x)), int(vEntityId / uint(size.x)));
-  uint state = texelFetch(uEntityState, coord, 0).r;
+  uint state = uPlate ? 0u : texelFetch(uEntityState, coord, 0).r;
   vec3 tint = state == 2u ? vec3(0.95, 0.45, 0.12)
     : state == 3u ? vec3(0.118, 0.620, 0.416)
     : state == 4u ? vec3(0.890, 0.659, 0.106)

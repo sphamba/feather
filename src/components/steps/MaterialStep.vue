@@ -1,11 +1,99 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { DIRECTIONS, FILAMENTS, fmt, PATTERNS, useProjectStore } from '@/stores/project'
-import SegmentedControl from '../SegmentedControl.vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { meanNormal, placeOnPlate, plateSize } from '@/mesh'
+import { FILAMENTS, fmt, PATTERNS, UNITS, useProjectStore } from '@/stores/project'
+import { Viewer } from '@/viewer/viewer'
+
+type Vector = [number, number, number]
 
 const p = useProjectStore()
-const directions = DIRECTIONS.map((d) => [d, d] as const)
 const selected = computed(() => FILAMENTS.find((f) => f.id === p.filament))
+const canvas = useTemplateRef('canvas')
+const hover = ref<number | null>(null)
+const hoverText = computed(() => {
+  if (hover.value === null || !p.part) return ''
+  return meanNormal(p.part.mesh, hover.value).flat
+    ? 'Click to put this face on the plate.'
+    : 'This face is not flat enough to go on the plate.'
+})
+const plateCm = computed(() =>
+  p.part ? plateSize(Math.hypot(...p.part.size) * UNITS[p.unit]) : 20,
+)
+let viewer: Viewer | undefined
+let frame = 0
+let current = [...p.printDirection] as Vector
+const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+
+function show(direction: Vector, preserveCamera = true) {
+  if (p.part) viewer?.setMesh(placeOnPlate(p.part.mesh, direction), preserveCamera)
+}
+
+function turnDirection(a: Vector, b: Vector, t: number): Vector {
+  if (t === 1) return b
+  const dot = a.reduce((sum, value, axis) => sum + value * b[axis]!, 0)
+  if (dot < -0.9999) {
+    const cross: Vector = Math.abs(a[0]) < 0.9 ? [0, -a[2], a[1]] : [a[2], 0, -a[0]]
+    const length = Math.hypot(...cross)
+    return a.map(
+      (value, axis) =>
+        value * Math.cos(Math.PI * t) + (cross[axis]! / length) * Math.sin(Math.PI * t),
+    ) as Vector
+  }
+  const vector = a.map((value, axis) => value * (1 - t) + b[axis]! * t) as Vector
+  const length = Math.hypot(...vector) || 1
+  return vector.map((value) => value / length) as Vector
+}
+
+onMounted(() => {
+  viewer = new Viewer(
+    canvas.value!,
+    (target) => {
+      if (target?.type === 'face') p.setPrintFace(target.id)
+    },
+    () => {},
+    {
+      plate: true,
+      onHover: (target) => (hover.value = target?.type === 'face' ? target.id : null),
+    },
+  )
+  viewer.setPlate(plateCm.value * 10)
+  viewer.setPicking(true)
+  show(current, false)
+})
+onBeforeUnmount(() => {
+  cancelAnimationFrame(frame)
+  viewer?.dispose()
+})
+watch(
+  () => p.part?.mesh,
+  () => {
+    cancelAnimationFrame(frame)
+    current = [...p.printDirection]
+    show(current, false)
+  },
+)
+watch(plateCm, (size) => viewer?.setPlate(size * 10))
+watch(
+  () => p.printDirection,
+  (value) => {
+    cancelAnimationFrame(frame)
+    const start = [...current] as Vector
+    const end = [...value] as Vector
+    if (reduced.matches) {
+      current = end
+      show(current)
+      return
+    }
+    const began = performance.now()
+    const animate = (now: number) => {
+      const t = Math.min(1, (now - began) / 300)
+      current = turnDirection(start, end, t)
+      show(current)
+      if (t < 1) frame = requestAnimationFrame(animate)
+    }
+    frame = requestAnimationFrame(animate)
+  },
+)
 </script>
 
 <template>
@@ -36,8 +124,11 @@ const selected = computed(() => FILAMENTS.find((f) => f.id === p.filament))
   </div>
   <div class="field">
     <span class="label">Print direction</span>
-    <p class="help">Direction from the print bed to the nozzle, in the usage axes.</p>
-    <SegmentedControl v-model="p.direction" :options="directions" label="Print direction" />
+    <p class="help">Click a face to put it on the plate. Drag to turn the view.</p>
+    <div class="plate-scene">
+      <canvas ref="canvas" aria-hidden="true" />
+      <p v-if="hoverText" class="plate-hover">{{ hoverText }}</p>
+    </div>
   </div>
   <div class="field">
     <label class="label" for="infill">Infill</label>
@@ -72,6 +163,32 @@ const selected = computed(() => FILAMENTS.find((f) => f.id === p.filament))
 </template>
 
 <style scoped>
+.plate-scene {
+  position: relative;
+  width: 100%;
+  height: 220px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.plate-scene canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+.plate-hover {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  font-size: 12px;
+  pointer-events: none;
+}
 .chips {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
