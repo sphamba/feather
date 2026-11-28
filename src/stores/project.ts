@@ -1,12 +1,15 @@
 import { defineStore } from 'pinia'
 import { computed, markRaw, reactive, ref, toRaw, watch } from 'vue'
 import {
+  cancelBuckling,
   cancelSolve,
+  checkBuckling as checkBucklingPart,
   loadStl,
   meshPart,
   refinePart,
   simplifyPart,
   solvePart,
+  type BucklingData,
   type GeneratedMesh,
   type PartMesh,
   type SolveInput,
@@ -674,6 +677,7 @@ export const useProjectStore = defineStore('project', () => {
   let simplifyId = 0
   let meshId = 0
   let solveId = 0
+  let bucklingId = 0
 
   const volumeMesh = ref<GeneratedMesh | null>(null)
   const meshing = ref(false)
@@ -685,6 +689,37 @@ export const useProjectStore = defineStore('project', () => {
   const meshWarnings = computed(() => volumeMesh.value?.warnings ?? [])
   const solve = reactive({ running: false, progress: 0, stage: '', error: '' })
   const result = ref<Result | null>(null)
+  const workerHasResult = ref(false)
+  const buckling = ref<BucklingData | null>(null)
+  const bucklingMode = ref<number | null>(null)
+  watch(
+    buckling,
+    (value) => {
+      const selected = bucklingMode.value
+      if (
+        value?.modes.length &&
+        selected !== null &&
+        Number.isFinite(value.factors[selected]) &&
+        value.factors[selected]! > 0
+      )
+        return
+      const index = value?.modes.length
+        ? value.factors.findIndex((factor) => Number.isFinite(factor) && factor > 0)
+        : -1
+      bucklingMode.value = index < 0 ? null : index
+    },
+    { immediate: true, flush: 'sync' },
+  )
+  const bucklingCheck = reactive({ running: false, progress: 0, stage: '', error: '' })
+  const canCheckBuckling = computed(
+    () =>
+      result.value !== null &&
+      workerHasResult.value &&
+      !outdated.value &&
+      !solve.running &&
+      !meshing.value &&
+      !bucklingCheck.running,
+  )
   const study = ref<StudyEntry[]>([])
   const studyStarted = computed(() => study.value.length >= 2)
   const outdated = ref(false)
@@ -718,6 +753,21 @@ export const useProjectStore = defineStore('project', () => {
       : `Face down: face ${printFace.value + 1}`
   })
   const verdict = computed(() => (result.value ? safetyVerdict(result.value.minSafetyFactor) : ''))
+  const failureText = computed(() => {
+    if (!result.value) return ''
+    const lambda = buckling.value?.factors[0]
+    if (lambda !== undefined && lambda > 0 && lambda < result.value.minSafetyFactor)
+      return `. At ${fmt(lambda)}× the load, the part buckles first.`
+    const mode =
+      result.value.weakestCause === 'infill'
+        ? 'the infill fails'
+        : result.value.weakestCause === 'layers'
+          ? 'the layers separate'
+          : 'the material yields'
+    return result.value.minSafetyFactor < 1
+      ? `: ${mode}.`
+      : `. At ${fmt(result.value.minSafetyFactor)}× the load, ${mode} first.`
+  })
   const partVolume = computed(
     () => (part.value ? surfaceVolume(part.value.mesh) : 0) * UNITS[unit.value] ** 3,
   )
@@ -909,13 +959,26 @@ export const useProjectStore = defineStore('project', () => {
     })
   }
 
+  function clearBuckling() {
+    bucklingId++
+    buckling.value = null
+    bucklingMode.value = null
+    if (bucklingCheck.running) {
+      workerHasResult.value = false
+      cancelBuckling()
+    }
+    Object.assign(bucklingCheck, { running: false, progress: 0, stage: '', error: '' })
+  }
+
   function clearResultAndStudy() {
     result.value = null
+    clearBuckling()
     study.value = []
     outdated.value = false
     refinedFrom.value = null
     solveId++
     if (solve.running) {
+      workerHasResult.value = false
       cancelSolve()
       Object.assign(solve, { running: false, progress: 0, stage: '', error: '' })
     }
@@ -942,6 +1005,7 @@ export const useProjectStore = defineStore('project', () => {
     if (studyStarted.value) {
       if (!(await confirmStudyDelete())) return
       result.value = null
+      clearBuckling()
       study.value = []
       outdated.value = false
       refinedFrom.value = null
@@ -965,6 +1029,7 @@ export const useProjectStore = defineStore('project', () => {
       })
       if (id !== meshId) return
       volumeMesh.value = markRaw(mesh)
+      workerHasResult.value = false
       meshProgress.value = 1
       refinedFrom.value = null
     } catch (e) {
@@ -1130,7 +1195,8 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function runSolve(addToStudy = false) {
-    if (!canSolve.value || solve.running || meshing.value) return
+    if (!canSolve.value || solve.running || meshing.value || bucklingCheck.running) return
+    clearBuckling()
     const id = ++solveId
     Object.assign(solve, {
       running: true,
@@ -1224,6 +1290,7 @@ export const useProjectStore = defineStore('project', () => {
       const entry = studyEntry(nextResult, previous)
       study.value = addToStudy ? [...study.value, entry] : [entry]
       result.value = nextResult
+      workerHasResult.value = true
       if (studyStarted.value) snapshot = takeSnapshot()
       Object.assign(solve, { progress: 1, stage: 'Done' })
       outdated.value = false
@@ -1240,8 +1307,16 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function refine() {
-    if (!canSolve.value || !result.value || !volumeMesh.value || meshing.value || solve.running)
+    if (
+      !canSolve.value ||
+      !result.value ||
+      !volumeMesh.value ||
+      meshing.value ||
+      solve.running ||
+      bucklingCheck.running
+    )
       return
+    clearBuckling()
     const id = ++meshId
     const oldNodeCount = volumeMesh.value.nodeCount
     step.value = 3
@@ -1279,8 +1354,39 @@ export const useProjectStore = defineStore('project', () => {
     else if (result.value) volumeMesh.value = result.value.mesh
   }
 
+  async function checkBuckling() {
+    if (!canCheckBuckling.value) return
+    const id = ++bucklingId
+    buckling.value = null
+    Object.assign(bucklingCheck, { running: true, progress: 0, stage: '', error: '' })
+    try {
+      const checked = await checkBucklingPart(3, (stage, _iteration, residual) => {
+        if (id !== bucklingId) return
+        bucklingCheck.stage = stage
+        bucklingCheck.progress = Number.isFinite(residual)
+          ? residual <= 0
+            ? 1
+            : Math.min(1, Math.max(0, -Math.log10(residual) / 4))
+          : 0
+      })
+      if (id !== bucklingId) return
+      buckling.value = markRaw(checked)
+      Object.assign(bucklingCheck, { progress: 1, stage: 'Done' })
+    } catch (e) {
+      if (id === bucklingId && !(e instanceof Error && e.name === 'AbortError'))
+        bucklingCheck.error = `The buckling check failed: ${e instanceof Error ? e.message : e}.`
+    } finally {
+      if (id === bucklingId) bucklingCheck.running = false
+    }
+  }
+
+  function stopBuckling() {
+    clearBuckling()
+  }
+
   function stopSolve() {
     solveId++
+    workerHasResult.value = false
     cancelSolve()
     Object.assign(solve, { running: false, progress: 0, stage: '', error: '' })
     outdated.value = false
@@ -1393,6 +1499,7 @@ export const useProjectStore = defineStore('project', () => {
     strengthXY,
     strengthZ,
     verdict,
+    failureText,
     supports,
     loads,
     selection,
@@ -1408,6 +1515,10 @@ export const useProjectStore = defineStore('project', () => {
     meshWarnings,
     solve,
     result,
+    buckling,
+    bucklingMode,
+    bucklingCheck,
+    canCheckBuckling,
     study,
     studyStarted,
     outdated,
@@ -1444,6 +1555,8 @@ export const useProjectStore = defineStore('project', () => {
     updateLoad,
     runSolve,
     refine,
+    checkBuckling,
+    stopBuckling,
     stopSolve,
   }
 })

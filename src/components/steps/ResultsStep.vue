@@ -5,6 +5,40 @@ import ConvergenceChart from '../ConvergenceChart.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 
 const p = useProjectStore()
+const buckling = computed(() => p.buckling)
+const bucklingCheck = computed(() => p.bucklingCheck)
+const bucklingMode = computed({
+  get: () => String((p.bucklingMode ?? 0) + 1),
+  set: (value: string) => {
+    p.bucklingMode = Number(value) - 1
+  },
+})
+const bucklingModes = computed(() => {
+  const modes: (readonly [string, string])[] = []
+  buckling.value?.factors.forEach((factor, index) => {
+    if (Number.isFinite(factor) && factor > 0) {
+      const value = String(index + 1)
+      modes.push([value, value])
+    }
+  })
+  return modes
+})
+const bucklingFactor = computed(() => {
+  const factor = buckling.value?.factors.find((value) => Number.isFinite(value) && value > 0)
+  return factor === undefined ? null : factor
+})
+const hasBucklingMode = computed(
+  () => (buckling.value?.modes.length ?? 0) > 0 && bucklingModes.value.length > 0,
+)
+const bucklingClass = computed(() =>
+  bucklingFactor.value === null
+    ? 'safe'
+    : bucklingFactor.value < 1
+      ? 'fail'
+      : bucklingFactor.value <= 3
+        ? 'near'
+        : 'safe',
+)
 const axes = [
   ['x', 'X'],
   ['y', 'Y'],
@@ -25,18 +59,6 @@ const colorMode = computed<'continuous' | 'bands'>({
   },
 })
 const refineLimited = computed(() => p.meshWarnings.includes('The mesh is at the size limit.'))
-const failureText = computed(() => {
-  if (!p.result) return ''
-  const mode =
-    p.result.weakestCause === 'infill'
-      ? 'the infill fails'
-      : p.result.weakestCause === 'layers'
-        ? 'the layers separate'
-        : 'the material yields'
-  return p.result.minSafetyFactor < 1
-    ? `: ${mode}.`
-    : `. At ${fmt(p.result.minSafetyFactor)}× the load, ${mode} first.`
-})
 const safetyClass = computed(() =>
   !p.result || p.result.minSafetyFactor >= 2
     ? 'safe'
@@ -58,8 +80,45 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
           </div>
           <button class="btn ghost small" @click="showWeakPoint">Show</button>
         </div>
-        <p><b>{{ p.verdict }}</b>{{ failureText }}</p>
+        <p><b>{{ p.verdict }}</b>{{ p.failureText }}</p>
       </div>
+      <p v-if="buckling" class="buckling-result" :class="bucklingClass" role="status">
+        <template v-if="bucklingFactor !== null">
+          Buckling at {{ fmt(bucklingFactor) }}× the load.
+          <template v-if="bucklingFactor < 1"
+            >The part buckles before it gets to this load.</template
+          >
+          <template v-else-if="bucklingFactor <= 3">
+            Real parts buckle at a lower load than this value (small defects). Keep a margin of at
+            least 3.
+          </template>
+        </template>
+        <template v-else>No buckling under this load.</template>
+      </p>
+      <button
+        v-if="p.canCheckBuckling && !buckling"
+        class="btn ghost"
+        type="button"
+        @click="p.checkBuckling()"
+      >
+        Check buckling
+      </button>
+      <template v-if="bucklingCheck.running">
+        <div
+          class="bar"
+          role="progressbar"
+          :aria-valuenow="Math.round(bucklingCheck.progress * 100)"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
+          <i :style="{ width: `${bucklingCheck.progress * 100}%` }" />
+        </div>
+        <div class="row">
+          <p class="help" role="status">{{ bucklingCheck.stage }}</p>
+          <button class="btn ghost small" type="button" @click="p.stopBuckling()">Stop</button>
+        </div>
+      </template>
+      <p v-if="bucklingCheck.error" class="error" role="alert">{{ bucklingCheck.error }}</p>
       <p v-if="p.outdated" class="help" role="status">Outdated: a new simulation is in progress.</p>
       <dl class="stats">
         <div>
@@ -73,8 +132,14 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       </dl>
     </div>
     <div class="field">
-      <span class="label">Show</span>
-      <SegmentedControl v-model="p.field" :options="fields" label="Show" />
+      <template v-if="hasBucklingMode">
+        <span class="label">Buckling mode</span>
+        <SegmentedControl v-model="bucklingMode" :options="bucklingModes" label="Buckling mode" />
+      </template>
+      <template v-else>
+        <span class="label">Show</span>
+        <SegmentedControl v-model="p.field" :options="fields" label="Show" />
+      </template>
       <div class="row">
         <span class="help">Color scale</span>
         <SegmentedControl v-model="colorMode" :options="colorModes" label="Color scale" />
@@ -83,7 +148,7 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
         <label class="help" for="bands">Number of bands: {{ p.bands }}</label>
         <input id="bands" v-model.number="p.bands" type="range" min="2" max="20" step="1" />
       </div>
-      <div class="row">
+      <div v-if="!hasBucklingMode" class="row">
         <label class="help" for="scale">Deformation scale</label>
         <input id="scale" v-model.number="p.scale" type="range" min="1" max="20" />
         <output for="scale">{{ p.scale }}×</output>
@@ -157,14 +222,36 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
   border: 1px solid currentColor;
   border-radius: 10px;
 }
-.safety.safe {
+.safety.safe,
+.buckling-result.safe {
   color: var(--safe);
 }
-.safety.near {
+.safety.near,
+.buckling-result.near {
   color: var(--warn);
 }
-.safety.fail {
+.safety.fail,
+.buckling-result.fail {
   color: var(--fail);
+}
+.buckling-result {
+  margin: 0;
+  font-size: 14px;
+}
+.bar {
+  height: 8px;
+  background: var(--soft);
+  border-radius: 99px;
+  overflow: hidden;
+}
+.bar i {
+  display: block;
+  height: 100%;
+  background: var(--filament);
+  transition: width 0.3s;
+}
+.row .help {
+  flex: 1;
 }
 .summary {
   display: flex;

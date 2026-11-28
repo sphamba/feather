@@ -1,3 +1,4 @@
+import type { BucklingData } from '@/core'
 import { bounds, type GeneratedMesh, type PartMesh } from '@/mesh'
 import {
   identityRotation,
@@ -52,6 +53,32 @@ const cross3 = (a: ArrayLike<number>, b: ArrayLike<number>): Vector3 => [
   a[2]! * b[0]! - a[0]! * b[2]!,
   a[0]! * b[1]! - a[1]! * b[0]!,
 ]
+
+export function normalizedBucklingMode(result: BucklingData, mode: number, diagonal: number) {
+  const count = result.factors.length
+  if (!count || mode < 0 || mode >= count || result.modes.length % count !== 0) return null
+  const factor = result.factors[mode]!
+  if (!Number.isFinite(factor) || factor <= 0) return null
+  const length = result.modes.length / count
+  if (length % 3 !== 0) return null
+  const source = result.modes.subarray(mode * length, (mode + 1) * length)
+  let sourceMax = 0
+  for (let i = 0; i < length; i += 3)
+    sourceMax = Math.max(sourceMax, Math.hypot(source[i]!, source[i + 1]!, source[i + 2]!))
+  const scale = sourceMax > 0 && diagonal > 0 ? (0.1 * diagonal) / sourceMax : 0
+  const displacement = new Float32Array(length)
+  const scalar = new Float32Array(length / 3)
+  for (let i = 0; i < length; i += 3) {
+    for (let axis = 0; axis < 3; axis++) displacement[i + axis] = source[i + axis]! * scale
+    scalar[i / 3] = Math.hypot(displacement[i]!, displacement[i + 1]!, displacement[i + 2]!)
+  }
+  return { displacement, scalar, max: sourceMax * scale }
+}
+
+type ActiveBuckling = NonNullable<ReturnType<typeof normalizedBucklingMode>> & {
+  result: BucklingData
+  mode: number
+}
 
 function rayTriangle(
   origin: ArrayLike<number>,
@@ -272,7 +299,11 @@ export class Viewer {
   private clip = new Float32Array(4)
   private field: ResultField = 'stress'
   private fieldMax = 1
+  private resultMax = 1
   private deformation = 0
+  private buckling: ActiveBuckling | null = null
+  private bucklingStarted = 0
+  private reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
   private bands = 0
   private colorMap: WebGLTexture
   private resultMarker?: {
@@ -613,8 +644,8 @@ export class Viewer {
       const gl = this.gl
       gl.bindVertexArray(surface.vaos[0]!)
       for (const [location, data, size] of [
-        [3, fields.displacement, 3],
-        [4, fields[this.field], 1],
+        [3, this.buckling?.displacement ?? fields.displacement, 3],
+        [4, this.buckling?.scalar ?? fields[this.field], 1],
       ] as const) {
         const buffer = gl.createBuffer()
         gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
@@ -629,9 +660,10 @@ export class Viewer {
   }
 
   setField(field: ResultField, max: number) {
-    if (this.field === field && this.fieldMax === max) return
+    if (this.field === field && this.resultMax === max) return
     this.field = field
-    this.fieldMax = max
+    this.resultMax = max
+    this.fieldMax = this.buckling?.max ?? max
     this.capStale = true
     const gl = this.gl
     gl.bindTexture(GL.TEXTURE_2D, this.colorMap)
@@ -649,9 +681,43 @@ export class Viewer {
     const buffer = this.volumeMesh?.resultBuffers[1]
     if (buffer && this.resultFields) {
       gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
-      gl.bufferData(GL.ARRAY_BUFFER, this.resultFields[field], GL.DYNAMIC_DRAW)
+      gl.bufferData(
+        GL.ARRAY_BUFFER,
+        this.buckling?.scalar ?? this.resultFields[field],
+        GL.DYNAMIC_DRAW,
+      )
     }
     this.request()
+  }
+
+  setBuckling(result: BucklingData | null, mode = 0) {
+    if (result === this.buckling?.result && mode === this.buckling.mode) return
+    const box = this.partBox
+    const diagonal = box ? Math.hypot(...box[0].map((value, axis) => box[1][axis]! - value)) : 0
+    const normalized = result ? normalizedBucklingMode(result, mode, diagonal) : null
+    this.buckling = result && normalized ? { result, mode, ...normalized } : null
+    this.bucklingStarted = performance.now()
+    this.fieldMax = this.buckling?.max ?? this.resultMax
+    this.capStale = true
+    const buffers = this.volumeMesh?.resultBuffers
+    if (this.resultFields && buffers?.length === 2) {
+      const gl = this.gl
+      for (const [buffer, data] of [
+        [buffers[0], this.buckling?.displacement ?? this.resultFields.displacement],
+        [buffers[1], this.buckling?.scalar ?? this.resultFields[this.field]],
+      ] as const) {
+        gl.bindBuffer(GL.ARRAY_BUFFER, buffer!)
+        gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
+      }
+    }
+    this.request()
+  }
+
+  private displayDeformation() {
+    if (!this.buckling) return this.deformation
+    if (this.reducedMotion.matches) return 1
+    const time = ((performance.now() - this.bucklingStarted) / 1600) * Math.PI * 2
+    return 0.5 - 0.5 * Math.cos(time)
   }
 
   setDeformation(k: number) {
@@ -1021,6 +1087,12 @@ export class Viewer {
   private updateCap() {
     this.capStale = false
     if (!this.slice) return
+    if (this.buckling) {
+      const gpu = this.ensureSliceGpu()
+      gpu.capCount = 0
+      gpu.capPositions = new Float32Array()
+      return
+    }
     const started = performance.now()
     const { settings, result, rotation } = this.slice
     const values = new Float32Array(result.volumeDisplacement.length / 3)
@@ -1052,7 +1124,7 @@ export class Viewer {
       result.volumeDisplacement,
       usageToPart(origin, rotation),
       partNormal,
-      this.deformation,
+      this.displayDeformation(),
     )
     const normals = new Float32Array(cap.positions.length)
     for (let i = 0; i < normals.length; i += 3) normals.set(partNormal, i)
@@ -1172,6 +1244,7 @@ export class Viewer {
       this.updateArrows()
     if (this.sliceStale) this.updateSlicePlane()
     if (this.capStale && (!this.sliceDragging || !this.sliceSlow)) this.updateCap()
+    const deformation = this.displayDeformation()
 
     const [color, normal, depth, ao0, ao1] = targets.textures
     const [main, aoFbo0, aoFbo1, msaa] = targets.framebuffers
@@ -1225,7 +1298,7 @@ export class Viewer {
     gl.uniformMatrix4fv(u.uView!, false, partView)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
     gl.uniform3f(u.uUp!, view[8]!, view[9]!, view[10]!)
-    gl.uniform1f(u.uDeformation!, this.deformation)
+    gl.uniform1f(u.uDeformation!, deformation)
     gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
     gl.uniform1i(u.uPlate!, 0)
     gl.uniform1i(u.uXray!, 0)
@@ -1246,7 +1319,7 @@ export class Viewer {
     gl.uniformMatrix4fv(u.uView!, false, partView)
     gl.uniform1i(u.uPlate!, 0)
     gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
-    gl.uniform1f(u.uDeformation!, this.deformation)
+    gl.uniform1f(u.uDeformation!, deformation)
     gl.uniform1i(u.uCap!, 0)
     this.clipUniforms(u, !!this.slice)
     gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
@@ -1312,7 +1385,7 @@ export class Viewer {
         gl.bindVertexArray(mesh.vaos[2]!)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
       }
-      if (this.resultMarker) {
+      if (this.resultMarker && !this.buckling) {
         const hidden =
           !!this.slice && dot(this.resultMarker.position, this.clip) + this.clip[3]! > 0
         if (hidden) gl.disable(GL.DEPTH_TEST)
@@ -1369,7 +1442,7 @@ export class Viewer {
         gl.uniform1i(u.uCap!, 0)
         this.clipUniforms(u, !!this.slice)
         gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
-        gl.uniform1f(u.uDeformation!, this.deformation)
+        gl.uniform1f(u.uDeformation!, deformation)
         gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
         gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
         gl.uniform1i(u.uXray!, 0)
@@ -1442,9 +1515,10 @@ export class Viewer {
     gl.viewport(0, 0, w, h)
     use(p.composite, { uColor: color!, uAo: ao0! })
     gl.drawArrays(GL.TRIANGLES, 0, 3)
-    const markerPosition = this.resultMarker
-      ? partToUsage(this.resultMarker.position, this.rotation)
-      : null
+    const markerPosition =
+      this.resultMarker && !this.buckling
+        ? partToUsage(this.resultMarker.position, this.rotation)
+        : null
     this.onMarkerMove(
       markerPosition
         ? this.camera.project(markerPosition, this.canvas.clientWidth, this.canvas.clientHeight)
@@ -1482,6 +1556,7 @@ export class Viewer {
       }
       this.options.onOverlay?.({ box, gizmo: gizmoAxes(view) })
     }
+    if (this.buckling && !this.reducedMotion.matches) this.request()
   }
 
   private updateArrows() {
@@ -1627,7 +1702,7 @@ export class Viewer {
     gl.useProgram(p.pickFace.program)
     gl.uniformMatrix4fv(u.uView!, false, partView)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
-    gl.uniform1f(u.uDeformation!, this.deformation)
+    gl.uniform1f(u.uDeformation!, this.displayDeformation())
     gl.uniform1ui(u.uType!, 0)
     gl.bindVertexArray(mesh.vaos[0]!)
     gl.drawElements(GL.TRIANGLES, mesh.indexCount, GL.UNSIGNED_INT, 0)
@@ -1696,6 +1771,14 @@ export class Viewer {
       this.lost = true
       cancelAnimationFrame(this.frame)
     })
+    this.reducedMotion.addEventListener(
+      'change',
+      () => {
+        this.bucklingStarted = performance.now()
+        this.request()
+      },
+      { signal },
+    )
     on('contextmenu', (e) => e.preventDefault())
     on('dblclick', () => {
       this.setHover(null)

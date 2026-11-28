@@ -86,6 +86,26 @@ it('sets the clip plane in the part frame and flips its sign with Swap side', as
   expect(gl.uniform4fv).toHaveBeenLastCalledWith(uniforms.uClip, new Float32Array([-1, 0, 0, 2]))
 })
 
+it('normalizes the selected buckling mode and uses its magnitude as the scalar', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { normalizedBucklingMode } = await import('./viewer')
+  const mode = normalizedBucklingMode(
+    {
+      factors: new Float64Array([2, 4]),
+      modes: new Float32Array([0, 1, 0, 0, 0, 0, 3, 4, 0, 0, 0, 0]),
+    },
+    1,
+    20,
+  )!
+
+  expect(mode.displacement[0]).toBeCloseTo(1.2)
+  expect(mode.displacement[1]).toBeCloseTo(1.6)
+  expect(mode.displacement[2]).toBe(0)
+  expect(Array.from(mode.scalar)).toEqual([2, 0])
+  expect(mode.max).toBe(2)
+})
+
 it('computes highlight centers from face, edge and vertex render positions', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', vi.fn<() => void>())

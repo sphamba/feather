@@ -27,6 +27,7 @@ const viewer = vi.hoisted(() => {
     setSupportsAndLoads() {}
     setOpenFaces() {}
     setResult() {}
+    setBuckling() {}
     setDeformation() {}
     setResultMarker() {}
     setSlice() {}

@@ -44,8 +44,8 @@ A part with compression in thin walls or slender columns can buckle at a load be
 - [x] `crates/core/src/fem/geometric.rs`: `K_σ` for the TET10 and the TRI6 membrane, assembled in the existing BSR pattern.
 - [x] `crates/core/src/solver/lobpcg.rs`: LOBPCG for the largest eigenvalues of `(A, B)` with a preconditioner, with the constraint projection.
 - [x] `crates/core/src/fem/buckling.rs`: the frozen constraints, the call of LOBPCG, `λ = 1 / θ`, the mode normalization.
-- [ ] `src/stores/project.ts`: `buckling: { factors, modes } | null`, `checkBuckling()`, the clear.
-- [ ] `src/components/steps/ResultsStep.vue`, `src/viewer/viewer.ts`: the button, the line, the mode field and the animation.
+- [x] `src/stores/project.ts`: `buckling: { factors, modes } | null`, `checkBuckling()`, the clear.
+- [x] `src/components/steps/ResultsStep.vue`, `src/viewer/viewer.ts`: the button, the line, the mode field and the animation.
 
 ## 6. Tests
 
@@ -56,7 +56,7 @@ A part with compression in thin walls or slender columns can buckle at a load be
 - [x] A bar in tension gives no positive `λ`.
 - [x] Twice the load gives half the `λ`.
 - [x] A column with a resting face at the bottom (contact) gives the same `λ` as the fixed case with a bilateral bottom face, within 1 %.
-- [ ] Store: `checkBuckling` sets `buckling`. A change of a load clears it. The summary gives buckling first when `λ` is less than the safety factor.
+- [x] Store: `checkBuckling` sets `buckling`. A change of a load clears it. The summary gives buckling first when `λ` is less than the safety factor.
 
 ## 7. Waves
 

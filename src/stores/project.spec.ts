@@ -3,7 +3,7 @@ import { initSync, load_stl } from '@wasm'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { isReactive, nextTick } from 'vue'
-import type { SolutionData, SolveInput } from '@/core'
+import type { BucklingData, SolutionData, SolveInput } from '@/core'
 import type { ConfirmOptions } from '@/dialog'
 import { identityRotation, partToUsage, type Rotation } from '@/orientation'
 import {
@@ -41,7 +41,15 @@ const core = vi.hoisted(() => ({
         onProgress?: (stage: string, iteration: number, residual: number) => void,
       ) => Promise<SolutionData>
     >(),
+  checkBuckling:
+    vi.fn<
+      (
+        modes: number,
+        onProgress?: (stage: string, iteration: number, residual: number) => void,
+      ) => Promise<BucklingData>
+    >(),
   cancelSolve: vi.fn<() => void>(),
+  cancelBuckling: vi.fn<() => void>(),
   askConfirm: vi.fn<(options: ConfirmOptions) => Promise<boolean>>(),
 }))
 
@@ -54,7 +62,9 @@ vi.mock('@/core', () => {
     refinePart: core.refinePart,
     simplifyPart: core.simplifyPart,
     solvePart: core.solvePart,
+    checkBuckling: core.checkBuckling,
     cancelSolve: core.cancelSolve,
+    cancelBuckling: core.cancelBuckling,
   }
 })
 
@@ -66,7 +76,9 @@ beforeEach(() => {
   core.refinePart.mockReset()
   core.simplifyPart.mockReset()
   core.solvePart.mockReset()
+  core.checkBuckling.mockReset()
   core.cancelSolve.mockReset()
+  core.cancelBuckling.mockReset()
   core.askConfirm.mockReset()
 })
 
@@ -846,6 +858,111 @@ it('solves only when the setup is complete, and clears the result on change', as
   expect(p.result).toBeNull()
 })
 
+it('checks buckling, gives an earlier buckling failure first and clears on a load change', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  const checked = {
+    factors: new Float64Array([0.5, 2, 3]),
+    modes: new Float32Array(9),
+  }
+  core.checkBuckling.mockImplementation(async (_modes, onProgress) => {
+    onProgress?.('Assembly', 0, Number.NaN)
+    expect(p.bucklingCheck).toMatchObject({ running: true, progress: 0, stage: 'Assembly' })
+    onProgress?.('Mode 1 of 3', 50, 0.01)
+    expect(p.bucklingCheck).toMatchObject({ progress: 0.5, stage: 'Mode 1 of 3' })
+    return checked
+  })
+
+  await p.checkBuckling()
+
+  expect(core.checkBuckling).toHaveBeenCalledWith(3, expect.any(Function))
+  expect(p.buckling).toBe(checked)
+  expect(p.bucklingMode).toBe(0)
+  expect(p.bucklingCheck).toMatchObject({ running: false, progress: 1, stage: 'Done', error: '' })
+  expect(p.result!.minSafetyFactor).toBeGreaterThan(0.5)
+  expect(p.failureText).toBe('. At 0.5× the load, the part buckles first.')
+
+  p.bucklingMode = 2
+  p.updateLoad(p.loads[0]!.id, { vector: [0, 0, -2] })
+  await nextTick()
+  expect(p.result).toBeNull()
+  expect(p.buckling).toBeNull()
+  expect(p.bucklingMode).toBeNull()
+})
+
+it('selects a valid buckling mode and clears it when no mode field is available', () => {
+  const p = useProjectStore()
+  expect(p.bucklingMode).toBeNull()
+
+  p.buckling = {
+    factors: new Float64Array([Number.NaN, -1, 0, 4]),
+    modes: new Float32Array(12),
+  }
+  expect(p.bucklingMode).toBe(3)
+
+  p.buckling = {
+    factors: new Float64Array([Number.POSITIVE_INFINITY, 0]),
+    modes: new Float32Array(6),
+  }
+  expect(p.bucklingMode).toBeNull()
+})
+
+it('disables buckling after standalone mesh regeneration and keeps the old result', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  const oldResult = p.result
+  expect(p.canCheckBuckling).toBe(true)
+
+  core.meshPart.mockResolvedValueOnce({ ...generatedMesh(), nodeCount: 8 })
+  await p.generateMesh()
+
+  expect(p.result).toBe(oldResult)
+  expect(p.canCheckBuckling).toBe(false)
+  await p.checkBuckling()
+  expect(core.checkBuckling).not.toHaveBeenCalled()
+})
+
+it('cancels a buckling check and ignores a late result from the cancelled request', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  expect(p.canCheckBuckling).toBe(true)
+  let finish!: (value: BucklingData) => void
+  core.checkBuckling
+    .mockImplementationOnce(
+      () =>
+        new Promise<BucklingData>((resolve) => {
+          finish = resolve
+        }),
+    )
+    .mockResolvedValueOnce({ factors: new Float64Array([2]), modes: new Float32Array([4]) })
+
+  const cancelled = p.checkBuckling()
+  await vi.waitFor(() => expect(core.checkBuckling).toHaveBeenCalledTimes(1))
+  p.stopBuckling()
+  expect(core.cancelBuckling).toHaveBeenCalledTimes(1)
+  expect(p.bucklingCheck).toMatchObject({ running: false, progress: 0, stage: '', error: '' })
+  expect(p.result).not.toBeNull()
+  expect(p.canCheckBuckling).toBe(false)
+
+  await p.checkBuckling()
+  expect(core.checkBuckling).toHaveBeenCalledTimes(1)
+  expect(p.buckling).toBeNull()
+
+  await p.runSolve()
+  expect(p.canCheckBuckling).toBe(true)
+  await p.checkBuckling()
+  expect(core.checkBuckling).toHaveBeenCalledTimes(2)
+  const current = p.buckling
+  finish({ factors: new Float64Array([0.5]), modes: new Float32Array([1]) })
+  await cancelled
+  expect(p.buckling).toBe(current)
+  expect(p.buckling?.factors[0]).toBe(2)
+  expect(p.bucklingCheck.error).toBe('')
+})
+
 it('builds the flat solve request and converts the solution to file units', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
@@ -1074,6 +1191,7 @@ it('refines with the same setup and keeps the old result until the new solve suc
   const loads = p.loads
   const oldResult = p.result
   const oldMesh = p.volumeMesh
+  p.buckling = { factors: new Float64Array([2]), modes: new Float32Array([1, 2, 3]) }
   expect(oldResult?.mesh).toBe(oldMesh)
   const refinedMesh = { ...generatedMesh(), nodeCount: 8 }
   let finishRefine!: (mesh: GeneratedMesh) => void
@@ -1093,6 +1211,8 @@ it('refines with the same setup and keeps the old result until the new solve suc
 
   const request = p.refine()
   expect(p.step).toBe(3)
+  expect(p.buckling).toBeNull()
+  expect(p.bucklingMode).toBeNull()
   expect(p.outdated).toBe(true)
   expect(p.result).toBe(oldResult)
   expect(p.volumeMesh).toBe(oldMesh)
@@ -1115,6 +1235,8 @@ it('refines with the same setup and keeps the old result until the new solve suc
   expect(p.outdated).toBe(false)
   expect(p.refinedFrom).toBe(4)
   expect(p.step).toBe(4)
+  expect(p.study).toHaveLength(2)
+  expect(p.study.every((entry) => !('buckling' in entry))).toBe(true)
   expect(p.supports).toBe(supports)
   expect(p.loads).toBe(loads)
 })
@@ -1188,6 +1310,7 @@ it('does not add a stopped refinement to the study', async () => {
 
   expect(p.study).toEqual(entries)
   expect(p.result).toBe(oldResult)
+  expect(p.canCheckBuckling).toBe(false)
 })
 
 it('accepts an internal generate guard and starts a new one-entry study', async () => {

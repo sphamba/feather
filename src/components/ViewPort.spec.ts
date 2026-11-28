@@ -1,0 +1,104 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createApp, nextTick, type App } from 'vue'
+import type { BucklingData } from '@/core'
+import type { PartMesh } from '@/mesh'
+import { useProjectStore, type Result } from '@/stores/project'
+
+const viewerMocks = vi.hoisted(() => ({
+  setBuckling: vi.fn<(result: BucklingData | null, mode: number) => void>(),
+}))
+
+vi.mock('@/viewer/viewer', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/viewer/viewer')>()
+  return {
+    ...actual,
+    Viewer: function () {
+      return new Proxy(
+        {},
+        {
+          get: (_, key) => (key === 'setBuckling' ? viewerMocks.setBuckling : vi.fn<() => void>()),
+        },
+      )
+    },
+  }
+})
+
+vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+vi.stubGlobal(
+  'matchMedia',
+  vi.fn(() => ({ matches: false })),
+)
+
+const apps: App[] = []
+
+afterEach(() => {
+  for (const app of apps) app.unmount()
+  apps.length = 0
+  viewerMocks.setBuckling.mockClear()
+})
+
+it('shows the normalized phi legend only for an available buckling mode', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.part = {
+    name: 'part.stl',
+    triangles: 1,
+    size: [20, 0, 0],
+    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) } as PartMesh,
+    bytes: new Uint8Array(),
+  }
+  p.result = {
+    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) },
+    fields: {
+      displacement: new Float32Array(3),
+      deformation: new Float32Array(1),
+      stress: new Float32Array(1),
+    },
+    nodePositions: new Float32Array(3),
+    volumeDisplacement: new Float32Array(3),
+    minSafetyFactorAt: [0, 0, 0],
+    minSafetyFactorNode: 0,
+    maxDeformationAt: [0, 0, 0],
+    maxDeformationNode: 0,
+    maxVonMises: 40,
+    maxDeformation: 3,
+    openFaces: new Uint32Array(),
+  } as Result
+  p.step = 4
+  p.buckling = {
+    factors: new Float64Array([2, 4]),
+    modes: new Float32Array([1, 0, 0, 3, 4, 0]),
+  }
+  p.bucklingMode = 1
+
+  const host = document.createElement('div')
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(host)
+  p.step = 4
+  await nextTick()
+
+  expect(viewerMocks.setBuckling).toHaveBeenLastCalledWith(p.buckling, 1)
+  expect(host.querySelector('.legend b')!.textContent).toBe('Buckling mode |φ|')
+  expect(host.querySelector('.ends')!.textContent).toBe('012')
+  expect(host.querySelector('.legend')!.textContent).not.toMatch(/MPa|mm/)
+
+  p.bucklingMode = 0
+  await nextTick()
+  expect(viewerMocks.setBuckling).toHaveBeenLastCalledWith(p.buckling, 0)
+
+  p.buckling = null
+  await nextTick()
+  expect(viewerMocks.setBuckling).toHaveBeenLastCalledWith(null, 0)
+  expect(p.bucklingMode).toBeNull()
+  expect(host.querySelector('.legend b')!.textContent).toBe('Von Mises stress (MPa)')
+  expect(host.querySelector('.ends')!.textContent).toBe('02040')
+
+  p.field = 'deformation'
+  await nextTick()
+  expect(host.querySelector('.legend b')!.textContent).toBe('Deformation (mm)')
+  expect(host.querySelector('.ends')!.textContent).toBe('01.53')
+})

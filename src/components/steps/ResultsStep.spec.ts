@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it } from 'vitest'
 import { createApp, type App } from 'vue'
+import type { BucklingData } from '@/core'
 import { useProjectStore, type Result } from '@/stores/project'
 import ResultsStep from './ResultsStep.vue'
 
@@ -11,7 +12,12 @@ afterEach(() => {
   apps.length = 0
 })
 
-function render(safetyFactor: number, weakestCause: Result['weakestCause'], outdated = false) {
+function render(
+  safetyFactor: number,
+  weakestCause: Result['weakestCause'],
+  outdated = false,
+  buckling?: BucklingData,
+) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const p = useProjectStore()
@@ -22,6 +28,7 @@ function render(safetyFactor: number, weakestCause: Result['weakestCause'], outd
     maxVonMises: 2,
   } as Result
   p.outdated = outdated
+  if (buckling) p.buckling = buckling
 
   const host = document.createElement('div')
   const app = createApp(ResultsStep)
@@ -47,6 +54,52 @@ it.each([
 ] as const)('describes the first failure above the safety limit for %s', (cause, sf, expected) => {
   const host = render(sf, cause)
   expect(host.querySelector('.safety p')!.textContent).toBe(expected)
+})
+
+it.each([
+  [0.8, 'fail', 'Buckling at 0.8× the load. The part buckles before it gets to this load.'],
+  [
+    1,
+    'near',
+    'Buckling at 1× the load. Real parts buckle at a lower load than this value (small defects). Keep a margin of at least 3.',
+  ],
+  [
+    3,
+    'near',
+    'Buckling at 3× the load. Real parts buckle at a lower load than this value (small defects). Keep a margin of at least 3.',
+  ],
+  [4.2, 'safe', 'Buckling at 4.2× the load.'],
+  [null, 'safe', 'No buckling under this load.'],
+] as const)('shows the buckling threshold text for %s', (factor, color, expected) => {
+  const factors = factor === null ? new Float64Array() : new Float64Array([factor])
+  const host = render(5, 'material', false, { factors, modes: new Float32Array() })
+  const line = host.querySelector('.buckling-result')!
+  expect(line.textContent!.replace(/\s+/g, ' ').trim()).toBe(expected)
+  expect(line.classList).toContain(color)
+})
+
+it('makes buckling the first failure below the safety factor', () => {
+  const host = render(5, 'material', false, {
+    factors: new Float64Array([4.2]),
+    modes: new Float32Array(),
+  })
+  expect(host.querySelector('.safety p')!.textContent).toBe(
+    'Strong enough. At 4.2× the load, the part buckles first.',
+  )
+})
+
+it('offers only the available positive buckling modes and selects through the store', () => {
+  const host = render(5, 'material', false, {
+    factors: new Float64Array([2, 4]),
+    modes: new Float32Array([1, 0, 0, 0, 1, 0]),
+  })
+  const p = useProjectStore()
+  const buttons = host.querySelectorAll('[aria-label="Buckling mode"] button')
+  expect(Array.from(buttons, (button) => button.textContent)).toEqual(['1', '2'])
+  expect(p.bucklingMode).toBe(0)
+
+  buttons[1]!.dispatchEvent(new Event('click'))
+  expect(p.bucklingMode).toBe(1)
 })
 
 it('groups the safety card, outdated note and stats in one field', () => {

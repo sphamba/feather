@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { usageBounds } from '@/orientation'
 import { fmt, UNITS, useProjectStore } from '@/stores/project'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
@@ -10,7 +11,7 @@ import {
   type Result,
   type ResultField,
 } from '@/viewer/result'
-import { Viewer } from '@/viewer/viewer'
+import { normalizedBucklingMode, Viewer } from '@/viewer/viewer'
 
 const p = useProjectStore()
 const over = ref(false)
@@ -27,6 +28,23 @@ const displayedMesh = computed(() =>
 const field = computed(() => p.field as ResultField)
 const maximum = computed(() =>
   field.value === 'stress' ? (result.value?.maxVonMises ?? 0) : (result.value?.maxDeformation ?? 0),
+)
+const bucklingMaximum = computed(() => {
+  const buckling = p.buckling
+  const mode = p.bucklingMode
+  const part = p.part
+  if (!buckling || mode === null || !part) return null
+  const [lo, hi] = usageBounds(part.mesh.positions, p.rotation)
+  const diagonal = Math.hypot(...lo.map((value, axis) => hi[axis]! - value))
+  return normalizedBucklingMode(buckling, mode, diagonal)?.max ?? null
+})
+const legendMaximum = computed(() => bucklingMaximum.value ?? maximum.value)
+const legendLabel = computed(() =>
+  bucklingMaximum.value !== null
+    ? 'Buckling mode |φ|'
+    : field.value === 'stress'
+      ? 'Von Mises stress (MPa)'
+      : 'Deformation (mm)',
 )
 const ramp = computed(() => resultGradient(field.value, p.bands))
 const markerText = computed(() => (result.value ? safetyMarkerLabel(result.value) : ''))
@@ -95,6 +113,10 @@ function onSupportHighlight(event: Event) {
   )
 }
 
+function updateBuckling() {
+  viewer?.setBuckling(p.buckling, p.bucklingMode ?? 0)
+}
+
 onMounted(() => {
   viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position), {
     onHighlightMove: (value) => (highlight.value = value),
@@ -108,6 +130,7 @@ onMounted(() => {
   viewer.setSelection(p.selection)
   updateSupportsAndLoads()
   updateResults()
+  updateBuckling()
   window.addEventListener('show-weak-point', showWeakPoint)
   window.addEventListener('support-highlight', onSupportHighlight)
 })
@@ -122,6 +145,7 @@ watch(
   { flush: 'sync' },
 )
 watch(displayedMesh, (mesh) => viewer?.setVolumeMesh(mesh))
+watch(() => [p.buckling, p.bucklingMode] as const, updateBuckling)
 watch(
   () =>
     [
@@ -216,11 +240,11 @@ function drop(e: DragEvent) {
     <p v-if="!p.part" class="empty">Drop an STL file here</p>
     <p v-else-if="HINTS[p.step]" class="hint">{{ HINTS[p.step] }}</p>
     <div v-if="p.step === 4 && result" class="legend">
-      <b>{{ field === 'stress' ? 'Von Mises stress (MPa)' : 'Deformation (mm)' }}</b>
+      <b>{{ legendLabel }}</b>
       <div class="ramp" :style="{ background: ramp }" />
       <div class="ends">
-        <span>0</span><span v-if="!p.bands">{{ fmt(maximum / 2) }}</span
-        ><span>{{ fmt(maximum) }}</span>
+        <span>0</span><span v-if="!p.bands">{{ fmt(legendMaximum / 2) }}</span
+        ><span>{{ fmt(legendMaximum) }}</span>
       </div>
     </div>
   </section>
