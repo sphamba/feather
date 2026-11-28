@@ -7,6 +7,7 @@ flat in uint vEntityId;
 uniform float uWidth;
 uniform highp usampler2D uEntityState;
 uniform uint uStateOffset;
+uniform bool uXray;
 layout(location = 0) out vec4 color;
 
 const vec3 EDGE = vec3(0.3, 0.34, 0.38);
@@ -20,9 +21,17 @@ void main() {
   uint index = uStateOffset + vEntityId;
   ivec2 coord = ivec2(int(index % uint(size.x)), int(index / uint(size.x)));
   uint state = texelFetch(uEntityState, coord, 0).r;
-  vec3 tint = state == 2u ? vec3(0.95, 0.45, 0.12)
-    : state == 3u ? vec3(0.118, 0.620, 0.416)
-    : state == 4u ? vec3(0.890, 0.659, 0.106)
+  uint baseState = state & 7u;
+  bool supportHighlight = (state & 40u) != 0u;
+  bool loadHighlight = (state & 16u) != 0u;
+  if (uXray && baseState != 1u && baseState != 2u && !supportHighlight && !loadHighlight)
+    discard;
+  vec3 tint = loadHighlight ? vec3(0.95, 0.45, 0.12)
+    : supportHighlight ? ((state & 32u) != 0u ? vec3(0.890, 0.659, 0.106) : vec3(0.118, 0.620, 0.416))
+    : baseState == 2u ? vec3(0.95, 0.45, 0.12)
+    : baseState == 3u ? vec3(0.118, 0.620, 0.416)
+    : baseState == 4u ? vec3(0.890, 0.659, 0.106)
     : vec3(0.2, 0.65, 0.95);
-  color = vec4((state == 0u ? EDGE : tint) * a, a);
+  float opacity = uXray ? 0.35 : 1.0;
+  color = vec4((uXray || baseState != 0u ? tint : EDGE) * a * opacity, a * opacity);
 }

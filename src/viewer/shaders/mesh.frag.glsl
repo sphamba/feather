@@ -14,6 +14,7 @@ uniform int uBands;
 uniform bool uPlate;
 uniform float uPlateSize;
 uniform sampler2D uLabel;
+uniform bool uXray;
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 normal;
 
@@ -41,11 +42,20 @@ void main() {
   ivec2 size = textureSize(uEntityState, 0);
   ivec2 coord = ivec2(int(vEntityId % uint(size.x)), int(vEntityId / uint(size.x)));
   uint state = uPlate ? 0u : texelFetch(uEntityState, coord, 0).r;
-  vec3 tint = state == 2u ? vec3(0.95, 0.45, 0.12)
-    : state == 3u ? vec3(0.118, 0.620, 0.416)
-    : state == 4u ? vec3(0.890, 0.659, 0.106)
-    : state == 5u ? vec3(0.55, 0.35, 0.85)
+  uint baseState = state & 7u;
+  bool supportHighlight = (state & 40u) != 0u;
+  bool loadHighlight = (state & 16u) != 0u;
+  if (uXray && baseState != 1u && baseState != 2u && !supportHighlight && !loadHighlight)
+    discard;
+  vec3 tint = loadHighlight ? vec3(0.95, 0.45, 0.12)
+    : supportHighlight ? ((state & 32u) != 0u ? vec3(0.890, 0.659, 0.106) : vec3(0.118, 0.620, 0.416))
+    : baseState == 2u ? vec3(0.95, 0.45, 0.12)
+    : baseState == 3u ? vec3(0.118, 0.620, 0.416)
+    : baseState == 4u ? vec3(0.890, 0.659, 0.106)
+    : baseState == 5u ? vec3(0.55, 0.35, 0.85)
     : vec3(0.2, 0.65, 0.95);
-  color = vec4(state == 0u ? base : mix(base, tint, 0.45), 1.0);
+  vec3 shaded = baseState == 0u ? base : mix(base, tint, 0.45);
+  float opacity = uXray ? 0.35 : 1.0;
+  color = vec4((uXray ? tint : shaded) * opacity, opacity);
   normal = vec4(n * 0.5 + 0.5, 1.0);
 }

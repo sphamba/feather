@@ -23,7 +23,7 @@ The symbols are line glyphs at a constant size on the screen (as the force arrow
 | Force              | An arrow with the tip on the target (as now). On an edge or a vertex: arrows at the surface samples in the sphere or the pill | Force                                      |
 | Pressure           | Arrows along the normal on the face (as now)                                                                                  | Pressure                                   |
 
-- [ ] `src/viewer/viewer.ts`, `src/stores/project.ts`: a `supportGlyphs` function next to `loadArrows`, with line segments in the same format, drawn with the existing line program.
+- [x] `src/viewer/viewer.ts`, `src/stores/project.ts`: a `supportGlyphs` function next to `loadArrows`, with line segments in the same format, drawn with the existing line program.
 
 ## 3. Forces on edges and vertices
 
@@ -58,7 +58,7 @@ The symbols are line glyphs at a constant size on the screen (as the force arrow
 
 ## 5. Waves
 
-Work in a worktree on the branch `feat/supports-loads`.
+Work in a worktree on the branch `feat/supports-ui`.
 
 | Wave | Content          | Files                                                                                                                                                    | Needs                                      |
 | ---- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |

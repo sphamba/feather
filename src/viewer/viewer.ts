@@ -1,6 +1,6 @@
 import { bounds, type GeneratedMesh, type PartMesh } from '@/mesh'
 import { identityRotation, partToUsage, usageBounds, type Rotation } from '@/orientation'
-import { loadArrows, type Load, type Support, type Unit } from '@/stores/project'
+import { loadArrows, supportGlyphs, type Load, type Support, type Unit } from '@/stores/project'
 import { Camera } from './camera'
 import { resultColorMap, type ResultField, type ResultFields } from './result'
 import arrowFrag from './shaders/arrow.frag.glsl?raw'
@@ -21,12 +21,14 @@ import { gizmoAxes, type ViewerOverlay } from './overlay'
 
 const GL = WebGL2RenderingContext
 const stacked = window.matchMedia('(max-width: 960px)')
+const FIT_DISTANCE_PER_RADIUS = Math.sqrt(1 + 1 / Math.tan((35 * Math.PI) / 360) ** 2)
 
 const span = (p: [number, number][]) => Math.hypot(p[0]![0] - p[1]![0], p[0]![1] - p[1]![1])
 
 type EntityType = 'face' | 'edge' | 'vertex'
 type EntityTarget = { type: EntityType; id: number }
 type EntitySelection = { type: EntityType; ids: number[] }
+type EntityHighlight = EntityTarget & { color?: 'support' | 'load' }
 const ENTITY_TYPES = ['face', 'edge', 'vertex'] as const
 
 interface Program {
@@ -175,9 +177,18 @@ export class Viewer {
   private rotation: Rotation = identityRotation()
   private unit: Unit = 'mm'
   private arrows?: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }
+  private glyphs?: {
+    vao: WebGLVertexArrayObject
+    buffer: WebGLBuffer
+    count: number
+    fixedCount: number
+  }
+  private symbolsStale = false
+  private symbolBuildDistance = 0
   private showMeshLines = true
   private picking = false
   private hover: EntityTarget | null = null
+  private highlight: EntityHighlight[] = []
   private selected: EntitySelection = { type: 'face', ids: [] }
   private entityState = new Uint8Array()
   private stateCount: Record<EntityType, number> = { face: 0, edge: 0, vertex: 0 }
@@ -322,6 +333,7 @@ export class Viewer {
     gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.NEAREST)
     this.hover = null
     this.options?.onHover?.(null)
+    this.highlight = []
     this.selected = { type: 'face', ids: [] }
     this.updateEntityState()
     this.partBox = this.options.plate
@@ -329,6 +341,7 @@ export class Viewer {
       : usageBounds(mesh.positions, this.rotation)
     this.setBox(preserveCamera)
     this.updateArrows()
+    this.request()
   }
 
   setPlate(sizeMm: number) {
@@ -598,12 +611,18 @@ export class Viewer {
     this.updateArrows()
   }
 
+  setHighlight(highlight: EntityHighlight[]) {
+    this.highlight = highlight.map((target) => ({ ...target }))
+    this.updateEntityState()
+  }
+
   setSupportsAndLoads(supports: Support[], loads: Load[], rotation: Rotation, unit: Unit) {
     this.supports = supports
     this.loads = loads
     this.unit = unit
     this.setRotation(rotation)
     this.updateEntityState()
+    this.request()
   }
 
   dispose() {
@@ -616,6 +635,7 @@ export class Viewer {
   private fit(preserveRotation = false) {
     if (!this.box) return
     this.camera.fit(...this.box, preserveRotation)
+    this.symbolsStale = true
     this.request()
   }
 
@@ -747,6 +767,16 @@ export class Viewer {
           this.entityState[index] = 1
       }
     }
+    for (const { type, id, color } of this.highlight) {
+      if (id < 0 || id >= this.stateCount[type]) continue
+      const support = this.supports.find(
+        (item) => item.target.type === type && item.target.ids.includes(id),
+      )
+      const flag =
+        color === 'load' || (!color && !support) ? 16 : support && support.kind !== 'fixed' ? 32 : 8
+      const index = this.stateOffset[type] + id
+      this.entityState[index] = this.entityState[index]! | flag
+    }
     const gl = this.gl
     gl.bindTexture(GL.TEXTURE_2D, this.entityTexture)
     gl.pixelStorei(GL.UNPACK_ALIGNMENT, 1)
@@ -776,6 +806,8 @@ export class Viewer {
       this.options.onOverlay?.(null)
       return gl.clear(GL.COLOR_BUFFER_BIT)
     }
+    if (this.symbolsStale && Math.abs(this.camera.dist / this.symbolBuildDistance - 1) > 0.15)
+      this.updateArrows()
 
     const [color, normal, depth, ao0, ao1] = targets.textures
     const [main, aoFbo0, aoFbo1, msaa] = targets.framebuffers
@@ -818,6 +850,7 @@ export class Viewer {
     gl.uniform1f(u.uDeformation!, this.deformation)
     gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
     gl.uniform1i(u.uPlate!, 0)
+    gl.uniform1i(u.uXray!, 0)
     gl.uniform1f(u.uMax!, this.fieldMax)
     gl.uniform1i(u.uBands!, this.bands)
     gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
@@ -874,6 +907,7 @@ export class Viewer {
       gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
       gl.depthFunc(GL.LEQUAL)
       u = use(p.edge, { uEntityState: this.entityTexture! })
+      gl.uniform1i(u.uXray!, 0)
       gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniform2f(u.uViewport!, w, h)
@@ -886,7 +920,10 @@ export class Viewer {
         gl.uniformMatrix4fv(u.uView!, false, partView)
         gl.uniformMatrix4fv(u.uProj!, false, proj)
         gl.uniform2f(u.uViewport!, w, h)
-        gl.uniform1f(u.uWidth!, 6 * devicePixelRatio)
+        gl.uniform1f(u.uWidth!, 12 * devicePixelRatio)
+        gl.uniform1f(u.uHotWidth!, 16 * devicePixelRatio)
+        gl.uniform1i(u.uSizeByState!, 1)
+        gl.uniform1i(u.uXray!, 0)
         gl.uniform1ui(u.uStateOffset!, this.stateOffset.vertex)
         gl.bindVertexArray(mesh.vaos[2]!)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
@@ -897,6 +934,8 @@ export class Viewer {
         gl.uniformMatrix4fv(u.uProj!, false, proj)
         gl.uniform2f(u.uViewport!, w, h)
         gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)
+        gl.uniform1i(u.uSizeByState!, 0)
+        gl.uniform1i(u.uXray!, 0)
         gl.uniform1ui(u.uStateOffset!, this.stateOffset.vertex)
         gl.bindVertexArray(this.resultMarker.vao)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, 1)
@@ -909,6 +948,58 @@ export class Viewer {
         gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)
         gl.bindVertexArray(this.arrows.vao)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.arrows.count)
+      }
+      if (this.glyphs?.count) {
+        u = use(p.line, {})
+        gl.uniformMatrix4fv(u.uView!, false, partView)
+        gl.uniformMatrix4fv(u.uProj!, false, proj)
+        gl.bindVertexArray(this.glyphs.vao)
+        if (this.glyphs.fixedCount) {
+          gl.uniform4f(u.uColor!, 0.118, 0.62, 0.416, 1)
+          gl.drawArrays(GL.LINES, 0, this.glyphs.fixedCount)
+        }
+        if (this.glyphs.count > this.glyphs.fixedCount) {
+          gl.uniform4f(u.uColor!, 0.89, 0.659, 0.106, 1)
+          gl.drawArrays(
+            GL.LINES,
+            this.glyphs.fixedCount,
+            this.glyphs.count - this.glyphs.fixedCount,
+          )
+        }
+      }
+      if (this.highlight.length || (this.picking && (this.hover || this.selected.ids.length))) {
+        gl.disable(GL.DEPTH_TEST)
+        u = use(p.mesh, {
+          uEntityState: this.entityTexture!,
+          uColorMap: this.colorMap,
+          uLabel: this.plateLabel ?? this.colorMap,
+        })
+        gl.uniform1i(u.uXray!, 1)
+        gl.uniform1i(u.uPlate!, 0)
+        gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
+        gl.uniform1f(u.uDeformation!, this.deformation)
+        gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
+        gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
+        gl.uniform1i(u.uXray!, 0)
+
+        u = use(p.edge, { uEntityState: this.entityTexture! })
+        gl.uniform1i(u.uXray!, 1)
+        gl.bindVertexArray(mesh.vaos[1]!)
+        gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
+        gl.uniform1i(u.uXray!, 0)
+
+        u = use(p.vertex, { uEntityState: this.entityTexture! })
+        gl.uniformMatrix4fv(u.uView!, false, partView)
+        gl.uniformMatrix4fv(u.uProj!, false, proj)
+        gl.uniform2f(u.uViewport!, w, h)
+        gl.uniform1f(u.uWidth!, 12 * devicePixelRatio)
+        gl.uniform1f(u.uHotWidth!, 16 * devicePixelRatio)
+        gl.uniform1i(u.uSizeByState!, 1)
+        gl.uniform1i(u.uXray!, 1)
+        gl.uniform1ui(u.uStateOffset!, this.stateOffset.vertex)
+        gl.bindVertexArray(mesh.vaos[2]!)
+        gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
+        gl.uniform1i(u.uXray!, 0)
       }
     }
     gl.depthFunc(GL.LESS)
@@ -974,6 +1065,9 @@ export class Viewer {
 
   private updateArrows() {
     this.freeArrows()
+    this.freeGlyphs()
+    this.symbolBuildDistance = this.camera.dist
+    this.symbolsStale = false
     if (this.partMesh) {
       const data = loadArrows(
         this.loads,
@@ -997,8 +1091,45 @@ export class Viewer {
         gl.vertexAttribI4ui(2, 0, 0, 0, 0)
         this.arrows = { vao, buffer, count: data.length / 6 }
       }
+      const radius = this.camera.dist / FIT_DISTANCE_PER_RADIUS
+      const fixed = supportGlyphs(
+        this.supports.filter((support) => support.kind === 'fixed'),
+        this.partMesh,
+        radius,
+      )
+      const other = supportGlyphs(
+        this.supports.filter((support) => support.kind !== 'fixed'),
+        this.partMesh,
+        radius,
+      )
+      if (fixed.length || other.length) {
+        const glyphs = new Float32Array(fixed.length + other.length)
+        glyphs.set(fixed)
+        glyphs.set(other, fixed.length)
+        const gl = this.gl
+        const vao = gl.createVertexArray()
+        const buffer = gl.createBuffer()
+        gl.bindVertexArray(vao)
+        gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+        gl.bufferData(GL.ARRAY_BUFFER, glyphs, GL.STATIC_DRAW)
+        gl.enableVertexAttribArray(0)
+        gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
+        this.glyphs = {
+          vao,
+          buffer,
+          count: glyphs.length / 3,
+          fixedCount: fixed.length / 3,
+        }
+      }
     }
-    this.request()
+  }
+
+  private freeGlyphs() {
+    if (this.glyphs) {
+      this.gl.deleteVertexArray(this.glyphs.vao)
+      this.gl.deleteBuffer(this.glyphs.buffer)
+      this.glyphs = undefined
+    }
   }
 
   private freeArrows() {
@@ -1031,6 +1162,7 @@ export class Viewer {
 
   private freeMesh() {
     this.freeArrows()
+    this.freeGlyphs()
     this.partMesh = undefined
     this.mesh?.vaos.forEach((v) => this.gl.deleteVertexArray(v))
     this.mesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
@@ -1094,7 +1226,7 @@ export class Viewer {
       gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniform2f(u.uViewport!, w, h)
-      gl.uniform1f(u.uWidth!, 6 * devicePixelRatio)
+      gl.uniform1f(u.uWidth!, 12 * devicePixelRatio)
       gl.uniform1ui(u.uType!, 1)
       gl.bindVertexArray(mesh.vaos[1]!)
       gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
@@ -1104,8 +1236,11 @@ export class Viewer {
       gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniform2f(u.uViewport!, w, h)
-      gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)
+      gl.uniform1f(u.uWidth!, 20 * devicePixelRatio)
+      gl.uniform1i(u.uSizeByState!, 0)
+      gl.uniform1f(u.uPickOffset!, 0.000002)
       gl.uniform1ui(u.uType!, 2)
+      gl.depthFunc(GL.LESS)
       gl.bindVertexArray(mesh.vaos[2]!)
       gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
     }
@@ -1154,6 +1289,7 @@ export class Viewer {
           Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015)),
           ...this.ndc(e.clientX, e.clientY),
         )
+        this.symbolsStale = true
         this.request()
       },
       { passive: false },
@@ -1224,6 +1360,7 @@ export class Viewer {
         const [m0, m1] = [mid(before), mid(after)]
         this.camera.pan(m1[0] - m0[0], m1[1] - m0[1])
         this.camera.zoom(span(before) / Math.max(span(after), 1), ...m1)
+        this.symbolsStale = true
       }
       this.request()
     })

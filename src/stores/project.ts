@@ -375,6 +375,117 @@ export function loadArrows(
   return arrows
 }
 
+const positionAt = (positions: Float32Array, offset: number): [number, number, number] => [
+  positions[offset]!,
+  positions[offset + 1]!,
+  positions[offset + 2]!,
+]
+
+export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: number): Float32Array {
+  type Vector = [number, number, number]
+  const unit = (vector: Vector): Vector => {
+    const length = Math.hypot(...vector)
+    return length > 0 ? (vector.map((value) => value / length) as Vector) : [0, 0, 1]
+  }
+  const normals = new Map<string, Vector>()
+  for (let offset = 0; offset + 2 < mesh.positions.length; offset += 3) {
+    const key = positionAt(mesh.positions, offset).join(',')
+    const normal = positionAt(mesh.normals, offset)
+    const sum = normals.get(key) ?? [0, 0, 0]
+    for (let axis = 0; axis < 3; axis++) sum[axis] = sum[axis]! + normal[axis]!
+    normals.set(key, sum)
+  }
+  const normalAt = (position: Vector): Vector => unit(normals.get(position.join(',')) ?? [0, 0, 1])
+  const samples: (Pick<FaceSample, 'position' | 'normal'> & { kind: SupportKind })[] = []
+  const surfaceSamples = faceSamples(mesh)
+  for (const support of supports) {
+    const ids = new Set(support.target.ids)
+    if (support.target.type === 'face') {
+      samples.push(
+        ...surfaceSamples
+          .filter((sample) => ids.has(sample.faceId))
+          .map((sample) => ({ ...sample, kind: support.kind })),
+      )
+    } else if (support.target.type === 'vertex') {
+      for (const id of ids) {
+        if ((id + 1) * 3 > mesh.vertexPositions.length) continue
+        const position = positionAt(mesh.vertexPositions, id * 3)
+        samples.push({ position, normal: normalAt(position), kind: support.kind })
+      }
+    } else {
+      for (const id of ids) {
+        const edges: { a: Vector; b: Vector; length: number }[] = []
+        for (let offset = 0; offset + 5 < mesh.edgePositions.length; offset += 6) {
+          if (mesh.edgeIds[offset / 3] !== id) continue
+          const a = positionAt(mesh.edgePositions, offset)
+          const b = positionAt(mesh.edgePositions, offset + 3)
+          const length = Math.hypot(...a.map((value, axis) => b[axis]! - value))
+          edges.push({ a, b, length })
+        }
+        const total = edges.reduce((sum, edge) => sum + edge.length, 0)
+        let distance = total / 2
+        for (const edge of edges) {
+          if (distance > edge.length) {
+            distance -= edge.length
+            continue
+          }
+          const fraction = edge.length > 0 ? distance / edge.length : 0
+          const position = edge.a.map(
+            (value, axis) => value + fraction * (edge.b[axis]! - value),
+          ) as Vector
+          const normalA = normalAt(edge.a)
+          const normalB = normalAt(edge.b)
+          const normal = normalA.map((value, axis) => value + normalB[axis]!) as Vector
+          samples.push({ position, normal: unit(normal), kind: support.kind })
+          break
+        }
+      }
+    }
+  }
+
+  const segments: number[] = []
+  const line = (a: Vector, b: Vector) => segments.push(...a, ...b)
+  const length = radius * 0.4
+  for (const { position, normal, kind } of samples) {
+    const reference: Vector = Math.abs(normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]
+    const projection = reference.reduce((sum, value, axis) => sum + value * normal[axis]!, 0)
+    const tangent = unit(
+      reference.map((value, axis) => value - projection * normal[axis]!) as Vector,
+    )
+    const point = (x: number, z: number): Vector =>
+      position.map((value, axis) => value + tangent[axis]! * x + normal[axis]! * z) as Vector
+    const gap = kind === 'lift' ? length * 0.1 : 0
+    const tip = point(0, gap)
+    const left = point(-length * 0.2, gap + length * 0.4)
+    const right = point(length * 0.2, gap + length * 0.4)
+    line(tip, left)
+    line(tip, right)
+    line(left, right)
+    if (kind === 'fixed') {
+      for (const x of [-0.2, 0, 0.2])
+        line(point(x * length, length * 0.4), point((x - 0.1) * length, length * 0.6))
+      continue
+    }
+    for (const center of [-0.1, 0.1]) {
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4
+        const b = ((k + 1) * Math.PI) / 4
+        line(
+          point((center + 0.1 * Math.cos(a)) * length, gap + (0.5 + 0.1 * Math.sin(a)) * length),
+          point((center + 0.1 * Math.cos(b)) * length, gap + (0.5 + 0.1 * Math.sin(b)) * length),
+        )
+      }
+    }
+    if (kind === 'lift') {
+      const arrowTip = point(0, length)
+      line(point(0, length * 0.75), arrowTip)
+      line(arrowTip, point(-length * 0.08, length * 0.9))
+      line(arrowTip, point(length * 0.08, length * 0.9))
+    }
+  }
+  return new Float32Array(segments)
+}
+
 export const fmt = (n: number) => n.toLocaleString('en', { maximumFractionDigits: 1 })
 export const plural = (n: number, word: string) =>
   `${n} ${n === 1 ? word : word === 'vertex' ? 'vertices' : `${word}s`}`
