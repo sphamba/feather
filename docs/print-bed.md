@@ -24,7 +24,6 @@ In the "Material & print" step, a small 3D scene replaces the list of the 6 axes
 | Hover    | The face under the pointer gets the hover tint, as in the "Supports & loads" step                                                                                                                                                                                                                                                                                              |
 | Click    | Sets `printDirection` (section 1). The part turns to the new position with an animation of 300 ms (no animation if the user asks for reduced motion)                                                                                                                                                                                                                           |
 | Camera   | Fixed 3/4 view from above that shows the full plate. The user can turn the view and zoom, as in the main viewer. Double click: back to the fixed view                                                                                                                                                                                                                          |
-| Keyboard | The canvas can get the focus. Left and right arrows move the hover through the faces, in order of area. Enter puts the face on the plate. A live text reads "Face 3 is on the plate."                                                                                                                                                                                          |
 
 ## 3. Plate
 
@@ -40,7 +39,7 @@ In the "Material & print" step, a small 3D scene replaces the list of the 6 axes
 
 - [ ] `src/mesh.ts`: `plateSize(diagonalMm) -> cm`, `meanNormal(mesh, face) -> { normal, flat }`, `placeOnPlate(mesh, direction) -> PartMesh` (rotated, moved copy). Tests in `src/mesh.spec.ts`.
 - [ ] `src/viewer/viewer.ts`: option `{ plate: true }`, `setPlate(sizeMm)`, the plate mesh, the lines and the label. Shaders: reuse `mesh.*` and `line.*`.
-- [ ] `src/components/steps/MaterialStep.vue`: remove the `SegmentedControl` of the directions. Add the canvas, the hover text, the size label and the live text.
+- [ ] `src/components/steps/MaterialStep.vue`: remove the `SegmentedControl` of the directions. Add the canvas, the hover text and the size label.
 - [ ] `src/stores/project.ts`: `printDirection`, the default on load, the summary. Remove `direction` and `DIRECTIONS`. Update the users (solve input, safety factor).
 - [ ] `PLAN.md` section 6.2: tick "click the face that touches the print bed" and "small preview of the part on a print bed". Remove the line of the 6 axes.
 
