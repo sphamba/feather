@@ -1,0 +1,69 @@
+# Skin and core: walls and infill in the linear solve
+
+The part is printed with walls (solid material, thickness `t = walls × line width`) around an infill (a lattice with the volume fraction `ρ` = the infill percentage). This task uses these values in the linear solve (`PLAN.md` section 6.4):
+
+- The walls are a skin of 6-node triangle membrane elements on the outer surface, with thickness `t` and the solid material.
+- The infill is the core: the TET10 elements, with a material scaled from the solid by `ρ`.
+
+The infill type (gyroid, grid, ...) is removed. Only the percentage has an effect.
+
+The linear solve is isotropic. The skin and the core are isotropic in this task. The transversely isotropic material about the print direction (`PLAN.md` sections 6.4 and 12.1) is a later item.
+
+## 1. Model
+
+| Item               | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Skin elements      | One membrane element on each boundary TRI6 face of the TET10 mesh (`fe.faces`), with the same 6 nodes. No new DOFs. No new matrix entries: the 6 nodes of a face are in one tet, so all node pairs are already in the BSR pattern                                                                                                                                                                                                                                                                                                                                                      |
+| Skin stiffness     | Plane stress, linear, small strain: `K = ∫ Bᵀ C B t dA` with the 6-point TRI6 rule (`quadrature.rs`). `B` gives the in-plane strain in a local tangent frame at each quadrature point (`e1` along the first tangent, `e2 = n × e1`). `C` is the isotropic plane stress matrix of the solid `E`, `ν`                                                                                                                                                                                                                                                                                    |
+| Core stiffness     | TET10 as now, with `E_core = C_E · E · ρ^n_E` and `ν_core = ν`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Overlap            | The core fills the full volume, also below the skin. The overlap adds `C_E ρ^n_E` of the stiffness in the wall volume, which is small (`PLAN.md` section 6.4)                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Thin regions       | Where the local thickness of the part is less than `2t`, the slicer prints solid material. A boundary face is "thin" if the ray from its center along the inward normal hits the surface again within `2t` (the same ray test as `bvh::local_thickness`, which gives the thickness at the STL vertices). A tet is "solid" if the closest boundary face to its center is thin. Solid tets get `E`, `ν`. Thin faces get no skin element. Ceiling: the closest-face rule gives a staircase boundary at the size of one tet. Upgrade: a smooth transition with the distance to the surface |
+| Infill 100 %       | All tets are solid, with no skin. The result is the same as the current solve                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Infill lower limit | 5 % (a skin with no core needs shell elements with bending stiffness, a later item)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Self weight        | Mass = `density × (t · A_skin + ρ · V_core + V_solid)`, with `A_skin` the area of the skin elements. The body force on the tets uses the density of each element (`ρ · density` for the core, `density` for solid tets). The skin adds its weight to its nodes                                                                                                                                                                                                                                                                                                                         |
+
+### 1.1 Infill scaling law
+
+| Item   | Decision                                                                                                                                                                                     |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Law    | Gibson-Ashby: `E_core / E = C_E ρ^n_E`, `S_core / S = C_S ρ^n_S` for the strengths `S`                                                                                                       |
+| Values | One set (`C_E`, `n_E`, `C_S`, `n_S`) for all infill types, from published tests on FDM gyroid infill (the default of most slicers). Write the source in `docs/skin.md`. Do not guess a value |
+| Place  | Constants in `crates/core/src/fem/elastic.rs`, next to the isotropic `D` matrix                                                                                                              |
+
+## 2. Stress and failure
+
+| Item                             | Decision                                                                                                                                                                                                               |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Skin stress                      | Plane stress at each quadrature point of each skin element, extrapolated to the 6 nodes, averaged at the nodes over the skin elements. Stored as the 6 components in the global frame (the normal components are zero) |
+| Core stress                      | As now (TET10, nodal average over the tets). Solid tets and core tets are averaged separately, so a jump at the solid region boundary stays visible                                                                    |
+| Von Mises field                  | At a surface node: the skin stress if the node has a skin element, else the tet stress. At an interior node: the tet stress                                                                                            |
+| Failure index (`docs/safety.md`) | Skin and solid tets: the filament strengths. Core tets: the strengths × `C_S ρ^n_S`. At a surface node, the worse of the skin and the core. The cause gets a new value: "Infill fails"                                 |
+
+## 3. Implementation
+
+- [ ] `crates/core/src/fem/membrane.rs`: `tri6_membrane_stiffness(positions, c, t) -> [[f64; 18]; 18]` and `tri6_membrane_stresses(positions, displacement, c) -> [[f64; 6]; 6]`. Tests in the same file.
+- [ ] `crates/core/src/fem/elastic.rs`: `plane_stress(E, ν)`, the scaling constants and `core_material(E, ν, ρ)`.
+- [ ] `crates/core/src/fem/assembly.rs`: `assemble` takes one `D` for each tet (or an index into a short list of materials) and adds the skin elements to the same pattern.
+- [ ] `crates/core/src/fem/mod.rs`: the solve input gets `wall_thickness` and `infill`. It classifies the thin faces and the solid tets, assembles, and passes the regions to `post`.
+- [ ] `crates/core/src/fem/post.rs`: skin stresses, the von Mises rule of section 2, the failure index of section 2.
+- [ ] `crates/core/src/api.rs`, `src/core.ts`, `src/core.worker.ts`: the new inputs (wall thickness in mm, infill fraction).
+- [ ] `src/stores/project.ts`: send the walls and the infill to the solve. The weight uses section 1. Remove `pattern` and `PATTERNS` (store, summary, details, the watch list, tests).
+- [ ] `src/components/steps/MaterialStep.vue`: remove the pattern select. The infill slider stays (5 to 100 %).
+- [ ] `PLAN.md`: remove the infill type line of section 6.3 and "for each pattern" in section 6.4. Tick the items of section 6.4 that this task completes.
+
+## 4. Tests
+
+- [ ] Membrane patch test: a flat and a curved TRI6 element under a linear in-plane displacement give a constant stress equal to `C ε`. A rigid motion gives zero stress.
+- [ ] Skin and core bar: a square bar `a × a × L` in tension along its length, with the skin on the 4 long sides. The axial stiffness agrees with `(E_core a² + 4 E t a) / L` within 2 %.
+- [ ] Sandwich beam: a cantilever with skin and core. The tip displacement agrees with the beam theory with the bending stiffness of skin + core within 5 %.
+- [ ] Infill 100 %: the result is the same as the current solve (no skin, all tets solid).
+- [ ] Thin wall: a plate thinner than `2t` gives all tets solid and no skin. The result is the same as a solid solve.
+- [ ] Bracket (release): the solve converges with the p-multigrid, with a number of iterations that is near the solid solve.
+- [ ] Store test: the pattern is removed. The solve input has the wall thickness and the infill fraction. The weight follows section 1.
+
+## 5. Waves
+
+| Wave | Content                                                   | Files                                                                                                                    | Needs                                                        |
+| ---- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| K1   | Sections 1 and 2, the Rust parts of section 3, Rust tests | `crates/core/src/fem/{membrane,elastic,assembly,mod,post}.rs`, `crates/core/src/api.rs`, new `crates/core/tests/skin.rs` | SF1 (it changes `post.rs` and `api.rs`)                      |
+| K2   | The UI parts of section 3, the store test                 | `src/core.ts`, `src/core.worker.ts`, `src/stores/project.ts`, `src/components/steps/MaterialStep.vue`, `PLAN.md`         | K1, R3 and P1 (they change the store and `MaterialStep.vue`) |

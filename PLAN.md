@@ -113,7 +113,7 @@ Core crate modules (`crates/core/src/`):
 
 ### 6.4 Skin and core model
 
-- [ ] Model the walls as a skin of membrane elements (6-node triangles) on the outer surface. The skin uses the TET10 boundary face nodes, so it does not add DOFs.
+- [ ] Model the walls as a skin of membrane elements (6-node triangles) on the outer surface. The skin uses the TET10 boundary face nodes, so it does not add DOFs. The plan for the linear solve is in `docs/skin.md`.
 - [ ] Give the skin the wall thickness and the solid printed material, transversely isotropic about the print direction.
 - [ ] Model the infill as a core of TET10 elements with a homogenized material, transversely isotropic about the print direction.
 - [ ] Let the core fill the full volume, also below the skin. The overlap adds infill stiffness in the wall volume only, which is small.
