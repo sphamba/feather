@@ -313,15 +313,15 @@ for (const kind of ['fixed', 'rests', 'lift'] as const) {
       const doubled = supportGlyphs([support], mesh, 20)
       const count = { fixed: 6, rests: 19, lift: 22 }[kind]
       expect(data).toHaveLength(samples.length * count * 6)
-      const gap = kind === 'lift' ? 0.4 : 0
+      const gap = kind === 'lift' ? 0.16 : 0
 
       for (const [glyph, sample] of samples.entries()) {
         const offset = glyph * count * 6
         expect(data[offset]).toBeCloseTo(sample.position[0]!)
         expect(data[offset + 1]).toBeCloseTo(sample.position[1]!)
         expect(data[offset + 2]).toBeCloseTo(gap)
-        expect(data[offset + 3]).toBeCloseTo(sample.position[0] - 0.8)
-        expect(data[offset + 5]).toBeCloseTo(gap + 1.6)
+        expect(data[offset + 3]).toBeCloseTo(sample.position[0] - 0.32)
+        expect(data[offset + 5]).toBeCloseTo(gap + 0.64)
         for (let i = 0; i < count * 6; i++) {
           const axis = i % 3
           expect(doubled[offset + i]).toBeCloseTo(
@@ -332,24 +332,24 @@ for (const kind of ['fixed', 'rests', 'lift'] as const) {
         const hatches = kind === 'fixed' ? [0, 1, 2] : []
         for (const hatch of hatches) {
           const start = offset + (3 + hatch) * 6
-          expect(data[start + 2]).toBeCloseTo(1.6)
-          expect(data[start + 5]).toBeCloseTo(2.4)
+          expect(data[start + 2]).toBeCloseTo(0.64)
+          expect(data[start + 5]).toBeCloseTo(0.96)
         }
         const circles = kind === 'fixed' ? [] : [0, 1]
         for (const circle of circles) {
           for (let segment = 0; segment < 8; segment++) {
             const start = offset + (3 + circle * 8 + segment) * 6
             for (const end of [0, 3]) {
-              const x = data[start + end]! - sample.position[0]! - (circle === 0 ? -0.4 : 0.4)
-              const z = data[start + end + 2]! - gap - 2
-              expect(Math.hypot(x, z)).toBeCloseTo(0.4)
+              const x = data[start + end]! - sample.position[0]! - (circle === 0 ? -0.16 : 0.16)
+              const z = data[start + end + 2]! - gap - 0.8
+              expect(Math.hypot(x, z)).toBeCloseTo(0.16)
             }
           }
         }
         const arrows = kind === 'lift' ? [offset + 19 * 6] : []
         for (const arrow of arrows) {
-          expect(data[arrow + 2]).toBeCloseTo(3)
-          expect(data[arrow + 5]).toBeCloseTo(4)
+          expect(data[arrow + 2]).toBeCloseTo(1.2)
+          expect(data[arrow + 5]).toBeCloseTo(1.6)
           expect(data[arrow + 5]).toBeGreaterThan(data[arrow + 2]!)
         }
       }

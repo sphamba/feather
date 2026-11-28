@@ -511,7 +511,7 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
 
   const segments: number[] = []
   const line = (a: Vector, b: Vector) => segments.push(...a, ...b)
-  const length = radius * 0.4
+  const length = radius * 0.16
   for (const { position, normal, kind } of samples) {
     const reference: Vector = Math.abs(normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]
     const projection = reference.reduce((sum, value, axis) => sum + value * normal[axis]!, 0)

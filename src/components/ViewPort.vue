@@ -208,12 +208,28 @@ function drop(e: DragEvent) {
   >
     <canvas ref="canvas" aria-hidden="true" />
     <svg v-if="p.step === 0 && p.part && overlay?.box" class="bbox" aria-hidden="true">
-      <g v-for="(line, axis) in overlay.box" :key="axis">
+      <g v-for="(line, axis) in overlay.box" :key="`lines-${axis}`">
+        <line
+          v-for="(extension, end) in line.extensions"
+          :key="end"
+          class="extension"
+          :x1="extension.from.x"
+          :y1="extension.from.y"
+          :x2="extension.to.x"
+          :y2="extension.to.y"
+        />
         <line :x1="line.from.x" :y1="line.from.y" :x2="line.to.x" :y2="line.to.y" />
-        <text :x="line.middle.x" :y="line.middle.y" text-anchor="middle">
-          {{ fmt(p.sizeMm![axis]! / UNITS[p.unit]) }} {{ p.unit }}
-        </text>
       </g>
+      <text
+        v-for="(line, axis) in overlay.box"
+        :key="`labels-${axis}`"
+        :x="line.middle.x"
+        :y="line.middle.y"
+        text-anchor="middle"
+        dominant-baseline="middle"
+      >
+        {{ fmt(p.sizeMm![axis]! / UNITS[p.unit]) }} {{ p.unit }}
+      </text>
     </svg>
     <svg v-if="overlay" class="gizmo" viewBox="0 0 80 80" aria-hidden="true">
       <g v-for="(axis, index) in overlay.gizmo" :key="index">
@@ -280,6 +296,9 @@ canvas {
 .bbox line {
   stroke: var(--ink);
   stroke-width: 3;
+}
+.bbox line.extension {
+  stroke-width: 1.5;
 }
 .bbox text {
   fill: var(--ink);

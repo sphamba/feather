@@ -33,11 +33,12 @@ import screenVert from './shaders/screen.vert.glsl?raw'
 import gtaoFrag from './shaders/gtao.frag.glsl?raw'
 import vertexFrag from './shaders/vertex.frag.glsl?raw'
 import vertexVert from './shaders/vertex.vert.glsl?raw'
-import { gizmoAxes, type ViewerOverlay } from './overlay'
+import { boxDimensions, gizmoAxes, type ViewerOverlay } from './overlay'
 
 const GL = WebGL2RenderingContext
 const stacked = window.matchMedia('(max-width: 960px)')
 const FIT_DISTANCE_PER_RADIUS = Math.sqrt(1 + 1 / Math.tan((35 * Math.PI) / 360) ** 2)
+const FORCE_ARROW_LINE_WIDTH = 8
 
 const span = (p: [number, number][]) => Math.hypot(p[0]![0] - p[1]![0], p[0]![1] - p[1]![1])
 const axisIndex = (axis: SliceSettings['axis']) => (axis === 'x' ? 0 : axis === 'y' ? 1 : 2)
@@ -1408,26 +1409,39 @@ export class Viewer {
         gl.uniformMatrix4fv(u.uView!, false, partView)
         gl.uniformMatrix4fv(u.uProj!, false, proj)
         gl.uniform2f(u.uViewport!, w, h)
-        gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)
+        gl.uniform1f(u.uWidth!, FORCE_ARROW_LINE_WIDTH * devicePixelRatio)
+        gl.uniform1f(u.uHeadSize!, 2.5)
+        gl.uniform4f(u.uColor!, 0.153, 0.278, 0.847, 1)
         gl.bindVertexArray(this.arrows.vao)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.arrows.count)
       }
       if (this.glyphs?.count) {
-        u = use(p.line, {})
+        u = use(p.arrow, {})
         gl.uniformMatrix4fv(u.uView!, false, partView)
         gl.uniformMatrix4fv(u.uProj!, false, proj)
+        gl.uniform2f(u.uViewport!, w, h)
+        gl.uniform1f(u.uWidth!, FORCE_ARROW_LINE_WIDTH * devicePixelRatio)
+        gl.uniform1f(u.uHeadSize!, 0)
         gl.bindVertexArray(this.glyphs.vao)
+        gl.bindBuffer(GL.ARRAY_BUFFER, this.glyphs.buffer)
+        for (const location of [0, 1])
+          gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
         if (this.glyphs.fixedCount) {
           gl.uniform4f(u.uColor!, 0.118, 0.62, 0.416, 1)
-          gl.drawArrays(GL.LINES, 0, this.glyphs.fixedCount)
+          gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.glyphs.fixedCount)
         }
         if (this.glyphs.count > this.glyphs.fixedCount) {
+          for (const location of [0, 1])
+            gl.vertexAttribPointer(
+              location,
+              3,
+              GL.FLOAT,
+              false,
+              24,
+              this.glyphs.fixedCount * 24 + location * 12,
+            )
           gl.uniform4f(u.uColor!, 0.89, 0.659, 0.106, 1)
-          gl.drawArrays(
-            GL.LINES,
-            this.glyphs.fixedCount,
-            this.glyphs.count - this.glyphs.fixedCount,
-          )
+          gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.glyphs.count - this.glyphs.fixedCount)
         }
       }
       if (this.highlight.length || (this.picking && (this.hover || this.selected.ids.length))) {
@@ -1544,7 +1558,7 @@ export class Viewer {
         const [lo, hi] = this.partBox
         const project = (point: number[]) =>
           this.camera.project(point, this.canvas.clientWidth, this.canvas.clientHeight)
-        box = [0, 1, 2].map((axis) => {
+        const lines = [0, 1, 2].map((axis) => {
           const to = [...lo]
           to[axis] = hi[axis]!
           return {
@@ -1553,6 +1567,8 @@ export class Viewer {
             middle: project(to.map((value, index) => (value + lo[index]!) / 2)),
           }
         })
+        const projectedBoxCenter = project(lo.map((value, axis) => (value + hi[axis]!) / 2))
+        box = boxDimensions(lines, projectedBoxCenter)
       }
       this.options.onOverlay?.({ box, gizmo: gizmoAxes(view) })
     }
@@ -1608,13 +1624,17 @@ export class Viewer {
         gl.bindVertexArray(vao)
         gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
         gl.bufferData(GL.ARRAY_BUFFER, glyphs, GL.STATIC_DRAW)
-        gl.enableVertexAttribArray(0)
-        gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
+        for (const location of [0, 1]) {
+          gl.enableVertexAttribArray(location)
+          gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
+          gl.vertexAttribDivisor(location, 1)
+        }
+        gl.vertexAttribI4ui(2, 0, 0, 0, 0)
         this.glyphs = {
           vao,
           buffer,
-          count: glyphs.length / 3,
-          fixedCount: fixed.length / 3,
+          count: glyphs.length / 6,
+          fixedCount: fixed.length / 6,
         }
       }
     }
