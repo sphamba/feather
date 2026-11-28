@@ -71,3 +71,35 @@ Ceiling: the fit comes from 10 to 30 % PEEK gyroid compression tests. The core m
 | ---- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
 | K1   | Sections 1 and 2, the Rust parts of section 3, Rust tests | `crates/core/src/fem/{membrane,elastic,assembly,mod,post}.rs`, `crates/core/src/api.rs`, new `crates/core/tests/skin.rs` | SF1 (it changes `post.rs` and `api.rs`)                      |
 | K2   | The UI parts of section 3, the store test                 | `src/core.ts`, `src/core.worker.ts`, `src/stores/project.ts`, `src/components/steps/MaterialStep.vue`, `PLAN.md`         | K1, R3 and P1 (they change the store and `MaterialStep.vue`) |
+
+## 6. Walls on an all-infill core (wave K3)
+
+This section replaces the solid tets of section 1. All tets are infill, and the walls are membranes on top of the surface tets.
+
+| Item                                 | Decision                                                                                                                                                                                              |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tets                                 | All tets use `core_material(E, ν, ρ)`. `SkinRegions::solid_tets` is removed                                                                                                                           |
+| Wall stiffness                       | One membrane on each boundary face with `plane_stress(E − E_core, ν) · t_f`. The tets below the wall already have `E_core`, so the wall layer has `E` in total and the infill starts at the depth `t` |
+| Wall thickness                       | `t_f = min(t, d / 2)` for each face, with `d` the ray thickness of section 1. A section thinner than `2t` gets two membranes of `d / 2`, so its in-plane stiffness is `E · d`                         |
+| Wall stress                          | The membrane strain × `plane_stress(E, ν)` (the stress in the wall material)                                                                                                                          |
+| Infill stress                        | The tet stress with `D_core`                                                                                                                                                                          |
+| Failure                              | At a node with a wall: the worse of the wall stress against the filament strengths and the infill stress against the strengths × `core_strength_scale(ρ)`. At other nodes: the infill check           |
+| Self weight                          | `density × (ρ · V + (1 − ρ) · Σ t_f · A_f)`                                                                                                                                                           |
+| `nodeRegions`                        | 0 for wall, 1 for infill                                                                                                                                                                              |
+| Infill 100 %                         | No skin, the same result as the solid solve                                                                                                                                                           |
+| Linear, nonlinear, buckling, contact | The same rules in all paths                                                                                                                                                                           |
+
+Ceiling: the membrane has no bending stiffness and sits on the surface, but the wall center is `t / 2` below it. The wall part of the bending stiffness is too large by about `2t / h` for a section depth `h` (about 20 % at `h = 10 t`). Upgrade: a shell element with an offset of `t / 2`, or a prism boundary layer of thickness `t` in the mesh.
+
+### 6.1 Tests
+
+- [ ] Skin and core bar: the axial stiffness agrees with `(E_core a² + 4 (E − E_core) t a) / L` within 2 %.
+- [ ] Thin plate in tension (`d < 2t`): the stiffness agrees with `E d w / L` within 2 %.
+- [ ] Sandwich cantilever: the tip displacement agrees with beam theory with the walls at the surface within 5 %. The error against beam theory with the real wall position is in the bound `2t / h` of the ceiling.
+- [ ] Smoothness: a cantilever at 20 % infill. The largest jump of the surface von Mises between neighbour nodes along the top edge is at most 1.5 × the largest jump of the solid solve.
+- [ ] Infill 100 %: bit for bit the same as the solid solve.
+- [ ] Weight: the resultant agrees with the self weight row.
+
+| Wave | Content                                      | Files                                                                                                                                                               |
+| ---- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| K3   | Section 6, sections 1 and 2 updated to match | `crates/core/src/fem/{mod,elastic,assembly,nonlinear,buckling,post}.rs`, `crates/core/src/api.rs`, `crates/core/tests/{skin,nonlinear}.rs`, `src/stores/project.ts` |
