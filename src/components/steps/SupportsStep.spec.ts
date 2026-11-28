@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App, type Component } from 'vue'
 import { useProjectStore, type SupportTarget } from '@/stores/project'
+import type { PartMesh } from '@/core'
 import ViewPort from '../ViewPort.vue'
 import SupportsStep from './SupportsStep.vue'
 
@@ -287,6 +288,48 @@ it('restores the remaining interaction, refreshes an active target and clears re
   p.removeSupport(support.id)
   expect(events[events.length - 1]).toBeNull()
 })
+
+it.each(['edge', 'vertex'] as const)(
+  'maps the %s force radius with t squared in the part file unit',
+  async (targetType) => {
+    const { host, p } = render((project) => {
+      project.part = {
+        name: 'part.stl',
+        triangles: 0,
+        size: [3, 4, 12],
+        mesh: { positions: new Float32Array([0, 0, 0, 3, 4, 12]) } as PartMesh,
+        bytes: new Uint8Array(),
+      }
+      project.unit = 'cm'
+      project.addLoad('force', { type: targetType, ids: [0] })
+    })
+    const load = p.loads[0]!
+    if (load.kind !== 'force') throw new Error('Expected a force load')
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
+    const label = host.querySelector(`label[for="load-radius-${load.id}"]`)!
+
+    expect(slider.min).toBe('0.01')
+    expect(slider.max).toBe('1')
+    expect(slider.step).toBe('0.01')
+    expect(slider.getAttribute('aria-label')).toBe('Load radius')
+
+    for (const [t, radius] of [
+      [0.5, 3.25],
+      [0.01, 0.0013],
+      [1, 13],
+    ] as const) {
+      slider.value = String(t)
+      slider.dispatchEvent(new Event('input'))
+      await nextTick()
+      const actualRadius = load.radius
+      expect(actualRadius).toBeDefined()
+      if (actualRadius === undefined) throw new Error('Expected a defined radius')
+      expect(actualRadius).toBeCloseTo(radius)
+      expect(label.textContent).toContain('cm')
+    }
+    expect(label.textContent?.trim()).toBe('Radius 13 cm')
+  },
+)
 
 it('passes live card highlights and viewer selection changes through ViewPort', async () => {
   vi.stubGlobal(

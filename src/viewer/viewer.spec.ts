@@ -56,6 +56,62 @@ it('copies highlights and uploads fixed, resting and load state bits', async () 
   expect(request).toHaveBeenCalledOnce()
 })
 
+it('pads the localized load mask upload and sets the radius uniform', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const gl = {
+    getParameter: vi.fn<() => number>(() => 2),
+    createTexture: vi.fn<() => object>(() => ({})),
+    deleteTexture: noop,
+    bindTexture: noop,
+    texStorage2D: vi.fn<(...args: unknown[]) => void>(),
+    texParameteri: noop,
+    texSubImage2D: vi.fn<(...args: unknown[]) => void>(),
+    pixelStorei: noop,
+    uniform1i: vi.fn<(...args: unknown[]) => void>(),
+    uniform1f: vi.fn<(...args: unknown[]) => void>(),
+  }
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    gl,
+    partMesh: {
+      positions: new Float32Array([
+        0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0,
+      ]),
+      indices: new Uint32Array([0, 1, 2, 3, 4, 5, 6, 7, 8]),
+      edgePositions: new Float32Array([0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0]),
+      edgeIds: new Uint32Array([0, 0, 0, 0]),
+      vertexPositions: new Float32Array(),
+    },
+    highlight: [{ type: 'edge', id: 0, color: 'load' }],
+    loadMaskSize: [1, 1],
+    loadSegmentsSize: [1, 1],
+    request: noop,
+  }) as InstanceType<typeof Viewer>
+
+  viewer['updateLoadRegion'](0.2)
+  viewer['updateLoadRegion'](0.4)
+
+  expect(gl.createTexture).toHaveBeenCalledTimes(2)
+  expect(gl.texStorage2D).toHaveBeenCalledTimes(2)
+  expect(gl.texSubImage2D).toHaveBeenCalledTimes(3)
+  expect(gl.texStorage2D.mock.calls[0]!.slice(-2)).toEqual([2, 2])
+  const maskUpload = gl.texSubImage2D.mock.calls[2]!
+  expect(maskUpload[maskUpload.length - 1]).toEqual(new Uint8Array([1, 1, 1, 0]))
+  const segmentUpload = gl.texSubImage2D.mock.calls[1]!
+  expect(segmentUpload[segmentUpload.length - 1]).toEqual(
+    new Float32Array([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0]),
+  )
+  const uniforms = {
+    uLoadRegionOn: {},
+    uLoadSegmentCount: {},
+    uLoadRadius: {},
+  } as unknown as Record<string, WebGLUniformLocation>
+  viewer['loadRegionUniforms'](uniforms, true)
+  expect(gl.uniform1f).toHaveBeenCalledWith(uniforms.uLoadRadius, 0.4)
+  expect(gl.uniform1i).toHaveBeenCalledWith(uniforms.uLoadSegmentCount, 2)
+})
+
 it('sets the clip plane in the part frame and flips its sign with Swap side', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', vi.fn<() => void>())

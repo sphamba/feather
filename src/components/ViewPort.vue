@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { usageBounds } from '@/orientation'
-import { fmt, UNITS, useProjectStore } from '@/stores/project'
+import { fmt, LOAD_KINDS, plural, UNITS, useProjectStore, type Load } from '@/stores/project'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
   deformedResultPoint,
@@ -95,6 +95,14 @@ function updateSupportsAndLoads() {
   viewer?.setSupportsAndLoads(show ? p.supports : [], show ? p.loads : [], p.rotation, p.unit)
 }
 
+function loadText(load: Load) {
+  if (load.kind === 'pressure')
+    return `${LOAD_KINDS[load.kind].label}, ${fmt(load.value)} ${load.unit}, ${load.sense}, ${plural(load.target.ids.length, load.target.type)}`
+  const magnitude = Math.hypot(...load.vector)
+  const direction = load.vector.map((value) => fmt(magnitude ? value / magnitude : 0))
+  return `${LOAD_KINDS[load.kind].label}, ${fmt(magnitude)} ${load.unit}, (${direction.join(', ')}), ${plural(load.target.ids.length, load.target.type)}`
+}
+
 function onSupportHighlight(event: Event) {
   const detail = (
     event as CustomEvent<{
@@ -109,10 +117,25 @@ function onSupportHighlight(event: Event) {
     return
   }
   const { target, text, color } = detail
-  viewer?.setHighlight(
-    target.ids.map((id) => ({ type: target.type, id, color })),
-    text,
+  const candidates = p.loads.filter(
+    (load) =>
+      load.kind === 'force' &&
+      load.target.type === target.type &&
+      load.target.ids.length === target.ids.length &&
+      load.target.ids.every((id, index) => id === target.ids[index]),
   )
+  const open = p.loads.find((load) => load.id === p.openId)
+  const load =
+    candidates.find((item) => loadText(item) === text) ??
+    (open && candidates.includes(open) ? open : undefined) ??
+    (candidates.length === 1 ? candidates[0] : undefined)
+  const targets = target.ids.map((id) => ({ type: target.type, id, color }))
+  const radius =
+    color === 'load' && load?.kind === 'force' && load.target.type !== 'face'
+      ? load.radius
+      : undefined
+  if (radius && Number.isFinite(radius)) viewer?.setHighlight(targets, text, radius)
+  else viewer?.setHighlight(targets, text)
 }
 
 function updateBuckling() {

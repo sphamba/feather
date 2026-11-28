@@ -187,11 +187,17 @@ function updateVector(load: Extract<Load, { kind: 'force' }>, axis: number, even
   p.updateLoad(load.id, { vector })
 }
 
+function radiusT(load: Extract<Load, { kind: 'force' }>) {
+  const diagonal = p.part ? Math.hypot(...p.part.size) : 0
+  const radius = load.radius ?? 0
+  if (diagonal <= 0 || !Number.isFinite(radius)) return 0.01
+  return Math.min(1, Math.max(0.01, Math.sqrt(Math.max(0, radius) / diagonal)))
+}
+
 function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
-  const input = event.target as HTMLInputElement
-  const radius = input.valueAsNumber
+  const t = (event.target as HTMLInputElement).valueAsNumber
+  const radius = t ** 2 * (p.part ? Math.hypot(...p.part.size) : 0)
   if (Number.isFinite(radius) && radius > 0) p.updateLoad(load.id, { radius })
-  else input.value = String(load.radius)
 }
 </script>
 
@@ -345,18 +351,21 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
                 />
                 {{ l.unit }}
               </label>
-              <label v-if="l.target.type !== 'face'" class="vector">
-                Radius
+              <div v-if="l.target.type !== 'face'" class="row">
+                <label class="help" :for="`load-radius-${l.id}`">
+                  Radius {{ fmt(l.radius ?? 0) }} {{ p.unit }}
+                </label>
                 <input
-                  :value="l.radius"
-                  type="number"
-                  min="0"
-                  step="any"
+                  :id="`load-radius-${l.id}`"
+                  :value="radiusT(l)"
+                  type="range"
+                  min="0.01"
+                  max="1"
+                  step="0.01"
                   aria-label="Load radius"
-                  @change="updateRadius(l, $event)"
+                  @input="updateRadius(l, $event)"
                 />
-                {{ p.unit }}
-              </label>
+              </div>
             </template>
           </div>
           <small class="resultant"

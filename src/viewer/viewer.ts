@@ -34,6 +34,7 @@ import gtaoFrag from './shaders/gtao.frag.glsl?raw'
 import vertexFrag from './shaders/vertex.frag.glsl?raw'
 import vertexVert from './shaders/vertex.vert.glsl?raw'
 import { boxDimensions, gizmoAxes, type ViewerOverlay } from './overlay'
+import { localizedLoadRegion } from './load-region'
 
 const GL = WebGL2RenderingContext
 const stacked = window.matchMedia('(max-width: 960px)')
@@ -337,6 +338,13 @@ export class Viewer {
   private stateOffset: Record<EntityType, number> = { face: 0, edge: 0, vertex: 0 }
   private entityTextureSize: [number, number] = [1, 1]
   private entityTexture?: WebGLTexture
+  private loadMaskTexture?: WebGLTexture
+  private loadMaskSize: [number, number] = [1, 1]
+  private loadSegmentsTexture?: WebGLTexture
+  private loadSegmentsSize: [number, number] = [1, 1]
+  private loadSegmentCount = 0
+  private loadTargetKey = ''
+  private loadRadius = 0
   private box?: [number[], number[]]
   private frame = 0
   private lost = false
@@ -428,10 +436,24 @@ export class Viewer {
     }
     const vaos = [gl.createVertexArray(), gl.createVertexArray(), gl.createVertexArray()]
     gl.bindVertexArray(vaos[0]!)
-    attribute(0, mesh.positions, 3)
-    attribute(1, mesh.normals, 3)
-    attribute(2, mesh.faceIds, 1)
-    buffer(GL.ELEMENT_ARRAY_BUFFER, mesh.indices)
+    const positions = new Float32Array(mesh.indices.length * 3)
+    const normals = new Float32Array(mesh.indices.length * 3)
+    const faceIds = new Uint32Array(mesh.indices.length)
+    const triangleIds = new Uint32Array(mesh.indices.length)
+    const indices = new Uint32Array(mesh.indices.length)
+    for (let corner = 0; corner < mesh.indices.length; corner++) {
+      const source = mesh.indices[corner]!
+      positions.set(mesh.positions.subarray(source * 3, source * 3 + 3), corner * 3)
+      normals.set(mesh.normals.subarray(source * 3, source * 3 + 3), corner * 3)
+      faceIds[corner] = mesh.faceIds[source]!
+      triangleIds[corner] = Math.floor(corner / 3)
+      indices[corner] = corner
+    }
+    attribute(0, positions, 3)
+    attribute(1, normals, 3)
+    attribute(2, faceIds, 1)
+    attribute(5, triangleIds, 1)
+    buffer(GL.ELEMENT_ARRAY_BUFFER, indices)
     gl.bindVertexArray(vaos[1]!)
     buffer(GL.ARRAY_BUFFER, mesh.edgePositions)
     for (const location of [0, 1]) {
@@ -832,11 +854,95 @@ export class Viewer {
     this.updateArrows()
   }
 
-  setHighlight(highlight: EntityHighlight[], text?: string) {
+  setHighlight(highlight: EntityHighlight[], text?: string, loadRadius?: number) {
     this.highlight = highlight.map((target) => ({ ...target }))
     this.highlightText = text ?? ''
     this.options?.onHighlightMove?.(null)
     this.updateEntityState()
+    this.updateLoadRegion(loadRadius)
+  }
+
+  private updateLoadRegion(radius?: number) {
+    this.loadSegmentCount = 0
+    this.loadRadius = radius ?? 0
+    const first = this.highlight[0]
+    if (
+      !this.partMesh ||
+      !first ||
+      first.type === 'face' ||
+      first.color !== 'load' ||
+      !(radius && Number.isFinite(radius))
+    )
+      return
+    const region = localizedLoadRegion(this.partMesh, {
+      type: first.type,
+      ids: this.highlight.map(({ id }) => id),
+      radius,
+    })
+    if (!region.segments.length) return
+    this.loadSegmentCount = region.segments.length / 6
+    const targetKey = `${first.type}:${this.highlight.map(({ id }) => id).join(',')}`
+    const targetChanged = targetKey !== this.loadTargetKey
+    this.loadTargetKey = targetKey
+    const gl = this.gl
+    const maxSize = gl.getParameter(GL.MAX_TEXTURE_SIZE) as number
+    const size = (count: number): [number, number] => {
+      const width = Math.max(1, Math.min(count, maxSize))
+      return [width, Math.max(1, Math.ceil(count / width))]
+    }
+    const maskSize = size(region.mask.length)
+    if (
+      !this.loadMaskTexture ||
+      maskSize.some((value, axis) => value !== this.loadMaskSize[axis])
+    ) {
+      gl.deleteTexture(this.loadMaskTexture ?? null)
+      this.loadMaskTexture = gl.createTexture()
+      this.loadMaskSize = maskSize
+      gl.bindTexture(GL.TEXTURE_2D, this.loadMaskTexture)
+      gl.texStorage2D(GL.TEXTURE_2D, 1, GL.R8UI, ...maskSize)
+      gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.NEAREST)
+      gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.NEAREST)
+    }
+    const maskLength = maskSize[0] * maskSize[1]
+    let mask = region.mask
+    if (mask.length !== maskLength) {
+      mask = new Uint8Array(maskLength)
+      mask.set(region.mask)
+    }
+    gl.bindTexture(GL.TEXTURE_2D, this.loadMaskTexture)
+    gl.pixelStorei(GL.UNPACK_ALIGNMENT, 1)
+    gl.texSubImage2D(GL.TEXTURE_2D, 0, 0, 0, ...maskSize, GL.RED_INTEGER, GL.UNSIGNED_BYTE, mask)
+    gl.pixelStorei(GL.UNPACK_ALIGNMENT, 4)
+
+    if (targetChanged || !this.loadSegmentsTexture) {
+      const segmentsSize = size(region.segments.length / 3)
+      if (
+        !this.loadSegmentsTexture ||
+        segmentsSize.some((value, axis) => value !== this.loadSegmentsSize[axis])
+      ) {
+        gl.deleteTexture(this.loadSegmentsTexture ?? null)
+        this.loadSegmentsTexture = gl.createTexture()
+        this.loadSegmentsSize = segmentsSize
+        gl.bindTexture(GL.TEXTURE_2D, this.loadSegmentsTexture)
+        gl.texStorage2D(GL.TEXTURE_2D, 1, GL.RGBA32F, ...segmentsSize)
+        gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.NEAREST)
+        gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.NEAREST)
+      }
+      const data = new Float32Array(segmentsSize[0] * segmentsSize[1] * 4)
+      for (let segment = 0; segment < this.loadSegmentCount; segment++) {
+        data.set(region.segments.subarray(segment * 6, segment * 6 + 3), segment * 8)
+        data.set(region.segments.subarray(segment * 6 + 3, segment * 6 + 6), segment * 8 + 4)
+      }
+      gl.bindTexture(GL.TEXTURE_2D, this.loadSegmentsTexture)
+      gl.texSubImage2D(GL.TEXTURE_2D, 0, 0, 0, ...segmentsSize, GL.RGBA, GL.FLOAT, data)
+    }
+    this.request()
+  }
+
+  private loadRegionUniforms(u: Record<string, WebGLUniformLocation>, on: boolean) {
+    this.gl.uniform1i(u.uLoadRegionOn!, on ? 1 : 0)
+    this.gl.uniform1i(u.uLoadSegmentCount!, this.loadSegmentCount)
+    this.gl.uniform1f(u.uLoadRadius!, this.loadRadius)
   }
 
   setSupportsAndLoads(supports: Support[], loads: Load[], rotation: Rotation, unit: Unit) {
@@ -1271,6 +1377,8 @@ export class Viewer {
       uEntityState: this.entityTexture!,
       uColorMap: this.colorMap,
       uLabel: this.plateLabel ?? this.colorMap,
+      uLoadMask: this.loadMaskTexture ?? this.entityTexture!,
+      uLoadSegments: this.loadSegmentsTexture ?? this.colorMap,
     })
     const drawCap = () => {
       if (!this.slice || !this.sliceGpu?.capCount || surface?.resultBuffers.length !== 2) return
@@ -1307,6 +1415,7 @@ export class Viewer {
     this.clipUniforms(u, !!this.slice)
     gl.uniform1f(u.uMax!, this.fieldMax)
     gl.uniform1i(u.uBands!, this.bands)
+    this.loadRegionUniforms(u, !surface && this.loadSegmentCount > 0)
     gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
     gl.bindFramebuffer(GL.FRAMEBUFFER, main!)
     gl.drawBuffers([GL.NONE, GL.COLOR_ATTACHMENT1])
@@ -1450,6 +1559,8 @@ export class Viewer {
           uEntityState: this.entityTexture!,
           uColorMap: this.colorMap,
           uLabel: this.plateLabel ?? this.colorMap,
+          uLoadMask: this.loadMaskTexture ?? this.entityTexture!,
+          uLoadSegments: this.loadSegmentsTexture ?? this.colorMap,
         })
         gl.uniform1i(u.uXray!, 1)
         gl.uniform1i(u.uPlate!, 0)
@@ -1687,6 +1798,12 @@ export class Viewer {
     this.mesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
     this.gl.deleteTexture(this.entityTexture ?? null)
     this.entityTexture = undefined
+    this.gl.deleteTexture(this.loadMaskTexture ?? null)
+    this.loadMaskTexture = undefined
+    this.gl.deleteTexture(this.loadSegmentsTexture ?? null)
+    this.loadSegmentsTexture = undefined
+    this.loadSegmentCount = 0
+    this.loadTargetKey = ''
     this.mesh = undefined
   }
 

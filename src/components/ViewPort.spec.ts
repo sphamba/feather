@@ -8,6 +8,7 @@ import { useProjectStore, type Result } from '@/stores/project'
 const viewerMocks = vi.hoisted(() => ({
   setBuckling: vi.fn<(result: BucklingData | null, mode: number) => void>(),
   setDeformation: vi.fn<(scale: number) => void>(),
+  setHighlight: vi.fn<(...args: unknown[]) => void>(),
 }))
 
 vi.mock('@/viewer/viewer', async (importOriginal) => {
@@ -21,6 +22,7 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
           get: (_, key) => {
             if (key === 'setBuckling') return viewerMocks.setBuckling
             if (key === 'setDeformation') return viewerMocks.setDeformation
+            if (key === 'setHighlight') return viewerMocks.setHighlight
             return vi.fn<() => void>()
           },
         },
@@ -42,6 +44,7 @@ afterEach(() => {
   apps.length = 0
   viewerMocks.setBuckling.mockClear()
   viewerMocks.setDeformation.mockClear()
+  viewerMocks.setHighlight.mockClear()
 })
 
 it('shows the normalized phi legend only for an available buckling mode', async () => {
@@ -109,6 +112,68 @@ it('shows the normalized phi legend only for an available buckling mode', async 
   await nextTick()
   expect(host.querySelector('.legend b')!.textContent).toBe('Deformation (mm)')
   expect(host.querySelector('.ends')!.textContent).toBe('01.53')
+})
+
+it('matches the hovered force text before an open card with the same target', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.step = 2
+  p.loads = [
+    {
+      id: 7,
+      kind: 'force',
+      unit: 'N',
+      vector: [0, 0, -10],
+      target: { type: 'edge', ids: [3] },
+      radius: 0.25,
+    },
+    {
+      id: 8,
+      kind: 'force',
+      unit: 'N',
+      vector: [0, 0, -20],
+      target: { type: 'edge', ids: [3] },
+      radius: 0.5,
+    },
+  ]
+  p.openId = 7
+  const host = document.createElement('div')
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(host)
+  const detail = {
+    target: { type: 'edge', ids: [3] },
+    text: 'Force, 10 N, (0, 0, -1), 1 edge',
+    color: 'load',
+  }
+
+  const hovered = {
+    ...detail,
+    text: 'Force, 20 N, (0, 0, -1), 1 edge',
+  }
+  window.dispatchEvent(new CustomEvent('support-highlight', { detail: hovered }))
+  expect(viewerMocks.setHighlight).toHaveBeenLastCalledWith(
+    [{ type: 'edge', id: 3, color: 'load' }],
+    hovered.text,
+    0.5,
+  )
+
+  window.dispatchEvent(new CustomEvent('support-highlight', { detail }))
+  expect(viewerMocks.setHighlight).toHaveBeenLastCalledWith(
+    [{ type: 'edge', id: 3, color: 'load' }],
+    detail.text,
+    0.25,
+  )
+
+  p.openId = null
+  window.dispatchEvent(new CustomEvent('support-highlight', { detail: hovered }))
+  expect(viewerMocks.setHighlight).toHaveBeenLastCalledWith(
+    [{ type: 'edge', id: 3, color: 'load' }],
+    hovered.text,
+    0.5,
+  )
 })
 
 it('passes the selected scale directly to the viewer for large rotations', async () => {

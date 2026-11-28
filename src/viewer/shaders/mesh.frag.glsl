@@ -5,6 +5,7 @@ in vec3 vNormal;
 in vec3 vPosition;
 in float vScalar;
 flat in uint vEntityId;
+flat in uint vTriangleId;
 uniform vec3 uUp;
 uniform highp usampler2D uEntityState;
 uniform sampler2D uColorMap;
@@ -18,11 +19,43 @@ uniform bool uXray;
 uniform vec4 uClip;
 uniform bool uClipOn;
 uniform bool uCap;
+uniform highp usampler2D uLoadMask;
+uniform sampler2D uLoadSegments;
+uniform bool uLoadRegionOn;
+uniform int uLoadSegmentCount;
+uniform float uLoadRadius;
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 normal;
 
 const vec3 LIT = vec3(0.906, 0.922, 0.937);
 const vec3 SHADED = vec3(0.663, 0.702, 0.745);
+
+float segmentDistanceSquared(vec3 point, vec3 a, vec3 b) {
+  vec3 direction = b - a;
+  float lengthSquared = dot(direction, direction);
+  float fraction = lengthSquared == 0.0 ? 0.0
+    : clamp(dot(point - a, direction) / lengthSquared, 0.0, 1.0);
+  vec3 offset = point - a - fraction * direction;
+  return dot(offset, offset);
+}
+
+bool insideLoadRegion() {
+  ivec2 size = textureSize(uLoadMask, 0);
+  ivec2 coord = ivec2(int(vTriangleId) % size.x, int(vTriangleId) / size.x);
+  uint mask = texelFetch(uLoadMask, coord, 0).r;
+  if (mask == 0u) return false;
+  if (mask == 2u) return true;
+  ivec2 segmentSize = textureSize(uLoadSegments, 0);
+  float radiusSquared = uLoadRadius * uLoadRadius;
+  for (int i = 0; i < uLoadSegmentCount; i++) {
+    ivec2 aCoord = ivec2((2 * i) % segmentSize.x, (2 * i) / segmentSize.x);
+    ivec2 bCoord = ivec2((2 * i + 1) % segmentSize.x, (2 * i + 1) / segmentSize.x);
+    vec3 a = texelFetch(uLoadSegments, aCoord, 0).xyz;
+    vec3 b = texelFetch(uLoadSegments, bCoord, 0).xyz;
+    if (segmentDistanceSquared(vPosition, a, b) <= radiusSquared) return true;
+  }
+  return false;
+}
 
 void main() {
   if (uClipOn && dot(vPosition, uClip.xyz) + uClip.w > 0.0) discard;
@@ -48,7 +81,8 @@ void main() {
   uint state = uPlate || uCap ? 0u : texelFetch(uEntityState, coord, 0).r;
   uint baseState = state & 7u;
   bool supportHighlight = (state & 40u) != 0u;
-  bool loadHighlight = (state & 16u) != 0u;
+  bool loadRegion = uLoadRegionOn && !uPlate && !uCap && insideLoadRegion();
+  bool loadHighlight = (state & 16u) != 0u || loadRegion;
   if (uXray && baseState != 1u && baseState != 2u && !supportHighlight && !loadHighlight)
     discard;
   vec3 tint = loadHighlight ? vec3(0.95, 0.45, 0.12)
@@ -58,7 +92,7 @@ void main() {
     : baseState == 4u ? vec3(0.890, 0.659, 0.106)
     : baseState == 5u ? vec3(0.55, 0.35, 0.85)
     : vec3(0.2, 0.65, 0.95);
-  vec3 shaded = baseState == 0u ? base : mix(base, tint, 0.45);
+  vec3 shaded = baseState == 0u && !loadRegion ? base : mix(base, tint, 0.45);
   float opacity = uXray ? 0.35 : 1.0;
   color = vec4((uXray ? tint : shaded) * opacity, opacity);
   normal = vec4(n * 0.5 + 0.5, 1.0);
