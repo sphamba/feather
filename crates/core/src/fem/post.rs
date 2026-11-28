@@ -1,15 +1,37 @@
-use crate::fem::elastic::isotropic_d;
-use crate::fem::element::{tet10_det_j, tet10_stresses};
+use crate::fem::elastic::{core_material, isotropic_d, plane_stress};
+use crate::fem::membrane::{TRI6_MEMBRANE_POINTS, tri6_membrane_stresses};
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
-use crate::fem::shape::tet10_values;
+use crate::fem::shape::{tet10_values, tri6_values};
+use crate::fem::{
+    SkinRegions,
+    element::{tet10_det_j, tet10_stresses},
+};
 use crate::mesh::Point;
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+#[cfg(test)]
+const TRI6_NATURAL_NODES: [[f64; 2]; 6] = [
+    [0.0, 0.0],
+    [1.0, 0.0],
+    [0.0, 1.0],
+    [0.5, 0.0],
+    [0.5, 0.5],
+    [0.0, 0.5],
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum Region {
+    Skin = 0,
+    Core = 1,
+    Solid = 2,
+}
 
 pub struct Post {
     pub deformation: Vec<f64>,
     pub stress: Vec<f64>,
     pub stress_components: Vec<[f64; 6]>,
+    pub regions: Vec<Region>,
     pub max_deformation: f64,
     pub max_deformation_at: Point,
     pub max_von_mises: f64,
@@ -32,14 +54,95 @@ fn corner_values(quadrature: [f64; 4]) -> [f64; 4] {
     quadrature.map(|value| (value - a * sum) / (b - a))
 }
 
+fn triangle_extrapolation() -> [[f64; 6]; 6] {
+    let values = TRI6_MEMBRANE_POINTS.map(|point| tri6_values(point[0], point[1]));
+    let mut augmented: [[f64; 12]; 6] = std::array::from_fn(|row| {
+        std::array::from_fn(|column| {
+            if column < 6 {
+                values[row][column]
+            } else {
+                if row == column - 6 { 1.0 } else { 0.0 }
+            }
+        })
+    });
+    for pivot in 0..6 {
+        let best = (pivot..6)
+            .max_by(|&a, &b| {
+                augmented[a][pivot]
+                    .abs()
+                    .total_cmp(&augmented[b][pivot].abs())
+            })
+            .unwrap();
+        augmented.swap(pivot, best);
+        let divisor = augmented[pivot][pivot];
+        for value in &mut augmented[pivot] {
+            *value /= divisor;
+        }
+        for row in 0..6 {
+            if row == pivot {
+                continue;
+            }
+            let factor = augmented[row][pivot];
+            for column in pivot..12 {
+                augmented[row][column] -= factor * augmented[pivot][column];
+            }
+        }
+    }
+    std::array::from_fn(|row| std::array::from_fn(|column| augmented[row][6 + column]))
+}
+
+fn extrapolate(values: [f64; 6], inverse: &[[f64; 6]; 6]) -> [f64; 6] {
+    std::array::from_fn(|node| {
+        (0..6)
+            .map(|point| inverse[node][point] * values[point])
+            .sum()
+    })
+}
+
 pub fn post_process(
     nodes: &[Point],
     tets: &[[u32; 10]],
     displacement: &[f64],
     material: [f64; 3],
 ) -> Post {
+    post_process_impl(
+        nodes,
+        tets,
+        &[],
+        &SkinRegions::solid(tets.len()),
+        displacement,
+        material,
+        1.0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn post_process_skin(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    faces: &[[u32; 6]],
+    regions: &SkinRegions,
+    displacement: &[f64],
+    material: [f64; 3],
+    infill: f64,
+) -> Post {
+    post_process_impl(nodes, tets, faces, regions, displacement, material, infill)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn post_process_impl(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    faces: &[[u32; 6]],
+    regions: &SkinRegions,
+    displacement: &[f64],
+    material: [f64; 3],
+    infill: f64,
+) -> Post {
     assert_eq!(displacement.len(), 3 * nodes.len());
-    let d = isotropic_d(material[0], material[1]);
+    assert_eq!(regions.solid_tets.len(), tets.len());
+    let solid_d = isotropic_d(material[0], material[1]);
+    let core_d = core_material(material[0], material[1], infill);
     let mut deformation = Vec::with_capacity(nodes.len());
     let mut max_deformation = 0.0_f64;
     let mut max_deformation_at = [0.0; 3];
@@ -55,16 +158,22 @@ pub fn post_process(
         deformation.push(value);
     }
 
-    let mut sums = vec![0.0; nodes.len()];
-    let mut component_sums = vec![[0.0; 6]; nodes.len()];
-    let mut weights = vec![0.0; nodes.len()];
+    let mut sums = [vec![0.0; nodes.len()], vec![0.0; nodes.len()]];
+    let mut component_sums = [vec![[0.0; 6]; nodes.len()], vec![[0.0; 6]; nodes.len()]];
+    let mut weights = [vec![0.0; nodes.len()], vec![0.0; nodes.len()]];
     let mut max_von_mises = 0.0_f64;
     let mut max_von_mises_at = [0.0; 3];
-    for tet in tets {
+    for (index, tet) in tets.iter().enumerate() {
+        let region = usize::from(regions.solid_tets[index]);
+        let d = if regions.solid_tets[index] {
+            &solid_d
+        } else {
+            &core_d
+        };
         let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
         let local_displacement: [f64; 30] =
             std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
-        let tensors = tet10_stresses(&positions, &d, &local_displacement);
+        let tensors = tet10_stresses(&positions, d, &local_displacement);
         let quadrature = tensors.map(von_mises);
         let values = corner_values(quadrature);
         let component_values: [[f64; 4]; 6] =
@@ -86,50 +195,91 @@ pub fn post_process(
         }
         for corner in 0..4 {
             let node = tet[corner] as usize;
-            sums[node] += volume * values[corner];
+            sums[region][node] += volume * values[corner];
             for component in 0..6 {
-                component_sums[node][component] += volume * component_values[component][corner];
+                component_sums[region][node][component] +=
+                    volume * component_values[component][corner];
             }
-            weights[node] += volume;
+            weights[region][node] += volume;
         }
         for (local, &[a, b]) in EDGES.iter().enumerate() {
             let node = tet[local + 4] as usize;
-            sums[node] += volume * 0.5 * (values[a] + values[b]);
+            sums[region][node] += volume * 0.5 * (values[a] + values[b]);
             for component in 0..6 {
-                component_sums[node][component] += volume
+                component_sums[region][node][component] += volume
                     * 0.5
                     * (component_values[component][a] + component_values[component][b]);
             }
-            weights[node] += volume;
+            weights[region][node] += volume;
         }
     }
-    let stress_components = component_sums
-        .into_iter()
-        .zip(&weights)
-        .map(|(sum, &weight)| {
-            if weight > 0.0 {
-                sum.map(|value| value / weight)
-            } else {
-                [0.0; 6]
+
+    let extrapolation = triangle_extrapolation();
+    let mut skin_sums = vec![[0.0; 6]; nodes.len()];
+    let mut skin_counts = vec![0_usize; nodes.len()];
+    let skin_c = plane_stress(material[0], material[1]);
+    for &index in &regions.faces {
+        let face = &faces[index];
+        let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+        let local_displacement: [f64; 18] =
+            std::array::from_fn(|i| displacement[3 * face[i / 3] as usize + i % 3]);
+        let tensors = tri6_membrane_stresses(&positions, &local_displacement, &skin_c);
+        for (point, &natural) in TRI6_MEMBRANE_POINTS.iter().enumerate() {
+            let value = von_mises(tensors[point]);
+            if value > max_von_mises {
+                max_von_mises = value;
+                let shape = tri6_values(natural[0], natural[1]);
+                max_von_mises_at = std::array::from_fn(|component| {
+                    positions
+                        .iter()
+                        .zip(shape)
+                        .map(|(position, value)| value * position[component])
+                        .sum()
+                });
             }
-        })
-        .collect();
-    let stress = sums
-        .into_iter()
-        .zip(weights)
-        .map(|(sum, weight)| {
-            if weight > 0.0 {
-                (sum / weight).max(0.0)
-            } else {
-                0.0
+        }
+        for component in 0..6 {
+            let nodal = extrapolate(
+                std::array::from_fn(|point| tensors[point][component]),
+                &extrapolation,
+            );
+            for (local, &node) in face.iter().enumerate() {
+                skin_sums[node as usize][component] += nodal[local];
             }
-        })
-        .collect();
+        }
+        for &node in face {
+            skin_counts[node as usize] += 1;
+        }
+    }
+
+    let mut regions_at_nodes = vec![Region::Core; nodes.len()];
+    let mut stress_components = vec![[0.0; 6]; nodes.len()];
+    let mut stress = vec![0.0; nodes.len()];
+    for node in 0..nodes.len() {
+        if skin_counts[node] > 0 {
+            regions_at_nodes[node] = Region::Skin;
+            stress_components[node] = skin_sums[node].map(|value| value / skin_counts[node] as f64);
+            stress[node] = von_mises(stress_components[node]).max(0.0);
+            continue;
+        }
+        let region = if weights[1][node] > 0.0 { 1 } else { 0 };
+        regions_at_nodes[node] = if region == 1 {
+            Region::Solid
+        } else {
+            Region::Core
+        };
+        let weight = weights[region][node];
+        if weight > 0.0 {
+            stress_components[node] = component_sums[region][node].map(|value| value / weight);
+            stress[node] = (sums[region][node] / weight).max(0.0);
+        }
+    }
 
     Post {
         deformation,
         stress,
         stress_components,
+        regions: regions_at_nodes,
         max_deformation,
         max_deformation_at,
         max_von_mises,
@@ -190,6 +340,26 @@ mod tests {
                 (stress - result.max_von_mises).abs() < 2e-11,
                 "{stress} != {}",
                 result.max_von_mises
+            );
+        }
+    }
+
+    #[test]
+    fn quadrature_field_is_recovered_at_all_triangle_nodes() {
+        let inverse = triangle_extrapolation();
+        let values = TRI6_MEMBRANE_POINTS.map(|point| {
+            1.0 + 2.0 * point[0] - point[1] + 3.0 * point[0] * point[1] - 2.0 * point[0].powi(2)
+                + 4.0 * point[1].powi(2)
+        });
+        let nodal = extrapolate(values, &inverse);
+        for (node, point) in TRI6_NATURAL_NODES.iter().enumerate() {
+            let expected = 1.0 + 2.0 * point[0] - point[1] + 3.0 * point[0] * point[1]
+                - 2.0 * point[0].powi(2)
+                + 4.0 * point[1].powi(2);
+            assert!(
+                (nodal[node] - expected).abs() < 2e-13,
+                "node {node}: {} != {expected}",
+                nodal[node]
             );
         }
     }

@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
 
 use crate::fem::element::tet10_stiffness;
+use crate::fem::membrane::tri6_membrane_stiffness;
 use crate::mesh::Point;
+
+type D = [[f64; 6]; 6];
 
 pub struct BsrMatrix {
     pub row_offsets: Vec<usize>,
@@ -74,17 +77,74 @@ impl BsrMatrix {
     }
 }
 
-pub fn assemble(nodes: &[Point], tets: &[[u32; 10]], d: &[[f64; 6]; 6]) -> BsrMatrix {
-    let mut matrix = BsrMatrix::pattern(nodes.len(), tets);
+pub fn assemble(nodes: &[Point], tets: &[[u32; 10]], d: &D) -> BsrMatrix {
+    assemble_impl(nodes, tets, |_| *d, &[], &[], &[[0.0; 3]; 3], 0.0)
+}
 
-    for tet in tets {
+#[allow(clippy::too_many_arguments)]
+pub fn assemble_skin(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    faces: &[[u32; 6]],
+    skin_faces: &[usize],
+    solid_tets: &[bool],
+    solid: &D,
+    core: &D,
+    plane_stress: &[[f64; 3]; 3],
+    wall_thickness: f64,
+) -> BsrMatrix {
+    assert_eq!(solid_tets.len(), tets.len());
+    assemble_impl(
+        nodes,
+        tets,
+        |index| {
+            if solid_tets[index] { *solid } else { *core }
+        },
+        faces,
+        skin_faces,
+        plane_stress,
+        wall_thickness,
+    )
+}
+
+fn assemble_impl(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    tet_d: impl Fn(usize) -> D,
+    faces: &[[u32; 6]],
+    skin_faces: &[usize],
+    plane_stress: &[[f64; 3]; 3],
+    wall_thickness: f64,
+) -> BsrMatrix {
+    let mut matrix = BsrMatrix::pattern(nodes.len(), tets);
+    for (index, tet) in tets.iter().enumerate() {
         let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
-        let stiffness = tet10_stiffness(&positions, d);
+        let stiffness = tet10_stiffness(&positions, &tet_d(index));
         for (local_row, &row) in tet.iter().enumerate() {
             let row = row as usize;
             let start = matrix.row_offsets[row];
             let end = matrix.row_offsets[row + 1];
             for (local_column, &column) in tet.iter().enumerate() {
+                let column = column as usize;
+                let offset = start + matrix.columns[start..end].binary_search(&column).unwrap();
+                for i in 0..3 {
+                    for j in 0..3 {
+                        matrix.values[offset][i][j] +=
+                            stiffness[3 * local_row + i][3 * local_column + j];
+                    }
+                }
+            }
+        }
+    }
+    for &index in skin_faces {
+        let face = &faces[index];
+        let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+        let stiffness = tri6_membrane_stiffness(&positions, plane_stress, wall_thickness);
+        for (local_row, &row) in face.iter().enumerate() {
+            let row = row as usize;
+            let start = matrix.row_offsets[row];
+            let end = matrix.row_offsets[row + 1];
+            for (local_column, &column) in face.iter().enumerate() {
                 let column = column as usize;
                 let offset = start + matrix.columns[start..end].binary_search(&column).unwrap();
                 for i in 0..3 {
@@ -129,6 +189,27 @@ mod tests {
         let mut actual = vec![f64::NAN; x.len()];
         matrix.mat_vec_into(&x, &mut actual);
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn skin_uses_the_tet_pattern() {
+        let (nodes, tets) = one_tet();
+        let d = isotropic_d(2000.0, 0.3);
+        let solid = assemble(&nodes, &tets, &d);
+        let skin = assemble_skin(
+            &nodes,
+            &tets,
+            &[[0, 2, 1, 6, 5, 4]],
+            &[0],
+            &[false],
+            &d,
+            &isotropic_d(100.0, 0.3),
+            &crate::fem::elastic::plane_stress(2000.0, 0.3),
+            0.2,
+        );
+        assert_eq!(solid.row_offsets, skin.row_offsets);
+        assert_eq!(solid.columns, skin.columns);
+        assert_ne!(solid.values, skin.values);
     }
 
     #[test]

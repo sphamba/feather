@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use wasm_bindgen::prelude::*;
 
 use crate::fem::loads::Load;
-use crate::fem::post::post_process;
+use crate::fem::post::{post_process, post_process_skin};
 use crate::fem::refine::{indicator, refine_mesh};
-use crate::fem::solve_linear_contact;
 use crate::fem::supports::Supports;
+use crate::fem::{classify_skin, solve_linear_contact, solve_linear_contact_skin};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, RenderMesh, render_surface};
 use crate::mesh::tet10::{Tet10Mesh, tet10};
@@ -194,6 +194,7 @@ pub struct Solution {
     deformation: Vec<f32>,
     stress: Vec<f32>,
     stress_components: Vec<f32>,
+    node_regions: Vec<u8>,
     surface_nodes: Vec<u32>,
     max_deformation: f64,
     max_deformation_at: Vec<f64>,
@@ -223,6 +224,11 @@ impl Solution {
     #[wasm_bindgen(getter, js_name = stressComponents)]
     pub fn stress_components(&self) -> Vec<f32> {
         self.stress_components.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = nodeRegions)]
+    pub fn node_regions(&self) -> Vec<u8> {
+        self.node_regions.clone()
     }
 
     #[wasm_bindgen(getter, js_name = surfaceNodes)]
@@ -383,7 +389,17 @@ impl Part {
         load_offsets: Vec<u32>,
         load_values: Vec<f64>,
         callback: Option<SolveProgress>,
+        wall_thickness: Option<f64>,
+        infill: Option<f64>,
     ) -> Result<Solution, JsError> {
+        let wall_thickness = wall_thickness.unwrap_or(0.0);
+        let infill = infill.unwrap_or(1.0);
+        if !wall_thickness.is_finite() || wall_thickness < 0.0 {
+            return Err(JsError::new("The wall thickness must not be negative."));
+        }
+        if !infill.is_finite() || !(0.05..=1.0).contains(&infill) {
+            return Err(JsError::new("The infill fraction must be from 0.05 to 1."));
+        }
         if material.len() != 3 || gravity.len() != 3 {
             return Err(JsError::new("Material and gravity must have 3 values."));
         }
@@ -451,19 +467,53 @@ impl Part {
                 callback.report(&JsValue::UNDEFINED, stage, iteration as u32, residual);
             }
         };
-        let solution = solve_linear_contact(
-            &nodes,
-            &fe.tets,
-            &fe.faces,
-            &fe.face_ids,
-            &fe.locks,
-            Some(&self.geometry),
-            [material[0], material[1], material[2]],
-            [gravity[0], gravity[1], gravity[2]],
-            &supports,
-            &loads,
-            &mut progress,
-        );
+        let regions = if infill < 1.0 {
+            let bvh = self
+                .bvh
+                .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
+            Some(classify_skin(
+                &fe.nodes,
+                &fe.tets,
+                &fe.faces,
+                Some((&self.geometry, bvh)),
+                wall_thickness / scale,
+                infill,
+            ))
+        } else {
+            None
+        };
+        let solution = if let Some(regions) = &regions {
+            solve_linear_contact_skin(
+                &nodes,
+                &fe.tets,
+                &fe.faces,
+                &fe.face_ids,
+                &fe.locks,
+                Some(&self.geometry),
+                regions,
+                wall_thickness,
+                infill,
+                [material[0], material[1], material[2]],
+                [gravity[0], gravity[1], gravity[2]],
+                &supports,
+                &loads,
+                &mut progress,
+            )
+        } else {
+            solve_linear_contact(
+                &nodes,
+                &fe.tets,
+                &fe.faces,
+                &fe.face_ids,
+                &fe.locks,
+                Some(&self.geometry),
+                [material[0], material[1], material[2]],
+                [gravity[0], gravity[1], gravity[2]],
+                &supports,
+                &loads,
+                &mut progress,
+            )
+        };
         let solution = match solution {
             Ok(solution) => solution,
             Err(error) => {
@@ -491,12 +541,24 @@ impl Part {
             })
             .collect();
         let displacement = solution.displacement;
-        let post = post_process(
-            &nodes,
-            &fe.tets,
-            &displacement,
-            [material[0], material[1], material[2]],
-        );
+        let post = if let Some(regions) = &regions {
+            post_process_skin(
+                &nodes,
+                &fe.tets,
+                &fe.faces,
+                regions,
+                &displacement,
+                [material[0], material[1], material[2]],
+                infill,
+            )
+        } else {
+            post_process(
+                &nodes,
+                &fe.tets,
+                &displacement,
+                [material[0], material[1], material[2]],
+            )
+        };
         let unscaled = displacement
             .iter()
             .map(|value| value / scale)
@@ -531,6 +593,7 @@ impl Part {
                 .flatten()
                 .map(|&value| value as f32)
                 .collect(),
+            node_regions: post.regions.iter().map(|&region| region as u8).collect(),
             surface_nodes,
             max_deformation: post.max_deformation,
             max_deformation_at: post.max_deformation_at.to_vec(),
@@ -795,6 +858,8 @@ mod tests {
                 vec![3],
                 vec![0],
                 vec![1.0, 0.0, 0.0, 1.0],
+                None,
+                None,
                 None,
             )
             .unwrap();
