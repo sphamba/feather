@@ -112,6 +112,46 @@ it('pads the localized load mask upload and sets the radius uniform', async () =
   expect(gl.uniform1i).toHaveBeenCalledWith(uniforms.uLoadSegmentCount, 2)
 })
 
+it('fits the plate preview to the part with a margin and follows new part bounds', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const camera = new Camera()
+  camera.aspect = 1.5
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    camera,
+    options: { plate: true },
+    partBox: [
+      [-2, -1, 0],
+      [4, 3, 6],
+    ],
+    plateBox: [
+      [-50, -50, -5],
+      [50, 50, 0],
+    ],
+    request: noop,
+  }) as InstanceType<typeof Viewer>
+  const withoutMargin = new Camera()
+  withoutMargin.aspect = camera.aspect
+
+  viewer['setBox']()
+  withoutMargin.fit([-2, -1, 0], [4, 3, 6])
+
+  expect(camera.target).toEqual([1, 1, 3])
+  expect(camera.radius).toBeCloseTo(Math.hypot(6, 4, 6) / 2)
+  expect(camera.dist).toBeCloseTo(withoutMargin.dist * 1.1)
+  camera.yaw = 0.4
+  camera.pitch = -0.3
+  viewer['partBox'] = [
+    [8, 10, 0],
+    [14, 22, 4],
+  ]
+  viewer['setBox'](true)
+  expect(camera.target).toEqual([11, 16, 2])
+  expect(camera.yaw).toBe(0.4)
+  expect(camera.pitch).toBe(-0.3)
+})
+
 it('sets the clip plane in the part frame and flips its sign with Swap side', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', vi.fn<() => void>())
@@ -146,6 +186,105 @@ it('sets the clip plane in the part frame and flips its sign with Swap side', as
   )
   viewer['clipUniforms'](uniforms, true)
   expect(gl.uniform4fv).toHaveBeenLastCalledWith(uniforms.uClip, new Float32Array([-1, 0, 0, 2]))
+})
+
+it('offsets both cap passes and preserves the blended slice plane and outline', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  vi.stubGlobal('devicePixelRatio', 1)
+  vi.resetModules()
+  const { Viewer } = await import('./viewer')
+  const GL = WebGL2RenderingContext
+  const capVao = {}
+  const planeVao = {}
+  const offsets: number[][] = []
+  const draws: unknown[][] = []
+  let vao: unknown
+  let color: number[] = []
+  let depth: unknown
+  let blend: unknown[] = []
+  let blended = false
+  let width: unknown
+  const gl = new Proxy(
+    {
+      polygonOffset: (...args: number[]) => offsets.push(args),
+      bindVertexArray: (value: unknown) => (vao = value),
+      uniform4f: (_location: unknown, ...values: number[]) => (color = values),
+      depthFunc: (value: unknown) => (depth = value),
+      blendFunc: (...values: unknown[]) => (blend = values),
+      enable: (value: unknown) => {
+        if (value === GL.BLEND) blended = true
+      },
+      disable: (value: unknown) => {
+        if (value === GL.BLEND) blended = false
+      },
+      lineWidth: (value: unknown) => (width = value),
+      drawArrays: (mode: unknown, first: unknown, count: unknown) =>
+        draws.push([vao, mode, first, count, [...color], depth, [...blend], blended, width]),
+    },
+    { get: (target, key) => Reflect.get(target, key) ?? noop },
+  )
+  const program = { program: {}, u: {} }
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    canvas: { width: 1, height: 1 },
+    gl,
+    camera: new Camera(),
+    options: {},
+    targets: { textures: [], framebuffers: [] },
+    mesh: { vaos: [{}, {}, {}], indexCount: 0, edgeCount: 0, vertexCount: 0 },
+    volumeMesh: { vaos: [{}], resultBuffers: [{}, {}], indexCount: 0, lineCount: 0 },
+    programs: new Proxy({}, { get: () => program }),
+    entityTexture: {},
+    colorMap: {},
+    rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    deformation: 0,
+    buckling: null,
+    stateOffset: { edge: 0 },
+    picking: false,
+    supports: [],
+    highlight: [],
+    slice: {},
+    sliceGpu: { capVao, planeVao, capCount: 3 },
+    onMarkerMove: noop,
+  }) as InstanceType<typeof Viewer>
+
+  viewer['draw']()
+
+  expect(offsets).toEqual([
+    [-2, -1],
+    [2, 1],
+    [2, 1],
+    [-2, -1],
+    [2, 1],
+  ])
+  const caps = draws.filter((call) => call[0] === capVao)
+  expect(caps.map((call) => call.slice(1, 4))).toEqual([
+    [GL.TRIANGLES, 0, 3],
+    [GL.TRIANGLES, 0, 3],
+  ])
+  const plane = draws.filter((call) => call[0] === planeVao)
+  expect(plane.map((call) => call.slice(1))).toEqual([
+    [
+      GL.TRIANGLES,
+      0,
+      6,
+      [0.2, 0.65, 0.95, 0.15],
+      GL.LEQUAL,
+      [GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA],
+      true,
+      2,
+    ],
+    [
+      GL.LINES,
+      6,
+      8,
+      [0.2, 0.65, 0.95, 0.9],
+      GL.LEQUAL,
+      [GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA],
+      true,
+      2,
+    ],
+  ])
 })
 
 it('picks cube vertex 5 through pointer hover and click with a compatible entity-state sampler', async () => {

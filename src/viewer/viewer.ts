@@ -606,7 +606,7 @@ export class Viewer {
             part[1].map((value, axis) => Math.max(value, plate[1][axis]!)),
           ]
         : (part ?? plate)
-    if (!preserveCamera) this.fit(preserveRotation)
+    if (!preserveCamera || this.options.plate) this.fit(preserveCamera || preserveRotation)
   }
 
   setVolumeMesh(mesh: GeneratedMesh | null) {
@@ -962,8 +962,10 @@ export class Viewer {
   }
 
   private fit(preserveRotation = false) {
-    if (!this.box) return
-    this.camera.fit(...this.box, preserveRotation)
+    const box = this.options.plate ? this.partBox : this.box
+    if (!box) return
+    this.camera.fit(...box, preserveRotation)
+    if (this.options.plate) this.camera.dist *= 1.1
     this.symbolsStale = true
     this.request()
   }
@@ -1389,7 +1391,9 @@ export class Viewer {
       gl.uniform1i(u.uCap!, 1)
       this.clipUniforms(u, false)
       gl.bindVertexArray(this.sliceGpu.capVao)
+      gl.polygonOffset(-lineWidth / 2, -1)
       gl.drawArrays(GL.TRIANGLES, 0, this.sliceGpu.capCount)
+      gl.polygonOffset(lineWidth / 2, 1)
       gl.uniform1i(u.uCap!, 0)
     }
     const drawPlate = () => {
