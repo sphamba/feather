@@ -15,6 +15,9 @@ uniform bool uPlate;
 uniform float uPlateSize;
 uniform sampler2D uLabel;
 uniform bool uXray;
+uniform vec4 uClip;
+uniform bool uClipOn;
+uniform bool uCap;
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 normal;
 
@@ -22,6 +25,7 @@ const vec3 LIT = vec3(0.906, 0.922, 0.937);
 const vec3 SHADED = vec3(0.663, 0.702, 0.745);
 
 void main() {
+  if (uClipOn && dot(vPosition, uClip.xyz) + uClip.w > 0.0) discard;
   vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
   float light = clamp(0.4 + 0.6 * dot(n, uUp) + 0.35 * n.x, 0.0, 1.0);
   vec3 base = mix(SHADED, LIT, light);
@@ -41,7 +45,7 @@ void main() {
   }
   ivec2 size = textureSize(uEntityState, 0);
   ivec2 coord = ivec2(int(vEntityId % uint(size.x)), int(vEntityId / uint(size.x)));
-  uint state = uPlate ? 0u : texelFetch(uEntityState, coord, 0).r;
+  uint state = uPlate || uCap ? 0u : texelFetch(uEntityState, coord, 0).r;
   uint baseState = state & 7u;
   bool supportHighlight = (state & 40u) != 0u;
   bool loadHighlight = (state & 16u) != 0u;

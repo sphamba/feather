@@ -83,6 +83,7 @@ const generatedMesh = () => ({
   passes: 2,
   nodeCount: 4,
   tetCount: 1,
+  tets: new Uint32Array(10),
   nodeTags: new Uint32Array(8),
   boundaryFaceIds: new Uint32Array(1),
 })

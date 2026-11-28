@@ -29,16 +29,16 @@ The Results step can cut the part with a plane, to show the stress and the defor
 
 ## 3. Tasks
 
-- [ ] `src/viewer/slice.ts`: `sliceCap` and `dragOffset` (the pointer ray to the plane offset).
-- [ ] `src/viewer/viewer.ts` and `src/viewer/shaders/mesh.*.glsl`: the clip uniforms (`uClip`, a plane in the part frame, and a flag), the cap buffers, the plane symbol, the drag and the hover state.
-- [ ] `src/stores/project.ts`: `slice: { on, axis, offset, flip }`. It resets when a new result has a different bounding box.
-- [ ] `src/components/steps/ResultsStep.vue` and `src/components/ViewPort.vue`: the controls and the link to the viewer.
+- [x] `src/viewer/slice.ts`: `sliceCap` and `dragOffset` (the pointer ray to the plane offset).
+- [x] `src/viewer/viewer.ts` and `src/viewer/shaders/mesh.*.glsl`: the clip uniforms (`uClip`, a plane in the part frame, and a flag), the cap buffers, the plane symbol, the drag and the hover state.
+- [x] `src/stores/project.ts`: `slice: { on, axis, offset, flip }`. It resets when a new result has a different bounding box.
+- [x] `src/components/steps/ResultsStep.vue` and `src/components/ViewPort.vue`: the controls and the link to the viewer.
 
 ## 4. Tests
 
-- [ ] `slice.spec.ts`: one tet cut through 1 corner and 3 edges gives 1 triangle with the correct area and values. A cut through 4 edges gives a quad (2 triangles). A plane that misses the tet gives no triangle. The flip does not change the cap. The cap vertices move by the interpolated displacement × the scale.
-- [ ] `slice.spec.ts`: `dragOffset` gives the offset of the point on the normal line nearest to the pointer ray, clamped to the box.
-- [ ] Viewer spec: with the slice on, the clip uniform has the plane, and "Swap side" flips its sign.
+- [x] `slice.spec.ts`: one tet cut through 1 corner and 3 edges gives 1 triangle with the correct area and values. A cut through 4 edges gives a quad (2 triangles). A plane that misses the tet gives no triangle. The flip does not change the cap. The cap vertices move by the interpolated displacement × the scale.
+- [x] `slice.spec.ts`: `dragOffset` gives the offset of the point on the normal line nearest to the pointer ray, clamped to the box.
+- [x] Viewer spec: with the slice on, the clip uniform has the plane, and "Swap side" flips its sign.
 
 ## 5. Waves
 

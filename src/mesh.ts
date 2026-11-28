@@ -199,6 +199,7 @@ export interface GeneratedMesh extends GeneratedSurface {
   passes: number
   nodeCount: number
   tetCount: number
+  tets: Uint32Array
   nodeTags: Uint32Array
   boundaryFaceIds: Uint32Array
 }
@@ -239,6 +240,7 @@ export function toVolumeMesh(mesh: VolumeMesh): GeneratedMesh {
       passes: mesh.passes,
       nodeCount: mesh.nodeCount,
       tetCount: mesh.tetCount,
+      tets: mesh.tets,
       nodeTags: mesh.nodeTags,
       boundaryFaceIds: mesh.boundaryFaceIds,
     }

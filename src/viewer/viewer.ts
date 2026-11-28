@@ -1,8 +1,23 @@
 import { bounds, type GeneratedMesh, type PartMesh } from '@/mesh'
-import { identityRotation, partToUsage, usageBounds, type Rotation } from '@/orientation'
-import { loadArrows, supportGlyphs, type Load, type Support, type Unit } from '@/stores/project'
+import {
+  identityRotation,
+  partToUsage,
+  usageBounds,
+  usageToPart,
+  type Rotation,
+  type Vector3,
+} from '@/orientation'
+import {
+  loadArrows,
+  supportGlyphs,
+  UNITS,
+  type Load,
+  type Support,
+  type Unit,
+} from '@/stores/project'
 import { Camera } from './camera'
-import { resultColorMap, type ResultField, type ResultFields } from './result'
+import { resultColorMap, type Result, type ResultField, type ResultFields } from './result'
+import { dragOffset, sliceCap } from './slice'
 import arrowFrag from './shaders/arrow.frag.glsl?raw'
 import blurFrag from './shaders/blur.frag.glsl?raw'
 import compositeFrag from './shaders/composite.frag.glsl?raw'
@@ -24,6 +39,42 @@ const stacked = window.matchMedia('(max-width: 960px)')
 const FIT_DISTANCE_PER_RADIUS = Math.sqrt(1 + 1 / Math.tan((35 * Math.PI) / 360) ** 2)
 
 const span = (p: [number, number][]) => Math.hypot(p[0]![0] - p[1]![0], p[0]![1] - p[1]![1])
+const axisIndex = (axis: SliceSettings['axis']) => (axis === 'x' ? 0 : axis === 'y' ? 1 : 2)
+const dot = (a: ArrayLike<number>, b: ArrayLike<number>) =>
+  a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!
+const sub = (a: ArrayLike<number>, b: ArrayLike<number>): Vector3 => [
+  a[0]! - b[0]!,
+  a[1]! - b[1]!,
+  a[2]! - b[2]!,
+]
+const cross3 = (a: ArrayLike<number>, b: ArrayLike<number>): Vector3 => [
+  a[1]! * b[2]! - a[2]! * b[1]!,
+  a[2]! * b[0]! - a[0]! * b[2]!,
+  a[0]! * b[1]! - a[1]! * b[0]!,
+]
+
+function rayTriangle(
+  origin: ArrayLike<number>,
+  direction: ArrayLike<number>,
+  a: Vector3,
+  b: Vector3,
+  c: Vector3,
+) {
+  const ab = sub(b, a)
+  const ac = sub(c, a)
+  const h = cross3(direction, ac)
+  const determinant = dot(ab, h)
+  if (Math.abs(determinant) < 1e-12) return null
+  const f = 1 / determinant
+  const s = sub(origin, a)
+  const u = f * dot(s, h)
+  if (u < 0 || u > 1) return null
+  const q = cross3(s, ab)
+  const v = f * dot(direction, q)
+  if (v < 0 || u + v > 1) return null
+  const t = f * dot(ac, q)
+  return t >= 0 ? t : null
+}
 
 type EntityType = 'face' | 'edge' | 'vertex'
 type EntityTarget = { type: EntityType; id: number }
@@ -56,6 +107,27 @@ interface GpuVolumeMesh {
   resultBuffers: WebGLBuffer[]
   indexCount: number
   lineCount: number
+}
+
+export interface SliceSettings {
+  on: boolean
+  axis: 'x' | 'y' | 'z'
+  offset: number
+  flip: boolean
+}
+
+interface ActiveSlice {
+  settings: SliceSettings
+  result: Result
+  rotation: Rotation
+}
+
+interface GpuSlice {
+  planeVao: WebGLVertexArrayObject
+  capVao: WebGLVertexArrayObject
+  buffers: WebGLBuffer[]
+  capCount: number
+  capPositions: Float32Array
 }
 
 interface GpuPlate {
@@ -161,6 +233,15 @@ export class Viewer {
   private plateBox?: [number[], number[]]
   private partBox?: [number[], number[]]
   private resultFields: ResultFields | null = null
+  private slice?: ActiveSlice
+  private sliceGpu?: GpuSlice
+  private sliceStale = false
+  private capStale = false
+  private sliceDragging = false
+  private sliceSlow = false
+  private sliceBox?: [Vector3, Vector3]
+  private sliceQuad?: Vector3[]
+  private clip = new Float32Array(4)
   private field: ResultField = 'stress'
   private fieldMax = 1
   private deformation = 0
@@ -211,6 +292,7 @@ export class Viewer {
       plate?: boolean
       onHover?: (target: EntityTarget | null) => void
       onOverlay?: (overlay: ViewerOverlay | null) => void
+      onSliceOffset?: (offset: number) => void
     } = {},
   ) {
     const gl = canvas.getContext('webgl2', {
@@ -518,6 +600,7 @@ export class Viewer {
     if (this.field === field && this.fieldMax === max) return
     this.field = field
     this.fieldMax = max
+    this.capStale = true
     const gl = this.gl
     gl.bindTexture(GL.TEXTURE_2D, this.colorMap)
     gl.texSubImage2D(
@@ -542,7 +625,39 @@ export class Viewer {
   setDeformation(k: number) {
     if (this.deformation === k) return
     this.deformation = k
+    this.capStale = true
     this.request()
+  }
+
+  setSlice(settings: SliceSettings | null, result: Result | null, rotation: Rotation) {
+    this.slice =
+      settings?.on && result
+        ? { settings: { ...settings }, result, rotation: [...rotation] as Rotation }
+        : undefined
+    this.sliceStale = true
+    this.capStale = true
+    this.clip.fill(0)
+    this.updateClip()
+    if (!this.slice) this.canvas.style.cursor = ''
+    this.request()
+  }
+
+  private updateClip() {
+    if (!this.slice) {
+      this.sliceBox = undefined
+      return
+    }
+    const { settings, result, rotation } = this.slice
+    const axis = axisIndex(settings.axis)
+    const box = usageBounds(result.nodePositions, rotation)
+    const normal: Vector3 = [0, 0, 0]
+    const origin = box[0].map((value, index) => (value + box[1][index]!) / 2) as Vector3
+    normal[axis] = settings.flip ? -1 : 1
+    origin[axis] = settings.offset
+    const partNormal = usageToPart(normal, rotation)
+    const partOrigin = usageToPart(origin, rotation)
+    this.clip.set([...partNormal, -dot(partNormal, partOrigin)])
+    this.sliceBox = box
   }
 
   setBands(n: number) {
@@ -607,6 +722,13 @@ export class Viewer {
     if (changed) {
       if (this.partMesh) this.partBox = usageBounds(this.partMesh.positions, this.rotation)
       this.setBox(false, true)
+      if (this.slice) {
+        this.slice.rotation = [...rotation] as Rotation
+        this.sliceStale = true
+        this.capStale = true
+        this.clip.fill(0)
+        this.updateClip()
+      }
     }
     this.updateArrows()
   }
@@ -794,6 +916,211 @@ export class Viewer {
     this.request()
   }
 
+  private ensureSliceGpu() {
+    if (this.sliceGpu) return this.sliceGpu
+    const gl = this.gl
+    const buffers = Array.from({ length: 4 }, () => gl.createBuffer())
+    const planeVao = gl.createVertexArray()
+    gl.bindVertexArray(planeVao)
+    gl.bindBuffer(GL.ARRAY_BUFFER, buffers[0]!)
+    gl.bufferData(GL.ARRAY_BUFFER, new Float32Array(14 * 3), GL.DYNAMIC_DRAW)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
+    const capVao = gl.createVertexArray()
+    gl.bindVertexArray(capVao)
+    for (const [location, buffer] of [
+      [0, buffers[1]],
+      [1, buffers[2]],
+      [4, buffers[3]],
+    ] as const) {
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer!)
+      gl.bufferData(GL.ARRAY_BUFFER, new Float32Array(), GL.DYNAMIC_DRAW)
+      gl.enableVertexAttribArray(location)
+      gl.vertexAttribPointer(location, location === 4 ? 1 : 3, GL.FLOAT, false, 0, 0)
+    }
+    gl.vertexAttribI4ui(2, 0, 0, 0, 0)
+    gl.vertexAttrib3f(3, 0, 0, 0)
+    gl.bindVertexArray(null)
+    this.sliceGpu = {
+      planeVao,
+      capVao,
+      buffers,
+      capCount: 0,
+      capPositions: new Float32Array(),
+    }
+    return this.sliceGpu
+  }
+
+  private updateSlicePlane() {
+    this.sliceStale = false
+    if (!this.slice) {
+      this.sliceQuad = undefined
+      return
+    }
+    this.updateClip()
+    const box = this.sliceBox!
+    const axis = axisIndex(this.slice.settings.axis)
+    const axes = [0, 1, 2].filter((index) => index !== axis)
+    const diagonal = Math.hypot(...box[0].map((value, index) => box[1][index]! - value))
+    const ranges = axes.map((index) => {
+      const center = (box[0][index]! + box[1][index]!) / 2
+      const half = ((box[1][index]! - box[0][index]!) * 1.1) / 2 + Math.max(diagonal * 0.001, 1e-9)
+      return [center - half, center + half]
+    })
+    const corner = (a: number, b: number) => {
+      const point: Vector3 = [0, 0, 0]
+      point[axis] = this.slice!.settings.offset
+      point[axes[0]!] = ranges[0]![a]!
+      point[axes[1]!] = ranges[1]![b]!
+      return point
+    }
+    const corners = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)]
+    this.sliceQuad = corners
+    const order = [0, 1, 2, 0, 2, 3, 0, 1, 1, 2, 2, 3, 3, 0]
+    const positions = new Float32Array(order.flatMap((index) => corners[index]!))
+    const gl = this.gl
+    const gpu = this.ensureSliceGpu()
+    gl.bindBuffer(GL.ARRAY_BUFFER, gpu.buffers[0]!)
+    gl.bufferData(GL.ARRAY_BUFFER, positions, GL.DYNAMIC_DRAW)
+  }
+
+  private updateCap() {
+    this.capStale = false
+    if (!this.slice) return
+    const started = performance.now()
+    const { settings, result, rotation } = this.slice
+    const values = new Float32Array(result.volumeDisplacement.length / 3)
+    if (this.field === 'deformation') {
+      for (let node = 0; node < values.length; node++)
+        values[node] =
+          Math.hypot(...result.volumeDisplacement.subarray(node * 3, node * 3 + 3)) *
+          UNITS[this.unit]
+    } else {
+      for (let node = 0; node < values.length; node++) {
+        const [xx, yy, zz, yz, zx, xy] = result.stressComponents.subarray(node * 6, node * 6 + 6)
+        values[node] = Math.sqrt(
+          0.5 * ((xx! - yy!) ** 2 + (yy! - zz!) ** 2 + (zz! - xx!) ** 2) +
+            3 * (yz! ** 2 + zx! ** 2 + xy! ** 2),
+        )
+      }
+    }
+    const box = this.sliceBox!
+    const axis = axisIndex(settings.axis)
+    const origin = box[0].map((value, index) => (value + box[1][index]!) / 2) as Vector3
+    const normal: Vector3 = [0, 0, 0]
+    origin[axis] = settings.offset
+    normal[axis] = 1
+    const partNormal = usageToPart(normal, rotation)
+    const cap = sliceCap(
+      result.nodePositions,
+      result.mesh.tets,
+      values,
+      result.volumeDisplacement,
+      usageToPart(origin, rotation),
+      partNormal,
+      this.deformation,
+    )
+    const normals = new Float32Array(cap.positions.length)
+    for (let i = 0; i < normals.length; i += 3) normals.set(partNormal, i)
+    const gl = this.gl
+    const gpu = this.ensureSliceGpu()
+    for (const [buffer, data] of [
+      [gpu.buffers[1], cap.positions],
+      [gpu.buffers[2], normals],
+      [gpu.buffers[3], cap.values],
+    ] as const) {
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer!)
+      gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
+    }
+    gpu.capCount = cap.values.length
+    gpu.capPositions = cap.positions
+    if (performance.now() - started > 30) this.sliceSlow = true
+  }
+
+  private clipUniforms(u: Record<string, WebGLUniformLocation>, on: boolean) {
+    this.gl.uniform4fv(u.uClip!, this.clip)
+    this.gl.uniform1i(u.uClipOn!, on ? 1 : 0)
+  }
+
+  private pointerRay(x: number, y: number) {
+    const [nx, ny] = this.ndc(x, y)
+    const inverse = this.camera.projection()[1]
+    const w = -inverse[11]! + inverse[15]!
+    const near = [(inverse[0]! * nx) / w, (inverse[5]! * ny) / w, -1 / w]
+    const view = this.camera.view()
+    const direction = [0, 1, 2].map((row) =>
+      near.reduce((sum, value, column) => sum + view[column * 4 + row]! * value, 0),
+    )
+    const length = Math.hypot(...direction)
+    const origin = [0, 1, 2].map(
+      (row) => -view[row]! * view[12]! - view[4 + row]! * view[13]! - view[8 + row]! * view[14]!,
+    ) as Vector3
+    return { origin, direction: direction.map((value) => value / length) as Vector3 }
+  }
+
+  private sliceHit(x: number, y: number) {
+    if (!this.slice || !this.sliceQuad) return false
+    const ray = this.pointerRay(x, y)
+    const axis = axisIndex(this.slice.settings.axis)
+    const normal: Vector3 = [0, 0, 0]
+    normal[axis] = 1
+    const origin = [...this.sliceQuad[0]!] as Vector3
+    const denominator = dot(ray.direction, normal)
+    if (Math.abs(denominator) > 1e-12) {
+      const t = dot(sub(origin, ray.origin), normal) / denominator
+      const point = ray.origin.map((value, index) => value + t * ray.direction[index]!)
+      const axes = [0, 1, 2].filter((index) => index !== axis)
+      const lo = axes.map((index) => Math.min(...this.sliceQuad!.map((corner) => corner[index]!)))
+      const hi = axes.map((index) => Math.max(...this.sliceQuad!.map((corner) => corner[index]!)))
+      const tolerance = this.camera.radius * 0.015
+      if (
+        t >= 0 &&
+        axes.every((index, i) => point[index]! >= lo[i]! && point[index]! <= hi[i]!) &&
+        axes.some(
+          (index, i) =>
+            Math.abs(point[index]! - lo[i]!) <= tolerance ||
+            Math.abs(point[index]! - hi[i]!) <= tolerance,
+        )
+      )
+        return true
+    }
+    const { rotation } = this.slice
+    const partOrigin = usageToPart(ray.origin, rotation)
+    const partDirection = usageToPart(ray.direction, rotation)
+    const positions = this.sliceGpu?.capPositions ?? new Float32Array()
+    for (let i = 0; i + 8 < positions.length; i += 9) {
+      const a = Array.from(positions.subarray(i, i + 3)) as Vector3
+      const b = Array.from(positions.subarray(i + 3, i + 6)) as Vector3
+      const c = Array.from(positions.subarray(i + 6, i + 9)) as Vector3
+      if (rayTriangle(partOrigin, partDirection, a, b, c) !== null) return true
+    }
+    return false
+  }
+
+  private dragSlice(x: number, y: number) {
+    if (!this.slice || !this.sliceBox) return
+    const ray = this.pointerRay(x, y)
+    const axis = axisIndex(this.slice.settings.axis)
+    const normal: Vector3 = [0, 0, 0]
+    normal[axis] = 1
+    const center = this.sliceBox[0].map(
+      (value, index) => (value + this.sliceBox![1][index]!) / 2,
+    ) as Vector3
+    const offset = dragOffset(
+      ray.origin,
+      ray.direction,
+      center,
+      normal,
+      this.sliceBox[0][axis]!,
+      this.sliceBox[1][axis]!,
+    )
+    this.slice.settings.offset = offset
+    this.options.onSliceOffset?.(offset)
+    this.sliceStale = true
+    this.capStale = true
+    this.request()
+  }
+
   private draw() {
     const { gl, targets, mesh, volumeMesh, programs: p } = this
     if (!targets) return
@@ -808,6 +1135,8 @@ export class Viewer {
     }
     if (this.symbolsStale && Math.abs(this.camera.dist / this.symbolBuildDistance - 1) > 0.15)
       this.updateArrows()
+    if (this.sliceStale) this.updateSlicePlane()
+    if (this.capStale && (!this.sliceDragging || !this.sliceSlow)) this.updateCap()
 
     const [color, normal, depth, ao0, ao1] = targets.textures
     const [main, aoFbo0, aoFbo1, msaa] = targets.framebuffers
@@ -834,10 +1163,24 @@ export class Viewer {
       uColorMap: this.colorMap,
       uLabel: this.plateLabel ?? this.colorMap,
     })
+    const drawCap = () => {
+      if (!this.slice || !this.sliceGpu?.capCount || surface?.resultBuffers.length !== 2) return
+      gl.uniformMatrix4fv(u.uView!, false, partView)
+      gl.uniform1i(u.uResult!, 1)
+      gl.uniform1f(u.uDeformation!, 0)
+      gl.uniform1i(u.uPlate!, 0)
+      gl.uniform1i(u.uCap!, 1)
+      this.clipUniforms(u, false)
+      gl.bindVertexArray(this.sliceGpu.capVao)
+      gl.drawArrays(GL.TRIANGLES, 0, this.sliceGpu.capCount)
+      gl.uniform1i(u.uCap!, 0)
+    }
     const drawPlate = () => {
       if (!this.plate) return
       gl.uniformMatrix4fv(u.uView!, false, view)
       gl.uniform1i(u.uPlate!, 1)
+      gl.uniform1i(u.uCap!, 0)
+      this.clipUniforms(u, false)
       gl.uniform1i(u.uResult!, 0)
       gl.uniform1f(u.uDeformation!, 0)
       gl.uniform1f(u.uPlateSize!, this.plate.size)
@@ -851,6 +1194,8 @@ export class Viewer {
     gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
     gl.uniform1i(u.uPlate!, 0)
     gl.uniform1i(u.uXray!, 0)
+    gl.uniform1i(u.uCap!, 0)
+    this.clipUniforms(u, !!this.slice)
     gl.uniform1f(u.uMax!, this.fieldMax)
     gl.uniform1i(u.uBands!, this.bands)
     gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
@@ -858,6 +1203,7 @@ export class Viewer {
     gl.drawBuffers([GL.NONE, GL.COLOR_ATTACHMENT1])
     gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT)
     gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
+    drawCap()
     drawPlate()
 
     gl.bindFramebuffer(GL.FRAMEBUFFER, msaa!)
@@ -866,10 +1212,13 @@ export class Viewer {
     gl.uniform1i(u.uPlate!, 0)
     gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
     gl.uniform1f(u.uDeformation!, this.deformation)
+    gl.uniform1i(u.uCap!, 0)
+    this.clipUniforms(u, !!this.slice)
     gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
     gl.enable(GL.POLYGON_OFFSET_FILL)
     gl.polygonOffset(lineWidth / 2, 1)
     gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
+    drawCap()
     drawPlate()
     gl.disable(GL.POLYGON_OFFSET_FILL)
 
@@ -929,16 +1278,22 @@ export class Viewer {
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
       }
       if (this.resultMarker) {
+        const hidden =
+          !!this.slice && dot(this.resultMarker.position, this.clip) + this.clip[3]! > 0
+        if (hidden) gl.disable(GL.DEPTH_TEST)
         u = use(p.vertex, { uEntityState: this.entityTexture! })
         gl.uniformMatrix4fv(u.uView!, false, partView)
         gl.uniformMatrix4fv(u.uProj!, false, proj)
         gl.uniform2f(u.uViewport!, w, h)
         gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)
         gl.uniform1i(u.uSizeByState!, 0)
-        gl.uniform1i(u.uXray!, 0)
+        gl.uniform1i(u.uXray!, hidden ? 1 : 0)
+        gl.uniform1i(u.uMarker!, 1)
         gl.uniform1ui(u.uStateOffset!, this.stateOffset.vertex)
         gl.bindVertexArray(this.resultMarker.vao)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, 1)
+        gl.uniform1i(u.uMarker!, 0)
+        if (hidden) gl.enable(GL.DEPTH_TEST)
       }
       if (this.arrows?.count) {
         u = use(p.arrow, {})
@@ -976,6 +1331,8 @@ export class Viewer {
         })
         gl.uniform1i(u.uXray!, 1)
         gl.uniform1i(u.uPlate!, 0)
+        gl.uniform1i(u.uCap!, 0)
+        this.clipUniforms(u, !!this.slice)
         gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
         gl.uniform1f(u.uDeformation!, this.deformation)
         gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
@@ -1001,6 +1358,21 @@ export class Viewer {
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
         gl.uniform1i(u.uXray!, 0)
       }
+    }
+    if (this.slice && this.sliceGpu) {
+      gl.enable(GL.DEPTH_TEST)
+      gl.enable(GL.BLEND)
+      gl.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+      gl.depthFunc(GL.LEQUAL)
+      gl.lineWidth(2 * devicePixelRatio)
+      u = use(p.line, {})
+      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniformMatrix4fv(u.uProj!, false, proj)
+      gl.bindVertexArray(this.sliceGpu.planeVao)
+      gl.uniform4f(u.uColor!, 0.2, 0.65, 0.95, 0.15)
+      gl.drawArrays(GL.TRIANGLES, 0, 6)
+      gl.uniform4f(u.uColor!, 0.2, 0.65, 0.95, 0.9)
+      gl.drawArrays(GL.LINES, 6, 8)
     }
     gl.depthFunc(GL.LESS)
     gl.disable(GL.BLEND)
@@ -1296,6 +1668,7 @@ export class Viewer {
     )
     on('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId)
+      const drag = e.button === 0 && !this.down && this.sliceHit(e.clientX, e.clientY)
       if (e.button === 0) {
         if (this.down) this.down.multiple = true
         else
@@ -1309,11 +1682,23 @@ export class Viewer {
       }
       this.setHover(null)
       this.pointers.set(e.pointerId, [e.clientX, e.clientY])
+      if (drag) {
+        this.sliceDragging = true
+        this.sliceSlow = false
+        c.style.cursor = 'grabbing'
+      }
     })
     on('pointerup', (e) => {
       const down = this.down
       if (down?.id === e.pointerId) {
         this.down = undefined
+        if (this.sliceDragging) {
+          this.sliceDragging = false
+          this.sliceSlow = false
+          this.capStale = true
+          c.style.cursor = 'grab'
+          this.request()
+        }
         if (
           e.button === 0 &&
           this.picking &&
@@ -1326,18 +1711,33 @@ export class Viewer {
       this.pointers.delete(e.pointerId)
     })
     const cancel = (e: PointerEvent) => {
-      if (this.down?.id === e.pointerId) this.down = undefined
+      if (this.down?.id === e.pointerId) {
+        this.down = undefined
+        if (this.sliceDragging) {
+          this.sliceDragging = false
+          this.sliceSlow = false
+          this.capStale = true
+          c.style.cursor = ''
+          this.request()
+        }
+      }
       this.pointers.delete(e.pointerId)
     }
     on('pointercancel', cancel)
     on('lostpointercapture', cancel)
     on('pointerleave', () => {
-      if (!this.pointers.size) this.setHover(null)
+      if (!this.pointers.size) {
+        this.setHover(null)
+        c.style.cursor = ''
+      }
     })
     on('pointermove', (e) => {
       const last = this.pointers.get(e.pointerId)
       if (!last) {
-        if (this.picking && !this.pointers.size) this.setHover(this.pick(e.clientX, e.clientY))
+        if (!this.pointers.size) {
+          c.style.cursor = this.slice && this.sliceHit(e.clientX, e.clientY) ? 'grab' : ''
+          if (this.picking) this.setHover(this.pick(e.clientX, e.clientY))
+        }
         return
       }
       if (
@@ -1347,6 +1747,10 @@ export class Viewer {
         this.down.dragged = true
       const before = [...this.pointers.values()]
       this.pointers.set(e.pointerId, [e.clientX, e.clientY])
+      if (this.sliceDragging) {
+        if (this.down?.id === e.pointerId) this.dragSlice(e.clientX, e.clientY)
+        return
+      }
       if (before.length === 1) {
         const [dx, dy] = [e.clientX - last[0], e.clientY - last[1]]
         if (e.buttons & 2 || e.shiftKey) {

@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { fmt, useProjectStore } from '@/stores/project'
+import { fmt, UNITS, useProjectStore } from '@/stores/project'
 import ConvergenceChart from '../ConvergenceChart.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 
 const p = useProjectStore()
+const axes = [
+  ['x', 'X'],
+  ['y', 'Y'],
+  ['z', 'Z'],
+] as const
 const fields = [
   ['stress', 'Stress'],
   ['deformation', 'Deformation'],
@@ -85,6 +90,32 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       </div>
     </div>
     <div class="field">
+      <label class="toggle">
+        <input v-model="p.slice.on" type="checkbox" role="switch" /> Slice
+      </label>
+      <template v-if="p.slice.on">
+        <div class="row">
+          <span class="help">Plane normal</span>
+          <SegmentedControl v-model="p.slice.axis" :options="axes" label="Plane normal" />
+        </div>
+        <div v-if="p.sliceRange" class="row">
+          <label class="help" for="slice-offset">Plane offset</label>
+          <input
+            id="slice-offset"
+            v-model.number="p.slice.offset"
+            type="range"
+            :min="p.sliceRange[0]"
+            :max="p.sliceRange[1]"
+            step="any"
+          />
+          <output for="slice-offset">{{ fmt(p.slice.offset * UNITS[p.unit]) }} mm</output>
+        </div>
+        <button class="btn ghost small" type="button" @click="p.slice.flip = !p.slice.flip">
+          Swap side
+        </button>
+      </template>
+    </div>
+    <div class="field">
       <button
         class="btn"
         :disabled="p.meshing || p.solve.running || refineLimited"
@@ -108,6 +139,17 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
 </template>
 
 <style scoped>
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.toggle input {
+  accent-color: var(--filament);
+  width: 18px;
+  height: 18px;
+}
 .safety {
   display: grid;
   gap: 8px;

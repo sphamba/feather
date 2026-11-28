@@ -6,6 +6,7 @@ flat in uint vEntityId;
 uniform highp usampler2D uEntityState;
 uniform uint uStateOffset;
 uniform bool uXray;
+uniform bool uMarker;
 layout(location = 0) out vec4 color;
 
 void main() {
@@ -17,7 +18,7 @@ void main() {
   uint baseState = state & 7u;
   bool supportHighlight = (state & 40u) != 0u;
   bool loadHighlight = (state & 16u) != 0u;
-  if (uXray && baseState != 1u && baseState != 2u && !supportHighlight && !loadHighlight)
+  if (uXray && !uMarker && baseState != 1u && baseState != 2u && !supportHighlight && !loadHighlight)
     discard;
   vec3 tint = loadHighlight ? vec3(0.95, 0.45, 0.12)
     : supportHighlight ? ((state & 32u) != 0u ? vec3(0.890, 0.659, 0.106) : vec3(0.118, 0.620, 0.416))

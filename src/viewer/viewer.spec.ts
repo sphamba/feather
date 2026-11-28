@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import type { Result } from './result'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -47,4 +48,40 @@ it('copies highlights and uploads fixed, resting and load state bits', async () 
   const upload = gl.texSubImage2D.mock.calls[0]!
   expect(upload[upload.length - 1]).toEqual(new Uint8Array([3 | 8, 4 | 32, 16]))
   expect(request).toHaveBeenCalledOnce()
+})
+
+it('sets the clip plane in the part frame and flips its sign with Swap side', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const gl = {
+    uniform4fv: vi.fn<(...args: unknown[]) => void>(),
+    uniform1i: vi.fn<(...args: unknown[]) => void>(),
+  }
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    gl,
+    clip: new Float32Array(4),
+    request: vi.fn<() => void>(),
+  }) as InstanceType<typeof Viewer>
+  const result = {
+    nodePositions: new Float32Array([0, 0, 0, 4, 6, 8]),
+  } as Result
+  const uniforms = { uClip: {}, uClipOn: {} } as unknown as Record<string, WebGLUniformLocation>
+
+  viewer.setSlice(
+    { on: true, axis: 'y', offset: 2, flip: false },
+    result,
+    [0, -1, 0, 1, 0, 0, 0, 0, 1],
+  )
+  viewer['clipUniforms'](uniforms, true)
+  expect(gl.uniform4fv).toHaveBeenLastCalledWith(uniforms.uClip, new Float32Array([1, 0, 0, -2]))
+  expect(gl.uniform1i).toHaveBeenLastCalledWith(uniforms.uClipOn, 1)
+
+  viewer.setSlice(
+    { on: true, axis: 'y', offset: 2, flip: true },
+    result,
+    [0, -1, 0, 1, 0, 0, 0, 0, 1],
+  )
+  viewer['clipUniforms'](uniforms, true)
+  expect(gl.uniform4fv).toHaveBeenLastCalledWith(uniforms.uClip, new Float32Array([-1, 0, 0, 2]))
 })

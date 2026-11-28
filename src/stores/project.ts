@@ -28,6 +28,7 @@ export { usageToPart } from '@/orientation'
 
 export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Solve', 'Results']
 
+export type SliceAxis = 'x' | 'y' | 'z'
 export const UNITS = { mm: 1, cm: 10, m: 1000, inch: 25.4 }
 export type Unit = keyof typeof UNITS
 
@@ -690,6 +691,15 @@ export const useProjectStore = defineStore('project', () => {
   const field = ref<ResultField>('stress')
   const bands = ref(0)
   const scale = ref(5)
+  const slice = reactive({ on: false, axis: 'x' as SliceAxis, offset: 0, flip: false })
+  const resultBounds = (value: Result | null) =>
+    value?.mesh ? usageBounds(value.mesh.positions, rotation.value) : null
+  const sliceRange = computed<[number, number] | null>(() => {
+    const box = resultBounds(result.value)
+    if (!box) return null
+    const axis = 'xyz'.indexOf(slice.axis)
+    return [box[0][axis]!, box[1][axis]!]
+  })
 
   const sizeMm = computed(() => {
     if (!part.value) return null
@@ -1254,6 +1264,35 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   watch(
+    result,
+    (value, previous) => {
+      const box = resultBounds(value)
+      if (!box) return
+      const oldBox = resultBounds(previous)
+      const sameBox =
+        oldBox &&
+        box.every((side, axis) => side.every((bound, end) => bound === oldBox[axis]![end]))
+      if (sameBox) return
+      Object.assign(slice, {
+        on: false,
+        axis: 'x',
+        offset: (box[0][0] + box[1][0]) / 2,
+        flip: false,
+      })
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
+    () => slice.axis,
+    () => {
+      const range = sliceRange.value
+      if (range) slice.offset = (range[0] + range[1]) / 2
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
     filament,
     (id) => {
       const material = FILAMENTS.find((item) => item.id === id) ?? FILAMENTS[0]!
@@ -1344,6 +1383,8 @@ export const useProjectStore = defineStore('project', () => {
     field,
     bands,
     scale,
+    slice,
+    sliceRange,
     sizeMm,
     wallThickness,
     partWeight,

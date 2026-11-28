@@ -47,6 +47,7 @@ function updateResults() {
     marker.value = null
     viewer?.setResult(null)
     viewer?.setDeformation(0)
+    viewer?.setSlice(null, value, p.rotation)
     viewer?.setResultMarker(null)
     return
   }
@@ -54,6 +55,7 @@ function updateResults() {
   viewer?.setField(field.value, maximum.value)
   viewer?.setBands(p.bands)
   viewer?.setDeformation(currentDeformation.value)
+  viewer?.setSlice(p.step === 4 && value?.fields ? p.slice : null, value, p.rotation)
   viewer?.setResultMarker(
     field.value === 'stress'
       ? resultPoint(value, value.minSafetyFactorAt, value.minSafetyFactorNode)
@@ -75,6 +77,7 @@ function updateSupportsAndLoads() {
 onMounted(() => {
   viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position), {
     onOverlay: (value) => (overlay.value = value),
+    onSliceOffset: (offset) => (p.slice.offset = offset),
   })
   if (p.part) viewer.setMesh(p.part.mesh)
   viewer.setVolumeMesh(displayedMesh.value)
@@ -95,7 +98,23 @@ watch(
   { flush: 'sync' },
 )
 watch(displayedMesh, (mesh) => viewer?.setVolumeMesh(mesh))
-watch(() => [p.step, p.result, p.field, p.bands, p.scale, p.volumeMesh] as const, updateResults)
+watch(
+  () =>
+    [
+      p.step,
+      p.result,
+      p.field,
+      p.bands,
+      p.scale,
+      p.volumeMesh,
+      p.rotation,
+      p.slice.on,
+      p.slice.axis,
+      p.slice.offset,
+      p.slice.flip,
+    ] as const,
+  updateResults,
+)
 watch(
   () => [p.step, p.showMeshLines] as const,
   ([step, show]) => viewer?.setShowMeshLines(step === 3 && show),
