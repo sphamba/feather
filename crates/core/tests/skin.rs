@@ -156,7 +156,7 @@ fn solve(
         [0.0; 3],
         &supports,
         &loads,
-        &mut |_, _| {},
+        &mut |_, _, _| {},
     )
     .unwrap()
 }
@@ -270,7 +270,7 @@ fn full_infill_is_identical_to_the_solid_solve() {
         [0.0; 3],
         &supports,
         &loads,
-        &mut |_, _| {},
+        &mut |_, _, _| {},
     )
     .unwrap();
     let regions = SkinRegions::solid(mesh.tets.len());
@@ -487,7 +487,7 @@ fn bracket_skin_keeps_multigrid_iterations_near_the_solid_solve() {
         [0.0; 3],
         &supports,
         &loads,
-        &mut |iteration, _| solid_iterations = iteration,
+        &mut |iteration, _, _| solid_iterations = iteration,
     )
     .unwrap();
     let mut skin_iterations = 0;
@@ -505,7 +505,7 @@ fn bracket_skin_keeps_multigrid_iterations_near_the_solid_solve() {
         [0.0; 3],
         &supports,
         &loads,
-        &mut |iteration, _| skin_iterations = iteration,
+        &mut |iteration, _, _| skin_iterations = iteration,
     )
     .unwrap();
     assert!(solid.iter().all(|value| value.is_finite()));

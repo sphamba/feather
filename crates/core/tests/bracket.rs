@@ -161,7 +161,7 @@ fn benchmark_solve(case: &BracketCase, multigrid: bool) -> (Vec<f64>, SolveTimin
         &f,
         &projectors,
         preconditioner,
-        &mut |iteration, _| iterations = iteration,
+        &mut |iteration, _, _| iterations = iteration,
     )
     .expect("benchmark solve");
     let kernels = pcg::kernel_timing();
@@ -238,7 +238,7 @@ fn solve_and_post_are_identical_with_one_and_four_threads() {
             [0.0; 3],
             &supports,
             &loads,
-            &mut |_, _| {},
+            &mut |_, _, _| {},
         )
         .unwrap();
         let post = post_process(&case.fe.nodes, &case.fe.tets, &displacement, material);
@@ -339,7 +339,7 @@ fn buckling_time() {
             faces: vec![case.loaded],
             f: case.force.map(|value| -value),
         }],
-        &mut |_, _, _| {},
+        &mut |_, _, _, _| {},
     )
     .unwrap();
     let started = Instant::now();
@@ -355,7 +355,7 @@ fn buckling_time() {
         &solution.displacement,
         &solution.projectors,
         3,
-        &mut |_, _, _| {},
+        &mut |_, _, _, _| {},
     )
     .unwrap();
     eprintln!(
@@ -437,7 +437,7 @@ fn bracket_back_contact_converges_without_penetration_or_tension() {
             faces: vec![load],
             p: -0.1,
         }],
-        &mut |stage, iteration, residual| {
+        &mut |stage, iteration, residual, _| {
             if stage != last.0 {
                 if !last.0.is_empty() {
                     eprintln!("{}: iteration={} residual={:.3e}", last.0, last.1, last.2);
@@ -625,7 +625,7 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
         [0.0; 3],
         &supports,
         &loads,
-        &mut |iteration, _| iterations = iteration,
+        &mut |iteration, _, _| iterations = iteration,
     )
     .unwrap();
     const BLOCK_JACOBI_ITERATIONS: usize = 997;

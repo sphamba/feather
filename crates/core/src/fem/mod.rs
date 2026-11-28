@@ -131,7 +131,7 @@ pub fn solve_linear_contact(
     gravity: [f64; 3],
     supports: &Supports,
     loads: &[Load],
-    progress: &mut dyn FnMut(&str, usize, f64),
+    progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<contact::ContactSolution, String> {
     let matrix = assemble(nodes, tets, &isotropic_d(material[0], material[1]));
     let f = load_vector(
@@ -203,7 +203,7 @@ pub fn solve_linear_contact_skin(
     gravity: [f64; 3],
     supports: &Supports,
     loads: &[Load],
-    progress: &mut dyn FnMut(&str, usize, f64),
+    progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<contact::ContactSolution, String> {
     let matrix = assembly::assemble_skin(
         nodes,
@@ -279,7 +279,7 @@ pub fn solve_linear_skin(
     gravity: [f64; 3],
     supports: &Supports,
     loads: &[Load],
-    progress: &mut dyn FnMut(usize, f64),
+    progress: &mut dyn FnMut(usize, f64, f64),
 ) -> Result<Vec<f64>, String> {
     solve_linear_contact_skin(
         nodes,
@@ -295,7 +295,7 @@ pub fn solve_linear_skin(
         gravity,
         supports,
         loads,
-        &mut |_, iteration, residual| progress(iteration, residual),
+        &mut |_, iteration, residual, p| progress(iteration, residual, p),
     )
     .map(|solution| solution.displacement)
 }
@@ -312,7 +312,7 @@ pub fn solve_linear(
     gravity: [f64; 3],
     supports: &Supports,
     loads: &[Load],
-    progress: &mut dyn FnMut(usize, f64),
+    progress: &mut dyn FnMut(usize, f64, f64),
 ) -> Result<Vec<f64>, String> {
     solve_linear_contact(
         nodes,
@@ -325,7 +325,7 @@ pub fn solve_linear(
         gravity,
         supports,
         loads,
-        &mut |_, iteration, residual| progress(iteration, residual),
+        &mut |_, iteration, residual, p| progress(iteration, residual, p),
     )
     .map(|solution| solution.displacement)
 }

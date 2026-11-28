@@ -20,7 +20,7 @@ use crate::fem::{SkinRegions, add_skin_weight};
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
 use crate::par::{ColoredPtr, color_elements, for_chunks, for_chunks_mut, scatter_colored};
-use crate::solver::{pcg, pmg::Multigrid};
+use crate::solver::{log_progress, pcg, pmg::Multigrid};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NonlinearError {
@@ -449,6 +449,7 @@ pub struct NonlinearSolution {
     pub load_fraction: f64,
     pub max_strain: f64,
     pub note: Option<String>,
+    pub iterations: u32,
 }
 
 struct NonlinearAssembly {
@@ -723,7 +724,7 @@ pub fn solve_nonlinear(
     gravity: [f64; 3],
     supports: &Supports,
     loads: &[Load],
-    progress: &mut dyn FnMut(&str, usize, f64) -> bool,
+    progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
 ) -> Result<NonlinearSolution, String> {
     assert_eq!(regions.solid_tets.len(), tets.len());
     let mut dead = dead_load_vector(
@@ -789,17 +790,21 @@ pub fn solve_nonlinear(
     let mut step_size = 0.2_f64;
     let mut step_number = 0;
     let mut stopped = false;
+    let mut outer_iterations: u32;
 
     while load_fraction < 1.0 {
         let mut cuts = 0;
         loop {
             let target = (load_fraction + step_size).min(1.0);
+            let base = load_fraction;
             let remaining = ((1.0 - load_fraction) / (target - load_fraction)).ceil() as usize;
             step_number += 1;
             let stage = format!("Load step {step_number} of {}", step_number + remaining - 1);
-            if progress(&stage, 0, f64::NAN) {
+            outer_iterations = 0;
+            if progress(&stage, 0, f64::NAN, base) {
                 return match cached {
                     Some(mut solution) => {
+                        solution.iterations = outer_iterations;
                         solution.note = Some(format!(
                             "The result is at {:.1} % of the load",
                             100.0 * solution.load_fraction
@@ -815,7 +820,6 @@ pub fn solve_nonlinear(
                 || vec![0.0; 3 * nodes.len()],
                 |solution| solution.contact.displacement.clone(),
             );
-            let base = load_fraction;
             let contact = !supports.lift_faces.is_empty();
             let result = (|| {
                 let mut active_set = cached.as_ref().map_or_else(
@@ -824,20 +828,35 @@ pub fn solve_nonlinear(
                 );
                 let mut displacement = initial;
                 let mut newton_iterations = 0;
+                let mut initial_changes = None;
+                let mut contact_previous_p = 0.0;
+                let mut contact_current_p = 0.0;
                 for contact_step in 1..=MAX_ACTIVE_SET_STEPS {
                     let directions =
                         active_set.directions(nodes, faces, face_ids, locks, geometry, supports);
                     let projectors = project_constraints(&directions);
                     pcg::project_in_place(&mut displacement, &projectors);
+                    let map_progress = |newton_p: f64| {
+                        let step_p = if contact {
+                            contact_previous_p + (contact_current_p - contact_previous_p) * newton_p
+                        } else {
+                            newton_p
+                        };
+                        base + (target - base) * step_p
+                    };
                     let stage = format!("Contact {contact_step}");
-                    if contact && progress(&stage, 0, f64::NAN) {
-                        stopped = true;
-                        return Err("The nonlinear solve was stopped.".to_string());
+                    if contact {
+                        outer_iterations = 0;
+                        if progress(&stage, 0, f64::NAN, map_progress(0.0)) {
+                            stopped = true;
+                            return Err("The nonlinear solve was stopped.".to_string());
+                        }
                     }
                     let solved = (|| {
                         let mut displacement = displacement;
                         let mut initial_residual = None;
                         let mut correction_norm = f64::INFINITY;
+                        let mut newton_previous_p = 0.0;
                         for iteration in 0..=20 {
                             let current = deformed_nodes(nodes, &displacement);
                             let assembly = assemble_nonlinear(
@@ -876,18 +895,35 @@ pub fn solve_nonlinear(
                             } else {
                                 residual_norm
                             };
-                            if residual_norm <= 1e-6 * external_norm
+                            let newton_tolerance = 1e-6 * external_norm;
+                            if residual_norm <= newton_tolerance
                                 && correction_norm <= displacement_tolerance
                             {
+                                let newton_stage = format!("Newton iteration {iteration}");
+                                let _ = progress(
+                                    &newton_stage,
+                                    iteration,
+                                    residual_ratio,
+                                    map_progress(1.0),
+                                );
                                 return Ok((assembly, displacement, reaction, iteration));
                             }
                             if iteration == 20 {
                                 return Err("Newton did not converge in 20 iterations.".to_string());
                             }
                             let first_residual = *initial_residual.get_or_insert(residual_norm);
+                            let newton_current_p =
+                                log_progress(first_residual, residual_norm, newton_tolerance)
+                                    .min(1.0 - 1e-12);
                             let newton_iteration = iteration + 1;
                             let newton_stage = format!("Newton iteration {newton_iteration}");
-                            if progress(&newton_stage, newton_iteration, residual_ratio) {
+                            outer_iterations = newton_iteration as u32;
+                            if progress(
+                                &newton_stage,
+                                newton_iteration,
+                                residual_ratio,
+                                map_progress(newton_previous_p),
+                            ) {
                                 stopped = true;
                                 return Err("The nonlinear solve was stopped.".to_string());
                             }
@@ -903,6 +939,16 @@ pub fn solve_nonlinear(
                             let mut preconditioner =
                                 Multigrid::new(solver_matrix, tets, &projectors)?;
                             let tolerance = tolerance.max(1e-8);
+                            let mut correction_progress = |iteration, residual, p| {
+                                let newton_p =
+                                    newton_previous_p + (newton_current_p - newton_previous_p) * p;
+                                let _ = progress(
+                                    &newton_stage,
+                                    iteration,
+                                    residual,
+                                    map_progress(newton_p),
+                                );
+                            };
                             let correction = if assembly.preconditioner_matrix.is_some() {
                                 pcg::solve_nonsymmetric_with_tolerance(
                                     &assembly.matrix,
@@ -910,7 +956,7 @@ pub fn solve_nonlinear(
                                     &projectors,
                                     tolerance,
                                     &mut preconditioner,
-                                    &mut |_, _| {},
+                                    &mut correction_progress,
                                 )?
                             } else {
                                 pcg::solve_from_with_tolerance(
@@ -920,9 +966,10 @@ pub fn solve_nonlinear(
                                     &[],
                                     tolerance,
                                     &mut preconditioner,
-                                    &mut |_, _| {},
+                                    &mut correction_progress,
                                 )?
                             };
+                            newton_previous_p = newton_current_p;
                             correction_norm = pcg::dot(&correction, &correction).sqrt();
                             if !correction_norm.is_finite() {
                                 return Err(
@@ -953,6 +1000,9 @@ pub fn solve_nonlinear(
                             gaps,
                             forces,
                         } => {
+                            if contact {
+                                let _ = progress(&stage, iterations, f64::NAN, target);
+                            }
                             return Ok((
                                 assembly,
                                 displacement,
@@ -963,7 +1013,15 @@ pub fn solve_nonlinear(
                                 newton_iterations,
                             ));
                         }
-                        ActiveSetUpdate::Continue => {}
+                        ActiveSetUpdate::Continue { changed } => {
+                            if let Some(initial) = initial_changes {
+                                contact_previous_p = contact_current_p;
+                                contact_current_p =
+                                    log_progress(initial as f64 + 1.0, changed as f64 + 1.0, 1.0);
+                            } else {
+                                initial_changes = Some(changed);
+                            }
+                        }
                     }
                 }
                 Err("The contact did not converge.".to_string())
@@ -985,6 +1043,7 @@ pub fn solve_nonlinear(
                         load_fraction,
                         max_strain: assembly.max_strain,
                         note: None,
+                        iterations: outer_iterations,
                     };
                     if iterations < 5 && load_fraction < 1.0 {
                         step_size = (1.5 * (target - base)).min(1.0 - load_fraction);
@@ -992,6 +1051,10 @@ pub fn solve_nonlinear(
                         step_size = (target - base).min(1.0 - load_fraction);
                     }
                     if load_fraction == 1.0 {
+                        if !contact {
+                            let stage = format!("Newton iteration {iterations}");
+                            let _ = progress(&stage, iterations, f64::NAN, 1.0);
+                        }
                         return Ok(solution);
                     }
                     cached = Some(solution);
@@ -1001,6 +1064,7 @@ pub fn solve_nonlinear(
                     if stopped {
                         return match cached {
                             Some(mut solution) => {
+                                solution.iterations = outer_iterations;
                                 solution.note = Some(format!(
                                     "The result is at {:.1} % of the load",
                                     100.0 * solution.load_fraction
@@ -1013,6 +1077,7 @@ pub fn solve_nonlinear(
                     if cuts == 5 {
                         return match cached {
                             Some(mut solution) => {
+                                solution.iterations = outer_iterations;
                                 solution.note = Some(format!(
                                     "The solve stopped at {:.1} % of the load. The part can snap through or buckle at this load.",
                                     100.0 * solution.load_fraction

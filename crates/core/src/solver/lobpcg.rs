@@ -1,6 +1,8 @@
 use crate::fem::assembly::BsrMatrix;
 use crate::solver::pcg::{Preconditioner, dot, project_in_place};
 
+use super::log_progress;
+
 /// Result of a block generalized symmetric eigenvalue solve.
 ///
 /// Eigenvectors are indexed by mode and are B-normalized. If there are fewer
@@ -29,7 +31,7 @@ pub fn solve(
     preconditioner: &mut dyn Preconditioner,
     tolerance: f64,
     max_iterations: usize,
-    progress: &mut dyn FnMut(usize, f64),
+    progress: &mut dyn FnMut(usize, f64, f64),
 ) -> Result<LobpcgResult, String> {
     let n = 3 * a.n_nodes();
     if b.n_nodes() != a.n_nodes()
@@ -81,11 +83,17 @@ pub fn solve(
     let mut directions: Vec<Vec<f64>> = Vec::new();
     let mut relative_residuals = vec![f64::INFINITY; x.len()];
     let mut iterations = 0;
+    let mut initial_residual = None;
 
     loop {
         let residuals = residuals(a, b, &x, &eigenvalues, projectors, &mut relative_residuals)?;
         let worst = relative_residuals.iter().copied().fold(0.0, f64::max);
-        progress(iterations, worst);
+        let initial_residual = *initial_residual.get_or_insert(worst);
+        progress(
+            iterations,
+            worst,
+            log_progress(initial_residual, worst, tolerance),
+        );
         let converged = relative_residuals.iter().all(|&r| r <= tolerance);
         if converged || iterations == max_iterations {
             return Ok(LobpcgResult {
@@ -533,7 +541,7 @@ mod tests {
             &mut preconditioner,
             1e-10,
             200,
-            &mut |_, _| {},
+            &mut |_, _, _| {},
         )
         .unwrap();
         assert!(result.converged, "{:?}", result.relative_residuals);

@@ -337,7 +337,7 @@ fn release_fixed_bottom_and_force_on_top_balance_reactions() {
         [0.0; 3],
         &supports,
         &loads,
-        &mut |_, _| {},
+        &mut |_, _, _| {},
     )
     .unwrap();
     assert!(displacement.iter().all(|value| value.is_finite()));

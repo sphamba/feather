@@ -479,7 +479,7 @@ fn benchmark_solve(mesh: &Mesh, multigrid: bool) -> (Vec<f64>, SolveTiming) {
         &f,
         &projectors,
         preconditioner,
-        &mut |iteration, _| iterations = iteration,
+        &mut |iteration, _, _| iterations = iteration,
     )
     .expect("benchmark solve");
     let kernels = pcg::kernel_timing();
@@ -905,7 +905,7 @@ fn tip_edge_cantilever_matches_euler_bernoulli_within_five_percent() {
         [0.0; 3],
         &supports,
         &loads,
-        &mut |_, _| {},
+        &mut |_, _, _| {},
     )
     .unwrap();
     let result = post_process(&mesh.nodes, &mesh.tets, &displacement, [E, NU, 0.0]);
@@ -962,7 +962,7 @@ fn timoshenko_cantilever_convergence_and_reactions() {
             [0.0; 3],
             &supports,
             &loads,
-            &mut |iteration, _| iterations = iteration,
+            &mut |iteration, _, _| iterations = iteration,
         )
         .unwrap();
         assert!(5 * iterations < block_jacobi_iterations);

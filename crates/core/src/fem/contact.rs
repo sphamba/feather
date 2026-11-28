@@ -5,6 +5,7 @@ use crate::fem::supports::{
 };
 use crate::geometry::Geometry;
 use crate::mesh::{Lock, Point};
+use crate::solver::log_progress;
 use crate::solver::pcg;
 use crate::solver::pmg::Multigrid;
 
@@ -45,7 +46,9 @@ pub(crate) enum ActiveSetUpdate {
         gaps: Vec<f64>,
         forces: Vec<f64>,
     },
-    Continue,
+    Continue {
+        changed: usize,
+    },
 }
 
 pub(crate) struct ActiveSet {
@@ -172,8 +175,13 @@ impl ActiveSet {
             if !rigid_body_held(nodes, &directions) {
                 return Err("The part lifts off. Add a support or change the loads.".to_string());
             }
+            let changed = current
+                .iter()
+                .zip(&next)
+                .filter(|(active, next)| active != next)
+                .count();
             *current = next;
-            return Ok(ActiveSetUpdate::Continue);
+            return Ok(ActiveSetUpdate::Continue { changed });
         }
         let next: Vec<bool> = self
             .active
@@ -195,6 +203,12 @@ impl ActiveSet {
                 forces,
             });
         }
+        let changed = self
+            .active
+            .iter()
+            .zip(&next)
+            .filter(|(active, next)| active != next)
+            .count();
         if self.history.contains(&next) {
             let mut nodes_active = vec![false; nodes.len()];
             for ((face, id), &active) in faces.iter().zip(face_ids).zip(&self.active) {
@@ -205,7 +219,7 @@ impl ActiveSet {
                 }
             }
             self.nodal_active = Some(nodes_active);
-            return Ok(ActiveSetUpdate::Continue);
+            return Ok(ActiveSetUpdate::Continue { changed });
         }
         let (following, active_face_ids) = active_supports(supports, face_ids, &next);
         let directions = constraints(nodes, faces, &active_face_ids, locks, geometry, &following);
@@ -214,7 +228,7 @@ impl ActiveSet {
         }
         self.active = next;
         self.history.push(self.active.clone());
-        Ok(ActiveSetUpdate::Continue)
+        Ok(ActiveSetUpdate::Continue { changed })
     }
 }
 
@@ -229,11 +243,15 @@ pub fn solve(
     matrix: BsrMatrix,
     f: &[f64],
     supports: &Supports,
-    progress: &mut dyn FnMut(&str, usize, f64),
+    progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<ContactSolution, String> {
     let contact = !supports.lift_faces.is_empty();
     let mut active_set = ActiveSet::new(face_ids, supports);
     let mut displacement = vec![0.0; 3 * nodes.len()];
+    let mut initial_changes = None;
+    let mut previous_p = 0.0;
+    let mut current_p = 0.0;
+    let mut last_iteration = 0;
 
     for step in 1..=MAX_ACTIVE_SET_STEPS {
         let directions = active_set.directions(nodes, faces, face_ids, locks, geometry, supports);
@@ -246,7 +264,7 @@ pub fn solve(
             "Solve".to_string()
         };
         if contact && step == 1 {
-            progress(&stage, 0, f64::NAN);
+            progress(&stage, 0, f64::NAN, previous_p);
         }
         displacement = pcg::solve_from(
             &matrix,
@@ -254,7 +272,15 @@ pub fn solve(
             &projectors,
             &displacement,
             &mut preconditioner,
-            &mut |iteration, residual| progress(&stage, iteration, residual),
+            &mut |iteration, residual, p| {
+                let p = if contact {
+                    previous_p + (current_p - previous_p) * p
+                } else {
+                    p
+                };
+                last_iteration = iteration;
+                progress(&stage, iteration, residual, p);
+            },
         )?;
 
         let mut reaction = matrix.mat_vec(&displacement);
@@ -276,6 +302,9 @@ pub fn solve(
                 gaps,
                 forces,
             } => {
+                if contact {
+                    progress(&stage, last_iteration, f64::NAN, 1.0);
+                }
                 drop(preconditioner);
                 return Ok(ContactSolution {
                     displacement,
@@ -286,7 +315,14 @@ pub fn solve(
                     projectors,
                 });
             }
-            ActiveSetUpdate::Continue => {}
+            ActiveSetUpdate::Continue { changed } => {
+                if let Some(initial) = initial_changes {
+                    previous_p = current_p;
+                    current_p = log_progress(initial as f64 + 1.0, changed as f64 + 1.0, 1.0);
+                } else {
+                    initial_changes = Some(changed);
+                }
+            }
         }
     }
     Err("The contact did not converge.".to_string())

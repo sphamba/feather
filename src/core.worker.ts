@@ -93,9 +93,9 @@ async function handle(request: Request) {
         buckling: toBuckling(
           currentPart.checkBuckling(
             request.modes,
-            (stage: string, iteration: number, residual: number) => {
+            (stage: string, iteration: number, residual: number, p: number) => {
               self.postMessage(
-                { id: request.id, progress: { stage, iteration, residual } },
+                { id: request.id, progress: { stage, iteration, residual, p } },
                 { transfer: [] },
               )
             },
@@ -109,7 +109,7 @@ async function handle(request: Request) {
       self.postMessage(
         {
           id: request.id,
-          progress: { stage: `Solving on ${cores} cores`, iteration: 0, residual: 0 },
+          progress: { stage: `Solving on ${cores} cores`, iteration: 0, residual: 0, p: 0 },
         },
         { transfer: [] },
       )
@@ -127,9 +127,9 @@ async function handle(request: Request) {
             request.loadIds,
             request.loadOffsets,
             request.loadValues,
-            (stage: string, iteration: number, residual: number) => {
+            (stage: string, iteration: number, residual: number, p: number) => {
               self.postMessage(
-                { id: request.id, progress: { stage, iteration, residual } },
+                { id: request.id, progress: { stage, iteration, residual, p } },
                 { transfer: [] },
               )
               if (sharedStop) return Atomics.load(sharedStop, 0) !== 0

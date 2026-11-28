@@ -1256,17 +1256,13 @@ export const useProjectStore = defineStore('project', () => {
         infill.value / 100,
         largeRotation.value,
       )
-      const solution = await solvePart(input, (stage, iteration, residual) => {
+      const solution = await solvePart(input, (stage, iteration, _residual, p) => {
         if (id !== solveId) return
         solve.stage =
           stage === 'Solve' || (iteration > 0 && !stage.startsWith('Newton iteration'))
             ? `${stage} iteration ${iteration}`
             : stage
-        solve.progress = Number.isFinite(residual)
-          ? residual <= 0
-            ? 1
-            : Math.min(1, Math.max(0, -Math.log10(residual) / 4))
-          : 0
+        solve.progress = Math.max(solve.progress, p)
       })
       if (id !== solveId) return
       const displacement = new Float32Array(solution.displacement.length)
@@ -1413,14 +1409,10 @@ export const useProjectStore = defineStore('project', () => {
     buckling.value = null
     Object.assign(bucklingCheck, { running: true, progress: 0, stage: '', error: '' })
     try {
-      const checked = await checkBucklingPart(3, (stage, _iteration, residual) => {
+      const checked = await checkBucklingPart(3, (stage, _iteration, _residual, p) => {
         if (id !== bucklingId) return
         bucklingCheck.stage = stage
-        bucklingCheck.progress = Number.isFinite(residual)
-          ? residual <= 0
-            ? 1
-            : Math.min(1, Math.max(0, -Math.log10(residual) / 4))
-          : 0
+        bucklingCheck.progress = Math.max(bucklingCheck.progress, p)
       })
       if (id !== bucklingId) return
       buckling.value = markRaw(checked)

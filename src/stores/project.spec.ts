@@ -38,14 +38,14 @@ const core = vi.hoisted(() => ({
     vi.fn<
       (
         input: SolveInput,
-        onProgress?: (stage: string, iteration: number, residual: number) => void,
+        onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
       ) => Promise<SolutionData>
     >(),
   checkBuckling:
     vi.fn<
       (
         modes: number,
-        onProgress?: (stage: string, iteration: number, residual: number) => void,
+        onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
       ) => Promise<BucklingData>
     >(),
   cancelSolve: vi.fn<() => void>(),
@@ -893,9 +893,9 @@ it('clears a linear result and solves again with large rotations', async () => {
   expect(p.result).toBeNull()
 
   core.solvePart.mockImplementationOnce(async (_input, onProgress) => {
-    onProgress?.('Load step 2 of 5', 0, Number.NaN)
+    onProgress?.('Load step 2 of 5', 0, Number.NaN, 0)
     expect(p.solve.stage).toBe('Load step 2 of 5')
-    onProgress?.('Newton iteration 3', 3, 0.01)
+    onProgress?.('Newton iteration 3', 3, 0.01, 0.5)
     expect(p.solve.stage).toBe('Newton iteration 3')
     expect(p.solve.stage).not.toContain('iteration iteration')
     return { ...solution(), loadFraction: 0.625, maxStrain: 0.04 }
@@ -917,9 +917,11 @@ it('checks buckling, gives an earlier buckling failure first and clears on a loa
     modes: new Float32Array(9),
   }
   core.checkBuckling.mockImplementation(async (_modes, onProgress) => {
-    onProgress?.('Assembly', 0, Number.NaN)
+    onProgress?.('Assembly', 0, Number.NaN, 0)
     expect(p.bucklingCheck).toMatchObject({ running: true, progress: 0, stage: 'Assembly' })
-    onProgress?.('Mode 1 of 3', 50, 0.01)
+    onProgress?.('Mode 1 of 3', 50, 0.01, 0.5)
+    expect(p.bucklingCheck).toMatchObject({ progress: 0.5, stage: 'Mode 1 of 3' })
+    onProgress?.('Mode 1 of 3', 60, 0.001, 0.25)
     expect(p.bucklingCheck).toMatchObject({ progress: 0.5, stage: 'Mode 1 of 3' })
     return checked
   })
@@ -1044,14 +1046,14 @@ it('builds the flat solve request and converts the solution to file units', asyn
   const returned = solution()
   core.solvePart.mockImplementation(async (_input, onProgress) => {
     expect(p.solve).toMatchObject({ progress: 0, stage: 'Solve' })
-    onProgress?.('Solve', 0, 10)
+    onProgress?.('Solve', 0, 10, 0)
     expect(p.solve.progress).toBe(0)
-    onProgress?.('Solve', 50, 0.01)
+    onProgress?.('Solve', 50, 0.01, 0.5)
     expect(p.solve.stage).toBe('Solve iteration 50')
     expect(p.solve.progress).toBe(0.5)
-    onProgress?.('Contact 2', 0, Number.NaN)
+    onProgress?.('Contact 2', 0, Number.NaN, 0.5)
     expect(p.solve.stage).toBe('Contact 2')
-    onProgress?.('Solve', 100, 0)
+    onProgress?.('Solve', 100, 0, 1)
     expect(p.solve.progress).toBe(1)
     return returned
   })
@@ -1098,6 +1100,27 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(p.result!.fields.deformation).toBe(returned.deformation)
   expect(p.result!.fields.stress).toBe(returned.stress)
   expect(p.summaries[4]).toBe('6 mm max deformation, 4 MPa max stress')
+})
+
+it('keeps solve progress at its maximum and resets it for each run', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockImplementation(async (_input, onProgress) => {
+    expect(p.solve.progress).toBe(0)
+    onProgress?.('Solve', 10, 0.1, 0.25)
+    expect(p.solve.progress).toBe(0.25)
+    onProgress?.('Solve', 20, 0.01, 0.75)
+    expect(p.solve.progress).toBe(0.75)
+    onProgress?.('Solve', 30, 0.001, 0.5)
+    expect(p.solve.progress).toBe(0.75)
+    onProgress?.('Solve', 40, 0.0001, 0.9)
+    expect(p.solve.progress).toBe(0.9)
+    return solution()
+  })
+
+  await p.runSolve()
+  expect(p.solve.progress).toBe(1)
+  await p.runSolve()
+  expect(p.solve.progress).toBe(1)
 })
 
 it('computes layer and material failure from axial tension', () => {

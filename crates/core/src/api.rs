@@ -33,6 +33,7 @@ extern "C" {
         stage: &str,
         iteration: u32,
         residual: f64,
+        p: f64,
     ) -> JsValue;
 }
 
@@ -574,11 +575,11 @@ impl Part {
             .map(|position| position.map(|value| scale * value))
             .collect::<Vec<_>>();
         let mut iterations = 0;
-        let mut progress = |stage: &str, iteration: usize, residual: f64| {
+        let mut progress = |stage: &str, iteration: usize, residual: f64, p: f64| {
             iterations = iteration as u32;
             callback.as_ref().is_some_and(|callback| {
                 callback
-                    .report(&JsValue::UNDEFINED, stage, iteration as u32, residual)
+                    .report(&JsValue::UNDEFINED, stage, iteration as u32, residual, p)
                     .is_truthy()
             })
         };
@@ -644,8 +645,8 @@ impl Part {
                 [gravity[0], gravity[1], gravity[2]],
                 &supports,
                 &loads,
-                &mut |stage, iteration, residual| {
-                    progress(stage, iteration, residual);
+                &mut |stage, iteration, residual, p| {
+                    progress(stage, iteration, residual, p);
                 },
             )
             .map(CompletedSolve::Linear)
@@ -661,8 +662,8 @@ impl Part {
                 [gravity[0], gravity[1], gravity[2]],
                 &supports,
                 &loads,
-                &mut |stage, iteration, residual| {
-                    progress(stage, iteration, residual);
+                &mut |stage, iteration, residual, p| {
+                    progress(stage, iteration, residual, p);
                 },
             )
             .map(CompletedSolve::Linear)
@@ -680,58 +681,61 @@ impl Part {
             }
         };
         self.refine_backup = None;
-        let (solution, post, load_fraction, max_strain, note, tet_quadrature) = match solution {
-            CompletedSolve::Linear(solution) => {
-                let post = if let Some(regions) = &regions {
-                    post_process_skin(
+        let (solution, post, load_fraction, max_strain, note, tet_quadrature, result_iterations) =
+            match solution {
+                CompletedSolve::Linear(solution) => {
+                    let post = if let Some(regions) = &regions {
+                        post_process_skin(
+                            &nodes,
+                            &fe.tets,
+                            &fe.faces,
+                            regions,
+                            &solution.displacement,
+                            [material[0], material[1], material[2]],
+                            infill,
+                        )
+                    } else {
+                        post_process(
+                            &nodes,
+                            &fe.tets,
+                            &solution.displacement,
+                            [material[0], material[1], material[2]],
+                        )
+                    };
+                    (solution, post, 1.0, 0.0, None, None, iterations)
+                }
+                CompletedSolve::Nonlinear(solution) => {
+                    let crate::fem::nonlinear::NonlinearSolution {
+                        contact,
+                        tet_quadrature,
+                        skin_quadrature,
+                        load_fraction,
+                        max_strain,
+                        note,
+                        iterations,
+                    } = solution;
+                    let post = post_process_nonlinear(
                         &nodes,
                         &fe.tets,
                         &fe.faces,
-                        regions,
-                        &solution.displacement,
+                        active_regions,
+                        &contact.displacement,
                         [material[0], material[1], material[2]],
                         infill,
+                        &tet_quadrature,
+                        &skin_quadrature,
+                    );
+                    (
+                        contact,
+                        post,
+                        load_fraction,
+                        max_strain,
+                        note,
+                        Some(tet_quadrature),
+                        iterations,
                     )
-                } else {
-                    post_process(
-                        &nodes,
-                        &fe.tets,
-                        &solution.displacement,
-                        [material[0], material[1], material[2]],
-                    )
-                };
-                (solution, post, 1.0, 0.0, None, None)
-            }
-            CompletedSolve::Nonlinear(solution) => {
-                let crate::fem::nonlinear::NonlinearSolution {
-                    contact,
-                    tet_quadrature,
-                    skin_quadrature,
-                    load_fraction,
-                    max_strain,
-                    note,
-                } = solution;
-                let post = post_process_nonlinear(
-                    &nodes,
-                    &fe.tets,
-                    &fe.faces,
-                    active_regions,
-                    &contact.displacement,
-                    [material[0], material[1], material[2]],
-                    infill,
-                    &tet_quadrature,
-                    &skin_quadrature,
-                );
-                (
-                    contact,
-                    post,
-                    load_fraction,
-                    max_strain,
-                    note,
-                    Some(tet_quadrature),
-                )
-            }
-        };
+                }
+            };
         let open_faces = supports
             .lift_faces
             .iter()
@@ -811,7 +815,7 @@ impl Part {
             max_deformation_at: post.max_deformation_at.to_vec(),
             max_von_mises: post.max_von_mises,
             max_von_mises_at: post.max_von_mises_at.to_vec(),
-            iterations,
+            iterations: result_iterations,
             open_faces,
             load_fraction,
             max_strain,
@@ -855,9 +859,9 @@ impl Part {
             .iter()
             .map(|position| position.map(|value| state.scale * value))
             .collect::<Vec<_>>();
-        let mut progress = |stage: &str, iteration: usize, residual: f64| {
+        let mut progress = |stage: &str, iteration: usize, residual: f64, p: f64| {
             if let Some(callback) = &callback {
-                callback.report(&JsValue::UNDEFINED, stage, iteration as u32, residual);
+                callback.report(&JsValue::UNDEFINED, stage, iteration as u32, residual, p);
             }
         };
         let result = crate::fem::buckling::check(

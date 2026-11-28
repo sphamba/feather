@@ -335,7 +335,7 @@ fn solve_case(
         [0.0; 3],
         &supports,
         &loads,
-        &mut |_, _| {},
+        &mut |_, _, _| {},
     )
     .unwrap();
     let result = post_process(&fe.nodes, &fe.tets, &displacement, [2000.0, 0.3, 0.0]);

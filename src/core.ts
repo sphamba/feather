@@ -45,7 +45,7 @@ export interface SolutionData {
 }
 
 type MeshProgress = { stage: string; pass: number }
-type SolveProgress = { stage: string; iteration: number; residual: number }
+type SolveProgress = { stage: string; iteration: number; residual: number; p: number }
 type Progress = MeshProgress | SolveProgress
 
 type Response = {
@@ -199,7 +199,7 @@ export const refinePart = (onProgress?: (stage: string, pass: number) => void) =
 
 export async function solvePart(
   input: SolveInput,
-  onProgress?: (stage: string, iteration: number, residual: number) => void,
+  onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
 ): Promise<SolutionData> {
   const sharedStop =
     input.largeRotation &&
@@ -212,7 +212,7 @@ export async function solvePart(
     arrayBuffers(input),
     (progress) => {
       if ('iteration' in progress)
-        onProgress?.(progress.stage, progress.iteration, progress.residual)
+        onProgress?.(progress.stage, progress.iteration, progress.residual, progress.p)
     },
   )
   if (!response.solution) throw new Error('The core did not return a solution.')
@@ -221,10 +221,11 @@ export async function solvePart(
 
 export async function checkBuckling(
   modes: number,
-  onProgress?: (stage: string, iteration: number, residual: number) => void,
+  onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
 ): Promise<BucklingData> {
   const response = await request({ type: 'checkBuckling', modes }, [], (progress) => {
-    if ('iteration' in progress) onProgress?.(progress.stage, progress.iteration, progress.residual)
+    if ('iteration' in progress)
+      onProgress?.(progress.stage, progress.iteration, progress.residual, progress.p)
   })
   if (!response.buckling) throw new Error('The core did not return a buckling result.')
   return response.buckling

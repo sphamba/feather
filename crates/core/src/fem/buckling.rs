@@ -77,9 +77,9 @@ pub fn check(
     displacement: &[f64],
     projectors: &[[[f64; 3]; 3]],
     mode_count: usize,
-    progress: &mut dyn FnMut(&str, usize, f64),
+    progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<Buckling, String> {
-    progress("Assembly", 0, f64::NAN);
+    progress("Assembly", 0, f64::NAN, 0.0);
     let solid = isotropic_d(material[0], material[1]);
     let core = core_material(material[0], material[1], infill);
     let tet_stresses: Vec<_> = tets
@@ -147,7 +147,7 @@ pub fn check(
         &mut preconditioner,
         1e-4,
         200,
-        &mut |iteration, residual| progress(&stage, iteration, residual),
+        &mut |iteration, residual, p| progress(&stage, iteration, residual, p),
     )?;
     if !result.converged {
         return Err("The buckling check did not converge.".to_string());

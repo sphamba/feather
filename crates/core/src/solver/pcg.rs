@@ -4,6 +4,8 @@ use crate::fem::assembly::BsrMatrix;
 use crate::fem::element::inv3;
 use crate::par::map_reduce;
 
+use super::log_progress;
+
 pub(crate) const MOVEMENT_ERROR: &str = "The part can move. Add a support.";
 const CONVERGENCE_ERROR: &str = "The linear solve did not converge.";
 pub(crate) const VECTOR_CHUNK: usize = 4096;
@@ -219,7 +221,7 @@ pub fn solve(
     f: &[f64],
     projectors: &[[[f64; 3]; 3]],
     preconditioner: &mut dyn Preconditioner,
-    progress: &mut dyn FnMut(usize, f64),
+    progress: &mut dyn FnMut(usize, f64, f64),
 ) -> Result<Vec<f64>, String> {
     solve_from(matrix, f, projectors, &[], preconditioner, progress)
 }
@@ -230,7 +232,7 @@ pub fn solve_from(
     projectors: &[[[f64; 3]; 3]],
     initial: &[f64],
     preconditioner: &mut dyn Preconditioner,
-    progress: &mut dyn FnMut(usize, f64),
+    progress: &mut dyn FnMut(usize, f64, f64),
 ) -> Result<Vec<f64>, String> {
     solve_from_with_tolerance(
         matrix,
@@ -250,7 +252,7 @@ pub fn solve_from_with_tolerance(
     initial: &[f64],
     tolerance: f64,
     preconditioner: &mut dyn Preconditioner,
-    progress: &mut dyn FnMut(usize, f64),
+    progress: &mut dyn FnMut(usize, f64, f64),
 ) -> Result<Vec<f64>, String> {
     let n_dof = 3 * matrix.n_nodes();
     if f.len() != n_dof
@@ -271,6 +273,7 @@ pub fn solve_from_with_tolerance(
         return Ok(u);
     }
 
+    let mut initial_residual = 1.0;
     let mut residual = b;
     if !initial.is_empty() {
         let matrix_u = matrix.mat_vec(&u);
@@ -281,8 +284,13 @@ pub fn solve_from_with_tolerance(
         });
         project_in_place(&mut residual, projectors);
         let relative_residual = dot(&residual, &residual).sqrt() / b_norm;
+        initial_residual = relative_residual;
         if relative_residual < tolerance {
-            progress(0, relative_residual);
+            progress(
+                0,
+                relative_residual,
+                log_progress(initial_residual, relative_residual, tolerance),
+            );
             return Ok(u);
         }
     }
@@ -317,12 +325,13 @@ pub fn solve_from_with_tolerance(
         });
         project_in_place(&mut residual, projectors);
         let relative_residual = dot(&residual, &residual).sqrt() / b_norm;
+        let p = log_progress(initial_residual, relative_residual, tolerance);
         if relative_residual < tolerance {
-            progress(iteration, relative_residual);
+            progress(iteration, relative_residual, p);
             return Ok(project(&u, projectors));
         }
         if iteration % 10 == 0 {
-            progress(iteration, relative_residual);
+            progress(iteration, relative_residual, p.min(1.0 - 1e-12));
         }
         if !relative_residual.is_finite() {
             return Err(CONVERGENCE_ERROR.to_string());
@@ -429,7 +438,7 @@ pub fn solve_nonsymmetric_with_tolerance(
     projectors: &[[[f64; 3]; 3]],
     tolerance: f64,
     preconditioner: &mut dyn Preconditioner,
-    progress: &mut dyn FnMut(usize, f64),
+    progress: &mut dyn FnMut(usize, f64, f64),
 ) -> Result<Vec<f64>, String> {
     const RESTART: usize = 30;
     let n_dof = 3 * matrix.n_nodes();
@@ -456,6 +465,7 @@ pub fn solve_nonsymmetric_with_tolerance(
     let mut preconditioned = vec![0.0; n_dof];
     let max_iterations = (2 * n_dof).max(10_000);
     let mut total_iterations = 0;
+    let mut initial_residual = None;
     while total_iterations < max_iterations {
         let matrix_u = matrix.mat_vec(&u);
         for_chunks_mut(&mut work, VECTOR_CHUNK, |range, work| {
@@ -466,8 +476,14 @@ pub fn solve_nonsymmetric_with_tolerance(
         });
         project_in_place(&mut work, projectors);
         let beta = dot(&work, &work).sqrt();
-        if beta / b_norm < tolerance {
-            progress(total_iterations, beta / b_norm);
+        let relative_residual = beta / b_norm;
+        let initial_residual = *initial_residual.get_or_insert(relative_residual);
+        if relative_residual < tolerance {
+            progress(
+                total_iterations,
+                relative_residual,
+                log_progress(initial_residual, relative_residual, tolerance),
+            );
             return Ok(u);
         }
         basis[..n_dof].copy_from_slice(&work);
@@ -525,8 +541,9 @@ pub fn solve_nonsymmetric_with_tolerance(
             transformed[column + 1] = -sines[column] * transformed[column];
             transformed[column] *= cosines[column];
             let relative_residual = transformed[column + 1].abs() / b_norm;
+            let p = log_progress(initial_residual, relative_residual, tolerance);
             if total_iterations % 10 == 0 {
-                progress(total_iterations, relative_residual);
+                progress(total_iterations, relative_residual, p.min(1.0 - 1e-12));
             }
             if !relative_residual.is_finite() {
                 return Err(CONVERGENCE_ERROR.to_string());
@@ -547,7 +564,7 @@ pub fn solve_nonsymmetric_with_tolerance(
                     }
                 });
                 if relative_residual < tolerance {
-                    progress(total_iterations, relative_residual);
+                    progress(total_iterations, relative_residual, p);
                     return Ok(project(&u, projectors));
                 }
                 break;
@@ -730,7 +747,7 @@ mod tests {
         let matrix = test_matrix();
         let projectors = [IDENTITY; 2];
         let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
-        let mut progress = |_, _| {};
+        let mut progress = |_, _, _| {};
         let actual = solve(&matrix, &f, &projectors, &mut preconditioner, &mut progress).unwrap();
         for (actual, expected) in actual.iter().zip(expected) {
             assert!((actual - expected).abs() < 3e-4);
@@ -758,7 +775,7 @@ mod tests {
             &projectors,
             1e-10,
             &mut preconditioner,
-            &mut |_, _| {},
+            &mut |_, _, _| {},
         )
         .unwrap();
         for (actual, expected) in actual.iter().zip(expected) {
@@ -773,7 +790,7 @@ mod tests {
         let f = [1.0, -2.0, 0.5, 3.0, 0.25, -1.5];
         let mut blocked_f = f;
         blocked_f[0] = 1000.0;
-        let mut progress = |_, _| {};
+        let mut progress = |_, _, _| {};
         let matrix = test_matrix();
         let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
         let u = solve(&matrix, &f, &projectors, &mut preconditioner, &mut progress).unwrap();
@@ -802,7 +819,7 @@ mod tests {
             &f,
             &projectors,
             &mut preconditioner,
-            &mut |_, _| {},
+            &mut |_, _, _| {},
         )
         .unwrap();
         let mut iterations = Vec::new();
@@ -812,7 +829,7 @@ mod tests {
             &projectors,
             &initial,
             &mut preconditioner,
-            &mut |iteration, _| iterations.push(iteration),
+            &mut |iteration, _, _| iterations.push(iteration),
         )
         .unwrap();
         assert_eq!(iterations, [0]);
@@ -832,7 +849,7 @@ mod tests {
             &f,
             &projectors,
             &mut preconditioner,
-            &mut |_, _| {},
+            &mut |_, _, _| {},
         )
         .unwrap();
         for value in &mut initial {
@@ -855,7 +872,7 @@ mod tests {
             &initial,
             0.1,
             &mut preconditioner,
-            &mut |iteration, _| iterations.push(iteration),
+            &mut |iteration, _, _| iterations.push(iteration),
         )
         .unwrap();
         assert_eq!(iterations, [0]);
@@ -864,7 +881,7 @@ mod tests {
 
     #[test]
     fn zero_projected_rhs_returns_zero_without_progress() {
-        let mut progress = |_, _| panic!("zero right-hand side needs no iteration");
+        let mut progress = |_, _, _| panic!("zero right-hand side needs no iteration");
         let matrix = test_matrix();
         let projectors = [[[0.0; 3]; 3]; 2];
         let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
@@ -891,7 +908,7 @@ mod tests {
         let f = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         let projectors = [IDENTITY; 2];
         let mut preconditioner = BlockJacobi::new(&matrix, &projectors).unwrap();
-        let mut progress = |_, _| {};
+        let mut progress = |_, _, _| {};
         assert_eq!(
             solve(&matrix, &f, &projectors, &mut preconditioner, &mut progress),
             Err(MOVEMENT_ERROR.to_string())

@@ -206,7 +206,7 @@ fn solve_with_supports(
     regions: &SkinRegions,
     loads: &[Load],
     supports: &Supports,
-    progress: &mut dyn FnMut(&str, usize, f64) -> bool,
+    progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
 ) -> Result<NonlinearSolution, String> {
     solve_nonlinear(
         &mesh.nodes,
@@ -227,7 +227,7 @@ fn solve_with_supports(
 }
 
 fn solve(mesh: &Mesh, regions: &SkinRegions, loads: &[Load]) -> NonlinearSolution {
-    solve_with_supports(mesh, regions, loads, &supports(), &mut |_, _, _| false).unwrap()
+    solve_with_supports(mesh, regions, loads, &supports(), &mut |_, _, _, _| false).unwrap()
 }
 
 fn tip_nodes(mesh: &Mesh) -> BTreeSet<u32> {
@@ -302,7 +302,7 @@ fn small_load_matches_linear_solid_and_skin() {
         [0.0; 3],
         &supports(),
         &loads,
-        &mut |_, _| {},
+        &mut |_, _, _| {},
     )
     .unwrap();
     let nonlinear = solve(&mesh, &solid_regions, &loads);
@@ -336,7 +336,7 @@ fn small_load_matches_linear_solid_and_skin() {
         [0.0; 3],
         &supports(),
         &loads,
-        &mut |_, _| {},
+        &mut |_, _, _| {},
     )
     .unwrap();
     let nonlinear_skin = solve(&mesh, &skin_regions, &loads);
@@ -437,7 +437,7 @@ fn nonlinear_beam_contacts_lift_face_without_penetration() {
         &SkinRegions::solid(mesh.tets.len()),
         &loads,
         &supports,
-        &mut |_, _, _| false,
+        &mut |_, _, _, _| false,
     )
     .unwrap();
     assert_eq!(result.load_fraction, 1.0);
@@ -483,7 +483,7 @@ fn progress_stop_returns_cached_complete_load_step() {
         &SkinRegions::solid(mesh.tets.len()),
         &loads,
         &supports(),
-        &mut |stage, iteration, _| {
+        &mut |stage, iteration, _, _| {
             if stage.starts_with("Load step") && iteration == 0 {
                 load_step_calls += 1;
                 return load_step_calls > 1;
@@ -514,11 +514,43 @@ fn progress_stop_returns_cached_complete_load_step() {
         [0.0; 3],
         &supports(),
         &reduced_loads,
-        &mut |_, _| {},
+        &mut |_, _, _| {},
     )
     .unwrap();
     let difference = relative_difference(&result.contact.displacement, &linear);
     assert!(difference < 0.005, "cached displacement error {difference}");
+}
+
+#[test]
+fn nonlinear_progress_is_monotone_and_reaches_one() {
+    let mesh = structured_box([12.0, 3.0, 3.0], [2, 1, 1]);
+    let loads = [Load::Force {
+        faces: vec![1],
+        f: [2.0e-3, 0.0, -1.0e-3],
+    }];
+    let mut maximum = 0.0_f64;
+    let mut adjusted = Vec::new();
+    let mut load_step_calls = 0;
+    solve_with_supports(
+        &mesh,
+        &SkinRegions::solid(mesh.tets.len()),
+        &loads,
+        &supports(),
+        &mut |stage, iteration, _, p| {
+            assert!(p.is_finite() && (0.0..=1.0).contains(&p), "invalid p {p}");
+            maximum = maximum.max(p);
+            adjusted.push(maximum);
+            if stage.starts_with("Load step") && iteration == 0 {
+                load_step_calls += 1;
+            }
+            false
+        },
+    )
+    .unwrap();
+    assert!(load_step_calls > 1);
+    assert!(adjusted.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert_eq!(adjusted.last(), Some(&1.0));
+    eprintln!("adjusted p: {adjusted:?}");
 }
 
 #[test]
@@ -551,7 +583,7 @@ fn unstable_shallow_arch_returns_partial_step_with_note() {
         &SkinRegions::solid(mesh.tets.len()),
         &loads,
         &supports,
-        &mut |_, _, _| false,
+        &mut |_, _, _, _| false,
     )
     .unwrap();
     assert!(result.load_fraction > 0.0);

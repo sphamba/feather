@@ -148,7 +148,7 @@ fn solve(
             faces: vec![1],
             f: force,
         }],
-        &mut |stage, _, _| stages.push(stage.to_string()),
+        &mut |stage, _, _, _| stages.push(stage.to_string()),
     )
     .unwrap()
 }
@@ -239,7 +239,7 @@ fn partial_contact_has_no_penetration_or_tension() {
             faces: vec![1],
             f: [0.0, 0.0, 10.0],
         }],
-        &mut |stage, _, _| stages.push(stage.to_string()),
+        &mut |stage, _, _, _| stages.push(stage.to_string()),
     )
     .unwrap();
     let lift_indices: Vec<usize> = mesh
@@ -307,7 +307,7 @@ fn solve_and_post_are_identical_with_one_and_four_threads() {
                 faces: vec![1],
                 f: [0.0, 0.0, 10.0],
             }],
-            &mut |_, _, _| {},
+            &mut |_, _, _, _| {},
         )
         .unwrap();
         let post = post_process(&mesh.nodes, &mesh.tets, &result.displacement, material);

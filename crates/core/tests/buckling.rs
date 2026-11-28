@@ -162,7 +162,7 @@ fn solve(mesh: &Mesh, supports: &Supports) -> ContactSolution {
         [0.0; 3],
         supports,
         &compression_load(),
-        &mut |_, _, _| {},
+        &mut |_, _, _, _| {},
     )
     .expect("linear column solve")
 }
@@ -186,7 +186,7 @@ fn check(
         displacement,
         projectors,
         mode_count,
-        &mut |stage, iteration, residual| {
+        &mut |stage, iteration, residual, _| {
             if stage != "Assembly" && (iteration == 0 || iteration % 25 == 0) {
                 eprintln!("{stage} iteration {iteration}: residual {residual:e}");
             }
@@ -297,7 +297,7 @@ fn pinned_buckling() -> &'static Buckling {
             &load,
             &projectors,
             &mut preconditioner,
-            &mut |_, _| {},
+            &mut |_, _, _| {},
         )
         .expect("pinned linear solve");
         check(mesh, &displacement, &matrix, &projectors, 4)
