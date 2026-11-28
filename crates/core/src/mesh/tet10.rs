@@ -152,16 +152,29 @@ pub fn tet10(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh) -> Tet10Mesh {
         .iter()
         .map(|tet| det_j_samples(&tet.map(|node| nodes[node as usize])))
         .collect();
-    for &node in edge_nodes.values() {
-        let candidate = match locks[node as usize] {
-            Lock::Face(id) => {
-                project_face(geometry, bvh, id, nodes[node as usize]).map(|(point, _)| point)
-            }
-            Lock::Edge(id) => {
-                project_edge(geometry, id, nodes[node as usize]).map(|(point, _)| point)
-            }
-            Lock::Free | Lock::Corner(_) => None,
-        };
+    let middle_ids: Vec<_> = edge_nodes.values().copied().collect();
+    let candidates = crate::par::map_reduce(
+        middle_ids.len(),
+        4096,
+        |range| {
+            middle_ids[range]
+                .iter()
+                .map(|&node| match locks[node as usize] {
+                    Lock::Face(id) => project_face(geometry, bvh, id, middle_nodes[node as usize])
+                        .map(|(point, _)| point),
+                    Lock::Edge(id) => project_edge(geometry, id, middle_nodes[node as usize])
+                        .map(|(point, _)| point),
+                    Lock::Free | Lock::Corner(_) => None,
+                })
+                .collect::<Vec<_>>()
+        },
+        |mut a, mut b| {
+            a.append(&mut b);
+            a
+        },
+    )
+    .unwrap_or_default();
+    for (node, candidate) in middle_ids.into_iter().zip(candidates) {
         let Some(candidate) = candidate else {
             continue;
         };

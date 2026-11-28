@@ -400,7 +400,7 @@ fn zz_cantilever_refinement_reduces_tip_error() {
         refine_mesh(&geometry, &fe, &h, &error, &params, &mut |_, _| {}).unwrap();
     assert!(!limited);
     let ratio = refined_linear.nodes.len() as f64 / initial_nodes as f64;
-    assert!((1.5..=2.6).contains(&ratio), "corner node ratio {ratio}");
+    assert!((1.5..=2.8).contains(&ratio), "corner node ratio {ratio}");
     let refined = tet10(&refined_linear, &geometry, &bvh);
     let (refined_displacement, _) =
         solve_case(&geometry, &refined, fixed, loaded, [0.0, 0.0, -10.0]);

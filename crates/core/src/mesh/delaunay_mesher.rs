@@ -107,21 +107,28 @@ pub fn mesh(
 
     let mut warnings = std::mem::take(&mut refined.warnings);
 
-    let mut bad_dihedral = 0;
-    for &tet in &refined.tets {
-        let points = tet.map(|node| refined.nodes[node as usize]);
-        let angles = quality::dihedral_angles(points);
-        let min = angles.iter().copied().fold(f64::INFINITY, f64::min);
-        let max = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        if volume(points) <= 0.0
-            || !min.is_finite()
-            || !max.is_finite()
-            || min <= params.theta_reject
-            || max >= 180.0 - params.theta_reject
-        {
-            bad_dihedral += 1;
-        }
-    }
+    let bad_dihedral = crate::par::map_reduce(
+        refined.tets.len(),
+        4096,
+        |range| {
+            refined.tets[range]
+                .iter()
+                .filter(|&&tet| {
+                    let points = tet.map(|node| refined.nodes[node as usize]);
+                    let angles = quality::dihedral_angles(points);
+                    let min = angles.iter().copied().fold(f64::INFINITY, f64::min);
+                    let max = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    volume(points) <= 0.0
+                        || !min.is_finite()
+                        || !max.is_finite()
+                        || min <= params.theta_reject
+                        || max >= 180.0 - params.theta_reject
+                })
+                .count()
+        },
+        |a, b| a + b,
+    )
+    .unwrap_or(0);
     if bad_dihedral > 0 {
         warnings.push(format!(
             "{bad_dihedral} tetrahedra remain outside the dihedral-angle target of {:.1} degrees.",

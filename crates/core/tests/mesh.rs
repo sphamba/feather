@@ -1,8 +1,10 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
-use feather_core::mesh::quality::report;
+use feather_core::mesh::quality::{self, report};
+use feather_core::mesh::size::SizeField;
 use feather_core::mesh::stuff::volume;
 use feather_core::mesh::{Lock, Mesher, Params, Point, TetMesh, boundary_triangles, mesh};
 use feather_core::stl::parse;
@@ -577,4 +579,286 @@ fn delaunay_deterministic() {
     assert_eq!(a.tets, b.tets);
     assert_eq!(a.locks, b.locks);
     assert_eq!(a.boundary_face_ids, b.boundary_face_ids);
+}
+
+#[cfg(feature = "threads")]
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn release_bracket_delaunay_mesh_has_identical_bits_with_one_four_and_eight_threads() {
+    let geometry = Geometry::from_mesh(parse(BRACKET).unwrap());
+    let params = Params {
+        mesher: Mesher::Delaunay,
+        ..Params::default()
+    };
+    let make_mesh = |threads| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| mesh(&geometry, &params, None, &mut |_, _| {}).unwrap())
+    };
+    let meshes = [1, 4, 8].map(make_mesh);
+    let one = &meshes[0];
+    let node_bits = |mesh: &TetMesh| {
+        mesh.nodes
+            .iter()
+            .map(|point| point.map(f64::to_bits))
+            .collect::<Vec<_>>()
+    };
+    let one_bits = node_bits(one);
+    for other in &meshes[1..] {
+        assert_eq!(one_bits, node_bits(other));
+        assert_eq!(one.tets, other.tets);
+        assert_eq!(one.locks, other.locks);
+        assert_eq!(one.boundary_face_ids, other.boundary_face_ids);
+    }
+}
+
+#[test]
+#[ignore = "run with --release"]
+fn release_mesh_stage_benchmark() {
+    fn measure(name: &str, bytes: &[u8], h_divisor: Option<f64>, threads: &str) {
+        let total_start = Instant::now();
+        let mut stages = Vec::new();
+        let stage_start = Instant::now();
+        let geometry = Geometry::from_mesh(parse(bytes).unwrap());
+        feather_core::mesh::features::check(&geometry).unwrap();
+        let stl = &geometry.mesh;
+        let bvh = Bvh::new(stl);
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for point in &stl.vertices {
+            for k in 0..3 {
+                lo[k] = lo[k].min(point[k]);
+                hi[k] = hi[k].max(point[k]);
+            }
+        }
+        let ext = [0, 1, 2].map(|k| hi[k] - lo[k]);
+        let diagonal = ext.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let mut params = Params {
+            mesher: Mesher::Delaunay,
+            ..Params::default()
+        };
+        if let Some(divisor) = h_divisor {
+            params.h_global = diagonal / divisor;
+        }
+        let h_global = if params.h_global > 0.0 {
+            params.h_global
+        } else {
+            diagonal / 4.0
+        };
+        let size = SizeField::new(&geometry, &bvh, h_global, params.k_curv, params.g, None);
+        stages.push(("size_field_global_bvh_setup", stage_start.elapsed(), 0));
+
+        let stage_start = Instant::now();
+        let (feature_nodes, feature_segments) =
+            feather_core::mesh::features::delaunay_feature_nodes(
+                &geometry,
+                |point| size.at(point),
+                params.delaunay_theta_max.to_radians(),
+            );
+        stages.push(("feature_nodes", stage_start.elapsed(), 0));
+
+        let stage_start = Instant::now();
+        let surface = feather_core::mesh::surface::remesh(
+            &geometry,
+            &bvh,
+            |point| size.at(point),
+            &feature_nodes,
+            &feature_segments,
+            params.remesh_rounds,
+        );
+        stages.push(("surface", stage_start.elapsed(), 0));
+
+        let max_steiner = params
+            .max_steiner_factor
+            .saturating_mul(surface.nodes.len());
+        let stage_start = Instant::now();
+        let mut insertion_elapsed = Duration::ZERO;
+        let mut insertion_tets = 0;
+        let recovered = feather_core::mesh::recover::recover_with_insertion_hook(
+            surface,
+            &geometry,
+            &bvh,
+            max_steiner,
+            |tets| {
+                insertion_elapsed = stage_start.elapsed();
+                insertion_tets = tets;
+            },
+        );
+        let recovery_elapsed = stage_start.elapsed() - insertion_elapsed;
+        stages.push(("delaunay_insertion", insertion_elapsed, insertion_tets));
+        stages.push(("recovery_interior", recovery_elapsed, recovered.tets.len()));
+
+        let stage_start = Instant::now();
+        let mut refined = feather_core::mesh::refine::refine(
+            recovered,
+            |point| size.at(point),
+            &geometry,
+            &bvh,
+            params.b,
+            params.max_refine_points,
+        );
+        stages.push(("refinement", stage_start.elapsed(), refined.tets.len()));
+
+        let stage_start = Instant::now();
+        let mut smoothing_start = None;
+        let mut smoothing_elapsed = Duration::ZERO;
+        quality::improve_with_smoothing_hook(
+            &mut refined.nodes,
+            &mut refined.locks,
+            &mut refined.tets,
+            &geometry,
+            &bvh,
+            &params,
+            |active| {
+                if active {
+                    smoothing_start = Some(Instant::now());
+                } else {
+                    smoothing_elapsed += smoothing_start.take().unwrap().elapsed();
+                }
+            },
+        );
+        let quality_elapsed = stage_start.elapsed() - smoothing_elapsed;
+        stages.push(("quality", quality_elapsed, refined.tets.len()));
+        stages.push(("smoothing", smoothing_elapsed, refined.tets.len()));
+
+        let stage_start = Instant::now();
+        let separation = feather_core::mesh::refine::separate_features(
+            &mut refined,
+            &geometry,
+            params.max_refine_points,
+        );
+        stages.push((
+            "feature_separation",
+            stage_start.elapsed(),
+            refined.tets.len(),
+        ));
+
+        let stage_start = Instant::now();
+        assert!(!refined.tets.is_empty());
+        let mut face_ids = BTreeMap::new();
+        for (&triangle, &id) in refined.boundary.iter().zip(&refined.face_ids) {
+            let mut key = triangle;
+            key.sort_unstable();
+            face_ids.insert(key, id);
+        }
+        let boundary = boundary_triangles(&refined.tets);
+        assert_eq!(boundary.len(), face_ids.len());
+        let boundary_face_ids = boundary
+            .into_iter()
+            .map(|triangle| {
+                let mut key = triangle;
+                key.sort_unstable();
+                face_ids[&key]
+            })
+            .collect::<Vec<_>>();
+        let mut warnings = std::mem::take(&mut refined.warnings);
+        let bad_dihedral = feather_core::par::map_reduce(
+            refined.tets.len(),
+            4096,
+            |range| {
+                refined.tets[range]
+                    .iter()
+                    .filter(|&&tet| {
+                        let points = tet.map(|node| refined.nodes[node as usize]);
+                        let angles = quality::dihedral_angles(points);
+                        let min = angles.iter().copied().fold(f64::INFINITY, f64::min);
+                        let max = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                        volume(points) <= 0.0
+                            || !min.is_finite()
+                            || !max.is_finite()
+                            || min <= params.theta_reject
+                            || max >= 180.0 - params.theta_reject
+                    })
+                    .count()
+            },
+            |a, b| a + b,
+        )
+        .unwrap_or(0);
+        if bad_dihedral > 0 {
+            warnings.push(format!(
+                "{bad_dihedral} tetrahedra remain outside the dihedral-angle target of {:.1} degrees.",
+                params.theta_reject
+            ));
+        }
+        let mut conflict_counts = BTreeMap::new();
+        if bad_dihedral > 0 {
+            conflict_counts.insert("dihedral angles".to_owned(), bad_dihedral);
+        }
+        let bad_features = separation.invalid_tets + separation.invalid_boundary_triangles;
+        if bad_features > 0 {
+            conflict_counts.insert("non-adjacent feature contacts".to_owned(), bad_features);
+        }
+        if separation.missing_open_edges > 0 {
+            conflict_counts.insert(
+                "open feature interiors".to_owned(),
+                separation.missing_open_edges,
+            );
+        }
+        let v_stl: f64 = stl
+            .triangles
+            .iter()
+            .map(|triangle| {
+                let [a, b, c] = triangle.map(|i| stl.vertices[i as usize]);
+                volume([[0.0; 3], a, b, c]) / 6.0
+            })
+            .sum();
+        let v_mesh = report(&refined.nodes, &refined.tets).volume;
+        let error = (v_mesh - v_stl).abs() / v_stl.abs().max(f64::MIN_POSITIVE);
+        if error > 0.01 {
+            warnings.push(format!(
+                "The mesh volume is different from the part volume by {:.1} %.",
+                100.0 * error
+            ));
+        }
+        let tet4 = TetMesh {
+            nodes: refined.nodes,
+            locks: refined.locks,
+            tets: refined.tets,
+            boundary_face_ids,
+            warnings,
+            passes: 1,
+            conflict_counts,
+        };
+        stages.push(("tags_checks", stage_start.elapsed(), tet4.tets.len()));
+
+        let stage_start = Instant::now();
+        let tet10 = feather_core::mesh::tet10::tet10(&tet4, &geometry, &bvh);
+        stages.push(("tet10", stage_start.elapsed(), tet10.tets.len()));
+        let total_elapsed = total_start.elapsed();
+
+        println!(
+            "mesh_case case={name} threads={threads} diagonal={diagonal:.9} h_global={h_global:.9} h_divisor={}",
+            h_divisor.map_or_else(|| "default_diag_4".to_owned(), |value| value.to_string())
+        );
+        for (stage, elapsed, tets) in stages {
+            println!(
+                "mesh_stage case={name} threads={threads} stage={stage} ms={:.3} tets={tets}",
+                elapsed.as_secs_f64() * 1000.0
+            );
+        }
+        println!(
+            "mesh_total case={name} threads={threads} ms={:.3} tets={} tet4_nodes={} tet10_nodes={}",
+            total_elapsed.as_secs_f64() * 1000.0,
+            tet4.tets.len(),
+            tet4.nodes.len(),
+            tet10.nodes.len()
+        );
+    }
+
+    fn run_pool(threads: &str) {
+        measure("bracket", BRACKET, None, threads);
+        measure("large_cube", CUBE, Some(67.0), threads);
+    }
+
+    #[cfg(feature = "threads")]
+    for count in [1, 2, 4, 8] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(count)
+            .build()
+            .unwrap();
+        pool.install(|| run_pool(&count.to_string()));
+    }
+    #[cfg(not(feature = "threads"))]
+    run_pool("serial");
 }

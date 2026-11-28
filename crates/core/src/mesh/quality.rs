@@ -34,20 +34,36 @@ pub struct Report {
 }
 
 pub fn report(nodes: &[Point], tets: &[[u32; 4]]) -> Report {
-    let mut r = Report {
+    crate::par::map_reduce(
+        tets.len(),
+        4096,
+        |range| {
+            let mut r = Report {
+                min_dihedral: f64::INFINITY,
+                max_dihedral: f64::NEG_INFINITY,
+                volume: 0.0,
+            };
+            for &t in &tets[range] {
+                let p = t.map(|i| nodes[i as usize]);
+                r.volume += volume(p) / 6.0;
+                for a in dihedral_angles(p) {
+                    r.min_dihedral = r.min_dihedral.min(a);
+                    r.max_dihedral = r.max_dihedral.max(a);
+                }
+            }
+            r
+        },
+        |a, b| Report {
+            min_dihedral: a.min_dihedral.min(b.min_dihedral),
+            max_dihedral: a.max_dihedral.max(b.max_dihedral),
+            volume: a.volume + b.volume,
+        },
+    )
+    .unwrap_or(Report {
         min_dihedral: f64::INFINITY,
         max_dihedral: f64::NEG_INFINITY,
         volume: 0.0,
-    };
-    for t in tets {
-        let p = t.map(|i| nodes[i as usize]);
-        r.volume += volume(p) / 6.0;
-        for a in dihedral_angles(p) {
-            r.min_dihedral = r.min_dihedral.min(a);
-            r.max_dihedral = r.max_dihedral.max(a);
-        }
-    }
-    r
+    })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -657,6 +673,19 @@ pub fn improve(
     bvh: &Bvh,
     params: &Params,
 ) {
+    improve_with_smoothing_hook(nodes, locks, tets, geometry, bvh, params, |_| {});
+}
+
+/// Calls `smoothing` with `true` before and `false` after each smoothing operation.
+pub fn improve_with_smoothing_hook(
+    nodes: &mut [Point],
+    locks: &mut [Lock],
+    tets: &mut Vec<[u32; 4]>,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    params: &Params,
+    mut smoothing: impl FnMut(bool),
+) {
     let mesh_volume = tets
         .iter()
         .map(|tet| volume(tet.map(|i| nodes[i as usize])))
@@ -696,6 +725,7 @@ pub fn improve(
             let mut ids = topology.node_tets[node as usize].clone();
             ids.sort_unstable();
             let cavity: Vec<[u32; 4]> = ids.iter().map(|&i| tets[i]).collect();
+            smoothing(true);
             changed |= smooth_node(
                 nodes,
                 locks,
@@ -706,6 +736,7 @@ pub fn improve(
                 bvh,
                 &mut volumes,
             );
+            smoothing(false);
         }
         if !changed {
             break;
@@ -723,6 +754,7 @@ pub fn improve(
             let mut ids = topology.node_tets[node as usize].clone();
             ids.sort_unstable();
             let cavity: Vec<[u32; 4]> = ids.iter().map(|&i| tets[i]).collect();
+            smoothing(true);
             corrected |= smooth_node(
                 nodes,
                 locks,
@@ -733,6 +765,7 @@ pub fn improve(
                 bvh,
                 &mut volumes,
             );
+            smoothing(false);
         }
         if !corrected {
             break;
@@ -760,7 +793,7 @@ pub fn verify(
     mesh: &Mesh,
     bvh: &Bvh,
     params: &Params,
-    width: impl Fn(Point) -> f64,
+    width: impl Fn(Point) -> f64 + Sync,
 ) -> Verification {
     let mut out = Verification::default();
     let mut edges = HashSet::new();
@@ -784,22 +817,41 @@ pub fn verify(
             }
         }
     }
-    for t in &s.tets {
-        let p = t.map(|i| s.nodes[i as usize]);
-        let min = dihedral_angles(p).into_iter().fold(f64::INFINITY, f64::min);
-        if volume(p) <= 0.0 || min < params.theta_reject {
-            out.conflicts.push(mean(p));
-            out.dihedral += 1;
-        }
-        for i in 0..4 {
-            let mut f: [u32; 3] = std::array::from_fn(|k| t[(i + 1 + k) % 4]);
-            f.sort_unstable();
-            let c = mean(f.map(|i| s.nodes[i as usize]));
-            if faces[&f] == 1 && bvh.closest(mesh, c).0 > params.d_max * width(c) {
-                out.conflicts.push(c);
-                out.boundary += 1;
+    let checks = crate::par::map_reduce(
+        s.tets.len(),
+        4096,
+        |range| {
+            let mut check = Verification::default();
+            for &t in &s.tets[range] {
+                let p = t.map(|i| s.nodes[i as usize]);
+                let min = dihedral_angles(p).into_iter().fold(f64::INFINITY, f64::min);
+                if volume(p) <= 0.0 || min < params.theta_reject {
+                    check.conflicts.push(mean(p));
+                    check.dihedral += 1;
+                }
+                for i in 0..4 {
+                    let mut f: [u32; 3] = std::array::from_fn(|k| t[(i + 1 + k) % 4]);
+                    f.sort_unstable();
+                    let c = mean(f.map(|i| s.nodes[i as usize]));
+                    if faces[&f] == 1 && bvh.closest(mesh, c).0 > params.d_max * width(c) {
+                        check.conflicts.push(c);
+                        check.boundary += 1;
+                    }
+                }
             }
-        }
+            check
+        },
+        |mut a, mut b| {
+            a.conflicts.append(&mut b.conflicts);
+            a.dihedral += b.dihedral;
+            a.boundary += b.boundary;
+            a
+        },
+    );
+    if let Some(mut checks) = checks {
+        out.conflicts.append(&mut checks.conflicts);
+        out.dihedral = checks.dihedral;
+        out.boundary = checks.boundary;
     }
     out
 }

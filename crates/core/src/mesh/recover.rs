@@ -576,6 +576,17 @@ pub fn recover(
     bvh: &Bvh,
     max_steiner: usize,
 ) -> Recovered {
+    recover_with_insertion_hook(surface, geometry, bvh, max_steiner, |_| {})
+}
+
+/// Calls `inserted` with the live tetrahedron count after initial Delaunay insertion.
+pub fn recover_with_insertion_hook(
+    surface: SurfaceMesh,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    max_steiner: usize,
+    inserted: impl FnOnce(usize),
+) -> Recovered {
     let SurfaceMesh {
         nodes,
         locks: surface_locks,
@@ -609,6 +620,7 @@ pub fn recover(
         warnings: Vec::new(),
     };
     work.initialize_keys();
+    inserted(work.delaunay.live_tets().count());
 
     let edge_steiner = recover_edges(&mut work, max_steiner);
     let face_steiner = recover_faces(&mut work, max_steiner - edge_steiner);

@@ -363,15 +363,26 @@ pub fn local_thickness(mesh: &Mesh, bvh: &Bvh) -> Vec<f64> {
             normals[v as usize] = add(normals[v as usize], n);
         }
     }
-    mesh.vertices
-        .iter()
-        .zip(normals)
-        .map(|(&p, n)| {
-            if norm2(n) == 0.0 {
-                return f64::INFINITY;
-            }
-            bvh.ray(mesh, p, scale(unit(n), -1.0))
-                .map_or(f64::INFINITY, |h| h.0)
-        })
-        .collect()
+    crate::par::map_reduce(
+        mesh.vertices.len(),
+        4096,
+        |range| {
+            mesh.vertices[range.clone()]
+                .iter()
+                .zip(&normals[range])
+                .map(|(&p, &n)| {
+                    if norm2(n) == 0.0 {
+                        return f64::INFINITY;
+                    }
+                    bvh.ray(mesh, p, scale(unit(n), -1.0))
+                        .map_or(f64::INFINITY, |h| h.0)
+                })
+                .collect::<Vec<_>>()
+        },
+        |mut a, mut b| {
+            a.append(&mut b);
+            a
+        },
+    )
+    .unwrap_or_default()
 }

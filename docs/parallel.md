@@ -73,6 +73,25 @@ The ignored `release_dot_benchmark` test measures `pcg::dot` through `map_reduce
 
 This single dot product does not reach the solve target. The stage measurements come after P2 and P3.
 
+### Mesh stages
+
+The ignored `release_mesh_stage_benchmark` test measures the Delaunay mesher and TET10 conversion. Run it with `cargo test --release --features threads --test mesh release_mesh_stage_benchmark -- --ignored --nocapture --test-threads=1`.
+
+The large cube uses `h_global = diagonal / 67` and has 304,851 tets. Times are from one native release run, in milliseconds. Quality excludes smoothing. The total includes feature sampling and TET10. The octree warp does not run in this Delaunay pipeline. Before parallelization, the serial surface stage took 454.7 ms on the bracket and 2,987.5 ms on the large cube.
+
+| Case       | Threads | Size/BVH | Surface | Insert | Recover |  Refine | Quality | Smooth | Separate | Checks | TET10 |    Total | Speedup |
+| ---------- | ------: | -------: | ------: | -----: | ------: | ------: | ------: | -----: | -------: | -----: | ----: | -------: | ------: |
+| Bracket    |       1 |     16.2 |   572.5 |   21.6 |    33.3 |   169.6 |    56.4 |  271.9 |    851.3 |    8.7 |  43.5 |  2,045.0 |   1.00× |
+| Bracket    |       2 |     15.1 |   302.7 |   20.6 |    32.9 |   156.1 |    55.6 |  258.2 |    849.5 |    8.7 |  43.4 |  1,743.0 |   1.17× |
+| Bracket    |       4 |     15.3 |   174.3 |   20.8 |    33.1 |   151.1 |    55.2 |  257.4 |    844.1 |    9.2 |  43.1 |  1,603.8 |   1.28× |
+| Bracket    |       8 |     16.4 |   144.4 |   20.7 |    33.7 |   160.5 |    56.8 |  263.7 |    853.4 |    9.5 |  44.2 |  1,603.5 |   1.28× |
+| Large cube |       1 |      5.4 | 3,378.9 |  188.9 |    86.5 | 8,970.5 | 3,196.3 |  734.9 |    303.5 |  340.6 | 796.8 | 18,002.5 |   1.00× |
+| Large cube |       2 |      5.5 | 1,782.2 |  192.2 |    86.7 | 8,855.6 | 3,104.7 |  719.1 |    306.9 |  285.0 | 781.3 | 16,119.1 |   1.12× |
+| Large cube |       4 |      5.5 | 1,169.5 |  190.6 |    84.2 | 8,809.8 | 3,034.0 |  711.2 |    299.9 |  252.3 | 772.8 | 15,329.9 |   1.17× |
+| Large cube |       8 |      5.4 |   719.5 |  193.8 |    87.5 | 8,961.8 | 3,121.7 |  718.6 |    309.6 |  248.0 | 765.2 | 15,131.2 |   1.19× |
+
+The 1.5× mesh target is not reached. Delaunay insertion, recovery, refinement, feature separation and smoothing stay serial.
+
 ## 6. Tasks
 
 - [x] `crates/core/Cargo.toml`: `rayon` and `wasm-bindgen-rayon` as optional dependencies under the `threads` feature.
@@ -80,13 +99,13 @@ This single dot product does not reach the solve target. The stage measurements 
 - [x] `package.json` and `.github/workflows/pages.yml` and `ci.yml`: the `pkg-threads` build with the pinned nightly. `vite.config.ts`: the COOP and COEP headers for the dev server and the preview. `public/coi-serviceworker.js` and its registration in `index.html`.
 - [x] `src/core.worker.ts`: the choice of the build, the memory fallback, the pool start, the core count in the progress.
 - [ ] `crates/core/src/fem/assembly.rs`, `fem/post.rs`, `solver/pcg.rs`, `solver/chebyshev.rs`, `solver/pmg.rs`: section 3.
-- [ ] `crates/core/src/mesh/surface.rs`, `size.rs`, `quality.rs`, `tet10.rs`, `warp.rs`: section 4.
+- [x] `crates/core/src/mesh/surface.rs`, `size.rs`, `quality.rs`, `tet10.rs`, `warp.rs`: section 4.
 
 ## 7. Tests
 
 - [x] `par.rs`: `map_reduce` gives the same sum bit for bit with 1 and 8 threads on 1,000,000 random values. `color_elements` gives colors with no shared node.
 - [ ] Solver: the bracket displacement and stress with the `threads` feature and 4 threads are equal bit for bit to the serial result. The same for the contact case and the skin case.
-- [ ] Mesher: the bracket mesh with 4 threads is equal to the serial mesh (the same nodes and tets in the same order).
+- [x] Mesher: the bracket mesh with 4 threads is equal to the serial mesh (the same nodes and tets in the same order).
 - [x] Worker: without `crossOriginIsolated`, the worker loads `pkg` and the solve works. With a failed 1 GiB allocation, the worker tries 512 MiB, then `pkg`.
 - [ ] Manual: the deployed page on an iPhone (Safari) and an Android phone (Chrome) shows `crossOriginIsolated === true`, the core count, and a faster solve of the bracket than the single-thread build.
 

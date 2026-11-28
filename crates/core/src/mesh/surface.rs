@@ -21,25 +21,49 @@ pub struct SurfaceMesh {
     pub face_ids: Vec<u32>,
 }
 
-struct Work {
+struct FaceData {
+    mesh: Mesh,
+    bvh: Bvh,
+    normal: Point,
+    planar: bool,
+}
+
+struct Work<'a> {
     nodes: Vec<Point>,
     locks: Vec<Lock>,
     triangles: Vec<[u32; 3]>,
     face_ids: Vec<u32>,
     edge_map: BTreeMap<(u32, u32), Vec<u32>>,
     vertex_triangles: Vec<BTreeSet<u32>>,
-    face_meshes: Vec<Mesh>,
-    face_bvhs: Vec<Bvh>,
-    face_normals: Vec<Point>,
-    face_planar: Vec<bool>,
+    faces: &'a [FaceData],
     feature: BTreeMap<(u32, u32), FeatureInfo>,
     fixed: Vec<bool>,
     old_feature: Vec<bool>,
+    provenance: Vec<Option<u32>>,
     diag: f64,
 }
 
 fn key(a: u32, b: u32) -> (u32, u32) {
     (a.min(b), a.max(b))
+}
+
+#[cfg(feature = "threads")]
+fn ordered_map<T, R, F>(items: Vec<T>, f: F) -> Vec<R>
+where
+    T: Send,
+    R: Send,
+    F: Fn(T) -> R + Send + Sync,
+{
+    use rayon::prelude::*;
+    items.into_par_iter().map(f).collect()
+}
+
+#[cfg(not(feature = "threads"))]
+fn ordered_map<T, R, F>(items: Vec<T>, f: F) -> Vec<R>
+where
+    F: Fn(T) -> R,
+{
+    items.into_iter().map(f).collect()
 }
 
 fn norm(a: Point) -> f64 {
@@ -62,7 +86,7 @@ fn third(tri: [u32; 3], a: u32, b: u32) -> u32 {
     *tri.iter().find(|&&v| v != a && v != b).unwrap()
 }
 
-impl Work {
+impl<'a> Work<'a> {
     fn add_triangle(&mut self, t: u32, tri: [u32; 3]) {
         for k in 0..3 {
             let incident = self
@@ -138,6 +162,7 @@ impl Work {
         self.nodes
             .push(point.unwrap_or_else(|| mid(self.nodes[a as usize], self.nodes[b as usize])));
         let info = self.feature.remove(&key(a, b));
+        self.provenance.push(info.as_ref().map(|_| m));
         self.locks.push(lock.unwrap_or_else(|| {
             if let Some(info) = &info {
                 Lock::Edge(info.edge)
@@ -221,14 +246,14 @@ impl Work {
         if length <= self.diag * self.diag * 1e-12 {
             return false;
         }
-        let id = face as usize;
-        if self.face_planar[id] {
-            return dot(unit(n), self.face_normals[id]) > 1.0 - 1e-8;
+        let data = &self.faces[face as usize];
+        if data.planar {
+            return dot(unit(n), data.normal) > 1.0 - 1e-8;
         }
         let center = [0, 1, 2].map(|k| (p[0][k] + p[1][k] + p[2][k]) / 3.0);
-        let closest = self.face_bvhs[id].closest(&self.face_meshes[id], center);
-        let original = self.face_meshes[id].triangles[closest.2 as usize]
-            .map(|v| self.face_meshes[id].vertices[v as usize]);
+        let closest = data.bvh.closest(&data.mesh, center);
+        let original =
+            data.mesh.triangles[closest.2 as usize].map(|v| data.mesh.vertices[v as usize]);
         let original_normal = normal(original[0], original[1], original[2]);
         let alignment = dot(unit(n), unit(original_normal));
         let edge = dist(p[0], p[1]).max(dist(p[1], p[2])).max(dist(p[2], p[0]));
@@ -339,6 +364,13 @@ impl Work {
     }
 
     fn try_collapse(&mut self, a: u32, b: u32, h: Option<&dyn Fn(Point) -> f64>) -> bool {
+        if self.feature.contains_key(&key(a, b)) {
+            return false;
+        }
+        self.try_feature_collapse(a, b, h)
+    }
+
+    fn try_feature_collapse(&mut self, a: u32, b: u32, h: Option<&dyn Fn(Point) -> f64>) -> bool {
         if let Some((removed, _)) = self.can_collapse(a, b, h) {
             let moved: Vec<_> = self
                 .feature
@@ -565,41 +597,110 @@ impl Work {
     }
 
     fn project_face(&self, p: Point, face: u32) -> Point {
-        self.face_bvhs[face as usize]
-            .closest(&self.face_meshes[face as usize], p)
-            .1
+        let data = &self.faces[face as usize];
+        data.bvh.closest(&data.mesh, p).1
     }
 
-    fn compact(mut self) -> SurfaceMesh {
-        let mut triangles = Vec::new();
-        let mut face_ids = Vec::new();
-        let old_faces = self.face_ids.clone();
-        for (i, tri) in self.triangles.iter().copied().enumerate() {
-            if tri[0] != u32::MAX {
-                triangles.push(tri);
-                face_ids.push(old_faces[i]);
+    fn prepare_features(&mut self, rounds: u32, h: &dyn Fn(Point) -> f64) {
+        for _ in 0..rounds {
+            let long: Vec<_> = self
+                .feature
+                .iter()
+                .filter(|(ab, _)| {
+                    self.edge_map.contains_key(ab) && {
+                        let (a, b) = (self.nodes[ab.0 as usize], self.nodes[ab.1 as usize]);
+                        dist(a, b) > 4.0 / 3.0 * h(mid(a, b))
+                    }
+                })
+                .map(|(ab, _)| *ab)
+                .collect();
+            for (a, b) in long {
+                if self.feature.contains_key(&key(a, b)) {
+                    self.split(a, b, None, None);
+                }
+            }
+
+            let short: Vec<_> = self
+                .feature
+                .keys()
+                .copied()
+                .filter(|ab| {
+                    self.edge_map.contains_key(ab) && {
+                        let (a, b) = (self.nodes[ab.0 as usize], self.nodes[ab.1 as usize]);
+                        dist(a, b) < 4.0 / 5.0 * h(mid(a, b))
+                    }
+                })
+                .collect();
+            for (a, b) in short {
+                if !self.try_feature_collapse(a, b, Some(h)) {
+                    self.try_feature_collapse(b, a, Some(h));
+                }
             }
         }
-        self.triangles = triangles;
-        self.face_ids = face_ids;
+    }
+
+    fn for_face(&self, face: u32) -> Work<'a> {
+        let triangles: Vec<[u32; 3]> = self
+            .triangles
+            .iter()
+            .copied()
+            .zip(&self.face_ids)
+            .filter(|(_, id)| **id == face)
+            .filter(|(tri, _)| tri[0] != u32::MAX)
+            .map(|(tri, _)| tri)
+            .collect();
         let mut map = vec![u32::MAX; self.nodes.len()];
         let mut nodes = Vec::new();
         let mut locks = Vec::new();
-        for tri in &mut self.triangles {
+        let mut fixed = Vec::new();
+        let mut old_feature = Vec::new();
+        let mut provenance = Vec::new();
+        for old in triangles.iter().flatten().copied() {
+            if map[old as usize] != u32::MAX {
+                continue;
+            }
+            map[old as usize] = nodes.len() as u32;
+            nodes.push(self.nodes[old as usize]);
+            let lock = self.locks[old as usize];
+            locks.push(lock);
+            fixed.push(self.fixed[old as usize]);
+            old_feature.push(self.old_feature[old as usize]);
+            provenance.push(matches!(lock, Lock::Corner(_) | Lock::Edge(_)).then_some(old));
+        }
+        let triangles: Vec<[u32; 3]> = triangles
+            .into_iter()
+            .map(|tri| tri.map(|v| map[v as usize]))
+            .collect();
+        let edge_map = edge_triangles(&triangles);
+        let feature = self
+            .feature
+            .iter()
+            .filter(|(ab, _)| {
+                let a = map[ab.0 as usize];
+                let b = map[ab.1 as usize];
+                a != u32::MAX && b != u32::MAX && edge_map.contains_key(&key(a, b))
+            })
+            .map(|(ab, info)| (key(map[ab.0 as usize], map[ab.1 as usize]), info.clone()))
+            .collect();
+        let mut vertex_triangles = vec![BTreeSet::new(); nodes.len()];
+        for (t, tri) in triangles.iter().enumerate() {
             for v in tri {
-                if map[*v as usize] == u32::MAX {
-                    map[*v as usize] = nodes.len() as u32;
-                    nodes.push(self.nodes[*v as usize]);
-                    locks.push(self.locks[*v as usize]);
-                }
-                *v = map[*v as usize];
+                vertex_triangles[*v as usize].insert(t as u32);
             }
         }
-        SurfaceMesh {
+        Work {
             nodes,
             locks,
-            triangles: self.triangles,
-            face_ids: self.face_ids,
+            face_ids: vec![face; triangles.len()],
+            triangles,
+            edge_map,
+            vertex_triangles,
+            faces: self.faces,
+            feature,
+            fixed,
+            old_feature,
+            provenance,
+            diag: self.diag,
         }
     }
 }
@@ -623,7 +724,7 @@ pub(super) fn triangle_angle(p: [Point; 3]) -> f64 {
 pub fn remesh(
     geometry: &Geometry,
     _bvh: &Bvh,
-    h: impl Fn(Point) -> f64,
+    h: impl Fn(Point) -> f64 + Sync,
     nodes: &[FeatureNode],
     segments: &[FeatureSegment],
     rounds: u32,
@@ -653,36 +754,29 @@ pub fn remesh(
             }
         }
     }
-    let face_meshes: Vec<Mesh> = geometry
-        .faces
-        .iter()
-        .map(|face| Mesh {
+    let face_data: Vec<FaceData> = ordered_map((0..geometry.faces.len()).collect(), |id| {
+        let mesh = Mesh {
             vertices: stl.vertices.clone(),
-            triangles: face
+            triangles: geometry.faces[id]
                 .triangles
                 .iter()
                 .map(|&t| stl.triangles[t as usize])
                 .collect(),
-        })
-        .collect();
-    let face_bvhs = face_meshes.iter().map(Bvh::new).collect();
-    let face_normals: Vec<Point> = face_meshes
-        .iter()
-        .map(|mesh| {
-            let p = mesh.triangles[0].map(|v| mesh.vertices[v as usize]);
-            unit(normal(p[0], p[1], p[2]))
-        })
-        .collect();
-    let face_planar: Vec<bool> = face_meshes
-        .iter()
-        .zip(&face_normals)
-        .map(|(mesh, &reference)| {
-            mesh.triangles.iter().all(|tri| {
-                let p = tri.map(|v| mesh.vertices[v as usize]);
-                dot(unit(normal(p[0], p[1], p[2])), reference) > 1.0 - 1e-12
-            })
-        })
-        .collect();
+        };
+        let bvh = Bvh::new(&mesh);
+        let p = mesh.triangles[0].map(|v| mesh.vertices[v as usize]);
+        let reference = unit(normal(p[0], p[1], p[2]));
+        let planar = mesh.triangles.iter().all(|tri| {
+            let p = tri.map(|v| mesh.vertices[v as usize]);
+            dot(unit(normal(p[0], p[1], p[2])), reference) > 1.0 - 1e-12
+        });
+        FaceData {
+            mesh,
+            bvh,
+            normal: reference,
+            planar,
+        }
+    });
     let mut vertex_triangles = vec![BTreeSet::new(); stl.vertices.len()];
     for (t, tri) in stl.triangles.iter().enumerate() {
         for v in tri {
@@ -702,13 +796,11 @@ pub fn remesh(
         face_ids: geometry.triangle_face.clone(),
         edge_map: edge_triangles(&stl.triangles),
         vertex_triangles,
-        face_meshes,
-        face_bvhs,
-        face_normals,
-        face_planar,
+        faces: &face_data,
         feature,
         fixed: vec![false; stl.vertices.len()],
         old_feature: vec![false; stl.vertices.len()],
+        provenance: (0..stl.vertices.len() as u32).map(Some).collect(),
         diag,
     };
     for node in nodes {
@@ -744,18 +836,33 @@ pub fn remesh(
             .map(|(ab, _)| if ab.0 == a { ab.1 } else { ab.0 })
             .collect();
         for b in neighbours {
-            if work.try_collapse(a, b, None) {
+            if work.try_feature_collapse(a, b, None) {
                 break;
             }
         }
     }
 
+    work.prepare_features(rounds, &h);
+    let mut faces: Vec<_> = (0..geometry.faces.len() as u32)
+        .map(|face| (face, work.for_face(face)))
+        .collect();
+    faces.sort_by(|a, b| {
+        b.1.triangles
+            .len()
+            .cmp(&a.1.triangles.len())
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let faces = ordered_map(faces, |(face, work)| (face, remesh_face(work, rounds, &h)));
+    join_faces(faces)
+}
+
+fn remesh_face<'a>(mut work: Work<'a>, rounds: u32, h: &(dyn Fn(Point) -> f64 + Sync)) -> Work<'a> {
     for _ in 0..rounds {
         let long: Vec<_> = work
             .edge_map
             .iter()
             .filter(|(ab, ts)| {
-                ts.len() == 2 && {
+                ts.len() == 2 && !work.feature.contains_key(ab) && {
                     let (a, b) = (work.nodes[ab.0 as usize], work.nodes[ab.1 as usize]);
                     dist(a, b) > 4.0 / 3.0 * h(mid(a, b))
                 }
@@ -776,8 +883,8 @@ pub fn remesh(
             })
             .collect();
         for (a, b) in short {
-            if !work.try_collapse(a, b, Some(&h)) {
-                work.try_collapse(b, a, Some(&h));
+            if !work.try_collapse(a, b, Some(h)) {
+                work.try_collapse(b, a, Some(h));
             }
         }
 
@@ -823,7 +930,6 @@ pub fn remesh(
                 valences[d as usize] += 1;
             }
         }
-
         let incident: Vec<Vec<u32>> = (0..work.nodes.len() as u32)
             .map(|v| work.incident(v))
             .collect();
@@ -858,7 +964,7 @@ pub fn remesh(
             let delta = sub(center, p);
             let tangent = sub(delta, n.map(|x| x * dot(delta, n)));
             let candidate = work.project_face([0, 1, 2].map(|k| p[k] + tangent[k]), face);
-            if dist(candidate, p) > diag * 1e-12
+            if dist(candidate, p) > work.diag * 1e-12
                 && work.valid_move(v, candidate, &incident[v as usize])
             {
                 work.nodes[v as usize] = candidate;
@@ -880,7 +986,7 @@ pub fn remesh(
             .map(|(ab, _)| *ab)
             .collect();
         for (a, b) in candidates {
-            if work.try_collapse(a, b, Some(&h)) || work.try_collapse(b, a, Some(&h)) {
+            if work.try_collapse(a, b, Some(h)) || work.try_collapse(b, a, Some(h)) {
                 changed = true;
             }
         }
@@ -958,5 +1064,61 @@ pub fn remesh(
             break;
         }
     }
-    work.compact()
+    work
+}
+
+fn join_faces(mut faces: Vec<(u32, Work<'_>)>) -> SurfaceMesh {
+    faces.sort_by_key(|(face, _)| *face);
+    let mut nodes = Vec::new();
+    let mut locks = Vec::new();
+    let mut triangles = Vec::new();
+    let mut face_ids = Vec::new();
+    let mut shared = BTreeMap::new();
+    for (face, work) in faces {
+        let mut map = vec![u32::MAX; work.nodes.len()];
+        for tri in work.triangles {
+            if tri[0] == u32::MAX {
+                continue;
+            }
+            let mut output = [u32::MAX; 3];
+            for (to, from) in output.iter_mut().zip(tri) {
+                let from = from as usize;
+                let id = if map[from] != u32::MAX {
+                    map[from]
+                } else if let Some(prepared) = work.provenance[from] {
+                    let point = work.nodes[from];
+                    let lock = work.locks[from];
+                    debug_assert!(matches!(lock, Lock::Corner(_) | Lock::Edge(_)));
+                    *shared.entry(prepared).or_insert_with(|| {
+                        let id = nodes.len() as u32;
+                        nodes.push(point);
+                        locks.push(lock);
+                        id
+                    })
+                } else {
+                    let id = nodes.len() as u32;
+                    nodes.push(work.nodes[from]);
+                    locks.push(work.locks[from]);
+                    id
+                };
+                map[from] = id;
+                #[cfg(debug_assertions)]
+                if let Some(prepared) = work.provenance[from] {
+                    debug_assert_eq!(map[from], shared[&prepared]);
+                    let id = shared[&prepared];
+                    debug_assert_eq!(nodes[id as usize], work.nodes[from]);
+                    debug_assert_eq!(locks[id as usize], work.locks[from]);
+                }
+                *to = id;
+            }
+            triangles.push(output);
+            face_ids.push(face);
+        }
+    }
+    SurfaceMesh {
+        nodes,
+        locks,
+        triangles,
+        face_ids,
+    }
 }
