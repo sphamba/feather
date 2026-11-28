@@ -61,6 +61,7 @@ const p = useProjectStore()
     </button>
     <button v-if="p.solve.running" class="btn ghost" @click="p.stopSolve">Stop</button>
     <div
+      v-if="p.solve.running"
       class="bar"
       role="progressbar"
       :aria-valuenow="Math.round(p.solve.progress * 100)"

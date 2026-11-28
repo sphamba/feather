@@ -24,6 +24,32 @@ const PREVIEW = [
   'Automatic checks, then the test.',
   'Weak points, deformation and tips.',
 ]
+const STATE_TEXT = { done: 'Done', failed: 'Failed', 'not-done': 'Not done' }
+type StepState = keyof typeof STATE_TEXT
+
+function stepState(i: number): StepState {
+  if (i < 2) return i < p.step ? 'done' : 'not-done'
+  if (i === 2) {
+    if (p.canGo(3)) return 'done'
+    const [, , rigid, fixedFace, ...items] = p.supportChecks
+    if (
+      (p.supports.length > 0 && rigid?.ok === false) ||
+      fixedFace?.ok === false ||
+      items.some((check) => !check.ok)
+    )
+      return 'failed'
+  }
+  if (i === 3) {
+    if (p.meshing || p.solve.running) return 'not-done'
+    if (p.solve.error) return 'failed'
+    return p.result ? 'done' : 'not-done'
+  }
+  if (i === 4) {
+    if (p.solve.error || p.outdated) return 'failed'
+    return p.result ? 'done' : 'not-done'
+  }
+  return 'not-done'
+}
 
 const pop = ref<{ step: number; left: number; top: number } | null>(null)
 function summary(i: number) {
@@ -41,11 +67,24 @@ function showPop(step: number, e: Event) {
     <li
       v-for="(name, i) in STEPS"
       :key="name"
-      :class="i < p.step ? 'done' : i === p.step ? 'now' : 'later'"
+      :class="[stepState(i), i === p.step ? 'now' : i > p.step ? 'later' : '']"
       :aria-current="i === p.step ? 'step' : undefined"
     >
-      <span class="dot" :class="{ busy: i === 3 && busy }" aria-hidden="true">
-        {{ i === 3 && busy ? '•' : i < p.step ? '✓' : i + 1 }}
+      <span
+        class="dot"
+        :class="{ busy: i === 3 && p.solve.running }"
+        role="img"
+        :aria-label="`${name}: ${i === 3 && p.solve.running ? 'In progress' : STATE_TEXT[stepState(i)]}`"
+      >
+        {{
+          i === 3 && p.solve.running
+            ? '•'
+            : stepState(i) === 'done'
+              ? '✓'
+              : stepState(i) === 'failed'
+                ? '×'
+                : i + 1
+        }}
       </span>
       <template v-if="i === p.step">
         <h2>{{ name }}</h2>
@@ -110,6 +149,12 @@ li:last-child::before {
 li.done::before {
   background: var(--filament);
 }
+li:nth-child(n + 3).done::before {
+  background: var(--safe);
+}
+li.failed::before {
+  background: var(--fail);
+}
 .dot {
   position: absolute;
   left: 0;
@@ -130,14 +175,36 @@ li.done::before {
   border-color: var(--filament);
   color: #fff;
 }
+li:nth-child(n + 3).done .dot {
+  background: var(--safe);
+  border-color: var(--safe);
+}
+.failed .dot {
+  background: var(--fail);
+  border-color: var(--fail);
+  color: #fff;
+}
 .now .dot {
+  box-shadow: 0 0 0 4px var(--filament-tint);
+}
+.now:nth-child(-n + 2) .dot {
   border-color: var(--filament);
   color: var(--filament);
-  box-shadow: 0 0 0 4px var(--filament-tint);
 }
 li .dot.busy {
   border-color: var(--filament);
   color: var(--filament);
+  animation: busy 1s ease-in-out infinite;
+}
+@keyframes busy {
+  50% {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  li .dot.busy {
+    animation: none;
+  }
 }
 h2 {
   font-size: 18px;
