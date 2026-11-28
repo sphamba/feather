@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { fmt, useProjectStore } from '@/stores/project'
 import {
+  deformedResultPoint,
   deformationScale,
   resultGradient,
   safetyMarkerLabel,
@@ -25,6 +26,16 @@ const maximum = computed(() =>
 )
 const ramp = computed(() => resultGradient(field.value, p.bands))
 const markerText = computed(() => (result.value ? safetyMarkerLabel(result.value) : ''))
+const currentDeformation = computed(() => {
+  const value = result.value
+  return value?.fields
+    ? deformationScale(value.mesh.positions, value.fields.displacement, p.scale)
+    : 0
+})
+
+function resultPoint(value: Result, position: [number, number, number], node: number) {
+  return deformedResultPoint(value, position, node, currentDeformation.value)
+}
 
 function updateResults() {
   const value = result.value
@@ -39,14 +50,18 @@ function updateResults() {
   viewer?.setResult(value.fields)
   viewer?.setField(field.value, maximum.value)
   viewer?.setBands(p.bands)
-  viewer?.setDeformation(deformationScale(value.mesh.positions, value.fields.displacement, p.scale))
+  viewer?.setDeformation(currentDeformation.value)
   viewer?.setResultMarker(
-    field.value === 'stress' ? value.minSafetyFactorAt : value.maxDeformationAt,
+    field.value === 'stress'
+      ? resultPoint(value, value.minSafetyFactorAt, value.minSafetyFactorNode)
+      : resultPoint(value, value.maxDeformationAt, value.maxDeformationNode),
   )
 }
 
 function showWeakPoint() {
-  if (result.value) viewer?.showWeakPoint(result.value.minSafetyFactorAt)
+  const value = result.value
+  if (value)
+    viewer?.showWeakPoint(resultPoint(value, value.minSafetyFactorAt, value.minSafetyFactorNode))
 }
 
 function updateSupportsAndLoads() {

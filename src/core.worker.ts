@@ -17,6 +17,7 @@ function toSolution(solution: Solution): SolutionData {
   try {
     return {
       displacement: solution.displacement,
+      volumeDisplacement: solution.volumeDisplacement,
       deformation: solution.deformation,
       stress: solution.stress,
       stressComponents: solution.stressComponents,

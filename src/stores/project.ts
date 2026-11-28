@@ -145,15 +145,18 @@ export interface Result {
   stressComponents: Float32Array
   nodeRegions: Uint8Array
   nodePositions: Float32Array
+  volumeDisplacement: Float32Array
   surfaceNodes: Uint32Array
   fi: Float32Array
   cause: Uint8Array
   minSafetyFactor: number
   minSafetyFactorAt: [number, number, number]
+  minSafetyFactorNode: number
   minSafetyStress: number
   weakestCause: 'material' | 'layers' | 'infill'
   maxDeformation: number
   maxDeformationAt: [number, number, number]
+  maxDeformationNode: number
   maxVonMises: number
   maxVonMisesAt: [number, number, number]
   openFaces: Uint32Array
@@ -162,7 +165,13 @@ export interface Result {
 
 type StressResult = Omit<
   Result,
-  'fi' | 'cause' | 'minSafetyFactor' | 'minSafetyFactorAt' | 'minSafetyStress' | 'weakestCause'
+  | 'fi'
+  | 'cause'
+  | 'minSafetyFactor'
+  | 'minSafetyFactorAt'
+  | 'minSafetyFactorNode'
+  | 'minSafetyStress'
+  | 'weakestCause'
 >
 
 export function loadResultant(
@@ -300,6 +309,7 @@ export function updateSafety(
       number,
       number,
     ],
+    minSafetyFactorNode: weakest,
     minSafetyStress: weakestStress,
     weakestCause: allCause[weakest] === 2 ? 'infill' : allCause[weakest] ? 'layers' : 'material',
   }
@@ -821,16 +831,35 @@ export const useProjectStore = defineStore('project', () => {
       const displacement = new Float32Array(solution.displacement.length)
       for (let i = 0; i < displacement.length; i++)
         displacement[i] = solution.displacement[i]! / input.scale
+      const volumeDisplacement = new Float32Array(solution.volumeDisplacement.length)
+      for (let i = 0; i < volumeDisplacement.length; i++)
+        volumeDisplacement[i] = solution.volumeDisplacement[i]! / input.scale
       const at = (point: [number, number, number]) =>
         point.map((value) => value / input.scale) as [number, number, number]
+      const nodePositions = mesh.linePositions.slice()
+      const maxDeformationAt = at(solution.maxDeformationAt)
+      let maxDeformationNode = 0
+      let closest = Infinity
+      for (let node = 0; node < mesh.nodeCount; node++) {
+        const distance = maxDeformationAt.reduce(
+          (sum, value, axis) => sum + (value - nodePositions[node * 3 + axis]!) ** 2,
+          0,
+        )
+        if (distance < closest) {
+          closest = distance
+          maxDeformationNode = node
+        }
+      }
       const solved: StressResult = {
         mesh,
         stressComponents: solution.stressComponents,
         nodeRegions: solution.nodeRegions,
-        nodePositions: mesh.linePositions.slice(),
+        nodePositions,
+        volumeDisplacement,
         surfaceNodes: solution.surfaceNodes,
         maxDeformation: solution.maxDeformation,
-        maxDeformationAt: at(solution.maxDeformationAt),
+        maxDeformationAt,
+        maxDeformationNode,
         maxVonMises: solution.maxVonMises,
         maxVonMisesAt: at(solution.maxVonMisesAt),
         openFaces: solution.openFaces,

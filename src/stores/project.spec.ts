@@ -79,6 +79,7 @@ const generatedMesh = () => ({
 
 const solution = (): SolutionData => ({
   displacement: new Float32Array([30, 0, -20, 60, 0, 0, 0, 0, 0, 0, 0, 0]),
+  volumeDisplacement: new Float32Array([10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]),
   deformation: new Float32Array([3, 6, 0, 0]),
   stress: new Float32Array([1, 2, 3, 4]),
   stressComponents: new Float32Array([
@@ -446,15 +447,18 @@ it('keeps size checks separate and gates later steps on support checks', async (
     stressComponents: new Float32Array(6),
     nodeRegions: new Uint8Array([2]),
     nodePositions: new Float32Array(3),
+    volumeDisplacement: new Float32Array(),
     surfaceNodes: new Uint32Array([0]),
     fi: new Float32Array([0]),
     cause: new Uint8Array([0]),
     minSafetyFactor: 1,
     minSafetyFactorAt: [0, 0, 0],
+    minSafetyFactorNode: 0,
     minSafetyStress: 0,
     weakestCause: 'material',
     maxDeformation: 1,
     maxDeformationAt: [0, 0, 0],
+    maxDeformationNode: 0,
     maxVonMises: 1,
     maxVonMisesAt: [0, 0, 0],
     openFaces: new Uint32Array(),
@@ -672,6 +676,9 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(p.result!.fields.displacement).toEqual(
     new Float32Array([3, 0, -2, 6, 0, 0, 0, 0, 0, 0, 0, 0]),
   )
+  expect(p.result!.volumeDisplacement).toEqual(
+    new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+  )
   expect(p.result!.fields.deformation).toBe(returned.deformation)
   expect(p.result!.fields.stress).toBe(returned.stress)
   expect(p.summaries[4]).toBe('6 mm max deformation, 4 MPa max stress')
@@ -683,9 +690,11 @@ it('computes layer and material failure from axial tension', () => {
     stressComponents: new Float32Array([0, 0, 40, 0, 0, 0]),
     nodeRegions: new Uint8Array([2]),
     nodePositions: new Float32Array([1, 2, 3]),
+    volumeDisplacement: new Float32Array(),
     surfaceNodes: new Uint32Array([0]),
     maxDeformation: 0,
     maxDeformationAt: [0, 0, 0],
+    maxDeformationNode: 0,
     maxVonMises: 40,
     maxVonMisesAt: [0, 0, 0],
     openFaces: new Uint32Array(),

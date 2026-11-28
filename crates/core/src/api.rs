@@ -191,6 +191,7 @@ impl VolumeMesh {
 #[wasm_bindgen]
 pub struct Solution {
     displacement: Vec<f32>,
+    volume_displacement: Vec<f32>,
     deformation: Vec<f32>,
     stress: Vec<f32>,
     stress_components: Vec<f32>,
@@ -209,6 +210,11 @@ impl Solution {
     #[wasm_bindgen(getter)]
     pub fn displacement(&self) -> Vec<f32> {
         self.displacement.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = volumeDisplacement)]
+    pub fn volume_displacement(&self) -> Vec<f32> {
+        self.volume_displacement.clone()
     }
 
     #[wasm_bindgen(getter)]
@@ -585,6 +591,7 @@ impl Part {
         }
         Ok(Solution {
             displacement: surface_displacement,
+            volume_displacement: displacement.iter().map(|&value| value as f32).collect(),
             deformation,
             stress,
             stress_components: post
@@ -866,6 +873,7 @@ mod tests {
         assert_eq!(solution.deformation().len(), surface_count);
         assert_eq!(solution.stress().len(), surface_count);
         assert_eq!(solution.displacement().len(), 3 * surface_count);
+        assert_eq!(solution.volume_displacement().len(), 3 * 10);
         assert!(solution.displacement().iter().all(|v| v.is_finite()));
         assert!(solution.stress().iter().all(|v| v.is_finite()));
         assert!(part.h_e.is_some() && part.epsilon_e.is_some());

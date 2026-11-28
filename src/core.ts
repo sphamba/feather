@@ -20,6 +20,7 @@ export interface SolveInput {
 
 export interface SolutionData {
   displacement: Float32Array
+  volumeDisplacement: Float32Array
   deformation: Float32Array
   stress: Float32Array
   stressComponents: Float32Array

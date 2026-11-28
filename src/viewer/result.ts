@@ -73,6 +73,17 @@ export function resultGradient(field: ResultField, bands: number): string {
   return `linear-gradient(90deg, ${stops.join(', ')})`
 }
 
+export function deformedResultPoint(
+  result: Pick<Result, 'volumeDisplacement'>,
+  position: [number, number, number],
+  node: number,
+  scale: number,
+): [number, number, number] {
+  return position.map(
+    (value, axis) => value + scale * result.volumeDisplacement[node * 3 + axis]!,
+  ) as [number, number, number]
+}
+
 export function deformationScale(
   positions: Float32Array,
   displacement: Float32Array,

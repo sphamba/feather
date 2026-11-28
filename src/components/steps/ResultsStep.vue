@@ -19,6 +19,18 @@ const colorMode = computed<'continuous' | 'bands'>({
   },
 })
 const refineLimited = computed(() => p.meshWarnings.includes('The mesh is at the size limit.'))
+const failureText = computed(() => {
+  if (!p.result) return ''
+  const mode =
+    p.result.weakestCause === 'infill'
+      ? 'the infill fails'
+      : p.result.weakestCause === 'layers'
+        ? 'the layers separate'
+        : 'the material yields'
+  return p.result.minSafetyFactor < 1
+    ? `: ${mode}.`
+    : `. At ${fmt(p.result.minSafetyFactor)}× the load, ${mode} first.`
+})
 const safetyClass = computed(() =>
   !p.result || p.result.minSafetyFactor >= 2
     ? 'safe'
@@ -31,36 +43,29 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
 
 <template>
   <template v-if="p.result">
-    <div class="safety" :class="safetyClass">
-      <div class="summary">
-        <div>
-          <span>Minimum safety factor</span>
-          <strong>{{ fmt(p.result.minSafetyFactor) }}×</strong>
+    <div class="field">
+      <div class="safety" :class="safetyClass">
+        <div class="summary">
+          <div>
+            <span>Minimum safety factor</span>
+            <strong>{{ fmt(p.result.minSafetyFactor) }}×</strong>
+          </div>
+          <button class="btn ghost small" @click="showWeakPoint">Show</button>
         </div>
-        <button class="btn ghost small" @click="showWeakPoint">Show</button>
+        <p><b>{{ p.verdict }}</b>{{ failureText }}</p>
       </div>
-      <p>
-        <b>{{ p.verdict }}</b>,
-        {{
-          p.result.weakestCause === 'infill'
-            ? 'Infill fails'
-            : p.result.weakestCause === 'layers'
-              ? 'Layers separate'
-              : 'Material yields'
-        }}.
-      </p>
+      <p v-if="p.outdated" class="help" role="status">Outdated: a new simulation is in progress.</p>
+      <dl class="stats">
+        <div>
+          <dt>Maximum deformation</dt>
+          <dd>{{ fmt(p.result.maxDeformation) }} mm</dd>
+        </div>
+        <div>
+          <dt>Maximum von Mises</dt>
+          <dd>{{ fmt(p.result.maxVonMises) }} MPa</dd>
+        </div>
+      </dl>
     </div>
-    <p v-if="p.outdated" class="help" role="status">Outdated: a new simulation is in progress.</p>
-    <dl class="stats">
-      <div>
-        <dt>Maximum deformation</dt>
-        <dd>{{ fmt(p.result.maxDeformation) }} mm</dd>
-      </div>
-      <div>
-        <dt>Maximum von Mises</dt>
-        <dd>{{ fmt(p.result.maxVonMises) }} MPa</dd>
-      </div>
-    </dl>
     <div class="field">
       <span class="label">Show</span>
       <SegmentedControl v-model="p.field" :options="fields" label="Show" />

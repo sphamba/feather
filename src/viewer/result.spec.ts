@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { deformationScale, resultColorMap, safetyMarkerLabel, type ResultField } from './result'
+import {
+  deformedResultPoint,
+  deformationScale,
+  resultColorMap,
+  safetyMarkerLabel,
+  type ResultField,
+} from './result'
 
 it('labels the weak point with safety factor and stress', () => {
   expect(safetyMarkerLabel({ minSafetyFactor: 1.55, minSafetyStress: 31 })).toBe('SF 1.6, 31 MPa')
@@ -23,6 +29,17 @@ describe('resultColorMap', () => {
     const map = resultColorMap('deformation')
     expect(Array.from(map.slice(128 * 3, 129 * 3))).toEqual([204, 72, 119])
   })
+})
+
+it('moves surface and interior result points by scaled volume displacement', () => {
+  const volumeDisplacement = new Float32Array(30)
+  volumeDisplacement.set([5, -1, 2], 7 * 3)
+  volumeDisplacement.set([-2, 4, 1], 9 * 3)
+  const result = { volumeDisplacement }
+  expect(deformedResultPoint(result, [10, 20, 30], 9, 2)).toEqual([6, 28, 32])
+  expect(deformedResultPoint(result, [10, 20, 30], 9, 3)).toEqual([4, 32, 33])
+  expect(deformedResultPoint(result, [10, 20, 30], 7, 2)).toEqual([20, 18, 34])
+  expect(deformedResultPoint(result, [10, 20, 30], 7, 3)).toEqual([25, 17, 36])
 })
 
 describe('deformationScale', () => {
