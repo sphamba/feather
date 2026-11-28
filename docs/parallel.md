@@ -72,7 +72,25 @@ The ignored `release_dot_benchmark` test measures `pcg::dot` through `map_reduce
 |       1 | 122.23 ms |   1.00× |
 |       4 | 120.29 ms |   1.02× |
 
-This single dot product does not reach the solve target. The stage measurements come after P2 and P3.
+This single dot product does not reach the solve target. The solve measurements follow.
+
+The ignored `release_thread_scaling_benchmark` tests in `bracket.rs` and `cantilever.rs` measure native stable release builds with the `threads` feature. Total time includes assembly, load and support construction, preconditioner construction and PCG. It excludes meshing and post-processing. The table gives one run on a 16-core host.
+
+| Case                               |          1 thread |         2 threads |         4 threads |         8 threads |
+| ---------------------------------- | ----------------: | ----------------: | ----------------: | ----------------: |
+| Bracket, 283 tets                  | 114.96 ms (1.00×) | 122.18 ms (0.94×) | 114.13 ms (1.01×) | 113.42 ms (1.01×) |
+| Cantilever `nz = 17`, 294,780 tets |  219.01 s (1.00×) |  159.20 s (1.38×) |  132.72 s (1.65×) |  130.86 s (1.67×) |
+
+The bracket is below every parallel threshold. The large case has 1,253,175 DOFs and takes 99 iterations at every thread count.
+
+The ignored `release_stage_timing_benchmark` test measures the large case at 1 and 8 threads. These stage times are seconds from one native release run with the timing wrappers active.
+
+| Threads | Iterations | Assembly | Coarse matrix | PCG mat-vec | Chebyshev | Coarse solve | Vector ops | Post |
+| ------: | ---------: | -------: | ------------: | ----------: | --------: | -----------: | ---------: | ---: |
+|       1 |         99 |    12.00 |          1.16 |        8.99 |     84.70 |       119.87 |      45.36 | 1.81 |
+|       8 |         99 |     4.18 |          0.23 |        4.50 |     43.89 |        62.11 |      25.99 | 1.00 |
+
+PCG mat-vec includes only the outer PCG product. Chebyshev and coarse solve include part of the vector-operation time, so these columns are not additive. The coarse solve and Chebyshev smoother take most of the time. Memory-bandwidth-bound mat-vec and vector work limit their speedup to about 2×.
 
 ### Mesh stages
 
@@ -110,13 +128,13 @@ The 1.5× mesh target is not reached. Delaunay insertion, recovery and refinemen
 - [x] `crates/core/src/par.rs`: the helpers of section 2, and `initThreadPool` in `api.rs` under the feature.
 - [x] `package.json` and `.github/workflows/pages.yml` and `ci.yml`: the `pkg-threads` build with the pinned nightly. `vite.config.ts`: the COOP and COEP headers for the dev server and the preview. `public/coi-serviceworker.js` and its registration in `index.html`.
 - [x] `src/core.worker.ts`: the choice of the build, the memory fallback, the pool start, the core count in the progress.
-- [ ] `crates/core/src/fem/assembly.rs`, `fem/post.rs`, `solver/pcg.rs`, `solver/chebyshev.rs`, `solver/pmg.rs`: section 3.
+- [x] `crates/core/src/fem/assembly.rs`, `fem/post.rs`, `solver/pcg.rs`, `solver/chebyshev.rs`, `solver/pmg.rs`: section 3.
 - [x] `crates/core/src/mesh/surface.rs`, `size.rs`, `quality.rs`, `tet10.rs`, `warp.rs`: section 4.
 
 ## 7. Tests
 
 - [x] `par.rs`: `map_reduce` gives the same sum bit for bit with 1 and 8 threads on 1,000,000 random values. `color_elements` gives colors with no shared node.
-- [ ] Solver: the bracket displacement and stress with the `threads` feature and 4 threads are equal bit for bit to the serial result. The same for the contact case and the skin case.
+- [x] Solver: the bracket displacement and stress with the `threads` feature and 4 threads are equal bit for bit to the serial result. The same for the contact case and the skin case.
 - [x] Mesher: the bracket mesh with 4 threads is equal to the serial mesh (the same nodes and tets in the same order).
 - [x] Worker: without `crossOriginIsolated`, the worker loads `pkg` and the solve works. With a failed 1 GiB allocation, the worker tries 512 MiB, then `pkg`.
 - [ ] Manual: the deployed page on an iPhone (Safari) and an Android phone (Chrome) shows `crossOriginIsolated === true`, the core count, and a faster solve of the bracket than the single-thread build.

@@ -4,9 +4,46 @@ use std::ops::Range;
 #[cfg(feature = "threads")]
 use rayon::prelude::*;
 
-#[cfg(feature = "threads")]
-const SERIAL_LIMIT: usize = 20_000;
+pub(crate) const SERIAL_LIMIT: usize = 20_000;
 const CHUNK: usize = 4096;
+
+/// Base pointer for a colored scatter into one shared allocation.
+///
+/// This carries no ownership or lifetime. Every unsafe use must keep the source
+/// allocation alive and prevent aliased accesses and data races.
+pub(crate) struct ColoredPtr<T>(*mut T);
+
+// SAFETY: Moving this pointer between jobs transfers no ownership. The unsafe
+// dereference contract requires a live allocation and disjoint mutable access.
+unsafe impl<T: Send> Send for ColoredPtr<T> {}
+// SAFETY: Sharing the base pointer does not itself access `T`. Every unsafe
+// dereference must enforce the same allocation and disjoint-access contract.
+unsafe impl<T: Send> Sync for ColoredPtr<T> {}
+
+impl<T> Copy for ColoredPtr<T> {}
+
+impl<T> Clone for ColoredPtr<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> ColoredPtr<T> {
+    pub(crate) fn from_slice(slice: &mut [T]) -> Self {
+        Self(slice.as_mut_ptr())
+    }
+
+    /// Returns a pointer `index` elements from the source slice start.
+    ///
+    /// # Safety
+    /// `index` must be in bounds of the source slice or one past its end. The
+    /// source allocation must still be alive. Before dereferencing the result,
+    /// the caller must also uphold Rust's aliasing rules and prevent data races.
+    pub(crate) unsafe fn add(self, index: usize) -> *mut T {
+        // SAFETY: The caller guarantees the required allocation bounds and lifetime.
+        unsafe { self.0.add(index) }
+    }
+}
 
 pub fn for_chunks(len: usize, chunk: usize, f: impl Fn(Range<usize>) + Send + Sync) {
     assert!(chunk > 0);
@@ -21,6 +58,50 @@ pub fn for_chunks(len: usize, chunk: usize, f: impl Fn(Range<usize>) + Send + Sy
     }
     for start in (0..len).step_by(chunk) {
         f(start..(start + chunk).min(len));
+    }
+}
+
+pub fn for_chunks_mut<T: Send>(
+    data: &mut [T],
+    chunk: usize,
+    f: impl Fn(usize, &mut [T]) + Send + Sync,
+) {
+    assert!(chunk > 0);
+    #[cfg(feature = "threads")]
+    if data.len() >= SERIAL_LIMIT {
+        data.par_chunks_mut(chunk)
+            .enumerate()
+            .for_each(|(index, data)| f(index * chunk, data));
+        return;
+    }
+    for (index, data) in data.chunks_mut(chunk).enumerate() {
+        f(index * chunk, data);
+    }
+}
+
+pub fn for_chunks_mut2<T: Send>(
+    first: &mut [T],
+    second: &mut [T],
+    chunk: usize,
+    f: impl Fn(usize, &mut [T], &mut [T]) + Send + Sync,
+) {
+    assert_eq!(first.len(), second.len());
+    assert!(chunk > 0);
+    #[cfg(feature = "threads")]
+    if first.len() >= SERIAL_LIMIT {
+        first
+            .par_chunks_mut(chunk)
+            .zip(second.par_chunks_mut(chunk))
+            .enumerate()
+            .for_each(|(index, (first, second))| f(index * chunk, first, second));
+        return;
+    }
+    for (index, (first, second)) in first
+        .chunks_mut(chunk)
+        .zip(second.chunks_mut(chunk))
+        .enumerate()
+    {
+        f(index * chunk, first, second);
     }
 }
 
@@ -130,6 +211,53 @@ mod tests {
                 .reduce(|a, b| a + b);
             assert_eq!(map(&values), expected);
         }
+    }
+
+    fn mutable_chunks(len: usize) -> (Vec<f64>, Vec<f64>) {
+        let mut first = vec![-1.0; len];
+        let mut second = vec![-1.0; len];
+        for_chunks_mut(&mut first, 4096, |start, values| {
+            assert_eq!(values.len(), (len - start).min(4096));
+            for (local, value) in values.iter_mut().enumerate() {
+                *value = (start + local) as f64 + 0.25;
+            }
+        });
+        for_chunks_mut2(&mut first, &mut second, 4096, |start, first, second| {
+            assert_eq!(first.len(), second.len());
+            assert_eq!(first.len(), (len - start).min(4096));
+            for local in 0..first.len() {
+                second[local] = first[local] + (start + 1) as f64;
+                first[local] *= 2.0;
+            }
+        });
+        (first, second)
+    }
+
+    #[test]
+    fn mutable_chunks_are_identical_with_correct_starts() {
+        let len = SERIAL_LIMIT + 17;
+        let expected: (Vec<f64>, Vec<f64>) = (0..len)
+            .map(|index| {
+                let first = index as f64 + 0.25;
+                let start = index / 4096 * 4096;
+                (2.0 * first, first + (start + 1) as f64)
+            })
+            .unzip();
+        #[cfg(feature = "threads")]
+        {
+            let run = |threads| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap()
+                    .install(|| mutable_chunks(len))
+            };
+            let one = run(1);
+            assert_eq!(one, expected);
+            assert_eq!(one, run(8));
+        }
+        #[cfg(not(feature = "threads"))]
+        assert_eq!(mutable_chunks(len), expected);
     }
 
     #[test]

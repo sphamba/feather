@@ -1,6 +1,10 @@
 use crate::fem::assembly::BsrMatrix;
+use crate::par::map_reduce;
 use crate::solver::chebyshev::{Chebyshev, lambda_max};
-use crate::solver::pcg::{BlockJacobi, MOVEMENT_ERROR, Preconditioner, dot, project_in_place};
+use crate::solver::pcg::{
+    BlockJacobi, DOF_CHUNK, MOVEMENT_ERROR, Preconditioner, VECTOR_CHUNK, dot, for_chunks_mut,
+    for_chunks_mut2, project_in_place,
+};
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 const COARSE_LIMIT: usize = 150;
@@ -97,107 +101,142 @@ impl Transfer {
     pub fn prolong(&self, z_c: &[f64], z_f: &mut [f64]) {
         assert_eq!(z_c.len(), 3 * self.n_corners);
         assert_eq!(z_f.len(), 3 * self.projectors.len());
-        for node in 0..self.projectors.len() {
-            let value = if node < self.n_corners {
-                let coarse = apply_block(
-                    &self.projectors[node],
-                    [z_c[3 * node], z_c[3 * node + 1], z_c[3 * node + 2]],
-                );
-                apply_block(&self.projectors[node], coarse)
-            } else {
-                let [a, b] = self.edges[node - self.n_corners].map(|node| node as usize);
-                let mut coarse = apply_block(
-                    &self.projectors[a],
-                    [z_c[3 * a], z_c[3 * a + 1], z_c[3 * a + 2]],
-                );
-                let other = apply_block(
-                    &self.projectors[b],
-                    [z_c[3 * b], z_c[3 * b + 1], z_c[3 * b + 2]],
-                );
-                for component in 0..3 {
-                    coarse[component] = 0.5 * (coarse[component] + other[component]);
-                }
-                apply_block(&self.projectors[node], coarse)
-            };
-            z_f[3 * node..3 * node + 3].copy_from_slice(&value);
-        }
+        for_chunks_mut(z_f, DOF_CHUNK, |range, z_f| {
+            for node in range.start / 3..range.end / 3 {
+                let value = if node < self.n_corners {
+                    let coarse = apply_block(
+                        &self.projectors[node],
+                        [z_c[3 * node], z_c[3 * node + 1], z_c[3 * node + 2]],
+                    );
+                    apply_block(&self.projectors[node], coarse)
+                } else {
+                    let [a, b] = self.edges[node - self.n_corners].map(|node| node as usize);
+                    let mut coarse = apply_block(
+                        &self.projectors[a],
+                        [z_c[3 * a], z_c[3 * a + 1], z_c[3 * a + 2]],
+                    );
+                    let other = apply_block(
+                        &self.projectors[b],
+                        [z_c[3 * b], z_c[3 * b + 1], z_c[3 * b + 2]],
+                    );
+                    for component in 0..3 {
+                        coarse[component] = 0.5 * (coarse[component] + other[component]);
+                    }
+                    apply_block(&self.projectors[node], coarse)
+                };
+                let local = 3 * (node - range.start / 3);
+                z_f[local..local + 3].copy_from_slice(&value);
+            }
+        });
     }
 
     pub fn restrict(&self, r_f: &[f64], r_c: &mut [f64]) {
         assert_eq!(r_f.len(), 3 * self.projectors.len());
         assert_eq!(r_c.len(), 3 * self.n_corners);
-        for corner in 0..self.n_corners {
-            let mut value = apply_block(
-                &self.projectors[corner],
-                [r_f[3 * corner], r_f[3 * corner + 1], r_f[3 * corner + 2]],
-            );
-            for &mid in &self.mid_nodes[self.mid_offsets[corner]..self.mid_offsets[corner + 1]] {
-                let mid = mid as usize;
-                let contribution = apply_block(
-                    &self.projectors[mid],
-                    [r_f[3 * mid], r_f[3 * mid + 1], r_f[3 * mid + 2]],
+        for_chunks_mut(r_c, DOF_CHUNK, |range, r_c| {
+            for corner in range.start / 3..range.end / 3 {
+                let mut value = apply_block(
+                    &self.projectors[corner],
+                    [r_f[3 * corner], r_f[3 * corner + 1], r_f[3 * corner + 2]],
                 );
-                for component in 0..3 {
-                    value[component] += 0.5 * contribution[component];
+                for &mid in &self.mid_nodes[self.mid_offsets[corner]..self.mid_offsets[corner + 1]]
+                {
+                    let mid = mid as usize;
+                    let contribution = apply_block(
+                        &self.projectors[mid],
+                        [r_f[3 * mid], r_f[3 * mid + 1], r_f[3 * mid + 2]],
+                    );
+                    for component in 0..3 {
+                        value[component] += 0.5 * contribution[component];
+                    }
                 }
+                let value = apply_block(&self.projectors[corner], value);
+                let local = 3 * (corner - range.start / 3);
+                r_c[local..local + 3].copy_from_slice(&value);
             }
-            let value = apply_block(&self.projectors[corner], value);
-            r_c[3 * corner..3 * corner + 3].copy_from_slice(&value);
-        }
+        });
     }
 
     pub fn coarse_matrix(&self, fine: &BsrMatrix) -> BsrMatrix {
         assert_eq!(fine.n_nodes(), self.projectors.len());
         let mut coarse = BsrMatrix::pattern(self.n_corners, &self.coarse_tets);
-        for i in 0..self.n_corners {
-            let left_corner = &self.projectors[i];
-            let fine_nodes = std::iter::once((i, 1.0)).chain(
-                self.mid_nodes[self.mid_offsets[i]..self.mid_offsets[i + 1]]
-                    .iter()
-                    .map(|&node| (node as usize, 0.5)),
-            );
-            for (a, w_ia) in fine_nodes {
-                let left = multiply(left_corner, &self.projectors[a]);
-                for block in fine.row_offsets[a]..fine.row_offsets[a + 1] {
-                    let b = fine.columns[block];
-                    if b < self.n_corners {
-                        let right = multiply(&self.projectors[b], &self.projectors[b]);
-                        add_block(&mut coarse, i, b, w_ia, &left, &fine.values[block], &right);
-                    } else {
-                        for &j in &self.edges[b - self.n_corners] {
-                            let j = j as usize;
-                            let right = multiply(&self.projectors[b], &self.projectors[j]);
-                            add_block(
-                                &mut coarse,
-                                i,
-                                j,
-                                0.5 * w_ia,
-                                &left,
-                                &fine.values[block],
-                                &right,
-                            );
+        coarse.values = map_reduce(
+            self.n_corners,
+            VECTOR_CHUNK,
+            |range| {
+                let base = coarse.row_offsets[range.start];
+                let mut values = vec![[[0.0; 3]; 3]; coarse.row_offsets[range.end] - base];
+                for i in range {
+                    let left_corner = &self.projectors[i];
+                    let fine_nodes = std::iter::once((i, 1.0)).chain(
+                        self.mid_nodes[self.mid_offsets[i]..self.mid_offsets[i + 1]]
+                            .iter()
+                            .map(|&node| (node as usize, 0.5)),
+                    );
+                    for (a, w_ia) in fine_nodes {
+                        let left = multiply(left_corner, &self.projectors[a]);
+                        for block in fine.row_offsets[a]..fine.row_offsets[a + 1] {
+                            let b = fine.columns[block];
+                            if b < self.n_corners {
+                                let right = multiply(&self.projectors[b], &self.projectors[b]);
+                                add_block(
+                                    &coarse,
+                                    &mut values,
+                                    base,
+                                    i,
+                                    b,
+                                    w_ia,
+                                    &left,
+                                    &fine.values[block],
+                                    &right,
+                                );
+                            } else {
+                                for &j in &self.edges[b - self.n_corners] {
+                                    let j = j as usize;
+                                    let right = multiply(&self.projectors[b], &self.projectors[j]);
+                                    add_block(
+                                        &coarse,
+                                        &mut values,
+                                        base,
+                                        i,
+                                        j,
+                                        0.5 * w_ia,
+                                        &left,
+                                        &fine.values[block],
+                                        &right,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    let start = coarse.row_offsets[i];
+                    let end = coarse.row_offsets[i + 1];
+                    let diagonal =
+                        start + coarse.columns[start..end].binary_search(&i).unwrap() - base;
+                    for row in 0..3 {
+                        for column in 0..3 {
+                            values[diagonal][row][column] +=
+                                f64::from(row == column) - self.projectors[i][row][column];
                         }
                     }
                 }
-            }
-        }
-        for node in 0..self.n_corners {
-            let start = coarse.row_offsets[node];
-            let end = coarse.row_offsets[node + 1];
-            let diagonal = start + coarse.columns[start..end].binary_search(&node).unwrap();
-            for row in 0..3 {
-                for column in 0..3 {
-                    coarse.values[diagonal][row][column] +=
-                        f64::from(row == column) - self.projectors[node][row][column];
-                }
-            }
-        }
+                values
+            },
+            |mut a, mut b| {
+                a.append(&mut b);
+                a
+            },
+        )
+        .unwrap_or_default();
         coarse
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_block(
-    coarse: &mut BsrMatrix,
+    coarse: &BsrMatrix,
+    values: &mut [Block],
+    base: usize,
     row: usize,
     column: usize,
     weight: f64,
@@ -207,11 +246,11 @@ fn add_block(
 ) {
     let start = coarse.row_offsets[row];
     let end = coarse.row_offsets[row + 1];
-    let offset = start + coarse.columns[start..end].binary_search(&column).unwrap();
+    let offset = start + coarse.columns[start..end].binary_search(&column).unwrap() - base;
     let contribution = multiply(&multiply(left, fine), right);
     for i in 0..3 {
         for j in 0..3 {
-            coarse.values[offset][i][j] += weight * contribution[i][j];
+            values[offset][i][j] += weight * contribution[i][j];
         }
     }
 }
@@ -232,6 +271,8 @@ pub struct Multigrid<'a> {
     coarse_matrix_direction: Vec<f64>,
     #[cfg(not(target_arch = "wasm32"))]
     coarse_time: std::time::Duration,
+    #[cfg(not(target_arch = "wasm32"))]
+    coarse_matrix_time: std::time::Duration,
 }
 
 impl<'a> Multigrid<'a> {
@@ -247,7 +288,11 @@ impl<'a> Multigrid<'a> {
             .map(|&node| node as usize + 1)
             .unwrap_or(0);
         let transfer = Transfer::new(n_corners, tets, projectors);
+        #[cfg(not(target_arch = "wasm32"))]
+        let coarse_matrix_started = std::time::Instant::now();
         let coarse = transfer.coarse_matrix(matrix);
+        #[cfg(not(target_arch = "wasm32"))]
+        let coarse_matrix_time = coarse_matrix_started.elapsed();
         let coarse_jacobi = BlockJacobi::new(&coarse, &projectors[..n_corners])?;
         let mut fine_jacobi = BlockJacobi::new(matrix, projectors)?;
         let lambda = lambda_max(matrix, &mut fine_jacobi, projectors);
@@ -280,11 +325,15 @@ impl<'a> Multigrid<'a> {
             coarse_matrix_direction: vec![0.0; n_coarse],
             #[cfg(not(target_arch = "wasm32"))]
             coarse_time: std::time::Duration::ZERO,
+            #[cfg(not(target_arch = "wasm32"))]
+            coarse_matrix_time,
         })
     }
 
     fn coarse_solve(&mut self) {
-        self.coarse_solution.fill(0.0);
+        for_chunks_mut(&mut self.coarse_solution, VECTOR_CHUNK, |_, solution| {
+            solution.fill(0.0);
+        });
         self.coarse_residual.copy_from_slice(&self.coarse_rhs);
         let rhs_norm = dot(&self.coarse_rhs, &self.coarse_rhs).sqrt();
         if rhs_norm == 0.0 {
@@ -304,10 +353,18 @@ impl<'a> Multigrid<'a> {
                 break;
             }
             let alpha = rz / curvature;
-            for i in 0..self.coarse_solution.len() {
-                self.coarse_solution[i] += alpha * self.coarse_direction[i];
-                self.coarse_residual[i] -= alpha * self.coarse_matrix_direction[i];
-            }
+            for_chunks_mut2(
+                &mut self.coarse_solution,
+                &mut self.coarse_residual,
+                VECTOR_CHUNK,
+                |range, solution, residual| {
+                    for i in 0..solution.len() {
+                        let index = range.start + i;
+                        solution[i] += alpha * self.coarse_direction[index];
+                        residual[i] -= alpha * self.coarse_matrix_direction[index];
+                    }
+                },
+            );
             project_in_place(
                 &mut self.coarse_residual,
                 &self.transfer.projectors[..self.transfer.n_corners],
@@ -324,10 +381,17 @@ impl<'a> Multigrid<'a> {
                 .apply(&self.coarse_residual, &mut self.coarse_preconditioned);
             let next_rz = dot(&self.coarse_residual, &self.coarse_preconditioned);
             let beta = next_rz / rz;
-            for i in 0..self.coarse_direction.len() {
-                self.coarse_direction[i] =
-                    self.coarse_preconditioned[i] + beta * self.coarse_direction[i];
-            }
+            for_chunks_mut(
+                &mut self.coarse_direction,
+                VECTOR_CHUNK,
+                |range, direction| {
+                    for (direction, &preconditioned) in
+                        direction.iter_mut().zip(&self.coarse_preconditioned[range])
+                    {
+                        *direction = preconditioned + beta * *direction;
+                    }
+                },
+            );
             rz = next_rz;
         }
     }
@@ -338,18 +402,25 @@ impl Multigrid<'_> {
     pub fn coarse_time(&self) -> std::time::Duration {
         self.coarse_time
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn coarse_matrix_time(&self) -> std::time::Duration {
+        self.coarse_matrix_time
+    }
 }
 
 impl Preconditioner for Multigrid<'_> {
     fn apply(&mut self, r: &[f64], z: &mut [f64]) {
-        z.fill(0.0);
+        for_chunks_mut(z, VECTOR_CHUNK, |_, z| z.fill(0.0));
         for _ in 0..SMOOTHING_STEPS {
             self.smoother.smooth(self.matrix, r, z);
         }
         self.matrix.mat_vec_into(z, &mut self.fine_residual);
-        for i in 0..r.len() {
-            self.fine_residual[i] = r[i] - self.fine_residual[i];
-        }
+        for_chunks_mut(&mut self.fine_residual, VECTOR_CHUNK, |range, residual| {
+            for (i, residual) in residual.iter_mut().enumerate() {
+                *residual = r[range.start + i] - *residual;
+            }
+        });
         self.transfer
             .restrict(&self.fine_residual, &mut self.coarse_rhs);
         #[cfg(not(target_arch = "wasm32"))]
@@ -361,9 +432,11 @@ impl Preconditioner for Multigrid<'_> {
         }
         self.transfer
             .prolong(&self.coarse_solution, &mut self.fine_residual);
-        for (value, correction) in z.iter_mut().zip(&self.fine_residual) {
-            *value += *correction;
-        }
+        for_chunks_mut(z, VECTOR_CHUNK, |range, z| {
+            for (value, &correction) in z.iter_mut().zip(&self.fine_residual[range]) {
+                *value += correction;
+            }
+        });
         for _ in 0..SMOOTHING_STEPS {
             self.smoother.smooth(self.matrix, r, z);
         }

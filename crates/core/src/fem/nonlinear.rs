@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::OnceLock;
 
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::contact::{ActiveSet, ActiveSetUpdate, ContactSolution, MAX_ACTIVE_SET_STEPS};
@@ -18,6 +19,7 @@ use crate::fem::supports::{Supports, project_constraints};
 use crate::fem::{SkinRegions, add_skin_weight};
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
+use crate::par::{ColoredPtr, color_elements, for_chunks, for_chunks_mut, scatter_colored};
 use crate::solver::{pcg, pmg::Multigrid};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -459,15 +461,16 @@ struct NonlinearAssembly {
 }
 
 fn deformed_nodes(nodes: &[Point], displacement: &[f64]) -> Vec<Point> {
-    nodes
-        .iter()
-        .enumerate()
-        .map(|(node, position)| {
-            std::array::from_fn(|component| {
-                position[component] + displacement[3 * node + component]
-            })
-        })
-        .collect()
+    let mut current = vec![[0.0; 3]; nodes.len()];
+    for_chunks_mut(&mut current, 4096, |start, values| {
+        for (node, value) in values.iter_mut().enumerate() {
+            let node = start + node;
+            *value = std::array::from_fn(|component| {
+                nodes[node][component] + displacement[3 * node + component]
+            });
+        }
+    });
+    current
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -492,51 +495,129 @@ fn assemble_nonlinear(
         matrix: BsrMatrix::pattern(nodes.len(), tets),
         preconditioner_matrix: None,
         internal_force: vec![0.0; displacement.len()],
-        tet_quadrature: Vec::with_capacity(tets.len()),
-        skin_quadrature: Vec::with_capacity(regions.faces.len()),
+        tet_quadrature: Vec::new(),
+        skin_quadrature: Vec::new(),
         max_strain: 0.0,
     };
-    for (index, tet) in tets.iter().enumerate() {
-        let reference: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
-        let local: [f64; 30] =
-            std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
-        let d = if regions.solid_tets[index] {
-            &solid
-        } else {
-            &core
-        };
-        let element = tet10_nonlinear(&reference, &local, d).map_err(|error| error.to_string())?;
+    let tet_elements: Vec<_> = (0..tets.len()).map(|_| OnceLock::new()).collect();
+    for_chunks(tets.len(), 4096, |range| {
+        for index in range {
+            let tet = &tets[index];
+            let reference: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
+            let local: [f64; 30] =
+                std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
+            let d = if regions.solid_tets[index] {
+                &solid
+            } else {
+                &core
+            };
+            let element = tet10_nonlinear(&reference, &local, d).map_err(|error| error.to_string());
+            assert!(tet_elements[index].set(element).is_ok());
+        }
+    });
+    let tet_elements = tet_elements
+        .into_iter()
+        .map(|element| element.into_inner().unwrap())
+        .collect::<Result<Vec<Tet10Nonlinear>, String>>()?;
+
+    let skin_elements: Vec<_> = (0..regions.faces.len()).map(|_| OnceLock::new()).collect();
+    for_chunks(regions.faces.len(), 4096, |range| {
+        for skin_index in range {
+            let face = &faces[regions.faces[skin_index]];
+            let reference: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+            let local: [f64; 18] =
+                std::array::from_fn(|i| displacement[3 * face[i / 3] as usize + i % 3]);
+            let element = tri6_membrane_nonlinear(&reference, &local, &skin, wall_thickness)
+                .map_err(|error| error.to_string());
+            assert!(skin_elements[skin_index].set(element).is_ok());
+        }
+    });
+    let skin_elements = skin_elements
+        .into_iter()
+        .map(|element| element.into_inner().unwrap())
+        .collect::<Result<Vec<Tri6MembraneNonlinear>, String>>()?;
+
+    let row_offsets = &assembly.matrix.row_offsets;
+    let columns = &assembly.matrix.columns;
+    let matrix_values = ColoredPtr::from_slice(&mut assembly.matrix.values);
+    let internal_force = ColoredPtr::from_slice(&mut assembly.internal_force);
+    let tet_colors = color_elements(tets);
+    // SAFETY: A color has no shared tet nodes. Colors run serially, so force
+    // entries and matrix blocks written by concurrent tets are disjoint.
+    scatter_colored(&tet_colors, |index| {
+        let index = index as usize;
+        let tet = &tets[index];
+        let element = &tet_elements[index];
         for (local_node, &node) in tet.iter().enumerate() {
             for component in 0..3 {
-                assembly.internal_force[3 * node as usize + component] +=
-                    element.internal_force[3 * local_node + component];
+                unsafe {
+                    *internal_force.add(3 * node as usize + component) +=
+                        element.internal_force[3 * local_node + component];
+                }
             }
         }
-        add_element(&mut assembly.matrix, tet, |row, column| {
-            element.tangent[row][column]
-        });
-        assembly.max_strain = assembly.max_strain.max(element.max_principal_strain.abs());
-        assembly.tet_quadrature.push(element.quadrature);
-    }
-    for &index in &regions.faces {
-        let face = &faces[index];
-        let reference: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-        let local: [f64; 18] =
-            std::array::from_fn(|i| displacement[3 * face[i / 3] as usize + i % 3]);
-        let element = tri6_membrane_nonlinear(&reference, &local, &skin, wall_thickness)
-            .map_err(|error| error.to_string())?;
+        for (local_row, &row) in tet.iter().enumerate() {
+            let row = row as usize;
+            let start = row_offsets[row];
+            let end = row_offsets[row + 1];
+            for (local_column, &column) in tet.iter().enumerate() {
+                let column = column as usize;
+                let offset = start + columns[start..end].binary_search(&column).unwrap();
+                let block = unsafe { &mut *matrix_values.add(offset) };
+                for i in 0..3 {
+                    for j in 0..3 {
+                        block[i][j] += element.tangent[3 * local_row + i][3 * local_column + j];
+                    }
+                }
+            }
+        }
+    });
+    let skin_cells: Vec<_> = regions.faces.iter().map(|&index| faces[index]).collect();
+    let skin_colors = color_elements(&skin_cells);
+    // SAFETY: A color has no shared face nodes. Colors run serially and follow
+    // the tet colors, so all concurrent force and matrix writes are disjoint.
+    scatter_colored(&skin_colors, |skin_index| {
+        let skin_index = skin_index as usize;
+        let face = &skin_cells[skin_index];
+        let element = &skin_elements[skin_index];
         for (local_node, &node) in face.iter().enumerate() {
             for component in 0..3 {
-                assembly.internal_force[3 * node as usize + component] +=
-                    element.internal_force[3 * local_node + component];
+                unsafe {
+                    *internal_force.add(3 * node as usize + component) +=
+                        element.internal_force[3 * local_node + component];
+                }
             }
         }
-        add_element(&mut assembly.matrix, face, |row, column| {
-            element.tangent[row][column]
-        });
+        for (local_row, &row) in face.iter().enumerate() {
+            let row = row as usize;
+            let start = row_offsets[row];
+            let end = row_offsets[row + 1];
+            for (local_column, &column) in face.iter().enumerate() {
+                let column = column as usize;
+                let offset = start + columns[start..end].binary_search(&column).unwrap();
+                let block = unsafe { &mut *matrix_values.add(offset) };
+                for i in 0..3 {
+                    for j in 0..3 {
+                        block[i][j] += element.tangent[3 * local_row + i][3 * local_column + j];
+                    }
+                }
+            }
+        }
+    });
+    for element in &tet_elements {
         assembly.max_strain = assembly.max_strain.max(element.max_principal_strain.abs());
-        assembly.skin_quadrature.push(element.quadrature);
     }
+    for element in &skin_elements {
+        assembly.max_strain = assembly.max_strain.max(element.max_principal_strain.abs());
+    }
+    assembly.tet_quadrature = tet_elements
+        .iter()
+        .map(|element| element.quadrature)
+        .collect();
+    assembly.skin_quadrature = skin_elements
+        .iter()
+        .map(|element| element.quadrature)
+        .collect();
     for load in loads {
         let Load::Pressure { faces: selected, p } = load else {
             continue;

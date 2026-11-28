@@ -1,10 +1,11 @@
-use crate::fem::assembly::BsrMatrix;
+use crate::fem::assembly::{BsrMatrix, add_element_serial, add_elements};
 use crate::fem::element::tet10_gradients;
 use crate::fem::membrane::{TRI6_MEMBRANE_POINTS, TRI6_MEMBRANE_WEIGHTS};
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
 use crate::fem::shape::tri6_derivatives;
 use crate::geometry::{cross, dot, unit};
 use crate::mesh::Point;
+use crate::par::for_chunks_mut;
 
 fn stress_tensor(stress: [f64; 6]) -> [[f64; 3]; 3] {
     [
@@ -123,20 +124,7 @@ pub(crate) fn add_element<const N: usize>(
     cell: &[u32; N],
     stiffness: impl Fn(usize, usize) -> f64,
 ) {
-    for (local_row, &row) in cell.iter().enumerate() {
-        let row = row as usize;
-        let start = matrix.row_offsets[row];
-        let end = matrix.row_offsets[row + 1];
-        for (local_column, &column) in cell.iter().enumerate() {
-            let column = column as usize;
-            let offset = start + matrix.columns[start..end].binary_search(&column).unwrap();
-            for (i, row) in matrix.values[offset].iter_mut().enumerate() {
-                for (j, value) in row.iter_mut().enumerate() {
-                    *value += stiffness(3 * local_row + i, 3 * local_column + j);
-                }
-            }
-        }
-    }
+    add_element_serial(matrix, cell, stiffness);
 }
 
 pub fn assemble_geometric(
@@ -150,18 +138,38 @@ pub fn assemble_geometric(
 ) -> BsrMatrix {
     assert_eq!(tet_stresses.len(), tets.len());
     assert_eq!(skin_stresses.len(), skin_faces.len());
+    let mut tet_stiffness = vec![[[0.0; 30]; 30]; tets.len()];
+    for_chunks_mut(&mut tet_stiffness, 4096, |start, output| {
+        for (local, output) in output.iter_mut().enumerate() {
+            let index = start + local;
+            let tet = &tets[index];
+            let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
+            *output = tet10_geometric_stiffness(&positions, &tet_stresses[index]);
+        }
+    });
+
+    let skin: Vec<&[u32; 6]> = skin_faces.iter().map(|&index| &faces[index]).collect();
+    let mut skin_stiffness = vec![[[0.0; 18]; 18]; skin.len()];
+    for_chunks_mut(&mut skin_stiffness, 4096, |start, output| {
+        for (local, output) in output.iter_mut().enumerate() {
+            let index = start + local;
+            let face = skin[index];
+            let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+            *output = tri6_membrane_geometric_stiffness(
+                &positions,
+                &skin_stresses[index],
+                wall_thickness,
+            );
+        }
+    });
+
     let mut matrix = BsrMatrix::pattern(nodes.len(), tets);
-    for (tet, stresses) in tets.iter().zip(tet_stresses) {
-        let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
-        let stiffness = tet10_geometric_stiffness(&positions, stresses);
-        add_element(&mut matrix, tet, |row, column| stiffness[row][column]);
-    }
-    for (&index, stresses) in skin_faces.iter().zip(skin_stresses) {
-        let face = &faces[index];
-        let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-        let stiffness = tri6_membrane_geometric_stiffness(&positions, stresses, wall_thickness);
-        add_element(&mut matrix, face, |row, column| stiffness[row][column]);
-    }
+    add_elements(&mut matrix, tets, |index, row, column| {
+        tet_stiffness[index][row][column]
+    });
+    add_elements(&mut matrix, &skin, |index, row, column| {
+        skin_stiffness[index][row][column]
+    });
     matrix
 }
 

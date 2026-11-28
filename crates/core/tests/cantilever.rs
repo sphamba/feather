@@ -432,7 +432,10 @@ fn assert_force_only_on_faces(mesh: &Mesh, force: &[f64], ids: &[u32]) {
 struct SolveTiming {
     setup: Duration,
     solve: Duration,
+    assembly: Duration,
+    coarse_matrix: Duration,
     coarse: Duration,
+    kernels: pcg::KernelTiming,
     iterations: usize,
 }
 
@@ -446,7 +449,9 @@ fn benchmark_solve(mesh: &Mesh, multigrid: bool) -> (Vec<f64>, SolveTiming) {
         ..Supports::default()
     };
     let setup_started = Instant::now();
+    let assembly_started = Instant::now();
     let matrix = BsrMatrix::assemble(&mesh.nodes, &mesh.tets, &isotropic_d(E, NU));
+    let assembly = assembly_started.elapsed();
     let f = mesh_load_vector(mesh, &loads);
     let projectors = projectors(
         &mesh.nodes,
@@ -468,6 +473,7 @@ fn benchmark_solve(mesh: &Mesh, multigrid: bool) -> (Vec<f64>, SolveTiming) {
     let setup = setup_started.elapsed();
     let mut iterations = 0;
     let solve_started = Instant::now();
+    pcg::reset_kernel_timing();
     let u = pcg::solve(
         &matrix,
         &f,
@@ -476,32 +482,49 @@ fn benchmark_solve(mesh: &Mesh, multigrid: bool) -> (Vec<f64>, SolveTiming) {
         &mut |iteration, _| iterations = iteration,
     )
     .expect("benchmark solve");
+    let kernels = pcg::kernel_timing();
     let solve = solve_started.elapsed();
-    let coarse = multigrid_preconditioner
-        .map(|preconditioner| preconditioner.coarse_time())
+    let (coarse, coarse_matrix) = multigrid_preconditioner
+        .map(|preconditioner| {
+            (
+                preconditioner.coarse_time(),
+                preconditioner.coarse_matrix_time(),
+            )
+        })
         .unwrap_or_default();
     (
         u,
         SolveTiming {
             setup,
             solve,
+            assembly,
+            coarse_matrix,
             coarse,
+            kernels,
             iterations,
         },
     )
 }
 
 fn report_benchmark(nz: usize, mesh: &Mesh, name: &str, u: &[f64], timing: &SolveTiming) -> Post {
+    let post_started = Instant::now();
     let result = post_process(&mesh.nodes, &mesh.tets, u, [E, NU, 0.0]);
+    let post = post_started.elapsed();
     let milliseconds = |duration: Duration| 1000.0 * duration.as_secs_f64();
     eprintln!(
-        "nz={nz} preconditioner={name} dofs={} iterations={} setup_ms={:.2} solve_ms={:.2} coarse_ms={:.2} coarse_share={:.1}% max_u={:.12} max_mises={:.12}",
+        "nz={nz} preconditioner={name} dofs={} iterations={} assembly_ms={:.2} setup_ms={:.2} coarse_matrix_ms={:.2} outer_pcg_mat_vec_ms={:.2} chebyshev_ms={:.2} coarse_solve_ms={:.2} vector_ops_ms={:.2} solve_ms={:.2} coarse_share={:.1}% post_ms={:.2} max_u={:.12} max_mises={:.12}",
         u.len(),
         timing.iterations,
+        milliseconds(timing.assembly),
         milliseconds(timing.setup),
-        milliseconds(timing.solve),
+        milliseconds(timing.coarse_matrix),
+        milliseconds(timing.kernels.outer_pcg_mat_vec),
+        milliseconds(timing.kernels.chebyshev),
         milliseconds(timing.coarse),
+        milliseconds(timing.kernels.vector_ops),
+        milliseconds(timing.solve),
         100.0 * timing.coarse.as_secs_f64() / timing.solve.as_secs_f64(),
+        milliseconds(post),
         result.max_deformation,
         result.max_von_mises,
     );
@@ -537,6 +560,86 @@ fn release_benchmark() {
                 );
             }
         }
+    }
+}
+
+#[cfg(feature = "threads")]
+#[test]
+#[ignore = "release benchmark"]
+fn release_thread_scaling_benchmark() {
+    let nz = std::env::var("CANTILEVER_NZ")
+        .map(|nz| nz.parse::<usize>().unwrap())
+        .unwrap_or(17);
+    assert!(nz > 0);
+    let mesh = structured_box(nz);
+    let milliseconds = |duration: Duration| 1000.0 * duration.as_secs_f64();
+    for threads in [1, 2, 4, 8] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let (dofs, timing, post_time, max_u, max_mises) = pool.install(|| {
+            let (u, timing) = benchmark_solve(&mesh, true);
+            let post_started = Instant::now();
+            let result = post_process(&mesh.nodes, &mesh.tets, &u, [E, NU, 0.0]);
+            (
+                u.len(),
+                timing,
+                post_started.elapsed(),
+                result.max_deformation,
+                result.max_von_mises,
+            )
+        });
+        eprintln!(
+            "solve_benchmark case=cantilever threads={threads} nz={nz} tets={} dofs={dofs} iterations={} setup_ms={:.3} solve_ms={:.3} assembly_solve_total_ms={:.3} post_ms={:.3} max_u={max_u:.12} max_mises={max_mises:.12}",
+            mesh.tets.len(),
+            timing.iterations,
+            milliseconds(timing.setup),
+            milliseconds(timing.solve),
+            milliseconds(timing.setup + timing.solve),
+            milliseconds(post_time),
+        );
+    }
+}
+
+#[cfg(feature = "threads")]
+#[test]
+#[ignore = "release benchmark"]
+fn release_stage_timing_benchmark() {
+    const NZ: usize = 17;
+    let mesh = structured_box(NZ);
+    assert_eq!(mesh.tets.len(), 294_780);
+    let milliseconds = |duration: Duration| 1000.0 * duration.as_secs_f64();
+    for threads in [1, 8] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let (dofs, timing, post, max_u, max_mises) = pool.install(|| {
+            let (u, timing) = benchmark_solve(&mesh, true);
+            let post_started = Instant::now();
+            let result = post_process(&mesh.nodes, &mesh.tets, &u, [E, NU, 0.0]);
+            (
+                u.len(),
+                timing,
+                post_started.elapsed(),
+                result.max_deformation,
+                result.max_von_mises,
+            )
+        });
+        eprintln!(
+            "stage_timing_benchmark case=cantilever threads={threads} nz={NZ} tets={} dofs={dofs} iterations={} assembly_ms={:.3} coarse_matrix_ms={:.3} outer_pcg_mat_vec_ms={:.3} chebyshev_ms={:.3} coarse_solve_ms={:.3} vector_ops_ms={:.3} post_ms={:.3} total_ms={:.3} max_u={max_u:.12} max_mises={max_mises:.12}",
+            mesh.tets.len(),
+            timing.iterations,
+            milliseconds(timing.assembly),
+            milliseconds(timing.coarse_matrix),
+            milliseconds(timing.kernels.outer_pcg_mat_vec),
+            milliseconds(timing.kernels.chebyshev),
+            milliseconds(timing.coarse),
+            milliseconds(timing.kernels.vector_ops),
+            milliseconds(post),
+            milliseconds(timing.setup + timing.solve + post),
+        );
     }
 }
 

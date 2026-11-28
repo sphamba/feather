@@ -333,6 +333,48 @@ fn thin_part_uses_only_solid_tets() {
     assert_eq!(thin, solid);
 }
 
+#[cfg(feature = "threads")]
+#[test]
+fn solve_and_post_are_identical_with_one_and_four_threads() {
+    let mesh = structured_box([120.0, 8.0, 8.0], [12, 1, 1]);
+    let regions = long_side_regions(&mesh);
+    let infill = 0.4;
+    let material = [2000.0, 0.3, 0.0];
+    let run = || {
+        let displacement = solve(&mesh, &regions, 0.25, infill, [0.0, 0.0, -1.0]);
+        let post = post_process_skin(
+            &mesh.nodes,
+            &mesh.tets,
+            &mesh.faces,
+            &regions,
+            &displacement,
+            material,
+            infill,
+        );
+        (displacement, post)
+    };
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    let (serial_displacement, serial) = serial_pool.install(run);
+    let (parallel_displacement, parallel) = parallel_pool.install(run);
+
+    assert_eq!(parallel_displacement, serial_displacement);
+    assert_eq!(parallel.deformation, serial.deformation);
+    assert_eq!(parallel.stress, serial.stress);
+    assert_eq!(parallel.stress_components, serial.stress_components);
+    assert_eq!(parallel.regions, serial.regions);
+    assert_eq!(parallel.max_deformation, serial.max_deformation);
+    assert_eq!(parallel.max_deformation_at, serial.max_deformation_at);
+    assert_eq!(parallel.max_von_mises, serial.max_von_mises);
+    assert_eq!(parallel.max_von_mises_at, serial.max_von_mises_at);
+}
+
 #[test]
 #[ignore = "release benchmark"]
 fn bracket_skin_keeps_multigrid_iterations_near_the_solid_solve() {

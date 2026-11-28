@@ -102,7 +102,10 @@ fn bracket_case() -> BracketCase {
 struct SolveTiming {
     setup: Duration,
     solve: Duration,
+    assembly: Duration,
+    coarse_matrix: Duration,
     coarse: Duration,
+    kernels: pcg::KernelTiming,
     iterations: usize,
 }
 
@@ -117,7 +120,9 @@ fn benchmark_solve(case: &BracketCase, multigrid: bool) -> (Vec<f64>, SolveTimin
         f: case.force,
     }];
     let setup_started = Instant::now();
+    let assembly_started = Instant::now();
     let matrix = BsrMatrix::assemble(&case.fe.nodes, &case.fe.tets, &isotropic_d(2000.0, 0.3));
+    let assembly = assembly_started.elapsed();
     let f = load_vector(
         &case.fe.nodes,
         &case.fe.tets,
@@ -150,6 +155,7 @@ fn benchmark_solve(case: &BracketCase, multigrid: bool) -> (Vec<f64>, SolveTimin
     let setup = setup_started.elapsed();
     let mut iterations = 0;
     let solve_started = Instant::now();
+    pcg::reset_kernel_timing();
     let u = pcg::solve(
         &matrix,
         &f,
@@ -158,36 +164,105 @@ fn benchmark_solve(case: &BracketCase, multigrid: bool) -> (Vec<f64>, SolveTimin
         &mut |iteration, _| iterations = iteration,
     )
     .expect("benchmark solve");
+    let kernels = pcg::kernel_timing();
     let solve = solve_started.elapsed();
-    let coarse = multigrid_preconditioner
-        .map(|preconditioner| preconditioner.coarse_time())
+    let (coarse, coarse_matrix) = multigrid_preconditioner
+        .map(|preconditioner| {
+            (
+                preconditioner.coarse_time(),
+                preconditioner.coarse_matrix_time(),
+            )
+        })
         .unwrap_or_default();
     (
         u,
         SolveTiming {
             setup,
             solve,
+            assembly,
+            coarse_matrix,
             coarse,
+            kernels,
             iterations,
         },
     )
 }
 
 fn report_benchmark(case: &BracketCase, name: &str, u: &[f64], timing: &SolveTiming) -> Post {
+    let post_started = Instant::now();
     let result = post_process(&case.fe.nodes, &case.fe.tets, u, [2000.0, 0.3, 0.0]);
+    let post = post_started.elapsed();
     let milliseconds = |duration: Duration| 1000.0 * duration.as_secs_f64();
     eprintln!(
-        "bracket preconditioner={name} dofs={} iterations={} setup_ms={:.2} solve_ms={:.2} coarse_ms={:.2} coarse_share={:.1}% max_u={:.12} max_mises={:.12}",
+        "bracket preconditioner={name} dofs={} iterations={} assembly_ms={:.2} setup_ms={:.2} coarse_matrix_ms={:.2} outer_pcg_mat_vec_ms={:.2} chebyshev_ms={:.2} coarse_solve_ms={:.2} vector_ops_ms={:.2} solve_ms={:.2} coarse_share={:.1}% post_ms={:.2} max_u={:.12} max_mises={:.12}",
         u.len(),
         timing.iterations,
+        milliseconds(timing.assembly),
         milliseconds(timing.setup),
-        milliseconds(timing.solve),
+        milliseconds(timing.coarse_matrix),
+        milliseconds(timing.kernels.outer_pcg_mat_vec),
+        milliseconds(timing.kernels.chebyshev),
         milliseconds(timing.coarse),
+        milliseconds(timing.kernels.vector_ops),
+        milliseconds(timing.solve),
         100.0 * timing.coarse.as_secs_f64() / timing.solve.as_secs_f64(),
+        milliseconds(post),
         result.max_deformation,
         result.max_von_mises,
     );
     result
+}
+
+#[cfg(feature = "threads")]
+#[test]
+fn solve_and_post_are_identical_with_one_and_four_threads() {
+    let case = bracket_case();
+    let supports = Supports {
+        fixed_faces: vec![case.fixed],
+        ..Supports::default()
+    };
+    let loads = [Load::Force {
+        faces: vec![case.loaded],
+        f: case.force,
+    }];
+    let material = [2000.0, 0.3, 0.0];
+    let run = || {
+        let displacement = solve_linear(
+            &case.fe.nodes,
+            &case.fe.tets,
+            &case.fe.faces,
+            &case.fe.face_ids,
+            &case.fe.locks,
+            Some(&case.geometry),
+            material,
+            [0.0; 3],
+            &supports,
+            &loads,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        let post = post_process(&case.fe.nodes, &case.fe.tets, &displacement, material);
+        (displacement, post)
+    };
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+    let parallel_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    let (serial_displacement, serial) = serial_pool.install(run);
+    let (parallel_displacement, parallel) = parallel_pool.install(run);
+
+    assert_eq!(parallel_displacement, serial_displacement);
+    assert_eq!(parallel.deformation, serial.deformation);
+    assert_eq!(parallel.stress, serial.stress);
+    assert_eq!(parallel.stress_components, serial.stress_components);
+    assert_eq!(parallel.max_deformation, serial.max_deformation);
+    assert_eq!(parallel.max_deformation_at, serial.max_deformation_at);
+    assert_eq!(parallel.max_von_mises, serial.max_von_mises);
+    assert_eq!(parallel.max_von_mises_at, serial.max_von_mises_at);
 }
 
 #[test]
@@ -205,6 +280,41 @@ fn release_benchmark() {
     assert!(
         (result.max_von_mises - reference.max_von_mises).abs() <= 0.005 * reference.max_von_mises
     );
+}
+
+#[cfg(feature = "threads")]
+#[test]
+#[ignore = "release benchmark"]
+fn release_thread_scaling_benchmark() {
+    let case = bracket_case();
+    let milliseconds = |duration: Duration| 1000.0 * duration.as_secs_f64();
+    for threads in [1, 2, 4, 8] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let (dofs, timing, post_time, max_u, max_mises) = pool.install(|| {
+            let (u, timing) = benchmark_solve(&case, true);
+            let post_started = Instant::now();
+            let result = post_process(&case.fe.nodes, &case.fe.tets, &u, [2000.0, 0.3, 0.0]);
+            (
+                u.len(),
+                timing,
+                post_started.elapsed(),
+                result.max_deformation,
+                result.max_von_mises,
+            )
+        });
+        eprintln!(
+            "solve_benchmark case=bracket threads={threads} tets={} dofs={dofs} iterations={} setup_ms={:.3} solve_ms={:.3} assembly_solve_total_ms={:.3} post_ms={:.3} max_u={max_u:.12} max_mises={max_mises:.12}",
+            case.fe.tets.len(),
+            timing.iterations,
+            milliseconds(timing.setup),
+            milliseconds(timing.solve),
+            milliseconds(timing.setup + timing.solve),
+            milliseconds(post_time),
+        );
+    }
 }
 
 #[test]

@@ -1,7 +1,10 @@
+use std::sync::OnceLock;
+
 use crate::fem::quadrature::{TRI6_POINTS, TRI6_WEIGHTS};
 use crate::fem::shape::{tri6_derivatives, tri6_values};
 use crate::geometry::{FACE_ANGLE_DEG, Geometry, cross, dot, unit};
 use crate::mesh::{Lock, Point};
+use crate::par::for_chunks;
 
 #[derive(Clone, Default)]
 pub struct Supports {
@@ -207,9 +210,10 @@ pub(crate) fn nodal_constraints(
 }
 
 pub(crate) fn project_constraints(constraints: &[Vec<Point>]) -> Vec<[[f64; 3]; 3]> {
-    constraints
-        .iter()
-        .map(|basis| {
+    let projectors: Vec<_> = (0..constraints.len()).map(|_| OnceLock::new()).collect();
+    for_chunks(constraints.len(), 4096, |range| {
+        for node in range {
+            let basis = &constraints[node];
             let mut projector = [[0.0; 3]; 3];
             for (i, row) in projector.iter_mut().enumerate() {
                 row[i] = 1.0;
@@ -221,8 +225,12 @@ pub(crate) fn project_constraints(constraints: &[Vec<Point>]) -> Vec<[[f64; 3]; 
                     }
                 }
             }
-            projector
-        })
+            projectors[node].set(projector).unwrap();
+        }
+    });
+    projectors
+        .into_iter()
+        .map(|projector| projector.into_inner().unwrap())
         .collect()
 }
 
@@ -252,46 +260,54 @@ pub(crate) fn contact_values(
         ..Supports::default()
     };
     let (_, lift_ids, normals) = support_data(nodes, faces, face_ids, &[], None, &supports);
-    let mut gaps = vec![0.0; faces.len()];
-    let mut forces = vec![0.0; faces.len()];
-    for (index, (face, &id)) in faces.iter().zip(face_ids).enumerate() {
-        let Ok(slot) = lift_ids.binary_search(&id) else {
-            continue;
-        };
-        let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-        let derivatives = tri6_derivatives(1.0 / 3.0, 1.0 / 3.0);
-        let mut tangents = [[0.0; 3]; 2];
-        for (position, derivative) in positions.iter().zip(derivatives) {
-            for coordinate in 0..2 {
-                for component in 0..3 {
-                    tangents[coordinate][component] += position[component] * derivative[coordinate];
+    let values: Vec<_> = (0..faces.len()).map(|_| OnceLock::new()).collect();
+    for_chunks(faces.len(), 4096, |range| {
+        for index in range {
+            let face = &faces[index];
+            let id = face_ids[index];
+            let mut gap = 0.0;
+            let mut force = 0.0;
+            if let Ok(slot) = lift_ids.binary_search(&id) {
+                let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+                let derivatives = tri6_derivatives(1.0 / 3.0, 1.0 / 3.0);
+                let mut tangents = [[0.0; 3]; 2];
+                for (position, derivative) in positions.iter().zip(derivatives) {
+                    for coordinate in 0..2 {
+                        for component in 0..3 {
+                            tangents[coordinate][component] +=
+                                position[component] * derivative[coordinate];
+                        }
+                    }
+                }
+                let normal = cross(tangents[0], tangents[1]);
+                if dot(normal, normal) != 0.0 {
+                    let normal = unit(normal);
+                    let shape = tri6_values(1.0 / 3.0, 1.0 / 3.0);
+                    let mut center = [0.0; 3];
+                    for (local, &node) in face.iter().enumerate() {
+                        let node = node as usize;
+                        for component in 0..3 {
+                            center[component] += shape[local] * displacement[3 * node + component];
+                        }
+                        let reaction = [
+                            reaction[3 * node],
+                            reaction[3 * node + 1],
+                            reaction[3 * node + 2],
+                        ];
+                        for normal in &normals[node][slot] {
+                            force -= dot(reaction, unit(*normal));
+                        }
+                    }
+                    gap = dot(center, normal);
                 }
             }
+            values[index].set((gap, force)).unwrap();
         }
-        let normal = cross(tangents[0], tangents[1]);
-        if dot(normal, normal) == 0.0 {
-            continue;
-        }
-        let normal = unit(normal);
-        let values = tri6_values(1.0 / 3.0, 1.0 / 3.0);
-        let mut center = [0.0; 3];
-        for (local, &node) in face.iter().enumerate() {
-            let node = node as usize;
-            for component in 0..3 {
-                center[component] += values[local] * displacement[3 * node + component];
-            }
-            let reaction = [
-                reaction[3 * node],
-                reaction[3 * node + 1],
-                reaction[3 * node + 2],
-            ];
-            for normal in &normals[node][slot] {
-                forces[index] -= dot(reaction, unit(*normal));
-            }
-        }
-        gaps[index] = dot(center, normal);
-    }
-    (gaps, forces)
+    });
+    values
+        .into_iter()
+        .map(|value| value.into_inner().unwrap())
+        .unzip()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -311,31 +327,38 @@ pub(crate) fn nodal_contact_values(
         .extend(supports.lift_faces.iter().copied());
     let (fixed, rest_faces, normals) =
         support_data(nodes, faces, face_ids, locks, geometry, &current);
-    let mut gaps = vec![0.0; nodes.len()];
-    let mut forces = vec![0.0; nodes.len()];
-    for node in 0..nodes.len() {
-        if fixed[node] {
-            continue;
+    let values: Vec<_> = (0..nodes.len()).map(|_| OnceLock::new()).collect();
+    for_chunks(nodes.len(), 4096, |range| {
+        for node in range {
+            let mut gap = 0.0;
+            let mut force = 0.0;
+            if !fixed[node] {
+                let displacement =
+                    std::array::from_fn(|component| displacement[3 * node + component]);
+                let reaction = std::array::from_fn(|component| reaction[3 * node + component]);
+                let mut contact_normals = normals[node]
+                    .iter()
+                    .zip(&rest_faces)
+                    .filter(|(_, id)| supports.lift_faces.contains(id))
+                    .flat_map(|(directions, _)| directions)
+                    .peekable();
+                if contact_normals.peek().is_some() {
+                    gap = f64::NEG_INFINITY;
+                    force = f64::INFINITY;
+                }
+                for normal in contact_normals {
+                    let normal = unit(*normal);
+                    gap = gap.max(dot(displacement, normal));
+                    force = force.min(-dot(reaction, normal));
+                }
+            }
+            values[node].set((gap, force)).unwrap();
         }
-        let displacement = std::array::from_fn(|component| displacement[3 * node + component]);
-        let reaction = std::array::from_fn(|component| reaction[3 * node + component]);
-        let mut contact_normals = normals[node]
-            .iter()
-            .zip(&rest_faces)
-            .filter(|(_, id)| supports.lift_faces.contains(id))
-            .flat_map(|(directions, _)| directions)
-            .peekable();
-        if contact_normals.peek().is_some() {
-            gaps[node] = f64::NEG_INFINITY;
-            forces[node] = f64::INFINITY;
-        }
-        for normal in contact_normals {
-            let normal = unit(*normal);
-            gaps[node] = gaps[node].max(dot(displacement, normal));
-            forces[node] = forces[node].min(-dot(reaction, normal));
-        }
-    }
-    (gaps, forces)
+    });
+    values
+        .into_iter()
+        .map(|value| value.into_inner().unwrap())
+        .unzip()
 }
 
 pub(crate) fn rigid_body_held(nodes: &[Point], constraints: &[Vec<Point>]) -> bool {
@@ -496,6 +519,75 @@ mod tests {
         };
         let p = projectors(&nodes, &faces, &[0, 1], &[Lock::Free; 9], None, &supports);
         close(p[0], [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]);
+    }
+
+    #[cfg(feature = "threads")]
+    #[test]
+    fn parallel_contact_and_projectors_are_identical_with_one_four_and_eight_threads() {
+        let mut nodes = Vec::new();
+        let mut faces = Vec::new();
+        for index in 0..20_000 {
+            let base = nodes.len() as u32;
+            let x = 2.0 * index as f64;
+            nodes.extend([
+                [x, 0.0, 0.0],
+                [x + 1.0, 0.0, 0.0],
+                [x, 1.0, 0.0],
+                [x + 0.5, 0.0, 0.0],
+                [x + 0.5, 0.5, 0.0],
+                [x, 0.5, 0.0],
+            ]);
+            faces.push(std::array::from_fn(|local| base + local as u32));
+        }
+        let face_ids = vec![0; faces.len()];
+        let displacement: Vec<_> = (0..nodes.len())
+            .flat_map(|node| {
+                [
+                    0.0001 * (node % 7) as f64,
+                    -0.0002 * (node % 5) as f64,
+                    0.0003 * (node % 3) as f64,
+                ]
+            })
+            .collect();
+        let reaction: Vec<_> = (0..nodes.len())
+            .flat_map(|node| {
+                [
+                    0.1 * (node % 11) as f64,
+                    -0.2 * (node % 13) as f64,
+                    0.3 * (node % 17) as f64,
+                ]
+            })
+            .collect();
+        let supports = Supports {
+            rests_on_faces: vec![0],
+            lift_faces: vec![0],
+            ..Supports::default()
+        };
+        let directions = constraints(&nodes, &faces, &face_ids, &[], None, &supports);
+        let run = || {
+            let contact = contact_values(
+                &nodes,
+                &faces,
+                &face_ids,
+                &supports.lift_faces,
+                &displacement,
+                &reaction,
+            );
+            (contact, project_constraints(&directions))
+        };
+        let serial = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap()
+            .install(run);
+        for threads in [4, 8] {
+            let actual = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(run);
+            assert_eq!(actual, serial);
+        }
     }
 
     #[test]

@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use crate::fem::elastic::{core_material, isotropic_d, plane_stress};
 use crate::fem::membrane::{TRI6_MEMBRANE_POINTS, tri6_membrane_stresses};
 use crate::fem::nonlinear::NonlinearQuadratureState;
@@ -8,6 +10,26 @@ use crate::fem::{
     element::{tet10_det_j, tet10_stresses},
 };
 use crate::mesh::Point;
+use crate::par::{
+    ColoredPtr, color_elements, for_chunks, for_chunks_mut, map_reduce, scatter_colored,
+};
+
+struct TetPost {
+    region: usize,
+    values: [f64; 4],
+    component_values: [[f64; 4]; 6],
+    gradient_values: Option<[[[f64; 4]; 3]; 3]>,
+    volume: f64,
+    max_von_mises: f64,
+    max_von_mises_at: Point,
+}
+
+struct SkinPost {
+    components: [[f64; 6]; 6],
+    gradients: Option<[[[f64; 6]; 3]; 3]>,
+    max_von_mises: f64,
+    max_von_mises_at: Point,
+}
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 #[cfg(test)]
@@ -196,20 +218,31 @@ fn post_process_impl(
     assert_eq!(regions.solid_tets.len(), tets.len());
     let solid_d = isotropic_d(material[0], material[1]);
     let core_d = core_material(material[0], material[1], infill);
-    let mut deformation = Vec::with_capacity(nodes.len());
-    let mut max_deformation = 0.0_f64;
-    let mut max_deformation_at = [0.0; 3];
-    for (node, &position) in nodes.iter().enumerate() {
-        let value = (0..3)
-            .map(|component| displacement[3 * node + component].powi(2))
-            .sum::<f64>()
-            .sqrt();
-        if value > max_deformation {
-            max_deformation = value;
-            max_deformation_at = position;
+    let mut deformation = vec![0.0; nodes.len()];
+    for_chunks_mut(&mut deformation, 4096, |start, values| {
+        for (node, value) in values.iter_mut().enumerate() {
+            let node = start + node;
+            *value = (0..3)
+                .map(|component| displacement[3 * node + component].powi(2))
+                .sum::<f64>()
+                .sqrt();
         }
-        deformation.push(value);
-    }
+    });
+    let (max_deformation, max_deformation_at) = map_reduce(
+        deformation.len(),
+        4096,
+        |range| {
+            range.fold((0.0_f64, [0.0; 3]), |(maximum, at), node| {
+                if deformation[node] > maximum {
+                    (deformation[node], nodes[node])
+                } else {
+                    (maximum, at)
+                }
+            })
+        },
+        |left, right| if right.0 > left.0 { right } else { left },
+    )
+    .unwrap_or_default();
 
     let mut sums = [vec![0.0; nodes.len()], vec![0.0; nodes.len()]];
     let mut component_sums = [vec![[0.0; 6]; nodes.len()], vec![[0.0; 6]; nodes.len()]];
@@ -219,180 +252,315 @@ fn post_process_impl(
         vec![[[0.0; 3]; 3]; gradient_nodes],
     ];
     let mut weights = [vec![0.0; nodes.len()], vec![0.0; nodes.len()]];
-    let mut max_von_mises = 0.0_f64;
-    let mut max_von_mises_at = [0.0; 3];
-    for (index, tet) in tets.iter().enumerate() {
-        let region = usize::from(regions.solid_tets[index]);
-        let d = if regions.solid_tets[index] {
-            &solid_d
-        } else {
-            &core_d
-        };
-        let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
-        let local_displacement: [f64; 30] =
-            std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
-        let tensors = if let Some((tet_quadrature, _)) = nonlinear {
-            tet_quadrature[index].map(|state| tensor_voigt(state.cauchy))
-        } else {
-            tet10_stresses(&positions, d, &local_displacement)
-        };
-        let gradients = nonlinear.map(|(tet_quadrature, _)| {
-            tet_quadrature[index].map(|state| state.deformation_gradient)
-        });
-        let quadrature = tensors.map(von_mises);
-        let values = corner_values(quadrature);
-        let component_values: [[f64; 4]; 6] =
-            std::array::from_fn(|component| corner_values(tensors.map(|stress| stress[component])));
-        let gradient_values: Option<[[[f64; 4]; 3]; 3]> = gradients.map(|values| {
-            std::array::from_fn(|row| {
-                std::array::from_fn(|column| {
-                    corner_values(values.map(|gradient| gradient[row][column]))
+    let tet_posts: Vec<_> = (0..tets.len()).map(|_| OnceLock::new()).collect();
+    for_chunks(tets.len(), 4096, |range| {
+        for index in range {
+            let tet = &tets[index];
+            let region = usize::from(regions.solid_tets[index]);
+            let d = if regions.solid_tets[index] {
+                &solid_d
+            } else {
+                &core_d
+            };
+            let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
+            let local_displacement: [f64; 30] =
+                std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
+            let tensors = if let Some((tet_quadrature, _)) = nonlinear {
+                tet_quadrature[index].map(|state| tensor_voigt(state.cauchy))
+            } else {
+                tet10_stresses(&positions, d, &local_displacement)
+            };
+            let gradients = nonlinear.map(|(tet_quadrature, _)| {
+                tet_quadrature[index].map(|state| state.deformation_gradient)
+            });
+            let quadrature = tensors.map(von_mises);
+            let values = corner_values(quadrature);
+            let component_values: [[f64; 4]; 6] = std::array::from_fn(|component| {
+                corner_values(tensors.map(|stress| stress[component]))
+            });
+            let gradient_values: Option<[[[f64; 4]; 3]; 3]> = gradients.map(|values| {
+                std::array::from_fn(|row| {
+                    std::array::from_fn(|column| {
+                        corner_values(values.map(|gradient| gradient[row][column]))
+                    })
                 })
-            })
-        });
-        let mut volume = 0.0;
-        for (index, (&natural, weight)) in TET10_POINTS.iter().zip(TET10_WEIGHTS).enumerate() {
-            volume += tet10_det_j(&positions, natural) * weight;
-            if quadrature[index] > max_von_mises {
-                max_von_mises = quadrature[index];
-                let shape = tet10_values(natural[0], natural[1], natural[2]);
-                max_von_mises_at = std::array::from_fn(|component| {
-                    positions
-                        .iter()
-                        .zip(shape)
-                        .map(|(position, value)| value * position[component])
-                        .sum()
-                });
-            }
-        }
-        for corner in 0..4 {
-            let node = tet[corner] as usize;
-            sums[region][node] += volume * values[corner];
-            for component in 0..6 {
-                component_sums[region][node][component] +=
-                    volume * component_values[component][corner];
-            }
-            if let Some(values) = &gradient_values {
-                for row in 0..3 {
-                    for column in 0..3 {
-                        gradient_sums[region][node][row][column] +=
-                            volume * values[row][column][corner];
-                    }
+            });
+            let mut volume = 0.0;
+            let mut maximum = (0.0_f64, [0.0; 3]);
+            for (point, (&natural, weight)) in TET10_POINTS.iter().zip(TET10_WEIGHTS).enumerate() {
+                volume += tet10_det_j(&positions, natural) * weight;
+                if quadrature[point] > maximum.0 {
+                    let shape = tet10_values(natural[0], natural[1], natural[2]);
+                    maximum = (
+                        quadrature[point],
+                        std::array::from_fn(|component| {
+                            positions
+                                .iter()
+                                .zip(shape)
+                                .map(|(position, value)| value * position[component])
+                                .sum()
+                        }),
+                    );
                 }
             }
-            weights[region][node] += volume;
+            assert!(
+                tet_posts[index]
+                    .set(TetPost {
+                        region,
+                        values,
+                        component_values,
+                        gradient_values,
+                        volume,
+                        max_von_mises: maximum.0,
+                        max_von_mises_at: maximum.1,
+                    })
+                    .is_ok()
+            );
+        }
+    });
+    let tet_posts: Vec<_> = tet_posts
+        .into_iter()
+        .map(|post| post.into_inner().unwrap())
+        .collect();
+    let (mut max_von_mises, mut max_von_mises_at) = map_reduce(
+        tet_posts.len(),
+        4096,
+        |range| {
+            range.fold((0.0_f64, [0.0; 3]), |maximum, index| {
+                let post = &tet_posts[index];
+                if post.max_von_mises > maximum.0 {
+                    (post.max_von_mises, post.max_von_mises_at)
+                } else {
+                    maximum
+                }
+            })
+        },
+        |left, right| if right.0 > left.0 { right } else { left },
+    )
+    .unwrap_or_default();
+    let [core_sums, solid_sums] = &mut sums;
+    let sum_ptrs = [
+        ColoredPtr::from_slice(core_sums),
+        ColoredPtr::from_slice(solid_sums),
+    ];
+    let [core_components, solid_components] = &mut component_sums;
+    let component_ptrs = [
+        ColoredPtr::from_slice(core_components),
+        ColoredPtr::from_slice(solid_components),
+    ];
+    let [core_gradients, solid_gradients] = &mut gradient_sums;
+    let gradient_ptrs = [
+        ColoredPtr::from_slice(core_gradients),
+        ColoredPtr::from_slice(solid_gradients),
+    ];
+    let [core_weights, solid_weights] = &mut weights;
+    let weight_ptrs = [
+        ColoredPtr::from_slice(core_weights),
+        ColoredPtr::from_slice(solid_weights),
+    ];
+    let colors = color_elements(tets);
+    // SAFETY: Elements in one color have no shared nodes and colors run
+    // serially. Every raw access therefore owns its scalar or array slot.
+    scatter_colored(&colors, |index| {
+        let tet = &tets[index as usize];
+        let post = &tet_posts[index as usize];
+        let region = post.region;
+        let volume = post.volume;
+        for corner in 0..4 {
+            let node = tet[corner] as usize;
+            unsafe {
+                *sum_ptrs[region].add(node) += volume * post.values[corner];
+                for (component, values) in post.component_values.iter().enumerate() {
+                    (*component_ptrs[region].add(node))[component] += volume * values[corner];
+                }
+                if let Some(values) = &post.gradient_values {
+                    for (row, values) in values.iter().enumerate() {
+                        for (column, values) in values.iter().enumerate() {
+                            (*gradient_ptrs[region].add(node))[row][column] +=
+                                volume * values[corner];
+                        }
+                    }
+                }
+                *weight_ptrs[region].add(node) += volume;
+            }
         }
         for (local, &[a, b]) in EDGES.iter().enumerate() {
             let node = tet[local + 4] as usize;
-            sums[region][node] += volume * 0.5 * (values[a] + values[b]);
-            for component in 0..6 {
-                component_sums[region][node][component] += volume
-                    * 0.5
-                    * (component_values[component][a] + component_values[component][b]);
-            }
-            if let Some(values) = &gradient_values {
-                for row in 0..3 {
-                    for column in 0..3 {
-                        gradient_sums[region][node][row][column] +=
-                            volume * 0.5 * (values[row][column][a] + values[row][column][b]);
+            unsafe {
+                *sum_ptrs[region].add(node) += volume * 0.5 * (post.values[a] + post.values[b]);
+                for (component, values) in post.component_values.iter().enumerate() {
+                    (*component_ptrs[region].add(node))[component] +=
+                        volume * 0.5 * (values[a] + values[b]);
+                }
+                if let Some(values) = &post.gradient_values {
+                    for (row, values) in values.iter().enumerate() {
+                        for (column, values) in values.iter().enumerate() {
+                            (*gradient_ptrs[region].add(node))[row][column] +=
+                                volume * 0.5 * (values[a] + values[b]);
+                        }
                     }
                 }
+                *weight_ptrs[region].add(node) += volume;
             }
-            weights[region][node] += volume;
         }
-    }
+    });
 
     let extrapolation = triangle_extrapolation();
     let mut skin_sums = vec![[0.0; 6]; nodes.len()];
     let mut skin_gradient_sums = vec![[[0.0; 3]; 3]; gradient_nodes];
     let mut skin_counts = vec![0_usize; nodes.len()];
     let skin_c = plane_stress(material[0], material[1]);
-    for (skin_index, &index) in regions.faces.iter().enumerate() {
-        let face = &faces[index];
-        let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-        let local_displacement: [f64; 18] =
-            std::array::from_fn(|i| displacement[3 * face[i / 3] as usize + i % 3]);
-        let tensors = if let Some((_, skin_quadrature)) = nonlinear {
-            skin_quadrature[skin_index].map(|state| tensor_voigt(state.cauchy))
-        } else {
-            tri6_membrane_stresses(&positions, &local_displacement, &skin_c)
-        };
-        let gradients = nonlinear.map(|(_, skin_quadrature)| {
-            skin_quadrature[skin_index].map(|state| state.deformation_gradient)
-        });
-        for (point, &natural) in TRI6_MEMBRANE_POINTS.iter().enumerate() {
-            let value = von_mises(tensors[point]);
-            if value > max_von_mises {
-                max_von_mises = value;
-                let shape = tri6_values(natural[0], natural[1]);
-                max_von_mises_at = std::array::from_fn(|component| {
-                    positions
-                        .iter()
-                        .zip(shape)
-                        .map(|(position, value)| value * position[component])
-                        .sum()
-                });
-            }
-        }
-        for component in 0..6 {
-            let nodal = extrapolate(
-                std::array::from_fn(|point| tensors[point][component]),
-                &extrapolation,
-            );
-            for (local, &node) in face.iter().enumerate() {
-                skin_sums[node as usize][component] += nodal[local];
-            }
-        }
-        if let Some(values) = gradients {
-            for row in 0..3 {
-                for column in 0..3 {
-                    let nodal = extrapolate(
-                        std::array::from_fn(|point| values[point][row][column]),
-                        &extrapolation,
+    let skin_posts: Vec<_> = (0..regions.faces.len()).map(|_| OnceLock::new()).collect();
+    for_chunks(regions.faces.len(), 4096, |range| {
+        for skin_index in range {
+            let face = &faces[regions.faces[skin_index]];
+            let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+            let local_displacement: [f64; 18] =
+                std::array::from_fn(|i| displacement[3 * face[i / 3] as usize + i % 3]);
+            let tensors = if let Some((_, skin_quadrature)) = nonlinear {
+                skin_quadrature[skin_index].map(|state| tensor_voigt(state.cauchy))
+            } else {
+                tri6_membrane_stresses(&positions, &local_displacement, &skin_c)
+            };
+            let gradients = nonlinear.map(|(_, skin_quadrature)| {
+                skin_quadrature[skin_index].map(|state| state.deformation_gradient)
+            });
+            let mut maximum = (0.0_f64, [0.0; 3]);
+            for (point, &natural) in TRI6_MEMBRANE_POINTS.iter().enumerate() {
+                let value = von_mises(tensors[point]);
+                if value > maximum.0 {
+                    let shape = tri6_values(natural[0], natural[1]);
+                    maximum = (
+                        value,
+                        std::array::from_fn(|component| {
+                            positions
+                                .iter()
+                                .zip(shape)
+                                .map(|(position, value)| value * position[component])
+                                .sum()
+                        }),
                     );
-                    for (local, node) in face.iter().enumerate() {
-                        skin_gradient_sums[*node as usize][row][column] += nodal[local];
-                    }
                 }
             }
+            let component_values: [[f64; 6]; 6] = std::array::from_fn(|component| {
+                extrapolate(
+                    std::array::from_fn(|point| tensors[point][component]),
+                    &extrapolation,
+                )
+            });
+            let components = std::array::from_fn(|local| {
+                std::array::from_fn(|component| component_values[component][local])
+            });
+            let gradients = gradients.map(|values| {
+                std::array::from_fn(|row| {
+                    std::array::from_fn(|column| {
+                        extrapolate(
+                            std::array::from_fn(|point| values[point][row][column]),
+                            &extrapolation,
+                        )
+                    })
+                })
+            });
+            assert!(
+                skin_posts[skin_index]
+                    .set(SkinPost {
+                        components,
+                        gradients,
+                        max_von_mises: maximum.0,
+                        max_von_mises_at: maximum.1,
+                    })
+                    .is_ok()
+            );
         }
-        for node in face {
-            skin_counts[*node as usize] += 1;
+    });
+    let skin_posts: Vec<_> = skin_posts
+        .into_iter()
+        .map(|post| post.into_inner().unwrap())
+        .collect();
+    for post in &skin_posts {
+        if post.max_von_mises > max_von_mises {
+            max_von_mises = post.max_von_mises;
+            max_von_mises_at = post.max_von_mises_at;
         }
     }
+    let skin_cells: Vec<_> = regions.faces.iter().map(|&index| faces[index]).collect();
+    let colors = color_elements(&skin_cells);
+    let skin_sum_ptr = ColoredPtr::from_slice(&mut skin_sums);
+    let skin_gradient_ptr = ColoredPtr::from_slice(&mut skin_gradient_sums);
+    let skin_count_ptr = ColoredPtr::from_slice(&mut skin_counts);
+    // SAFETY: Faces in one color have no shared nodes and colors run serially.
+    // Every raw access therefore owns its scalar or array slot.
+    scatter_colored(&colors, |skin_index| {
+        let face = &skin_cells[skin_index as usize];
+        let post = &skin_posts[skin_index as usize];
+        for (local, &node) in face.iter().enumerate() {
+            let node = node as usize;
+            unsafe {
+                for (component, &value) in post.components[local].iter().enumerate() {
+                    (*skin_sum_ptr.add(node))[component] += value;
+                }
+                if let Some(values) = &post.gradients {
+                    for (row, values) in values.iter().enumerate() {
+                        for (column, values) in values.iter().enumerate() {
+                            (*skin_gradient_ptr.add(node))[row][column] += values[local];
+                        }
+                    }
+                }
+                *skin_count_ptr.add(node) += 1;
+            }
+        }
+    });
 
     let mut regions_at_nodes = vec![Region::Core; nodes.len()];
-    let mut stress_components = vec![[0.0; 6]; nodes.len()];
-    let mut stress = vec![0.0; nodes.len()];
+    for_chunks_mut(&mut regions_at_nodes, 4096, |start, values| {
+        for (node, region) in values.iter_mut().enumerate() {
+            let node = start + node;
+            *region = if skin_counts[node] > 0 {
+                Region::Skin
+            } else if weights[1][node] > 0.0 {
+                Region::Solid
+            } else {
+                Region::Core
+            };
+        }
+    });
+    let mut nodal_stress = vec![([0.0; 6], 0.0); nodes.len()];
+    for_chunks_mut(&mut nodal_stress, 4096, |start, values| {
+        for (node, (output_components, output_stress)) in values.iter_mut().enumerate() {
+            let node = start + node;
+            if skin_counts[node] > 0 {
+                let components = skin_sums[node].map(|value| value / skin_counts[node] as f64);
+                *output_components = components;
+                *output_stress = von_mises(components).max(0.0);
+                continue;
+            }
+            let region = if weights[1][node] > 0.0 { 1 } else { 0 };
+            let weight = weights[region][node];
+            if weight > 0.0 {
+                let components = component_sums[region][node].map(|value| value / weight);
+                *output_components = components;
+                *output_stress = (sums[region][node] / weight).max(0.0);
+            }
+        }
+    });
+    let (stress_components, stress): (Vec<_>, Vec<_>) = nodal_stress.into_iter().unzip();
     let mut deformation_gradients =
         vec![[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]; gradient_nodes];
-    for node in 0..nodes.len() {
-        if skin_counts[node] > 0 {
-            regions_at_nodes[node] = Region::Skin;
-            stress_components[node] = skin_sums[node].map(|value| value / skin_counts[node] as f64);
-            if nonlinear.is_some() {
-                deformation_gradients[node] = skin_gradient_sums[node]
+    for_chunks_mut(&mut deformation_gradients, 4096, |start, values| {
+        for (node, gradient) in values.iter_mut().enumerate() {
+            let node = start + node;
+            if skin_counts[node] > 0 {
+                *gradient = skin_gradient_sums[node]
                     .map(|row| row.map(|value| value / skin_counts[node] as f64));
+                continue;
             }
-            stress[node] = von_mises(stress_components[node]).max(0.0);
-            continue;
-        }
-        let region = if weights[1][node] > 0.0 { 1 } else { 0 };
-        regions_at_nodes[node] = if region == 1 {
-            Region::Solid
-        } else {
-            Region::Core
-        };
-        let weight = weights[region][node];
-        if weight > 0.0 {
-            stress_components[node] = component_sums[region][node].map(|value| value / weight);
-            if nonlinear.is_some() {
-                deformation_gradients[node] =
-                    gradient_sums[region][node].map(|row| row.map(|value| value / weight));
+            let region = if weights[1][node] > 0.0 { 1 } else { 0 };
+            let weight = weights[region][node];
+            if weight > 0.0 {
+                *gradient = gradient_sums[region][node].map(|row| row.map(|value| value / weight));
             }
-            stress[node] = (sums[region][node] / weight).max(0.0);
         }
-    }
+    });
 
     Post {
         deformation,
@@ -461,6 +629,85 @@ mod tests {
                 "{stress} != {}",
                 result.max_von_mises
             );
+        }
+    }
+
+    #[cfg(feature = "threads")]
+    #[test]
+    fn parallel_post_is_identical_with_one_four_and_eight_threads() {
+        let mut nodes = Vec::new();
+        let mut tets = Vec::new();
+        for index in 0..20_000 {
+            let base = nodes.len() as u32;
+            let x = 2.0 * index as f64;
+            nodes.extend([
+                [x, 0.0, 0.0],
+                [x + 1.0, 0.0, 0.0],
+                [x, 1.0, 0.0],
+                [x, 0.0, 1.0],
+            ]);
+            let mut tet = [0; 10];
+            for (local, node) in tet.iter_mut().take(4).enumerate() {
+                *node = base + local as u32;
+            }
+            for (local, &[a, b]) in EDGES.iter().enumerate() {
+                let position = std::array::from_fn(|component| {
+                    0.5 * (nodes[base as usize + a][component]
+                        + nodes[base as usize + b][component])
+                });
+                nodes.push(position);
+                tet[local + 4] = base + local as u32 + 4;
+            }
+            tets.push(tet);
+        }
+        let faces: Vec<_> = tets
+            .iter()
+            .map(|tet| [tet[0], tet[1], tet[2], tet[4], tet[5], tet[6]])
+            .collect();
+        let regions = SkinRegions {
+            faces: (0..faces.len()).collect(),
+            solid_tets: vec![true; tets.len()],
+        };
+        let displacement: Vec<_> = nodes
+            .iter()
+            .flat_map(|point| {
+                [
+                    0.002 * point[0] + 0.001 * point[1],
+                    -0.001 * point[0] + 0.003 * point[2],
+                    0.0005 * point[1] - 0.002 * point[2],
+                ]
+            })
+            .collect();
+        let run = || {
+            post_process_skin(
+                &nodes,
+                &tets,
+                &faces,
+                &regions,
+                &displacement,
+                [2000.0, 0.3, 0.0],
+                1.0,
+            )
+        };
+        let serial = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap()
+            .install(run);
+        for threads in [4, 8] {
+            let actual = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(run);
+            assert_eq!(actual.deformation, serial.deformation);
+            assert_eq!(actual.stress, serial.stress);
+            assert_eq!(actual.stress_components, serial.stress_components);
+            assert_eq!(actual.regions, serial.regions);
+            assert_eq!(actual.max_deformation, serial.max_deformation);
+            assert_eq!(actual.max_deformation_at, serial.max_deformation_at);
+            assert_eq!(actual.max_von_mises, serial.max_von_mises);
+            assert_eq!(actual.max_von_mises_at, serial.max_von_mises_at);
         }
     }
 

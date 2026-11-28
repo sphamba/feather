@@ -1,42 +1,134 @@
+use std::ops::Range;
+
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::element::inv3;
+use crate::par::map_reduce;
 
 pub(crate) const MOVEMENT_ERROR: &str = "The part can move. Add a support.";
 const CONVERGENCE_ERROR: &str = "The linear solve did not converge.";
+pub(crate) const VECTOR_CHUNK: usize = 4096;
+pub(crate) const DOF_CHUNK: usize = 3 * VECTOR_CHUNK;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct KernelTiming {
+    pub outer_pcg_mat_vec: std::time::Duration,
+    pub chebyshev: std::time::Duration,
+    pub vector_ops: std::time::Duration,
+}
+
+pub(crate) enum TimingKernel {
+    OuterPcgMatVec,
+    Chebyshev,
+    VectorOps,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    static KERNEL_TIMING: std::cell::Cell<KernelTiming> =
+        std::cell::Cell::new(KernelTiming::default());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn timed<T>(kernel: TimingKernel, f: impl FnOnce() -> T) -> T {
+    let started = std::time::Instant::now();
+    let result = f();
+    KERNEL_TIMING.with(|timing| {
+        let mut summary = timing.get();
+        match kernel {
+            TimingKernel::OuterPcgMatVec => summary.outer_pcg_mat_vec += started.elapsed(),
+            TimingKernel::Chebyshev => summary.chebyshev += started.elapsed(),
+            TimingKernel::VectorOps => summary.vector_ops += started.elapsed(),
+        }
+        timing.set(summary);
+    });
+    result
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn timed<T>(_: TimingKernel, f: impl FnOnce() -> T) -> T {
+    f()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn reset_kernel_timing() {
+    KERNEL_TIMING.with(|timing| timing.set(KernelTiming::default()));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn kernel_timing() -> KernelTiming {
+    KERNEL_TIMING.with(std::cell::Cell::get)
+}
+
+pub(crate) fn for_chunks_mut(
+    values: &mut [f64],
+    chunk: usize,
+    f: impl Fn(Range<usize>, &mut [f64]) + Send + Sync,
+) {
+    timed(TimingKernel::VectorOps, || {
+        crate::par::for_chunks_mut(values, chunk, |start, values| {
+            f(start..start + values.len(), values);
+        });
+    });
+}
+
+pub(crate) fn for_chunks_mut2(
+    first: &mut [f64],
+    second: &mut [f64],
+    chunk: usize,
+    f: impl Fn(Range<usize>, &mut [f64], &mut [f64]) + Send + Sync,
+) {
+    timed(TimingKernel::VectorOps, || {
+        crate::par::for_chunks_mut2(first, second, chunk, |start, first, second| {
+            f(start..start + first.len(), first, second);
+        });
+    });
+}
 
 fn project(x: &[f64], projectors: &[[[f64; 3]; 3]]) -> Vec<f64> {
     let mut result = vec![0.0; x.len()];
-    for (node, projector) in projectors.iter().enumerate() {
-        for row in 0..3 {
-            for column in 0..3 {
-                result[3 * node + row] += projector[row][column] * x[3 * node + column];
+    for_chunks_mut(&mut result, DOF_CHUNK, |range, result| {
+        let first_node = range.start / 3;
+        for (local, projector) in projectors[first_node..range.end / 3].iter().enumerate() {
+            for row in 0..3 {
+                for column in 0..3 {
+                    result[3 * local + row] +=
+                        projector[row][column] * x[3 * (first_node + local) + column];
+                }
             }
         }
-    }
+    });
     result
 }
 
 pub(crate) fn project_in_place(x: &mut [f64], projectors: &[[[f64; 3]; 3]]) {
-    for (node, projector) in projectors.iter().enumerate() {
-        let local = [x[3 * node], x[3 * node + 1], x[3 * node + 2]];
-        for row in 0..3 {
-            let mut value = 0.0;
-            for column in 0..3 {
-                value += projector[row][column] * local[column];
+    for_chunks_mut(x, DOF_CHUNK, |range, x| {
+        for (local, projector) in projectors[range.start / 3..range.end / 3]
+            .iter()
+            .enumerate()
+        {
+            let input = [x[3 * local], x[3 * local + 1], x[3 * local + 2]];
+            for row in 0..3 {
+                let mut value = 0.0;
+                for column in 0..3 {
+                    value += projector[row][column] * input[column];
+                }
+                x[3 * local + row] = value;
             }
-            x[3 * node + row] = value;
         }
-    }
+    });
 }
 
 pub(crate) fn dot(x: &[f64], y: &[f64]) -> f64 {
-    crate::par::map_reduce(
-        x.len().min(y.len()),
-        4096,
-        |range| range.map(|i| x[i] * y[i]).sum(),
-        |a, b| a + b,
-    )
-    .unwrap_or(0.0)
+    timed(TimingKernel::VectorOps, || {
+        map_reduce(
+            x.len().min(y.len()),
+            VECTOR_CHUNK,
+            |range| range.map(|i| x[i] * y[i]).sum(),
+            |a, b| a + b,
+        )
+        .unwrap_or(0.0)
+    })
 }
 
 pub trait Preconditioner {
@@ -54,28 +146,44 @@ impl BlockJacobi {
             return Err("Invalid solver input dimensions.".to_string());
         }
         let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        let mut inverses = Vec::with_capacity(matrix.n_nodes());
-        for (node, p) in projectors.iter().enumerate() {
-            let k = matrix
-                .block(node, node)
-                .ok_or_else(|| "The stiffness matrix has no diagonal block.".to_string())?;
-            let mut m = [[0.0; 3]; 3];
-            for row in 0..3 {
-                for column in 0..3 {
-                    for i in 0..3 {
-                        for j in 0..3 {
-                            m[row][column] += p[row][i] * k[i][j] * p[column][j];
+        let inverses = map_reduce(
+            matrix.n_nodes(),
+            VECTOR_CHUNK,
+            |range| {
+                let mut inverses = Vec::with_capacity(range.len());
+                for node in range {
+                    let p = &projectors[node];
+                    let k = matrix
+                        .block(node, node)
+                        .ok_or_else(|| "The stiffness matrix has no diagonal block.".to_string())?;
+                    let mut m = [[0.0; 3]; 3];
+                    for row in 0..3 {
+                        for column in 0..3 {
+                            for i in 0..3 {
+                                for j in 0..3 {
+                                    m[row][column] += p[row][i] * k[i][j] * p[column][j];
+                                }
+                            }
+                            m[row][column] += identity[row][column] - p[row][column];
                         }
                     }
-                    m[row][column] += identity[row][column] - p[row][column];
+                    let inverse = inv3(m);
+                    if !inverse.iter().flatten().all(|value| value.is_finite()) {
+                        return Err(MOVEMENT_ERROR.to_string());
+                    }
+                    inverses.push(inverse);
                 }
-            }
-            let inverse = inv3(m);
-            if !inverse.iter().flatten().all(|value| value.is_finite()) {
-                return Err(MOVEMENT_ERROR.to_string());
-            }
-            inverses.push(inverse);
-        }
+                Ok(inverses)
+            },
+            |a, b| match (a, b) {
+                (Ok(mut a), Ok(mut b)) => {
+                    a.append(&mut b);
+                    Ok(a)
+                }
+                (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+            },
+        )
+        .unwrap_or_else(|| Ok(Vec::new()))?;
         Ok(Self {
             projectors: projectors.to_vec(),
             inverses,
@@ -85,20 +193,23 @@ impl BlockJacobi {
 
 impl Preconditioner for BlockJacobi {
     fn apply(&mut self, r: &[f64], z: &mut [f64]) {
-        z.fill(0.0);
-        for node in 0..self.projectors.len() {
-            let mut local = [0.0; 3];
-            for row in 0..3 {
-                for column in 0..3 {
-                    local[row] += self.inverses[node][row][column] * r[3 * node + column];
+        for_chunks_mut(z, DOF_CHUNK, |range, z| {
+            for node in range.start / 3..range.end / 3 {
+                let mut local = [0.0; 3];
+                for row in 0..3 {
+                    for column in 0..3 {
+                        local[row] += self.inverses[node][row][column] * r[3 * node + column];
+                    }
+                }
+                let local_z = 3 * (node - range.start / 3);
+                z[local_z..local_z + 3].fill(0.0);
+                for row in 0..3 {
+                    for column in 0..3 {
+                        z[local_z + row] += self.projectors[node][row][column] * local[column];
+                    }
                 }
             }
-            for row in 0..3 {
-                for column in 0..3 {
-                    z[3 * node + row] += self.projectors[node][row][column] * local[column];
-                }
-            }
-        }
+        });
     }
 }
 
@@ -163,9 +274,11 @@ pub fn solve_from_with_tolerance(
     let mut residual = b;
     if !initial.is_empty() {
         let matrix_u = matrix.mat_vec(&u);
-        for (value, matrix_u) in residual.iter_mut().zip(matrix_u) {
-            *value -= matrix_u;
-        }
+        for_chunks_mut(&mut residual, VECTOR_CHUNK, |range, residual| {
+            for (value, &matrix_u) in residual.iter_mut().zip(&matrix_u[range]) {
+                *value -= matrix_u;
+            }
+        });
         project_in_place(&mut residual, projectors);
         let relative_residual = dot(&residual, &residual).sqrt() / b_norm;
         if relative_residual < tolerance {
@@ -182,7 +295,9 @@ pub fn solve_from_with_tolerance(
     let max_iterations = (2 * n_dof).max(1000);
 
     for iteration in 1..=max_iterations {
-        matrix.mat_vec_into(&direction, &mut matrix_direction);
+        timed(TimingKernel::OuterPcgMatVec, || {
+            matrix.mat_vec_into(&direction, &mut matrix_direction);
+        });
         let curvature = dot(&direction, &matrix_direction);
         if curvature <= 0.0 {
             return Err(MOVEMENT_ERROR.to_string());
@@ -193,10 +308,13 @@ pub fn solve_from_with_tolerance(
 
         let alpha = rz / curvature;
         old_residual.copy_from_slice(&residual);
-        for i in 0..n_dof {
-            u[i] += alpha * direction[i];
-            residual[i] -= alpha * matrix_direction[i];
-        }
+        for_chunks_mut2(&mut u, &mut residual, VECTOR_CHUNK, |range, u, residual| {
+            for i in 0..u.len() {
+                let index = range.start + i;
+                u[i] += alpha * direction[index];
+                residual[i] -= alpha * matrix_direction[index];
+            }
+        });
         project_in_place(&mut residual, projectors);
         let relative_residual = dot(&residual, &residual).sqrt() / b_norm;
         if relative_residual < tolerance {
@@ -212,16 +330,23 @@ pub fn solve_from_with_tolerance(
 
         preconditioner.apply(&residual, &mut z);
         let next_rz = dot(&residual, &z);
-        let beta = z
-            .iter()
-            .zip(&residual)
-            .zip(&old_residual)
-            .map(|((&z, &r), &old_r)| z * (r - old_r))
-            .sum::<f64>()
+        let beta = map_reduce(
+            n_dof,
+            VECTOR_CHUNK,
+            |range| {
+                range
+                    .map(|i| z[i] * (residual[i] - old_residual[i]))
+                    .sum::<f64>()
+            },
+            |a, b| a + b,
+        )
+        .unwrap_or(0.0)
             / rz;
-        for i in 0..n_dof {
-            direction[i] = z[i] + beta * direction[i];
-        }
+        for_chunks_mut(&mut direction, VECTOR_CHUNK, |range, direction| {
+            for (i, direction) in direction.iter_mut().enumerate() {
+                *direction = z[range.start + i] + beta * *direction;
+            }
+        });
         rz = next_rz;
     }
 
@@ -333,9 +458,12 @@ pub fn solve_nonsymmetric_with_tolerance(
     let mut total_iterations = 0;
     while total_iterations < max_iterations {
         let matrix_u = matrix.mat_vec(&u);
-        for i in 0..n_dof {
-            work[i] = rhs[i] - matrix_u[i];
-        }
+        for_chunks_mut(&mut work, VECTOR_CHUNK, |range, work| {
+            for (i, work) in work.iter_mut().enumerate() {
+                let index = range.start + i;
+                *work = rhs[index] - matrix_u[index];
+            }
+        });
         project_in_place(&mut work, projectors);
         let beta = dot(&work, &work).sqrt();
         if beta / b_norm < tolerance {
@@ -343,9 +471,11 @@ pub fn solve_nonsymmetric_with_tolerance(
             return Ok(u);
         }
         basis[..n_dof].copy_from_slice(&work);
-        for value in &mut basis[..n_dof] {
-            *value /= beta;
-        }
+        for_chunks_mut(&mut basis[..n_dof], VECTOR_CHUNK, |_, basis| {
+            for value in basis {
+                *value /= beta;
+            }
+        });
         transformed.fill(0.0);
         transformed[0] = beta;
         for column in 0..RESTART {
@@ -361,17 +491,21 @@ pub fn solve_nonsymmetric_with_tolerance(
             for row in 0..=column {
                 let h = dot(&work, &basis[row * n_dof..(row + 1) * n_dof]);
                 hessenberg[row * RESTART + column] = h;
-                for i in 0..n_dof {
-                    work[i] -= h * basis[row * n_dof + i];
-                }
+                for_chunks_mut(&mut work, VECTOR_CHUNK, |range, work| {
+                    for (i, work) in work.iter_mut().enumerate() {
+                        *work -= h * basis[row * n_dof + range.start + i];
+                    }
+                });
             }
             let next = dot(&work, &work).sqrt();
             hessenberg[(column + 1) * RESTART + column] = next;
             if next > 0.0 {
                 let next_basis = &mut basis[(column + 1) * n_dof..(column + 2) * n_dof];
-                for i in 0..n_dof {
-                    next_basis[i] = work[i] / next;
-                }
+                for_chunks_mut(next_basis, VECTOR_CHUNK, |range, next_basis| {
+                    for (value, &work) in next_basis.iter_mut().zip(&work[range]) {
+                        *value = work / next;
+                    }
+                });
             }
             for row in 0..column {
                 let a = hessenberg[row * RESTART + column];
@@ -405,11 +539,13 @@ pub fn solve_nonsymmetric_with_tolerance(
                     }
                     coefficients[row] = value / hessenberg[row * RESTART + row];
                 }
-                for row in 0..=column {
-                    for i in 0..n_dof {
-                        u[i] += coefficients[row] * directions[row * n_dof + i];
+                for_chunks_mut(&mut u, VECTOR_CHUNK, |range, u| {
+                    for row in 0..=column {
+                        for i in 0..u.len() {
+                            u[i] += coefficients[row] * directions[row * n_dof + range.start + i];
+                        }
                     }
-                }
+                });
                 if relative_residual < tolerance {
                     progress(total_iterations, relative_residual);
                     return Ok(project(&u, projectors));
@@ -510,6 +646,39 @@ mod tests {
                 .unwrap();
             assert_eq!(dot(&x, &y), expected);
         }
+    }
+
+    #[cfg(feature = "threads")]
+    #[test]
+    fn projection_and_block_jacobi_are_identical_across_thread_counts() {
+        let n = 20_001;
+        let matrix = BsrMatrix {
+            n,
+            row_offsets: (0..=n).collect(),
+            columns: (0..n).collect(),
+            values: (0..n)
+                .map(|_| [[4.0, 0.2, 0.1], [0.2, 3.0, -0.1], [0.1, -0.1, 2.0]])
+                .collect(),
+        };
+        let projectors = vec![[[0.5, 0.0, -0.5], [0.0, 1.0, 0.0], [-0.5, 0.0, 0.5]]; n];
+        let input: Vec<_> = (0..3 * n).map(|i| (i % 101) as f64 / 17.0 - 2.0).collect();
+        let run = |threads| {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            pool.install(|| {
+                let mut jacobi = BlockJacobi::new(&matrix, &projectors).unwrap();
+                let mut projected = input.clone();
+                project_in_place(&mut projected, &projectors);
+                let mut output = vec![0.0; input.len()];
+                jacobi.apply(&projected, &mut output);
+                (jacobi.inverses, projected, output)
+            })
+        };
+        let one = run(1);
+        assert_eq!(one, run(4));
+        assert_eq!(one, run(8));
     }
 
     #[test]
