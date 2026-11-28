@@ -1,9 +1,17 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use feather_core::fem::loads::Load;
+use feather_core::fem::solve_linear;
+use feather_core::fem::supports::Supports;
 use feather_core::geometry::Geometry;
+use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::simplify::simplify;
 use feather_core::mesh::features::check;
-use feather_core::mesh::{Params, TetMesh};
+use feather_core::mesh::quality::report;
+use feather_core::mesh::stuff::volume as tet_volume;
+use feather_core::mesh::tet10::tet10;
+use feather_core::mesh::{Params, TetMesh, boundary_triangles, mesh as make_mesh};
 use feather_core::stl::{Mesh, orient, parse};
 
 fn polyhedron(faces: Vec<Vec<[f64; 3]>>) -> Geometry {
@@ -313,4 +321,417 @@ fn bracket_simplifies_and_meshes() {
         assert!(!after.tets.is_empty());
         eprintln!("bracket size {size}: {} tets", after.tets.len());
     }
+}
+
+fn check_oriented_closed_edges(name: &str, triangles: &[[u32; 3]]) {
+    let mut edges: BTreeMap<(u32, u32), Vec<bool>> = BTreeMap::new();
+    for tri in triangles {
+        for k in 0..3 {
+            let (a, b) = (tri[k], tri[(k + 1) % 3]);
+            edges.entry((a.min(b), a.max(b))).or_default().push(a < b);
+        }
+    }
+    for (edge, directions) in edges {
+        assert_eq!(
+            directions.len(),
+            2,
+            "{name}: surface edge {edge:?} does not have two incident triangles"
+        );
+        assert_ne!(
+            directions[0], directions[1],
+            "{name}: surface edge {edge:?} has inconsistent orientation"
+        );
+    }
+}
+
+// Coverage ceiling: adjacent-triangle overlap needs exact predicates as the upgrade path.
+fn check_self_intersections(name: &str, geometry: &Geometry) {
+    let bvh = Bvh::new(&geometry.mesh);
+    for (id, source) in geometry.mesh.triangles.iter().enumerate() {
+        for k in 0..3 {
+            let a = geometry.mesh.vertices[source[k] as usize];
+            let b = geometry.mesh.vertices[source[(k + 1) % 3] as usize];
+            for (_, hit) in bvh.segment_hits(&geometry.mesh, a, b) {
+                let target = geometry.mesh.triangles[hit as usize];
+                if source.iter().any(|node| target.contains(node)) {
+                    continue;
+                }
+                panic!(
+                    "{name}: triangle intersection, edge of {id} {source:?} hits {hit} {target:?}"
+                );
+            }
+        }
+    }
+}
+
+fn check_surface(name: &str, geometry: &Geometry) {
+    check_oriented_closed_edges(name, &geometry.mesh.triangles);
+    check_self_intersections(name, geometry);
+}
+
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|text| (*text).into()))
+        .unwrap_or_else(|| "unknown panic".into())
+}
+
+#[test]
+fn self_intersection_check_rejects_crossing_triangles() {
+    let geometry = Geometry::from_mesh(Mesh {
+        vertices: vec![
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [0.5, 0.5, -1.0],
+            [0.5, 0.5, 1.0],
+            [0.5, 2.0, 0.0],
+        ],
+        triangles: vec![[0, 1, 2], [3, 4, 5]],
+    });
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        check_self_intersections("negative control", &geometry);
+    }));
+    let message = panic_message(result.expect_err("crossing triangles must be rejected"));
+    assert!(message.contains("triangle intersection"), "{message}");
+}
+
+fn check_mesh(name: &str, geometry: &Geometry, mesh: &TetMesh) {
+    assert!(!mesh.tets.is_empty(), "{name}: mesh has no tets");
+    for tet in &mesh.tets {
+        assert!(
+            tet_volume(tet.map(|node| mesh.nodes[node as usize])) > 0.0,
+            "{name}: nonpositive tet {tet:?}"
+        );
+    }
+    let params = Params::default();
+    let quality = report(&mesh.nodes, &mesh.tets);
+    let stl_volume = volume(geometry).abs();
+    let volume_error = (quality.volume - stl_volume).abs() / stl_volume;
+    eprintln!(
+        "{name}: nodes={} tets={} dihedral={:.6}..{:.6} volume_error={:.6}%",
+        mesh.nodes.len(),
+        mesh.tets.len(),
+        quality.min_dihedral,
+        quality.max_dihedral,
+        100.0 * volume_error
+    );
+    assert!(
+        quality.min_dihedral > params.theta_reject,
+        "{name}: min dihedral {} <= {}",
+        quality.min_dihedral,
+        params.theta_reject
+    );
+    assert!(
+        quality.max_dihedral < 180.0 - params.theta_reject,
+        "{name}: max dihedral {} >= {}",
+        quality.max_dihedral,
+        180.0 - params.theta_reject
+    );
+
+    assert!(stl_volume > 0.0, "{name}: nonpositive STL volume");
+    assert!(
+        volume_error <= 0.01,
+        "{name}: mesh volume error {:.6}% > 1%",
+        100.0 * volume_error
+    );
+
+    let mut incidence: BTreeMap<[u32; 3], Vec<[u32; 3]>> = BTreeMap::new();
+    for &[a, b, c, d] in &mesh.tets {
+        for face in [[a, c, b], [a, b, d], [b, c, d], [a, d, c]] {
+            let mut key = face;
+            key.sort_unstable();
+            incidence.entry(key).or_default().push(face);
+        }
+    }
+    let mut boundary = Vec::new();
+    for (key, faces) in incidence {
+        assert!(
+            faces.len() == 1 || faces.len() == 2,
+            "{name}: tet face {key:?} has {} incident tets",
+            faces.len()
+        );
+        if faces.len() == 2 {
+            for k in 0..3 {
+                let (a, b) = (faces[0][k], faces[0][(k + 1) % 3]);
+                assert!(
+                    (0..3).any(|j| faces[1][j] == b && faces[1][(j + 1) % 3] == a),
+                    "{name}: internal tet face {key:?} has inconsistent orientation"
+                );
+            }
+        } else {
+            boundary.push(faces[0]);
+        }
+    }
+    check_oriented_closed_edges(name, &boundary);
+    assert_eq!(boundary, boundary_triangles(&mesh.tets));
+
+    assert_eq!(mesh.boundary_face_ids.len(), boundary.len());
+    let present: BTreeSet<u32> = mesh.boundary_face_ids.iter().copied().collect();
+    for face in 0..geometry.faces.len() as u32 {
+        assert!(
+            present.contains(&face),
+            "{name}: Geometry face {face} is absent"
+        );
+    }
+    let bvh = Bvh::new(&geometry.mesh);
+    for (triangle, &id) in boundary.iter().zip(&mesh.boundary_face_ids) {
+        assert!((id as usize) < geometry.faces.len());
+        let center = [0, 1, 2].map(|axis| {
+            triangle
+                .iter()
+                .map(|&node| mesh.nodes[node as usize][axis])
+                .sum::<f64>()
+                / 3.0
+        });
+        let closest = bvh.closest(&geometry.mesh, center);
+        assert_eq!(
+            id, geometry.triangle_face[closest.2 as usize],
+            "{name}: closest-triangle tag mismatch"
+        );
+    }
+    eprintln!("{name}: closest tags cover all {} faces", present.len());
+}
+
+fn diagnose_case(name: &str, original: &Geometry, size: f64) -> (Geometry, TetMesh, TetMesh) {
+    check_surface(&format!("{name} original surface"), original);
+    let simplified = simplify(original, size).unwrap();
+    check_surface(&format!("{name} simplified surface"), &simplified);
+    assert!(
+        check(&simplified).is_ok(),
+        "{name}: invalid simplified features"
+    );
+    assert!(
+        simplified.faces.len() <= original.faces.len(),
+        "{name}: faces increased {} -> {}",
+        original.faces.len(),
+        simplified.faces.len()
+    );
+    assert!(
+        simplified.edges.len() <= original.edges.len(),
+        "{name}: edges increased {} -> {}",
+        original.edges.len(),
+        simplified.edges.len()
+    );
+    assert!(
+        simplified.vertices.len() <= original.vertices.len(),
+        "{name}: vertices increased {} -> {}",
+        original.vertices.len(),
+        simplified.vertices.len()
+    );
+    let geometry_error = (volume(&simplified) / volume(original) - 1.0).abs();
+    assert!(
+        geometry_error <= 0.01,
+        "{name}: Geometry volume error {:.6}% > 1%",
+        100.0 * geometry_error
+    );
+    eprintln!(
+        "{name}: features faces={}->{} edges={}->{} vertices={}->{} Geometry_volume_error={:.6}%",
+        original.faces.len(),
+        simplified.faces.len(),
+        original.edges.len(),
+        simplified.edges.len(),
+        original.vertices.len(),
+        simplified.vertices.len(),
+        100.0 * geometry_error
+    );
+
+    let before_result = make_mesh(original, &Params::default(), None, &mut |_, _| {});
+    let after_result = make_mesh(&simplified, &Params::default(), None, &mut |_, _| {});
+    let mut failures = Vec::new();
+    let before = match before_result {
+        Ok(mesh) => Some(mesh),
+        Err(error) => {
+            failures.push(format!("{name}: original meshing failed: {error}"));
+            None
+        }
+    };
+    let after = match after_result {
+        Ok(mesh) => Some(mesh),
+        Err(error) => {
+            failures.push(format!("{name}: simplified meshing failed: {error}"));
+            None
+        }
+    };
+    if let Some(mesh) = &before
+        && let Err(payload) = catch_unwind(AssertUnwindSafe(|| {
+            check_mesh(&format!("{name} original mesh"), original, mesh);
+        }))
+    {
+        failures.push(panic_message(payload));
+    }
+    if let Some(mesh) = &after
+        && let Err(payload) = catch_unwind(AssertUnwindSafe(|| {
+            check_mesh(&format!("{name} simplified mesh"), &simplified, mesh);
+        }))
+    {
+        failures.push(panic_message(payload));
+    }
+    if let (Some(before), Some(after)) = (&before, &after) {
+        let surface_changed = simplified.mesh.vertices != original.mesh.vertices
+            || simplified.mesh.triangles != original.mesh.triangles;
+        if surface_changed && after.nodes.len() > before.nodes.len() {
+            failures.push(format!(
+                "{name}: surface changed and mesh nodes increased {} -> {}",
+                before.nodes.len(),
+                after.nodes.len()
+            ));
+        } else if !surface_changed {
+            eprintln!(
+                "{name}: unchanged STL mesh nodes {} -> {}. Changed face IDs and unstructured refinement do not make node count monotonic",
+                before.nodes.len(),
+                after.nodes.len()
+            );
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{name}: mesh diagnosis failed:\n{}",
+        failures.join("\n")
+    );
+    (simplified, before.unwrap(), after.unwrap())
+}
+
+fn solve(name: &str, geometry: &Geometry, linear: &TetMesh) {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for point in &geometry.mesh.vertices {
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(point[axis]);
+            hi[axis] = hi[axis].max(point[axis]);
+        }
+    }
+    let axis = (0..3)
+        .max_by(|&a, &b| (hi[a] - lo[a]).total_cmp(&(hi[b] - lo[b])))
+        .unwrap();
+    let centers: Vec<[f64; 3]> = geometry
+        .faces
+        .iter()
+        .map(|face| {
+            let mut center = [0.0; 3];
+            let mut count = 0;
+            for &triangle in &face.triangles {
+                for point in geometry.mesh.triangles[triangle as usize]
+                    .map(|node| geometry.mesh.vertices[node as usize])
+                {
+                    for component in 0..3 {
+                        center[component] += point[component];
+                    }
+                    count += 1;
+                }
+            }
+            center.map(|value| value / count as f64)
+        })
+        .collect();
+    let fixed = (0..centers.len())
+        .min_by(|&a, &b| centers[a][axis].total_cmp(&centers[b][axis]))
+        .unwrap() as u32;
+    let loaded = (0..centers.len())
+        .max_by(|&a, &b| centers[a][axis].total_cmp(&centers[b][axis]))
+        .unwrap() as u32;
+    let mut force = [0.0; 3];
+    force[axis] = 10.0;
+    let fe = tet10(linear, geometry, &Bvh::new(&geometry.mesh));
+    let displacement = solve_linear(
+        &fe.nodes,
+        &fe.tets,
+        &fe.faces,
+        &fe.face_ids,
+        &fe.locks,
+        Some(geometry),
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &Supports {
+            fixed_faces: vec![fixed],
+            ..Supports::default()
+        },
+        &[Load::Force {
+            faces: vec![loaded],
+            f: force,
+        }],
+        &mut |_, _, _| {},
+    )
+    .unwrap_or_else(|error| panic!("{name}: solve failed: {error}"));
+    assert!(
+        displacement.iter().all(|value| value.is_finite()),
+        "{name}: nonfinite displacement"
+    );
+    eprintln!(
+        "{name}: solve passed, axis={axis} fixed={fixed} loaded={loaded} max_u={:.6e}",
+        displacement
+            .iter()
+            .map(|value| value.abs())
+            .fold(0.0, f64::max)
+    );
+}
+
+#[test]
+fn cube_ascii_original_and_simplified_mesh_and_solve() {
+    let original =
+        Geometry::from_mesh(parse(include_bytes!("../../../assets/cube_ascii.stl")).unwrap());
+    let (simplified, before, after) = diagnose_case("cube_ascii 0.01", &original, 0.01);
+    solve("cube_ascii original", &original, &before);
+    solve("cube_ascii simplified", &simplified, &after);
+}
+
+fn asset(name: &str) -> &'static [u8] {
+    match name {
+        "bracket" => include_bytes!("../../../assets/bracket.stl"),
+        "cube_ascii" => include_bytes!("../../../assets/cube_ascii.stl"),
+        "cylinder" => include_bytes!("../../../assets/cylinder.stl"),
+        "thin_plate" => include_bytes!("../../../assets/thin_plate.stl"),
+        "wedge" => include_bytes!("../../../assets/wedge.stl"),
+        "teardrop" => include_bytes!("../../../assets/teardrop.stl"),
+        _ => unreachable!(),
+    }
+}
+
+// Run: CARGO_TARGET_DIR=/home/phamba/repos/feather/target-sm cargo test --release --test simplify exhaustive_diagnostics -- --ignored --nocapture
+#[test]
+#[ignore = "release diagnostics: bracket 0.1 no elements, teardrop volume over 1%, thin-chamfer original no elements, thin-wall post-separation quality"]
+fn exhaustive_diagnostics() {
+    let mut cases = Vec::new();
+    for name in [
+        "bracket",
+        "cube_ascii",
+        "cylinder",
+        "thin_plate",
+        "wedge",
+        "teardrop",
+    ] {
+        let original = Geometry::from_mesh(parse(asset(name)).unwrap());
+        for size in [0.01, 0.1] {
+            cases.push((format!("{name} {size}"), original.clone(), size));
+        }
+    }
+    cases.extend([
+        ("thin_chamfer_cube 0.01".into(), thin_chamfer_cube(), 0.01),
+        ("cut_corner_cube 0.01".into(), cut_corner_cube(), 0.01),
+        ("plate_with_hole 0.01".into(), plate_with_hole(), 0.01),
+        ("cuboid 0.01".into(), cuboid(2.0, 1.0, 0.5), 0.01),
+        (
+            "thin_wall 0.01".into(),
+            cuboid(1.0, 1.0, (0.00005_f64 / (1.0 - 0.000025)).sqrt()),
+            0.01,
+        ),
+    ]);
+    let mut failures = Vec::new();
+    for (name, original, size) in cases {
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            diagnose_case(&name, &original, size);
+        }));
+        match outcome {
+            Ok(_) => eprintln!("CASE PASS {name}"),
+            Err(payload) => {
+                let message = panic_message(payload);
+                eprintln!("CASE FAIL {name}: {message}");
+                failures.push(format!("{name}: {message}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "diagnostic failures:\n{}",
+        failures.join("\n")
+    );
 }
