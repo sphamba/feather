@@ -1,18 +1,30 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use feather_core::fem::loads::Load;
-use feather_core::fem::post::post_process;
+use feather_core::fem::assembly::BsrMatrix;
+use feather_core::fem::elastic::isotropic_d;
+use feather_core::fem::loads::{Load, load_vector};
+use feather_core::fem::post::{Post, post_process};
 use feather_core::fem::solve_linear;
-use feather_core::fem::supports::Supports;
+use feather_core::fem::supports::{Supports, projectors};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
-use feather_core::mesh::tet10::tet10;
+use feather_core::mesh::tet10::{Tet10Mesh, tet10};
 use feather_core::mesh::{Mesher, Params, mesh};
+use feather_core::solver::pcg::{self, BlockJacobi, Preconditioner};
+use feather_core::solver::pmg::Multigrid;
 use feather_core::stl::parse;
 
-#[test]
-fn bracket_mesh_tet10_linear_solve_and_post_process() {
-    let started = Instant::now();
+struct BracketCase {
+    geometry: Geometry,
+    fe: Tet10Mesh,
+    linear_tets: usize,
+    fixed: u32,
+    loaded: u32,
+    axis: usize,
+    force: [f64; 3],
+}
+
+fn bracket_case() -> BracketCase {
     let geometry = Geometry::from_mesh(
         parse(include_bytes!("../../../assets/bracket.stl")).expect("valid bracket STL"),
     );
@@ -76,6 +88,134 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
     .unwrap();
     let bvh = Bvh::new(&geometry.mesh);
     let fe = tet10(&linear, &geometry, &bvh);
+    BracketCase {
+        geometry,
+        linear_tets: linear.tets.len(),
+        fe,
+        fixed,
+        loaded,
+        axis,
+        force,
+    }
+}
+
+struct SolveTiming {
+    setup: Duration,
+    solve: Duration,
+    coarse: Duration,
+    iterations: usize,
+}
+
+fn benchmark_solve(case: &BracketCase, multigrid: bool) -> (Vec<f64>, SolveTiming) {
+    let material = [2000.0, 0.3, 0.0];
+    let supports = Supports {
+        fixed_faces: vec![case.fixed],
+        ..Supports::default()
+    };
+    let loads = [Load::Force {
+        faces: vec![case.loaded],
+        f: case.force,
+    }];
+    let setup_started = Instant::now();
+    let matrix = BsrMatrix::assemble(&case.fe.nodes, &case.fe.tets, &isotropic_d(2000.0, 0.3));
+    let f = load_vector(
+        &case.fe.nodes,
+        &case.fe.tets,
+        &case.fe.faces,
+        &case.fe.face_ids,
+        material[2],
+        [0.0; 3],
+        &loads,
+    );
+    let projectors = projectors(
+        &case.fe.nodes,
+        &case.fe.faces,
+        &case.fe.face_ids,
+        &case.fe.locks,
+        Some(&case.geometry),
+        &supports,
+    );
+    let mut multigrid_preconditioner = None;
+    let mut jacobi_preconditioner = None;
+    let preconditioner: &mut dyn Preconditioner = if multigrid {
+        multigrid_preconditioner
+            .insert(Multigrid::new(&matrix, &case.fe.tets, &projectors).expect("multigrid setup"))
+    } else {
+        jacobi_preconditioner
+            .insert(BlockJacobi::new(&matrix, &projectors).expect("block Jacobi setup"))
+    };
+    let setup = setup_started.elapsed();
+    let mut iterations = 0;
+    let solve_started = Instant::now();
+    let u = pcg::solve(
+        &matrix,
+        &f,
+        &projectors,
+        preconditioner,
+        &mut |iteration, _| iterations = iteration,
+    )
+    .expect("benchmark solve");
+    let solve = solve_started.elapsed();
+    let coarse = multigrid_preconditioner
+        .map(|preconditioner| preconditioner.coarse_time())
+        .unwrap_or_default();
+    (
+        u,
+        SolveTiming {
+            setup,
+            solve,
+            coarse,
+            iterations,
+        },
+    )
+}
+
+fn report_benchmark(case: &BracketCase, name: &str, u: &[f64], timing: &SolveTiming) -> Post {
+    let result = post_process(&case.fe.nodes, &case.fe.tets, u, [2000.0, 0.3, 0.0]);
+    let milliseconds = |duration: Duration| 1000.0 * duration.as_secs_f64();
+    eprintln!(
+        "bracket preconditioner={name} dofs={} iterations={} setup_ms={:.2} solve_ms={:.2} coarse_ms={:.2} coarse_share={:.1}% max_u={:.12} max_mises={:.12}",
+        u.len(),
+        timing.iterations,
+        milliseconds(timing.setup),
+        milliseconds(timing.solve),
+        milliseconds(timing.coarse),
+        100.0 * timing.coarse.as_secs_f64() / timing.solve.as_secs_f64(),
+        result.max_deformation,
+        result.max_von_mises,
+    );
+    result
+}
+
+#[test]
+#[ignore = "release benchmark"]
+fn release_benchmark() {
+    let case = bracket_case();
+    let (u, timing) = benchmark_solve(&case, false);
+    let reference = report_benchmark(&case, "block-jacobi", &u, &timing);
+    let (u, timing) = benchmark_solve(&case, true);
+    let result = report_benchmark(&case, "multigrid", &u, &timing);
+    assert!(
+        (result.max_deformation - reference.max_deformation).abs()
+            <= 0.005 * reference.max_deformation
+    );
+    assert!(
+        (result.max_von_mises - reference.max_von_mises).abs() <= 0.005 * reference.max_von_mises
+    );
+}
+
+#[test]
+fn bracket_mesh_tet10_linear_solve_and_post_process() {
+    let started = Instant::now();
+    let BracketCase {
+        geometry,
+        fe,
+        linear_tets,
+        fixed,
+        loaded,
+        axis,
+        force,
+    } = bracket_case();
     let supports = Supports {
         fixed_faces: vec![fixed],
         ..Supports::default()
@@ -101,7 +241,7 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
     )
     .unwrap();
     const BLOCK_JACOBI_ITERATIONS: usize = 997;
-    const EXPECTED_ITERATIONS: usize = 44;
+    const EXPECTED_ITERATIONS: usize = 55;
     assert!(5 * iterations < BLOCK_JACOBI_ITERATIONS);
     assert!(
         50 * iterations.abs_diff(EXPECTED_ITERATIONS) <= EXPECTED_ITERATIONS,
@@ -138,7 +278,7 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
     );
     eprintln!(
         "bracket: fixed face {fixed}, loaded face {loaded}, axis {axis}, {} TET4, {} TET10 nodes, {iterations} iterations, max |u|={} mm, max Mises={} MPa, {:?}",
-        linear.tets.len(),
+        linear_tets,
         fe.nodes.len(),
         result.max_deformation,
         result.max_von_mises,

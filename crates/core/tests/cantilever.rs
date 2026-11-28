@@ -1,15 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use feather_core::fem::{
     assembly::BsrMatrix,
     elastic::isotropic_d,
     loads::{Load, load_vector},
-    post::post_process,
+    post::{Post, post_process},
     solve_linear,
-    supports::Supports,
+    supports::{Supports, projectors},
 };
 use feather_core::mesh::{Lock, boundary_triangles};
+use feather_core::solver::pcg::{self, BlockJacobi, Preconditioner};
+use feather_core::solver::pmg::Multigrid;
 
 const L: f64 = 100.0;
 const B: f64 = 10.0;
@@ -185,6 +187,126 @@ fn structured_box(nz: usize) -> Mesh {
     }
 }
 
+struct SolveTiming {
+    setup: Duration,
+    solve: Duration,
+    coarse: Duration,
+    iterations: usize,
+}
+
+fn benchmark_solve(mesh: &Mesh, multigrid: bool) -> (Vec<f64>, SolveTiming) {
+    let material = [E, NU, 0.0];
+    let loads = [Load::Force {
+        faces: vec![1],
+        f: FORCE,
+    }];
+    let supports = Supports {
+        fixed_faces: vec![0],
+        ..Supports::default()
+    };
+    let setup_started = Instant::now();
+    let matrix = BsrMatrix::assemble(&mesh.nodes, &mesh.tets, &isotropic_d(E, NU));
+    let f = load_vector(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        material[2],
+        [0.0; 3],
+        &loads,
+    );
+    let projectors = projectors(
+        &mesh.nodes,
+        &mesh.faces,
+        &mesh.face_ids,
+        &[],
+        None,
+        &supports,
+    );
+    let mut multigrid_preconditioner = None;
+    let mut jacobi_preconditioner = None;
+    let preconditioner: &mut dyn Preconditioner = if multigrid {
+        multigrid_preconditioner
+            .insert(Multigrid::new(&matrix, &mesh.tets, &projectors).expect("multigrid setup"))
+    } else {
+        jacobi_preconditioner
+            .insert(BlockJacobi::new(&matrix, &projectors).expect("block Jacobi setup"))
+    };
+    let setup = setup_started.elapsed();
+    let mut iterations = 0;
+    let solve_started = Instant::now();
+    let u = pcg::solve(
+        &matrix,
+        &f,
+        &projectors,
+        preconditioner,
+        &mut |iteration, _| iterations = iteration,
+    )
+    .expect("benchmark solve");
+    let solve = solve_started.elapsed();
+    let coarse = multigrid_preconditioner
+        .map(|preconditioner| preconditioner.coarse_time())
+        .unwrap_or_default();
+    (
+        u,
+        SolveTiming {
+            setup,
+            solve,
+            coarse,
+            iterations,
+        },
+    )
+}
+
+fn report_benchmark(nz: usize, mesh: &Mesh, name: &str, u: &[f64], timing: &SolveTiming) -> Post {
+    let result = post_process(&mesh.nodes, &mesh.tets, u, [E, NU, 0.0]);
+    let milliseconds = |duration: Duration| 1000.0 * duration.as_secs_f64();
+    eprintln!(
+        "nz={nz} preconditioner={name} dofs={} iterations={} setup_ms={:.2} solve_ms={:.2} coarse_ms={:.2} coarse_share={:.1}% max_u={:.12} max_mises={:.12}",
+        u.len(),
+        timing.iterations,
+        milliseconds(timing.setup),
+        milliseconds(timing.solve),
+        milliseconds(timing.coarse),
+        100.0 * timing.coarse.as_secs_f64() / timing.solve.as_secs_f64(),
+        result.max_deformation,
+        result.max_von_mises,
+    );
+    result
+}
+
+#[test]
+#[ignore = "release benchmark"]
+fn release_benchmark() {
+    let cases = std::env::var("CANTILEVER_NZ")
+        .map(|nz| vec![nz.parse::<usize>().unwrap()])
+        .unwrap_or_else(|_| vec![1, 2, 4, 9]);
+    let selected = std::env::var("CANTILEVER_PRECONDITIONER").unwrap_or_default();
+    for nz in cases {
+        let mesh = structured_box(nz);
+        let mut reference = None;
+        if selected != "multigrid" {
+            let (u, timing) = benchmark_solve(&mesh, false);
+            let result = report_benchmark(nz, &mesh, "block-jacobi", &u, &timing);
+            reference = Some(result);
+        }
+        if selected != "block-jacobi" {
+            let (u, timing) = benchmark_solve(&mesh, true);
+            let result = report_benchmark(nz, &mesh, "multigrid", &u, &timing);
+            if let Some(reference) = reference {
+                assert!(
+                    (result.max_deformation - reference.max_deformation).abs()
+                        <= 0.005 * reference.max_deformation
+                );
+                assert!(
+                    (result.max_von_mises - reference.max_von_mises).abs()
+                        <= 0.005 * reference.max_von_mises
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn timoshenko_cantilever_convergence_and_reactions() {
     let material = [E, NU, 0.0];
@@ -211,8 +333,8 @@ fn timoshenko_cantilever_convergence_and_reactions() {
         block_jacobi_max_von_mises,
     ) in [
         (1, 324, 15, 1.9722600182735306, 4.121305688801805),
-        (2, 626, 19, 1.9988949128111637, 5.170433399411985),
-        (4, 1241, 38, 2.005036238449227, 5.7533070389616325),
+        (2, 626, 18, 1.9988949128111637, 5.170433399411985),
+        (4, 1241, 42, 2.005036238449227, 5.7533070389616325),
     ] {
         let mesh = structured_box(nz);
         let locks = vec![Lock::Free; mesh.nodes.len()];

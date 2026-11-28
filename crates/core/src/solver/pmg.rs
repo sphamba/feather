@@ -3,6 +3,12 @@ use crate::solver::chebyshev::{Chebyshev, lambda_max};
 use crate::solver::pcg::{BlockJacobi, MOVEMENT_ERROR, Preconditioner, dot, project_in_place};
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+const COARSE_LIMIT: usize = 150;
+const COARSE_TOLERANCE: f64 = 1e-2;
+const CHEBYSHEV_DEGREE: usize = 2;
+const SMOOTHING_STEPS: usize = 2;
+const SPECTRUM_LOWER: f64 = 0.3;
+const SPECTRUM_UPPER: f64 = 1.1;
 
 type Block = [[f64; 3]; 3];
 
@@ -224,7 +230,8 @@ pub struct Multigrid<'a> {
     coarse_preconditioned: Vec<f64>,
     coarse_direction: Vec<f64>,
     coarse_matrix_direction: Vec<f64>,
-    coarse_limit: usize,
+    #[cfg(not(target_arch = "wasm32"))]
+    coarse_time: std::time::Duration,
 }
 
 impl<'a> Multigrid<'a> {
@@ -251,9 +258,9 @@ impl<'a> Multigrid<'a> {
             matrix,
             projectors,
             fine_jacobi,
-            2,
-            0.1 * lambda,
-            1.1 * lambda,
+            CHEBYSHEV_DEGREE,
+            SPECTRUM_LOWER * lambda,
+            SPECTRUM_UPPER * lambda,
         );
         let n_fine = 3 * matrix.n_nodes();
         let n_coarse = 3 * n_corners;
@@ -271,7 +278,8 @@ impl<'a> Multigrid<'a> {
             coarse_preconditioned: vec![0.0; n_coarse],
             coarse_direction: vec![0.0; n_coarse],
             coarse_matrix_direction: vec![0.0; n_coarse],
-            coarse_limit: 150,
+            #[cfg(not(target_arch = "wasm32"))]
+            coarse_time: std::time::Duration::ZERO,
         })
     }
 
@@ -288,7 +296,7 @@ impl<'a> Multigrid<'a> {
             .copy_from_slice(&self.coarse_preconditioned);
         let mut rz = dot(&self.coarse_residual, &self.coarse_preconditioned);
 
-        for iteration in 0..self.coarse_limit {
+        for iteration in 0..COARSE_LIMIT {
             self.coarse
                 .mat_vec_into(&self.coarse_direction, &mut self.coarse_matrix_direction);
             let curvature = dot(&self.coarse_direction, &self.coarse_matrix_direction);
@@ -306,8 +314,8 @@ impl<'a> Multigrid<'a> {
             );
             let relative_residual =
                 dot(&self.coarse_residual, &self.coarse_residual).sqrt() / rhs_norm;
-            if relative_residual < 1e-2
-                || iteration + 1 == self.coarse_limit
+            if relative_residual < COARSE_TOLERANCE
+                || iteration + 1 == COARSE_LIMIT
                 || !relative_residual.is_finite()
             {
                 break;
@@ -325,10 +333,17 @@ impl<'a> Multigrid<'a> {
     }
 }
 
+impl Multigrid<'_> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn coarse_time(&self) -> std::time::Duration {
+        self.coarse_time
+    }
+}
+
 impl Preconditioner for Multigrid<'_> {
     fn apply(&mut self, r: &[f64], z: &mut [f64]) {
         z.fill(0.0);
-        for _ in 0..2 {
+        for _ in 0..SMOOTHING_STEPS {
             self.smoother.smooth(self.matrix, r, z);
         }
         self.matrix.mat_vec_into(z, &mut self.fine_residual);
@@ -337,13 +352,19 @@ impl Preconditioner for Multigrid<'_> {
         }
         self.transfer
             .restrict(&self.fine_residual, &mut self.coarse_rhs);
+        #[cfg(not(target_arch = "wasm32"))]
+        let coarse_started = std::time::Instant::now();
         self.coarse_solve();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.coarse_time += coarse_started.elapsed();
+        }
         self.transfer
             .prolong(&self.coarse_solution, &mut self.fine_residual);
         for (value, correction) in z.iter_mut().zip(&self.fine_residual) {
             *value += *correction;
         }
-        for _ in 0..2 {
+        for _ in 0..SMOOTHING_STEPS {
             self.smoother.smooth(self.matrix, r, z);
         }
         project_in_place(z, &self.projectors);
