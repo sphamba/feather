@@ -219,6 +219,10 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 - [ ] Export a PNG image of the view.
 - [ ] Export the results as a VTU file for ParaView (advanced).
 
+### 9.5 Refine simulation
+
+- [ ] A "Refine simulation" button at the end of the results. It makes a mesh with about 2 × the DOFs, finer where the stress changes quickly, and runs the simulation again. The plan is in `docs/refine.md`.
+
 ## 10. Core: mesh generation
 
 ### 10.1 Geometry tools
