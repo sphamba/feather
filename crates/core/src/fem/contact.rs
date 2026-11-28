@@ -8,6 +8,8 @@ use crate::mesh::{Lock, Point};
 use crate::solver::pcg;
 use crate::solver::pmg::Multigrid;
 
+pub(crate) const MAX_ACTIVE_SET_STEPS: usize = 20;
+
 pub struct ContactSolution {
     pub displacement: Vec<f64>,
     pub active: Vec<bool>,
@@ -37,30 +39,48 @@ fn active_supports(supports: &Supports, face_ids: &[u32], active: &[bool]) -> (S
     (current, active_face_ids)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn solve(
-    nodes: &[Point],
-    tets: &[[u32; 10]],
-    faces: &[[u32; 6]],
-    face_ids: &[u32],
-    locks: &[Lock],
-    geometry: Option<&Geometry>,
-    matrix: BsrMatrix,
-    f: &[f64],
-    supports: &Supports,
-    progress: &mut dyn FnMut(&str, usize, f64),
-) -> Result<ContactSolution, String> {
-    let contact = !supports.lift_faces.is_empty();
-    let mut active: Vec<bool> = face_ids
-        .iter()
-        .map(|id| supports.lift_faces.contains(id))
-        .collect();
-    let mut displacement = vec![0.0; 3 * nodes.len()];
-    let mut history = vec![active.clone()];
-    let mut nodal_active: Option<Vec<bool>> = None;
+pub(crate) enum ActiveSetUpdate {
+    Converged {
+        active: Vec<bool>,
+        gaps: Vec<f64>,
+        forces: Vec<f64>,
+    },
+    Continue,
+}
 
-    for step in 1..=20 {
-        let directions = if let Some(nodal_active) = &nodal_active {
+pub(crate) struct ActiveSet {
+    active: Vec<bool>,
+    history: Vec<Vec<bool>>,
+    nodal_active: Option<Vec<bool>>,
+}
+
+impl ActiveSet {
+    pub(crate) fn new(face_ids: &[u32], supports: &Supports) -> Self {
+        let active: Vec<bool> = face_ids
+            .iter()
+            .map(|id| supports.lift_faces.contains(id))
+            .collect();
+        Self::resume(active)
+    }
+
+    pub(crate) fn resume(active: Vec<bool>) -> Self {
+        Self {
+            history: vec![active.clone()],
+            active,
+            nodal_active: None,
+        }
+    }
+
+    pub(crate) fn directions(
+        &self,
+        nodes: &[Point],
+        faces: &[[u32; 6]],
+        face_ids: &[u32],
+        locks: &[Lock],
+        geometry: Option<&Geometry>,
+        supports: &Supports,
+    ) -> Vec<Vec<Point>> {
+        if let Some(nodal_active) = &self.nodal_active {
             nodal_constraints(
                 nodes,
                 faces,
@@ -71,41 +91,32 @@ pub fn solve(
                 nodal_active,
             )
         } else {
-            let (current, active_face_ids) = active_supports(supports, face_ids, &active);
+            let (current, active_face_ids) = active_supports(supports, face_ids, &self.active);
             constraints(nodes, faces, &active_face_ids, locks, geometry, &current)
-        };
-        let projectors = project_constraints(&directions);
-        let mut preconditioner = Multigrid::new(&matrix, tets, &projectors)?;
-        let stage = if contact {
-            format!("Contact {step}")
-        } else {
-            "Solve".to_string()
-        };
-        if contact && step == 1 {
-            progress(&stage, 0, f64::NAN);
         }
-        displacement = pcg::solve_from(
-            &matrix,
-            f,
-            &projectors,
-            &displacement,
-            &mut preconditioner,
-            &mut |iteration, residual| progress(&stage, iteration, residual),
-        )?;
+    }
 
-        let mut reaction = matrix.mat_vec(&displacement);
-        for (value, load) in reaction.iter_mut().zip(f) {
-            *value -= load;
-        }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update(
+        &mut self,
+        nodes: &[Point],
+        faces: &[[u32; 6]],
+        face_ids: &[u32],
+        locks: &[Lock],
+        geometry: Option<&Geometry>,
+        supports: &Supports,
+        displacement: &[f64],
+        reaction: &[f64],
+    ) -> Result<ActiveSetUpdate, String> {
         let (gaps, forces) = contact_values(
             nodes,
             faces,
             face_ids,
             &supports.lift_faces,
-            &displacement,
-            &reaction,
+            displacement,
+            reaction,
         );
-        if let Some(current) = &mut nodal_active {
+        if let Some(current) = &mut self.nodal_active {
             let (nodal_gaps, nodal_forces) = nodal_contact_values(
                 nodes,
                 faces,
@@ -113,8 +124,8 @@ pub fn solve(
                 locks,
                 geometry,
                 supports,
-                &displacement,
-                &reaction,
+                displacement,
+                reaction,
             );
             let next: Vec<bool> = current
                 .iter()
@@ -150,14 +161,10 @@ pub fn solve(
                             && face.iter().any(|node| current[*node as usize])
                     })
                     .collect();
-                drop(preconditioner);
-                return Ok(ContactSolution {
-                    displacement,
+                return Ok(ActiveSetUpdate::Converged {
                     active,
                     gaps,
                     forces,
-                    matrix,
-                    projectors,
                 });
             }
             let directions =
@@ -166,9 +173,10 @@ pub fn solve(
                 return Err("The part lifts off. Add a support or change the loads.".to_string());
             }
             *current = next;
-            continue;
+            return Ok(ActiveSetUpdate::Continue);
         }
-        let next: Vec<bool> = active
+        let next: Vec<bool> = self
+            .active
             .iter()
             .zip(&gaps)
             .zip(&forces)
@@ -180,36 +188,106 @@ pub fn solve(
             .zip(face_ids)
             .map(|(contact, id)| contact && supports.lift_faces.contains(id))
             .collect();
-        if next == active {
-            drop(preconditioner);
-            return Ok(ContactSolution {
-                displacement,
-                active,
+        if next == self.active {
+            return Ok(ActiveSetUpdate::Converged {
+                active: next,
                 gaps,
                 forces,
-                matrix,
-                projectors,
             });
         }
-        if history.contains(&next) {
+        if self.history.contains(&next) {
             let mut nodes_active = vec![false; nodes.len()];
-            for ((face, id), &active) in faces.iter().zip(face_ids).zip(&active) {
+            for ((face, id), &active) in faces.iter().zip(face_ids).zip(&self.active) {
                 if active && supports.lift_faces.contains(id) {
                     for node in face {
                         nodes_active[*node as usize] = true;
                     }
                 }
             }
-            nodal_active = Some(nodes_active);
-            continue;
+            self.nodal_active = Some(nodes_active);
+            return Ok(ActiveSetUpdate::Continue);
         }
         let (following, active_face_ids) = active_supports(supports, face_ids, &next);
         let directions = constraints(nodes, faces, &active_face_ids, locks, geometry, &following);
         if !rigid_body_held(nodes, &directions) {
             return Err("The part lifts off. Add a support or change the loads.".to_string());
         }
-        active = next;
-        history.push(active.clone());
+        self.active = next;
+        self.history.push(self.active.clone());
+        Ok(ActiveSetUpdate::Continue)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn solve(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    matrix: BsrMatrix,
+    f: &[f64],
+    supports: &Supports,
+    progress: &mut dyn FnMut(&str, usize, f64),
+) -> Result<ContactSolution, String> {
+    let contact = !supports.lift_faces.is_empty();
+    let mut active_set = ActiveSet::new(face_ids, supports);
+    let mut displacement = vec![0.0; 3 * nodes.len()];
+
+    for step in 1..=MAX_ACTIVE_SET_STEPS {
+        let directions = active_set.directions(nodes, faces, face_ids, locks, geometry, supports);
+        let projectors = project_constraints(&directions);
+        pcg::project_in_place(&mut displacement, &projectors);
+        let mut preconditioner = Multigrid::new(&matrix, tets, &projectors)?;
+        let stage = if contact {
+            format!("Contact {step}")
+        } else {
+            "Solve".to_string()
+        };
+        if contact && step == 1 {
+            progress(&stage, 0, f64::NAN);
+        }
+        displacement = pcg::solve_from(
+            &matrix,
+            f,
+            &projectors,
+            &displacement,
+            &mut preconditioner,
+            &mut |iteration, residual| progress(&stage, iteration, residual),
+        )?;
+
+        let mut reaction = matrix.mat_vec(&displacement);
+        for (value, load) in reaction.iter_mut().zip(f) {
+            *value -= load;
+        }
+        match active_set.update(
+            nodes,
+            faces,
+            face_ids,
+            locks,
+            geometry,
+            supports,
+            &displacement,
+            &reaction,
+        )? {
+            ActiveSetUpdate::Converged {
+                active,
+                gaps,
+                forces,
+            } => {
+                drop(preconditioner);
+                return Ok(ContactSolution {
+                    displacement,
+                    active,
+                    gaps,
+                    forces,
+                    matrix,
+                    projectors,
+                });
+            }
+            ActiveSetUpdate::Continue => {}
+        }
     }
     Err("The contact did not converge.".to_string())
 }

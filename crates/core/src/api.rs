@@ -24,7 +24,13 @@ extern "C" {
     pub type SolveProgress;
 
     #[wasm_bindgen(method, structural, js_name = call)]
-    fn report(this: &SolveProgress, this_arg: &JsValue, stage: &str, iteration: u32, residual: f64);
+    fn report(
+        this: &SolveProgress,
+        this_arg: &JsValue,
+        stage: &str,
+        iteration: u32,
+        residual: f64,
+    ) -> JsValue;
 }
 
 type RefineBackup = (Tet10Mesh, Vec<f64>, Vec<f64>, Option<LastSolve>);
@@ -241,6 +247,7 @@ pub struct Solution {
     open_faces: Vec<u32>,
     load_fraction: f64,
     max_strain: f64,
+    note: Option<String>,
     deformation_gradients: Vec<f32>,
 }
 
@@ -319,6 +326,11 @@ impl Solution {
     #[wasm_bindgen(getter, js_name = maxStrain)]
     pub fn max_strain(&self) -> f64 {
         self.max_strain
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn note(&self) -> Option<String> {
+        self.note.clone()
     }
 
     #[wasm_bindgen(getter, js_name = deformationGradients)]
@@ -547,11 +559,6 @@ impl Part {
             lift_faces,
         };
         let large_rotation = large_rotation.unwrap_or(false);
-        if large_rotation && !supports.lift_faces.is_empty() {
-            return Err(JsError::new(
-                "Large rotations with contact are not available yet.",
-            ));
-        }
         let generated = if self.fe.is_none() {
             Some(self.mesh(None)?)
         } else {
@@ -566,9 +573,11 @@ impl Part {
         let mut iterations = 0;
         let mut progress = |stage: &str, iteration: usize, residual: f64| {
             iterations = iteration as u32;
-            if let Some(callback) = &callback {
-                callback.report(&JsValue::UNDEFINED, stage, iteration as u32, residual);
-            }
+            callback.as_ref().is_some_and(|callback| {
+                callback
+                    .report(&JsValue::UNDEFINED, stage, iteration as u32, residual)
+                    .is_truthy()
+            })
         };
         let regions = if infill < 1.0 {
             let bvh = self
@@ -632,7 +641,9 @@ impl Part {
                 [gravity[0], gravity[1], gravity[2]],
                 &supports,
                 &loads,
-                &mut progress,
+                &mut |stage, iteration, residual| {
+                    progress(stage, iteration, residual);
+                },
             )
             .map(CompletedSolve::Linear)
         } else {
@@ -647,7 +658,9 @@ impl Part {
                 [gravity[0], gravity[1], gravity[2]],
                 &supports,
                 &loads,
-                &mut progress,
+                &mut |stage, iteration, residual| {
+                    progress(stage, iteration, residual);
+                },
             )
             .map(CompletedSolve::Linear)
         };
@@ -664,7 +677,7 @@ impl Part {
             }
         };
         self.refine_backup = None;
-        let (solution, post, load_fraction, max_strain) = match solution {
+        let (solution, post, load_fraction, max_strain, note) = match solution {
             CompletedSolve::Linear(solution) => {
                 let post = if let Some(regions) = &regions {
                     post_process_skin(
@@ -684,7 +697,7 @@ impl Part {
                         [material[0], material[1], material[2]],
                     )
                 };
-                (solution, post, 1.0, 0.0)
+                (solution, post, 1.0, 0.0, None)
             }
             CompletedSolve::Nonlinear(solution) => {
                 let crate::fem::nonlinear::NonlinearSolution {
@@ -693,6 +706,7 @@ impl Part {
                     skin_quadrature,
                     load_fraction,
                     max_strain,
+                    note,
                 } = solution;
                 let post = post_process_nonlinear(
                     &nodes,
@@ -705,7 +719,7 @@ impl Part {
                     &tet_quadrature,
                     &skin_quadrature,
                 );
-                (contact, post, load_fraction, max_strain)
+                (contact, post, load_fraction, max_strain, note)
             }
         };
         let open_faces = supports
@@ -792,6 +806,7 @@ impl Part {
             open_faces,
             load_fraction,
             max_strain,
+            note,
             deformation_gradients: post
                 .deformation_gradients
                 .iter()

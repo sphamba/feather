@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::fem::assembly::BsrMatrix;
-use crate::fem::contact::ContactSolution;
+use crate::fem::contact::{ActiveSet, ActiveSetUpdate, ContactSolution, MAX_ACTIVE_SET_STEPS};
 use crate::fem::elastic::{core_material, isotropic_d, plane_stress};
 use crate::fem::element::{det3, tet10_gradients};
 use crate::fem::geometric::{
@@ -14,7 +14,7 @@ use crate::fem::loads::{
 use crate::fem::membrane::{TRI6_MEMBRANE_POINTS, TRI6_MEMBRANE_WEIGHTS};
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
 use crate::fem::shape::tri6_derivatives;
-use crate::fem::supports::{Supports, constraints, project_constraints};
+use crate::fem::supports::{Supports, project_constraints};
 use crate::fem::{SkinRegions, add_skin_weight};
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
@@ -446,6 +446,7 @@ pub struct NonlinearSolution {
     pub skin_quadrature: Vec<[NonlinearQuadratureState; 6]>,
     pub load_fraction: f64,
     pub max_strain: f64,
+    pub note: Option<String>,
 }
 
 struct NonlinearAssembly {
@@ -641,14 +642,9 @@ pub fn solve_nonlinear(
     gravity: [f64; 3],
     supports: &Supports,
     loads: &[Load],
-    progress: &mut dyn FnMut(&str, usize, f64),
+    progress: &mut dyn FnMut(&str, usize, f64) -> bool,
 ) -> Result<NonlinearSolution, String> {
-    if !supports.lift_faces.is_empty() {
-        return Err("Large rotations with contact are not available yet.".to_string());
-    }
     assert_eq!(regions.solid_tets.len(), tets.len());
-    let directions = constraints(nodes, faces, face_ids, locks, geometry, supports);
-    let projectors = project_constraints(&directions);
     let mut dead = dead_load_vector(
         nodes,
         tets,
@@ -707,10 +703,11 @@ pub fn solve_nonlinear(
             .sqrt()
     };
     let displacement_tolerance = 1e-6 * diagonal.max(f64::MIN_POSITIVE);
-    let mut converged_displacement = vec![0.0; 3 * nodes.len()];
+    let mut cached: Option<NonlinearSolution> = None;
     let mut load_fraction = 0.0_f64;
     let mut step_size = 0.2_f64;
     let mut step_number = 0;
+    let mut stopped = false;
 
     while load_fraction < 1.0 {
         let mut cuts = 0;
@@ -719,134 +716,233 @@ pub fn solve_nonlinear(
             let remaining = ((1.0 - load_fraction) / (target - load_fraction)).ceil() as usize;
             step_number += 1;
             let stage = format!("Load step {step_number} of {}", step_number + remaining - 1);
-            progress(&stage, 0, f64::NAN);
-            let initial = converged_displacement.clone();
+            if progress(&stage, 0, f64::NAN) {
+                return match cached {
+                    Some(mut solution) => {
+                        solution.note = Some(format!(
+                            "The result is at {:.1} % of the load",
+                            100.0 * solution.load_fraction
+                        ));
+                        Ok(solution)
+                    }
+                    None => Err(
+                        "The nonlinear solve was stopped before a load step converged.".to_string(),
+                    ),
+                };
+            }
+            let initial = cached.as_ref().map_or_else(
+                || vec![0.0; 3 * nodes.len()],
+                |solution| solution.contact.displacement.clone(),
+            );
             let base = load_fraction;
+            let contact = !supports.lift_faces.is_empty();
             let result = (|| {
+                let mut active_set = cached.as_ref().map_or_else(
+                    || ActiveSet::new(face_ids, supports),
+                    |solution| ActiveSet::resume(solution.contact.active.clone()),
+                );
                 let mut displacement = initial;
-                let mut initial_residual = None;
-                let mut correction_norm = f64::INFINITY;
-                for iteration in 0..=20 {
-                    let current = deformed_nodes(nodes, &displacement);
-                    let assembly = assemble_nonlinear(
+                let mut newton_iterations = 0;
+                for contact_step in 1..=MAX_ACTIVE_SET_STEPS {
+                    let directions =
+                        active_set.directions(nodes, faces, face_ids, locks, geometry, supports);
+                    let projectors = project_constraints(&directions);
+                    pcg::project_in_place(&mut displacement, &projectors);
+                    let stage = format!("Contact {contact_step}");
+                    if contact && progress(&stage, 0, f64::NAN) {
+                        stopped = true;
+                        return Err("The nonlinear solve was stopped.".to_string());
+                    }
+                    let solved = (|| {
+                        let mut displacement = displacement;
+                        let mut initial_residual = None;
+                        let mut correction_norm = f64::INFINITY;
+                        for iteration in 0..=20 {
+                            let current = deformed_nodes(nodes, &displacement);
+                            let assembly = assemble_nonlinear(
+                                nodes,
+                                tets,
+                                faces,
+                                face_ids,
+                                regions,
+                                wall_thickness,
+                                infill,
+                                material,
+                                loads,
+                                target,
+                                &displacement,
+                            )?;
+                            let pressure =
+                                follower_pressure_vector(&current, faces, face_ids, loads, target);
+                            let moment = follower_moment_vector(
+                                nodes, &current, faces, face_ids, loads, target,
+                            );
+                            let mut reaction = assembly.internal_force.clone();
+                            let mut residual = vec![0.0; displacement.len()];
+                            let mut external_norm_squared = 0.0_f64;
+                            for index in 0..residual.len() {
+                                let external =
+                                    target * dead[index] + pressure[index] + moment[index];
+                                reaction[index] -= external;
+                                residual[index] = -reaction[index];
+                                external_norm_squared += external * external;
+                            }
+                            pcg::project_in_place(&mut residual, &projectors);
+                            let residual_norm = pcg::dot(&residual, &residual).sqrt();
+                            let external_norm = external_norm_squared.sqrt();
+                            let residual_ratio = if external_norm > 0.0 {
+                                residual_norm / external_norm
+                            } else {
+                                residual_norm
+                            };
+                            if residual_norm <= 1e-6 * external_norm
+                                && correction_norm <= displacement_tolerance
+                            {
+                                return Ok((assembly, displacement, reaction, iteration));
+                            }
+                            if iteration == 20 {
+                                return Err("Newton did not converge in 20 iterations.".to_string());
+                            }
+                            let first_residual = *initial_residual.get_or_insert(residual_norm);
+                            let newton_iteration = iteration + 1;
+                            let newton_stage = format!("Newton iteration {newton_iteration}");
+                            if progress(&newton_stage, newton_iteration, residual_ratio) {
+                                stopped = true;
+                                return Err("The nonlinear solve was stopped.".to_string());
+                            }
+                            let tolerance = if residual_norm == 0.0 || first_residual == 0.0 {
+                                1e-8
+                            } else {
+                                (residual_norm / first_residual).sqrt().min(0.1)
+                            };
+                            let solver_matrix = assembly
+                                .preconditioner_matrix
+                                .as_ref()
+                                .unwrap_or(&assembly.matrix);
+                            let mut preconditioner =
+                                Multigrid::new(solver_matrix, tets, &projectors)?;
+                            let tolerance = tolerance.max(1e-8);
+                            let correction = if assembly.preconditioner_matrix.is_some() {
+                                pcg::solve_nonsymmetric_with_tolerance(
+                                    &assembly.matrix,
+                                    &residual,
+                                    &projectors,
+                                    tolerance,
+                                    &mut preconditioner,
+                                    &mut |_, _| {},
+                                )?
+                            } else {
+                                pcg::solve_from_with_tolerance(
+                                    &assembly.matrix,
+                                    &residual,
+                                    &projectors,
+                                    &[],
+                                    tolerance,
+                                    &mut preconditioner,
+                                    &mut |_, _| {},
+                                )?
+                            };
+                            correction_norm = pcg::dot(&correction, &correction).sqrt();
+                            if !correction_norm.is_finite() {
+                                return Err(
+                                    "The displacement correction is not finite.".to_string()
+                                );
+                            }
+                            for (value, correction) in displacement.iter_mut().zip(correction) {
+                                *value += correction;
+                            }
+                        }
+                        unreachable!()
+                    })()?;
+                    let (assembly, next_displacement, reaction, iterations) = solved;
+                    newton_iterations += iterations;
+                    displacement = next_displacement;
+                    match active_set.update(
                         nodes,
-                        tets,
                         faces,
                         face_ids,
-                        regions,
-                        wall_thickness,
-                        infill,
-                        material,
-                        loads,
-                        target,
+                        locks,
+                        geometry,
+                        supports,
                         &displacement,
-                    )?;
-                    let pressure =
-                        follower_pressure_vector(&current, faces, face_ids, loads, target);
-                    let moment =
-                        follower_moment_vector(nodes, &current, faces, face_ids, loads, target);
-                    let mut residual = vec![0.0; displacement.len()];
-                    let mut external_norm_squared = 0.0_f64;
-                    for index in 0..residual.len() {
-                        let external = target * dead[index] + pressure[index] + moment[index];
-                        residual[index] = external - assembly.internal_force[index];
-                        external_norm_squared += external * external;
-                    }
-                    pcg::project_in_place(&mut residual, &projectors);
-                    let residual_norm = pcg::dot(&residual, &residual).sqrt();
-                    let external_norm = external_norm_squared.sqrt();
-                    let residual_ratio = if external_norm > 0.0 {
-                        residual_norm / external_norm
-                    } else {
-                        residual_norm
-                    };
-                    if residual_norm <= 1e-6 * external_norm
-                        && correction_norm <= displacement_tolerance
-                    {
-                        return Ok((assembly, displacement, iteration));
-                    }
-                    if iteration == 20 {
-                        return Err("Newton did not converge in 20 iterations.".to_string());
-                    }
-                    let first_residual = *initial_residual.get_or_insert(residual_norm);
-                    let newton_iteration = iteration + 1;
-                    let newton_stage = format!("Newton iteration {newton_iteration}");
-                    progress(&newton_stage, newton_iteration, residual_ratio);
-                    let tolerance = if residual_norm == 0.0 || first_residual == 0.0 {
-                        1e-8
-                    } else {
-                        (residual_norm / first_residual).sqrt().min(0.1)
-                    };
-                    let solver_matrix = assembly
-                        .preconditioner_matrix
-                        .as_ref()
-                        .unwrap_or(&assembly.matrix);
-                    let mut preconditioner = Multigrid::new(solver_matrix, tets, &projectors)?;
-                    let tolerance = tolerance.max(1e-8);
-                    let correction = if assembly.preconditioner_matrix.is_some() {
-                        pcg::solve_nonsymmetric_with_tolerance(
-                            &assembly.matrix,
-                            &residual,
-                            &projectors,
-                            tolerance,
-                            &mut preconditioner,
-                            &mut |_, _| {},
-                        )?
-                    } else {
-                        pcg::solve_from_with_tolerance(
-                            &assembly.matrix,
-                            &residual,
-                            &projectors,
-                            &[],
-                            tolerance,
-                            &mut preconditioner,
-                            &mut |_, _| {},
-                        )?
-                    };
-                    correction_norm = pcg::dot(&correction, &correction).sqrt();
-                    if !correction_norm.is_finite() {
-                        return Err("The displacement correction is not finite.".to_string());
-                    }
-                    for (value, correction) in displacement.iter_mut().zip(correction) {
-                        *value += correction;
+                        &reaction,
+                    )? {
+                        ActiveSetUpdate::Converged {
+                            active,
+                            gaps,
+                            forces,
+                        } => {
+                            return Ok((
+                                assembly,
+                                displacement,
+                                active,
+                                gaps,
+                                forces,
+                                projectors,
+                                newton_iterations,
+                            ));
+                        }
+                        ActiveSetUpdate::Continue => {}
                     }
                 }
-                unreachable!()
+                Err("The contact did not converge.".to_string())
             })();
             match result {
-                Ok((assembly, displacement, iterations)) => {
+                Ok((assembly, displacement, active, gaps, forces, projectors, iterations)) => {
                     load_fraction = target;
-                    converged_displacement = displacement;
+                    let solution = NonlinearSolution {
+                        contact: ContactSolution {
+                            displacement,
+                            active,
+                            gaps,
+                            forces,
+                            matrix: assembly.matrix,
+                            projectors,
+                        },
+                        tet_quadrature: assembly.tet_quadrature,
+                        skin_quadrature: assembly.skin_quadrature,
+                        load_fraction,
+                        max_strain: assembly.max_strain,
+                        note: None,
+                    };
                     if iterations < 5 && load_fraction < 1.0 {
                         step_size = (1.5 * (target - base)).min(1.0 - load_fraction);
                     } else {
                         step_size = (target - base).min(1.0 - load_fraction);
                     }
                     if load_fraction == 1.0 {
-                        let contact = ContactSolution {
-                            displacement: converged_displacement,
-                            active: vec![false; faces.len()],
-                            gaps: vec![0.0; faces.len()],
-                            forces: vec![0.0; faces.len()],
-                            matrix: assembly.matrix,
-                            projectors,
-                        };
-                        return Ok(NonlinearSolution {
-                            contact,
-                            tet_quadrature: assembly.tet_quadrature,
-                            skin_quadrature: assembly.skin_quadrature,
-                            load_fraction,
-                            max_strain: assembly.max_strain,
-                        });
+                        return Ok(solution);
                     }
+                    cached = Some(solution);
                     break;
                 }
                 Err(error) => {
+                    if stopped {
+                        return match cached {
+                            Some(mut solution) => {
+                                solution.note = Some(format!(
+                                    "The result is at {:.1} % of the load",
+                                    100.0 * solution.load_fraction
+                                ));
+                                Ok(solution)
+                            }
+                            None => Err(error),
+                        };
+                    }
                     if cuts == 5 {
-                        return Err(format!(
-                            "The nonlinear solve did not converge at {:.1} % of the load: {error}",
-                            100.0 * load_fraction
-                        ));
+                        return match cached {
+                            Some(mut solution) => {
+                                solution.note = Some(format!(
+                                    "The solve stopped at {:.1} % of the load. The part can snap through or buckle at this load.",
+                                    100.0 * solution.load_fraction
+                                ));
+                                Ok(solution)
+                            }
+                            None => Err(format!(
+                                "The nonlinear solve did not converge at {:.1} % of the load: {error}",
+                                100.0 * load_fraction
+                            )),
+                        };
                     }
                     cuts += 1;
                     step_number -= 1;

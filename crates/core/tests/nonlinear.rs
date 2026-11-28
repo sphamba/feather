@@ -126,6 +126,74 @@ fn structured_box(dimensions: [f64; 3], counts: [usize; 3]) -> Mesh {
     }
 }
 
+fn single_tet_beam(dimensions: [f64; 3]) -> Mesh {
+    let mut nodes = vec![
+        [0.0, 0.0, 0.0],
+        [dimensions[0], 0.0, 0.0],
+        [0.0, dimensions[1], 0.0],
+        [0.0, 0.0, dimensions[2]],
+        [0.0; 3],
+        [0.0; 3],
+        [0.0; 3],
+        [0.0; 3],
+        [0.0; 3],
+        [0.0; 3],
+    ];
+    let mut tet = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    for (local, &[a, b]) in EDGES.iter().enumerate() {
+        nodes[local + 4] =
+            std::array::from_fn(|component| 0.5 * (nodes[a][component] + nodes[b][component]));
+        tet[local + 4] = (local + 4) as u32;
+    }
+    let boundary = boundary_triangles(&[[0, 1, 2, 3]]);
+    let face_ids = boundary
+        .iter()
+        .map(|face| {
+            let center: [f64; 3] = std::array::from_fn(|component| {
+                face.iter()
+                    .map(|&node| nodes[node as usize][component])
+                    .sum::<f64>()
+                    / 3.0
+            });
+            if center[2].abs() < 1e-10 {
+                4
+            } else if center[0].abs() < 1e-10 {
+                0
+            } else if center[1].abs() < 1e-10 {
+                2
+            } else {
+                1
+            }
+        })
+        .collect();
+    let faces = boundary
+        .iter()
+        .map(|face| {
+            let mut result = [0; 6];
+            result[..3].copy_from_slice(face);
+            for local in 0..3 {
+                let a = face[local] as usize;
+                let b = face[(local + 1) % 3] as usize;
+                let edge = EDGES
+                    .iter()
+                    .position(|&[first, second]| {
+                        (first == a && second == b) || (first == b && second == a)
+                    })
+                    .unwrap();
+                result[local + 3] = (edge + 4) as u32;
+            }
+            result
+        })
+        .collect();
+    Mesh {
+        dimensions,
+        nodes,
+        tets: vec![tet],
+        faces,
+        face_ids,
+    }
+}
+
 fn supports() -> Supports {
     Supports {
         fixed_faces: vec![0],
@@ -133,7 +201,13 @@ fn supports() -> Supports {
     }
 }
 
-fn solve(mesh: &Mesh, regions: &SkinRegions, loads: &[Load]) -> NonlinearSolution {
+fn solve_with_supports(
+    mesh: &Mesh,
+    regions: &SkinRegions,
+    loads: &[Load],
+    supports: &Supports,
+    progress: &mut dyn FnMut(&str, usize, f64) -> bool,
+) -> Result<NonlinearSolution, String> {
     solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
@@ -146,11 +220,14 @@ fn solve(mesh: &Mesh, regions: &SkinRegions, loads: &[Load]) -> NonlinearSolutio
         0.5,
         [2000.0, 0.3, 0.0],
         [0.0; 3],
-        &supports(),
+        supports,
         loads,
-        &mut |_, _, _| {},
+        progress,
     )
-    .unwrap()
+}
+
+fn solve(mesh: &Mesh, regions: &SkinRegions, loads: &[Load]) -> NonlinearSolution {
+    solve_with_supports(mesh, regions, loads, &supports(), &mut |_, _, _| false).unwrap()
 }
 
 fn tip_nodes(mesh: &Mesh) -> BTreeSet<u32> {
@@ -231,6 +308,7 @@ fn small_load_matches_linear_solid_and_skin() {
     let nonlinear = solve(&mesh, &solid_regions, &loads);
     let solid_error = relative_difference(&nonlinear.contact.displacement, &linear);
     assert_eq!(nonlinear.load_fraction, 1.0);
+    assert_eq!(nonlinear.note, None);
     assert!(
         nonlinear.max_strain < 1.0e-5,
         "small solid load max strain {}",
@@ -264,6 +342,7 @@ fn small_load_matches_linear_solid_and_skin() {
     let nonlinear_skin = solve(&mesh, &skin_regions, &loads);
     let skin_error = relative_difference(&nonlinear_skin.contact.displacement, &linear_skin);
     assert_eq!(nonlinear_skin.load_fraction, 1.0);
+    assert_eq!(nonlinear_skin.note, None);
     assert!(
         nonlinear_skin.max_strain < 1.0e-5,
         "small skin load max strain {}",
@@ -339,4 +418,147 @@ fn large_tip_force_matches_elastica_deflection() {
         "large tip force: deflection {actual:.6} mm, reference {expected:.6} mm, max strain {:.6}",
         result.max_strain
     );
+}
+
+#[test]
+fn nonlinear_beam_contacts_lift_face_without_penetration() {
+    let mesh = single_tet_beam([20.0, 2.0, 2.0]);
+    let supports = Supports {
+        rests_on_faces: vec![0, 2],
+        lift_faces: vec![4],
+        ..Supports::default()
+    };
+    let loads = [Load::Force {
+        faces: vec![1],
+        f: [0.0, 0.0, -0.01],
+    }];
+    let result = solve_with_supports(
+        &mesh,
+        &SkinRegions::solid(mesh.tets.len()),
+        &loads,
+        &supports,
+        &mut |_, _, _| false,
+    )
+    .unwrap();
+    assert_eq!(result.load_fraction, 1.0);
+    let contact_nodes = mesh
+        .faces
+        .iter()
+        .zip(&mesh.face_ids)
+        .filter(|(_, id)| **id == 4)
+        .flat_map(|(face, _)| face.iter().copied())
+        .collect::<BTreeSet<_>>();
+    let largest_penetration = contact_nodes
+        .iter()
+        .map(|&node| result.contact.displacement[3 * node as usize + 2])
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        largest_penetration <= 1e-9 * mesh.dimensions[0],
+        "penetration {largest_penetration}"
+    );
+    let contact_force: f64 = result
+        .contact
+        .forces
+        .iter()
+        .zip(&mesh.face_ids)
+        .filter_map(|(&force, &id)| (id == 4).then_some(force))
+        .sum();
+    assert!(
+        (contact_force - 0.01).abs() < 1e-7,
+        "contact force {contact_force} N"
+    );
+    assert!(tip_displacement(&mesh, &result.contact.displacement, 2) < 0.0);
+}
+
+#[test]
+fn progress_stop_returns_cached_complete_load_step() {
+    let mesh = structured_box([12.0, 3.0, 3.0], [2, 1, 1]);
+    let loads = [Load::Force {
+        faces: vec![1],
+        f: [2.0e-3, 0.0, -1.0e-3],
+    }];
+    let mut load_step_calls = 0;
+    let result = solve_with_supports(
+        &mesh,
+        &SkinRegions::solid(mesh.tets.len()),
+        &loads,
+        &supports(),
+        &mut |stage, iteration, _| {
+            if stage.starts_with("Load step") && iteration == 0 {
+                load_step_calls += 1;
+                return load_step_calls > 1;
+            }
+            false
+        },
+    )
+    .unwrap();
+    assert_eq!(load_step_calls, 2);
+    assert_eq!(result.load_fraction, 0.2);
+    assert_eq!(
+        result.note.as_deref(),
+        Some("The result is at 20.0 % of the load")
+    );
+
+    let reduced_loads = [Load::Force {
+        faces: vec![1],
+        f: [0.2 * 2.0e-3, 0.0, -0.2e-3],
+    }];
+    let linear = solve_linear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &vec![Lock::Free; mesh.nodes.len()],
+        None,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports(),
+        &reduced_loads,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    let difference = relative_difference(&result.contact.displacement, &linear);
+    assert!(difference < 0.005, "cached displacement error {difference}");
+}
+
+#[test]
+fn unstable_shallow_arch_returns_partial_step_with_note() {
+    let mut mesh = structured_box([60.0, 2.0, 1.0], [6, 1, 1]);
+    for position in &mut mesh.nodes {
+        let x = position[0] / 60.0;
+        position[1] += 12.0 * x * (1.0 - x);
+    }
+    for (face, id) in mesh.faces.iter().zip(&mut mesh.face_ids) {
+        let center_x = face
+            .iter()
+            .map(|&node| mesh.nodes[node as usize][0])
+            .sum::<f64>()
+            / 6.0;
+        if *id == 5 && (20.0..40.0).contains(&center_x) {
+            *id = 6;
+        }
+    }
+    let supports = Supports {
+        fixed_faces: vec![0, 1],
+        ..Supports::default()
+    };
+    let loads = [Load::Force {
+        faces: vec![6],
+        f: [0.0, -10000.0, 0.0],
+    }];
+    let result = solve_with_supports(
+        &mesh,
+        &SkinRegions::solid(mesh.tets.len()),
+        &loads,
+        &supports,
+        &mut |_, _, _| false,
+    )
+    .unwrap();
+    assert!(result.load_fraction > 0.0);
+    assert!(result.load_fraction < 1.0);
+    let expected = format!(
+        "The solve stopped at {:.1} % of the load. The part can snap through or buckle at this load.",
+        100.0 * result.load_fraction
+    );
+    assert_eq!(result.note.as_deref(), Some(expected.as_str()));
 }

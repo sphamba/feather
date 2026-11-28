@@ -39,7 +39,7 @@ An opt-in solve mode for parts that turn a lot but stay at a small strain, for e
 
 - [x] `crates/core/src/fem/nonlinear.rs`: the TET10 and TRI6 internal force and tangent, the Newton loop, the load steps.
 - [x] `crates/core/src/fem/mod.rs`, `fem/loads.rs`: the nonlinear path and the follower pressure.
-- [ ] `crates/core/src/fem/contact.rs`: the nonlinear contact loop and the deformed gap.
+- [x] `crates/core/src/fem/contact.rs`: the nonlinear contact loop and the deformed gap.
 - [x] `crates/core/src/fem/post.rs`: the Cauchy stress and the turned layer normal.
 - [x] `src/stores/project.ts`, `src/components/steps/SolveStep.vue`, `src/components/steps/ResultsStep.vue`: the toggle, the hint, the advice and the strain note.
 
@@ -51,8 +51,8 @@ An opt-in solve mode for parts that turn a lot but stay at a small strain, for e
 - [x] Cantilever with a tip moment `M = π E I / L`: the beam bends to a half circle. The tip position agrees with the elastica within 2 %.
 - [x] Cantilever with a large tip force: the tip deflection agrees with the elastica table (for example `F L² / (E I) = 2` gives a vertical deflection of 0.493 L) within 2 %.
 - [x] Pressure on a deformed face: the resultant follows the deformed normal.
-- [ ] Contact: a beam that bends down to a resting face gets no penetration, and the contact force balances the load.
-- [ ] Stop and failure: a load beyond a snap-through gives a partial result with `loadFraction` less than 1.
+- [x] Contact: a beam that bends down to a resting face gets no penetration, and the contact force balances the load.
+- [x] Stop and failure: a load beyond a snap-through gives a partial result with `loadFraction` less than 1.
 - [x] Store: the toggle clears the result. The advice shows for a linear result with a rotation of 10°, and its button starts a solve with the toggle on.
 
 ## 6. Waves
