@@ -1,7 +1,7 @@
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::element::inv3;
 
-const MOVEMENT_ERROR: &str = "The part can move. Add a support.";
+pub(crate) const MOVEMENT_ERROR: &str = "The part can move. Add a support.";
 const CONVERGENCE_ERROR: &str = "The linear solve did not converge.";
 
 fn project(x: &[f64], projectors: &[[[f64; 3]; 3]]) -> Vec<f64> {

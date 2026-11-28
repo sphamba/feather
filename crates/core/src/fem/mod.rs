@@ -31,6 +31,6 @@ pub fn solve_linear(
     let matrix = assemble(nodes, tets, &isotropic_d(material[0], material[1]));
     let f = load_vector(nodes, tets, faces, face_ids, material[2], gravity, loads);
     let projectors = projectors(nodes, faces, face_ids, locks, geometry, supports);
-    let mut preconditioner = crate::solver::pcg::BlockJacobi::new(&matrix, &projectors)?;
+    let mut preconditioner = crate::solver::pmg::Multigrid::new(&matrix, tets, &projectors)?;
     crate::solver::pcg::solve(&matrix, &f, &projectors, &mut preconditioner, progress)
 }

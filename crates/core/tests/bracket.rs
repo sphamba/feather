@@ -100,12 +100,24 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
         &mut |iteration, _| iterations = iteration,
     )
     .unwrap();
-    const BASELINE_ITERATIONS: usize = 1001;
+    const BLOCK_JACOBI_ITERATIONS: usize = 997;
+    const EXPECTED_ITERATIONS: usize = 44;
+    assert!(5 * iterations < BLOCK_JACOBI_ITERATIONS);
     assert!(
-        50 * iterations.abs_diff(BASELINE_ITERATIONS) <= BASELINE_ITERATIONS,
-        "bracket iterations {iterations} differ from {BASELINE_ITERATIONS} by more than 2%"
+        50 * iterations.abs_diff(EXPECTED_ITERATIONS) <= EXPECTED_ITERATIONS,
+        "bracket iterations {iterations} differ from {EXPECTED_ITERATIONS} by more than 2%"
     );
     let result = post_process(&fe.nodes, &fe.tets, &displacement, material);
+    const BLOCK_JACOBI_MAX_DEFORMATION: f64 = 2.8438921838341567;
+    const BLOCK_JACOBI_MAX_VON_MISES: f64 = 2.8871208766720162;
+    assert!(
+        (result.max_deformation - BLOCK_JACOBI_MAX_DEFORMATION).abs()
+            <= 0.005 * BLOCK_JACOBI_MAX_DEFORMATION
+    );
+    assert!(
+        (result.max_von_mises - BLOCK_JACOBI_MAX_VON_MISES).abs()
+            <= 0.005 * BLOCK_JACOBI_MAX_VON_MISES
+    );
     assert!(displacement.iter().all(|value| value.is_finite()));
     assert!(result.deformation.iter().all(|value| value.is_finite()));
     assert!(result.stress.iter().all(|value| value.is_finite()));

@@ -5,6 +5,7 @@ use feather_core::fem::{
     assembly::BsrMatrix,
     elastic::isotropic_d,
     loads::{Load, load_vector},
+    post::post_process,
     solve_linear,
     supports::Supports,
 };
@@ -202,7 +203,17 @@ fn timoshenko_cantilever_convergence_and_reactions() {
     let mut errors = Vec::new();
     let started = Instant::now();
 
-    for (nz, baseline_iterations) in [1, 2, 4].into_iter().zip([324, 626, 1241]) {
+    for (
+        nz,
+        block_jacobi_iterations,
+        expected_iterations,
+        block_jacobi_max_deformation,
+        block_jacobi_max_von_mises,
+    ) in [
+        (1, 324, 15, 1.9722600182735306, 4.121305688801805),
+        (2, 626, 19, 1.9988949128111637, 5.170433399411985),
+        (4, 1241, 38, 2.005036238449227, 5.7533070389616325),
+    ] {
         let mesh = structured_box(nz);
         let locks = vec![Lock::Free; mesh.nodes.len()];
         let mut iterations = 0;
@@ -220,12 +231,22 @@ fn timoshenko_cantilever_convergence_and_reactions() {
             &mut |iteration, _| iterations = iteration,
         )
         .unwrap();
+        assert!(5 * iterations < block_jacobi_iterations);
         assert!(
-            50 * iterations.abs_diff(baseline_iterations) <= baseline_iterations,
-            "nz={nz}: iterations {iterations} differ from {baseline_iterations} by more than 2%"
+            50 * iterations.abs_diff(expected_iterations) <= expected_iterations,
+            "nz={nz}: iterations {iterations} differ from {expected_iterations} by more than 2%"
         );
         assert_eq!(u.len(), 3 * mesh.nodes.len());
         assert!(u.iter().all(|u| u.is_finite()));
+        let result = post_process(&mesh.nodes, &mesh.tets, &u, material);
+        assert!(
+            (result.max_deformation - block_jacobi_max_deformation).abs()
+                <= 0.005 * block_jacobi_max_deformation
+        );
+        assert!(
+            (result.max_von_mises - block_jacobi_max_von_mises).abs()
+                <= 0.005 * block_jacobi_max_von_mises
+        );
 
         let tip_nodes = mesh
             .faces
@@ -282,9 +303,11 @@ fn timoshenko_cantilever_convergence_and_reactions() {
             "nz={nz}: reaction {reaction:?}, relative error {reaction_error}"
         );
         eprintln!(
-            "nz={nz}: {} nodes, {} tets, iterations={iterations}, tip={tip:.9} mm, reference={reference:.9} mm, error={:.4}%, reaction error={reaction_error:.3e}",
+            "nz={nz}: {} nodes, {} tets, iterations={iterations}, tip={tip:.9} mm, reference={reference:.9} mm, max |u|={} mm, max Mises={} MPa, error={:.4}%, reaction error={reaction_error:.3e}",
             mesh.nodes.len(),
             mesh.tets.len(),
+            result.max_deformation,
+            result.max_von_mises,
             100.0 * error
         );
     }

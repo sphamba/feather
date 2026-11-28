@@ -271,13 +271,22 @@ File: `crates/core/src/solver/pmg.rs`.
 
 ### 17.5 V-cycle (wave 7d)
 
-- [ ] `Multigrid::new(A, tets, projectors)`: the transfer, `A_c`, the two block Jacobi inverses, `lambda_max` and the work vectors.
-- [ ] `apply(r, z)`: `z = 0`. Two smoother calls. `r_c = restrict(r - A z)`. Coarse PCG on `A_c`. `z += prolong(z_c)`. Two smoother calls.
-- [ ] `solve_linear` uses `Multigrid`. `BlockJacobi` stays as the smoother scaling and the coarse preconditioner.
-- [ ] Tests:
+- [x] `Multigrid::new(A, tets, projectors)`: the transfer, `A_c`, the two block Jacobi inverses, `lambda_max` and the work vectors.
+- [x] `apply(r, z)`: `z = 0`. Two smoother calls. `r_c = restrict(r - A z)`. Coarse PCG on `A_c`. `z += prolong(z_c)`. Two smoother calls.
+- [x] `solve_linear` uses `Multigrid`. `BlockJacobi` stays as the smoother scaling and the coarse preconditioner.
+- [x] Tests:
   - The cantilever and bracket results stay within 0.5% of the block Jacobi results (max `|u|`, max von Mises).
   - The outer iteration count is less than 1/5 of the block Jacobi count.
   - All current tests pass.
+
+The coarse PCG limit is 150 iterations. Release measurements selected this value over the initial limit of 30 iterations.
+
+| Case | Coarse limit | Outer iterations | Setup (ms) | Solve (ms) |
+| ---- | -----------: | ---------------: | ---------: | ---------: |
+| Bracket, block Jacobi | - | 997 | 8.30 | 71.57 |
+| Bracket, multigrid | 150 | 44 | 10.02 | 68.91 |
+| Cantilever `nz = 4`, block Jacobi | - | 1241 | 123.12 | 1234.15 |
+| Cantilever `nz = 4`, multigrid | 150 | 38 | 156.51 | 734.96 |
 
 ### 17.6 Benchmark and tuning (wave 7e)
 

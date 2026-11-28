@@ -1,4 +1,6 @@
 use crate::fem::assembly::BsrMatrix;
+use crate::solver::chebyshev::{Chebyshev, lambda_max};
+use crate::solver::pcg::{BlockJacobi, MOVEMENT_ERROR, Preconditioner, dot, project_in_place};
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 
@@ -46,7 +48,7 @@ impl Transfer {
             for (local, &[a, b]) in EDGES.iter().enumerate() {
                 let mid = tet[local + 4];
                 assert!((mid as usize) >= n_nodes && (mid as usize) < projectors.len());
-                let edge = [tet[a], tet[b]];
+                let edge = [tet[a].min(tet[b]), tet[a].max(tet[b])];
                 let stored = &mut edges[mid as usize - n_nodes];
                 assert!(*stored == [u32::MAX; 2] || *stored == edge);
                 *stored = edge;
@@ -208,6 +210,146 @@ fn add_block(
     }
 }
 
+pub struct Multigrid<'a> {
+    matrix: &'a BsrMatrix,
+    transfer: Transfer,
+    coarse: BsrMatrix,
+    coarse_jacobi: BlockJacobi,
+    smoother: Chebyshev,
+    projectors: Vec<Block>,
+    fine_residual: Vec<f64>,
+    coarse_rhs: Vec<f64>,
+    coarse_solution: Vec<f64>,
+    coarse_residual: Vec<f64>,
+    coarse_preconditioned: Vec<f64>,
+    coarse_direction: Vec<f64>,
+    coarse_matrix_direction: Vec<f64>,
+    coarse_limit: usize,
+}
+
+impl<'a> Multigrid<'a> {
+    pub fn new(
+        matrix: &'a BsrMatrix,
+        tets: &[[u32; 10]],
+        projectors: &[Block],
+    ) -> Result<Self, String> {
+        let n_corners = tets
+            .iter()
+            .flat_map(|tet| &tet[..4])
+            .max()
+            .map(|&node| node as usize + 1)
+            .unwrap_or(0);
+        let transfer = Transfer::new(n_corners, tets, projectors);
+        let coarse = transfer.coarse_matrix(matrix);
+        let coarse_jacobi = BlockJacobi::new(&coarse, &projectors[..n_corners])?;
+        let mut fine_jacobi = BlockJacobi::new(matrix, projectors)?;
+        let lambda = lambda_max(matrix, &mut fine_jacobi, projectors);
+        if lambda <= 0.0 || !lambda.is_finite() {
+            return Err(MOVEMENT_ERROR.to_string());
+        }
+        let smoother = Chebyshev::new(
+            matrix,
+            projectors,
+            fine_jacobi,
+            2,
+            0.1 * lambda,
+            1.1 * lambda,
+        );
+        let n_fine = 3 * matrix.n_nodes();
+        let n_coarse = 3 * n_corners;
+        Ok(Self {
+            matrix,
+            transfer,
+            coarse,
+            coarse_jacobi,
+            smoother,
+            projectors: projectors.to_vec(),
+            fine_residual: vec![0.0; n_fine],
+            coarse_rhs: vec![0.0; n_coarse],
+            coarse_solution: vec![0.0; n_coarse],
+            coarse_residual: vec![0.0; n_coarse],
+            coarse_preconditioned: vec![0.0; n_coarse],
+            coarse_direction: vec![0.0; n_coarse],
+            coarse_matrix_direction: vec![0.0; n_coarse],
+            coarse_limit: 150,
+        })
+    }
+
+    fn coarse_solve(&mut self) {
+        self.coarse_solution.fill(0.0);
+        self.coarse_residual.copy_from_slice(&self.coarse_rhs);
+        let rhs_norm = dot(&self.coarse_rhs, &self.coarse_rhs).sqrt();
+        if rhs_norm == 0.0 {
+            return;
+        }
+        self.coarse_jacobi
+            .apply(&self.coarse_residual, &mut self.coarse_preconditioned);
+        self.coarse_direction
+            .copy_from_slice(&self.coarse_preconditioned);
+        let mut rz = dot(&self.coarse_residual, &self.coarse_preconditioned);
+
+        for iteration in 0..self.coarse_limit {
+            self.coarse
+                .mat_vec_into(&self.coarse_direction, &mut self.coarse_matrix_direction);
+            let curvature = dot(&self.coarse_direction, &self.coarse_matrix_direction);
+            if rz <= 0.0 || curvature <= 0.0 || !rz.is_finite() || !curvature.is_finite() {
+                break;
+            }
+            let alpha = rz / curvature;
+            for i in 0..self.coarse_solution.len() {
+                self.coarse_solution[i] += alpha * self.coarse_direction[i];
+                self.coarse_residual[i] -= alpha * self.coarse_matrix_direction[i];
+            }
+            project_in_place(
+                &mut self.coarse_residual,
+                &self.transfer.projectors[..self.transfer.n_corners],
+            );
+            let relative_residual =
+                dot(&self.coarse_residual, &self.coarse_residual).sqrt() / rhs_norm;
+            if relative_residual < 1e-2
+                || iteration + 1 == self.coarse_limit
+                || !relative_residual.is_finite()
+            {
+                break;
+            }
+            self.coarse_jacobi
+                .apply(&self.coarse_residual, &mut self.coarse_preconditioned);
+            let next_rz = dot(&self.coarse_residual, &self.coarse_preconditioned);
+            let beta = next_rz / rz;
+            for i in 0..self.coarse_direction.len() {
+                self.coarse_direction[i] =
+                    self.coarse_preconditioned[i] + beta * self.coarse_direction[i];
+            }
+            rz = next_rz;
+        }
+    }
+}
+
+impl Preconditioner for Multigrid<'_> {
+    fn apply(&mut self, r: &[f64], z: &mut [f64]) {
+        z.fill(0.0);
+        for _ in 0..2 {
+            self.smoother.smooth(self.matrix, r, z);
+        }
+        self.matrix.mat_vec_into(z, &mut self.fine_residual);
+        for i in 0..r.len() {
+            self.fine_residual[i] = r[i] - self.fine_residual[i];
+        }
+        self.transfer
+            .restrict(&self.fine_residual, &mut self.coarse_rhs);
+        self.coarse_solve();
+        self.transfer
+            .prolong(&self.coarse_solution, &mut self.fine_residual);
+        for (value, correction) in z.iter_mut().zip(&self.fine_residual) {
+            *value += *correction;
+        }
+        for _ in 0..2 {
+            self.smoother.smooth(self.matrix, r, z);
+        }
+        project_in_place(z, &self.projectors);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,6 +403,30 @@ mod tests {
         let mut fine = vec![f64::NAN; 30];
         transfer.prolong(&coarse, &mut fine);
         assert_eq!(&fine[12..15], &[0.0; 3]);
+    }
+
+    #[test]
+    fn v_cycle_reduces_energy_norm_of_random_error() {
+        let (nodes, tets) = one_tet();
+        let mut projectors = [IDENTITY; 10];
+        projectors[..3].fill([[0.0; 3]; 3]);
+        let matrix = assemble(&nodes, &tets, &isotropic_d(2000.0, 0.3));
+        let mut solution: Vec<f64> = (0..30)
+            .map(|i| ((13 * i + 7) % 17) as f64 / 8.0 - 1.0)
+            .collect();
+        project_in_place(&mut solution, &projectors);
+        let b = matrix.mat_vec(&solution);
+        let mut x = vec![0.0; 30];
+        let mut multigrid = Multigrid::new(&matrix, &tets, &projectors).unwrap();
+        let mut correction = vec![0.0; 30];
+        multigrid.apply(&b, &mut correction);
+        for (value, correction) in x.iter_mut().zip(correction) {
+            *value += correction;
+        }
+        let error: Vec<f64> = solution.iter().zip(&x).map(|(s, x)| s - x).collect();
+        let after = dot(&error, &matrix.mat_vec(&error));
+        let before = dot(&solution, &b);
+        assert!(after < before, "{after} !< {before}");
     }
 
     #[test]
