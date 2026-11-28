@@ -33,7 +33,8 @@ The bracket has no sharp STL edge inside a face. Its faces, edges and vertices d
 
 ## 4. Simplify geometry
 
-- [ ] `simplify.rs` accepts edges with `faces = [f, f]`. The small-loop rule (merge the two faces) does not apply to them. Ceiling: an edge inside one face is not simplified. Upgrade: a list of STL edges that `from_faces` keeps smooth.
+- [ ] Operation 3 of `docs/simplify.md` merges faces but does not change the STL. With section 1, the sharp STL edges between the merged faces become edges again. `Geometry` keeps the set of STL edges that the simplification makes smooth. `from_faces` does not make them feature edges. `simplify.rs` adds the STL edges of the removed loops and of the common edges of the merged faces.
+- [ ] `simplify.rs` accepts edges with `faces = [f, f]`. Operation 3a does not apply to them (one face only). A small loop of this type is made smooth (added to the set) instead.
 
 ## 5. Tests
 
