@@ -2,11 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wasm_bindgen::prelude::*;
 
+use crate::fem::assembly::BsrMatrix;
 use crate::fem::loads::Load;
 use crate::fem::post::{post_process, post_process_skin};
 use crate::fem::refine::{indicator, refine_mesh};
 use crate::fem::supports::Supports;
-use crate::fem::{classify_skin, solve_linear_contact, solve_linear_contact_skin};
+use crate::fem::{SkinRegions, classify_skin, solve_linear_contact, solve_linear_contact_skin};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, RenderMesh, render_surface};
 use crate::mesh::tet10::{Tet10Mesh, tet10};
@@ -26,6 +27,20 @@ extern "C" {
     fn report(this: &SolveProgress, this_arg: &JsValue, stage: &str, iteration: u32, residual: f64);
 }
 
+type RefineBackup = (Tet10Mesh, Vec<f64>, Vec<f64>, Option<LastSolve>);
+
+struct LastSolve {
+    matrix: BsrMatrix,
+    displacement: Vec<f64>,
+    projectors: Vec<[[f64; 3]; 3]>,
+    regions: Option<SkinRegions>,
+    wall_thickness: f64,
+    infill: f64,
+    material: [f64; 3],
+    scale: f64,
+    surface_nodes: Vec<u32>,
+}
+
 #[wasm_bindgen]
 pub struct Part {
     original: Geometry,
@@ -35,7 +50,8 @@ pub struct Part {
     fe: Option<Tet10Mesh>,
     h_e: Option<Vec<f64>>,
     epsilon_e: Option<Vec<f64>>,
-    refine_backup: Option<(Tet10Mesh, Vec<f64>, Vec<f64>)>,
+    refine_backup: Option<RefineBackup>,
+    last_solve: Option<LastSolve>,
 }
 
 #[wasm_bindgen]
@@ -189,6 +205,25 @@ impl VolumeMesh {
 }
 
 #[wasm_bindgen]
+pub struct BucklingResult {
+    factors: Vec<f64>,
+    modes: Vec<f32>,
+}
+
+#[wasm_bindgen]
+impl BucklingResult {
+    #[wasm_bindgen(getter)]
+    pub fn factors(&self) -> Vec<f64> {
+        self.factors.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn modes(&self) -> Vec<f32> {
+        self.modes.clone()
+    }
+}
+
+#[wasm_bindgen]
 pub struct Solution {
     displacement: Vec<f32>,
     volume_displacement: Vec<f32>,
@@ -286,6 +321,7 @@ impl Part {
             h_e: None,
             epsilon_e: None,
             refine_backup: None,
+            last_solve: None,
         }
     }
 }
@@ -308,6 +344,7 @@ impl Part {
         self.h_e = None;
         self.epsilon_e = None;
         self.refine_backup = None;
+        self.last_solve = None;
         Ok(())
     }
 
@@ -334,6 +371,7 @@ impl Part {
         self.h_e = None;
         self.epsilon_e = None;
         self.refine_backup = None;
+        self.last_solve = None;
         Ok(result)
     }
 
@@ -376,6 +414,7 @@ impl Part {
             self.fe.replace(refined).unwrap(),
             self.h_e.take().unwrap(),
             self.epsilon_e.take().unwrap(),
+            self.last_solve.take(),
         ));
         Ok(result)
     }
@@ -563,10 +602,11 @@ impl Part {
         let solution = match solution {
             Ok(solution) => solution,
             Err(error) => {
-                if let Some((previous, h_e, epsilon_e)) = self.refine_backup.take() {
+                if let Some((previous, h_e, epsilon_e, last_solve)) = self.refine_backup.take() {
                     self.fe = Some(previous);
                     self.h_e = Some(h_e);
                     self.epsilon_e = Some(epsilon_e);
+                    self.last_solve = last_solve;
                 }
                 return Err(JsError::new(&error));
             }
@@ -586,7 +626,12 @@ impl Part {
                 states.next().is_some_and(|active| !active) && states.all(|active| !active)
             })
             .collect();
-        let displacement = solution.displacement;
+        let crate::fem::contact::ContactSolution {
+            displacement,
+            matrix,
+            projectors,
+            ..
+        } = solution;
         let post = if let Some(regions) = &regions {
             post_process_skin(
                 &nodes,
@@ -629,9 +674,21 @@ impl Part {
             deformation.push(post.deformation[node] as f32);
             stress.push(post.stress[node] as f32);
         }
+        let volume_displacement = displacement.iter().map(|&value| value as f32).collect();
+        self.last_solve = Some(LastSolve {
+            matrix,
+            displacement,
+            projectors,
+            regions,
+            wall_thickness,
+            infill,
+            material: [material[0], material[1], material[2]],
+            scale,
+            surface_nodes: surface_nodes.clone(),
+        });
         Ok(Solution {
             displacement: surface_displacement,
-            volume_displacement: displacement.iter().map(|&value| value as f32).collect(),
+            volume_displacement,
             deformation,
             stress,
             stress_components: post
@@ -648,6 +705,56 @@ impl Part {
             max_von_mises_at: post.max_von_mises_at.to_vec(),
             iterations,
             open_faces,
+        })
+    }
+
+    #[wasm_bindgen(js_name = checkBuckling)]
+    pub fn check_buckling(
+        &self,
+        modes: u32,
+        callback: Option<SolveProgress>,
+    ) -> Result<BucklingResult, JsError> {
+        if !(1..=3).contains(&modes) {
+            return Err(JsError::new(
+                "The number of buckling modes must be from 1 to 3.",
+            ));
+        }
+        let fe = self
+            .fe
+            .as_ref()
+            .ok_or_else(|| JsError::new("Solve before checking buckling."))?;
+        let state = self
+            .last_solve
+            .as_ref()
+            .ok_or_else(|| JsError::new("Solve before checking buckling."))?;
+        let nodes = fe
+            .nodes
+            .iter()
+            .map(|position| position.map(|value| state.scale * value))
+            .collect::<Vec<_>>();
+        let mut progress = |stage: &str, iteration: usize, residual: f64| {
+            if let Some(callback) = &callback {
+                callback.report(&JsValue::UNDEFINED, stage, iteration as u32, residual);
+            }
+        };
+        let result = crate::fem::buckling::check(
+            &nodes,
+            &fe.tets,
+            &fe.faces,
+            state.regions.as_ref(),
+            state.wall_thickness,
+            state.infill,
+            state.material,
+            &state.matrix,
+            &state.displacement,
+            &state.projectors,
+            modes as usize,
+            &mut progress,
+        )
+        .map_err(|error| JsError::new(&error))?;
+        Ok(BucklingResult {
+            factors: result.factors,
+            modes: crate::fem::buckling::surface_modes(&result.modes, &state.surface_nodes),
         })
     }
 
@@ -785,6 +892,7 @@ mod tests {
             h_e: None,
             epsilon_e: None,
             refine_backup: None,
+            last_solve: None,
         };
 
         assert_eq!(part.vertex_positions(), vec![4.0, 5.0, 6.0, 1.0, 2.0, 3.0]);
@@ -891,6 +999,7 @@ mod tests {
             h_e: None,
             epsilon_e: None,
             refine_backup: None,
+            last_solve: None,
         };
         let solution = part
             .solve(

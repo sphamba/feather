@@ -18,6 +18,11 @@ export interface SolveInput {
   infill: number
 }
 
+export interface BucklingData {
+  factors: Float64Array
+  modes: Float32Array
+}
+
 export interface SolutionData {
   displacement: Float32Array
   volumeDisplacement: Float32Array
@@ -42,6 +47,7 @@ type Response = {
   mesh?: PartMesh
   volumeMesh?: GeneratedMesh
   solution?: SolutionData
+  buckling?: BucklingData
   error?: string
   progress?: Progress
 }
@@ -57,6 +63,7 @@ type Request =
   | { type: 'mesh' }
   | { type: 'refine' }
   | ({ type: 'solve' } & SolveInput)
+  | { type: 'checkBuckling'; modes: number }
 
 const pending = new Map<number, Pending>()
 let worker: Worker | undefined
@@ -189,6 +196,17 @@ export async function solvePart(
   return response.solution
 }
 
+export async function checkBuckling(
+  modes: number,
+  onProgress?: (stage: string, iteration: number, residual: number) => void,
+): Promise<BucklingData> {
+  const response = await request({ type: 'checkBuckling', modes }, [], (progress) => {
+    if ('iteration' in progress) onProgress?.(progress.stage, progress.iteration, progress.residual)
+  })
+  if (!response.buckling) throw new Error('The core did not return a buckling result.')
+  return response.buckling
+}
+
 export function cancelSolve() {
   const target = worker
   worker = undefined
@@ -196,3 +214,5 @@ export function cancelSolve() {
   target?.terminate()
   rejectPending(cancelledError())
 }
+
+export const cancelBuckling = cancelSolve

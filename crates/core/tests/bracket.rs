@@ -208,6 +208,54 @@ fn release_benchmark() {
 }
 
 #[test]
+#[ignore = "release benchmark"]
+fn buckling_time() {
+    let case = bracket_case();
+    let supports = Supports {
+        fixed_faces: vec![case.fixed],
+        ..Supports::default()
+    };
+    let solution = solve_linear_contact(
+        &case.fe.nodes,
+        &case.fe.tets,
+        &case.fe.faces,
+        &case.fe.face_ids,
+        &case.fe.locks,
+        Some(&case.geometry),
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports,
+        &[Load::Force {
+            faces: vec![case.loaded],
+            f: case.force.map(|value| -value),
+        }],
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    let started = Instant::now();
+    let result = feather_core::fem::buckling::check(
+        &case.fe.nodes,
+        &case.fe.tets,
+        &case.fe.faces,
+        None,
+        0.0,
+        1.0,
+        [2000.0, 0.3, 0.0],
+        &solution.matrix,
+        &solution.displacement,
+        &solution.projectors,
+        3,
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    eprintln!(
+        "bracket checkBuckling: {:.3} s, factors {:?}",
+        started.elapsed().as_secs_f64(),
+        result.factors
+    );
+}
+
+#[test]
 fn bracket_back_contact_converges_without_penetration_or_tension() {
     let mut case = bracket_case();
     let linear = mesh(&case.geometry, &Params::default(), None, &mut |_, _| {}).unwrap();

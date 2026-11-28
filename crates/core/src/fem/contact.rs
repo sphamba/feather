@@ -13,6 +13,8 @@ pub struct ContactSolution {
     pub active: Vec<bool>,
     pub gaps: Vec<f64>,
     pub forces: Vec<f64>,
+    pub matrix: BsrMatrix,
+    pub projectors: Vec<[[f64; 3]; 3]>,
 }
 
 fn active_supports(supports: &Supports, face_ids: &[u32], active: &[bool]) -> (Supports, Vec<u32>) {
@@ -43,7 +45,7 @@ pub fn solve(
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
-    matrix: &BsrMatrix,
+    matrix: BsrMatrix,
     f: &[f64],
     supports: &Supports,
     progress: &mut dyn FnMut(&str, usize, f64),
@@ -73,7 +75,7 @@ pub fn solve(
             constraints(nodes, faces, &active_face_ids, locks, geometry, &current)
         };
         let projectors = project_constraints(&directions);
-        let mut preconditioner = Multigrid::new(matrix, tets, &projectors)?;
+        let mut preconditioner = Multigrid::new(&matrix, tets, &projectors)?;
         let stage = if contact {
             format!("Contact {step}")
         } else {
@@ -83,7 +85,7 @@ pub fn solve(
             progress(&stage, 0, f64::NAN);
         }
         displacement = pcg::solve_from(
-            matrix,
+            &matrix,
             f,
             &projectors,
             &displacement,
@@ -148,11 +150,14 @@ pub fn solve(
                             && face.iter().any(|node| current[*node as usize])
                     })
                     .collect();
+                drop(preconditioner);
                 return Ok(ContactSolution {
                     displacement,
                     active,
                     gaps,
                     forces,
+                    matrix,
+                    projectors,
                 });
             }
             let directions =
@@ -176,11 +181,14 @@ pub fn solve(
             .map(|(contact, id)| contact && supports.lift_faces.contains(id))
             .collect();
         if next == active {
+            drop(preconditioner);
             return Ok(ContactSolution {
                 displacement,
                 active,
                 gaps,
                 forces,
+                matrix,
+                projectors,
             });
         }
         if history.contains(&next) {

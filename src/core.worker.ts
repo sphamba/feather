@@ -1,5 +1,5 @@
-import init, { load_stl, type Part, type Solution } from '@wasm'
-import type { SolutionData, SolveInput } from './core'
+import init, { load_stl, type BucklingResult, type Part, type Solution } from '@wasm'
+import type { BucklingData, SolutionData, SolveInput } from './core'
 import { toMesh, toVolumeMesh } from './mesh'
 
 const ready = init()
@@ -11,6 +11,7 @@ type Request = (
   | { type: 'mesh' }
   | { type: 'refine' }
   | ({ type: 'solve' } & SolveInput)
+  | { type: 'checkBuckling'; modes: number }
 ) & { id: number }
 
 function toSolution(solution: Solution): SolutionData {
@@ -35,6 +36,14 @@ function toSolution(solution: Solution): SolutionData {
   }
 }
 
+function toBuckling(result: BucklingResult): BucklingData {
+  try {
+    return { factors: result.factors, modes: result.modes }
+  } finally {
+    result.free()
+  }
+}
+
 async function handle(request: Request) {
   try {
     await ready
@@ -51,6 +60,22 @@ async function handle(request: Request) {
       if (!currentPart) throw new Error('Import a part before you simplify it.')
       currentPart.simplify(request.size)
       return { mesh: toMesh(currentPart, false) }
+    }
+    if (request.type === 'checkBuckling') {
+      if (!currentPart) throw new Error('Import a part before you check buckling.')
+      return {
+        buckling: toBuckling(
+          currentPart.checkBuckling(
+            request.modes,
+            (stage: string, iteration: number, residual: number) => {
+              self.postMessage(
+                { id: request.id, progress: { stage, iteration, residual } },
+                { transfer: [] },
+              )
+            },
+          ),
+        ),
+      }
     }
     if (request.type === 'solve') {
       if (!currentPart) throw new Error('Import a part before you solve it.')
@@ -97,7 +122,7 @@ async function handle(request: Request) {
 
 self.addEventListener('message', async (e: MessageEvent<Request>) => {
   const reply = await handle(e.data)
-  const data = reply.mesh ?? reply.volumeMesh ?? reply.solution
+  const data = reply.mesh ?? reply.volumeMesh ?? reply.solution ?? reply.buckling
   const buffers = new Set<ArrayBuffer>()
   if (data)
     for (const value of Object.values(data))

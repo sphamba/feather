@@ -36,26 +36,26 @@ A part with compression in thin walls or slender columns can buckle at a load be
 
 ## 4. API
 
-- [ ] `api.rs`: `checkBuckling(modes)` on the solver state of the last result. It returns `factors: Float64Array` (the `λ` of each mode, sorted) and `modes: Float32Array` (the surface displacement of each mode, the same layout as `displacement`).
-- [ ] `src/core.ts` and `src/core.worker.ts`: the call, the progress and the stop.
+- [x] `api.rs`: `checkBuckling(modes)` on the solver state of the last result. It returns `factors: Float64Array` (the `λ` of each mode, sorted) and `modes: Float32Array` (the surface displacement of each mode, the same layout as `displacement`).
+- [x] `src/core.ts` and `src/core.worker.ts`: the call, the progress and the stop.
 
 ## 5. Tasks
 
-- [ ] `crates/core/src/fem/geometric.rs`: `K_σ` for the TET10 and the TRI6 membrane, assembled in the existing BSR pattern.
-- [ ] `crates/core/src/solver/lobpcg.rs`: LOBPCG for the largest eigenvalues of `(A, B)` with a preconditioner, with the constraint projection.
-- [ ] `crates/core/src/fem/buckling.rs`: the frozen constraints, the call of LOBPCG, `λ = 1 / θ`, the mode normalization.
+- [x] `crates/core/src/fem/geometric.rs`: `K_σ` for the TET10 and the TRI6 membrane, assembled in the existing BSR pattern.
+- [x] `crates/core/src/solver/lobpcg.rs`: LOBPCG for the largest eigenvalues of `(A, B)` with a preconditioner, with the constraint projection.
+- [x] `crates/core/src/fem/buckling.rs`: the frozen constraints, the call of LOBPCG, `λ = 1 / θ`, the mode normalization.
 - [ ] `src/stores/project.ts`: `buckling: { factors, modes } | null`, `checkBuckling()`, the clear.
 - [ ] `src/components/steps/ResultsStep.vue`, `src/viewer/viewer.ts`: the button, the line, the mode field and the animation.
 
 ## 6. Tests
 
-- [ ] `K_σ` is symmetric. For a uniform stress state, `uᵀ K_σ u` agrees with the integral of `σ : (∇uᵀ ∇u)` within 1e-10.
-- [ ] LOBPCG: on a small dense symmetric problem, the 3 largest eigenvalues agree with a dense solver within 1e-8.
-- [ ] Euler column: a slender square bar (L / b = 40), fixed at the bottom, with a compression force on the top face. The first `λ` agrees with `π² E I / (4 L²)` within 3 %. Modes 1 and 2 have the same `λ` (the square section) within 1 %.
-- [ ] The same column, pinned at both ends (resting faces with a free rotation): `λ` agrees with `π² E I / L²` within 3 %.
-- [ ] A bar in tension gives no positive `λ`.
-- [ ] Twice the load gives half the `λ`.
-- [ ] A column with a resting face at the bottom (contact) gives the same `λ` as the fixed case with a bilateral bottom face, within 1 %.
+- [x] `K_σ` is symmetric. For a uniform stress state, `uᵀ K_σ u` agrees with the integral of `σ : (∇uᵀ ∇u)` within 1e-10.
+- [x] LOBPCG: on a small dense symmetric problem, the 3 largest eigenvalues agree with a dense solver within 1e-8.
+- [x] Euler column: a slender square bar (L / b = 40), fixed at the bottom, with a compression force on the top face. The first `λ` agrees with `π² E I / (4 L²)` within 3 %. Modes 1 and 2 have the same `λ` (the square section) within 1 %.
+- [x] The same column, pinned at both ends (resting faces with a free rotation): `λ` agrees with `π² E I / L²` within 3 %.
+- [x] A bar in tension gives no positive `λ`.
+- [x] Twice the load gives half the `λ`.
+- [x] A column with a resting face at the bottom (contact) gives the same `λ` as the fixed case with a bilateral bottom face, within 1 %.
 - [ ] Store: `checkBuckling` sets `buckling`. A change of a load clears it. The summary gives buckling first when `λ` is less than the safety factor.
 
 ## 7. Waves

@@ -1,7 +1,9 @@
 pub mod assembly;
+pub mod buckling;
 pub mod contact;
 pub mod elastic;
 pub mod element;
+pub mod geometric;
 pub mod loads;
 pub mod membrane;
 pub mod post;
@@ -144,7 +146,7 @@ pub fn solve_linear_contact(
         loads,
     );
     contact::solve(
-        nodes, tets, faces, face_ids, locks, geometry, &matrix, &f, supports, progress,
+        nodes, tets, faces, face_ids, locks, geometry, matrix, &f, supports, progress,
     )
 }
 
@@ -257,7 +259,7 @@ pub fn solve_linear_contact_skin(
         &mut f,
     );
     contact::solve(
-        nodes, tets, faces, face_ids, locks, geometry, &matrix, &f, supports, progress,
+        nodes, tets, faces, face_ids, locks, geometry, matrix, &f, supports, progress,
     )
 }
 
