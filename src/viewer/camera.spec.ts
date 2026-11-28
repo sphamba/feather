@@ -1,5 +1,8 @@
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import type { PartMesh } from '@/mesh'
 import { Camera } from './camera'
+
+afterEach(() => vi.unstubAllGlobals())
 
 it('fits the view without changing rotation when requested', () => {
   const camera = new Camera()
@@ -17,4 +20,38 @@ it('fits the view without changing rotation when requested', () => {
   expect(camera.center).toEqual(camera.target)
   const tangent = Math.tan((35 * Math.PI) / 360)
   expect(camera.dist).toBeCloseTo(camera.radius * Math.sqrt(1 + 1 / tangent ** 2))
+})
+
+it('preserves the camera for simplified surfaces and fits new parts', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const gl = new Proxy({}, { get: (_, key) => (key === 'getParameter' ? () => 4096 : () => ({})) })
+  const fit = vi.fn<() => void>()
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    gl,
+    freeVolumeMesh: vi.fn<() => void>(),
+    freeMesh: vi.fn<() => void>(),
+    updateEntityState: vi.fn<() => void>(),
+    updateArrows: vi.fn<() => void>(),
+    fit,
+  }) as InstanceType<typeof Viewer>
+  const mesh: PartMesh = {
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    normals: new Float32Array(9),
+    indices: new Uint32Array([0, 1, 2]),
+    faceIds: new Uint32Array(3),
+    edgePositions: new Float32Array(),
+    edgeIds: new Uint32Array(),
+    triangleFace: new Uint32Array([0]),
+    vertexPositions: new Float32Array(),
+    faceCount: 1,
+    edgeCount: 0,
+  }
+
+  viewer.setMesh(mesh, true)
+  expect(fit).not.toHaveBeenCalled()
+
+  viewer.setMesh(mesh)
+  expect(fit).toHaveBeenCalledOnce()
 })

@@ -50,7 +50,8 @@ onMounted(() => {
 onBeforeUnmount(() => viewer?.dispose())
 watch(
   () => p.part?.mesh,
-  (mesh) => mesh && viewer?.setMesh(mesh),
+  (mesh) => mesh && viewer?.setMesh(mesh, p.simplifying),
+  { flush: 'sync' },
 )
 watch(
   () => p.volumeMesh,

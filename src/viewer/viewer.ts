@@ -163,7 +163,7 @@ export class Viewer {
     this.listen()
   }
 
-  setMesh(mesh: PartMesh) {
+  setMesh(mesh: PartMesh, preserveCamera = false) {
     const gl = this.gl
     this.freeVolumeMesh()
     this.freeMesh()
@@ -235,7 +235,7 @@ export class Viewer {
     this.selected = { type: 'face', ids: [] }
     this.updateEntityState()
     this.box = bounds(mesh.positions)
-    this.fit()
+    if (!preserveCamera) this.fit()
     this.updateArrows()
   }
 
