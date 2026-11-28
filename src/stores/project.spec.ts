@@ -708,6 +708,20 @@ it('computes layer and material failure from axial tension', () => {
   expect(across.minSafetyFactor).toBeCloseTo(1.25)
   expect(across.weakestCause).toBe('material')
 
+  const layerFailure = (components: number[]) =>
+    updateSafety({ ...stress, stressComponents: new Float32Array(components) }, [0, 0, 1], 1000, 20)
+  const pureShear = layerFailure([0, 0, 0, 0, 10, 0])
+  expect(pureShear.fi[0]).toBeCloseTo(10 / (0.64 * 20))
+  expect(pureShear.cause[0]).toBe(1)
+
+  const combined = layerFailure([0, 0, 20 / Math.sqrt(2), 0, (0.64 * 20) / Math.sqrt(2), 0])
+  expect(combined.fi[0]).toBeCloseTo(1)
+  expect(combined.cause[0]).toBe(1)
+
+  const compression = layerFailure([0, 0, -20, 0, 10, 0])
+  expect(compression.fi[0]).toBeCloseTo(10 / (0.64 * 20))
+  expect(compression.cause[0]).toBe(1)
+
   const coreStrength = Math.min(1, 1.32 * 0.2 ** 1.89)
   const skin = updateSafety({ ...stress, nodeRegions: new Uint8Array([0]) }, [0, 0, 1], 50, 20, 0.2)
   expect(skin.fi[0]).toBeCloseTo(2)
@@ -738,6 +752,7 @@ it('recomputes safety after strength and direction changes without a solve', asy
   core.solvePart.mockResolvedValue(solution())
   await p.runSolve()
   const stress = p.result!.minSafetyStress
+  p.strengthZ = 1000
   for (const [sf, verdict] of [
     [0.5, 'Will break'],
     [1.5, 'Near the limit'],
@@ -749,8 +764,9 @@ it('recomputes safety after strength and direction changes without a solve', asy
   }
 
   const components = p.result!.stressComponents
+  p.strengthZ = 17
   p.printDirection = [1, 0, 0]
-  expect(p.result!.minSafetyFactor).toBeCloseTo(17 / 40)
+  expect(p.result!.minSafetyFactor).toBeCloseTo((0.64 * 17) / 40)
   expect(p.result!.weakestCause).toBe('layers')
   expect(p.result!.stressComponents).toBe(components)
   expect(core.solvePart).toHaveBeenCalledTimes(1)

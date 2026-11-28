@@ -205,6 +205,8 @@ export function usageToPart(
   return vector
 }
 
+const SHEAR_Z_RATIO = 0.64
+
 export function safetyVerdict(sf: number) {
   return sf >= 2 ? 'Strong enough' : sf >= 1 ? 'Near the limit' : 'Will break'
 }
@@ -236,7 +238,8 @@ function nodeFailure(
     0.5 * ((xx - yy) ** 2 + (yy - zz) ** 2 + (zz - xx) ** 2) + 3 * (yz ** 2 + zx ** 2 + xy ** 2),
   )
   const material = vm / strengthXY
-  const layers = (Math.max(normal, 0) + shear) / strengthZ
+  const shearZ = SHEAR_Z_RATIO * strengthZ
+  const layers = Math.hypot(Math.max(normal, 0) / strengthZ, shear / shearZ)
   return [Math.max(material, layers), Number(layers > material), vm]
 }
 

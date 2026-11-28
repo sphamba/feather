@@ -63,8 +63,8 @@ At each node, with the print direction `d` (the "Material & print" step) and the
 | Interlayer shear strength | `shearZ = 0.64 · strengthZ`: the lowest published ratio (ABS, [Cantrell et al. 2017](https://doi.org/10.1108/RPJ-03-2016-0042)). Other published ratios: PC 0.71 (same source), PLA about 3.6 ([Gonabadi et al. 2020](https://doi.org/10.1007/s00170-020-06138-4)). Ceiling: one ratio for all filaments, on the safe side. Upgrade: a `shearZ` field for each filament when a data sheet gives a value                                                                                                                                              |
 | 1st principal stress      | Not used. `σ1` does not depend on the print direction, so it cannot predict the measured change of the interlayer strength with the angle. No display field for `σ1`                                                                                                                                                                                                                                                                                                                                                                                 |
 
-- [ ] `src/stores/project.ts`: the layer rule in `nodeFailure`, with the constant `SHEAR_Z_RATIO = 0.64`.
-- [ ] Tests (`src/stores/project.spec.ts`): a bar in tension along `d` gives `FI_z = σ / strengthZ`. Pure shear `τ` on the layer plane gives `FI_z = τ / (0.64 strengthZ)`. A pull of `strengthZ / √2` and a shear of `0.64 strengthZ / √2` give `FI_z = 1`. Compression across the layers gives `FI_z = τ / (0.64 strengthZ)`.
+- [x] `src/stores/project.ts`: the layer rule in `nodeFailure`, with the constant `SHEAR_Z_RATIO = 0.64`.
+- [x] Tests (`src/stores/project.spec.ts`): a bar in tension along `d` gives `FI_z = σ / strengthZ`. Pure shear `τ` on the layer plane gives `FI_z = τ / (0.64 strengthZ)`. A pull of `strengthZ / √2` and a shear of `0.64 strengthZ / √2` give `FI_z = 1`. Compression across the layers gives `FI_z = τ / (0.64 strengthZ)`.
 
 ## 7. Waves
 
