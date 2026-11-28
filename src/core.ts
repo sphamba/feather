@@ -40,6 +40,7 @@ export interface SolutionData {
   openFaces: Uint32Array
   loadFraction: number
   maxStrain: number
+  note?: string
   deformationGradients?: Float32Array
 }
 

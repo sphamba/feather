@@ -187,7 +187,7 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
         The strain is large. The material model is not accurate at this strain.
       </p>
       <p v-if="p.result.loadFraction < 1" class="help" role="status">
-        The result is at {{ fmt(p.result.loadFraction * 100) }} % of the load
+        {{ p.result.note ?? `The result is at ${fmt(p.result.loadFraction * 100)} % of the load` }}
       </p>
       <dl class="stats">
         <div>

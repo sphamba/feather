@@ -32,6 +32,7 @@ function toSolution(solution: Solution): SolutionData {
       openFaces: solution.openFaces,
       loadFraction: solution.loadFraction,
       maxStrain: solution.maxStrain,
+      note: solution.note,
       deformationGradients: solution.deformationGradients,
     }
   } finally {

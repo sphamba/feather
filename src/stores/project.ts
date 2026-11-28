@@ -193,6 +193,7 @@ export interface Result {
   maxVonMises: number
   maxVonMisesAt: [number, number, number]
   loadFraction: number
+  note?: string
   maxStrain: number
   openFaces: Uint32Array
   deformationGradients?: Float32Array
@@ -1296,6 +1297,7 @@ export const useProjectStore = defineStore('project', () => {
         maxVonMisesAt: at(solution.maxVonMisesAt),
         loadFraction: solution.loadFraction,
         maxStrain: solution.maxStrain,
+        note: solution.note,
         openFaces: solution.openFaces,
         deformationGradients: solution.deformationGradients,
         fields: {
