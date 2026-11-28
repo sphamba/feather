@@ -94,8 +94,8 @@ function showPop(step: number, e: Event) {
         <p class="lead">{{ HELP[i] }}</p>
         <component :is="PANELS[i]" />
         <div class="nav">
-          <button v-if="i > 0" class="btn ghost" @click="p.step--">Back</button>
-          <button v-if="i < 3" class="btn" :disabled="!p.canGo(i + 1)" @click="p.step++">
+          <button v-if="i > 0" class="btn ghost" @click="p.goTo(i - 1)">Back</button>
+          <button v-if="i < 3" class="btn" :disabled="!p.canGo(i + 1)" @click="p.goTo(i + 1)">
             Next
           </button>
         </div>
@@ -104,7 +104,7 @@ function showPop(step: number, e: Event) {
         v-else
         class="head"
         :disabled="!p.canGo(i)"
-        @click="((p.step = i), (pop = null))"
+        @click="(p.goTo(i), (pop = null))"
         @mouseenter="i < p.step && showPop(i, $event)"
         @focus="i < p.step && showPop(i, $event)"
         @mouseleave="pop = null"

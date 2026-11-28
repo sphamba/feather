@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, markRaw, reactive, ref, toRaw, watch } from 'vue'
+import { computed, markRaw, reactive, ref, watch } from 'vue'
 import {
   cancelBuckling,
   cancelSolve,
@@ -921,57 +921,6 @@ export const useProjectStore = defineStore('project', () => {
     refinedFrom.value = null
   }
 
-  type WatchedSnapshot = {
-    part: typeof part.value
-    unit: Unit
-    rotation: Rotation
-    filament: string
-    infill: number
-    walls: number
-    lineWidth: number
-    supports: Support[]
-    loads: Load[]
-    selfWeight: boolean
-    largeRotation: boolean
-  }
-  let snapshot: WatchedSnapshot | null = null
-  let restoring = false
-
-  function takeSnapshot(): WatchedSnapshot {
-    return {
-      part: part.value,
-      unit: unit.value,
-      rotation: structuredClone(toRaw(rotation.value)),
-      filament: filament.value,
-      infill: infill.value,
-      walls: walls.value,
-      lineWidth: lineWidth.value,
-      supports: structuredClone(toRaw(supports.value)),
-      loads: structuredClone(toRaw(loads.value)),
-      selfWeight: selfWeight.value,
-      largeRotation: largeRotation.value,
-    }
-  }
-
-  function restoreSnapshot(saved: WatchedSnapshot) {
-    restoring = true
-    try {
-      part.value = saved.part
-      unit.value = saved.unit
-      rotation.value = structuredClone(saved.rotation)
-      filament.value = saved.filament
-      infill.value = saved.infill
-      walls.value = saved.walls
-      lineWidth.value = saved.lineWidth
-      supports.value = structuredClone(saved.supports)
-      loads.value = structuredClone(saved.loads)
-      selfWeight.value = saved.selfWeight
-      largeRotation.value = saved.largeRotation
-    } finally {
-      restoring = false
-    }
-  }
-
   function confirmStudyDelete() {
     return askConfirm({
       title: 'Delete convergence study',
@@ -1004,6 +953,14 @@ export const useProjectStore = defineStore('project', () => {
       cancelSolve()
       Object.assign(solve, { running: false, progress: 0, stage: '', error: '' })
     }
+  }
+
+  async function goTo(target: number) {
+    if (step.value >= 3 && target < 3 && studyStarted.value) {
+      if (!(await confirmStudyDelete())) return
+      clearResultAndStudy()
+    }
+    step.value = target
   }
 
   function studyEntry(solved: Result, previous?: StudyEntry): StudyEntry {
@@ -1325,7 +1282,6 @@ export const useProjectStore = defineStore('project', () => {
       result.value = nextResult
       scale.value = input.largeRotation ? 1 : 5
       workerHasResult.value = true
-      if (studyStarted.value) snapshot = takeSnapshot()
       Object.assign(solve, { progress: 1, stage: 'Done' })
       outdated.value = false
       step.value = 4
@@ -1340,16 +1296,20 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function setLargeRotation(value: boolean) {
+    if (value === largeRotation.value) return
+    if (studyStarted.value) {
+      if (!(await confirmStudyDelete())) return
+      clearResultAndStudy()
+    }
+    largeRotation.value = value
+  }
+
   async function runLargeRotationSolve() {
     const started = studyStarted.value
     if (started && !(await confirmStudyDelete())) return false
-    restoring = started
-    try {
-      if (started) clearResultAndStudy()
-      largeRotation.value = true
-    } finally {
-      restoring = false
-    }
+    if (started) clearResultAndStudy()
+    largeRotation.value = true
     step.value = 3
     await runSolve()
     return true
@@ -1527,19 +1487,7 @@ export const useProjectStore = defineStore('project', () => {
       selfWeight,
       largeRotation,
     ],
-    async () => {
-      if (restoring) return
-      if (!studyStarted.value) {
-        clearResultAndStudy()
-        return
-      }
-      const saved = snapshot!
-      if (!(await confirmStudyDelete())) {
-        restoreSnapshot(saved)
-        return
-      }
-      clearResultAndStudy()
-    },
+    () => clearResultAndStudy(),
     {
       deep: true,
       flush: 'sync',
@@ -1602,6 +1550,7 @@ export const useProjectStore = defineStore('project', () => {
     supportChecks,
     canSolve,
     canGo,
+    goTo,
     summaries,
     details,
     loadText,
@@ -1622,6 +1571,7 @@ export const useProjectStore = defineStore('project', () => {
     updateSupport,
     updateLoad,
     runSolve,
+    setLargeRotation,
     runLargeRotationSolve,
     refine,
     checkBuckling,

@@ -1402,48 +1402,67 @@ it('accepts an internal generate guard and starts a new one-entry study', async 
   expect(p.study[0]).toMatchObject({ tets: 7, nodes: 28 })
 })
 
-it('restores loads and keeps results when study deletion is cancelled', async () => {
+it('clears the result and study without asking when a parameter changes', async () => {
   const p = await startedStudy()
-  const result = p.result
-  const study = p.study
   const load = p.loads[0] as Extract<Load, { kind: 'force' }>
   const value = load.vector[2]!
-  core.askConfirm.mockResolvedValueOnce(false)
   core.loadStl.mockClear()
   core.meshPart.mockClear()
   core.solvePart.mockClear()
 
   load.vector[2] = value + 2
-  expect(p.loads[0]).toMatchObject({ vector: [0, 0, value + 2] })
-  await vi.waitFor(() => expect(p.loads[0]).toMatchObject({ vector: [0, 0, value] }))
+  await nextTick()
 
-  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(p.loads[0]).toMatchObject({ vector: [0, 0, value + 2] })
+  expect(p.result).toBeNull()
+  expect(p.study).toEqual([])
+  expect(core.askConfirm).not.toHaveBeenCalled()
+  expect(core.loadStl).not.toHaveBeenCalled()
+  expect(core.meshPart).not.toHaveBeenCalled()
+  expect(core.solvePart).not.toHaveBeenCalled()
+
+  await p.runSolve()
+  load.vector[2] = load.vector[2]! + 1
+  await nextTick()
+  expect(p.result).toBeNull()
+  expect(p.study).toEqual([])
+  expect(core.askConfirm).not.toHaveBeenCalled()
+})
+
+it('keeps the large-rotation value and study when changing it from Solve is cancelled', async () => {
+  const p = await startedStudy()
+  const result = p.result
+  const study = p.study
+  p.step = 3
+  core.askConfirm.mockResolvedValueOnce(false)
+
+  await p.setLargeRotation(true)
+
   expect(core.askConfirm).toHaveBeenCalledWith({
     title: 'Delete convergence study',
     text: 'This change deletes the convergence study (2 meshes).',
     confirm: 'Delete study',
     danger: true,
   })
+  expect(p.largeRotation).toBe(false)
   expect(p.result).toBe(result)
   expect(p.study).toBe(study)
-  expect(core.loadStl).not.toHaveBeenCalled()
-  expect(core.meshPart).not.toHaveBeenCalled()
-  expect(core.solvePart).not.toHaveBeenCalled()
+  expect(p.step).toBe(3)
 })
 
-it('restores large rotations and keeps results when study deletion is cancelled', async () => {
+it('clears the study and sets large rotations when changing it from Solve is confirmed', async () => {
   const p = await startedStudy()
-  const result = p.result
-  const study = p.study
-  core.askConfirm.mockResolvedValueOnce(false)
+  p.step = 3
+  core.askConfirm.mockResolvedValueOnce(true)
   core.solvePart.mockClear()
 
-  p.largeRotation = true
-  await vi.waitFor(() => expect(p.largeRotation).toBe(false))
+  await p.setLargeRotation(true)
 
   expect(core.askConfirm).toHaveBeenCalledTimes(1)
-  expect(p.result).toBe(result)
-  expect(p.study).toBe(study)
+  expect(p.largeRotation).toBe(true)
+  expect(p.result).toBeNull()
+  expect(p.study).toEqual([])
+  expect(p.step).toBe(3)
   expect(core.solvePart).not.toHaveBeenCalled()
 })
 
@@ -1462,43 +1481,55 @@ it('does not toggle or solve when a large-rotation study deletion is cancelled',
   expect(core.solvePart).not.toHaveBeenCalled()
 })
 
-it('restores the rotation when study deletion is cancelled', async () => {
+it('asks when leaving Results for Material and cancel keeps the step and study', async () => {
   const p = await startedStudy()
   const result = p.result
   const study = p.study
-  const mesh = p.volumeMesh
-  const rotation = [...p.rotation]
   core.askConfirm.mockResolvedValueOnce(false)
-  core.loadStl.mockClear()
-  core.meshPart.mockClear()
-  core.solvePart.mockClear()
 
-  p.turn(0, 90)
-  await vi.waitFor(() => expect(p.rotation).toEqual(rotation))
+  await p.goTo(1)
 
-  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(core.askConfirm).toHaveBeenCalledWith({
+    title: 'Delete convergence study',
+    text: 'This change deletes the convergence study (2 meshes).',
+    confirm: 'Delete study',
+    danger: true,
+  })
+  expect(p.step).toBe(4)
   expect(p.result).toBe(result)
   expect(p.study).toBe(study)
-  expect(p.volumeMesh).toBe(mesh)
-  expect(core.loadStl).not.toHaveBeenCalled()
-  expect(core.meshPart).not.toHaveBeenCalled()
-  expect(core.solvePart).not.toHaveBeenCalled()
 })
 
-it('clears the result and study after confirmation, without asking for a single entry', async () => {
+it('clears the study and changes step when leaving Results is confirmed', async () => {
   const p = await startedStudy()
-  const load = p.loads[0] as Extract<Load, { kind: 'force' }>
   core.askConfirm.mockResolvedValueOnce(true)
-  load.vector[2] = load.vector[2]! + 1
-  await vi.waitFor(() => expect(p.result).toBeNull())
-  expect(p.study).toEqual([])
 
-  await p.runSolve()
-  load.vector[2] = load.vector[2]! + 1
-  await nextTick()
+  await p.goTo(1)
+
+  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(p.step).toBe(1)
   expect(p.result).toBeNull()
   expect(p.study).toEqual([])
-  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+})
+
+it('moves between Solve and Results without asking', async () => {
+  const p = await startedStudy()
+  p.step = 3
+
+  await p.goTo(4)
+
+  expect(p.step).toBe(4)
+  expect(core.askConfirm).not.toHaveBeenCalled()
+})
+
+it('leaves Solve without asking when no study has started', async () => {
+  const p = await readyForSolve()
+  p.step = 3
+
+  await p.goTo(1)
+
+  expect(p.step).toBe(1)
+  expect(core.askConfirm).not.toHaveBeenCalled()
 })
 
 it('does not start a mesh when study deletion is cancelled', async () => {

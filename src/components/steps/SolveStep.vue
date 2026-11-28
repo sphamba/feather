@@ -53,7 +53,13 @@ const p = useProjectStore()
   </div>
   <div class="field">
     <label class="toggle">
-      <input v-model="p.largeRotation" type="checkbox" role="switch" /> Large rotations
+      <input
+        :checked="p.largeRotation"
+        type="checkbox"
+        role="switch"
+        @click.prevent="p.setLargeRotation(!p.largeRotation)"
+      />
+      Large rotations
     </label>
     <p class="help">
       Useful for compliant mechanisms and thin flexures that bend a lot. The strain must stay small.
