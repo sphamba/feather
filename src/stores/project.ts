@@ -667,6 +667,7 @@ export const useProjectStore = defineStore('project', () => {
   const supports = ref<Support[]>([])
   const loads = ref<Load[]>([])
   const selection = ref<SupportTarget>({ type: 'face', ids: [] })
+  const openId = ref<number | null>(null)
   const selfWeight = ref(false)
   let nextId = 1
   let importId = 0
@@ -986,6 +987,7 @@ export const useProjectStore = defineStore('project', () => {
     supports.value = []
     loads.value = []
     selection.value = { type: 'face', ids: [] }
+    openId.value = null
     simplifying.value = true
     simplifyError.value = ''
     try {
@@ -1006,6 +1008,7 @@ export const useProjectStore = defineStore('project', () => {
       clearResultAndStudy()
     }
     const id = ++importId
+    openId.value = null
     const retainedBytes = bytes.slice()
     simplifyId++
     simplifying.value = false
@@ -1025,6 +1028,7 @@ export const useProjectStore = defineStore('project', () => {
       supports.value = []
       loads.value = []
       selection.value = { type: 'face', ids: [] }
+      openId.value = null
       simplify.value = false
       simplifyT.value = 0.1
       simplifyError.value = ''
@@ -1053,20 +1057,31 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   function select(target: { type: SupportTarget['type']; id: number } | null, toggle = false) {
-    if (target === null) {
-      selection.value = { ...selection.value, ids: [] }
-      return
+    if (target === null) selection.value = { ...selection.value, ids: [] }
+    else {
+      const selected = selection.value.type === target.type ? selection.value.ids : []
+      const ids = toggle
+        ? selected.includes(target.id)
+          ? selected.filter((id) => id !== target.id)
+          : [...selected, target.id]
+        : [target.id]
+      selection.value = { type: target.type, ids }
     }
-    const selected = selection.value.type === target.type ? selection.value.ids : []
-    const ids = toggle
-      ? selected.includes(target.id)
-        ? selected.filter((id) => id !== target.id)
-        : [...selected, target.id]
-      : [target.id]
-    selection.value = { type: target.type, ids }
+    if (openId.value === null) return
+    const selected = {
+      type: selection.value.type,
+      ids: [...selection.value.ids],
+    }
+    if (supports.value.some((support) => support.id === openId.value))
+      updateSupport(openId.value, { target: selected })
+    else if (loads.value.some((load) => load.id === openId.value))
+      updateLoad(openId.value, { target: selected })
   }
   function addSupport(kind: SupportKind, target: SupportTarget) {
-    supports.value.push({ id: nextId++, kind, target })
+    const support = { id: nextId++, kind, target }
+    supports.value.push(support)
+    selection.value = { type: target.type, ids: [...target.ids] }
+    openId.value = support.id
   }
   const defaultLoadRadius = () => (part.value ? 0.025 * Math.hypot(...part.value.size) : 0)
 
@@ -1085,9 +1100,17 @@ export const useProjectStore = defineStore('project', () => {
           }
     nextId++
     loads.value.push(load)
+    selection.value = { type: target.type, ids: [...target.ids] }
+    openId.value = load.id
   }
-  const removeSupport = (id: number) => (supports.value = supports.value.filter((s) => s.id !== id))
-  const removeLoad = (id: number) => (loads.value = loads.value.filter((l) => l.id !== id))
+  function removeSupport(id: number) {
+    supports.value = supports.value.filter((support) => support.id !== id)
+    if (openId.value === id) openId.value = null
+  }
+  function removeLoad(id: number) {
+    loads.value = loads.value.filter((load) => load.id !== id)
+    if (openId.value === id) openId.value = null
+  }
   function updateSupport(id: number, update: Partial<Omit<Support, 'id'>>) {
     const support = supports.value.find((s) => s.id === id)
     if (support) Object.assign(support, update)
@@ -1319,6 +1342,14 @@ export const useProjectStore = defineStore('project', () => {
     { flush: 'sync' },
   )
 
+  watch(
+    step,
+    (current) => {
+      if (current !== 2) openId.value = null
+    },
+    { flush: 'sync' },
+  )
+
   watch(supportChecks, (current) => {
     if (step.value > 2 && current.some((check) => !check.ok)) step.value = 2
   })
@@ -1365,6 +1396,7 @@ export const useProjectStore = defineStore('project', () => {
     supports,
     loads,
     selection,
+    openId,
     selfWeight,
     volumeMesh,
     meshing,

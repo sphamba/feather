@@ -85,3 +85,26 @@ it('sets the clip plane in the part frame and flips its sign with Swap side', as
   viewer['clipUniforms'](uniforms, true)
   expect(gl.uniform4fv).toHaveBeenLastCalledWith(uniforms.uClip, new Float32Array([-1, 0, 0, 2]))
 })
+
+it('computes highlight centers from face, edge and vertex render positions', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { highlightCenter } = await import('./viewer')
+  const mesh = {
+    positions: new Float32Array([0, 0, 0, 2, 0, 0, 10, 0, 0, 10, 2, 0]),
+    normals: new Float32Array(),
+    indices: new Uint32Array(),
+    faceIds: new Uint32Array([0, 0, 1, 1]),
+    edgePositions: new Float32Array([0, 0, 0, 0, 4, 0, 10, 0, 0, 10, 4, 0]),
+    edgeIds: new Uint32Array([0, 0, 1, 1]),
+    triangleFace: new Uint32Array(),
+    vertexPositions: new Float32Array([1, 2, 3, 4, 5, 6]),
+    faceCount: 2,
+    edgeCount: 2,
+  }
+
+  expect(highlightCenter(mesh, [{ type: 'face', id: 0 }])).toEqual([1, 0, 0])
+  expect(highlightCenter(mesh, [{ type: 'edge', id: 0 }])).toEqual([0, 2, 0])
+  expect(highlightCenter(mesh, [{ type: 'vertex', id: 1 }])).toEqual([4, 5, 6])
+  expect(highlightCenter(mesh, [{ type: 'face', id: 9 }])).toBeNull()
+})

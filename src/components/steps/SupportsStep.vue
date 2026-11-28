@@ -1,12 +1,15 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted, watch } from 'vue'
 import {
   LOAD_KINDS,
   SUPPORT_KINDS,
   fmt,
   plural,
   useProjectStore,
+  validateSupportOrLoad,
   type Load,
   type LoadKind,
+  type Support,
   type SupportKind,
   type SupportTarget,
 } from '@/stores/project'
@@ -45,33 +48,118 @@ function selectedTarget(): SupportTarget {
 }
 
 function addSupport(kind: SupportKind) {
-  if (!supportFits(kind)) return
-  p.addSupport(kind, selectedTarget())
-  p.select(null)
+  if (supportFits(kind)) p.addSupport(kind, selectedTarget())
 }
 
 function addLoad(kind: LoadKind) {
-  if (!loadFits(kind)) return
-  p.addLoad(kind, selectedTarget())
-  p.select(null)
-}
-
-function changeSupport(id: number, kind: SupportKind) {
-  if (supportFits(kind)) p.updateSupport(id, { target: selectedTarget() })
-}
-
-function changeLoad(id: number, kind: LoadKind) {
-  if (loadFits(kind)) p.updateLoad(id, { target: selectedTarget() })
-}
-
-function selectTarget(type: SupportTarget['type'], ids: number[]) {
-  p.select(null)
-  for (const id of ids) p.select({ type, id }, true)
+  if (loadFits(kind)) p.addLoad(kind, selectedTarget())
 }
 
 function targetText(target: SupportTarget) {
   return plural(target.ids.length, target.type)
 }
+
+function shortValue(load: Load) {
+  if (load.kind === 'pressure') return `${fmt(load.value)} ${load.unit}, ${load.sense}`
+  const magnitude = Math.hypot(...load.vector)
+  const direction = load.vector.map((value) => fmt(magnitude ? value / magnitude : 0))
+  return `${fmt(magnitude)} ${load.unit}, (${direction.join(', ')})`
+}
+
+function itemText(item: Support | Load) {
+  const kind = 'unit' in item ? LOAD_KINDS[item.kind].label : SUPPORT_KINDS[item.kind]
+  const value = 'unit' in item ? `, ${shortValue(item)}` : ''
+  return `${kind}${value}, ${targetText(item.target)}`
+}
+
+function toggle(item: Support | Load) {
+  const open = p.openId !== item.id
+  p.openId = open ? item.id : null
+  if (open) p.selection = selectedItemTarget(item)
+}
+
+function selectedItemTarget(item: Support | Load): SupportTarget {
+  return { type: item.target.type, ids: [...item.target.ids] }
+}
+
+function highlight(item: Support | Load) {
+  window.dispatchEvent(
+    new CustomEvent('support-highlight', {
+      detail: {
+        target: selectedItemTarget(item),
+        text: itemText(item),
+        color: 'unit' in item ? 'load' : 'support',
+      },
+    }),
+  )
+}
+
+function clearHighlight() {
+  window.dispatchEvent(new CustomEvent('support-highlight', { detail: null }))
+}
+
+let hoveredId: number | null = null
+let focusedId: number | null = null
+let activeId: number | null = null
+
+function findItem(id: number) {
+  return [...p.supports, ...p.loads].find((item) => item.id === id)
+}
+
+function restoreHighlight() {
+  if (hoveredId !== null && !findItem(hoveredId)) hoveredId = null
+  if (focusedId !== null && !findItem(focusedId)) focusedId = null
+  if (activeId === null || (activeId !== hoveredId && activeId !== focusedId))
+    activeId = hoveredId ?? focusedId
+  const item = findItem(activeId ?? -1)
+  if (item) highlight(item)
+  else clearHighlight()
+}
+
+function mouseEnter(item: Support | Load) {
+  hoveredId = item.id
+  activeId = item.id
+  highlight(item)
+}
+
+function mouseLeave() {
+  hoveredId = null
+  restoreHighlight()
+}
+
+function focusIn(item: Support | Load) {
+  focusedId = item.id
+  activeId = item.id
+  highlight(item)
+}
+
+function focusOut(id: number, event: FocusEvent) {
+  const card = event.currentTarget as HTMLElement
+  const next = event.relatedTarget
+  if (next instanceof Node && card.contains(next)) return
+  if (focusedId === id) focusedId = null
+  restoreHighlight()
+}
+
+watch(
+  () => [p.supports, p.loads],
+  () => {
+    if (hoveredId !== null || focusedId !== null) restoreHighlight()
+  },
+  { deep: true, flush: 'sync' },
+)
+
+function escape(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  p.openId = null
+  restoreHighlight()
+}
+
+onMounted(() => window.addEventListener('keydown', escape))
+onUnmounted(() => {
+  window.removeEventListener('keydown', escape)
+  clearHighlight()
+})
 
 function updateValue(load: Extract<Load, { kind: 'pressure' }>, event: Event) {
   const input = event.target as HTMLInputElement
@@ -104,25 +192,23 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
   <div class="field">
     <span class="label">Supports</span>
     <ul class="items">
-      <li v-for="s in p.supports" :key="s.id" @click="selectTarget(s.target.type, s.target.ids)">
+      <li
+        v-for="s in p.supports"
+        :key="s.id"
+        @mouseenter="mouseEnter(s)"
+        @mouseleave="mouseLeave"
+        @focusin="focusIn(s)"
+        @focusout="focusOut(s.id, $event)"
+      >
         <button
           class="target"
-          :aria-label="`Select ${SUPPORT_KINDS[s.kind]} target in viewer: ${targetText(s.target)}`"
-          @click.stop="selectTarget(s.target.type, s.target.ids)"
+          :aria-expanded="p.openId === s.id"
+          :aria-label="`${p.openId === s.id ? 'Close' : 'Open'} ${SUPPORT_KINDS[s.kind]}`"
+          @click="toggle(s)"
         >
           <span class="ico support" aria-hidden="true">⊗</span>
-          <div>
-            <b>{{ SUPPORT_KINDS[s.kind] }}</b>
-            <small>{{ targetText(s.target) }}</small>
-          </div>
-        </button>
-        <button
-          class="btn ghost small"
-          :disabled="!supportFits(s.kind)"
-          :aria-label="`Change ${SUPPORT_KINDS[s.kind]} target`"
-          @click.stop="changeSupport(s.id, s.kind)"
-        >
-          Change
+          <b>{{ SUPPORT_KINDS[s.kind] }}</b>
+          <small>{{ targetText(s.target) }}</small>
         </button>
         <button
           class="x"
@@ -131,6 +217,12 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
         >
           ×
         </button>
+        <div v-if="p.openId === s.id" class="card-details" @click.stop>
+          <small>Target: {{ targetText(s.target) }}. Click the part to change it.</small>
+          <p v-if="validateSupportOrLoad(s)" class="error" role="alert">
+            {{ validateSupportOrLoad(s) }}
+          </p>
+        </div>
       </li>
     </ul>
     <div class="row">
@@ -152,35 +244,24 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
   <div class="field">
     <span class="label">Loads</span>
     <ul class="items">
-      <li v-for="l in p.loads" :key="l.id" @click="selectTarget(l.target.type, l.target.ids)">
+      <li
+        v-for="l in p.loads"
+        :key="l.id"
+        @mouseenter="mouseEnter(l)"
+        @mouseleave="mouseLeave"
+        @focusin="focusIn(l)"
+        @focusout="focusOut(l.id, $event)"
+      >
         <button
           class="target"
-          :aria-label="`Select ${LOAD_KINDS[l.kind].label} target in viewer: ${targetText(l.target)}`"
-          @click.stop="selectTarget(l.target.type, l.target.ids)"
+          :aria-expanded="p.openId === l.id"
+          :aria-label="`${p.openId === l.id ? 'Close' : 'Open'} ${LOAD_KINDS[l.kind].label}`"
+          @click="toggle(l)"
         >
           <span class="ico load" aria-hidden="true">↓</span>
-          <div>
-            <b>{{ LOAD_KINDS[l.kind].label }}</b>
-            <small>{{ targetText(l.target) }}</small>
-          </div>
-        </button>
-        <label v-if="l.kind === 'pressure'" class="value" @click.stop>
-          <input
-            :value="l.value"
-            type="number"
-            min="0"
-            :aria-label="`${LOAD_KINDS[l.kind].label} in ${l.unit}`"
-            @change="updateValue(l, $event)"
-          />
-          {{ l.unit }}
-        </label>
-        <button
-          class="btn ghost small"
-          :disabled="!loadFits(l.kind)"
-          :aria-label="`Change ${LOAD_KINDS[l.kind].label} target`"
-          @click.stop="changeLoad(l.id, l.kind)"
-        >
-          Change
+          <b>{{ LOAD_KINDS[l.kind].label }}</b>
+          <small>{{ shortValue(l) }}</small>
+          <small>{{ targetText(l.target) }}</small>
         </button>
         <button
           class="x"
@@ -189,60 +270,76 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
         >
           ×
         </button>
-        <small class="resultant"
-          >Resultant: ({{ p.resultant(l).map(fmt).join(', ') }}) N. Magnitude:
-          {{ fmt(Math.hypot(...p.resultant(l))) }} N ({{
-            fmt(Math.hypot(...p.resultant(l)) / 9.81)
-          }}
-          kg).</small
-        >
-        <div class="settings" @click.stop>
-          <SegmentedControl
-            v-if="l.kind === 'pressure'"
-            :model-value="l.unit"
-            :options="pressureUnits"
-            label="Pressure unit"
-            @update:model-value="p.updateLoad(l.id, { unit: $event })"
-          />
-          <SegmentedControl
-            v-if="l.kind === 'pressure'"
-            :model-value="l.sense"
-            :options="pressureSenses"
-            label="Push or pull"
-            @update:model-value="p.updateLoad(l.id, { sense: $event })"
-          />
-          <template v-else>
-            <SegmentedControl
-              :model-value="l.unit"
-              :options="forceUnits"
-              label="Force unit"
-              @update:model-value="p.updateLoad(l.id, { unit: $event })"
-            />
-            <span class="help">Vector in the usage frame</span>
-            <label v-for="(component, axis) in l.vector" :key="axis" class="vector">
-              {{ 'XYZ'[axis] }}
+        <div v-if="p.openId === l.id" class="card-details" @click.stop>
+          <small>Target: {{ targetText(l.target) }}. Click the part to change it.</small>
+          <div class="settings">
+            <label v-if="l.kind === 'pressure'" class="value">
               <input
-                :value="component"
+                :value="l.value"
                 type="number"
-                step="any"
-                :aria-label="`Force ${'XYZ'[axis]} in ${l.unit}`"
-                @change="updateVector(l, axis, $event)"
+                min="0"
+                :aria-label="`${LOAD_KINDS[l.kind].label} in ${l.unit}`"
+                @change="updateValue(l, $event)"
               />
               {{ l.unit }}
             </label>
-            <label v-if="l.target.type !== 'face'" class="vector">
-              Radius
-              <input
-                :value="l.radius"
-                type="number"
-                min="0"
-                step="any"
-                aria-label="Load radius"
-                @change="updateRadius(l, $event)"
+            <SegmentedControl
+              v-if="l.kind === 'pressure'"
+              :model-value="l.unit"
+              :options="pressureUnits"
+              label="Pressure unit"
+              @update:model-value="p.updateLoad(l.id, { unit: $event })"
+            />
+            <SegmentedControl
+              v-if="l.kind === 'pressure'"
+              :model-value="l.sense"
+              :options="pressureSenses"
+              label="Push or pull"
+              @update:model-value="p.updateLoad(l.id, { sense: $event })"
+            />
+            <template v-else>
+              <SegmentedControl
+                :model-value="l.unit"
+                :options="forceUnits"
+                label="Force unit"
+                @update:model-value="p.updateLoad(l.id, { unit: $event })"
               />
-              {{ p.unit }}
-            </label>
-          </template>
+              <span class="help">Vector in the usage frame</span>
+              <label v-for="(component, axis) in l.vector" :key="axis" class="vector">
+                {{ 'XYZ'[axis] }}
+                <input
+                  :value="component"
+                  type="number"
+                  step="any"
+                  :aria-label="`Force ${'XYZ'[axis]} in ${l.unit}`"
+                  @change="updateVector(l, axis, $event)"
+                />
+                {{ l.unit }}
+              </label>
+              <label v-if="l.target.type !== 'face'" class="vector">
+                Radius
+                <input
+                  :value="l.radius"
+                  type="number"
+                  min="0"
+                  step="any"
+                  aria-label="Load radius"
+                  @change="updateRadius(l, $event)"
+                />
+                {{ p.unit }}
+              </label>
+            </template>
+          </div>
+          <small class="resultant"
+            >Resultant: ({{ p.resultant(l).map(fmt).join(', ') }}) N. Magnitude:
+            {{ fmt(Math.hypot(...p.resultant(l))) }} N ({{
+              fmt(Math.hypot(...p.resultant(l)) / 9.81)
+            }}
+            kg).</small
+          >
+          <p v-if="validateSupportOrLoad(l)" class="error" role="alert">
+            {{ validateSupportOrLoad(l) }}
+          </p>
         </div>
       </li>
     </ul>
@@ -346,20 +443,13 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
   background: var(--filament);
 }
 li b {
-  display: block;
   font-size: 14px;
+  white-space: nowrap;
 }
 li small {
   color: var(--muted);
 }
-.value {
-  margin-left: auto;
-  font-size: 13px;
-  color: var(--muted);
-}
-.value input {
-  width: 10ch;
-}
+.value,
 .vector {
   display: flex;
   align-items: center;
@@ -367,14 +457,24 @@ li small {
   font-size: 13px;
   color: var(--muted);
 }
+.value input {
+  width: 10ch;
+}
 .vector input {
   width: 8ch;
 }
-.resultant {
+.card-details {
   flex-basis: 100%;
+  display: grid;
+  gap: 8px;
+}
+.card-details > small {
+  line-height: 1.45;
+}
+.card-details .error {
+  margin: 0;
 }
 .settings {
-  flex-basis: 100%;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -386,18 +486,23 @@ li small {
   background: none;
   color: var(--muted);
   font-size: 18px;
+  flex: none;
 }
 .target {
   display: flex;
   align-items: center;
   flex: 1;
   gap: 10px;
+  min-width: 0;
   padding: 0;
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
   text-align: left;
+}
+.target > small {
+  white-space: nowrap;
 }
 .toggle {
   display: flex;

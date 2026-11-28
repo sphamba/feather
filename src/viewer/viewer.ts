@@ -80,7 +80,35 @@ type EntityType = 'face' | 'edge' | 'vertex'
 type EntityTarget = { type: EntityType; id: number }
 type EntitySelection = { type: EntityType; ids: number[] }
 type EntityHighlight = EntityTarget & { color?: 'support' | 'load' }
+type HighlightPosition = { x: number; y: number; visible: boolean; text: string }
 const ENTITY_TYPES = ['face', 'edge', 'vertex'] as const
+
+export function highlightCenter(
+  mesh: PartMesh,
+  targets: readonly EntityTarget[],
+): [number, number, number] | null {
+  const byType = {
+    face: new Set<number>(),
+    edge: new Set<number>(),
+    vertex: new Set<number>(),
+  }
+  for (const { type, id } of targets) byType[type].add(id)
+  const center = [0, 0, 0]
+  let count = 0
+  const add = (positions: Float32Array, offset: number) => {
+    for (let axis = 0; axis < 3; axis++) center[axis]! += positions[offset + axis]!
+    count++
+  }
+  for (let vertex = 0; vertex < mesh.faceIds.length; vertex++)
+    if (byType.face.has(mesh.faceIds[vertex]!)) add(mesh.positions, vertex * 3)
+  for (let endpoint = 0; endpoint < mesh.edgeIds.length; endpoint++)
+    if (byType.edge.has(mesh.edgeIds[endpoint]!)) add(mesh.edgePositions, endpoint * 3)
+  for (const id of byType.vertex) {
+    const offset = id * 3
+    if (id >= 0 && offset + 2 < mesh.vertexPositions.length) add(mesh.vertexPositions, offset)
+  }
+  return count ? (center.map((value) => value / count) as [number, number, number]) : null
+}
 
 interface Program {
   program: WebGLProgram
@@ -270,6 +298,7 @@ export class Viewer {
   private picking = false
   private hover: EntityTarget | null = null
   private highlight: EntityHighlight[] = []
+  private highlightText = ''
   private selected: EntitySelection = { type: 'face', ids: [] }
   private entityState = new Uint8Array()
   private stateCount: Record<EntityType, number> = { face: 0, edge: 0, vertex: 0 }
@@ -291,6 +320,7 @@ export class Viewer {
     private options: {
       plate?: boolean
       onHover?: (target: EntityTarget | null) => void
+      onHighlightMove?: (position: HighlightPosition | null) => void
       onOverlay?: (overlay: ViewerOverlay | null) => void
       onSliceOffset?: (offset: number) => void
     } = {},
@@ -416,6 +446,8 @@ export class Viewer {
     this.hover = null
     this.options?.onHover?.(null)
     this.highlight = []
+    this.highlightText = ''
+    this.options.onHighlightMove?.(null)
     this.selected = { type: 'face', ids: [] }
     this.updateEntityState()
     this.partBox = this.options.plate
@@ -733,8 +765,10 @@ export class Viewer {
     this.updateArrows()
   }
 
-  setHighlight(highlight: EntityHighlight[]) {
+  setHighlight(highlight: EntityHighlight[], text?: string) {
     this.highlight = highlight.map((target) => ({ ...target }))
+    this.highlightText = text ?? ''
+    this.options?.onHighlightMove?.(null)
     this.updateEntityState()
   }
 
@@ -1130,6 +1164,7 @@ export class Viewer {
     gl.viewport(0, 0, w, h)
     gl.clearColor(0, 0, 0, 0)
     if (!mesh) {
+      this.options.onHighlightMove?.(null)
       this.options.onOverlay?.(null)
       return gl.clear(GL.COLOR_BUFFER_BIT)
     }
@@ -1413,6 +1448,20 @@ export class Viewer {
     this.onMarkerMove(
       markerPosition
         ? this.camera.project(markerPosition, this.canvas.clientWidth, this.canvas.clientHeight)
+        : null,
+    )
+    const center =
+      this.partMesh && this.highlightText ? highlightCenter(this.partMesh, this.highlight) : null
+    this.options.onHighlightMove?.(
+      center
+        ? {
+            ...this.camera.project(
+              partToUsage(center, this.rotation),
+              this.canvas.clientWidth,
+              this.canvas.clientHeight,
+            ),
+            text: this.highlightText,
+          }
         : null,
     )
     if (!this.options.plate) {

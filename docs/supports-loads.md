@@ -53,8 +53,8 @@ The symbols are line glyphs at a constant size on the screen (as the force arrow
 | Add            | "Add" with a selection makes a new card and opens it                                                                                                                                                                                                                                  |
 | Target check   | If the selection in an open card is not valid for its kind (for example 2 faces for "Resting"), the card shows the error of `validateSupportOrLoad` and the solve stays blocked                                                                                                       |
 
-- [ ] `src/components/steps/SupportsStep.vue`: the "Change" buttons and functions are removed. `openId` in the store, with the selection linked to the open card.
-- [ ] Component test: hover on a card sets the viewer highlight. A click opens the card, and a viewer click changes its target. Escape closes it.
+- [x] `src/components/steps/SupportsStep.vue`: the "Change" buttons and functions are removed. `openId` in the store, with the selection linked to the open card.
+- [x] Component test: hover on a card sets the viewer highlight. A click opens the card, and a viewer click changes its target. Escape closes it.
 
 ## 5. Waves
 

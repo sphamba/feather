@@ -17,6 +17,7 @@ const over = ref(false)
 const canvas = useTemplateRef('canvas')
 let viewer: Viewer | undefined
 const marker = ref<{ x: number; y: number; visible: boolean } | null>(null)
+const highlight = ref<{ x: number; y: number; visible: boolean; text: string } | null>(null)
 const overlay = ref<ViewerOverlay | null>(null)
 const GIZMO_COLORS = ['#dc2626', '#16a34a', '#2563eb']
 const result = computed(() => p.result as Result | null)
@@ -74,8 +75,29 @@ function updateSupportsAndLoads() {
   viewer?.setSupportsAndLoads(show ? p.supports : [], show ? p.loads : [], p.rotation, p.unit)
 }
 
+function onSupportHighlight(event: Event) {
+  const detail = (
+    event as CustomEvent<{
+      target: { type: 'face' | 'edge' | 'vertex'; ids: number[] }
+      text: string
+      color: 'support' | 'load'
+    } | null>
+  ).detail
+  if (!detail) {
+    viewer?.setHighlight([])
+    highlight.value = null
+    return
+  }
+  const { target, text, color } = detail
+  viewer?.setHighlight(
+    target.ids.map((id) => ({ type: target.type, id, color })),
+    text,
+  )
+}
+
 onMounted(() => {
   viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position), {
+    onHighlightMove: (value) => (highlight.value = value),
     onOverlay: (value) => (overlay.value = value),
     onSliceOffset: (offset) => (p.slice.offset = offset),
   })
@@ -87,9 +109,11 @@ onMounted(() => {
   updateSupportsAndLoads()
   updateResults()
   window.addEventListener('show-weak-point', showWeakPoint)
+  window.addEventListener('support-highlight', onSupportHighlight)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('show-weak-point', showWeakPoint)
+  window.removeEventListener('support-highlight', onSupportHighlight)
   viewer?.dispose()
 })
 watch(
@@ -181,6 +205,13 @@ function drop(e: DragEvent) {
       :style="{ left: `${marker.x}px`, top: `${marker.y}px` }"
     >
       {{ markerText }}
+    </div>
+    <div
+      v-if="highlight?.visible && highlight.text"
+      class="marker-label"
+      :style="{ left: `${highlight.x}px`, top: `${highlight.y}px` }"
+    >
+      {{ highlight.text }}
     </div>
     <p v-if="!p.part" class="empty">Drop an STL file here</p>
     <p v-else-if="HINTS[p.step]" class="hint">{{ HINTS[p.step] }}</p>

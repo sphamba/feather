@@ -715,6 +715,46 @@ it('adds and updates items without validation, including empty selections', () =
   expect(p.loads).toEqual([])
 })
 
+it('links the open target to viewer selections and clears stale open state', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.step = 2
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  const supportId = p.supports[0]!.id
+  expect(p.openId).toBe(supportId)
+  expect(p.selection).toEqual({ type: 'face', ids: [0] })
+
+  p.select({ type: 'face', id: 1 }, true)
+  expect(p.supports[0]!.target).toEqual({ type: 'face', ids: [0, 1] })
+  p.select({ type: 'edge', id: 2 }, true)
+  p.select({ type: 'edge', id: 3 }, true)
+  expect(p.supports[0]!.target).toEqual({ type: 'edge', ids: [2, 3] })
+  p.select(null)
+  expect(p.supports[0]!.target).toEqual({ type: 'edge', ids: [] })
+
+  p.addLoad('force', { type: 'face', ids: [1] })
+  const loadId = p.loads[0]!.id
+  expect(p.openId).toBe(loadId)
+  expect(p.selection).toEqual({ type: 'face', ids: [1] })
+  p.select({ type: 'vertex', id: 4 })
+  expect(p.loads[0]).toMatchObject({
+    target: { type: 'vertex', ids: [4] },
+    radius: 0.025 * Math.hypot(...p.part!.size),
+  })
+  p.removeSupport(supportId)
+  expect(p.openId).toBe(loadId)
+  p.removeLoad(loadId)
+  expect(p.openId).toBeNull()
+
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.step = 1
+  expect(p.openId).toBeNull()
+  p.step = 2
+  p.addLoad('pressure', { type: 'face', ids: [1] })
+  await p.importBytes('new-cube.stl', cube())
+  expect(p.openId).toBeNull()
+})
+
 it('replaces and toggles entity selections and clears on background clicks', () => {
   const p = useProjectStore()
   p.select({ type: 'face', id: 0 })
