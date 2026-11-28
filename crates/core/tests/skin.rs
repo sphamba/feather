@@ -335,7 +335,7 @@ fn thin_part_uses_only_solid_tets() {
 
 #[cfg(feature = "threads")]
 #[test]
-fn solve_and_post_are_identical_with_one_and_four_threads() {
+fn solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
     let mesh = structured_box([120.0, 8.0, 8.0], [12, 1, 1]);
     let regions = long_side_regions(&mesh);
     let infill = 0.4;
@@ -357,22 +357,24 @@ fn solve_and_post_are_identical_with_one_and_four_threads() {
         .num_threads(1)
         .build()
         .unwrap();
-    let parallel_pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(4)
-        .build()
-        .unwrap();
     let (serial_displacement, serial) = serial_pool.install(run);
-    let (parallel_displacement, parallel) = parallel_pool.install(run);
+    for threads in [2, 4, 8] {
+        let parallel_pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let (parallel_displacement, parallel) = parallel_pool.install(run);
 
-    assert_eq!(parallel_displacement, serial_displacement);
-    assert_eq!(parallel.deformation, serial.deformation);
-    assert_eq!(parallel.stress, serial.stress);
-    assert_eq!(parallel.stress_components, serial.stress_components);
-    assert_eq!(parallel.regions, serial.regions);
-    assert_eq!(parallel.max_deformation, serial.max_deformation);
-    assert_eq!(parallel.max_deformation_at, serial.max_deformation_at);
-    assert_eq!(parallel.max_von_mises, serial.max_von_mises);
-    assert_eq!(parallel.max_von_mises_at, serial.max_von_mises_at);
+        assert_eq!(parallel_displacement, serial_displacement);
+        assert_eq!(parallel.deformation, serial.deformation);
+        assert_eq!(parallel.stress, serial.stress);
+        assert_eq!(parallel.stress_components, serial.stress_components);
+        assert_eq!(parallel.regions, serial.regions);
+        assert_eq!(parallel.max_deformation, serial.max_deformation);
+        assert_eq!(parallel.max_deformation_at, serial.max_deformation_at);
+        assert_eq!(parallel.max_von_mises, serial.max_von_mises);
+        assert_eq!(parallel.max_von_mises_at, serial.max_von_mises_at);
+    }
 }
 
 #[test]

@@ -2,8 +2,8 @@ use crate::fem::assembly::BsrMatrix;
 use crate::par::map_reduce;
 use crate::solver::chebyshev::{Chebyshev, lambda_max};
 use crate::solver::pcg::{
-    BlockJacobi, DOF_CHUNK, MOVEMENT_ERROR, Preconditioner, VECTOR_CHUNK, dot, for_chunks_mut,
-    for_chunks_mut2, project_in_place,
+    BlockJacobi, DOF_CHUNK, IDENTITY_BLOCK, MOVEMENT_ERROR, Preconditioner, VECTOR_CHUNK, dot,
+    for_chunks_mut, for_chunks_mut2, project_in_place, timed_duration,
 };
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
@@ -26,6 +26,9 @@ pub struct Transfer {
 }
 
 fn apply_block(block: &Block, x: [f64; 3]) -> [f64; 3] {
+    if *block == IDENTITY_BLOCK {
+        return x;
+    }
     let mut y = [0.0; 3];
     for row in 0..3 {
         for column in 0..3 {
@@ -36,6 +39,12 @@ fn apply_block(block: &Block, x: [f64; 3]) -> [f64; 3] {
 }
 
 fn multiply(a: &Block, b: &Block) -> Block {
+    if *a == IDENTITY_BLOCK {
+        return *b;
+    }
+    if *b == IDENTITY_BLOCK {
+        return *a;
+    }
     let mut product = [[0.0; 3]; 3];
     for row in 0..3 {
         for column in 0..3 {
@@ -331,10 +340,15 @@ impl<'a> Multigrid<'a> {
     }
 
     fn coarse_solve(&mut self) {
-        for_chunks_mut(&mut self.coarse_solution, VECTOR_CHUNK, |_, solution| {
-            solution.fill(0.0);
-        });
-        self.coarse_residual.copy_from_slice(&self.coarse_rhs);
+        for_chunks_mut2(
+            &mut self.coarse_solution,
+            &mut self.coarse_residual,
+            VECTOR_CHUNK,
+            |range, solution, residual| {
+                solution.fill(0.0);
+                residual.copy_from_slice(&self.coarse_rhs[range]);
+            },
+        );
         let rhs_norm = dot(&self.coarse_rhs, &self.coarse_rhs).sqrt();
         if rhs_norm == 0.0 {
             return;
@@ -412,7 +426,8 @@ impl Multigrid<'_> {
 impl Preconditioner for Multigrid<'_> {
     fn apply(&mut self, r: &[f64], z: &mut [f64]) {
         for_chunks_mut(z, VECTOR_CHUNK, |_, z| z.fill(0.0));
-        for _ in 0..SMOOTHING_STEPS {
+        self.smoother.smooth_from_zero(self.matrix, r, z);
+        for _ in 1..SMOOTHING_STEPS {
             self.smoother.smooth(self.matrix, r, z);
         }
         self.matrix.mat_vec_into(z, &mut self.fine_residual);
@@ -423,12 +438,10 @@ impl Preconditioner for Multigrid<'_> {
         });
         self.transfer
             .restrict(&self.fine_residual, &mut self.coarse_rhs);
-        #[cfg(not(target_arch = "wasm32"))]
-        let coarse_started = std::time::Instant::now();
-        self.coarse_solve();
+        let ((), _coarse_elapsed) = timed_duration(|| self.coarse_solve());
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.coarse_time += coarse_started.elapsed();
+            self.coarse_time += _coarse_elapsed;
         }
         self.transfer
             .prolong(&self.coarse_solution, &mut self.fine_residual);

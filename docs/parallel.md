@@ -79,7 +79,7 @@ The ignored `release_thread_scaling_benchmark` tests in `bracket.rs` and `cantil
 | Case                               |          1 thread |         2 threads |         4 threads |         8 threads |
 | ---------------------------------- | ----------------: | ----------------: | ----------------: | ----------------: |
 | Bracket, 283 tets                  | 114.96 ms (1.00×) | 122.18 ms (0.94×) | 114.13 ms (1.01×) | 113.42 ms (1.01×) |
-| Cantilever `nz = 17`, 294,780 tets |  219.01 s (1.00×) |  159.20 s (1.38×) |  132.72 s (1.65×) |  130.86 s (1.67×) |
+| Cantilever `nz = 17`, 294,780 tets |  253.44 s (1.00×) |  221.69 s (1.14×) |  171.56 s (1.48×) |  139.19 s (1.82×) |
 
 The bracket is below every parallel threshold. The large case has 1,253,175 DOFs and takes 99 iterations at every thread count.
 
@@ -87,10 +87,10 @@ The ignored `release_stage_timing_benchmark` test measures the large case at 1 a
 
 | Threads | Iterations | Assembly | Coarse matrix | PCG mat-vec | Chebyshev | Coarse solve | Vector ops | Post |
 | ------: | ---------: | -------: | ------------: | ----------: | --------: | -----------: | ---------: | ---: |
-|       1 |         99 |    12.00 |          1.16 |        8.99 |     84.70 |       119.87 |      45.36 | 1.81 |
-|       8 |         99 |     4.18 |          0.23 |        4.50 |     43.89 |        62.11 |      25.99 | 1.00 |
+|       1 |         99 |    20.91 |          0.84 |        8.16 |     58.07 |        81.85 |      41.02 | 1.80 |
+|       8 |         99 |     2.72 |          0.19 |        4.28 |     30.03 |        42.26 |      24.31 | 0.93 |
 
-PCG mat-vec includes only the outer PCG product. Chebyshev and coarse solve include part of the vector-operation time, so these columns are not additive. The coarse solve and Chebyshev smoother take most of the time. Memory-bandwidth-bound mat-vec and vector work limit their speedup to about 2×.
+PCG mat-vec includes only the outer PCG product. Chebyshev and coarse solve exclude nested categories, so these columns are additive apart from untimed work. The coarse solve and Chebyshev smoother take most of the time. Memory-bandwidth-bound mat-vec and vector work limit their speedup to about 2×.
 
 ### Mesh stages
 

@@ -10,6 +10,8 @@ pub(crate) const MOVEMENT_ERROR: &str = "The part can move. Add a support.";
 const CONVERGENCE_ERROR: &str = "The linear solve did not converge.";
 pub(crate) const VECTOR_CHUNK: usize = 4096;
 pub(crate) const DOF_CHUNK: usize = 3 * VECTOR_CHUNK;
+pub(crate) const IDENTITY_BLOCK: [[f64; 3]; 3] =
+    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, Default)]
@@ -32,19 +34,39 @@ thread_local! {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn timed<T>(kernel: TimingKernel, f: impl FnOnce() -> T) -> T {
+pub(crate) fn timed_duration<T>(f: impl FnOnce() -> T) -> (T, std::time::Duration) {
+    fn total(timing: KernelTiming) -> std::time::Duration {
+        timing.outer_pcg_mat_vec + timing.chebyshev + timing.vector_ops
+    }
+
+    let before = KERNEL_TIMING.with(|timing| total(timing.get()));
     let started = std::time::Instant::now();
     let result = f();
+    let elapsed = started.elapsed();
+    let nested = KERNEL_TIMING
+        .with(|timing| total(timing.get()))
+        .saturating_sub(before);
+    (result, elapsed.saturating_sub(nested))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn timed<T>(kernel: TimingKernel, f: impl FnOnce() -> T) -> T {
+    let (result, elapsed) = timed_duration(f);
     KERNEL_TIMING.with(|timing| {
         let mut summary = timing.get();
         match kernel {
-            TimingKernel::OuterPcgMatVec => summary.outer_pcg_mat_vec += started.elapsed(),
-            TimingKernel::Chebyshev => summary.chebyshev += started.elapsed(),
-            TimingKernel::VectorOps => summary.vector_ops += started.elapsed(),
+            TimingKernel::OuterPcgMatVec => summary.outer_pcg_mat_vec += elapsed,
+            TimingKernel::Chebyshev => summary.chebyshev += elapsed,
+            TimingKernel::VectorOps => summary.vector_ops += elapsed,
         }
         timing.set(summary);
     });
     result
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn timed_duration<T>(f: impl FnOnce() -> T) -> (T, std::time::Duration) {
+    (f(), std::time::Duration::ZERO)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -92,6 +114,11 @@ fn project(x: &[f64], projectors: &[[[f64; 3]; 3]]) -> Vec<f64> {
     for_chunks_mut(&mut result, DOF_CHUNK, |range, result| {
         let first_node = range.start / 3;
         for (local, projector) in projectors[first_node..range.end / 3].iter().enumerate() {
+            if *projector == IDENTITY_BLOCK {
+                let node = first_node + local;
+                result[3 * local..3 * local + 3].copy_from_slice(&x[3 * node..3 * node + 3]);
+                continue;
+            }
             for row in 0..3 {
                 for column in 0..3 {
                     result[3 * local + row] +=
@@ -109,6 +136,9 @@ pub(crate) fn project_in_place(x: &mut [f64], projectors: &[[[f64; 3]; 3]]) {
             .iter()
             .enumerate()
         {
+            if *projector == IDENTITY_BLOCK {
+                continue;
+            }
             let input = [x[3 * local], x[3 * local + 1], x[3 * local + 2]];
             for row in 0..3 {
                 let mut value = 0.0;
@@ -147,7 +177,7 @@ impl BlockJacobi {
         if projectors.len() != matrix.n_nodes() {
             return Err("Invalid solver input dimensions.".to_string());
         }
-        let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let identity = IDENTITY_BLOCK;
         let inverses = map_reduce(
             matrix.n_nodes(),
             VECTOR_CHUNK,
@@ -158,6 +188,14 @@ impl BlockJacobi {
                     let k = matrix
                         .block(node, node)
                         .ok_or_else(|| "The stiffness matrix has no diagonal block.".to_string())?;
+                    if *p == identity {
+                        let inverse = inv3(*k);
+                        if !inverse.iter().flatten().all(|value| value.is_finite()) {
+                            return Err(MOVEMENT_ERROR.to_string());
+                        }
+                        inverses.push(inverse);
+                        continue;
+                    }
                     let mut m = [[0.0; 3]; 3];
                     for row in 0..3 {
                         for column in 0..3 {
@@ -204,6 +242,10 @@ impl Preconditioner for BlockJacobi {
                     }
                 }
                 let local_z = 3 * (node - range.start / 3);
+                if self.projectors[node] == IDENTITY_BLOCK {
+                    z[local_z..local_z + 3].copy_from_slice(&local);
+                    continue;
+                }
                 z[local_z..local_z + 3].fill(0.0);
                 for row in 0..3 {
                     for column in 0..3 {
@@ -338,19 +380,24 @@ pub fn solve_from_with_tolerance(
         }
 
         preconditioner.apply(&residual, &mut z);
-        let next_rz = dot(&residual, &z);
-        let beta = map_reduce(
-            n_dof,
-            VECTOR_CHUNK,
-            |range| {
-                range
-                    .map(|i| z[i] * (residual[i] - old_residual[i]))
-                    .sum::<f64>()
-            },
-            |a, b| a + b,
-        )
-        .unwrap_or(0.0)
-            / rz;
+        let (next_rz, numerator) = timed(TimingKernel::VectorOps, || {
+            map_reduce(
+                n_dof,
+                VECTOR_CHUNK,
+                |range| {
+                    let mut rz = 0.0;
+                    let mut numerator = 0.0;
+                    for i in range {
+                        rz += residual[i] * z[i];
+                        numerator += z[i] * (residual[i] - old_residual[i]);
+                    }
+                    (rz, numerator)
+                },
+                |(a_rz, a_numerator), (b_rz, b_numerator)| (a_rz + b_rz, a_numerator + b_numerator),
+            )
+            .unwrap_or((0.0, 0.0))
+        });
+        let beta = numerator / rz;
         for_chunks_mut(&mut direction, VECTOR_CHUNK, |range, direction| {
             for (i, direction) in direction.iter_mut().enumerate() {
                 *direction = z[range.start + i] + beta * *direction;

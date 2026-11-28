@@ -163,6 +163,27 @@ pub fn scatter_colored(colors: &[Vec<u32>], f: impl Fn(u32) + Send + Sync) {
     }
 }
 
+pub fn scatter_colored_with_chunk(
+    colors: &[Vec<u32>],
+    chunk: usize,
+    f: impl Fn(u32) + Send + Sync,
+) {
+    for color in colors {
+        #[cfg(feature = "threads")]
+        color.par_chunks(chunk).for_each(|chunk| {
+            for &index in chunk {
+                f(index);
+            }
+        });
+        #[cfg(not(feature = "threads"))]
+        for chunk in color.chunks(chunk) {
+            for &index in chunk {
+                f(index);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

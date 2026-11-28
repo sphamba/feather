@@ -1,7 +1,7 @@
 use crate::fem::assembly::BsrMatrix;
 use crate::solver::pcg::{
-    BlockJacobi, Preconditioner, TimingKernel, VECTOR_CHUNK, dot, for_chunks_mut, project_in_place,
-    timed,
+    BlockJacobi, Preconditioner, TimingKernel, VECTOR_CHUNK, dot, for_chunks_mut, for_chunks_mut2,
+    project_in_place, timed,
 };
 
 /// Ten-step preconditioned CG/Lanczos estimate from docs/fem_linear.md section 17.4.
@@ -166,6 +166,14 @@ impl Chebyshev {
     }
 
     pub fn smooth(&mut self, matrix: &BsrMatrix, b: &[f64], x: &mut [f64]) {
+        self.smooth_impl(matrix, b, x, false);
+    }
+
+    pub(super) fn smooth_from_zero(&mut self, matrix: &BsrMatrix, b: &[f64], x: &mut [f64]) {
+        self.smooth_impl(matrix, b, x, true);
+    }
+
+    fn smooth_impl(&mut self, matrix: &BsrMatrix, b: &[f64], x: &mut [f64], x_is_zero: bool) {
         timed(TimingKernel::Chebyshev, || {
             assert_eq!(b.len(), x.len());
             assert_eq!(x.len(), self.residual.len());
@@ -175,38 +183,49 @@ impl Chebyshev {
             let mut rho = 1.0 / sigma;
 
             for step in 0..self.degree {
-                matrix.mat_vec_into(x, &mut self.matrix_x);
-                for_chunks_mut(&mut self.residual, VECTOR_CHUNK, |range, residual| {
-                    for (i, residual) in residual.iter_mut().enumerate() {
-                        let index = range.start + i;
-                        *residual = b[index] - self.matrix_x[index];
-                    }
-                });
+                if step == 0 && x_is_zero {
+                    self.residual.copy_from_slice(b);
+                } else {
+                    matrix.mat_vec_into(x, &mut self.matrix_x);
+                    for_chunks_mut(&mut self.residual, VECTOR_CHUNK, |range, residual| {
+                        for (i, residual) in residual.iter_mut().enumerate() {
+                            let index = range.start + i;
+                            *residual = b[index] - self.matrix_x[index];
+                        }
+                    });
+                }
                 self.preconditioner
                     .apply(&self.residual, &mut self.scaled_residual);
                 if step == 0 {
-                    for_chunks_mut(&mut self.direction, VECTOR_CHUNK, |range, direction| {
-                        for (direction, &scaled) in
-                            direction.iter_mut().zip(&self.scaled_residual[range])
-                        {
-                            *direction = scaled / theta;
-                        }
-                    });
+                    for_chunks_mut2(
+                        &mut self.direction,
+                        x,
+                        VECTOR_CHUNK,
+                        |range, direction, x| {
+                            for i in 0..direction.len() {
+                                let index = range.start + i;
+                                direction[i] = self.scaled_residual[index] / theta;
+                                x[i] += direction[i];
+                            }
+                        },
+                    );
                 } else {
                     let next_rho = 1.0 / (2.0 * sigma - rho);
-                    for_chunks_mut(&mut self.direction, VECTOR_CHUNK, |range, direction| {
-                        for (i, direction) in direction.iter_mut().enumerate() {
-                            *direction = next_rho * rho * *direction
-                                + 2.0 * next_rho * self.scaled_residual[range.start + i] / delta;
-                        }
-                    });
+                    for_chunks_mut2(
+                        &mut self.direction,
+                        x,
+                        VECTOR_CHUNK,
+                        |range, direction, x| {
+                            for i in 0..direction.len() {
+                                let index = range.start + i;
+                                direction[i] = next_rho * rho * direction[i]
+                                    + 2.0 * next_rho * self.scaled_residual[index] / delta;
+                                x[i] += direction[i];
+                            }
+                        },
+                    );
                     rho = next_rho;
                 }
-                for_chunks_mut(x, VECTOR_CHUNK, |range, x| {
-                    for (i, x) in x.iter_mut().enumerate() {
-                        *x += self.direction[range.start + i];
-                    }
-                });
                 project_in_place(x, &self.projectors);
             }
         });

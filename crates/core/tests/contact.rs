@@ -279,7 +279,7 @@ fn partial_contact_has_no_penetration_or_tension() {
 
 #[cfg(feature = "threads")]
 #[test]
-fn solve_and_post_are_identical_with_one_and_four_threads() {
+fn solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
     let mut mesh = structured_box(4);
     for id in &mut mesh.face_ids {
         if *id == 6 {
@@ -317,28 +317,30 @@ fn solve_and_post_are_identical_with_one_and_four_threads() {
         .num_threads(1)
         .build()
         .unwrap();
-    let parallel_pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(4)
-        .build()
-        .unwrap();
     let (serial, serial_post) = serial_pool.install(run);
-    let (parallel, parallel_post) = parallel_pool.install(run);
+    for threads in [2, 4, 8] {
+        let parallel_pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let (parallel, parallel_post) = parallel_pool.install(run);
 
-    assert_eq!(parallel.displacement, serial.displacement);
-    assert_eq!(parallel.active, serial.active);
-    assert_eq!(parallel.gaps, serial.gaps);
-    assert_eq!(parallel.forces, serial.forces);
-    assert_eq!(parallel_post.deformation, serial_post.deformation);
-    assert_eq!(parallel_post.stress, serial_post.stress);
-    assert_eq!(
-        parallel_post.stress_components,
-        serial_post.stress_components
-    );
-    assert_eq!(parallel_post.max_deformation, serial_post.max_deformation);
-    assert_eq!(
-        parallel_post.max_deformation_at,
-        serial_post.max_deformation_at
-    );
-    assert_eq!(parallel_post.max_von_mises, serial_post.max_von_mises);
-    assert_eq!(parallel_post.max_von_mises_at, serial_post.max_von_mises_at);
+        assert_eq!(parallel.displacement, serial.displacement);
+        assert_eq!(parallel.active, serial.active);
+        assert_eq!(parallel.gaps, serial.gaps);
+        assert_eq!(parallel.forces, serial.forces);
+        assert_eq!(parallel_post.deformation, serial_post.deformation);
+        assert_eq!(parallel_post.stress, serial_post.stress);
+        assert_eq!(
+            parallel_post.stress_components,
+            serial_post.stress_components
+        );
+        assert_eq!(parallel_post.max_deformation, serial_post.max_deformation);
+        assert_eq!(
+            parallel_post.max_deformation_at,
+            serial_post.max_deformation_at
+        );
+        assert_eq!(parallel_post.max_von_mises, serial_post.max_von_mises);
+        assert_eq!(parallel_post.max_von_mises_at, serial_post.max_von_mises_at);
+    }
 }

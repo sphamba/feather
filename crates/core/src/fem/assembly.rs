@@ -3,7 +3,10 @@ use std::collections::BTreeSet;
 use crate::fem::element::tet10_stiffness;
 use crate::fem::membrane::tri6_membrane_stiffness;
 use crate::mesh::Point;
-use crate::par::{ColoredPtr, SERIAL_LIMIT, color_elements, for_chunks_mut, scatter_colored};
+use crate::par::{
+    ColoredPtr, SERIAL_LIMIT, color_elements, for_chunks_mut, scatter_colored,
+    scatter_colored_with_chunk,
+};
 
 type D = [[f64; 6]; 6];
 
@@ -173,6 +176,38 @@ pub(crate) fn add_elements<C>(
     });
 }
 
+fn add_computed_elements<const N: usize, C>(
+    matrix: &mut BsrMatrix,
+    cells: &[C],
+    compute_stiffness: impl Fn(usize) -> [[f64; N]; N] + Sync,
+) where
+    C: AsRef<[u32]> + Sync,
+{
+    if cells.len() < SERIAL_LIMIT {
+        for (index, cell) in cells.iter().enumerate() {
+            let stiffness = compute_stiffness(index);
+            add_element_serial(matrix, cell.as_ref(), |row, column| stiffness[row][column]);
+        }
+        return;
+    }
+
+    let row_offsets = &matrix.row_offsets;
+    let columns = &matrix.columns;
+    let values = ColoredPtr::from_slice(&mut matrix.values);
+    scatter_colored_with_chunk(&color_elements(cells), 32, |index| {
+        let index = index as usize;
+        let cell = cells[index].as_ref();
+        let stiffness = compute_stiffness(index);
+        // SAFETY: The matrix value allocation remains borrowed for the whole scatter.
+        // A color has no shared nodes, and `scatter_colored_with_chunk` runs colors serially.
+        unsafe {
+            add_element_unchecked(row_offsets, columns, values, cell, |row, column| {
+                stiffness[row][column]
+            });
+        }
+    });
+}
+
 pub fn assemble(nodes: &[Point], tets: &[[u32; 10]], d: &D) -> BsrMatrix {
     assemble_impl(nodes, tets, |_| *d, &[], &[], &[[0.0; 3]; 3], 0.0)
 }
@@ -212,33 +247,17 @@ fn assemble_impl(
     plane_stress: &[[f64; 3]; 3],
     wall_thickness: f64,
 ) -> BsrMatrix {
-    let mut tet_stiffness = vec![[[0.0; 30]; 30]; tets.len()];
-    for_chunks_mut(&mut tet_stiffness, 4096, |start, output| {
-        for (local, output) in output.iter_mut().enumerate() {
-            let index = start + local;
-            let tet = &tets[index];
-            let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
-            *output = tet10_stiffness(&positions, &tet_d(index));
-        }
-    });
-
     let skin: Vec<&[u32; 6]> = skin_faces.iter().map(|&index| &faces[index]).collect();
-    let mut skin_stiffness = vec![[[0.0; 18]; 18]; skin.len()];
-    for_chunks_mut(&mut skin_stiffness, 4096, |start, output| {
-        for (local, output) in output.iter_mut().enumerate() {
-            let index = start + local;
-            let face = skin[index];
-            let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-            *output = tri6_membrane_stiffness(&positions, plane_stress, wall_thickness);
-        }
-    });
-
     let mut matrix = BsrMatrix::pattern(nodes.len(), tets);
-    add_elements(&mut matrix, tets, |index, row, column| {
-        tet_stiffness[index][row][column]
+    add_computed_elements(&mut matrix, tets, |index| {
+        let tet = &tets[index];
+        let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
+        tet10_stiffness(&positions, &tet_d(index))
     });
-    add_elements(&mut matrix, &skin, |index, row, column| {
-        skin_stiffness[index][row][column]
+    add_computed_elements(&mut matrix, &skin, |index| {
+        let face = skin[index];
+        let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+        tri6_membrane_stiffness(&positions, plane_stress, wall_thickness)
     });
     matrix
 }
@@ -313,6 +332,34 @@ mod tests {
                 (0..n).flat_map(|_| 0..n).collect::<Vec<_>>()
             );
             assert!(matrix.values.iter().all(|block| block == &[[0.0; 3]; 3]));
+        }
+    }
+
+    #[test]
+    fn computed_elements_match_stored_assembly_exactly() {
+        fn stiffness(index: usize) -> [[f64; 6]; 6] {
+            std::array::from_fn(|row| {
+                std::array::from_fn(|column| {
+                    (index + 1) as f64 / ((row + 1) * (column + 2)) as f64 - (row * column) as f64
+                })
+            })
+        }
+
+        for len in [SERIAL_LIMIT - 1, SERIAL_LIMIT] {
+            let mut cells: Vec<[u32; 2]> = (0..len)
+                .map(|index| [2 * index as u32, 2 * index as u32 + 1])
+                .collect();
+            cells[len - 1] = cells[0];
+            let stored: Vec<_> = (0..len).map(stiffness).collect();
+            let mut expected = BsrMatrix::pattern(2 * len, &cells);
+            add_elements(&mut expected, &cells, |index, row, column| {
+                stored[index][row][column]
+            });
+            let mut actual = BsrMatrix::pattern(2 * len, &cells);
+            add_computed_elements(&mut actual, &cells, stiffness);
+            assert_eq!(actual.row_offsets, expected.row_offsets);
+            assert_eq!(actual.columns, expected.columns);
+            assert_eq!(actual.values, expected.values);
         }
     }
 

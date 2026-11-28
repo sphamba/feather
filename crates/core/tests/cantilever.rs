@@ -565,6 +565,42 @@ fn release_benchmark() {
 
 #[cfg(feature = "threads")]
 #[test]
+fn solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
+    let mesh = structured_box(7);
+    let material = [E, NU, 0.0];
+    let run = || {
+        let (displacement, timing) = benchmark_solve(&mesh, true);
+        let post = post_process(&mesh.nodes, &mesh.tets, &displacement, material);
+        (displacement, timing.iterations, post)
+    };
+    let serial_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+    let (serial_displacement, serial_iterations, serial) = serial_pool.install(run);
+    for threads in [2, 4, 8] {
+        let parallel_pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let (parallel_displacement, parallel_iterations, parallel) = parallel_pool.install(run);
+
+        assert_eq!(parallel_displacement, serial_displacement);
+        assert_eq!(parallel_iterations, serial_iterations);
+        assert_eq!(parallel.deformation, serial.deformation);
+        assert_eq!(parallel.stress, serial.stress);
+        assert_eq!(parallel.stress_components, serial.stress_components);
+        assert_eq!(parallel.regions, serial.regions);
+        assert_eq!(parallel.max_deformation, serial.max_deformation);
+        assert_eq!(parallel.max_deformation_at, serial.max_deformation_at);
+        assert_eq!(parallel.max_von_mises, serial.max_von_mises);
+        assert_eq!(parallel.max_von_mises_at, serial.max_von_mises_at);
+        assert_eq!(parallel.deformation_gradients, serial.deformation_gradients);
+    }
+}
+
+#[cfg(feature = "threads")]
+#[test]
 #[ignore = "release benchmark"]
 fn release_thread_scaling_benchmark() {
     let nz = std::env::var("CANTILEVER_NZ")
@@ -628,9 +664,23 @@ fn release_stage_timing_benchmark() {
             )
         });
         eprintln!(
-            "stage_timing_benchmark case=cantilever threads={threads} nz={NZ} tets={} dofs={dofs} iterations={} assembly_ms={:.3} coarse_matrix_ms={:.3} outer_pcg_mat_vec_ms={:.3} chebyshev_ms={:.3} coarse_solve_ms={:.3} vector_ops_ms={:.3} post_ms={:.3} total_ms={:.3} max_u={max_u:.12} max_mises={max_mises:.12}",
+            "stage_timing_benchmark case=cantilever threads={threads} nz={NZ} tets={} dofs={dofs} iterations={} max_u={max_u:.12} max_mises={max_mises:.12} (ms)",
             mesh.tets.len(),
             timing.iterations,
+        );
+        eprintln!(
+            "{:>10} {:>14} {:>12} {:>11} {:>12} {:>10} {:>8} {:>10}",
+            "Assembly",
+            "Coarse matrix",
+            "PCG mat-vec",
+            "Chebyshev",
+            "Coarse solve",
+            "Vector ops",
+            "Post",
+            "Total",
+        );
+        eprintln!(
+            "{:>10.3} {:>14.3} {:>12.3} {:>11.3} {:>12.3} {:>10.3} {:>8.3} {:>10.3}",
             milliseconds(timing.assembly),
             milliseconds(timing.coarse_matrix),
             milliseconds(timing.kernels.outer_pcg_mat_vec),
