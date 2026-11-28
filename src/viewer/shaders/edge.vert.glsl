@@ -6,6 +6,7 @@ uniform mat4 uView;
 uniform mat4 uProj;
 uniform vec2 uViewport;
 uniform float uWidth;
+uniform bool uNoCaps;
 out vec2 vLocal;
 flat out float vLength;
 flat out uint vEntityId;
@@ -22,7 +23,7 @@ void main() {
   vec2 corner = CORNERS[gl_VertexID];
   float along = corner.x * 2.0 - 1.0;
   vec4 p = corner.x > 0.0 ? pb : pa;
-  vec2 offset = (vec2(-d.y, d.x) * corner.y + d * along) * (0.5 * uWidth + 1.0) * (2.0 / uViewport);
+  vec2 offset = (vec2(-d.y, d.x) * corner.y + d * along * (uNoCaps ? 0.0 : 1.0)) * (0.5 * uWidth + 1.0) * (2.0 / uViewport);
   gl_Position = vec4(p.xy + offset * p.w, p.zw);
   gl_Position.z -= 0.00001 * p.w;
   vEntityId = edgeId;

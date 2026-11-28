@@ -1,5 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { initSync, load_stl } from '@wasm'
 import { afterEach, expect, it, vi } from 'vitest'
+import { bounds, toMesh } from '../mesh'
+import { Camera } from './camera'
 import type { Result } from './result'
+
+const noop = () => undefined
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -84,6 +90,131 @@ it('sets the clip plane in the part frame and flips its sign with Swap side', as
   )
   viewer['clipUniforms'](uniforms, true)
   expect(gl.uniform4fv).toHaveBeenLastCalledWith(uniforms.uClip, new Float32Array([-1, 0, 0, 2]))
+})
+
+it('picks cube vertex 5 through pointer hover and click with a compatible entity-state sampler', async () => {
+  vi.stubGlobal(
+    'WebGL2RenderingContext',
+    new Proxy({}, { get: (_, key) => (key === 'TEXTURE0' ? 33984 : key) }),
+  )
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  vi.stubGlobal('devicePixelRatio', 1)
+  vi.resetModules()
+  const { Viewer } = await import('./viewer')
+  initSync({ module: readFileSync('crates/core/pkg/feather_core_bg.wasm') })
+  const part = toMesh(load_stl(new Uint8Array(readFileSync('assets/cube_ascii.stl'))))
+  const canvas = document.createElement('canvas')
+  canvas.width = 800
+  canvas.height = 600
+  canvas.setPointerCapture = vi.fn<(pointerId: number) => void>()
+  vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    width: 800,
+    height: 600,
+  } as DOMRect)
+  const camera = new Camera()
+  camera.aspect = canvas.width / canvas.height
+  camera.fit(...bounds(part.positions))
+  const pickFace = { program: 'face', u: {} }
+  const pickEdge = { program: 'edge', u: {} }
+  const entityStateUniform = {}
+  const pickVertex = { program: 'vertex', u: { uEntityState: entityStateUniform } }
+  const floatTexture = {}
+  const entityTexture = {}
+  const pixel = new Uint32Array(4)
+  const texture0 = WebGL2RenderingContext.TEXTURE0
+  const textures = new Map<number, unknown>([[texture0, floatTexture]])
+  let activeUnit = texture0 + 1
+  let currentProgram: unknown
+  let samplerUnit = 0
+  const gl = {
+    bindFramebuffer: noop,
+    viewport: noop,
+    enable: noop,
+    clearBufferuiv: () => pixel.fill(0),
+    clear: noop,
+    useProgram: (program: unknown) => (currentProgram = program),
+    uniformMatrix4fv: noop,
+    uniform2f: noop,
+    uniform1f: noop,
+    uniform1ui: noop,
+    uniform1i: (location: unknown, unit: number) => {
+      if (location === entityStateUniform) samplerUnit = unit
+    },
+    activeTexture: (unit: number) => (activeUnit = unit),
+    bindTexture: (_target: number, texture: unknown) => textures.set(activeUnit, texture),
+    bindVertexArray: noop,
+    drawElements: () => (pixel[0] = 4),
+    drawArraysInstanced: () => {
+      if (currentProgram !== pickVertex.program) return
+      if (textures.get(texture0 + samplerUnit) !== entityTexture) return
+      pixel[0] = (2 << 30) | 6
+    },
+    depthFunc: noop,
+    readPixels: (...args: unknown[]) => (args[args.length - 1] as Uint32Array).set(pixel),
+    disable: noop,
+    pixelStorei: noop,
+    texSubImage2D: noop,
+  }
+  const onHover = vi.fn<(...args: unknown[]) => void>()
+  const onSelect = vi.fn<(...args: unknown[]) => void>()
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    canvas,
+    gl,
+    camera,
+    onSelect,
+    options: { onHover },
+    targets: { framebuffers: [] },
+    mesh: {
+      vaos: [{}, {}, {}],
+      indexCount: part.indices.length,
+      edgeCount: part.edgeCount,
+      vertexCount: part.vertexPositions.length / 3,
+    },
+    partMesh: part,
+    programs: { pickFace, pickEdge, pickVertex },
+    rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    deformation: 0,
+    buckling: null,
+    bucklingStarted: 0,
+    reducedMotion: { addEventListener: noop, matches: true },
+    entityTexture,
+    entityState: new Uint8Array(part.faceCount + part.edgeCount + part.vertexPositions.length / 3),
+    entityTextureSize: [part.faceCount + part.edgeCount + part.vertexPositions.length / 3, 1],
+    stateCount: {
+      face: part.faceCount,
+      edge: part.edgeCount,
+      vertex: part.vertexPositions.length / 3,
+    },
+    stateOffset: {
+      face: 0,
+      edge: part.faceCount,
+      vertex: part.faceCount + part.edgeCount,
+    },
+    supports: [],
+    openFaces: new Set(),
+    selected: { type: 'face', ids: [] },
+    highlight: [],
+    request: noop,
+    picking: true,
+    hover: null,
+    pointers: new Map(),
+    events: new AbortController(),
+    sliceDragging: false,
+  }) as InstanceType<typeof Viewer>
+  viewer['listen']()
+  const point = Array.from(part.vertexPositions.subarray(15, 18))
+  const { x, y } = camera.project(point, canvas.width, canvas.height)
+
+  canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: y }))
+  const hovered = viewer['hover']
+  canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX: x, clientY: y, button: 0 }))
+  canvas.dispatchEvent(new MouseEvent('pointerup', { clientX: x, clientY: y, button: 0 }))
+
+  expect(onSelect).toHaveBeenCalledWith({ type: 'vertex', id: 5 }, false)
+  expect(onHover).toHaveBeenCalledWith({ type: 'vertex', id: 5 })
+  expect(hovered).toEqual({ type: 'vertex', id: 5 })
 })
 
 it('normalizes the selected buckling mode and uses its magnitude as the scalar', async () => {

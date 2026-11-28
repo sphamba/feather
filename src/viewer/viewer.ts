@@ -1746,12 +1746,16 @@ export class Viewer {
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniform2f(u.uViewport!, w, h)
       gl.uniform1f(u.uWidth!, 12 * devicePixelRatio)
+      gl.uniform1i(u.uNoCaps!, 1)
       gl.uniform1ui(u.uType!, 1)
       gl.bindVertexArray(mesh.vaos[1]!)
       gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
 
       u = p.pickVertex.u
       gl.useProgram(p.pickVertex.program)
+      gl.activeTexture(GL.TEXTURE0)
+      gl.bindTexture(GL.TEXTURE_2D, this.entityTexture!)
+      gl.uniform1i(u.uEntityState!, 0)
       gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniform2f(u.uViewport!, w, h)
