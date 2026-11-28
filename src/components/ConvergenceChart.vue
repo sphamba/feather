@@ -80,18 +80,15 @@ const right = 10
 const top = 8
 const bottom = 38
 const xTicks = computed(() =>
-  logTicks(props.entries[0]!.tets, props.entries[props.entries.length - 1]!.tets),
+  logTicks(props.entries[0]!.nodes, props.entries[props.entries.length - 1]!.nodes),
 )
 const yTicks = computed(() =>
-  chartTicks(
-    Math.min(...props.entries.map((entry) => entry.stress)),
-    Math.max(...props.entries.map((entry) => entry.stress)),
-  ),
+  chartTicks(0, Math.max(...props.entries.map((entry) => entry.stress))),
 )
-const x = (tets: number) => {
-  const min = Math.log10(props.entries[0]!.tets)
-  const max = Math.log10(props.entries[props.entries.length - 1]!.tets)
-  const fraction = max === min ? 0.5 : (Math.log10(tets) - min) / (max - min)
+const x = (nodes: number) => {
+  const min = Math.log10(props.entries[0]!.nodes)
+  const max = Math.log10(props.entries[props.entries.length - 1]!.nodes)
+  const fraction = max === min ? 0.5 : (Math.log10(nodes) - min) / (max - min)
   return left + fraction * Math.max(1, width.value - left - right)
 }
 const y = (stress: number) => {
@@ -100,7 +97,7 @@ const y = (stress: number) => {
   return top + ((max - stress) / (max - min)) * (160 - top - bottom)
 }
 const points = computed(() =>
-  props.entries.map((entry) => `${x(entry.tets)},${y(entry.stress)}`).join(' '),
+  props.entries.map((entry) => `${x(entry.nodes)},${y(entry.stress)}`).join(' '),
 )
 const lastChange = computed(() =>
   change(props.entries[props.entries.length - 1]!, props.entries[props.entries.length - 2]!),
@@ -160,7 +157,7 @@ const short = (value: number) =>
         {{ short(tick) }}
       </text>
       <text :x="left + (width - left - right) / 2" y="155" text-anchor="middle">
-        Tetrahedra (log scale)
+        Nodes (log scale)
       </text>
       <text transform="translate(11 65) rotate(-90)" text-anchor="middle">
         Stress at the weak point (MPa)
@@ -169,7 +166,7 @@ const short = (value: number) =>
       <circle
         v-for="(entry, index) in entries"
         :key="index"
-        :cx="x(entry.tets)"
+        :cx="x(entry.nodes)"
         :cy="y(entry.stress)"
         :r="index === entries.length - 1 ? 4 : 3"
         :fill="entry.moved ? 'var(--panel)' : 'var(--ink)'"
@@ -178,20 +175,17 @@ const short = (value: number) =>
         :data-moved="entry.moved ? 'true' : undefined"
       >
         <title>
-          {{ fmt(entry.tets) }} tetrahedra, {{ fmt(entry.stress) }} MPa, safety factor
+          {{ fmt(entry.nodes) }} nodes, {{ fmt(entry.stress) }} MPa, safety factor
           {{ fmt(entry.safetyFactor) }}
         </title>
       </circle>
     </svg>
     <p class="help">{{ summary }}</p>
     <p class="verdict">{{ verdict }}</p>
-    <table class="sr-only">
-      <caption>
-        Convergence study
-      </caption>
+    <table class="sr-only" aria-label="Convergence study">
       <thead>
         <tr>
-          <th>Tetrahedra</th>
+          <th>Nodes</th>
           <th>Nodes</th>
           <th>Stress (MPa)</th>
           <th>Safety factor</th>
@@ -200,7 +194,7 @@ const short = (value: number) =>
       </thead>
       <tbody>
         <tr v-for="(entry, index) in entries" :key="index">
-          <td>{{ entry.tets }}</td>
+          <td>{{ entry.nodes }}</td>
           <td>{{ entry.nodes }}</td>
           <td>{{ fmt(entry.stress) }}</td>
           <td>{{ fmt(entry.safetyFactor) }}</td>

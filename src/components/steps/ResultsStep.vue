@@ -282,7 +282,10 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       <p v-if="p.refinedFrom !== null && p.result" class="help">
         Mesh: {{ fmt(p.result.mesh.nodeCount) }} nodes, was {{ fmt(p.refinedFrom) }} nodes
       </p>
-      <ConvergenceChart v-if="p.studyStarted" :entries="p.study" />
+    </div>
+    <div v-if="p.studyStarted" class="field">
+      <span class="label">Convergence study</span>
+      <ConvergenceChart :entries="p.study" />
     </div>
   </template>
 </template>

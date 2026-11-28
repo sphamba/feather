@@ -13,8 +13,8 @@ afterEach(() => {
   hosts.length = 0
 })
 
-function entry(tets: number, stress: number, moved = false): StudyEntry {
-  return { tets, nodes: tets * 2, stress, safetyFactor: 100 / stress, at: [0, 0, 0], moved }
+function entry(tets: number, stress: number, moved = false, nodes = tets * 2): StudyEntry {
+  return { tets, nodes, stress, safetyFactor: 100 / stress, at: [0, 0, 0], moved }
 }
 
 function render(entries: StudyEntry[]) {
@@ -32,6 +32,19 @@ it('computes logarithmic and rounded chart ticks', () => {
   expect(chartTicks(0, 37)).toEqual([0, 10, 20, 30, 40])
 })
 
+it('plots node counts on x and starts the y scale at zero', () => {
+  const host = render([
+    entry(10, 30, false, 100),
+    entry(20, 35, false, 400),
+    entry(1000, 37, false, 1600),
+  ])
+  const circles = [...host.querySelectorAll<SVGCircleElement>('circle')]
+  expect(circles.map((circle) => circle.getAttribute('cx'))).toEqual(['58', '204', '350'])
+  expect(circles[1]!.querySelector('title')!.textContent).toContain('400 nodes')
+  expect(host.querySelector('line')!.getAttribute('y1')).toBe('122')
+  expect(host.textContent).toContain('Nodes (log scale)')
+})
+
 it('reports a sharp corner for increasing stress and increasing changes', () => {
   const text =
     'The stress increases with each refinement. The weak point is probably a sharp corner. The real value is lower.'
@@ -42,18 +55,18 @@ it('shows moved markers, titles, a summary and an accessible table', () => {
   const host = render([entry(3000, 30), entry(120000, 37, true)])
   const moved = host.querySelector<SVGCircleElement>('circle[data-moved="true"]')!
   expect(moved.getAttribute('fill')).toBe('var(--panel)')
-  expect(moved.querySelector('title')!.textContent).toContain('120,000 tetrahedra')
+  expect(moved.querySelector('title')!.textContent).toContain('240,000 nodes')
   expect(moved.querySelector('title')!.textContent).toContain('37 MPa')
   expect(host.querySelector('polyline')).not.toBeNull()
   expect(host.querySelector('svg')!.getAttribute('aria-label')).toContain(
     'Change from the previous mesh: +23.3 %.',
   )
   expect(host.textContent).toContain('Change from the previous mesh: +23.3 %.')
-  expect(host.textContent).toContain('Tetrahedra (log scale)')
+  expect(host.textContent).toContain('Nodes (log scale)')
   expect(host.textContent).toContain('Stress at the weak point (MPa)')
   expect(host.querySelector('table')!.classList).toContain('sr-only')
   expect(host.querySelectorAll('tbody tr')).toHaveLength(2)
-  expect(host.querySelector('tbody')!.textContent).toContain('120000')
+  expect(host.querySelector('tbody')!.textContent).toContain('240000')
   expect(host.querySelector('.verdict')!.textContent).toBe(
     'The weak point moved. Refine again to check the new point.',
   )
