@@ -17,6 +17,7 @@ import {
 
 const core = vi.hoisted(() => ({
   meshPart: vi.fn<(onProgress?: (stage: string, pass: number) => void) => Promise<GeneratedMesh>>(),
+  simplifyPart: vi.fn<(size: number) => Promise<PartMesh>>(),
   solvePart:
     vi.fn<
       (
@@ -33,6 +34,7 @@ vi.mock('@/core', async () => {
   return {
     loadStl: async (bytes: Uint8Array) => toMesh(load_stl(bytes)),
     meshPart: core.meshPart,
+    simplifyPart: core.simplifyPart,
     solvePart: core.solvePart,
     cancelSolve: core.cancelSolve,
   }
@@ -42,6 +44,7 @@ beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg
 beforeEach(() => {
   setActivePinia(createPinia())
   core.meshPart.mockReset()
+  core.simplifyPart.mockReset()
   core.solvePart.mockReset()
   core.cancelSolve.mockReset()
 })
@@ -485,6 +488,27 @@ it('replaces and toggles entity selections and clears on background clicks', () 
   expect(p.selection).toEqual({ type: 'vertex', ids: [] })
 })
 
+it('clears supports and loads when the simplification size changes', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  core.simplifyPart.mockResolvedValue(p.part!.mesh)
+  p.simplify = true
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addLoad('pressure', [1])
+  p.select({ type: 'edge', id: 2 })
+
+  p.simplifyT = 0.2
+  const request = p.applySimplify()
+
+  expect(p.supports).toEqual([])
+  expect(p.loads).toEqual([])
+  expect(p.selection).toEqual({ type: 'face', ids: [] })
+  expect(p.volumeMesh).toBeNull()
+  await request
+  expect(core.simplifyPart).toHaveBeenCalledWith(0.2 ** 2)
+  expect(p.simplifying).toBe(false)
+})
+
 it('clears supports and loads when a new STL is loaded', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
@@ -492,11 +516,15 @@ it('clears supports and loads when a new STL is loaded', async () => {
   p.addLoad('pressure', [1])
   p.select({ type: 'vertex', id: 0 })
   p.selfWeight = true
+  p.simplify = true
+  p.simplifyT = 0.5
   await p.importBytes('new-cube.stl', cube())
   expect(p.supports).toEqual([])
   expect(p.loads).toEqual([])
   expect(p.selection).toEqual({ type: 'face', ids: [] })
   expect(p.selfWeight).toBe(true)
+  expect(p.simplify).toBe(false)
+  expect(p.simplifyT).toBe(0.1)
 })
 
 it('swaps the other two axes when the part turns', () => {

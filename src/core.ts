@@ -45,6 +45,7 @@ type Pending = {
 }
 type Request =
   | { type: 'load'; bytes: Uint8Array }
+  | { type: 'simplify'; size: number }
   | { type: 'mesh' }
   | ({ type: 'solve' } & SolveInput)
 
@@ -143,6 +144,12 @@ export async function loadStl(bytes: Uint8Array): Promise<PartMesh> {
   if (worker !== target) throw cancelledError()
   retainedBytes = retained
   loadedWorker = target
+  return response.mesh
+}
+
+export async function simplifyPart(size: number): Promise<PartMesh> {
+  const response = await request({ type: 'simplify', size })
+  if (!response.mesh) throw new Error('The core did not return the part.')
   return response.mesh
 }
 

@@ -4,6 +4,7 @@ import {
   cancelSolve,
   loadStl,
   meshPart,
+  simplifyPart,
   solvePart,
   type GeneratedMesh,
   type PartMesh,
@@ -310,6 +311,10 @@ export const useProjectStore = defineStore('project', () => {
     bytes: Uint8Array
   } | null>(null)
   const error = ref('')
+  const simplify = ref(false)
+  const simplifyT = ref(0.1)
+  const simplifying = ref(false)
+  const simplifyError = ref('')
   const unit = ref<Unit>('mm')
   const axes = ref([0, 1, 2])
 
@@ -326,6 +331,7 @@ export const useProjectStore = defineStore('project', () => {
   const selfWeight = ref(false)
   let nextId = 1
   let importId = 0
+  let simplifyId = 0
   let meshId = 0
   let solveId = 0
 
@@ -491,9 +497,33 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function applySimplify() {
+    if (!part.value) return
+    const id = ++simplifyId
+    const size = simplify.value ? simplifyT.value ** 2 : 0
+    clearVolumeMesh()
+    supports.value = []
+    loads.value = []
+    selection.value = { type: 'face', ids: [] }
+    simplifying.value = true
+    simplifyError.value = ''
+    try {
+      const mesh = await simplifyPart(size)
+      if (id !== simplifyId) return
+      part.value.mesh = markRaw(mesh)
+    } catch (e) {
+      if (id === simplifyId && !(e instanceof Error && e.name === 'AbortError'))
+        simplifyError.value = `The geometry cannot be simplified: ${e instanceof Error ? e.message : e}.`
+    } finally {
+      if (id === simplifyId) simplifying.value = false
+    }
+  }
+
   async function importBytes(name: string, bytes: Uint8Array) {
     const id = ++importId
     const retainedBytes = bytes.slice()
+    simplifyId++
+    simplifying.value = false
     try {
       const mesh = await loadStl(bytes)
       if (id !== importId) return
@@ -510,6 +540,9 @@ export const useProjectStore = defineStore('project', () => {
       supports.value = []
       loads.value = []
       selection.value = { type: 'face', ids: [] }
+      simplify.value = false
+      simplifyT.value = 0.1
+      simplifyError.value = ''
       axes.value = [0, 1, 2]
       error.value = ''
     } catch (e) {
@@ -670,6 +703,10 @@ export const useProjectStore = defineStore('project', () => {
     step,
     part,
     error,
+    simplify,
+    simplifyT,
+    simplifying,
+    simplifyError,
     unit,
     axes,
     filament,
@@ -709,6 +746,7 @@ export const useProjectStore = defineStore('project', () => {
     totalLoad,
     importBytes,
     importFile,
+    applySimplify,
     generateMesh,
     turn,
     select,

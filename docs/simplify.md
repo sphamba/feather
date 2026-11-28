@@ -48,10 +48,10 @@ Ceiling: operations 1 and 2 do not check for self-intersections. Upgrade: a BVH 
 
 - [x] Divide `Geometry::from_mesh` into the face segmentation and `Geometry::from_faces(mesh, triangle_face)`, which makes the edges and the vertices. `from_mesh` calls `from_faces`.
 - [x] `crates/core/src/geometry/simplify.rs`: `simplify(geometry: &Geometry, size: f64) -> Result<Geometry, String>`, with the operations of section 2 and the checks of section 3. Reuse the helpers in `crates/core/src/geometry.rs` and the collapse checks of `crates/core/src/mesh/surface.rs` if they apply.
-- [ ] `Part` keeps the original `Geometry`. `Part::simplify(size)` makes `geometry` from the original, clears `bvh` and `fe`, and returns the same render data as `load_stl`.
-- [ ] Worker request `{ type: 'simplify', size }`. It returns the mesh as the `load` request does.
-- [ ] Store: `simplify` (boolean) and `simplifyT` (slider position). A change applies `size = simplify ? simplifyT² : 0`. It clears the volume mesh, the results, the supports, the loads and the selection (the face, edge and vertex ids change). An import resets both values.
-- [ ] `PartStep.vue`, after "Size": a field "Simplify geometry" with a checkbox. If on: a range input (0 to 1, step 0.01) that applies on `change`, the label "Remove features smaller than X mm" and the help "Removes short edges, thin faces and small holes. The supports and the loads are cleared." Disable the controls while it runs. Show the error message if the checks fail.
+- [x] `Part` keeps the original `Geometry`. `Part::simplify(size)` makes `geometry` from the original, clears `bvh` and `fe`, and returns the same render data as `load_stl`.
+- [x] Worker request `{ type: 'simplify', size }`. It returns the mesh as the `load` request does.
+- [x] Store: `simplify` (boolean) and `simplifyT` (slider position). A change applies `size = simplify ? simplifyT² : 0`. It clears the volume mesh, the results, the supports, the loads and the selection (the face, edge and vertex ids change). An import resets both values.
+- [x] `PartStep.vue`, after "Size": a field "Simplify geometry" with a checkbox. If on: a range input (0 to 1, step 0.01) that applies on `change`, the label "Remove features smaller than X mm" and the help "Removes short edges, thin faces and small holes. The supports and the loads are cleared." Disable the controls while it runs. Show the error message if the checks fail.
 
 ## 5. Tests
 
@@ -61,7 +61,7 @@ Ceiling: operations 1 and 2 do not check for self-intersections. Upgrade: a BVH 
 - [x] Plate with a thickness of `0.005 d`, `size = 0.01`: the volume changes by less than 1 % (the wall does not close).
 - [x] `size = 0`: the same faces, edges and vertices as the original.
 - [x] Bracket (`assets/bracket.stl`), `size = 0.01`, in release: closed and manifold, the volume within 1 %, the mesher gives a mesh. Write the feature edge and tet counts with and without simplification in this section.
-- [ ] Store test: a change of `simplifyT` clears the supports and the loads.
+- [x] Store test: a change of `simplifyT` clears the supports and the loads.
 
 The simplified bracket results are closed and manifold. Their volume changes are less than 1 %.
 

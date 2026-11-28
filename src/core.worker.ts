@@ -7,6 +7,7 @@ let currentPart: Part | undefined
 
 type Request = (
   | { type: 'load'; bytes: Uint8Array }
+  | { type: 'simplify'; size: number }
   | { type: 'mesh' }
   | ({ type: 'solve' } & SolveInput)
 ) & { id: number }
@@ -40,6 +41,11 @@ async function handle(request: Request) {
           }),
         ),
       }
+    }
+    if (request.type === 'simplify') {
+      if (!currentPart) throw new Error('Import a part before you simplify it.')
+      currentPart.simplify(request.size)
+      return { mesh: toMesh(currentPart, false) }
     }
     if (request.type === 'solve') {
       if (!currentPart) throw new Error('Import a part before you solve it.')

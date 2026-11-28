@@ -27,6 +27,7 @@ extern "C" {
 
 #[wasm_bindgen]
 pub struct Part {
+    original: Geometry,
     geometry: Geometry,
     render: RenderMesh,
     bvh: Option<Bvh>,
@@ -238,21 +239,38 @@ impl Solution {
     }
 }
 
+impl Part {
+    fn from_geometry(original: Geometry) -> Self {
+        let geometry = original.clone();
+        let render = geometry.render();
+        Self {
+            original,
+            geometry,
+            render,
+            bvh: None,
+            fe: None,
+        }
+    }
+}
+
 #[wasm_bindgen]
 pub fn load_stl(bytes: &[u8]) -> Result<Part, JsError> {
-    let geometry = Geometry::from_mesh(parse(bytes)?);
-    let render = geometry.render();
-    Ok(Part {
-        geometry,
-        render,
-        bvh: None,
-        fe: None,
-    })
+    Ok(Part::from_geometry(Geometry::from_mesh(parse(bytes)?)))
 }
 
 // Ceiling: each getter copies the array into JS. Upgrade: a zero-copy view or a transfer from the Web Worker.
 #[wasm_bindgen]
 impl Part {
+    pub fn simplify(&mut self, size: f64) -> Result<(), JsError> {
+        let geometry = crate::geometry::simplify::simplify(&self.original, size)
+            .map_err(|error| JsError::new(&error))?;
+        self.render = geometry.render();
+        self.geometry = geometry;
+        self.bvh = None;
+        self.fe = None;
+        Ok(())
+    }
+
     pub fn mesh(&mut self, callback: Option<MeshProgress>) -> Result<VolumeMesh, JsError> {
         // Cancellation is not available yet; upgrade the progress callback to return a stop flag.
         let mut progress = |stage: &str, pass: u32| {
@@ -530,6 +548,7 @@ mod tests {
             vertices: vec![Vertex { point: 1 }, Vertex { point: 0 }],
         };
         let part = Part {
+            original: geometry.clone(),
             render: geometry.render(),
             geometry,
             bvh: None,
@@ -631,6 +650,7 @@ mod tests {
         let surface_count = VolumeMesh::from_tet10(&fe, 0).surface_positions.len() / 3;
         let render = geometry.render();
         let mut part = Part {
+            original: geometry.clone(),
             geometry,
             render,
             bvh: None,

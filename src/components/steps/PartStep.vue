@@ -43,6 +43,40 @@ async function example() {
       </div>
       <p class="help">Is this the correct size? For comparison, a bank card is 86 mm long.</p>
     </div>
+    <div class="field" :aria-busy="p.simplifying">
+      <label class="label toggle">
+        <input
+          v-model="p.simplify"
+          type="checkbox"
+          :disabled="p.simplifying"
+          @change="p.applySimplify"
+        />
+        Simplify geometry
+      </label>
+      <template v-if="p.simplify">
+        <div class="row">
+          <label class="help" for="simplify-size">
+            Remove features smaller than
+            {{ fmt(p.simplifyT ** 2 * Math.hypot(...p.part.size) * UNITS[p.unit]) }} mm
+          </label>
+          <input
+            id="simplify-size"
+            v-model.number="p.simplifyT"
+            type="range"
+            min="0"
+            max="1"
+            step="0.01"
+            :disabled="p.simplifying"
+            @change="p.applySimplify"
+          />
+        </div>
+        <p class="help">
+          Removes short edges, thin faces and small holes. The supports and the loads are cleared.
+        </p>
+      </template>
+      <p v-if="p.simplifying" class="help" role="status">Simplifying geometry…</p>
+      <p v-if="p.simplifyError" class="error" role="alert">{{ p.simplifyError }}</p>
+    </div>
     <div class="field">
       <span class="label">Orientation in use</span>
       <p class="help">Turn the part as it is when you use it. Gravity points down (−Z).</p>
@@ -84,5 +118,13 @@ label.btn:focus-within {
 }
 .start {
   justify-self: start;
+}
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.toggle input {
+  accent-color: var(--filament);
 }
 </style>
