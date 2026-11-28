@@ -731,15 +731,23 @@ it('adds and updates items without validation, including empty selections', () =
   expect(p.loads).toEqual([])
 })
 
-it('links the open target to viewer selections and clears stale open state', async () => {
+it('edits an open target only in feature mode and clears stale open state', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   p.step = 2
   p.addSupport('fixed', { type: 'face', ids: [0] })
   const supportId = p.supports[0]!.id
   expect(p.openId).toBe(supportId)
-  expect(p.selection).toEqual({ type: 'face', ids: [0] })
+  expect(p.editingFeatures).toBe(false)
+  expect(p.selection).toEqual({ type: 'face', ids: [] })
 
+  p.select({ type: 'face', id: 1 }, true)
+  expect(p.supports[0]!.target).toEqual({ type: 'face', ids: [0] })
+  expect(p.selection).toEqual({ type: 'face', ids: [1] })
+
+  p.toggleFeatureEditing()
+  expect(p.editingFeatures).toBe(true)
+  expect(p.selection).toEqual({ type: 'face', ids: [0] })
   p.select({ type: 'face', id: 1 }, true)
   expect(p.supports[0]!.target).toEqual({ type: 'face', ids: [0, 1] })
   p.select({ type: 'edge', id: 2 }, true)
@@ -751,7 +759,13 @@ it('links the open target to viewer selections and clears stale open state', asy
   p.addLoad('force', { type: 'face', ids: [1] })
   const loadId = p.loads[0]!.id
   expect(p.openId).toBe(loadId)
-  expect(p.selection).toEqual({ type: 'face', ids: [1] })
+  expect(p.editingFeatures).toBe(false)
+  expect(p.selection).toEqual({ type: 'face', ids: [] })
+  p.select({ type: 'vertex', id: 4 })
+  expect(p.loads[0]!.target).toEqual({ type: 'face', ids: [1] })
+  expect(p.selection).toEqual({ type: 'vertex', ids: [4] })
+
+  p.toggleFeatureEditing()
   p.select({ type: 'vertex', id: 4 })
   expect(p.loads[0]).toMatchObject({
     target: { type: 'vertex', ids: [4] },
@@ -761,14 +775,19 @@ it('links the open target to viewer selections and clears stale open state', asy
   expect(p.openId).toBe(loadId)
   p.removeLoad(loadId)
   expect(p.openId).toBeNull()
+  expect(p.editingFeatures).toBe(false)
 
   p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.toggleFeatureEditing()
   p.step = 1
   expect(p.openId).toBeNull()
+  expect(p.editingFeatures).toBe(false)
   p.step = 2
   p.addLoad('pressure', { type: 'face', ids: [1] })
+  p.toggleFeatureEditing()
   await p.importBytes('new-cube.stl', cube())
   expect(p.openId).toBeNull()
+  expect(p.editingFeatures).toBe(false)
 })
 
 it('replaces and toggles entity selections and clears on background clicks', () => {

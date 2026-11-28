@@ -75,7 +75,7 @@ function itemText(item: Support | Load) {
 function toggle(item: Support | Load) {
   const open = p.openId !== item.id
   p.openId = open ? item.id : null
-  if (open) p.selection = selectedItemTarget(item)
+  if (open) p.selection = { type: item.target.type, ids: [] }
 }
 
 function selectedItemTarget(item: Support | Load): SupportTarget {
@@ -109,8 +109,11 @@ function findItem(id: number) {
 function restoreHighlight() {
   if (hoveredId !== null && !findItem(hoveredId)) hoveredId = null
   if (focusedId !== null && !findItem(focusedId)) focusedId = null
-  if (activeId === null || (activeId !== hoveredId && activeId !== focusedId))
-    activeId = hoveredId ?? focusedId
+  if (
+    activeId === null ||
+    (activeId !== hoveredId && activeId !== focusedId && activeId !== p.openId)
+  )
+    activeId = hoveredId ?? focusedId ?? p.openId
   const item = findItem(activeId ?? -1)
   if (item) highlight(item)
   else clearHighlight()
@@ -144,18 +147,22 @@ function focusOut(id: number, event: FocusEvent) {
 watch(
   () => [p.supports, p.loads],
   () => {
-    if (hoveredId !== null || focusedId !== null) restoreHighlight()
+    if (hoveredId !== null || focusedId !== null || p.openId !== null) restoreHighlight()
   },
   { deep: true, flush: 'sync' },
 )
 
+watch(() => p.openId, restoreHighlight, { flush: 'sync' })
+
 function escape(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
   p.openId = null
-  restoreHighlight()
 }
 
-onMounted(() => window.addEventListener('keydown', escape))
+onMounted(() => {
+  window.addEventListener('keydown', escape)
+  restoreHighlight()
+})
 onUnmounted(() => {
   window.removeEventListener('keydown', escape)
   clearHighlight()
@@ -218,7 +225,18 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
           ×
         </button>
         <div v-if="p.openId === s.id" class="card-details" @click.stop>
-          <small>Target: {{ targetText(s.target) }}. Click the part to change it.</small>
+          <button
+            type="button"
+            class="btn ghost small edit-features"
+            :aria-pressed="p.editingFeatures"
+            @click="p.toggleFeatureEditing()"
+          >
+            Edit features
+          </button>
+          <small
+            >Target: {{ targetText(s.target)
+            }}<span v-if="p.editingFeatures">. Click the part to change it.</span></small
+          >
           <p v-if="validateSupportOrLoad(s)" class="error" role="alert">
             {{ validateSupportOrLoad(s) }}
           </p>
@@ -271,7 +289,18 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
           ×
         </button>
         <div v-if="p.openId === l.id" class="card-details" @click.stop>
-          <small>Target: {{ targetText(l.target) }}. Click the part to change it.</small>
+          <button
+            type="button"
+            class="btn ghost small edit-features"
+            :aria-pressed="p.editingFeatures"
+            @click="p.toggleFeatureEditing()"
+          >
+            Edit features
+          </button>
+          <small
+            >Target: {{ targetText(l.target)
+            }}<span v-if="p.editingFeatures">. Click the part to change it.</span></small
+          >
           <div class="settings">
             <label v-if="l.kind === 'pressure'" class="value">
               <input
@@ -473,6 +502,14 @@ li small {
 }
 .card-details .error {
   margin: 0;
+}
+.edit-features {
+  justify-self: start;
+}
+.edit-features[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
 }
 .settings {
   display: flex;

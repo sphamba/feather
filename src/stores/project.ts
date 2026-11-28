@@ -688,6 +688,7 @@ export const useProjectStore = defineStore('project', () => {
   const loads = ref<Load[]>([])
   const selection = ref<SupportTarget>({ type: 'face', ids: [] })
   const openId = ref<number | null>(null)
+  const editingFeatures = ref(false)
   const selfWeight = ref(false)
   const largeRotation = ref(false)
   let nextId = 1
@@ -1153,7 +1154,7 @@ export const useProjectStore = defineStore('project', () => {
         : [target.id]
       selection.value = { type: target.type, ids }
     }
-    if (openId.value === null) return
+    if (openId.value === null || !editingFeatures.value) return
     const selected = {
       type: selection.value.type,
       ids: [...selection.value.ids],
@@ -1163,10 +1164,17 @@ export const useProjectStore = defineStore('project', () => {
     else if (loads.value.some((load) => load.id === openId.value))
       updateLoad(openId.value, { target: selected })
   }
+  function toggleFeatureEditing() {
+    const item = [...supports.value, ...loads.value].find((entry) => entry.id === openId.value)
+    if (!item) return
+    editingFeatures.value = !editingFeatures.value
+    if (editingFeatures.value)
+      selection.value = { type: item.target.type, ids: [...item.target.ids] }
+  }
   function addSupport(kind: SupportKind, target: SupportTarget) {
     const support = { id: nextId++, kind, target }
     supports.value.push(support)
-    selection.value = { type: target.type, ids: [...target.ids] }
+    selection.value = { type: target.type, ids: [] }
     openId.value = support.id
   }
   const defaultLoadRadius = () => (part.value ? 0.025 * Math.hypot(...part.value.size) : 0)
@@ -1186,7 +1194,7 @@ export const useProjectStore = defineStore('project', () => {
           }
     nextId++
     loads.value.push(load)
-    selection.value = { type: target.type, ids: [...target.ids] }
+    selection.value = { type: target.type, ids: [] }
     openId.value = load.id
   }
   function removeSupport(id: number) {
@@ -1494,6 +1502,14 @@ export const useProjectStore = defineStore('project', () => {
   )
 
   watch(
+    openId,
+    () => {
+      editingFeatures.value = false
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
     step,
     (current) => {
       if (current !== 2) openId.value = null
@@ -1561,6 +1577,7 @@ export const useProjectStore = defineStore('project', () => {
     loads,
     selection,
     openId,
+    editingFeatures,
     selfWeight,
     largeRotation,
     volumeMesh,
@@ -1605,6 +1622,7 @@ export const useProjectStore = defineStore('project', () => {
     turn,
     setPrintFace,
     select,
+    toggleFeatureEditing,
     addSupport,
     addLoad,
     removeSupport,

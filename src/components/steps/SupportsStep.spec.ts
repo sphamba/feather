@@ -116,7 +116,7 @@ it('emits the viewer highlight contract on hover and keeps focus highlighting in
   expect(events[events.length - 1]).toBeNull()
 })
 
-it('opens one card, follows viewer selections, shows target errors and closes on Escape', async () => {
+it('edits features only when enabled and closes the mode on Escape or another card', async () => {
   const { host, p } = render((project) => {
     project.addLoad('force', { type: 'face', ids: [0] })
     project.addSupport('rests', { type: 'face', ids: [2] })
@@ -127,7 +127,20 @@ it('opens one card, follows viewer selections, shows target errors and closes on
   ;(host.querySelector('[aria-label="Open Force"]') as HTMLElement).click()
   await nextTick()
   expect(p.openId).toBe(load.id)
+  expect(p.selection).toEqual({ type: 'face', ids: [] })
   expect(host.querySelector('.settings')).not.toBeNull()
+  p.select({ type: 'face', id: 1 }, true)
+  expect(load.target).toEqual({ type: 'face', ids: [0] })
+  expect(p.selection).toEqual({ type: 'face', ids: [1] })
+
+  let edit = button(host, 'Edit features')
+  edit.focus()
+  expect(document.activeElement).toBe(edit)
+  edit.click()
+  await nextTick()
+  expect(edit.getAttribute('aria-pressed')).toBe('true')
+  expect(p.editingFeatures).toBe(true)
+  expect(p.selection).toEqual({ type: 'face', ids: [0] })
   p.select({ type: 'face', id: 1 }, true)
   expect(load.target).toEqual({ type: 'face', ids: [0, 1] })
   p.select({ type: 'edge', id: 4 }, true)
@@ -135,11 +148,21 @@ it('opens one card, follows viewer selections, shows target errors and closes on
   p.select({ type: 'vertex', id: 6 })
   expect(load.target).toEqual({ type: 'vertex', ids: [6] })
 
+  edit = button(host, 'Edit features')
+  edit.click()
+  expect(p.editingFeatures).toBe(false)
+  p.select({ type: 'face', id: 5 })
+  expect(load.target).toEqual({ type: 'vertex', ids: [6] })
+  button(host, 'Edit features').click()
+  expect(p.editingFeatures).toBe(true)
+
   ;(host.querySelector('[aria-label="Open Resting"]') as HTMLElement).click()
   await nextTick()
   expect(p.openId).toBe(support.id)
+  expect(p.editingFeatures).toBe(false)
   expect(host.querySelector('.settings')).toBeNull()
-  expect(p.selection).toEqual({ type: 'face', ids: [2] })
+  expect(p.selection).toEqual({ type: 'face', ids: [] })
+  button(host, 'Edit features').click()
   p.select({ type: 'face', id: 3 }, true)
   await nextTick()
   expect(support.target).toEqual({ type: 'face', ids: [2, 3] })
@@ -148,10 +171,11 @@ it('opens one card, follows viewer selections, shows target errors and closes on
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
   await nextTick()
   expect(p.openId).toBeNull()
+  expect(p.editingFeatures).toBe(false)
   expect(host.querySelector('[role="alert"]')).toBeNull()
 })
 
-it('opens an added load without clearing selection and hides its settings when collapsed', async () => {
+it('opens an added load with an empty selection and hides its settings when collapsed', async () => {
   const { host, p } = render((project) => {
     project.selection = { type: 'face', ids: [4] }
   })
@@ -160,16 +184,56 @@ it('opens an added load without clearing selection and hides its settings when c
   await nextTick()
   const load = p.loads[0]!
   expect(p.openId).toBe(load.id)
-  expect(p.selection).toEqual({ type: 'face', ids: [4] })
+  expect(p.editingFeatures).toBe(false)
+  expect(p.selection).toEqual({ type: 'face', ids: [] })
   expect(host.querySelector('.settings')).not.toBeNull()
 
+  button(host, 'Edit features').click()
+  expect(p.selection).toEqual({ type: 'face', ids: [4] })
   ;(host.querySelector('[aria-label="Close Force"]') as HTMLElement).click()
   await nextTick()
   expect(p.openId).toBeNull()
+  expect(p.editingFeatures).toBe(false)
   expect(host.querySelector('.settings')).toBeNull()
   expect(host.querySelector('.resultant')).toBeNull()
   expect(host.querySelector('[aria-label="Open Force"]')!.textContent).toContain('10 N, (0, 0, -1)')
   expect(host.querySelector('[aria-label="Open Force"]')!.textContent).toContain('1 face')
+})
+
+it('adds consecutive supports from new selections while a card stays open', async () => {
+  const { host, p } = render((project) => {
+    project.selection = { type: 'face', ids: [0] }
+  })
+  const highlights: ({ target: SupportTarget } | null)[] = []
+  const listener = (event: Event) =>
+    highlights.push((event as CustomEvent<(typeof highlights)[0]>).detail)
+  window.addEventListener('support-highlight', listener)
+  cleanups.push(() => window.removeEventListener('support-highlight', listener))
+
+  button(host, 'Fixed').click()
+  await nextTick()
+  expect(p.openId).toBe(p.supports[0]!.id)
+  expect(p.editingFeatures).toBe(false)
+  expect(p.selection).toEqual({ type: 'face', ids: [] })
+  expect(highlights[highlights.length - 1]?.target).toEqual({ type: 'face', ids: [0] })
+
+  p.select({ type: 'face', id: 1 })
+  await nextTick()
+  button(host, 'Fixed').click()
+  await nextTick()
+  expect(p.supports.map((support) => support.target)).toEqual([
+    { type: 'face', ids: [0] },
+    { type: 'face', ids: [1] },
+  ])
+  expect(p.openId).toBe(p.supports[1]!.id)
+  expect(p.selection).toEqual({ type: 'face', ids: [] })
+  expect(highlights[highlights.length - 1]?.target).toEqual({ type: 'face', ids: [1] })
+
+  ;(host.querySelector('[aria-label="Close Fixed"]') as HTMLElement).click()
+  ;(host.querySelectorAll('[aria-label="Open Fixed"]')[0] as HTMLElement).click()
+  await nextTick()
+  expect(p.openId).toBe(p.supports[0]!.id)
+  expect(highlights[highlights.length - 1]?.target).toEqual({ type: 'face', ids: [0] })
 })
 
 it('restores the remaining interaction, refreshes an active target and clears removed cards', async () => {
@@ -197,7 +261,7 @@ it('restores the remaining interaction, refreshes an active target and clears re
   loadCard.dispatchEvent(new MouseEvent('mouseleave'))
   expect(events[events.length - 1]?.color).toBe('support')
   supportHead.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
-  expect(events[events.length - 1]).toBeNull()
+  expect(events[events.length - 1]?.color).toBe('load')
 
   loadCard.dispatchEvent(new MouseEvent('mouseenter'))
   supportHead.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
@@ -209,6 +273,7 @@ it('restores the remaining interaction, refreshes an active target and clears re
 
   ;(loadCard.querySelector('.target') as HTMLElement).click()
   await nextTick()
+  button(loadCard as HTMLElement, 'Edit features').click()
   p.select({ type: 'edge', id: 4 })
   expect(events[events.length - 1]).toEqual({
     target: { type: 'edge', ids: [4] },
@@ -253,6 +318,12 @@ it('passes live card highlights and viewer selection changes through ViewPort', 
     'Force, 10 N, (0, 0, -1), 2 faces',
   )
 
+  viewer.select()!({ type: 'edge', id: 4 }, true)
+  await nextTick()
+  expect(load.target).toEqual({ type: 'face', ids: [1, 2] })
+  expect(viewer.setHighlight).toHaveBeenCalledTimes(1)
+
+  button(host, 'Edit features').click()
   viewer.select()!({ type: 'edge', id: 4 }, true)
   await nextTick()
   expect(load.target).toEqual({ type: 'edge', ids: [4] })
