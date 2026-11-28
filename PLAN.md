@@ -202,7 +202,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 
 ### 9.2 Summary
 
-- [ ] Show the minimum safety factor (1 / maximum failure index) in large text.
+- [ ] Show the minimum safety factor (1 / maximum failure index) in large text. The plan for the linear solve is in `docs/safety.md`.
 - [ ] Show the maximum displacement in mm and its position.
 - [ ] Show the load fraction at the first yield and at failure (from the load steps).
 - [ ] Show a verdict in simple words: "Strong enough", "Near the limit", "Will break".
