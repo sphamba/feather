@@ -65,7 +65,7 @@ async function handle(request: Request) {
             request.fixedVertices,
             request.restsOnFaces,
             request.liftFaces,
-            request.loadFaces,
+            request.loadIds,
             request.loadOffsets,
             request.loadValues,
             (stage: string, iteration: number, residual: number) => {

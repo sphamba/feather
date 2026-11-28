@@ -6,12 +6,16 @@ use feather_core::fem::{
     elastic::isotropic_d,
     loads::{Load, load_vector},
     post::{Post, post_process},
+    quadrature::{TRI6_POINTS, TRI6_WEIGHTS},
+    shape::{tri6_derivatives, tri6_values},
     solve_linear,
     supports::{Supports, projectors},
 };
+use feather_core::geometry::{Edge, Geometry, Vertex};
 use feather_core::mesh::{Lock, boundary_triangles};
 use feather_core::solver::pcg::{self, BlockJacobi, Preconditioner};
 use feather_core::solver::pmg::Multigrid;
+use feather_core::stl::Mesh as StlMesh;
 
 const L: f64 = 100.0;
 const B: f64 = 10.0;
@@ -23,9 +27,11 @@ const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 
 struct Mesh {
     nodes: Vec<[f64; 3]>,
+    locks: Vec<Lock>,
     tets: Vec<[u32; 10]>,
     faces: Vec<[u32; 6]>,
     face_ids: Vec<u32>,
+    geometry: Geometry,
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -77,6 +83,98 @@ fn face_id(nodes: &[[f64; 3]], face: &[u32; 3]) -> (u32, [f64; 3]) {
     assert!(p.iter().all(|p| (p[axis] - coordinate).abs() < tolerance));
     assert!(dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), normal) > 0.0);
     (id, normal)
+}
+
+fn box_geometry() -> Geometry {
+    let vertices = (0..8)
+        .map(|index| {
+            [
+                if index & 1 == 0 { 0.0 } else { L },
+                if index & 2 == 0 { 0.0 } else { B },
+                if index & 4 == 0 { 0.0 } else { H },
+            ]
+        })
+        .collect::<Vec<_>>();
+    let face = |axis: usize, value: f64| 2 * axis as u32 + u32::from(value != 0.0);
+    let mut edges = Vec::new();
+    for a in 0..vertices.len() {
+        for b in a + 1..vertices.len() {
+            let changed = (0..3)
+                .filter(|&axis| vertices[a][axis] != vertices[b][axis])
+                .collect::<Vec<_>>();
+            if changed.len() != 1 {
+                continue;
+            }
+            let axis = changed[0];
+            let faces = (0..3)
+                .filter(|&other| other != axis)
+                .map(|other| face(other, vertices[a][other]))
+                .collect();
+            edges.push(Edge {
+                points: vec![a as u32, b as u32],
+                faces,
+            });
+        }
+    }
+    Geometry {
+        mesh: StlMesh {
+            vertices,
+            triangles: vec![],
+        },
+        triangle_face: vec![],
+        faces: vec![],
+        edges,
+        vertices: (0..8).map(|point| Vertex { point }).collect(),
+        smoothed_edges: BTreeSet::new(),
+    }
+}
+
+fn box_locks(nodes: &[[f64; 3]], geometry: &Geometry) -> Vec<Lock> {
+    let tolerance = 1e-10;
+    nodes
+        .iter()
+        .map(|point| {
+            let bounds = [
+                (point[0].abs() < tolerance).then_some(0.0),
+                (point[1].abs() < tolerance).then_some(0.0),
+                (point[2].abs() < tolerance).then_some(0.0),
+            ];
+            let upper = [
+                ((point[0] - L).abs() < tolerance).then_some(L),
+                ((point[1] - B).abs() < tolerance).then_some(B),
+                ((point[2] - H).abs() < tolerance).then_some(H),
+            ];
+            let fixed = (0..3)
+                .filter_map(|axis| bounds[axis].or(upper[axis]).map(|value| (axis, value)))
+                .collect::<Vec<_>>();
+            match fixed.as_slice() {
+                [(_, x), (_, y), (_, z)] => {
+                    let vertex = usize::from(*x != 0.0)
+                        + 2 * usize::from(*y != 0.0)
+                        + 4 * usize::from(*z != 0.0);
+                    Lock::Corner(vertex as u32)
+                }
+                [_, _] => {
+                    let edge = geometry
+                        .edges
+                        .iter()
+                        .position(|edge| {
+                            fixed.iter().all(|&(axis, value)| {
+                                edge.points.iter().all(|&end| {
+                                    (geometry.mesh.vertices[end as usize][axis] - value).abs()
+                                        < tolerance
+                                })
+                            })
+                        })
+                        .unwrap();
+                    Lock::Edge(edge as u32)
+                }
+                &[(axis, value)] => Lock::Face(2 * axis as u32 + u32::from(value != 0.0)),
+                [] => Lock::Free,
+                _ => unreachable!(),
+            }
+        })
+        .collect()
 }
 
 fn structured_box(nz: usize) -> Mesh {
@@ -179,11 +277,155 @@ fn structured_box(nz: usize) -> Mesh {
         assert!(dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), normal) > 0.0);
     }
 
+    let geometry = box_geometry();
+    let locks = box_locks(&nodes, &geometry);
     Mesh {
         nodes,
+        locks,
         tets,
         faces,
         face_ids,
+        geometry,
+    }
+}
+
+fn mesh_load_vector(mesh: &Mesh, loads: &[Load]) -> Vec<f64> {
+    load_vector(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        Some(&mesh.geometry),
+        1.0,
+        0.0,
+        [0.0; 3],
+        loads,
+    )
+}
+
+fn resultant(force: &[f64]) -> [f64; 3] {
+    std::array::from_fn(|component| {
+        force
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|node| node[component])
+            .sum()
+    })
+}
+
+fn reference_segment_distance(point: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    let direction = sub(b, a);
+    let length = dot(direction, direction);
+    let fraction = if length == 0.0 {
+        0.0
+    } else {
+        (dot(sub(point, a), direction) / length).clamp(0.0, 1.0)
+    };
+    let closest = std::array::from_fn(|axis| a[axis] + fraction * direction[axis]);
+    dot(sub(point, closest), sub(point, closest)).sqrt()
+}
+
+fn reference_localized_load(
+    mesh: &Mesh,
+    polyline: &[[f64; 3]],
+    radius: f64,
+    fallback_vertex: Option<u32>,
+) -> (Vec<f64>, f64) {
+    let all_samples = mesh
+        .faces
+        .iter()
+        .map(|face| {
+            let positions = face.map(|node| mesh.nodes[node as usize]);
+            TRI6_POINTS
+                .iter()
+                .zip(TRI6_WEIGHTS)
+                .map(|(natural, weight)| {
+                    let values = tri6_values(natural[0], natural[1]);
+                    let point = std::array::from_fn(|axis| {
+                        positions
+                            .iter()
+                            .zip(values)
+                            .map(|(position, value)| position[axis] * value)
+                            .sum()
+                    });
+                    let derivatives = tri6_derivatives(natural[0], natural[1]);
+                    let mut tangents = [[0.0; 3]; 2];
+                    for (position, derivative) in positions.iter().zip(derivatives) {
+                        for direction in 0..2 {
+                            for axis in 0..3 {
+                                tangents[direction][axis] += position[axis] * derivative[direction];
+                            }
+                        }
+                    }
+                    let normal = cross(tangents[0], tangents[1]);
+                    let distance = if polyline.len() == 1 {
+                        reference_segment_distance(point, polyline[0], polyline[0])
+                    } else {
+                        polyline
+                            .windows(2)
+                            .map(|segment| {
+                                reference_segment_distance(point, segment[0], segment[1])
+                            })
+                            .fold(f64::INFINITY, f64::min)
+                    };
+                    (point, distance, values, dot(normal, normal).sqrt() * weight)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let mut area = 0.0;
+    for samples in &all_samples {
+        for (_, distance, _, sample_area) in samples {
+            if *distance <= radius {
+                area += sample_area;
+            }
+        }
+    }
+    let fallback = area == 0.0;
+    let mut coefficients = vec![0.0; 3 * mesh.nodes.len()];
+    for (face_index, (face, samples)) in mesh.faces.iter().zip(&all_samples).enumerate() {
+        let seed = fallback_vertex.is_some_and(|vertex| {
+            face.iter()
+                .any(|&node| mesh.locks[node as usize] == Lock::Corner(vertex))
+        });
+        for (_, distance, values, sample_area) in samples {
+            if *distance > radius && !(fallback && seed) {
+                continue;
+            }
+            if fallback && !seed {
+                continue;
+            }
+            area += if fallback { *sample_area } else { 0.0 };
+            for local in 0..6 {
+                coefficients[3 * face[local] as usize + 2] -= values[local] * sample_area;
+            }
+        }
+        assert!(face_index < mesh.faces.len());
+    }
+    for value in &mut coefficients {
+        *value *= 10.0 / area;
+    }
+    (coefficients, area)
+}
+
+fn assert_force_only_on_faces(mesh: &Mesh, force: &[f64], ids: &[u32]) {
+    let allowed = mesh
+        .faces
+        .iter()
+        .zip(&mesh.face_ids)
+        .filter(|(_, id)| ids.contains(id))
+        .flat_map(|(face, _)| face.iter().copied())
+        .collect::<BTreeSet<_>>();
+    for node in 0..mesh.nodes.len() as u32 {
+        if !allowed.contains(&node) {
+            assert!(
+                force[3 * node as usize..3 * node as usize + 3]
+                    .iter()
+                    .all(|value| *value == 0.0)
+            );
+        }
     }
 }
 
@@ -195,7 +437,6 @@ struct SolveTiming {
 }
 
 fn benchmark_solve(mesh: &Mesh, multigrid: bool) -> (Vec<f64>, SolveTiming) {
-    let material = [E, NU, 0.0];
     let loads = [Load::Force {
         faces: vec![1],
         f: FORCE,
@@ -206,15 +447,7 @@ fn benchmark_solve(mesh: &Mesh, multigrid: bool) -> (Vec<f64>, SolveTiming) {
     };
     let setup_started = Instant::now();
     let matrix = BsrMatrix::assemble(&mesh.nodes, &mesh.tets, &isotropic_d(E, NU));
-    let f = load_vector(
-        &mesh.nodes,
-        &mesh.tets,
-        &mesh.faces,
-        &mesh.face_ids,
-        material[2],
-        [0.0; 3],
-        &loads,
-    );
+    let f = mesh_load_vector(mesh, &loads);
     let projectors = projectors(
         &mesh.nodes,
         &mesh.faces,
@@ -307,6 +540,283 @@ fn release_benchmark() {
     }
 }
 
+fn edge_between(mesh: &Mesh, a: u32, b: u32) -> u32 {
+    mesh.geometry
+        .edges
+        .iter()
+        .position(|edge| edge.points == [a, b] || edge.points == [b, a])
+        .unwrap() as u32
+}
+
+fn assert_nodal_close(actual: &[f64], expected: &[f64]) {
+    assert_eq!(actual.len(), expected.len());
+    for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+        assert!(
+            (actual - expected).abs() < 1e-10,
+            "coefficient {index}: {actual} != {expected}"
+        );
+    }
+}
+
+#[test]
+fn edge_force_nodal_sum_is_applied_force() {
+    let mesh = structured_box(1);
+    let loads = [Load::EdgeForce {
+        edges: vec![edge_between(&mesh, 0, 1)],
+        f: [3.0, -4.0, 12.0],
+        radius: 4.0,
+    }];
+    let nodal = mesh_load_vector(&mesh, &loads);
+    let actual = resultant(&nodal);
+    for (actual, expected) in actual.into_iter().zip([3.0, -4.0, 12.0]) {
+        assert!((actual - expected).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn vertex_force_nodal_sum_is_applied_force() {
+    let mesh = structured_box(1);
+    let loads = [Load::VertexForce {
+        vertices: vec![0],
+        f: [3.0, -4.0, 12.0],
+        radius: 4.0,
+    }];
+    let nodal = mesh_load_vector(&mesh, &loads);
+    let actual = resultant(&nodal);
+    for (actual, expected) in actual.into_iter().zip([3.0, -4.0, 12.0]) {
+        assert!((actual - expected).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn box_vertex_sphere_loads_only_corner_connected_faces() {
+    let mesh = structured_box(1);
+    let loads = [Load::VertexForce {
+        vertices: vec![0],
+        f: FORCE,
+        radius: 4.0,
+    }];
+    let nodal = mesh_load_vector(&mesh, &loads);
+    assert_force_only_on_faces(&mesh, &nodal, &[0, 2, 4]);
+    let (expected, area) = reference_localized_load(&mesh, &[[0.0; 3]], 4.0, Some(0));
+    assert_nodal_close(&nodal, &expected);
+    assert!(area < 0.5 * (B * H + L * H + L * B));
+}
+
+#[test]
+fn straight_box_edge_loads_radius_strip_on_both_adjacent_faces() {
+    let mesh = structured_box(1);
+    let loads = [Load::EdgeForce {
+        edges: vec![edge_between(&mesh, 0, 1)],
+        f: FORCE,
+        radius: 4.0,
+    }];
+    let nodal = mesh_load_vector(&mesh, &loads);
+    assert_force_only_on_faces(&mesh, &nodal, &[0, 1, 2, 4]);
+    let (expected, loaded_area) =
+        reference_localized_load(&mesh, &[[0.0, 0.0, 0.0], [L, 0.0, 0.0]], 4.0, None);
+    assert_nodal_close(&nodal, &expected);
+    assert!(loaded_area > 0.0);
+}
+
+#[test]
+fn curved_edge_pill_uses_every_polyline_segment() {
+    let mut mesh = structured_box(1);
+    let edge = edge_between(&mesh, 0, 1);
+    let middle = mesh.geometry.mesh.vertices.len() as u32;
+    mesh.geometry.mesh.vertices.push([L / 2.0, B, 0.0]);
+    mesh.geometry.edges[edge as usize].points = vec![0, middle, 1];
+    let polyline = [[0.0, 0.0, 0.0], [L / 2.0, B, 0.0], [L, 0.0, 0.0]];
+    let loads = [Load::EdgeForce {
+        edges: vec![edge],
+        f: FORCE,
+        radius: 2.0,
+    }];
+
+    let nodal = mesh_load_vector(&mesh, &loads);
+    let (expected, area) = reference_localized_load(&mesh, &polyline, 2.0, None);
+    let (chord, _) = reference_localized_load(&mesh, &[polyline[0], polyline[2]], 2.0, None);
+    assert!(area > 0.0);
+    assert_nodal_close(&nodal, &expected);
+    assert!(
+        nodal
+            .iter()
+            .zip(chord)
+            .any(|(actual, chord)| { (actual - chord).abs() > 1e-10 })
+    );
+}
+
+#[test]
+fn multiple_vertex_force_divides_total_and_preserves_resultant() {
+    let mesh = structured_box(1);
+    let applied = [3.0, -4.0, 12.0];
+    let force = |vertices| {
+        mesh_load_vector(
+            &mesh,
+            &[Load::VertexForce {
+                vertices,
+                f: applied,
+                radius: 4.0,
+            }],
+        )
+    };
+    let both = force(vec![0, 7]);
+    let first = force(vec![0]);
+    let second = force(vec![7]);
+
+    for index in 0..both.len() {
+        assert!((both[index] - 0.5 * (first[index] + second[index])).abs() < 1e-10);
+    }
+    for (actual, expected) in resultant(&both).into_iter().zip(applied) {
+        assert!((actual - expected).abs() < 1e-10);
+    }
+}
+
+fn append_disconnected(mesh: &mut Mesh, other: Mesh, offset: [f64; 3]) {
+    let first = mesh.nodes.len() as u32;
+    mesh.nodes.extend(
+        other
+            .nodes
+            .into_iter()
+            .map(|point| std::array::from_fn(|component| point[component] + offset[component])),
+    );
+    mesh.locks
+        .extend((mesh.locks.len()..mesh.nodes.len()).map(|_| Lock::Free));
+    mesh.tets.extend(
+        other
+            .tets
+            .into_iter()
+            .map(|tet| tet.map(|node| first + node)),
+    );
+    mesh.faces.extend(
+        other
+            .faces
+            .into_iter()
+            .map(|face| face.map(|node| first + node)),
+    );
+    mesh.face_ids.extend(other.face_ids);
+}
+
+#[test]
+fn disconnected_thin_wall_face_gets_no_edge_load() {
+    let mut mesh = structured_box(1);
+    let other = structured_box(1);
+    append_disconnected(&mut mesh, other, [0.0, -B - 0.5, 0.0]);
+    let first_nodes = mesh.nodes.len() / 2;
+    let loads = [Load::EdgeForce {
+        edges: vec![edge_between(&mesh, 0, 1)],
+        f: FORCE,
+        radius: 4.0,
+    }];
+    let nodal = mesh_load_vector(&mesh, &loads);
+    assert!(
+        nodal[..3 * first_nodes]
+            .iter()
+            .any(|value| value.abs() > 1e-12)
+    );
+    assert!(nodal[3 * first_nodes..].iter().all(|value| *value == 0.0));
+}
+
+#[test]
+fn smaller_edge_radius_decreases_loaded_area() {
+    let mesh = structured_box(1);
+    let edge = edge_between(&mesh, 0, 1);
+    let area = |radius| {
+        let loads = [Load::EdgeForce {
+            edges: vec![edge],
+            f: FORCE,
+            radius,
+        }];
+        let nodal = mesh_load_vector(&mesh, &loads);
+        let (expected, area) =
+            reference_localized_load(&mesh, &[[0.0, 0.0, 0.0], [L, 0.0, 0.0]], radius, None);
+        assert_nodal_close(&nodal, &expected);
+        area
+    };
+    let larger = area(4.0);
+    let smaller = area(2.0);
+    assert!(smaller > 0.0);
+    assert!(smaller < larger, "smaller={smaller}, larger={larger}");
+}
+
+#[test]
+fn coarse_target_faces_receive_localized_load_fallback() {
+    let mesh = structured_box(1);
+    let loads = [Load::VertexForce {
+        vertices: vec![0],
+        f: FORCE,
+        radius: 1e-8,
+    }];
+    let nodal = mesh_load_vector(&mesh, &loads);
+    let (expected, reference_area) = reference_localized_load(&mesh, &[[0.0; 3]], 1e-8, Some(0));
+    assert_nodal_close(&nodal, &expected);
+    let seed_faces = mesh
+        .faces
+        .iter()
+        .enumerate()
+        .filter(|(_, face)| {
+            face.iter()
+                .any(|&node| mesh.locks[node as usize] == Lock::Corner(0))
+        })
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    assert!(!seed_faces.is_empty());
+    let full_seed_area = seed_faces
+        .into_iter()
+        .map(|index| {
+            let points: [u32; 3] = mesh.faces[index][..3].try_into().unwrap();
+            let points = points.map(|node| mesh.nodes[node as usize]);
+            dot(
+                cross(sub(points[1], points[0]), sub(points[2], points[0])),
+                cross(sub(points[1], points[0]), sub(points[2], points[0])),
+            )
+            .sqrt()
+                / 2.0
+        })
+        .sum::<f64>();
+    assert!((reference_area - full_seed_area).abs() < 1e-9);
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn tip_edge_cantilever_matches_euler_bernoulli_within_five_percent() {
+    let mesh = structured_box(4);
+    let tip_edge = edge_between(&mesh, 5, 7);
+    let loads = [Load::EdgeForce {
+        edges: vec![tip_edge],
+        f: FORCE,
+        radius: H,
+    }];
+    let supports = Supports {
+        fixed_faces: vec![0],
+        ..Supports::default()
+    };
+    let displacement = solve_linear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        Some(&mesh.geometry),
+        [E, NU, 0.0],
+        [0.0; 3],
+        &supports,
+        &loads,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    let result = post_process(&mesh.nodes, &mesh.tets, &displacement, [E, NU, 0.0]);
+    let inertia = B * H.powi(3) / 12.0;
+    let reference = 10.0 * L.powi(3) / (3.0 * E * inertia);
+    let error = (result.max_deformation - reference).abs() / reference;
+    assert!(
+        error < 0.05,
+        "tip deflection {} differs from {reference} by {:.3}%",
+        result.max_deformation,
+        100.0 * error
+    );
+}
+
 #[test]
 fn timoshenko_cantilever_convergence_and_reactions() {
     let material = [E, NU, 0.0];
@@ -337,15 +847,14 @@ fn timoshenko_cantilever_convergence_and_reactions() {
         (4, 1241, 42, 2.005036238449227, 5.7533070389616325),
     ] {
         let mesh = structured_box(nz);
-        let locks = vec![Lock::Free; mesh.nodes.len()];
         let mut iterations = 0;
         let u = solve_linear(
             &mesh.nodes,
             &mesh.tets,
             &mesh.faces,
             &mesh.face_ids,
-            &locks,
-            None,
+            &mesh.locks,
+            Some(&mesh.geometry),
             material,
             [0.0; 3],
             &supports,
@@ -399,15 +908,7 @@ fn timoshenko_cantilever_convergence_and_reactions() {
             .collect::<BTreeSet<_>>();
         let stiffness = BsrMatrix::assemble(&mesh.nodes, &mesh.tets, &isotropic_d(E, NU));
         let reaction = stiffness.mat_vec(&u);
-        let external = load_vector(
-            &mesh.nodes,
-            &mesh.tets,
-            &mesh.faces,
-            &mesh.face_ids,
-            material[2],
-            [0.0; 3],
-            &loads,
-        );
+        let external = mesh_load_vector(&mesh, &loads);
         let reaction = fixed_nodes.iter().fold([0.0; 3], |mut sum, &node| {
             for (component, sum) in sum.iter_mut().enumerate() {
                 let index = 3 * node as usize + component;

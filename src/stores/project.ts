@@ -139,11 +139,20 @@ export interface Support {
 }
 export type Load = {
   id: number
-  value: number
-  faceIds: number[]
+  target: SupportTarget
 } & (
-  | { kind: 'pressure'; unit: 'kPa' | 'MPa'; sense: 'push' | 'pull' }
-  | { kind: 'force'; unit: 'N' | 'kg'; direction: [number, number, number] }
+  | {
+      kind: 'pressure'
+      value: number
+      unit: 'kPa' | 'MPa'
+      sense: 'push' | 'pull'
+    }
+  | {
+      kind: 'force'
+      unit: 'N' | 'kg'
+      vector: [number, number, number]
+      radius?: number
+    }
 )
 export interface ResultFields {
   displacement: Float32Array
@@ -190,12 +199,15 @@ export function loadResultant(
   rotation: Rotation,
   unit: Unit,
 ): [number, number, number] {
-  if (load.kind === 'force') {
-    const magnitude = Math.hypot(...load.direction)
-    if (magnitude === 0) return [0, 0, 0]
-    const force = load.value * (load.unit === 'kg' ? 9.81 : 1)
-    return load.direction.map((n) => (n / magnitude) * force) as [number, number, number]
-  }
+  if (load.kind === 'force')
+    return usageToPart(
+      load.vector.map((value) => value * (load.unit === 'kg' ? 9.81 : 1)) as [
+        number,
+        number,
+        number,
+      ],
+      rotation,
+    )
 
   const vector: [number, number, number] = [0, 0, 0]
   if (mesh) {
@@ -205,13 +217,13 @@ export function loadResultant(
       (load.unit === 'kPa' ? 0.001 : 1) *
       (load.sense === 'push' ? -1 : 1) *
       UNITS[unit] ** 2
-    for (const id of load.faceIds) {
+    for (const id of load.target.ids) {
       const face = areas[id]
       if (!face) continue
       for (let i = 0; i < 3; i++) vector[i] = vector[i]! + face.vector[i]! * pressure
     }
   }
-  return partToUsage(vector, rotation)
+  return vector
 }
 
 const SHEAR_Z_RATIO = 0.64
@@ -326,19 +338,41 @@ export function loadArrows(
   const areas = faceAreas(mesh)
   const raw: { sample: FaceSample; direction: [number, number, number]; magnitude: number }[] = []
   for (const load of loads) {
-    const faceIds = new Set(load.faceIds)
-    const selected = samples.filter((sample) => faceIds.has(sample.faceId))
-    const area = [...faceIds].reduce((sum, id) => sum + (areas[id]?.area ?? 0), 0)
+    const targetIds = new Set(load.target.ids)
+    const selected = samples.filter((sample) => {
+      if (load.target.type === 'face') return targetIds.has(sample.faceId)
+      if (load.kind !== 'force' || !load.radius || !Number.isFinite(load.radius)) return false
+      if (load.target.type === 'vertex')
+        return [...targetIds].some((id) => {
+          if ((id + 1) * 3 > mesh.vertexPositions.length) return false
+          const position = positionAt(mesh.vertexPositions, id * 3)
+          return (
+            Math.hypot(...sample.position.map((value, axis) => value - position[axis]!)) <=
+            load.radius!
+          )
+        })
+      for (let offset = 0; offset + 5 < mesh.edgePositions.length; offset += 6) {
+        if (!targetIds.has(mesh.edgeIds[offset / 3]!)) continue
+        const a = positionAt(mesh.edgePositions, offset)
+        const b = positionAt(mesh.edgePositions, offset + 3)
+        if (distanceToSegment(sample.position, a, b) <= load.radius) return true
+      }
+      return false
+    })
+    const faceIds =
+      load.target.type === 'face'
+        ? [...targetIds]
+        : [...new Set(selected.map((sample) => sample.faceId))]
+    const area = faceIds.reduce((sum, id) => sum + (areas[id]?.area ?? 0), 0)
     if (load.kind === 'force') {
-      const direction = usageToPart(load.direction, rotation)
-      const magnitude = Math.hypot(...direction)
+      const resultant = loadResultant(load, null, rotation, unit)
+      const magnitude = Math.hypot(...resultant)
       if (!Number.isFinite(magnitude) || magnitude === 0 || area === 0) continue
-      const force = load.value * (load.unit === 'kg' ? 9.81 : 1)
       for (const sample of selected)
         raw.push({
           sample,
-          direction: direction.map((n) => n / magnitude) as [number, number, number],
-          magnitude: Math.abs(force / area),
+          direction: resultant.map((n) => n / magnitude) as [number, number, number],
+          magnitude: magnitude / area,
         })
     } else {
       const pressure = load.value * (load.unit === 'kPa' ? 0.001 : 1) * UNITS[unit] ** 2
@@ -375,14 +409,32 @@ export function loadArrows(
   return arrows
 }
 
-const positionAt = (positions: Float32Array, offset: number): [number, number, number] => [
+type Vector = [number, number, number]
+
+const positionAt = (positions: Float32Array, offset: number): Vector => [
   positions[offset]!,
   positions[offset + 1]!,
   positions[offset + 2]!,
 ]
 
+function distanceToSegment(point: Vector, a: Vector, b: Vector) {
+  const segment = b.map((value, axis) => value - a[axis]!) as Vector
+  const length2 = segment.reduce((sum, value) => sum + value * value, 0)
+  const t =
+    length2 === 0
+      ? 0
+      : Math.max(
+          0,
+          Math.min(
+            1,
+            point.reduce((sum, value, axis) => sum + (value - a[axis]!) * segment[axis]!, 0) /
+              length2,
+          ),
+        )
+  return Math.hypot(...point.map((value, axis) => value - a[axis]! - t * segment[axis]!))
+}
+
 export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: number): Float32Array {
-  type Vector = [number, number, number]
   const unit = (vector: Vector): Vector => {
     const length = Math.hypot(...vector)
     return length > 0 ? (vector.map((value) => value / length) as Vector) : [0, 0, 1]
@@ -490,8 +542,12 @@ export const fmt = (n: number) => n.toLocaleString('en', { maximumFractionDigits
 export const plural = (n: number, word: string) =>
   `${n} ${n === 1 ? word : word === 'vertex' ? 'vertices' : `${word}s`}`
 
+function isSupport(item: Support | Load): item is Support {
+  return item.kind === 'fixed' || item.kind === 'rests' || item.kind === 'lift'
+}
+
 export function validateSupportOrLoad(item: Support | Load): string {
-  if ('target' in item) {
+  if (isSupport(item)) {
     const { kind, target } = item
     if (target.ids.length === 0) return 'Select at least one entity.'
     if (
@@ -501,13 +557,20 @@ export function validateSupportOrLoad(item: Support | Load): string {
       return 'Select exactly one face.'
     return ''
   }
-  if (item.faceIds.length === 0) return 'Select at least one face.'
-  if (!Number.isFinite(item.value) || item.value <= 0) return 'Enter a value greater than zero.'
+  if (item.target.ids.length === 0)
+    return item.target.type === 'face' ? 'Select at least one face.' : 'Select at least one entity.'
+  if (item.kind === 'pressure') {
+    if (item.target.type !== 'face') return 'Pressure can be applied to faces only.'
+    if (!Number.isFinite(item.value) || item.value <= 0) return 'Enter a value greater than zero.'
+    return ''
+  }
+  if (!item.vector.every(Number.isFinite) || !item.vector.some((value) => value !== 0))
+    return 'Set a force vector that is not zero.'
   if (
-    item.kind === 'force' &&
-    (!item.direction.every(Number.isFinite) || !item.direction.some((n) => n !== 0))
+    item.target.type !== 'face' &&
+    (!Number.isFinite(item.radius ?? Number.NaN) || (item.radius ?? 0) <= 0)
   )
-    return 'Set a force direction that is not zero.'
+    return 'Enter a radius greater than zero.'
   return ''
 }
 
@@ -528,22 +591,22 @@ function makeSolveInput(
         .flatMap((support) => support.target.ids),
     )
   const material = FILAMENTS.find((item) => item.id === filamentId) ?? FILAMENTS[0]!
-  const loadFaces = loads.flatMap((load) => load.faceIds)
+  const loadIds = loads.flatMap((load) => load.target.ids)
   const loadOffsets: number[] = []
   const loadValues: number[] = []
   let offset = 0
   for (const load of loads) {
     loadOffsets.push(offset)
-    offset += load.faceIds.length
+    offset += load.target.ids.length
     if (load.kind === 'pressure') {
       const pressure =
         load.value * (load.unit === 'kPa' ? 0.001 : 1) * (load.sense === 'push' ? -1 : 1)
       loadValues.push(0, pressure, 0, 0)
     } else {
-      const direction = usageToPart(load.direction, rotation)
-      const magnitude = Math.hypot(...direction)
-      const force = load.value * (load.unit === 'kg' ? 9.81 : 1)
-      loadValues.push(1, ...direction.map((value) => (value / magnitude) * force))
+      const code = { face: 1, edge: 2, vertex: 3 }[load.target.type]
+      const resultant = loadResultant(load, null, rotation, unit)
+      loadValues.push(code, ...resultant)
+      if (load.target.type !== 'face') loadValues.push((load.radius ?? 0) * UNITS[unit])
     }
   }
   return {
@@ -555,7 +618,7 @@ function makeSolveInput(
     fixedVertices: supportIds('fixed', 'vertex'),
     restsOnFaces: supportIds('rests', 'face'),
     liftFaces: supportIds('lift', 'face'),
-    loadFaces: new Uint32Array(loadFaces),
+    loadIds: new Uint32Array(loadIds),
     loadOffsets: new Uint32Array(loadOffsets),
     loadValues: new Float64Array(loadValues),
     wallThickness,
@@ -646,14 +709,18 @@ export const useProjectStore = defineStore('project', () => {
       fraction === 1 ? partVolume.value : fraction * partVolume.value + wallThickness.value * area
     return material.density * volume * 1e-9 * 9.81
   })
-  const loadText = (l: Load) => `${LOAD_KINDS[l.kind].label}, ${fmt(l.value)} ${l.unit}`
+  const loadText = (load: Load) => {
+    const value = load.kind === 'force' ? Math.hypot(...load.vector) : load.value
+    return `${LOAD_KINDS[load.kind].label}, ${fmt(value)} ${load.unit}`
+  }
   const resultant = (load: Load) =>
     loadResultant(load, part.value?.mesh ?? null, rotation.value, unit.value)
   const totalLoad = computed<[number, number, number]>(() => {
     const total: [number, number, number] = [0, 0, 0]
     for (const load of loads.value) {
       const force = resultant(load)
-      for (let i = 0; i < 3; i++) total[i] = total[i]! + force[i]!
+      const usage = partToUsage(force, rotation.value)
+      for (let i = 0; i < 3; i++) total[i] = total[i]! + usage[i]!
     }
     if (selfWeight.value) total[2] -= partWeight.value
     return total
@@ -671,10 +738,9 @@ export const useProjectStore = defineStore('project', () => {
   const supportChecks = computed(() => {
     const itemChecks = [...supports.value, ...loads.value].map((item) => {
       const problem = validateSupportOrLoad(item)
-      const name =
-        'target' in item
-          ? `${SUPPORT_KINDS[item.kind]} support`
-          : `${LOAD_KINDS[item.kind].label} load`
+      const name = isSupport(item)
+        ? `${SUPPORT_KINDS[item.kind]} support`
+        : `${LOAD_KINDS[item.kind].label} load`
       return { ok: !problem, text: problem ? `${name}: ${problem}` : `${name} is valid.` }
     })
     const rigid = part.value
@@ -685,8 +751,8 @@ export const useProjectStore = defineStore('project', () => {
         .filter((support) => support.kind === 'fixed' && support.target.type === 'face')
         .flatMap((support) => support.target.ids),
     )
-    const loadOnFixedFace = loads.value.some((load) =>
-      load.faceIds.some((id) => fixedFaces.has(id)),
+    const loadOnFixedFace = loads.value.some(
+      (load) => load.target.type === 'face' && load.target.ids.some((id) => fixedFaces.has(id)),
     )
     return [
       { ok: supports.value.length > 0, text: 'The part is held.' },
@@ -879,12 +945,21 @@ export const useProjectStore = defineStore('project', () => {
   function addSupport(kind: SupportKind, target: SupportTarget) {
     supports.value.push({ id: nextId++, kind, target })
   }
-  function addLoad(kind: LoadKind, faceIds: number[]) {
-    const base = { id: nextId, faceIds }
+  const defaultLoadRadius = () => (part.value ? 0.025 * Math.hypot(...part.value.size) : 0)
+
+  function addLoad(kind: LoadKind, target: SupportTarget) {
+    const base = { id: nextId, target }
+    const radius = defaultLoadRadius()
     const load: Load =
       kind === 'pressure'
         ? { ...base, kind, value: LOAD_KINDS.pressure.value, unit: 'kPa', sense: 'push' }
-        : { ...base, kind, value: LOAD_KINDS.force.value, unit: 'N', direction: [0, 0, -1] }
+        : {
+            ...base,
+            kind,
+            unit: 'N',
+            vector: [0, 0, -LOAD_KINDS.force.value],
+            ...(target.type === 'face' ? {} : { radius }),
+          }
     nextId++
     loads.value.push(load)
   }
@@ -896,7 +971,16 @@ export const useProjectStore = defineStore('project', () => {
   }
   function updateLoad(id: number, update: Partial<Load>) {
     const load = loads.value.find((l) => l.id === id)
-    if (load) Object.assign(load, update, { id })
+    if (!load) return
+    if (
+      load.kind === 'force' &&
+      update.target &&
+      update.target.type !== 'face' &&
+      load.radius === undefined &&
+      !('radius' in update)
+    )
+      load.radius = defaultLoadRadius()
+    Object.assign(load, update, { id })
   }
 
   async function runSolve() {

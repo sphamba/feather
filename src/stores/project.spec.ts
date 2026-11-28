@@ -103,7 +103,7 @@ async function readyForSolve() {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   p.addSupport('fixed', { type: 'face', ids: [0] })
-  p.addLoad('force', [1])
+  p.addLoad('force', { type: 'face', ids: [1] })
   core.meshPart.mockResolvedValue(generatedMesh())
   await p.generateMesh()
   return p
@@ -178,31 +178,28 @@ it('computes the push resultant of 1 MPa pressure on one cube face', async () =>
   const load: Load = {
     id: 1,
     kind: 'pressure',
-    faceIds: [faceId],
+    target: { type: 'face', ids: [faceId] },
     value: 1,
     unit: 'MPa',
     sense: 'push',
   }
   const resultant = loadResultant(load, mesh, RZ90, p.unit)
-  expect(resultant[0]).toBeCloseTo(vector[1]! * 100)
-  expect(resultant[1]).toBeCloseTo(-vector[0]! * 100)
-  expect(resultant[2]).toBeCloseTo(-vector[2]! * 100)
+  for (const [axis, value] of vector.entries()) expect(resultant[axis]).toBeCloseTo(-value * 100)
   expect(Math.hypot(...resultant)).toBeCloseTo(400)
 })
 
 const forceLoad = (id: number, value: number, faceIds = [0]): Load => ({
   id,
   kind: 'force',
-  faceIds,
-  value,
+  target: { type: 'face', ids: faceIds },
   unit: 'N',
-  direction: [0, 1, 0],
+  vector: [0, value, 0],
 })
 
 const pressureLoad = (id: number, faceIds: number[]): Extract<Load, { kind: 'pressure' }> => ({
   id,
   kind: 'pressure',
-  faceIds,
+  target: { type: 'face', ids: faceIds },
   value: 100,
   unit: 'kPa',
   sense: 'push',
@@ -211,6 +208,45 @@ const pressureLoad = (id: number, faceIds: number[]): Extract<Load, { kind: 'pre
 it('converts usage vectors to part vectors with the transpose rotation', () => {
   expect(usageToPart([1, 0, 0], RZ90)).toEqual([0, -1, 0])
   expect(partToUsage([1, 0, 0], RZ90)).toEqual([0, 1, 0])
+})
+
+it('returns an edge force resultant in the part frame', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.addLoad('force', { type: 'edge', ids: [0] })
+  expect(p.resultant(p.loads[0]!)).toEqual([0, 0, -10])
+
+  p.turn(0, 90)
+  for (const [axis, value] of [0, -10, 0].entries())
+    expect(p.resultant(p.loads[0]!)[axis]).toBeCloseTo(value)
+  p.updateLoad(p.loads[0]!.id, { unit: 'kg', vector: [1, 2, 3] })
+  for (const [axis, value] of [9.81, 29.43, -19.62].entries())
+    expect(p.resultant(p.loads[0]!)[axis]).toBeCloseTo(value)
+})
+
+it('defaults edge and vertex radii from the part bounding box', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.addLoad('force', { type: 'edge', ids: [0] })
+  p.addLoad('force', { type: 'vertex', ids: [0] })
+  p.addLoad('force', { type: 'face', ids: [0] })
+  const radius = 0.025 * Math.hypot(...p.part!.size)
+  expect(p.loads[0]).toMatchObject({ radius })
+  expect(p.loads[1]).toMatchObject({ radius })
+  expect(p.loads[2]).not.toHaveProperty('radius')
+})
+
+it('initializes a missing radius when a force target changes to an edge or vertex', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.addLoad('force', { type: 'face', ids: [0] })
+  const id = p.loads[0]!.id
+  p.updateLoad(id, { target: { type: 'edge', ids: [0] } })
+  expect(p.loads[0]).toMatchObject({ radius: 0.025 * Math.hypot(...p.part!.size) })
+
+  p.updateLoad(id, { target: { type: 'vertex', ids: [0] }, radius: 0.2 })
+  p.updateLoad(id, { target: { type: 'edge', ids: [1] } })
+  expect(p.loads[0]).toMatchObject({ radius: 0.2 })
 })
 
 const glyphMesh = (): PartMesh => ({
@@ -316,6 +352,34 @@ it('scales force arrows by surface traction and applies the usage-to-part direct
   const sample = samples.find((candidate) => candidate.faceId === 1)!
   expect(arrows[2]).toBeCloseTo(sample.position[2]! + 40 * 0.01)
   expect(arrows[5]).toBeCloseTo(sample.position[2]! + 40 * 1.01)
+})
+
+it('places edge and vertex force arrows only at samples inside the target radius', () => {
+  const mesh = glyphMesh()
+  const samples = faceSamples(mesh)
+  const radius = 0.5
+  for (const type of ['edge', 'vertex'] as const) {
+    const load: Extract<Load, { kind: 'force' }> = {
+      id: 1,
+      kind: 'force',
+      target: { type, ids: [0] },
+      unit: 'N',
+      vector: [0, 0, -10],
+      radius,
+    }
+    const selected = samples.filter((sample) => {
+      if (type === 'vertex') return Math.hypot(...sample.position.slice(0, 2)) <= radius
+      const x = Math.max(0, Math.min(2, sample.position[0]))
+      return Math.hypot(sample.position[0] - x, sample.position[1]) <= radius
+    })
+    const arrows = loadArrows([load], mesh, identityRotation(), 'mm', 100)
+    expect(selected.length).toBeGreaterThan(0)
+    expect(arrows).toHaveLength(selected.length * 6)
+    for (const [index, sample] of selected.entries()) {
+      expect(arrows[index * 6 + 3]).toBeCloseTo(sample.position[0])
+      expect(arrows[index * 6 + 4]).toBeCloseTo(sample.position[1])
+    }
+  }
 })
 
 it('scales pressure arrows by surface traction and anchors push and pull', async () => {
@@ -478,11 +542,11 @@ it('reports support selection errors', () => {
   }
 })
 
-it('reports load selection, value and force direction errors', () => {
+it('reports load selection, value, vector and radius errors', () => {
   const pressure: Load = {
     id: 1,
     kind: 'pressure',
-    faceIds: [0, 2],
+    target: { type: 'face', ids: [0, 2] },
     value: 100,
     unit: 'kPa',
     sense: 'push',
@@ -490,33 +554,45 @@ it('reports load selection, value and force direction errors', () => {
   const force: Load = {
     id: 2,
     kind: 'force',
-    faceIds: [1],
-    value: 10,
+    target: { type: 'face', ids: [1] },
     unit: 'N',
-    direction: [0, 0, -1],
+    vector: [0, 0, -1],
   }
   expect(validateSupportOrLoad(pressure)).toBe('')
   expect(validateSupportOrLoad(force)).toBe('')
-  expect(validateSupportOrLoad({ ...force, direction: [1, 2, 3] })).toBe('')
-  for (const direction of [
+  expect(validateSupportOrLoad({ ...force, vector: [1, 2, 3] })).toBe('')
+  for (const vector of [
     [0, 0, 0],
     [Number.NaN, 0, 1],
     [Number.POSITIVE_INFINITY, 0, 1],
   ] as [number, number, number][])
-    expect(validateSupportOrLoad({ ...force, direction })).toBe(
-      'Set a force direction that is not zero.',
-    )
-  for (const item of [pressure, force]) {
-    expect(validateSupportOrLoad({ ...item, faceIds: [] })).toBe('Select at least one face.')
-    for (const value of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
-      expect(validateSupportOrLoad({ ...item, value })).toBe('Enter a value greater than zero.')
+    expect(validateSupportOrLoad({ ...force, vector })).toBe('Set a force vector that is not zero.')
+  const edgeForce: Load = {
+    ...force,
+    target: { type: 'edge', ids: [1] },
+    radius: 0.1,
   }
+  expect(validateSupportOrLoad(edgeForce)).toBe('')
+  for (const radius of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+    expect(validateSupportOrLoad({ ...edgeForce, radius })).toBe(
+      'Enter a radius greater than zero.',
+    )
+  expect(validateSupportOrLoad({ ...pressure, target: { type: 'edge', ids: [1] } })).toBe(
+    'Pressure can be applied to faces only.',
+  )
+  for (const item of [pressure, force]) {
+    expect(validateSupportOrLoad({ ...item, target: { type: 'face', ids: [] } })).toBe(
+      'Select at least one face.',
+    )
+  }
+  for (const value of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+    expect(validateSupportOrLoad({ ...pressure, value })).toBe('Enter a value greater than zero.')
 })
 
 it('checks each item and reports its first validation problem', () => {
   const p = useProjectStore()
   p.addSupport('fixed', { type: 'edge', ids: [2] })
-  p.addLoad('pressure', [])
+  p.addLoad('pressure', { type: 'face', ids: [] })
   p.updateLoad(p.loads[0]!.id, { value: 0 })
   expect(p.supportChecks.slice(4)).toEqual([
     { ok: true, text: 'Fixed support is valid.' },
@@ -533,7 +609,7 @@ it('keeps size checks separate and gates later steps on support checks', async (
   expect(p.canSolve).toBe(false)
 
   p.addSupport('fixed', { type: 'face', ids: [0] })
-  p.addLoad('force', [1])
+  p.addLoad('force', { type: 'face', ids: [1] })
   expect(p.canGo(3)).toBe(true)
   expect(p.canGo(4)).toBe(false)
   p.result = {
@@ -564,7 +640,7 @@ it('keeps size checks separate and gates later steps on support checks', async (
   }
   expect(p.canGo(4)).toBe(true)
 
-  p.updateLoad(p.loads[0]!.id, { faceIds: [0] })
+  p.updateLoad(p.loads[0]!.id, { target: { type: 'face', ids: [0] } })
   expect(
     p.supportChecks.some((check) => check.text === 'A load is on a fixed face.' && !check.ok),
   ).toBe(true)
@@ -577,7 +653,7 @@ it('returns to supports and loads when a later-step check fails', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   p.addSupport('fixed', { type: 'face', ids: [0] })
-  p.addLoad('force', [1])
+  p.addLoad('force', { type: 'face', ids: [1] })
   p.step = 3
   p.removeSupport(p.supports[0]!.id)
   await nextTick()
@@ -593,14 +669,18 @@ it('adds and updates items without validation, including empty selections', () =
   p.updateSupport(supportId, { kind: 'fixed', target: { type: 'vertex', ids: [] } })
   expect(p.supports[0]).toMatchObject({ kind: 'fixed', target: { type: 'vertex', ids: [] } })
 
-  p.addLoad('force', [])
+  p.addLoad('force', { type: 'face', ids: [] })
   const forceId = p.loads[0]!.id
-  expect(p.loads[0]).toMatchObject({ faceIds: [], value: 10, unit: 'N', direction: [0, 0, -1] })
+  expect(p.loads[0]).toMatchObject({
+    target: { type: 'face', ids: [] },
+    unit: 'N',
+    vector: [0, 0, -10],
+  })
   expect(validateSupportOrLoad(p.loads[0]!)).toBe('Select at least one face.')
-  p.updateLoad(forceId, { value: 0, unit: 'kg', direction: [0, 0, 0] })
-  expect(p.loads[0]).toMatchObject({ value: 0, unit: 'kg', direction: [0, 0, 0] })
+  p.updateLoad(forceId, { unit: 'kg', vector: [0, 0, 0] })
+  expect(p.loads[0]).toMatchObject({ unit: 'kg', vector: [0, 0, 0] })
 
-  p.addLoad('pressure', [0, 1])
+  p.addLoad('pressure', { type: 'face', ids: [0, 1] })
   const pressureId = p.loads[1]!.id
   expect(p.loads[1]).toMatchObject({ value: 100, unit: 'kPa', sense: 'push' })
   p.updateLoad(pressureId, { value: 0, unit: 'MPa', sense: 'pull' })
@@ -640,7 +720,7 @@ it('clears supports and loads when the simplification size changes', async () =>
   core.simplifyPart.mockResolvedValue(p.part!.mesh)
   p.simplify = true
   p.addSupport('fixed', { type: 'face', ids: [0] })
-  p.addLoad('pressure', [1])
+  p.addLoad('pressure', { type: 'face', ids: [1] })
   p.select({ type: 'edge', id: 2 })
 
   p.simplifyT = 0.2
@@ -659,7 +739,7 @@ it('clears supports and loads when a new STL is loaded', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   p.addSupport('fixed', { type: 'face', ids: [0] })
-  p.addLoad('pressure', [1])
+  p.addLoad('pressure', { type: 'face', ids: [1] })
   p.select({ type: 'vertex', id: 0 })
   p.selfWeight = true
   p.simplify = true
@@ -692,7 +772,7 @@ it('solves only when the setup is complete, and clears the result on change', as
   await p.importBytes('cube.stl', cube())
   expect(p.canSolve).toBe(false)
   p.addSupport('fixed', { type: 'face', ids: [0] })
-  p.addLoad('force', [1])
+  p.addLoad('force', { type: 'face', ids: [1] })
   expect(p.canSolve).toBe(true)
   core.meshPart.mockResolvedValue(generatedMesh())
   core.solvePart.mockResolvedValue(solution())
@@ -700,7 +780,7 @@ it('solves only when the setup is complete, and clears the result on change', as
   expect(p.step).toBe(4)
   expect(p.result?.maxDeformation).toBe(6)
   expect(p.solve.error).toBe('')
-  p.loads[0]!.value = 2
+  p.updateLoad(p.loads[0]!.id, { vector: [0, 0, -2] })
   await nextTick()
   expect(p.result).toBeNull()
 })
@@ -720,9 +800,13 @@ it('builds the flat solve request and converts the solution to file units', asyn
   p.addSupport('fixed', { type: 'vertex', ids: [3] })
   p.addSupport('rests', { type: 'face', ids: [4] })
   p.addSupport('lift', { type: 'face', ids: [5] })
-  p.addLoad('force', [1])
-  p.updateLoad(p.loads[0]!.id, { unit: 'kg', value: 2, direction: [1, 0, 0] })
-  p.addLoad('pressure', [2, 3])
+  p.addLoad('force', { type: 'face', ids: [1] })
+  p.updateLoad(p.loads[0]!.id, { unit: 'kg', vector: [0, 0, -2] })
+  p.addLoad('force', { type: 'edge', ids: [6] })
+  p.updateLoad(p.loads[1]!.id, { vector: [0, 0, -10], radius: 0.25 })
+  p.addLoad('force', { type: 'vertex', ids: [7] })
+  p.updateLoad(p.loads[2]!.id, { vector: [1, 2, 3], radius: 0.5 })
+  p.addLoad('pressure', { type: 'face', ids: [2, 3] })
   core.meshPart.mockImplementation(async (onProgress) => {
     onProgress?.('Quality', 1)
     expect(p.meshProgress).toBe(0.75)
@@ -761,9 +845,9 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(input.fixedVertices).toEqual(new Uint32Array([3]))
   expect(input.restsOnFaces).toEqual(new Uint32Array([4]))
   expect(input.liftFaces).toEqual(new Uint32Array([5]))
-  expect(input.loadFaces).toEqual(new Uint32Array([1, 2, 3]))
-  expect(input.loadOffsets).toEqual(new Uint32Array([0, 1]))
-  const expectedLoads = [1, 0, 0, 19.62, 0, -0.1, 0, 0]
+  expect(input.loadIds).toEqual(new Uint32Array([1, 6, 7, 2, 3]))
+  expect(input.loadOffsets).toEqual(new Uint32Array([0, 1, 2, 3]))
+  const expectedLoads = [1, 19.62, 0, 0, 2, 10, 0, 0, 2.5, 3, -3, 2, 1, 5, 0, -0.1, 0, 0]
   for (const [index, value] of expectedLoads.entries())
     expect(input.loadValues[index]).toBeCloseTo(value)
   expect(p.field).toBe('stress')

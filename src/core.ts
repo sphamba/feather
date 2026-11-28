@@ -11,7 +11,7 @@ export interface SolveInput {
   fixedVertices: Uint32Array
   restsOnFaces: Uint32Array
   liftFaces: Uint32Array
-  loadFaces: Uint32Array
+  loadIds: Uint32Array
   loadOffsets: Uint32Array
   loadValues: Float64Array
   wallThickness: number

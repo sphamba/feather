@@ -27,8 +27,6 @@ const pressureSenses = [
   ['push', 'Push'],
   ['pull', 'Pull'],
 ] as const
-const forceDirections = ['+X', '-X', '+Y', '-Y', '+Z', '-Z'].map((d) => [d, d] as const)
-
 function supportFits(kind: SupportKind) {
   const { type, ids } = p.selection
   return ids.length > 0 && (kind === 'fixed' || (type === 'face' && ids.length === 1))
@@ -38,8 +36,8 @@ function anySupportFits() {
   return supportKinds.some(([kind]) => supportFits(kind))
 }
 
-function loadFits() {
-  return p.selection.type === 'face' && p.selection.ids.length > 0
+function loadFits(kind: LoadKind) {
+  return p.selection.ids.length > 0 && (kind === 'force' || p.selection.type === 'face')
 }
 
 function selectedTarget(): SupportTarget {
@@ -53,8 +51,8 @@ function addSupport(kind: SupportKind) {
 }
 
 function addLoad(kind: LoadKind) {
-  if (!loadFits()) return
-  p.addLoad(kind, [...p.selection.ids])
+  if (!loadFits(kind)) return
+  p.addLoad(kind, selectedTarget())
   p.select(null)
 }
 
@@ -62,8 +60,8 @@ function changeSupport(id: number, kind: SupportKind) {
   if (supportFits(kind)) p.updateSupport(id, { target: selectedTarget() })
 }
 
-function changeLoad(id: number) {
-  if (loadFits()) p.updateLoad(id, { faceIds: [...p.selection.ids] })
+function changeLoad(id: number, kind: LoadKind) {
+  if (loadFits(kind)) p.updateLoad(id, { target: selectedTarget() })
 }
 
 function selectTarget(type: SupportTarget['type'], ids: number[]) {
@@ -75,22 +73,30 @@ function targetText(target: SupportTarget) {
   return plural(target.ids.length, target.type)
 }
 
-function updateValue(load: Load, event: Event) {
+function updateValue(load: Extract<Load, { kind: 'pressure' }>, event: Event) {
   const input = event.target as HTMLInputElement
   const value = input.valueAsNumber
   if (Number.isFinite(value) && value > 0) p.updateLoad(load.id, { value })
   else input.value = String(load.value)
 }
 
-function directionName(direction: [number, number, number]) {
-  const axis = direction.findIndex((n) => n !== 0)
-  return axis < 0 ? '' : `${direction[axis]! < 0 ? '-' : '+'}${'XYZ'[axis]}`
+function updateVector(load: Extract<Load, { kind: 'force' }>, axis: number, event: Event) {
+  const input = event.target as HTMLInputElement
+  const value = input.valueAsNumber
+  if (!Number.isFinite(value)) {
+    input.value = String(load.vector[axis])
+    return
+  }
+  const vector = [...load.vector] as [number, number, number]
+  vector[axis] = value
+  p.updateLoad(load.id, { vector })
 }
 
-function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
-  const direction: [number, number, number] = [0, 0, 0]
-  direction['XYZ'.indexOf(name[1]!)] = name[0] === '-' ? -1 : 1
-  p.updateLoad(load.id, { direction })
+function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
+  const input = event.target as HTMLInputElement
+  const radius = input.valueAsNumber
+  if (Number.isFinite(radius) && radius > 0) p.updateLoad(load.id, { radius })
+  else input.value = String(load.radius)
 }
 </script>
 
@@ -146,19 +152,19 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
   <div class="field">
     <span class="label">Loads</span>
     <ul class="items">
-      <li v-for="l in p.loads" :key="l.id" @click="selectTarget('face', l.faceIds)">
+      <li v-for="l in p.loads" :key="l.id" @click="selectTarget(l.target.type, l.target.ids)">
         <button
           class="target"
-          :aria-label="`Select ${LOAD_KINDS[l.kind].label} target in viewer: ${plural(l.faceIds.length, 'face')}`"
-          @click.stop="selectTarget('face', l.faceIds)"
+          :aria-label="`Select ${LOAD_KINDS[l.kind].label} target in viewer: ${targetText(l.target)}`"
+          @click.stop="selectTarget(l.target.type, l.target.ids)"
         >
           <span class="ico load" aria-hidden="true">↓</span>
           <div>
             <b>{{ LOAD_KINDS[l.kind].label }}</b>
-            <small>{{ plural(l.faceIds.length, 'face') }}</small>
+            <small>{{ targetText(l.target) }}</small>
           </div>
         </button>
-        <label class="value" @click.stop>
+        <label v-if="l.kind === 'pressure'" class="value" @click.stop>
           <input
             :value="l.value"
             type="number"
@@ -170,9 +176,9 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
         </label>
         <button
           class="btn ghost small"
-          :disabled="!loadFits()"
+          :disabled="!loadFits(l.kind)"
           :aria-label="`Change ${LOAD_KINDS[l.kind].label} target`"
-          @click.stop="changeLoad(l.id)"
+          @click.stop="changeLoad(l.id, l.kind)"
         >
           Change
         </button>
@@ -212,13 +218,30 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
               label="Force unit"
               @update:model-value="p.updateLoad(l.id, { unit: $event })"
             />
-            <span class="help">Direction in the usage frame</span>
-            <SegmentedControl
-              :model-value="directionName(l.direction)"
-              :options="forceDirections"
-              label="Force direction in the usage frame"
-              @update:model-value="setDirection(l, $event)"
-            />
+            <span class="help">Vector in the usage frame</span>
+            <label v-for="(component, axis) in l.vector" :key="axis" class="vector">
+              {{ 'XYZ'[axis] }}
+              <input
+                :value="component"
+                type="number"
+                step="any"
+                :aria-label="`Force ${'XYZ'[axis]} in ${l.unit}`"
+                @change="updateVector(l, axis, $event)"
+              />
+              {{ l.unit }}
+            </label>
+            <label v-if="l.target.type !== 'face'" class="vector">
+              Radius
+              <input
+                :value="l.radius"
+                type="number"
+                min="0"
+                step="any"
+                aria-label="Load radius"
+                @change="updateRadius(l, $event)"
+              />
+              {{ p.unit }}
+            </label>
           </template>
         </div>
       </li>
@@ -229,12 +252,12 @@ function setDirection(load: Extract<Load, { kind: 'force' }>, name: string) {
         v-for="[kind, k] in loadKinds"
         :key="kind"
         class="btn ghost small"
-        :disabled="!loadFits()"
+        :disabled="!loadFits(kind)"
         @click="addLoad(kind)"
       >
         {{ k.label }}
       </button>
-      <span v-if="!loadFits()" class="help">Select one or more faces on the part.</span>
+      <span class="help">Pressure uses faces. Force uses faces, edges or vertices.</span>
     </div>
     <p class="help">
       Total: {{ fmt(Math.hypot(...p.totalLoad)) }} N ({{ fmt(Math.hypot(...p.totalLoad) / 9.81) }}
@@ -336,6 +359,16 @@ li small {
 }
 .value input {
   width: 10ch;
+}
+.vector {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.vector input {
+  width: 8ch;
 }
 .resultant {
   flex-basis: 100%;

@@ -131,7 +131,18 @@ pub fn solve_linear_contact(
     progress: &mut dyn FnMut(&str, usize, f64),
 ) -> Result<contact::ContactSolution, String> {
     let matrix = assemble(nodes, tets, &isotropic_d(material[0], material[1]));
-    let f = load_vector(nodes, tets, faces, face_ids, material[2], gravity, loads);
+    let f = load_vector(
+        nodes,
+        tets,
+        faces,
+        face_ids,
+        locks,
+        geometry,
+        1.0,
+        material[2],
+        gravity,
+        loads,
+    );
     contact::solve(
         nodes, tets, faces, face_ids, locks, geometry, &matrix, &f, supports, progress,
     )
@@ -207,6 +218,9 @@ pub fn solve_linear_contact_skin(
         tets,
         faces,
         face_ids,
+        locks,
+        geometry,
+        1.0,
         material[2] * infill,
         gravity,
         loads,
@@ -222,6 +236,9 @@ pub fn solve_linear_contact_skin(
             &solid,
             faces,
             face_ids,
+            locks,
+            geometry,
+            1.0,
             material[2] * (1.0 - infill),
             gravity,
             &[],

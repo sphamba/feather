@@ -38,10 +38,10 @@ The symbols are line glyphs at a constant size on the screen (as the force arrow
 | Loaded area  | Only the boundary faces that connect to the target in the sphere or the pill are loaded (a flood fill from the faces at the target over adjacent faces). Thus a near surface on the other side of a thin wall gets no load. The load is integrated at the TRI6 quadrature points inside the region. If no quadrature point is inside (a coarse mesh), the faces at the target get the load |
 | Solve input  | `loadFaces` becomes `loadIds`. The first value of each load in `loadValues` gives the type: 0 pressure, 1 face force, 2 edge force, 3 vertex force. Edge and vertex forces have a 5th value, the radius                                                                                                                                                                                    |
 
-- [ ] `crates/core/src/fem/loads.rs`: `Load::EdgeForce` and `Load::VertexForce`. `api.rs`: the new type codes and `loadIds`.
-- [ ] `src/stores/project.ts`: the `Load` type, `addLoad`, `validateSupportOrLoad`, `makeSolveInput`, `resultant`, `loadArrows`.
-- [ ] Rust tests: the sum of the nodal forces is the applied force for an edge and a vertex load. On a box, a vertex load loads only the faces at the corner, in the sphere. An edge load on a straight box edge loads a strip of width `radius` on each of the 2 faces at the edge. A thin wall: the face on the other side gets no load. With a smaller radius, the loaded area decreases. A cantilever with a force on the tip edge agrees with the beam deflection `F L³ / (3 E I)` within 5 %.
-- [ ] Store tests: `makeSolveInput` writes the type codes 2 and 3 and the ids. A force on an edge with the vector (0, 0, -10) N gives the resultant (0, 0, -10) N in the part frame. A zero vector and a radius of zero are not valid.
+- [x] `crates/core/src/fem/loads.rs`: `Load::EdgeForce` and `Load::VertexForce`. `api.rs`: the new type codes and `loadIds`.
+- [x] `src/stores/project.ts`: the `Load` type, `addLoad`, `validateSupportOrLoad`, `makeSolveInput`, `resultant`, `loadArrows`.
+- [x] Rust tests: the sum of the nodal forces is the applied force for an edge and a vertex load. On a box, a vertex load loads only the faces at the corner, in the sphere. An edge load on a straight box edge loads a strip of width `radius` on each of the 2 faces at the edge. A thin wall: the face on the other side gets no load. With a smaller radius, the loaded area decreases. A cantilever with a force on the tip edge agrees with the beam deflection `F L³ / (3 E I)` within 5 %.
+- [x] Store tests: `makeSolveInput` writes the type codes 2 and 3 and the ids. A force on an edge with the vector (0, 0, -10) N gives the resultant (0, 0, -10) N in the part frame. A zero vector and a radius of zero are not valid.
 
 ## 4. Cards
 

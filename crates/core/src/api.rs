@@ -391,7 +391,7 @@ impl Part {
         fixed_vertices: Vec<u32>,
         rests_on_faces: Vec<u32>,
         lift_faces: Vec<u32>,
-        load_faces: Vec<u32>,
+        load_ids: Vec<u32>,
         load_offsets: Vec<u32>,
         load_values: Vec<f64>,
         callback: Option<SolveProgress>,
@@ -412,19 +412,17 @@ impl Part {
         if !scale.is_finite() || scale <= 0.0 {
             return Err(JsError::new("The unit scale must be positive."));
         }
-        if !load_values.len().is_multiple_of(4) || load_offsets.len() != load_values.len() / 4 {
-            return Err(JsError::new("Invalid load array lengths."));
-        }
         if load_offsets.first().is_some_and(|&offset| offset != 0)
             || load_offsets
                 .windows(2)
                 .any(|offsets| offsets[0] > offsets[1])
             || load_offsets
                 .last()
-                .is_some_and(|&offset| offset as usize > load_faces.len())
+                .is_some_and(|&offset| offset as usize > load_ids.len())
         {
-            return Err(JsError::new("Invalid load face offsets."));
+            return Err(JsError::new("Invalid load target offsets."));
         }
+        let mut value_offset = 0;
         let loads = load_offsets
             .iter()
             .enumerate()
@@ -432,22 +430,56 @@ impl Part {
                 let start = offset as usize;
                 let end = load_offsets
                     .get(index + 1)
-                    .map_or(load_faces.len(), |&end| end as usize);
-                let values = &load_values[4 * index..4 * index + 4];
-                let faces = load_faces[start..end].to_vec();
-                match values[0] {
+                    .map_or(load_ids.len(), |&end| end as usize);
+                let kind = *load_values
+                    .get(value_offset)
+                    .ok_or_else(|| JsError::new("Invalid load array lengths."))?;
+                let width = match kind {
+                    0.0 | 1.0 => 4,
+                    2.0 | 3.0 => 5,
+                    _ => return Err(JsError::new("Load kind must be 0, 1, 2 or 3.")),
+                };
+                let values = load_values
+                    .get(value_offset..value_offset + width)
+                    .ok_or_else(|| JsError::new("Invalid load array lengths."))?;
+                value_offset += width;
+                let ids = load_ids[start..end].to_vec();
+                let force = [values[1], values[2], values[3]];
+                match kind {
                     0.0 => Ok(Load::Pressure {
-                        faces,
+                        faces: ids,
                         p: values[1],
                     }),
                     1.0 => Ok(Load::Force {
-                        faces,
-                        f: [values[1], values[2], values[3]],
+                        faces: ids,
+                        f: force,
                     }),
-                    _ => Err(JsError::new("Load kind must be 0 or 1.")),
+                    2.0 | 3.0 => {
+                        let radius = values[4];
+                        if !radius.is_finite() || radius <= 0.0 {
+                            return Err(JsError::new("The load radius must be positive."));
+                        }
+                        if kind == 2.0 {
+                            Ok(Load::EdgeForce {
+                                edges: ids,
+                                f: force,
+                                radius,
+                            })
+                        } else {
+                            Ok(Load::VertexForce {
+                                vertices: ids,
+                                f: force,
+                                radius,
+                            })
+                        }
+                    }
+                    _ => unreachable!(),
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
+        if value_offset != load_values.len() {
+            return Err(JsError::new("Invalid load array lengths."));
+        }
         let supports = Supports {
             fixed_faces,
             fixed_edges,
@@ -488,6 +520,14 @@ impl Part {
         } else {
             None
         };
+        let scaled_geometry = (scale != 1.0).then(|| {
+            let mut geometry = self.geometry.clone();
+            for position in &mut geometry.mesh.vertices {
+                *position = position.map(|value| scale * value);
+            }
+            geometry
+        });
+        let solve_geometry = scaled_geometry.as_ref().unwrap_or(&self.geometry);
         let solution = if let Some(regions) = &regions {
             solve_linear_contact_skin(
                 &nodes,
@@ -495,7 +535,7 @@ impl Part {
                 &fe.faces,
                 &fe.face_ids,
                 &fe.locks,
-                Some(&self.geometry),
+                Some(solve_geometry),
                 regions,
                 wall_thickness,
                 infill,
@@ -512,7 +552,7 @@ impl Part {
                 &fe.faces,
                 &fe.face_ids,
                 &fe.locks,
-                Some(&self.geometry),
+                Some(solve_geometry),
                 [material[0], material[1], material[2]],
                 [gravity[0], gravity[1], gravity[2]],
                 &supports,
