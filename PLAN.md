@@ -220,6 +220,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 ### 9.5 Refine simulation
 
 - [x] A "Refine simulation" button at the end of the results. It makes a mesh with about 2 × the DOFs, finer where the stress changes quickly, and runs the simulation again. The plan is in `docs/refine.md`.
+- [ ] After 1 or more refinements, show the stress at the weak point as a function of the number of tetrahedra (log scale). A change that clears the result asks for a confirmation first, because it deletes the study. The plan is in `docs/convergence.md`.
 
 ## 10. Core: mesh generation
 
