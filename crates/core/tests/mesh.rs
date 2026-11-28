@@ -574,14 +574,14 @@ fn delaunay_cylinder() {
     let n = chains(&g, &m);
     eprintln!("delaunay cylinder: locked nodes per circle {n:?}");
     assert!(n.iter().all(|&n| n >= 8));
-    assert_mesh_fingerprint("delaunay cylinder", &m, 0xba96242aa8eabfaa);
+    assert_mesh_fingerprint("delaunay cylinder", &m, 0x709ab9ef8336c836);
 }
 
 #[cfg_attr(debug_assertions, ignore = "run with --release")]
 #[test]
 fn delaunay_bracket() {
     let (g, m) = run_delaunay("delaunay bracket", BRACKET);
-    assert_mesh_fingerprint("delaunay bracket", &m, 0xa446f79f0d318f8b);
+    assert_mesh_fingerprint("delaunay bracket", &m, 0x08e52ca1a93e9898);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
     let bvh = Bvh::new(&g.mesh);
@@ -607,7 +607,7 @@ fn delaunay_bracket() {
 #[test]
 fn delaunay_thin_plate() {
     let (g, m) = run_delaunay("delaunay thin plate", THIN_PLATE);
-    assert_mesh_fingerprint("delaunay thin plate", &m, 0x65c4e7724cbd78cf);
+    assert_mesh_fingerprint("delaunay thin plate", &m, 0xa224eb7c905f3491);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
 }

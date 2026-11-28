@@ -58,7 +58,8 @@ impl SizeField {
         }
 
         let p = |i: u32| mesh.vertices[i as usize];
-        let mut source: Vec<f64> = local_thickness(mesh, bvh).iter().map(|t| t * 2.0).collect();
+        let thickness: Vec<f64> = local_thickness(mesh, bvh).iter().map(|t| t * 2.0).collect();
+        let mut curvature = vec![f64::INFINITY; mesh.triangles.len()];
         let normals = triangle_normals(&mesh.vertices, &mesh.triangles);
         let area2 = |t: u32| {
             let [a, b, c] = mesh.triangles[t as usize].map(p);
@@ -76,19 +77,59 @@ impl SizeField {
             if angle > 0.0 {
                 let len = dot(sub(p(b), p(a)), sub(p(b), p(a))).sqrt();
                 let radius = (area2(t0) + area2(t1)) / (2.0 * len) / angle;
-                for v in [a, b] {
-                    source[v as usize] = source[v as usize].min(radius * k_curv);
+                for t in [t0, t1] {
+                    curvature[t as usize] = curvature[t as usize].min(radius * k_curv);
                 }
             }
         }
-        for (v, &s) in source.iter().enumerate() {
+        let mut deposit = |q: Point, s: f64| {
             if s < f64::INFINITY {
-                let c = [0, 1, 2].map(|k| {
-                    (((p(v as u32)[k] - lo[k]) / cell).floor().max(0.0) as usize).min(n[k] - 2)
-                });
+                let c = [0, 1, 2]
+                    .map(|k| (((q[k] - lo[k]) / cell).floor().max(0.0) as usize).min(n[k] - 2));
                 for corner in 0..8 {
                     let j = index([0, 1, 2].map(|k| c[k] + (corner >> k & 1)));
                     h[j] = h[j].min(s);
+                }
+            }
+        };
+        for (t, &tri) in mesh.triangles.iter().enumerate() {
+            let points = tri.map(p);
+            let steps = [
+                sub(points[1], points[0]),
+                sub(points[2], points[1]),
+                sub(points[0], points[2]),
+            ]
+            .into_iter()
+            .map(|d| (dot(d, d).sqrt() / cell).ceil() as usize)
+            .max()
+            .unwrap()
+            .max(1);
+            for i in 0..=steps {
+                for j in 0..=steps - i {
+                    let u = i as f64 / steps as f64;
+                    let v = j as f64 / steps as f64;
+                    let weights = [1.0 - u - v, u, v];
+                    let q = [0, 1, 2].map(|k| {
+                        weights
+                            .iter()
+                            .zip(points)
+                            .map(|(&w, point)| w * point[k])
+                            .sum()
+                    });
+                    let (sum, weight) = weights
+                        .iter()
+                        .zip(tri)
+                        .filter(|(w, v)| **w > 0.0 && thickness[*v as usize].is_finite())
+                        .fold((0.0, 0.0), |(sum, weight), (&w, v)| {
+                            (sum + w * thickness[v as usize], weight + w)
+                        });
+                    let s = if weight > 0.0 {
+                        sum / weight
+                    } else {
+                        f64::INFINITY
+                    }
+                    .min(curvature[t]);
+                    deposit(q, s);
                 }
             }
         }

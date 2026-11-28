@@ -628,16 +628,16 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
         &mut |iteration, _, _| iterations = iteration,
     )
     .unwrap();
-    const BLOCK_JACOBI_ITERATIONS: usize = 997;
-    const EXPECTED_ITERATIONS: usize = 55;
+    const BLOCK_JACOBI_ITERATIONS: usize = 1002;
+    const EXPECTED_ITERATIONS: usize = 47;
     assert!(5 * iterations < BLOCK_JACOBI_ITERATIONS);
     assert!(
         50 * iterations.abs_diff(EXPECTED_ITERATIONS) <= EXPECTED_ITERATIONS,
         "bracket iterations {iterations} differ from {EXPECTED_ITERATIONS} by more than 2%"
     );
     let result = post_process(&fe.nodes, &fe.tets, &displacement, material);
-    const BLOCK_JACOBI_MAX_DEFORMATION: f64 = 2.8438921838341567;
-    const BLOCK_JACOBI_MAX_VON_MISES: f64 = 2.8871208766720162;
+    const BLOCK_JACOBI_MAX_DEFORMATION: f64 = 2.8217684842218262;
+    const BLOCK_JACOBI_MAX_VON_MISES: f64 = 2.8633498752508393;
     assert!(
         (result.max_deformation - BLOCK_JACOBI_MAX_DEFORMATION).abs()
             <= 0.005 * BLOCK_JACOBI_MAX_DEFORMATION
