@@ -4,6 +4,7 @@ pub mod element;
 pub mod loads;
 pub mod post;
 pub mod quadrature;
+pub mod refine;
 pub mod shape;
 pub mod supports;
 
