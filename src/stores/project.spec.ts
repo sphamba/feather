@@ -17,6 +17,8 @@ import {
 
 const core = vi.hoisted(() => ({
   meshPart: vi.fn<(onProgress?: (stage: string, pass: number) => void) => Promise<GeneratedMesh>>(),
+  refinePart:
+    vi.fn<(onProgress?: (stage: string, pass: number) => void) => Promise<GeneratedMesh>>(),
   simplifyPart: vi.fn<(size: number) => Promise<PartMesh>>(),
   solvePart:
     vi.fn<
@@ -34,6 +36,7 @@ vi.mock('@/core', async () => {
   return {
     loadStl: async (bytes: Uint8Array) => toMesh(load_stl(bytes)),
     meshPart: core.meshPart,
+    refinePart: core.refinePart,
     simplifyPart: core.simplifyPart,
     solvePart: core.solvePart,
     cancelSolve: core.cancelSolve,
@@ -44,6 +47,7 @@ beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg
 beforeEach(() => {
   setActivePinia(createPinia())
   core.meshPart.mockReset()
+  core.refinePart.mockReset()
   core.simplifyPart.mockReset()
   core.solvePart.mockReset()
   core.cancelSolve.mockReset()
@@ -655,4 +659,79 @@ it('reports solve errors and clears the busy state', async () => {
   expect(p.solve.error).toContain('PCG did not converge')
   expect(p.result).toBeNull()
   expect(p.step).not.toBe(4)
+})
+
+it('refines with the same setup and keeps the old result until the new solve succeeds', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValueOnce(solution())
+  await p.runSolve()
+  const supports = p.supports
+  const loads = p.loads
+  const oldResult = p.result
+  const oldMesh = p.volumeMesh
+  const refinedMesh = { ...generatedMesh(), nodeCount: 8 }
+  let finishRefine!: (mesh: GeneratedMesh) => void
+  core.refinePart.mockImplementation(
+    () =>
+      new Promise<GeneratedMesh>((resolve) => {
+        finishRefine = resolve
+      }),
+  )
+  let finishSolve!: (value: SolutionData) => void
+  core.solvePart.mockImplementationOnce(
+    () =>
+      new Promise<SolutionData>((resolve) => {
+        finishSolve = resolve
+      }),
+  )
+
+  const request = p.refine()
+  expect(p.step).toBe(3)
+  expect(p.outdated).toBe(true)
+  expect(p.result).toBe(oldResult)
+  expect(p.volumeMesh).toBe(oldMesh)
+  expect(p.summaries[4]).toBe('Outdated')
+  expect(p.supports).toBe(supports)
+  expect(p.loads).toBe(loads)
+
+  finishRefine(refinedMesh)
+  await vi.waitFor(() => expect(core.solvePart).toHaveBeenCalledTimes(2))
+  expect(p.outdated).toBe(true)
+  expect(p.result).toBe(oldResult)
+  expect(p.volumeMesh).toBe(oldMesh)
+  finishSolve({ ...solution(), maxDeformation: 8 })
+  await request
+
+  expect(p.result?.maxDeformation).toBe(8)
+  expect(p.volumeMesh).toBe(refinedMesh)
+  expect(p.outdated).toBe(false)
+  expect(p.refinedFrom).toBe(4)
+  expect(p.step).toBe(4)
+  expect(p.supports).toBe(supports)
+  expect(p.loads).toBe(loads)
+})
+
+it('keeps the old result and clears outdated after refinement failures', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValueOnce(solution())
+  await p.runSolve()
+  const oldResult = p.result
+  const oldMesh = p.volumeMesh
+  core.refinePart.mockRejectedValueOnce(new Error('The size field failed'))
+
+  await p.refine()
+  expect(p.result).toBe(oldResult)
+  expect(p.volumeMesh).toBe(oldMesh)
+  expect(p.outdated).toBe(false)
+  expect(p.meshError).toContain('The size field failed')
+  expect(p.step).toBe(3)
+
+  core.refinePart.mockResolvedValueOnce({ ...generatedMesh(), nodeCount: 8 })
+  core.solvePart.mockRejectedValueOnce(new Error('PCG did not converge'))
+  await p.refine()
+  expect(p.result).toBe(oldResult)
+  expect(p.volumeMesh).toBe(oldMesh)
+  expect(p.outdated).toBe(false)
+  expect(p.solve.error).toContain('PCG did not converge')
+  expect(p.step).toBe(3)
 })

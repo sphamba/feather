@@ -18,10 +18,12 @@ const colorMode = computed<'continuous' | 'bands'>({
     p.bands = value === 'bands' ? 10 : 0
   },
 })
+const refineLimited = computed(() => p.meshWarnings.includes('The mesh is at the size limit.'))
 </script>
 
 <template>
   <template v-if="p.result">
+    <p v-if="p.outdated" class="help" role="status">Outdated: a new simulation is in progress.</p>
     <dl class="stats">
       <div>
         <dt>Maximum deformation</dt>
@@ -48,6 +50,25 @@ const colorMode = computed<'continuous' | 'bands'>({
         <input id="scale" v-model.number="p.scale" type="range" min="1" max="20" />
         <output for="scale">{{ p.scale }}×</output>
       </div>
+    </div>
+    <div class="field">
+      <button
+        class="btn"
+        :disabled="p.meshing || p.solve.running || refineLimited"
+        @click="p.refine"
+      >
+        Refine simulation
+      </button>
+      <p class="help">
+        {{
+          refineLimited
+            ? 'The mesh is at the size limit.'
+            : 'Makes a finer mesh where the stress changes quickly (about 2 × the nodes), then runs the simulation again.'
+        }}
+      </p>
+      <p v-if="p.refinedFrom !== null && p.volumeMesh" class="help">
+        Mesh: {{ fmt(p.volumeMesh.nodeCount) }} nodes, was {{ fmt(p.refinedFrom) }} nodes
+      </p>
     </div>
   </template>
 </template>

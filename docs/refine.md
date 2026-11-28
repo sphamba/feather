@@ -34,10 +34,10 @@ The mesher already accepts `results: Option<&dyn Fn(Point) -> f64>`, which `Size
 ## 4. Implementation
 
 - [x] `crates/core/src/fem/refine.rs`: `indicator(mesh, displacement, material) -> (h_e, ε_e)` and `target_size(h_e, ε_e, n_nodes, n_target, max_refine_points) -> (Vec<f64>, ε_ref, limited)`. Tests in the same file.
-- [ ] `crates/core/src/api.rs`: `Part::solve` keeps `h_e` and `ε_e`. `Part::refine(callback)` makes the grid of section 3, calls `mesh::mesh` with it, makes the TET10 mesh, and returns the same `VolumeMesh` as `Part::mesh`. It uses the same mesh progress stages.
-- [ ] `src/core.worker.ts`, `src/core.ts`: request `{ type: 'refine' }`, as `mesh`.
-- [ ] Store: `refine()` goes to the "Solve" step, makes the new mesh with the same mesh refs and progress as "Generate mesh", then calls the same solve as "Run simulation". The supports and the loads do not change (the face ids do not change). If the mesh or the solve fails, keep the current mesh and result, and show the error in the "Solve" step.
-- [ ] `ResultsStep.vue`, at the end: the button "Refine simulation", with the help "Makes a finer mesh where the stress changes quickly (about 2 × the nodes), then runs the simulation again." After a refinement, show "Mesh: N nodes, was M nodes".
+- [x] `crates/core/src/api.rs`: `Part::solve` keeps `h_e` and `ε_e`. `Part::refine(callback)` makes the grid of section 3, calls `mesh::mesh` with it, makes the TET10 mesh, and returns the same `VolumeMesh` as `Part::mesh`. It uses the same mesh progress stages.
+- [x] `src/core.worker.ts`, `src/core.ts`: request `{ type: 'refine' }`, as `mesh`.
+- [x] Store: `refine()` goes to the "Solve" step, makes the new mesh with the same mesh refs and progress as "Generate mesh", then calls the same solve as "Run simulation". The supports and the loads do not change (the face ids do not change). If the mesh or the solve fails, keep the current mesh and result, and show the error in the "Solve" step.
+- [x] `ResultsStep.vue`, at the end: the button "Refine simulation", with the help "Makes a finer mesh where the stress changes quickly (about 2 × the nodes), then runs the simulation again." After a refinement, show "Mesh: N nodes, was M nodes".
 
 ### 4.1 Steps, progress and outdated results
 
@@ -58,7 +58,7 @@ The mesher already accepts `results: Option<&dyn Fn(Point) -> f64>`, which `Size
 - [x] `target_size`: `N_new` is within 1 % of `2 N` on random `ε_e`. The clamp keeps `h_new` in `[h_e / 4, h_e]`.
 - [x] Cantilever (release): one refinement gives between 1.5 × and 2.6 × the corner nodes. The tip displacement error against Timoshenko beam theory decreases.
 - [x] Bracket (release): one refinement. The mean `h_e` near the point of the maximum von Mises stress decreases more than the mean `h_e` of all tets. The maximum von Mises stress changes by less than the change of the first refinement on a second refinement (convergence).
-- [ ] Store test: `refine()` keeps the supports and the loads, and replaces the mesh and the result. While it runs, `step` is the "Solve" step, `outdated` is true and the old result is still there. After a failure, the old result stays and `outdated` is false.
+- [x] Store test: `refine()` keeps the supports and the loads, and replaces the mesh and the result. While it runs, `step` is the "Solve" step, `outdated` is true and the old result is still there. After a failure, the old result stays and `outdated` is false.
 
 R1 release results with the common thickness term:
 

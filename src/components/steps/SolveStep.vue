@@ -17,7 +17,11 @@ const p = useProjectStore()
   <div class="field" :aria-busy="p.meshing">
     <span class="label">Volume mesh</span>
     <p class="help">Make a solid mesh for the simulation.</p>
-    <button class="btn ghost mesh" :disabled="!p.part || p.meshing" @click="p.generateMesh">
+    <button
+      class="btn ghost mesh"
+      :disabled="!p.part || p.meshing || p.solve.running"
+      @click="p.generateMesh"
+    >
       {{ p.meshing ? 'Generating mesh…' : p.volumeMesh ? 'Regenerate mesh' : 'Generate mesh' }}
     </button>
     <p v-if="p.meshing" class="help" role="status">

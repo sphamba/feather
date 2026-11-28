@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { STEPS, useProjectStore } from '@/stores/project'
 import PartStep from './steps/PartStep.vue'
 import MaterialStep from './steps/MaterialStep.vue'
@@ -8,6 +8,7 @@ import SolveStep from './steps/SolveStep.vue'
 import ResultsStep from './steps/ResultsStep.vue'
 
 const p = useProjectStore()
+const busy = computed(() => p.meshing || p.solve.running)
 const PANELS = [PartStep, MaterialStep, SupportsStep, SolveStep, ResultsStep]
 const HELP = [
   'Import an STL file, check the size, and set the orientation in use.',
@@ -25,6 +26,10 @@ const PREVIEW = [
 ]
 
 const pop = ref<{ step: number; left: number; top: number } | null>(null)
+function summary(i: number) {
+  if ((i === 3 && busy.value) || (i === 4 && p.outdated)) return p.summaries[i]
+  return i < p.step ? p.summaries[i] : PREVIEW[i]
+}
 function showPop(step: number, e: Event) {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
   pop.value = p.details[step]!.length ? { step, left: r.right + 12, top: r.top } : null
@@ -39,9 +44,14 @@ function showPop(step: number, e: Event) {
       :class="i < p.step ? 'done' : i === p.step ? 'now' : 'later'"
       :aria-current="i === p.step ? 'step' : undefined"
     >
-      <span class="dot" aria-hidden="true">{{ i < p.step ? '✓' : i + 1 }}</span>
+      <span class="dot" :class="{ busy: i === 3 && busy }" aria-hidden="true">
+        {{ i === 3 && busy ? '•' : i < p.step ? '✓' : i + 1 }}
+      </span>
       <template v-if="i === p.step">
         <h2>{{ name }}</h2>
+        <p v-if="(i === 3 && busy) || (i === 4 && p.outdated)" class="sum" role="status">
+          {{ p.summaries[i] }}
+        </p>
         <p class="lead">{{ HELP[i] }}</p>
         <component :is="PANELS[i]" />
         <div class="nav">
@@ -62,7 +72,7 @@ function showPop(step: number, e: Event) {
         @blur="pop = null"
       >
         <span class="name">{{ name }}</span>
-        <span class="sum">{{ i < p.step ? p.summaries[i] : PREVIEW[i] }}</span>
+        <span class="sum">{{ summary(i) }}</span>
       </button>
     </li>
   </ol>
@@ -124,6 +134,10 @@ li.done::before {
   border-color: var(--filament);
   color: var(--filament);
   box-shadow: 0 0 0 4px var(--filament-tint);
+}
+li .dot.busy {
+  border-color: var(--filament);
+  color: var(--filament);
 }
 h2 {
   font-size: 18px;

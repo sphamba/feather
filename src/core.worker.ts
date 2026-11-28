@@ -9,6 +9,7 @@ type Request = (
   | { type: 'load'; bytes: Uint8Array }
   | { type: 'simplify'; size: number }
   | { type: 'mesh' }
+  | { type: 'refine' }
   | ({ type: 'solve' } & SolveInput)
 ) & { id: number }
 
@@ -33,15 +34,14 @@ function toSolution(solution: Solution): SolutionData {
 async function handle(request: Request) {
   try {
     await ready
-    if (request.type === 'mesh') {
+    if (request.type === 'mesh' || request.type === 'refine') {
       if (!currentPart) throw new Error('Import a part before you make a mesh.')
-      return {
-        volumeMesh: toVolumeMesh(
-          currentPart.mesh((stage: string, pass: number) => {
-            self.postMessage({ id: request.id, progress: { stage, pass } }, { transfer: [] })
-          }),
-        ),
+      const progress = (stage: string, pass: number) => {
+        self.postMessage({ id: request.id, progress: { stage, pass } }, { transfer: [] })
       }
+      const mesh =
+        request.type === 'mesh' ? currentPart.mesh(progress) : currentPart.refine(progress)
+      return { volumeMesh: toVolumeMesh(mesh) }
     }
     if (request.type === 'simplify') {
       if (!currentPart) throw new Error('Import a part before you simplify it.')

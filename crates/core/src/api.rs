@@ -4,6 +4,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::fem::loads::Load;
 use crate::fem::post::post_process;
+use crate::fem::refine::{indicator, refine_mesh};
 use crate::fem::solve_linear_contact;
 use crate::fem::supports::Supports;
 use crate::geometry::bvh::Bvh;
@@ -32,6 +33,9 @@ pub struct Part {
     render: RenderMesh,
     bvh: Option<Bvh>,
     fe: Option<Tet10Mesh>,
+    h_e: Option<Vec<f64>>,
+    epsilon_e: Option<Vec<f64>>,
+    refine_backup: Option<(Tet10Mesh, Vec<f64>, Vec<f64>)>,
 }
 
 #[wasm_bindgen]
@@ -255,6 +259,9 @@ impl Part {
             render,
             bvh: None,
             fe: None,
+            h_e: None,
+            epsilon_e: None,
+            refine_backup: None,
         }
     }
 }
@@ -274,6 +281,9 @@ impl Part {
         self.geometry = geometry;
         self.bvh = None;
         self.fe = None;
+        self.h_e = None;
+        self.epsilon_e = None;
+        self.refine_backup = None;
         Ok(())
     }
 
@@ -297,6 +307,52 @@ impl Part {
         let fe = tet10(&linear, &self.geometry, bvh);
         let result = VolumeMesh::from_tet10(&fe, linear.passes);
         self.fe = Some(fe);
+        self.h_e = None;
+        self.epsilon_e = None;
+        self.refine_backup = None;
+        Ok(result)
+    }
+
+    pub fn refine(&mut self, callback: Option<MeshProgress>) -> Result<VolumeMesh, JsError> {
+        if self.refine_backup.is_some() {
+            return Err(JsError::new("Solve before refining again."));
+        }
+        let fe = self
+            .fe
+            .as_ref()
+            .ok_or_else(|| JsError::new("Make a mesh and solve before refining."))?;
+        let (Some(h_e), Some(epsilon_e)) = (self.h_e.as_ref(), self.epsilon_e.as_ref()) else {
+            return Err(JsError::new("Solve before refining."));
+        };
+        let mut progress = |stage: &str, pass: u32| {
+            if let Some(callback) = &callback {
+                callback.call(&JsValue::UNDEFINED, stage, pass);
+            }
+        };
+        let (linear, limited) = refine_mesh(
+            &self.geometry,
+            fe,
+            h_e,
+            epsilon_e,
+            &mesh::Params::default(),
+            &mut progress,
+        )
+        .map_err(|error| JsError::new(&error.to_string()))?;
+        let bvh = self
+            .bvh
+            .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
+        let refined = tet10(&linear, &self.geometry, bvh);
+        let mut result = VolumeMesh::from_tet10(&refined, linear.passes);
+        if limited {
+            result
+                .warnings
+                .push("The mesh is at the size limit.".into());
+        }
+        self.refine_backup = Some((
+            self.fe.replace(refined).unwrap(),
+            self.h_e.take().unwrap(),
+            self.epsilon_e.take().unwrap(),
+        ));
         Ok(result)
     }
 
@@ -395,8 +451,19 @@ impl Part {
             &supports,
             &loads,
             &mut progress,
-        )
-        .map_err(|error| JsError::new(&error))?;
+        );
+        let solution = match solution {
+            Ok(solution) => solution,
+            Err(error) => {
+                if let Some((previous, h_e, epsilon_e)) = self.refine_backup.take() {
+                    self.fe = Some(previous);
+                    self.h_e = Some(h_e);
+                    self.epsilon_e = Some(epsilon_e);
+                }
+                return Err(JsError::new(&error));
+            }
+        };
+        self.refine_backup = None;
         let open_faces = supports
             .lift_faces
             .iter()
@@ -418,6 +485,13 @@ impl Part {
             &displacement,
             [material[0], material[1], material[2]],
         );
+        let unscaled = displacement
+            .iter()
+            .map(|value| value / scale)
+            .collect::<Vec<_>>();
+        let (h_e, epsilon_e) = indicator(fe, &unscaled, [material[0], material[1], material[2]]);
+        self.h_e = Some(h_e);
+        self.epsilon_e = Some(epsilon_e);
         let surface_nodes = generated.map_or_else(
             || VolumeMesh::from_tet10(fe, 0).surface_nodes,
             |mesh| mesh.surface_nodes,
@@ -579,6 +653,9 @@ mod tests {
             geometry,
             bvh: None,
             fe: None,
+            h_e: None,
+            epsilon_e: None,
+            refine_backup: None,
         };
 
         assert_eq!(part.vertex_positions(), vec![4.0, 5.0, 6.0, 1.0, 2.0, 3.0]);
@@ -682,6 +759,9 @@ mod tests {
             render,
             bvh: None,
             fe: Some(fe),
+            h_e: None,
+            epsilon_e: None,
+            refine_backup: None,
         };
         let solution = part
             .solve(
@@ -704,6 +784,7 @@ mod tests {
         assert_eq!(solution.displacement().len(), 3 * surface_count);
         assert!(solution.displacement().iter().all(|v| v.is_finite()));
         assert!(solution.stress().iter().all(|v| v.is_finite()));
+        assert!(part.h_e.is_some() && part.epsilon_e.is_some());
         assert!(solution.max_deformation() > 0.0);
         assert!(
             solution

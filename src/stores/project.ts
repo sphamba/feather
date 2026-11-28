@@ -4,6 +4,7 @@ import {
   cancelSolve,
   loadStl,
   meshPart,
+  refinePart,
   simplifyPart,
   solvePart,
   type GeneratedMesh,
@@ -14,7 +15,7 @@ import { bounds, faceAreas, faceSamples, surfaceVolume, type FaceSample } from '
 import { checkRigidBody } from '@/rigid'
 import type { ResultField } from '@/viewer/result'
 
-export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Check & solve', 'Results']
+export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Solve', 'Results']
 
 export const UNITS = { mm: 1, cm: 10, m: 1000, inch: 25.4 }
 export type Unit = keyof typeof UNITS
@@ -350,6 +351,9 @@ export const useProjectStore = defineStore('project', () => {
   const meshWarnings = computed(() => volumeMesh.value?.warnings ?? [])
   const solve = reactive({ running: false, progress: 0, stage: '', error: '' })
   const result = ref<Result | null>(null)
+  const outdated = ref(false)
+  const refinedFrom = ref<number | null>(null)
+  let refinedMesh: GeneratedMesh | null = null
   const field = ref<ResultField>('stress')
   const bands = ref(0)
   const scale = ref(5)
@@ -435,9 +439,15 @@ export const useProjectStore = defineStore('project', () => {
     part.value ? `${part.value.name}, ${sizeMm.value!.map(fmt).join(' × ')} mm` : '',
     `${filament.value}, ${infill.value} % ${pattern.value.toLowerCase()}, ${fmt(wallThickness.value)} mm walls`,
     `${plural(supports.value.length, 'support')}, ${plural(loads.value.length, 'load')}`,
-    '',
+    meshing.value
+      ? `Generating mesh, ${Math.round(meshProgress.value * 100)} %`
+      : solve.running
+        ? `Solving, ${Math.round(solve.progress * 100)} %`
+        : '',
     result.value
-      ? `${fmt(result.value.maxDeformation)} mm max deformation, ${fmt(result.value.maxVonMises)} MPa max stress`
+      ? outdated.value
+        ? 'Outdated'
+        : `${fmt(result.value.maxDeformation)} mm max deformation, ${fmt(result.value.maxVonMises)} MPa max stress`
       : '',
   ])
   const details = computed<[string, string][][]>(() => [
@@ -471,6 +481,7 @@ export const useProjectStore = defineStore('project', () => {
     meshPass.value = 0
     meshProgress.value = 0
     meshError.value = ''
+    refinedFrom.value = null
   }
 
   async function generateMesh(onProgress?: ((stage: string, pass: number) => void) | PointerEvent) {
@@ -494,6 +505,7 @@ export const useProjectStore = defineStore('project', () => {
       if (id !== meshId) return
       volumeMesh.value = markRaw(mesh)
       meshProgress.value = 1
+      refinedFrom.value = null
     } catch (e) {
       if (id === meshId && !(e instanceof Error && e.name === 'AbortError'))
         meshError.value = `The mesh cannot be made: ${e instanceof Error ? e.message : e}.`
@@ -610,7 +622,7 @@ export const useProjectStore = defineStore('project', () => {
       stage: volumeMesh.value ? 'Solve' : 'Generate mesh',
       error: '',
     })
-    result.value = null
+    outdated.value = result.value !== null
     try {
       if (!volumeMesh.value) {
         await generateMesh()
@@ -644,6 +656,10 @@ export const useProjectStore = defineStore('project', () => {
         displacement[i] = solution.displacement[i]! / input.scale
       const at = (point: [number, number, number]) =>
         point.map((value) => value / input.scale) as [number, number, number]
+      if (refinedMesh) {
+        volumeMesh.value = markRaw(refinedMesh)
+        refinedMesh = null
+      }
       result.value = markRaw({
         maxDeformation: solution.maxDeformation,
         maxDeformationAt: at(solution.maxDeformationAt),
@@ -657,19 +673,64 @@ export const useProjectStore = defineStore('project', () => {
         },
       })
       Object.assign(solve, { progress: 1, stage: 'Done' })
+      outdated.value = false
       step.value = 4
     } catch (e) {
       if (id === solveId && !(e instanceof Error && e.name === 'AbortError'))
         solve.error = `The solve failed: ${e instanceof Error ? e.message : e}.`
     } finally {
-      if (id === solveId) solve.running = false
+      if (id === solveId) {
+        solve.running = false
+        outdated.value = false
+      }
     }
+  }
+
+  async function refine() {
+    if (!canSolve.value || !result.value || !volumeMesh.value || meshing.value || solve.running)
+      return
+    const id = ++meshId
+    const oldNodeCount = volumeMesh.value.nodeCount
+    step.value = 3
+    outdated.value = true
+    meshError.value = ''
+    meshStage.value = ''
+    meshPass.value = 0
+    meshProgress.value = 0
+    meshing.value = true
+    Object.assign(solve, { progress: 0, stage: 'Generate mesh', error: '' })
+    let mesh: GeneratedMesh
+    try {
+      mesh = await refinePart((stage, pass) => {
+        if (id !== meshId) return
+        meshStage.value = stage
+        meshPass.value = pass
+        meshProgress.value = Math.max(meshProgress.value, meshFraction(stage, pass))
+      })
+      if (id !== meshId) return
+      meshProgress.value = 1
+    } catch (e) {
+      if (id === meshId) {
+        if (!(e instanceof Error && e.name === 'AbortError'))
+          meshError.value = `The mesh cannot be made: ${e instanceof Error ? e.message : e}.`
+        solve.stage = ''
+        outdated.value = false
+      }
+      return
+    } finally {
+      if (id === meshId) meshing.value = false
+    }
+    refinedMesh = mesh
+    await runSolve()
+    if (refinedMesh === null) refinedFrom.value = oldNodeCount
+    refinedMesh = null
   }
 
   function stopSolve() {
     solveId++
     cancelSolve()
     Object.assign(solve, { running: false, progress: 0, stage: '', error: '' })
+    outdated.value = false
   }
 
   watch(supportChecks, (current) => {
@@ -693,6 +754,8 @@ export const useProjectStore = defineStore('project', () => {
     ],
     () => {
       result.value = null
+      outdated.value = false
+      refinedFrom.value = null
       solveId++
       if (solve.running) {
         cancelSolve()
@@ -735,6 +798,8 @@ export const useProjectStore = defineStore('project', () => {
     meshWarnings,
     solve,
     result,
+    outdated,
+    refinedFrom,
     field,
     bands,
     scale,
@@ -763,6 +828,7 @@ export const useProjectStore = defineStore('project', () => {
     updateSupport,
     updateLoad,
     runSolve,
+    refine,
     stopSolve,
   }
 })

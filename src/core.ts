@@ -49,6 +49,7 @@ type Request =
   | { type: 'load'; bytes: Uint8Array }
   | { type: 'simplify'; size: number }
   | { type: 'mesh' }
+  | { type: 'refine' }
   | ({ type: 'solve' } & SolveInput)
 
 const pending = new Map<number, Pending>()
@@ -155,15 +156,21 @@ export async function simplifyPart(size: number): Promise<PartMesh> {
   return response.mesh
 }
 
-export async function meshPart(
+async function volumeMesh(
+  type: 'mesh' | 'refine',
   onProgress?: (stage: string, pass: number) => void,
 ): Promise<GeneratedMesh> {
-  const response = await request({ type: 'mesh' }, [], (progress) => {
+  const response = await request({ type }, [], (progress) => {
     if ('pass' in progress) onProgress?.(progress.stage, progress.pass)
   })
   if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
   return response.volumeMesh
 }
+
+export const meshPart = (onProgress?: (stage: string, pass: number) => void) =>
+  volumeMesh('mesh', onProgress)
+export const refinePart = (onProgress?: (stage: string, pass: number) => void) =>
+  volumeMesh('refine', onProgress)
 
 export async function solvePart(
   input: SolveInput,

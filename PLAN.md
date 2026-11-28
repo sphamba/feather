@@ -16,7 +16,7 @@ Feather is a finite element analysis (FEA) web application for 3D printed parts.
 | 1   | Part             | Import the STL file, check the units, orient the part as it is in use |
 | 2   | Material & print | Material preset, print direction, infill, wall thickness              |
 | 3   | Supports & loads | Where the part is held, where and how much it is loaded               |
-| 4   | Check & solve    | Automatic checks, automatic mesh, solve                               |
+| 4   | Solve            | Automatic checks, automatic mesh, solve                               |
 | 5   | Results          | Weak points, von Mises stress, deformation, summary                   |
 
 ## 3. Conventions
@@ -165,7 +165,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 - [ ] If the part can move, show which motion is free (for example "The part can turn around this axis") with an animation.
 - [ ] A load is not on a fixed face.
 
-## 8. Phase 4: Check & solve
+## 8. Phase 4: Solve
 
 ### 8.1 Checks
 
@@ -221,7 +221,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 
 ### 9.5 Refine simulation
 
-- [ ] A "Refine simulation" button at the end of the results. It makes a mesh with about 2 × the DOFs, finer where the stress changes quickly, and runs the simulation again. The plan is in `docs/refine.md`.
+- [x] A "Refine simulation" button at the end of the results. It makes a mesh with about 2 × the DOFs, finer where the stress changes quickly, and runs the simulation again. The plan is in `docs/refine.md`.
 
 ## 10. Core: mesh generation
 
