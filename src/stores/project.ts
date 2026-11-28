@@ -88,7 +88,6 @@ export const FILAMENTS = [
     source: 'Bambu Lab TPU 95A TDS v2.0, dry',
   },
 ]
-export const PATTERNS = ['Gyroid', 'Grid', 'Cubic', 'Triangles', 'Lines']
 export const SUPPORT_KINDS = { fixed: 'Fixed', rests: 'Resting', lift: 'Resting (can lift)' }
 export const LOAD_KINDS = {
   force: { label: 'Force', unit: 'N', value: 10 },
@@ -144,6 +143,7 @@ export interface ResultFields {
 export interface Result {
   mesh: GeneratedMesh
   stressComponents: Float32Array
+  nodeRegions: Uint8Array
   nodePositions: Float32Array
   surfaceNodes: Uint32Array
   fi: Float32Array
@@ -151,7 +151,7 @@ export interface Result {
   minSafetyFactor: number
   minSafetyFactorAt: [number, number, number]
   minSafetyStress: number
-  weakestCause: 'material' | 'layers'
+  weakestCause: 'material' | 'layers' | 'infill'
   maxDeformation: number
   maxDeformationAt: [number, number, number]
   maxVonMises: number
@@ -245,7 +245,9 @@ export function updateSafety(
   d: [number, number, number],
   strengthXY: number,
   strengthZ: number,
+  infill = 1,
 ): Result {
+  const coreStrength = Math.min(1, 1.32 * infill ** 1.89)
   const count = result.stressComponents.length / 6
   const allFI = new Float32Array(count)
   const allCause = new Uint8Array(count)
@@ -253,7 +255,24 @@ export function updateSafety(
   let weakest = 0
   let weakestStress = 0
   for (let node = 0; node < count; node++) {
-    const [fi, cause, vm] = nodeFailure(result.stressComponents, node, d, strengthXY, strengthZ)
+    const [solidFI, solidCause, vm] = nodeFailure(
+      result.stressComponents,
+      node,
+      d,
+      strengthXY,
+      strengthZ,
+    )
+    const core = result.nodeRegions[node] === 1
+    const fi = core
+      ? nodeFailure(
+          result.stressComponents,
+          node,
+          d,
+          strengthXY * coreStrength,
+          strengthZ * coreStrength,
+        )[0]
+      : solidFI
+    const cause = core ? 2 : solidCause
     allFI[node] = fi
     allCause[node] = cause
     if (fi > maxFI) {
@@ -279,7 +298,7 @@ export function updateSafety(
       number,
     ],
     minSafetyStress: weakestStress,
-    weakestCause: allCause[weakest] ? 'layers' : 'material',
+    weakestCause: allCause[weakest] === 2 ? 'infill' : allCause[weakest] ? 'layers' : 'material',
   }
 }
 
@@ -375,6 +394,8 @@ function makeSolveInput(
   unit: Unit,
   filamentId: string,
   selfWeight: boolean,
+  wallThickness: number,
+  infill: number,
 ): SolveInput {
   const supportIds = (kind: SupportKind, type: SupportTarget['type']) =>
     new Uint32Array(
@@ -413,6 +434,8 @@ function makeSolveInput(
     loadFaces: new Uint32Array(loadFaces),
     loadOffsets: new Uint32Array(loadOffsets),
     loadValues: new Float64Array(loadValues),
+    wallThickness,
+    infill,
   }
 }
 
@@ -440,7 +463,6 @@ export const useProjectStore = defineStore('project', () => {
   const strengthXY = ref(FILAMENTS[0]!.strengthXY)
   const strengthZ = ref(FILAMENTS[0]!.strengthZ)
   const infill = ref(20)
-  const pattern = ref('Gyroid')
   const walls = ref(3)
   const lineWidth = ref(0.4)
 
@@ -489,7 +511,14 @@ export const useProjectStore = defineStore('project', () => {
   )
   const partWeight = computed(() => {
     const material = FILAMENTS.find((item) => item.id === filament.value) ?? FILAMENTS[0]!
-    return material.density * partVolume.value * 1e-9 * 9.81
+    const fraction = infill.value / 100
+    const area = part.value
+      ? faceAreas(part.value.mesh).reduce((sum, face) => sum + face.area, 0) *
+        UNITS[unit.value] ** 2
+      : 0
+    const volume =
+      fraction === 1 ? partVolume.value : fraction * partVolume.value + wallThickness.value * area
+    return material.density * volume * 1e-9 * 9.81
   })
   const loadText = (l: Load) => `${LOAD_KINDS[l.kind].label}, ${fmt(l.value)} ${l.unit}`
   const resultant = (load: Load) =>
@@ -559,7 +588,7 @@ export const useProjectStore = defineStore('project', () => {
 
   const summaries = computed(() => [
     part.value ? `${part.value.name}, ${sizeMm.value!.map(fmt).join(' × ')} mm` : '',
-    `${filament.value}, ${infill.value} % ${pattern.value.toLowerCase()}, ${fmt(wallThickness.value)} mm walls`,
+    `${filament.value}, ${infill.value} %, ${fmt(wallThickness.value)} mm walls`,
     `${plural(supports.value.length, 'support')}, ${plural(loads.value.length, 'load')}`,
     meshing.value
       ? `Generating mesh, ${Math.round(meshProgress.value * 100)} %`
@@ -583,7 +612,7 @@ export const useProjectStore = defineStore('project', () => {
     [
       ['Filament', filament.value],
       ['Print direction', printSummary.value],
-      ['Infill', `${infill.value} %, ${pattern.value.toLowerCase()}`],
+      ['Infill', `${infill.value} %`],
       ['Walls', `${walls.value} × ${fmt(lineWidth.value)} mm = ${fmt(wallThickness.value)} mm`],
     ],
     [
@@ -773,6 +802,8 @@ export const useProjectStore = defineStore('project', () => {
         unit.value,
         filament.value,
         selfWeight.value,
+        wallThickness.value,
+        infill.value / 100,
       )
       const solution = await solvePart(input, (stage, iteration, residual) => {
         if (id !== solveId) return
@@ -792,6 +823,7 @@ export const useProjectStore = defineStore('project', () => {
       const solved: StressResult = {
         mesh,
         stressComponents: solution.stressComponents,
+        nodeRegions: solution.nodeRegions,
         nodePositions: mesh.linePositions.slice(),
         surfaceNodes: solution.surfaceNodes,
         maxDeformation: solution.maxDeformation,
@@ -806,7 +838,13 @@ export const useProjectStore = defineStore('project', () => {
         },
       }
       result.value = markRaw(
-        updateSafety(solved, printDirection.value, strengthXY.value, strengthZ.value),
+        updateSafety(
+          solved,
+          printDirection.value,
+          strengthXY.value,
+          strengthZ.value,
+          infill.value / 100,
+        ),
       )
       Object.assign(solve, { progress: 1, stage: 'Done' })
       outdated.value = false
@@ -884,7 +922,13 @@ export const useProjectStore = defineStore('project', () => {
     () => {
       if (result.value)
         result.value = markRaw(
-          updateSafety(result.value, printDirection.value, strengthXY.value, strengthZ.value),
+          updateSafety(
+            result.value,
+            printDirection.value,
+            strengthXY.value,
+            strengthZ.value,
+            infill.value / 100,
+          ),
         )
     },
     { flush: 'sync' },
@@ -895,7 +939,7 @@ export const useProjectStore = defineStore('project', () => {
   })
 
   watch(
-    [part, unit, axes, filament, infill, pattern, walls, lineWidth, supports, loads, selfWeight],
+    [part, unit, axes, filament, infill, walls, lineWidth, supports, loads, selfWeight],
     () => {
       result.value = null
       outdated.value = false
@@ -925,7 +969,6 @@ export const useProjectStore = defineStore('project', () => {
     filament,
     printDirection,
     infill,
-    pattern,
     walls,
     lineWidth,
     strengthXY,

@@ -24,22 +24,22 @@ The linear solve is isotropic. The skin and the core are isotropic in this task.
 
 ### 1.1 Infill scaling law
 
-| Item   | Decision                                                                                                                                                                                     |
-| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Law    | Gibson-Ashby: `E_core / E = C_E ρ^n_E`, `S_core / S = min(1, C_S ρ^n_S)` for the strengths `S`                                                                                                       |
+| Item   | Decision                                                                                                                                                                                                                                                                                                                                                                      |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Law    | Gibson-Ashby: `E_core / E = C_E ρ^n_E`, `S_core / S = min(1, C_S ρ^n_S)` for the strengths `S`                                                                                                                                                                                                                                                                                |
 | Values | `C_E = 0.37`, `n_E = 1.37`, `C_S = 1.32`, `n_S = 1.89`. Lambiase et al. fitted these values to compression tests of FDM PEEK gyroid specimens at 10, 20 and 30 % relative density. [Design guidelines for FDM-processed PEEK lattice structures](https://doi.org/10.1007/s00170-025-16774-3), equations 3 and 4 and section 3.2.2. The solid material is used at 100 % infill |
-| Place  | Constants in `crates/core/src/fem/elastic.rs`, next to the isotropic `D` matrix                                                                                                              |
+| Place  | Constants in `crates/core/src/fem/elastic.rs`, next to the isotropic `D` matrix                                                                                                                                                                                                                                                                                               |
 
 Ceiling: the fit comes from 10 to 30 % PEEK gyroid compression tests. The core modulus goes from about 0.34 E at 95 % infill to E at 100 % infill, where all tets are solid. Upgrade: a fit over the full density range for the filaments of the application.
 
 ## 2. Stress and failure
 
-| Item                             | Decision                                                                                                                                                                                                               |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Skin stress                      | Plane stress at each quadrature point of each skin element, extrapolated to the 6 nodes, averaged at the nodes over the skin elements. Stored as the 6 components in the global frame (the normal components are zero) |
-| Core stress                      | As now (TET10, nodal average over the tets). Solid tets and core tets are averaged separately, so a jump at the solid region boundary stays visible                                                                    |
-| Von Mises field                  | At a surface node: the skin stress if the node has a skin element, else the tet stress. At an interior node: the tet stress                                                                                            |
-| Failure index (`docs/safety.md`) | Skin and solid tets: the filament strengths. Core tets: the strengths × `C_S ρ^n_S`. At a surface node, the worse of the skin and the core. The cause gets a new value: "Infill fails"                                 |
+| Item                             | Decision                                                                                                                                                                                                                                                                                       |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Skin stress                      | Plane stress at each quadrature point of each skin element, extrapolated to the 6 nodes, averaged at the nodes over the skin elements. Stored as the 6 components in the global frame (the normal components are zero)                                                                         |
+| Core stress                      | As now (TET10, nodal average over the tets). Solid tets and core tets are averaged separately, so a jump at the solid region boundary stays visible                                                                                                                                            |
+| Von Mises field                  | At a surface node: the skin stress if the node has a skin element, else the tet stress. At an interior node: the tet stress                                                                                                                                                                    |
+| Failure index (`docs/safety.md`) | Skin and solid tets: the filament strengths. Core tets: the strengths × `C_S ρ^n_S`. A skin node uses the skin stress only. Ceiling: the core stress at a skin node is not returned. Upgrade: return it and use the worse of the skin and the core. The cause gets a new value: "Infill fails" |
 
 | Region output | `nodeRegions` has one value for each volume mesh node. Codes: 0 for skin, 1 for core and 2 for solid. A skin region takes priority over a solid region at a shared node. A solid region takes priority over a core region |
 
@@ -50,10 +50,10 @@ Ceiling: the fit comes from 10 to 30 % PEEK gyroid compression tests. The core m
 - [x] `crates/core/src/fem/assembly.rs`: `assemble` takes one `D` for each tet (or an index into a short list of materials) and adds the skin elements to the same pattern.
 - [x] `crates/core/src/fem/mod.rs`: the solve input gets `wall_thickness` and `infill`. It classifies the thin faces and the solid tets, assembles, and passes the regions to `post`.
 - [x] `crates/core/src/fem/post.rs`: skin stresses, the von Mises rule of section 2, the failure index of section 2.
-- [ ] `crates/core/src/api.rs`, `src/core.ts`, `src/core.worker.ts`: the new inputs (wall thickness in mm, infill fraction).
-- [ ] `src/stores/project.ts`: send the walls and the infill to the solve. The weight uses section 1. Remove `pattern` and `PATTERNS` (store, summary, details, the watch list, tests).
-- [ ] `src/components/steps/MaterialStep.vue`: remove the pattern select. The infill slider stays (5 to 100 %).
-- [ ] `PLAN.md`: remove the infill type line of section 6.3 and "for each pattern" in section 6.4. Tick the items of section 6.4 that this task completes.
+- [x] `crates/core/src/api.rs`, `src/core.ts`, `src/core.worker.ts`: the new inputs (wall thickness in mm, infill fraction).
+- [x] `src/stores/project.ts`: send the walls and the infill to the solve. The weight uses section 1. Remove `pattern` and `PATTERNS` (store, summary, details, the watch list, tests).
+- [x] `src/components/steps/MaterialStep.vue`: remove the pattern select. The infill slider stays (5 to 100 %).
+- [x] `PLAN.md`: remove the infill type line of section 6.3 and "for each pattern" in section 6.4. Tick the items of section 6.4 that this task completes.
 
 ## 4. Tests
 
@@ -63,7 +63,7 @@ Ceiling: the fit comes from 10 to 30 % PEEK gyroid compression tests. The core m
 - [x] Infill 100 %: the result is the same as the current solve (no skin, all tets solid).
 - [x] Thin wall: a plate thinner than `2t` gives all tets solid and no skin. The result is the same as a solid solve.
 - [x] Bracket (release): the solve converges with the p-multigrid, with a number of iterations that is near the solid solve.
-- [ ] Store test: the pattern is removed. The solve input has the wall thickness and the infill fraction. The weight follows section 1.
+- [x] Store test: the pattern is removed. The solve input has the wall thickness and the infill fraction. The weight follows section 1.
 
 ## 5. Waves
 

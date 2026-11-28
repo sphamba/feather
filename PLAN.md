@@ -105,22 +105,21 @@ Core crate modules (`crates/core/src/`):
 ### 6.3 Infill and walls
 
 - [ ] Let the user set the infill density (5 to 100 %).
-- [ ] Let the user select the infill pattern: grid, gyroid, cubic, triangles, lines.
 - [ ] Let the user set the wall thickness in mm. Add a helper: number of walls × line width.
 - [ ] Use the same wall thickness for all outer surfaces, including the top and bottom layers.
 - [ ] Show a cut view of the part with walls and infill in different colors.
 
 ### 6.4 Skin and core model
 
-- [ ] Model the walls as a skin of membrane elements (6-node triangles) on the outer surface. The skin uses the TET10 boundary face nodes, so it does not add DOFs. The plan for the linear solve is in `docs/skin.md`.
+- [x] Model the walls as a skin of membrane elements (6-node triangles) on the outer surface. The skin uses the TET10 boundary face nodes, so it does not add DOFs. The plan for the linear solve is in `docs/skin.md`.
 - [ ] Give the skin the wall thickness and the solid printed material, transversely isotropic about the print direction.
 - [ ] Model the infill as a core of TET10 elements with a homogenized material, transversely isotropic about the print direction.
-- [ ] Let the core fill the full volume, also below the skin. The overlap adds infill stiffness in the wall volume only, which is small.
-- [ ] Get the infill stiffness and strength from the solid values with Gibson-Ashby scaling: `E* = C · E · ρ^n`. Store `C` and `n` for each pattern and each direction.
-- [ ] Get `C` and `n` from published test data. Write the source of each value.
-- [ ] Where the local thickness is less than 2 × wall thickness, the slicer prints solid walls. There, give the tetrahedra the solid material and do not add skin elements.
-- [ ] If the infill is 100 %, use solid tetrahedra only, with no skin.
-- [ ] Limit the infill to 5 % or more. A skin with no core needs shell elements with bending stiffness (later upgrade).
+- [x] Let the core fill the full volume, also below the skin. The overlap adds infill stiffness in the wall volume only, which is small.
+- [ ] Get the infill stiffness and strength from the solid values with Gibson-Ashby scaling: `E* = C · E · ρ^n`. Store `C` and `n` for each direction.
+- [x] Get `C` and `n` from published test data. Write the source of each value.
+- [x] Where the local thickness is less than 2 × wall thickness, the slicer prints solid walls. There, give the tetrahedra the solid material and do not add skin elements.
+- [x] If the infill is 100 %, use solid tetrahedra only, with no skin.
+- [x] Limit the infill to 5 % or more. A skin with no core needs shell elements with bending stiffness (later upgrade).
 
 ## 7. Phase 3: Supports & loads
 

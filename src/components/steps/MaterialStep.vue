@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { meanNormal, placeOnPlate, plateSize } from '@/mesh'
-import { FILAMENTS, fmt, PATTERNS, UNITS, useProjectStore } from '@/stores/project'
+import { FILAMENTS, fmt, UNITS, useProjectStore } from '@/stores/project'
 import { Viewer } from '@/viewer/viewer'
 
 type Vector = [number, number, number]
@@ -135,12 +135,6 @@ watch(
     <div class="row">
       <input id="infill" v-model.number="p.infill" type="range" min="5" max="100" />
       <output for="infill">{{ p.infill }} %</output>
-    </div>
-    <div class="row">
-      <label class="help" for="pattern">Pattern</label>
-      <select id="pattern" v-model="p.pattern">
-        <option v-for="pt in PATTERNS" :key="pt">{{ pt }}</option>
-      </select>
     </div>
   </div>
   <div class="field">

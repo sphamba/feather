@@ -84,6 +84,7 @@ const solution = (): SolutionData => ({
   stressComponents: new Float32Array([
     0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   ]),
+  nodeRegions: new Uint8Array([2, 2, 2, 2]),
   surfaceNodes: new Uint32Array([0, 1, 2, 3]),
   maxDeformation: 6,
   maxDeformationAt: [30, 40, 50],
@@ -126,14 +127,19 @@ it('sets the print direction from a face and keeps it in the part frame', async 
   expect(p.printDirection).toEqual(direction)
 })
 
-it('computes STL volume and part weight, then adds self-weight in usage -Z', async () => {
+it('computes the skin and core weight, then adds self-weight in usage -Z', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
+  p.walls = 1
+  p.lineWidth = 0.5
   expect(surfaceVolume(p.part!.mesh)).toBeCloseTo(8)
-  expect(p.partWeight).toBeCloseTo(1240 * 8 * 1e-9 * 9.81)
+  expect(p.partWeight).toBeCloseTo(1240 * (0.2 * 8 + 0.5 * 24) * 1e-9 * 9.81)
 
+  p.infill = 100
+  expect(p.partWeight).toBeCloseTo(1240 * 8 * 1e-9 * 9.81)
+  p.infill = 20
   p.unit = 'cm'
-  const weight = 1240 * 8000 * 1e-9 * 9.81
+  const weight = 1240 * (0.2 * 8000 + 0.5 * 2400) * 1e-9 * 9.81
   expect(p.partWeight).toBeCloseTo(weight)
   p.selfWeight = true
   expect(p.totalLoad[0]).toBe(0)
@@ -438,6 +444,7 @@ it('keeps size checks separate and gates later steps on support checks', async (
   p.result = {
     mesh: generatedMesh(),
     stressComponents: new Float32Array(6),
+    nodeRegions: new Uint8Array([2]),
     nodePositions: new Float32Array(3),
     surfaceNodes: new Uint32Array([0]),
     fi: new Float32Array([0]),
@@ -597,6 +604,9 @@ it('builds the flat solve request and converts the solution to file units', asyn
   await p.importBytes('cube.stl', cube())
   p.unit = 'cm'
   p.filament = 'PETG'
+  p.infill = 35
+  p.walls = 4
+  p.lineWidth = 0.5
   p.turn(0)
   p.selfWeight = true
   p.addSupport('fixed', { type: 'face', ids: [0] })
@@ -633,6 +643,11 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(core.meshPart).toHaveBeenCalledTimes(1)
   const input = core.solvePart.mock.calls[0]![0]
   expect(input.scale).toBe(10)
+  expect(input.wallThickness).toBe(2)
+  expect(input.infill).toBe(0.35)
+  expect(p).not.toHaveProperty('pattern')
+  expect(p.summaries[1]).toBe('PETG, 35 %, 2 mm walls')
+  expect(p.details[1]).toContainEqual(['Infill', '35 %'])
   expect(input.material).toEqual(new Float64Array([1600, 0.38, 1270e-12]))
   expect(input.gravity).toEqual(new Float64Array([0, -9810, 0]))
   expect(input.fixedFaces).toEqual(new Uint32Array([0]))
@@ -666,6 +681,7 @@ it('computes layer and material failure from axial tension', () => {
   const stress: Parameters<typeof updateSafety>[0] = {
     mesh: generatedMesh(),
     stressComponents: new Float32Array([0, 0, 40, 0, 0, 0]),
+    nodeRegions: new Uint8Array([2]),
     nodePositions: new Float32Array([1, 2, 3]),
     surfaceNodes: new Uint32Array([0]),
     maxDeformation: 0,
@@ -691,6 +707,22 @@ it('computes layer and material failure from axial tension', () => {
   expect(across.cause[0]).toBe(0)
   expect(across.minSafetyFactor).toBeCloseTo(1.25)
   expect(across.weakestCause).toBe('material')
+
+  const coreStrength = Math.min(1, 1.32 * 0.2 ** 1.89)
+  const skin = updateSafety({ ...stress, nodeRegions: new Uint8Array([0]) }, [0, 0, 1], 50, 20, 0.2)
+  expect(skin.fi[0]).toBeCloseTo(2)
+  expect(skin.weakestCause).toBe('layers')
+
+  const infillNode = updateSafety(
+    { ...stress, nodeRegions: new Uint8Array([1]) },
+    [0, 0, 1],
+    50,
+    20,
+    0.2,
+  )
+  expect(infillNode.fi[0]).toBeCloseTo(2 / coreStrength)
+  expect(infillNode.cause[0]).toBe(2)
+  expect(infillNode.weakestCause).toBe('infill')
 })
 
 it.each([

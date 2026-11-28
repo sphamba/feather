@@ -41,7 +41,13 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       </div>
       <p>
         <b>{{ p.verdict }}</b>,
-        {{ p.result.weakestCause === 'layers' ? 'Layers separate' : 'Material yields' }}.
+        {{
+          p.result.weakestCause === 'infill'
+            ? 'Infill fails'
+            : p.result.weakestCause === 'layers'
+              ? 'Layers separate'
+              : 'Material yields'
+        }}.
       </p>
     </div>
     <p v-if="p.outdated" class="help" role="status">Outdated: a new simulation is in progress.</p>

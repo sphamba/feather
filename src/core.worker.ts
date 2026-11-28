@@ -20,6 +20,7 @@ function toSolution(solution: Solution): SolutionData {
       deformation: solution.deformation,
       stress: solution.stress,
       stressComponents: solution.stressComponents,
+      nodeRegions: solution.nodeRegions,
       surfaceNodes: solution.surfaceNodes,
       maxDeformation: solution.maxDeformation,
       maxDeformationAt: [...solution.maxDeformationAt] as [number, number, number],
@@ -72,6 +73,8 @@ async function handle(request: Request) {
                 { transfer: [] },
               )
             },
+            request.wallThickness,
+            request.infill,
           ),
         ),
       }

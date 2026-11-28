@@ -14,6 +14,8 @@ export interface SolveInput {
   loadFaces: Uint32Array
   loadOffsets: Uint32Array
   loadValues: Float64Array
+  wallThickness: number
+  infill: number
 }
 
 export interface SolutionData {
@@ -21,6 +23,7 @@ export interface SolutionData {
   deformation: Float32Array
   stress: Float32Array
   stressComponents: Float32Array
+  nodeRegions: Uint8Array
   surfaceNodes: Uint32Array
   maxDeformation: number
   maxDeformationAt: [number, number, number]
