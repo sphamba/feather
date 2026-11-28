@@ -24,6 +24,8 @@ jobs:
       - run: pnpm format:check
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --features threads -- -D warnings
       - run: cargo test
+      - run: cargo test --features threads
       - run: pnpm build
       - run: pnpm test

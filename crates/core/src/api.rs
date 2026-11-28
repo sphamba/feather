@@ -14,6 +14,9 @@ use crate::mesh::tet10::{Tet10Mesh, tet10};
 use crate::mesh::{self, Lock};
 use crate::stl::parse;
 
+#[cfg(all(feature = "threads", target_arch = "wasm32"))]
+pub use wasm_bindgen_rayon::init_thread_pool;
+
 #[wasm_bindgen]
 extern "C" {
     pub type MeshProgress;

@@ -30,7 +30,13 @@ pub(crate) fn project_in_place(x: &mut [f64], projectors: &[[[f64; 3]; 3]]) {
 }
 
 pub(crate) fn dot(x: &[f64], y: &[f64]) -> f64 {
-    x.iter().zip(y).map(|(&a, &b)| a * b).sum()
+    crate::par::map_reduce(
+        x.len().min(y.len()),
+        4096,
+        |range| range.map(|i| x[i] * y[i]).sum(),
+        |a, b| a + b,
+    )
+    .unwrap_or(0.0)
 }
 
 pub trait Preconditioner {
@@ -468,6 +474,76 @@ mod tests {
             x[i] = value / l[i][i];
         }
         x
+    }
+
+    #[test]
+    fn deterministic_dot_across_thread_counts() {
+        let mut state = 7_u64;
+        let x: Vec<_> = (0..1_000_000)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state as f64 / u64::MAX as f64 - 0.5
+            })
+            .collect();
+        let y: Vec<_> = x.iter().rev().copied().collect();
+        #[cfg(feature = "threads")]
+        {
+            let one = rayon::ThreadPoolBuilder::new()
+                .num_threads(1)
+                .build()
+                .unwrap();
+            let eight = rayon::ThreadPoolBuilder::new()
+                .num_threads(8)
+                .build()
+                .unwrap();
+            assert_eq!(one.install(|| dot(&x, &y)), eight.install(|| dot(&x, &y)));
+        }
+        #[cfg(not(feature = "threads"))]
+        {
+            let expected = x
+                .chunks(4096)
+                .zip(y.chunks(4096))
+                .map(|(x, y)| x.iter().zip(y).map(|(&a, &b)| a * b).sum())
+                .reduce(|a: f64, b| a + b)
+                .unwrap();
+            assert_eq!(dot(&x, &y), expected);
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn release_dot_benchmark() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let x = vec![1.000_000_1; 8_000_000];
+        let y = vec![0.999_999_9; 8_000_000];
+        #[cfg(feature = "threads")]
+        for threads in [1, 4] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            pool.install(|| black_box(dot(&x, &y)));
+            let start = Instant::now();
+            let mut sum = 0.0;
+            for _ in 0..24 {
+                sum += black_box(dot(black_box(&x), black_box(&y)));
+            }
+            println!("dot, {threads} threads: {:?}, sum={sum}", start.elapsed());
+        }
+        #[cfg(not(feature = "threads"))]
+        {
+            black_box(dot(&x, &y));
+            let start = Instant::now();
+            let mut sum = 0.0;
+            for _ in 0..24 {
+                sum += black_box(dot(black_box(&x), black_box(&y)));
+            }
+            println!("dot, serial: {:?}, sum={sum}", start.elapsed());
+        }
     }
 
     #[test]

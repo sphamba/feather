@@ -3,5 +3,5 @@
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "vue", "vitest"],
   "env": { "browser": true },
   "categories": { "correctness": "error", "suspicious": "warn" },
-  "ignorePatterns": ["crates/*/pkg"]
+  "ignorePatterns": ["crates/*/pkg", "public/coi-serviceworker.js"]
 }

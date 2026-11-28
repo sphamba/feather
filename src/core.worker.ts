@@ -1,8 +1,30 @@
-import init, { load_stl, type BucklingResult, type Part, type Solution } from '@wasm'
+import type { BucklingResult, Part, Solution } from '@wasm'
 import type { BucklingData, SolutionData, SolveInput } from './core'
 import { toMesh, toVolumeMesh } from './mesh'
+import { loadCore } from './parallel'
 
-const ready = init()
+type Wasm = Pick<typeof import('@wasm'), 'load_stl'>
+
+const ready = loadCore<Wasm>(
+  {
+    isolated: crossOriginIsolated,
+    hardwareConcurrency: navigator.hardwareConcurrency,
+    userAgent: navigator.userAgent,
+    SharedArrayBuffer: typeof SharedArrayBuffer === 'undefined' ? undefined : SharedArrayBuffer,
+    Memory: WebAssembly.Memory,
+  },
+  async () => {
+    const wasm = await import('@wasm')
+    await wasm.default()
+    return wasm
+  },
+  async (memory, workers) => {
+    const wasm = await import('@wasm-threads')
+    await wasm.default({ memory })
+    await wasm.initThreadPool(workers)
+    return wasm
+  },
+)
 let currentPart: Part | undefined
 
 type Request = (
@@ -10,7 +32,7 @@ type Request = (
   | { type: 'simplify'; size: number }
   | { type: 'mesh' }
   | { type: 'refine' }
-  | ({ type: 'solve' } & SolveInput)
+  | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
 ) & { id: number }
 
@@ -50,7 +72,7 @@ function toBuckling(result: BucklingResult): BucklingData {
 
 async function handle(request: Request) {
   try {
-    await ready
+    const { wasm, cores } = await ready
     if (request.type === 'mesh' || request.type === 'refine') {
       if (!currentPart) throw new Error('Import a part before you make a mesh.')
       const progress = (stage: string, pass: number) => {
@@ -83,6 +105,14 @@ async function handle(request: Request) {
     }
     if (request.type === 'solve') {
       if (!currentPart) throw new Error('Import a part before you solve it.')
+      const sharedStop = request.largeRotation ? request.sharedStop : undefined
+      self.postMessage(
+        {
+          id: request.id,
+          progress: { stage: `Solving on ${cores} cores`, iteration: 0, residual: 0 },
+        },
+        { transfer: [] },
+      )
       return {
         solution: toSolution(
           currentPart.solve(
@@ -102,6 +132,7 @@ async function handle(request: Request) {
                 { id: request.id, progress: { stage, iteration, residual } },
                 { transfer: [] },
               )
+              if (sharedStop) return Atomics.load(sharedStop, 0) !== 0
             },
             request.wallThickness,
             request.infill,
@@ -110,7 +141,7 @@ async function handle(request: Request) {
         ),
       }
     }
-    const part = load_stl(request.bytes)
+    const part = wasm.load_stl(request.bytes)
     try {
       const mesh = toMesh(part, false)
       currentPart?.free()

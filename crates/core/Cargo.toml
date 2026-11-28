@@ -7,6 +7,13 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+threads = ["dep:rayon", "dep:wasm-bindgen-rayon"]
+
 [dependencies]
+rayon = { version = "1.12", optional = true }
 robust = "1.2"
 wasm-bindgen = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-rayon = { version = "1.3", optional = true }

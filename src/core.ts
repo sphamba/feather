@@ -61,13 +61,14 @@ type Pending = {
   resolve: (response: Response) => void
   reject: (error: Error) => void
   onProgress?: (progress: Progress) => void
+  sharedStop?: Int32Array
 }
 type Request =
   | { type: 'load'; bytes: Uint8Array }
   | { type: 'simplify'; size: number }
   | { type: 'mesh' }
   | { type: 'refine' }
-  | ({ type: 'solve' } & SolveInput)
+  | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
 
 const pending = new Map<number, Pending>()
@@ -118,7 +119,13 @@ function send(
 ): Promise<Response> {
   const id = nextId++
   return new Promise((resolve, reject) => {
-    pending.set(id, { worker: target, resolve, reject, onProgress })
+    pending.set(id, {
+      worker: target,
+      resolve,
+      reject,
+      onProgress,
+      sharedStop: message.type === 'solve' ? message.sharedStop : undefined,
+    })
     try {
       target.postMessage({ ...message, id }, transfer)
     } catch (error) {
@@ -194,9 +201,20 @@ export async function solvePart(
   input: SolveInput,
   onProgress?: (stage: string, iteration: number, residual: number) => void,
 ): Promise<SolutionData> {
-  const response = await request({ type: 'solve', ...input }, arrayBuffers(input), (progress) => {
-    if ('iteration' in progress) onProgress?.(progress.stage, progress.iteration, progress.residual)
-  })
+  const sharedStop =
+    input.largeRotation &&
+    globalThis.crossOriginIsolated &&
+    typeof SharedArrayBuffer !== 'undefined'
+      ? new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+      : undefined
+  const response = await request(
+    { type: 'solve', ...input, sharedStop },
+    arrayBuffers(input),
+    (progress) => {
+      if ('iteration' in progress)
+        onProgress?.(progress.stage, progress.iteration, progress.residual)
+    },
+  )
   if (!response.solution) throw new Error('The core did not return a solution.')
   return response.solution
 }
@@ -213,6 +231,12 @@ export async function checkBuckling(
 }
 
 export function cancelSolve() {
+  for (const p of pending.values()) {
+    if (p.sharedStop) {
+      Atomics.store(p.sharedStop, 0, 1)
+      return
+    }
+  }
   const target = worker
   worker = undefined
   loadedWorker = undefined

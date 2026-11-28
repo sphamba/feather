@@ -9,12 +9,12 @@ The mesher and the solver run on one core in the Web Worker. This plan uses all 
 | Threads     | WebAssembly threads: a shared `WebAssembly.Memory` and a pool of Web Workers that run the same module. Rayon on top, with `wasm-bindgen-rayon` to start the pool from the existing core worker                                                                                                                                                                                                                                                                                                                                                                              |
 | Isolation   | Shared memory needs a cross-origin isolated page (`crossOriginIsolated === true`). GitHub Pages cannot set the COOP and COEP headers, so a small service worker in `public/` adds them (the `coi-serviceworker` approach, one file, copied with its license). It sets `Cross-Origin-Embedder-Policy: require-corp`, because Safari does not support `credentialless`. The first visit reloads the page once, so that the service worker controls it. Supported: Chrome Android 88+, Safari iOS 15.2+, desktop browsers. The dev server sets the headers in `vite.config.ts` |
 | Two builds  | `pkg` (single thread, as now) and `pkg-threads` (atomics, bulk memory, `build-std`). The core worker loads `pkg-threads` when `crossOriginIsolated` and `SharedArrayBuffer` exist and the shared memory can be made. Else it loads `pkg`. The Rust code is the same; a `threads` Cargo feature selects the pool                                                                                                                                                                                                                                                             |
-| Toolchain   | `pkg-threads` needs a pinned nightly toolchain with `rust-src`, `-Z build-std=std,panic_abort` and `-C target-feature=+atomics` (bulk memory is on by default). The pin is for that build only. The tests, clippy and `pkg` stay on stable. No stable alternative exists now                                                                                                                                                                                                                                                                                                |
-| Pool start  | `initThreadPool` runs in the core worker, not on the main thread. This is not the documented setup of `wasm-bindgen-rayon`, so P1 starts with a spike: a sum on 4 threads from the module worker, in Chrome, Firefox and Safari. If it fails, the core worker moves to the main thread glue and keeps only the solve calls in the worker                                                                                                                                                                                                                                    |
+| Toolchain   | `pkg-threads` needs pinned `nightly-2025-11-20` with `rust-src`, `-Z build-std=std,panic_abort` and `-C target-feature=+atomics,+bulk-memory`. The pin is for that build only. The tests, clippy and `pkg` stay on stable. No stable alternative exists now. Since nightly 2025-10-03, the linker also needs `--shared-memory`, `--import-memory`, the TLS exports and `--max-memory=4294967296`. `scripts/build-threads.sh` has the full command. The threaded package keeps its `package.json`, which Vite needs for the pool worker import                               |
+| Pool start  | `initThreadPool` runs in the core worker, not on the main thread. The P1 spike passed on headless Chromium 145 and Firefox 148: a sum on 4 threads from the Vite module worker completed under `require-corp`. Safari still needs a manual check                                                                                                                                                                                                                                                                                                                            |
 | Pool size   | `min(navigator.hardwareConcurrency, 8)`, minus 1 for the core worker, at least 1. Safari reports only 4 or 8, and Chrome reports the logical cores (with the efficiency cores), so the value is an upper limit. On a phone, at most 4 workers. A setting "Use N cores" in an advanced view. Ceiling: no thermal adaptation. Upgrade: measure the time of each chunk and decrease the pool                                                                                                                                                                                   |
 | Memory      | The shared memory must declare a maximum, and no fixed value is safe on all devices. Desktop: 4 GiB (the wasm32 limit), then 1 GiB if it fails. Phone: 1 GiB first (iPhones failed with 2 GiB, and iOS has a soft limit of about 1.5 GB for each tab), then 512 MiB, then the single-thread build. The mesh and DOF limits of `PLAN.md` section 8.1 use the maximum that was allocated                                                                                                                                                                                      |
 | Main thread | Unchanged. The pool lives under the core worker, so `Atomics.wait` is allowed and the UI does not block                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Stop        | "Stop" terminates the core worker as now. The pool workers terminate with it. A new core worker starts the pool again (about 100 ms)                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Stop        | With the threaded build, a large rotation solve reads a shared stop flag in its progress callback and keeps the last converged load step. The other solves terminate the core worker as now. Without isolation, Stop still terminates the core worker                                                                                                                                                                                                                                                                                                                       |
 
 ## 2. Shared helpers
 
@@ -60,24 +60,34 @@ The Delaunay mesher of `docs/mesh_delaunay.md` has stages with independent work 
 ## 5. Measurement
 
 - [ ] A `bench` page or test that prints the time of each stage (surface, Delaunay, refine, TET10, assembly, PCG, post) with 1, 2, 4 and 8 threads, for the bracket and one large part (about 300,000 tets).
-- [ ] The solve progress shows the core count ("Solving on 6 cores"). The advanced view shows the stage times.
+- [x] The solve progress shows the core count ("Solving on 6 cores").
+- [ ] The advanced view shows the stage times.
 - [ ] Target: on a 4-core phone, 2× or more for the solve and 1.5× or more for the mesh. On an 8-core desktop, 4× or more for the solve.
+
+The ignored `release_dot_benchmark` test measures `pcg::dot` through `map_reduce`. It runs 24 dot products on two vectors of 8,000,000 values. The native release result is below. Run it with `cargo test --release --features threads release_dot_benchmark -- --ignored --nocapture`.
+
+| Threads |      Time | Speedup |
+| ------: | --------: | ------: |
+|       1 | 122.23 ms |   1.00× |
+|       4 | 120.29 ms |   1.02× |
+
+This single dot product does not reach the solve target. The stage measurements come after P2 and P3.
 
 ## 6. Tasks
 
-- [ ] `crates/core/Cargo.toml`: `rayon` and `wasm-bindgen-rayon` as optional dependencies under the `threads` feature.
-- [ ] `crates/core/src/par.rs`: the helpers of section 2, and `initThreadPool` in `api.rs` under the feature.
-- [ ] `package.json` and `.github/workflows/pages.yml` and `ci.yml`: the `pkg-threads` build with the pinned nightly. `vite.config.ts`: the COOP and COEP headers for the dev server and the preview. `public/coi-serviceworker.js` and its registration in `index.html`.
-- [ ] `src/core.worker.ts`: the choice of the build, the memory fallback, the pool start, the core count in the progress.
+- [x] `crates/core/Cargo.toml`: `rayon` and `wasm-bindgen-rayon` as optional dependencies under the `threads` feature.
+- [x] `crates/core/src/par.rs`: the helpers of section 2, and `initThreadPool` in `api.rs` under the feature.
+- [x] `package.json` and `.github/workflows/pages.yml` and `ci.yml`: the `pkg-threads` build with the pinned nightly. `vite.config.ts`: the COOP and COEP headers for the dev server and the preview. `public/coi-serviceworker.js` and its registration in `index.html`.
+- [x] `src/core.worker.ts`: the choice of the build, the memory fallback, the pool start, the core count in the progress.
 - [ ] `crates/core/src/fem/assembly.rs`, `fem/post.rs`, `solver/pcg.rs`, `solver/chebyshev.rs`, `solver/pmg.rs`: section 3.
 - [ ] `crates/core/src/mesh/surface.rs`, `size.rs`, `quality.rs`, `tet10.rs`, `warp.rs`: section 4.
 
 ## 7. Tests
 
-- [ ] `par.rs`: `map_reduce` gives the same sum bit for bit with 1 and 8 threads on 1,000,000 random values. `color_elements` gives colors with no shared node.
+- [x] `par.rs`: `map_reduce` gives the same sum bit for bit with 1 and 8 threads on 1,000,000 random values. `color_elements` gives colors with no shared node.
 - [ ] Solver: the bracket displacement and stress with the `threads` feature and 4 threads are equal bit for bit to the serial result. The same for the contact case and the skin case.
 - [ ] Mesher: the bracket mesh with 4 threads is equal to the serial mesh (the same nodes and tets in the same order).
-- [ ] Worker: without `crossOriginIsolated`, the worker loads `pkg` and the solve works. With a failed 1 GiB allocation, the worker tries 512 MiB, then `pkg`.
+- [x] Worker: without `crossOriginIsolated`, the worker loads `pkg` and the solve works. With a failed 1 GiB allocation, the worker tries 512 MiB, then `pkg`.
 - [ ] Manual: the deployed page on an iPhone (Safari) and an Android phone (Chrome) shows `crossOriginIsolated === true`, the core count, and a faster solve of the bracket than the single-thread build.
 
 ## 8. Waves

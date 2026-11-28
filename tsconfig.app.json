@@ -6,7 +6,8 @@
     "noUncheckedIndexedAccess": true,
     "paths": {
       "@/*": ["./src/*"],
-      "@wasm": ["./crates/core/pkg/feather_core"]
+      "@wasm": ["./crates/core/pkg/feather_core"],
+      "@wasm-threads": ["./crates/core/pkg-threads/feather_core"]
     },
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo"
   }
