@@ -27,13 +27,13 @@ The indicator is the Zienkiewicz-Zhu (ZZ) estimate. The FE stress `σ_h` is not 
 
 The mesher already accepts `results: Option<&dyn Fn(Point) -> f64>`, which `SizeField::new` takes into the minimum.
 
-- [ ] Put the `h_new` values on a uniform grid with a cell of half the size-field cell. Each cell keeps the minimum `h_new` of the tets whose bounding box touches it. Empty cells give `f64::INFINITY`. The `results` function returns the value of the cell of the point. Ceiling: the size field has at most 64 cells for each axis, so a refinement smaller than about `bbox / 64` is spread. Upgrade: store `h` on the octree leaves (the comment in `size.rs`).
-- [ ] `SizeField::new` now uses half the thickness when `results` is given. Use the same thickness term as the first mesh. The indicator gives the refinement.
-- [ ] Measure the corner node count after the meshing. If it is outside `[1.5 N, 2.6 N]`, multiply `ε_ref` by `(N_new / N_actual)^(2/3)` and make the mesh one more time. Do not do more than one correction.
+- [x] Put the `h_new` values on a uniform grid with a cell of half the size-field cell. Each cell keeps the minimum `h_new` of the tets whose bounding box touches it. Empty cells give `f64::INFINITY`. The `results` function returns the value of the cell of the point. Ceiling: the size field has at most 64 cells for each axis, so a refinement smaller than about `bbox / 64` is spread. Upgrade: store `h` on the octree leaves (the comment in `size.rs`).
+- [x] `SizeField::new` uses the same thickness term as the first mesh when `results` is given. The indicator gives the refinement.
+- [x] Measure the corner node count after the meshing. If it is outside `[1.5 N, 2.6 N]`, multiply `ε_ref` by `(N_actual / N_new)^(2/3)` and make the mesh one more time. Do not do more than one correction.
 
 ## 4. Implementation
 
-- [ ] `crates/core/src/fem/refine.rs`: `indicator(mesh, stress) -> (h_e, ε_e)` and `target_size(h_e, ε_e, n_nodes, n_target) -> Vec<f64>`. Tests in the same file.
+- [x] `crates/core/src/fem/refine.rs`: `indicator(mesh, displacement, material) -> (h_e, ε_e)` and `target_size(h_e, ε_e, n_nodes, n_target, max_refine_points) -> (Vec<f64>, ε_ref, limited)`. Tests in the same file.
 - [ ] `crates/core/src/api.rs`: `Part::solve` keeps `h_e` and `ε_e`. `Part::refine(callback)` makes the grid of section 3, calls `mesh::mesh` with it, makes the TET10 mesh, and returns the same `VolumeMesh` as `Part::mesh`. It uses the same mesh progress stages.
 - [ ] `src/core.worker.ts`, `src/core.ts`: request `{ type: 'refine' }`, as `mesh`.
 - [ ] Store: `refine()` goes to the "Solve" step, makes the new mesh with the same mesh refs and progress as "Generate mesh", then calls the same solve as "Run simulation". The supports and the loads do not change (the face ids do not change). If the mesh or the solve fails, keep the current mesh and result, and show the error in the "Solve" step.
@@ -54,11 +54,19 @@ The mesher already accepts `results: Option<&dyn Fn(Point) -> f64>`, which `Size
 
 ## 5. Tests
 
-- [ ] Indicator: a bar in uniform tension gives `ε_e` near zero for all tets (target: uniform refinement). A cantilever gives the largest `ε_e` near the fixed end.
-- [ ] `target_size`: `N_new` is within 1 % of `2 N` on random `ε_e`. The clamp keeps `h_new` in `[h_e / 4, h_e]`.
-- [ ] Cantilever (release): one refinement gives between 1.5 × and 2.6 × the corner nodes. The tip displacement error against Euler-Bernoulli decreases.
-- [ ] Bracket (release): one refinement. The mean `h_e` near the point of the maximum von Mises stress decreases more than the mean `h_e` of all tets. The maximum von Mises stress changes by less than the change of the first refinement on a second refinement (convergence).
+- [x] Indicator: a bar in uniform tension gives `ε_e` near zero for all tets (target: uniform refinement). A cantilever gives the largest `ε_e` near the fixed end.
+- [x] `target_size`: `N_new` is within 1 % of `2 N` on random `ε_e`. The clamp keeps `h_new` in `[h_e / 4, h_e]`.
+- [x] Cantilever (release): one refinement gives between 1.5 × and 2.6 × the corner nodes. The tip displacement error against Timoshenko beam theory decreases.
+- [x] Bracket (release): one refinement. The mean `h_e` near the point of the maximum von Mises stress decreases more than the mean `h_e` of all tets. The maximum von Mises stress changes by less than the change of the first refinement on a second refinement (convergence).
 - [ ] Store test: `refine()` keeps the supports and the loads, and replaces the mesh and the result. While it runs, `step` is the "Solve" step, `outdated` is true and the old result is still there. After a failure, the old result stays and `outdated` is false.
+
+R1 release results with the common thickness term:
+
+| Case | Corner nodes | Node ratio | Measurements |
+| ---- | -----------: | ---------: | ------------ |
+| Cantilever first refinement | 480 to 1160 | 2.4167 | Tip 0.126814560 to 0.127105767 mm. Timoshenko error 1.5606 % to 1.3345 %. Largest indicator at x = 2.5482 mm. |
+| Bracket first refinement | 2714 to 6577 | 2.4234 | Mean `h_e` 3.781868 to 2.547863 mm. Mean `h_e` near the initial maximum stress 3.098832 to 1.465832 mm. |
+| Bracket second refinement | 6577 to 16457 | 2.5022 | Maximum von Mises 2.178331, 2.473083, 2.425151 MPa. Changes 0.294752 and 0.047931 MPa. |
 
 ## 6. Waves
 

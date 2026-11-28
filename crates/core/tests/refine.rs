@@ -1,6 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
+use feather_core::fem::loads::Load;
+use feather_core::fem::post::{Post, post_process};
+use feather_core::fem::refine::{indicator, refine_mesh};
+use feather_core::fem::solve_linear;
+use feather_core::fem::supports::Supports;
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::features::feature_nodes;
@@ -10,8 +15,9 @@ use feather_core::mesh::refine::{Refined, refine};
 use feather_core::mesh::size::SizeField;
 use feather_core::mesh::stuff::volume;
 use feather_core::mesh::surface::remesh;
-use feather_core::mesh::{Lock, Params, Point};
-use feather_core::stl::parse;
+use feather_core::mesh::tet10::{Tet10Mesh, tet10};
+use feather_core::mesh::{Lock, Params, Point, mesh};
+use feather_core::stl::{Mesh as StlMesh, orient, parse};
 
 const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
 const CYLINDER: &[u8] = include_bytes!("../../../assets/cylinder.stl");
@@ -217,4 +223,320 @@ fn cylinder() {
 #[test]
 fn bracket() {
     run("Bracket", BRACKET);
+}
+
+fn cuboid(x: f64, y: f64, z: f64) -> Geometry {
+    let point = |i, j, k| [i as f64 * x, j as f64 * y, k as f64 * z];
+    let vertices: Vec<_> = (0..8)
+        .map(|i| point(i & 1, (i >> 1) & 1, (i >> 2) & 1))
+        .collect();
+    let quads = [
+        [0, 4, 6, 2],
+        [1, 3, 7, 5],
+        [0, 1, 5, 4],
+        [2, 6, 7, 3],
+        [0, 2, 3, 1],
+        [4, 5, 7, 6],
+    ];
+    let mut positions = Vec::new();
+    let mut triangles = Vec::new();
+    let mut ids = BTreeMap::new();
+    for quad in quads {
+        let face = quad.map(|i| {
+            *ids.entry(vertices[i].map(f64::to_bits)).or_insert_with(|| {
+                positions.push(vertices[i]);
+                positions.len() as u32 - 1
+            })
+        });
+        triangles.extend([[face[0], face[1], face[2]], [face[0], face[2], face[3]]]);
+    }
+    let mut mesh = StlMesh {
+        vertices: positions,
+        triangles,
+    };
+    orient(&mut mesh);
+    Geometry::from_mesh(mesh)
+}
+
+fn extreme_face(geometry: &Geometry, axis: usize, maximum: bool) -> u32 {
+    let center = |face: &feather_core::geometry::Face| {
+        let mut center = [0.0; 3];
+        let mut count = 0;
+        for &triangle in &face.triangles {
+            for vertex in geometry.mesh.triangles[triangle as usize] {
+                for component in 0..3 {
+                    center[component] += geometry.mesh.vertices[vertex as usize][component];
+                }
+                count += 1;
+            }
+        }
+        center.map(|value| value / count as f64)
+    };
+    (0..geometry.faces.len())
+        .map(|face| {
+            let center = center(&geometry.faces[face])[axis];
+            (face as u32, center)
+        })
+        .reduce(|a, b| {
+            if (maximum && b.1 > a.1) || (!maximum && b.1 < a.1) {
+                b
+            } else {
+                a
+            }
+        })
+        .unwrap()
+        .0
+}
+
+fn diagonal(geometry: &Geometry) -> f64 {
+    (0..3)
+        .map(|component| {
+            let low = geometry
+                .mesh
+                .vertices
+                .iter()
+                .map(|point| point[component])
+                .fold(f64::INFINITY, f64::min);
+            let high = geometry
+                .mesh
+                .vertices
+                .iter()
+                .map(|point| point[component])
+                .fold(f64::NEG_INFINITY, f64::max);
+            (high - low).powi(2)
+        })
+        .sum::<f64>()
+        .sqrt()
+}
+
+fn solve_case(
+    geometry: &Geometry,
+    fe: &Tet10Mesh,
+    fixed: u32,
+    loaded: u32,
+    force: [f64; 3],
+) -> (Vec<f64>, Post) {
+    let supports = Supports {
+        fixed_faces: vec![fixed],
+        ..Supports::default()
+    };
+    let loads = [Load::Force {
+        faces: vec![loaded],
+        f: force,
+    }];
+    let displacement = solve_linear(
+        &fe.nodes,
+        &fe.tets,
+        &fe.faces,
+        &fe.face_ids,
+        &fe.locks,
+        Some(geometry),
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports,
+        &loads,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    let result = post_process(&fe.nodes, &fe.tets, &displacement, [2000.0, 0.3, 0.0]);
+    (displacement, result)
+}
+
+fn centroid(fe: &Tet10Mesh, tet: &[u32; 10]) -> Point {
+    [0, 1, 2].map(|component| {
+        tet[..4]
+            .iter()
+            .map(|&node| fe.nodes[node as usize][component])
+            .sum::<f64>()
+            / 4.0
+    })
+}
+
+fn tip_displacement(fe: &Tet10Mesh, displacement: &[f64], loaded: u32) -> f64 {
+    let nodes: BTreeSet<_> = fe
+        .faces
+        .iter()
+        .zip(&fe.face_ids)
+        .filter(|(_, id)| **id == loaded)
+        .flat_map(|(face, _)| face.iter().copied())
+        .collect();
+    -nodes
+        .iter()
+        .map(|&node| displacement[3 * node as usize + 2])
+        .sum::<f64>()
+        / nodes.len() as f64
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn zz_cantilever_refinement_reduces_tip_error() {
+    let geometry = cuboid(100.0, 20.0, 20.0);
+    let fixed = extreme_face(&geometry, 0, false);
+    let loaded = extreme_face(&geometry, 0, true);
+    let params = Params {
+        h_global: 6.0,
+        ..Params::default()
+    };
+    let linear = mesh(&geometry, &params, None, &mut |_, _| {}).unwrap();
+    let initial_nodes = linear.nodes.len();
+    let bvh = Bvh::new(&geometry.mesh);
+    let fe = tet10(&linear, &geometry, &bvh);
+    let (displacement, _) = solve_case(&geometry, &fe, fixed, loaded, [0.0, 0.0, -10.0]);
+    let initial_tip = tip_displacement(&fe, &displacement, loaded);
+    let (h, error) = indicator(&fe, &displacement, [2000.0, 0.3, 0.0]);
+    let largest = error
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| a.total_cmp(b))
+        .unwrap()
+        .0;
+    let largest_position = centroid(&fe, &fe.tets[largest]);
+    assert!(
+        largest_position[0] < 25.0,
+        "largest error is at {largest_position:?}"
+    );
+
+    let (refined_linear, limited) =
+        refine_mesh(&geometry, &fe, &h, &error, &params, &mut |_, _| {}).unwrap();
+    assert!(!limited);
+    let ratio = refined_linear.nodes.len() as f64 / initial_nodes as f64;
+    assert!((1.5..=2.6).contains(&ratio), "corner node ratio {ratio}");
+    let refined = tet10(&refined_linear, &geometry, &bvh);
+    let (refined_displacement, _) =
+        solve_case(&geometry, &refined, fixed, loaded, [0.0, 0.0, -10.0]);
+    let refined_tip = tip_displacement(&refined, &refined_displacement, loaded);
+    let elastic_modulus = 2000.0;
+    let poisson_ratio = 0.3;
+    let shear_modulus = elastic_modulus / (2.0 * (1.0 + poisson_ratio));
+    let kappa = 10.0 * (1.0 + poisson_ratio) / (12.0 + 11.0 * poisson_ratio);
+    let inertia = 20.0_f64.powi(4) / 12.0;
+    let area = 20.0_f64.powi(2);
+    let reference = 10.0 * 100.0_f64.powi(3) / (3.0 * elastic_modulus * inertia)
+        + 10.0 * 100.0 / (kappa * shear_modulus * area);
+    let before = (initial_tip - reference).abs() / reference;
+    let after = (refined_tip - reference).abs() / reference;
+    assert!(
+        after < before,
+        "tip error {before} did not decrease to {after}"
+    );
+    assert!(after < 0.05, "refined tip error {after} is not below 5%");
+    eprintln!(
+        "cantilever refinement: nodes {initial_nodes} -> {}, ratio {ratio:.4}, tip {initial_tip:.9} -> {refined_tip:.9} mm, Timoshenko error {:.4}% -> {:.4}%, max indicator at x={:.4}",
+        refined_linear.nodes.len(),
+        100.0 * before,
+        100.0 * after,
+        largest_position[0]
+    );
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn zz_bracket_refinement_is_local_and_converges() {
+    let geometry = Geometry::from_mesh(parse(BRACKET).expect("valid bracket STL"));
+    let axis = (0..3)
+        .max_by(|&a, &b| {
+            let extent = |axis| {
+                geometry
+                    .mesh
+                    .vertices
+                    .iter()
+                    .map(|point| point[axis])
+                    .fold(f64::NEG_INFINITY, f64::max)
+                    - geometry
+                        .mesh
+                        .vertices
+                        .iter()
+                        .map(|point| point[axis])
+                        .fold(f64::INFINITY, f64::min)
+            };
+            extent(a).total_cmp(&extent(b))
+        })
+        .unwrap();
+    let fixed = extreme_face(&geometry, axis, false);
+    let loaded = extreme_face(&geometry, axis, true);
+    let mut force = [0.0; 3];
+    force[axis] = 10.0;
+    let params = Params {
+        h_global: diagonal(&geometry),
+        ..Params::default()
+    };
+    let bvh = Bvh::new(&geometry.mesh);
+    let mut linear = mesh(&geometry, &params, None, &mut |_, _| {}).unwrap();
+    let mut fe = tet10(&linear, &geometry, &bvh);
+    let mut corner_counts = vec![linear.nodes.len()];
+    let mut sizes = Vec::new();
+    let mut centers: Vec<Vec<Point>> = Vec::new();
+    let mut maximum_stress = Vec::new();
+    let mut stress_positions = Vec::new();
+
+    for step in 0..3 {
+        let (displacement, result) = solve_case(&geometry, &fe, fixed, loaded, force);
+        let (h, error) = indicator(&fe, &displacement, [2000.0, 0.3, 0.0]);
+        centers.push(fe.tets.iter().map(|tet| centroid(&fe, tet)).collect());
+        maximum_stress.push(result.max_von_mises);
+        stress_positions.push(result.max_von_mises_at);
+        sizes.push(h);
+        if step == 2 {
+            break;
+        }
+        let old_fe = fe;
+        let old_sizes = sizes.last().unwrap();
+        let (new_linear, limited) = refine_mesh(
+            &geometry,
+            &old_fe,
+            old_sizes,
+            &error,
+            &params,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert!(!limited);
+        linear = new_linear;
+        corner_counts.push(linear.nodes.len());
+        fe = tet10(&linear, &geometry, &bvh);
+    }
+
+    let node_ratios = [
+        corner_counts[1] as f64 / corner_counts[0] as f64,
+        corner_counts[2] as f64 / corner_counts[1] as f64,
+    ];
+    assert!((1.5..=2.6).contains(&node_ratios[0]));
+    let mean = |values: &[f64]| values.iter().sum::<f64>() / values.len() as f64;
+    let radius = 0.1 * diagonal(&geometry);
+    let near_mean = |step: usize| {
+        let near: Vec<_> = centers[step]
+            .iter()
+            .zip(&sizes[step])
+            .filter(|(center, _)| {
+                (0..3)
+                    .map(|k| (center[k] - stress_positions[0][k]).powi(2))
+                    .sum::<f64>()
+                    .sqrt()
+                    < radius
+            })
+            .map(|(_, &h)| h)
+            .collect();
+        assert!(!near.is_empty());
+        mean(&near)
+    };
+    let global_before = mean(&sizes[0]);
+    let global_after = mean(&sizes[1]);
+    let local_before = near_mean(0);
+    let local_after = near_mean(1);
+    assert!(
+        local_before - local_after > global_before - global_after,
+        "local h reduction {} is not above global reduction {}",
+        local_before - local_after,
+        global_before - global_after
+    );
+    let first_change = (maximum_stress[1] - maximum_stress[0]).abs();
+    let second_change = (maximum_stress[2] - maximum_stress[1]).abs();
+    assert!(
+        second_change < first_change,
+        "stress change {first_change} then {second_change}"
+    );
+    eprintln!(
+        "bracket refinement: nodes {corner_counts:?}, ratios {node_ratios:?}, near h {local_before:.6} -> {local_after:.6}, mean h {global_before:.6} -> {global_after:.6} -> {:.6}, max Mises {maximum_stress:?}, changes {first_change:.6} -> {second_change:.6}",
+        mean(&sizes[2])
+    );
 }

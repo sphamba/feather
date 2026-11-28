@@ -17,7 +17,7 @@ pub struct SizeField {
 
 impl SizeField {
     /// h(x) = min(h_global, thickness, curvature radius * k_curv, results(x)), gradient-limited with ratio g (h(y) <= h(x) + (g-1)|y-x|).
-    /// The first mesh uses twice the thickness; result-driven meshing uses half the thickness.
+    /// The first mesh and result-driven meshing both use twice the thickness.
     pub fn new(
         geometry: &Geometry,
         bvh: &Bvh,
@@ -58,11 +58,7 @@ impl SizeField {
         }
 
         let p = |i: u32| mesh.vertices[i as usize];
-        let thickness_scale = if results.is_none() { 2.0 } else { 0.5 };
-        let mut source: Vec<f64> = local_thickness(mesh, bvh)
-            .iter()
-            .map(|t| t * thickness_scale)
-            .collect();
+        let mut source: Vec<f64> = local_thickness(mesh, bvh).iter().map(|t| t * 2.0).collect();
         let normals = triangle_normals(&mesh.vertices, &mesh.triangles);
         let area2 = |t: u32| {
             let [a, b, c] = mesh.triangles[t as usize].map(p);
