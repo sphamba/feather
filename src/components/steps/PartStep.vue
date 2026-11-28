@@ -1,10 +1,22 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+import { clampDegrees } from '@/orientation'
 import { fmt, UNITS, useProjectStore, type Unit } from '@/stores/project'
 import SegmentedControl from '../SegmentedControl.vue'
 import bracketUrl from '../../../assets/bracket.stl?url'
 
 const p = useProjectStore()
 const units = Object.keys(UNITS).map((u) => [u as Unit, u] as const)
+const angle = ref(90)
+
+function clampAngle() {
+  angle.value = clampDegrees(angle.value)
+}
+
+function turn(axis: 0 | 1 | 2) {
+  clampAngle()
+  p.turn(axis, angle.value)
+}
 
 function pick(e: Event) {
   const file = (e.target as HTMLInputElement).files?.[0]
@@ -80,12 +92,26 @@ async function example() {
     <div class="field">
       <span class="label">Orientation in use</span>
       <p class="help">Turn the part as it is when you use it. Gravity points down (−Z).</p>
+      <label class="row">
+        <span class="help">Angle</span>
+        <input
+          v-model.number="angle"
+          type="number"
+          aria-label="Turn angle in degrees"
+          min="-180"
+          max="180"
+          step="1"
+          class="angle"
+          @change="clampAngle"
+        />
+        <span class="help">degrees</span>
+      </label>
       <div class="row">
         <button
           v-for="(axis, i) in ['X', 'Y', 'Z']"
           :key="axis"
           class="btn ghost small"
-          @click="p.turn(i as 0 | 1 | 2)"
+          @click="turn(i as 0 | 1 | 2)"
         >
           Turn around {{ axis }}
         </button>
@@ -118,6 +144,9 @@ label.btn:focus-within {
 }
 .start {
   justify-self: start;
+}
+.angle {
+  width: 7ch;
 }
 .toggle {
   display: flex;

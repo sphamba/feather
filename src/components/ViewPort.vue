@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { fmt, useProjectStore } from '@/stores/project'
+import { fmt, UNITS, useProjectStore } from '@/stores/project'
+import type { ViewerOverlay } from '@/viewer/overlay'
 import {
   deformedResultPoint,
   deformationScale,
@@ -16,6 +17,8 @@ const over = ref(false)
 const canvas = useTemplateRef('canvas')
 let viewer: Viewer | undefined
 const marker = ref<{ x: number; y: number; visible: boolean } | null>(null)
+const overlay = ref<ViewerOverlay | null>(null)
+const GIZMO_COLORS = ['#dc2626', '#16a34a', '#2563eb']
 const result = computed(() => p.result as Result | null)
 const displayedMesh = computed(() =>
   p.step === 4 && result.value ? result.value.mesh : p.volumeMesh,
@@ -66,11 +69,13 @@ function showWeakPoint() {
 
 function updateSupportsAndLoads() {
   const show = p.step === 2 || p.step === 3
-  viewer?.setSupportsAndLoads(show ? p.supports : [], show ? p.loads : [], p.axes, p.unit)
+  viewer?.setSupportsAndLoads(show ? p.supports : [], show ? p.loads : [], p.rotation, p.unit)
 }
 
 onMounted(() => {
-  viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position))
+  viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position), {
+    onOverlay: (value) => (overlay.value = value),
+  })
   if (p.part) viewer.setMesh(p.part.mesh)
   viewer.setVolumeMesh(displayedMesh.value)
   viewer.setShowMeshLines(p.step === 3 && p.showMeshLines)
@@ -102,7 +107,7 @@ watch(
     if (step !== 2) p.select(null)
   },
 )
-watch(() => [p.step, p.supports, p.loads, p.axes, p.unit] as const, updateSupportsAndLoads, {
+watch(() => [p.step, p.supports, p.loads, p.rotation, p.unit] as const, updateSupportsAndLoads, {
   deep: true,
 })
 watch(
@@ -135,6 +140,22 @@ function drop(e: DragEvent) {
     @drop.prevent="drop"
   >
     <canvas ref="canvas" aria-hidden="true" />
+    <svg v-if="p.step === 0 && p.part && overlay?.box" class="bbox" aria-hidden="true">
+      <g v-for="(line, axis) in overlay.box" :key="axis">
+        <line :x1="line.from.x" :y1="line.from.y" :x2="line.to.x" :y2="line.to.y" />
+        <text :x="line.middle.x" :y="line.middle.y" text-anchor="middle">
+          {{ fmt(p.sizeMm![axis]! / UNITS[p.unit]) }} {{ p.unit }}
+        </text>
+      </g>
+    </svg>
+    <svg v-if="overlay" class="gizmo" viewBox="0 0 80 80" aria-hidden="true">
+      <g v-for="(axis, index) in overlay.gizmo" :key="index">
+        <line x1="40" y1="40" :x2="axis.x" :y2="axis.y" :stroke="GIZMO_COLORS[index]" />
+        <text :x="axis.labelX" :y="axis.labelY" :fill="GIZMO_COLORS[index]" text-anchor="middle">
+          {{ 'XYZ'[index] }}
+        </text>
+      </g>
+    </svg>
     <div
       v-if="p.step === 4 && field === 'stress' && result && marker?.visible"
       class="marker-label"
@@ -174,6 +195,40 @@ canvas {
   width: 100%;
   height: 100%;
   touch-action: none;
+}
+.bbox {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.bbox line {
+  stroke: var(--ink);
+  stroke-width: 3;
+}
+.bbox text {
+  fill: var(--ink);
+  font-size: 12px;
+  paint-order: stroke;
+  stroke: var(--paper);
+  stroke-width: 3px;
+}
+.gizmo {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 72px;
+  height: 72px;
+  pointer-events: none;
+}
+.gizmo line {
+  stroke-width: 2;
+}
+.gizmo text {
+  font-size: 12px;
+  font-weight: 700;
+  dominant-baseline: middle;
 }
 .empty {
   position: absolute;

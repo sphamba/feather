@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { isReactive, nextTick } from 'vue'
 import type { SolutionData, SolveInput } from '@/core'
+import { identityRotation, partToUsage, type Rotation } from '@/orientation'
 import {
   faceAreas,
   faceSamples,
@@ -63,6 +64,8 @@ beforeEach(() => {
 })
 
 const cube = () => new Uint8Array(readFileSync('assets/cube_ascii.stl'))
+const RZ90: Rotation = [0, -1, 0, 1, 0, 0, 0, 0, 1]
+const RX_NEG90: Rotation = [1, 0, 0, 0, 0, 1, 0, -1, 0]
 const generatedMesh = () => ({
   positions: new Float32Array(12),
   normals: new Float32Array(12),
@@ -114,17 +117,29 @@ it('imports an STL file and converts the size to mm', async () => {
   expect(p.summaries[0]).toBe('cube.stl, 20 × 20 × 20 mm')
 })
 
+it('computes the usage size from vertices after a 45 degree turn', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.turn(2, 45)
+  expect(p.sizeMm![0]).toBeCloseTo(2 * Math.SQRT2)
+  expect(p.sizeMm![1]).toBeCloseTo(2 * Math.SQRT2)
+  expect(p.sizeMm![2]).toBeCloseTo(2)
+})
+
 it('sets the print direction from a face and keeps it in the part frame', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   expect(p.printDirection).toEqual([0, 0, 1])
   expect(p.details[1]).toContainEqual(['Print direction', 'Printed with usage +Z up'])
+  p.turn(0, 90)
+  expect(p.details[1]).toContainEqual(['Print direction', 'Printed with usage −Y up'])
+  p.turn(0, -90)
 
   const normal = meanNormal(p.part!.mesh, 0).normal
   p.setPrintFace(0)
   expect(p.printDirection).toEqual(normal.map((value) => -value))
   const direction = [...p.printDirection]
-  p.turn(0)
+  p.turn(0, 90)
   expect(p.printDirection).toEqual(direction)
 })
 
@@ -146,7 +161,7 @@ it('computes the skin and core weight, then adds self-weight in usage -Z', async
   expect(p.totalLoad[0]).toBe(0)
   expect(p.totalLoad[1]).toBe(0)
   expect(p.totalLoad[2]).toBeCloseTo(-weight)
-  p.turn(0)
+  p.turn(0, 90)
   expect(p.totalLoad[2]).toBeCloseTo(-weight)
 })
 
@@ -167,8 +182,10 @@ it('computes the push resultant of 1 MPa pressure on one cube face', async () =>
     unit: 'MPa',
     sense: 'push',
   }
-  const resultant = loadResultant(load, mesh, p.axes, p.unit)
-  for (const [axis, value] of vector.entries()) expect(resultant[axis]).toBeCloseTo(-value * 100)
+  const resultant = loadResultant(load, mesh, RZ90, p.unit)
+  expect(resultant[0]).toBeCloseTo(vector[1]! * 100)
+  expect(resultant[1]).toBeCloseTo(-vector[0]! * 100)
+  expect(resultant[2]).toBeCloseTo(-vector[2]! * 100)
   expect(Math.hypot(...resultant)).toBeCloseTo(400)
 })
 
@@ -190,8 +207,9 @@ const pressureLoad = (id: number, faceIds: number[]): Extract<Load, { kind: 'pre
   sense: 'push',
 })
 
-it('converts usage vectors to part vectors with the inverse axes mapping', () => {
-  expect(usageToPart([1, 2, 3], [1, 2, 0])).toEqual([3, 1, 2])
+it('converts usage vectors to part vectors with the transpose rotation', () => {
+  expect(usageToPart([1, 0, 0], RZ90)).toEqual([0, -1, 0])
+  expect(partToUsage([1, 0, 0], RZ90)).toEqual([0, 1, 0])
 })
 
 it('scales force arrows by surface traction and applies the usage-to-part direction', async () => {
@@ -203,7 +221,7 @@ it('scales force arrows by surface traction and applies the usage-to-part direct
   const arrows = loadArrows(
     [forceLoad(1, 10, [1]), forceLoad(2, 20, [0, 1, 2, 3, 4, 5])],
     p.part!.mesh,
-    [0, 2, 1],
+    RX_NEG90,
     'mm',
     100,
   )
@@ -235,7 +253,7 @@ it('scales pressure arrows by surface traction and anchors push and pull', async
   const arrows = loadArrows(
     [pressureLoad(1, [0]), pressureLoad(2, [0, 1]), { ...pressureLoad(3, [0]), sense: 'pull' }],
     p.part!.mesh,
-    [0, 1, 2],
+    identityRotation(),
     'mm',
     100,
   )
@@ -276,7 +294,7 @@ it('gives equal pressure loads equal arrow lengths on faces with different areas
   const arrows = loadArrows(
     [pressureLoad(1, [0]), pressureLoad(2, [1])],
     mesh,
-    [0, 1, 2],
+    identityRotation(),
     'mm',
     100,
   )
@@ -570,7 +588,9 @@ it('clears supports and loads when a new STL is loaded', async () => {
   p.selfWeight = true
   p.simplify = true
   p.simplifyT = 0.5
+  p.turn(1, -45)
   await p.importBytes('new-cube.stl', cube())
+  expect(p.rotation).toEqual(identityRotation())
   expect(p.supports).toEqual([])
   expect(p.loads).toEqual([])
   expect(p.selection).toEqual({ type: 'face', ids: [] })
@@ -579,10 +599,16 @@ it('clears supports and loads when a new STL is loaded', async () => {
   expect(p.simplifyT).toBe(0.1)
 })
 
-it('swaps the other two axes when the part turns', () => {
+it('uses positive right-handed turns and returns to identity after four quarter turns', () => {
   const p = useProjectStore()
-  p.turn(0)
-  expect(p.axes).toEqual([0, 2, 1])
+  p.turn(2, 90)
+  expect(partToUsage([1, 0, 0], p.rotation)[0]).toBeCloseTo(0)
+  expect(partToUsage([1, 0, 0], p.rotation)[1]).toBeCloseTo(1)
+  p.turn(2, 90)
+  p.turn(2, 90)
+  p.turn(2, 90)
+  const identity = identityRotation()
+  for (let i = 0; i < 9; i++) expect(p.rotation[i]).toBeCloseTo(identity[i]!)
 })
 
 it('solves only when the setup is complete, and clears the result on change', async () => {
@@ -611,7 +637,7 @@ it('builds the flat solve request and converts the solution to file units', asyn
   p.infill = 35
   p.walls = 4
   p.lineWidth = 0.5
-  p.turn(0)
+  p.turn(1, 90)
   p.selfWeight = true
   p.addSupport('fixed', { type: 'face', ids: [0] })
   p.addSupport('fixed', { type: 'edge', ids: [2] })
@@ -619,7 +645,7 @@ it('builds the flat solve request and converts the solution to file units', asyn
   p.addSupport('rests', { type: 'face', ids: [4] })
   p.addSupport('lift', { type: 'face', ids: [5] })
   p.addLoad('force', [1])
-  p.updateLoad(p.loads[0]!.id, { unit: 'kg', value: 2, direction: [0, 0, -2] })
+  p.updateLoad(p.loads[0]!.id, { unit: 'kg', value: 2, direction: [1, 0, 0] })
   p.addLoad('pressure', [2, 3])
   core.meshPart.mockImplementation(async (onProgress) => {
     onProgress?.('Quality', 1)
@@ -653,7 +679,7 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(p.summaries[1]).toBe('PETG, 35 %, 2 mm walls')
   expect(p.details[1]).toContainEqual(['Infill', '35 %'])
   expect(input.material).toEqual(new Float64Array([1600, 0.38, 1270e-12]))
-  expect(input.gravity).toEqual(new Float64Array([0, -9810, 0]))
+  for (const [axis, value] of [9810, 0, 0].entries()) expect(input.gravity[axis]).toBeCloseTo(value)
   expect(input.fixedFaces).toEqual(new Uint32Array([0]))
   expect(input.fixedEdges).toEqual(new Uint32Array([2]))
   expect(input.fixedVertices).toEqual(new Uint32Array([3]))
@@ -661,7 +687,9 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(input.liftFaces).toEqual(new Uint32Array([5]))
   expect(input.loadFaces).toEqual(new Uint32Array([1, 2, 3]))
   expect(input.loadOffsets).toEqual(new Uint32Array([0, 1]))
-  expect(input.loadValues).toEqual(new Float64Array([1, 0, -19.62, 0, 0, -0.1, 0, 0]))
+  const expectedLoads = [1, 0, 0, 19.62, 0, -0.1, 0, 0]
+  for (const [index, value] of expectedLoads.entries())
+    expect(input.loadValues[index]).toBeCloseTo(value)
   expect(p.field).toBe('stress')
   expect(p.step).toBe(4)
   expect(p.solve).toMatchObject({ running: false, progress: 1, stage: 'Done', error: '' })

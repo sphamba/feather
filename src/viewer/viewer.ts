@@ -1,4 +1,5 @@
 import { bounds, type GeneratedMesh, type PartMesh } from '@/mesh'
+import { identityRotation, partToUsage, usageBounds, type Rotation } from '@/orientation'
 import { loadArrows, type Load, type Support, type Unit } from '@/stores/project'
 import { Camera } from './camera'
 import { resultColorMap, type ResultField, type ResultFields } from './result'
@@ -16,6 +17,7 @@ import screenVert from './shaders/screen.vert.glsl?raw'
 import gtaoFrag from './shaders/gtao.frag.glsl?raw'
 import vertexFrag from './shaders/vertex.frag.glsl?raw'
 import vertexVert from './shaders/vertex.vert.glsl?raw'
+import { gizmoAxes, type ViewerOverlay } from './overlay'
 
 const GL = WebGL2RenderingContext
 const stacked = window.matchMedia('(max-width: 960px)')
@@ -118,6 +120,18 @@ function plateGeometry(size: number) {
   }
 }
 
+export function modelView(view: Float32Array, rotation: Rotation): Float32Array {
+  const result = new Float32Array(16)
+  for (let column = 0; column < 3; column++)
+    for (let row = 0; row < 4; row++)
+      result[column * 4 + row] =
+        view[row]! * rotation[column]! +
+        view[4 + row]! * rotation[3 + column]! +
+        view[8 + row]! * rotation[6 + column]!
+  result.set(view.subarray(12), 12)
+  return result
+}
+
 export class Viewer {
   private gl: WebGL2RenderingContext
   private camera = new Camera()
@@ -158,7 +172,7 @@ export class Viewer {
   private supports: Support[] = []
   private openFaces = new Set<number>()
   private loads: Load[] = []
-  private axes = [0, 1, 2]
+  private rotation: Rotation = identityRotation()
   private unit: Unit = 'mm'
   private arrows?: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }
   private showMeshLines = true
@@ -185,6 +199,7 @@ export class Viewer {
     private options: {
       plate?: boolean
       onHover?: (target: EntityTarget | null) => void
+      onOverlay?: (overlay: ViewerOverlay | null) => void
     } = {},
   ) {
     const gl = canvas.getContext('webgl2', {
@@ -309,7 +324,9 @@ export class Viewer {
     this.options?.onHover?.(null)
     this.selected = { type: 'face', ids: [] }
     this.updateEntityState()
-    this.partBox = bounds(mesh.positions)
+    this.partBox = this.options.plate
+      ? bounds(mesh.positions)
+      : usageBounds(mesh.positions, this.rotation)
     this.setBox(preserveCamera)
     this.updateArrows()
   }
@@ -399,7 +416,7 @@ export class Viewer {
     this.setBox()
   }
 
-  private setBox(preserveCamera = false) {
+  private setBox(preserveCamera = false, preserveRotation = false) {
     const { partBox: part, plateBox: plate } = this
     this.box =
       part && plate
@@ -408,7 +425,7 @@ export class Viewer {
             part[1].map((value, axis) => Math.max(value, plate[1][axis]!)),
           ]
         : (part ?? plate)
-    if (!preserveCamera) this.fit()
+    if (!preserveCamera) this.fit(preserveRotation)
   }
 
   setVolumeMesh(mesh: GeneratedMesh | null) {
@@ -543,7 +560,7 @@ export class Viewer {
   }
 
   showWeakPoint(point: [number, number, number]) {
-    this.camera.focus(point)
+    this.camera.focus(partToUsage(point, this.rotation))
     this.request()
   }
 
@@ -570,13 +587,23 @@ export class Viewer {
     this.updateEntityState()
   }
 
-  setSupportsAndLoads(supports: Support[], loads: Load[], axes: number[], unit: Unit) {
+  setRotation(rotation: Rotation) {
+    if (this.options.plate) return
+    const changed = this.rotation.some((value, axis) => value !== rotation[axis])
+    this.rotation = [...rotation] as Rotation
+    if (changed) {
+      if (this.partMesh) this.partBox = usageBounds(this.partMesh.positions, this.rotation)
+      this.setBox(false, true)
+    }
+    this.updateArrows()
+  }
+
+  setSupportsAndLoads(supports: Support[], loads: Load[], rotation: Rotation, unit: Unit) {
     this.supports = supports
     this.loads = loads
-    this.axes = [...axes]
     this.unit = unit
+    this.setRotation(rotation)
     this.updateEntityState()
-    this.updateArrows()
   }
 
   dispose() {
@@ -745,11 +772,15 @@ export class Viewer {
     gl.bindFramebuffer(GL.FRAMEBUFFER, null)
     gl.viewport(0, 0, w, h)
     gl.clearColor(0, 0, 0, 0)
-    if (!mesh) return gl.clear(GL.COLOR_BUFFER_BIT)
+    if (!mesh) {
+      this.options.onOverlay?.(null)
+      return gl.clear(GL.COLOR_BUFFER_BIT)
+    }
 
     const [color, normal, depth, ao0, ao1] = targets.textures
     const [main, aoFbo0, aoFbo1, msaa] = targets.framebuffers
     const view = this.camera.view()
+    const partView = this.options.plate ? view : modelView(view, this.rotation)
     const [proj, invProj] = this.camera.projection()
     const radius = this.camera.radius * 0.15
     const lineWidth = (stacked.matches ? 2 : 4) * devicePixelRatio
@@ -773,6 +804,7 @@ export class Viewer {
     })
     const drawPlate = () => {
       if (!this.plate) return
+      gl.uniformMatrix4fv(u.uView!, false, view)
       gl.uniform1i(u.uPlate!, 1)
       gl.uniform1i(u.uResult!, 0)
       gl.uniform1f(u.uDeformation!, 0)
@@ -780,7 +812,7 @@ export class Viewer {
       gl.bindVertexArray(this.plate.vao)
       gl.drawElements(GL.TRIANGLES, this.plate.indexCount, GL.UNSIGNED_INT, 0)
     }
-    gl.uniformMatrix4fv(u.uView!, false, view)
+    gl.uniformMatrix4fv(u.uView!, false, partView)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
     gl.uniform3f(u.uUp!, view[8]!, view[9]!, view[10]!)
     gl.uniform1f(u.uDeformation!, this.deformation)
@@ -797,6 +829,7 @@ export class Viewer {
 
     gl.bindFramebuffer(GL.FRAMEBUFFER, msaa!)
     gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT)
+    gl.uniformMatrix4fv(u.uView!, false, partView)
     gl.uniform1i(u.uPlate!, 0)
     gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
     gl.uniform1f(u.uDeformation!, this.deformation)
@@ -829,7 +862,7 @@ export class Viewer {
       gl.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
       gl.lineWidth(1)
       u = use(p.line, {})
-      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniform4f(u.uColor!, 0.3, 0.34, 0.38, 1)
       gl.bindVertexArray(volumeMesh.vaos[1]!)
@@ -841,7 +874,7 @@ export class Viewer {
       gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
       gl.depthFunc(GL.LEQUAL)
       u = use(p.edge, { uEntityState: this.entityTexture! })
-      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniform2f(u.uViewport!, w, h)
       gl.uniform1f(u.uWidth!, lineWidth)
@@ -850,7 +883,7 @@ export class Viewer {
       gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
       if (this.picking || this.supports.some((support) => support.target.type === 'vertex')) {
         u = use(p.vertex, { uEntityState: this.entityTexture! })
-        gl.uniformMatrix4fv(u.uView!, false, view)
+        gl.uniformMatrix4fv(u.uView!, false, partView)
         gl.uniformMatrix4fv(u.uProj!, false, proj)
         gl.uniform2f(u.uViewport!, w, h)
         gl.uniform1f(u.uWidth!, 6 * devicePixelRatio)
@@ -860,7 +893,7 @@ export class Viewer {
       }
       if (this.resultMarker) {
         u = use(p.vertex, { uEntityState: this.entityTexture! })
-        gl.uniformMatrix4fv(u.uView!, false, view)
+        gl.uniformMatrix4fv(u.uView!, false, partView)
         gl.uniformMatrix4fv(u.uProj!, false, proj)
         gl.uniform2f(u.uViewport!, w, h)
         gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)
@@ -870,7 +903,7 @@ export class Viewer {
       }
       if (this.arrows?.count) {
         u = use(p.arrow, {})
-        gl.uniformMatrix4fv(u.uView!, false, view)
+        gl.uniformMatrix4fv(u.uView!, false, partView)
         gl.uniformMatrix4fv(u.uProj!, false, proj)
         gl.uniform2f(u.uViewport!, w, h)
         gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)
@@ -911,21 +944,44 @@ export class Viewer {
     gl.viewport(0, 0, w, h)
     use(p.composite, { uColor: color!, uAo: ao0! })
     gl.drawArrays(GL.TRIANGLES, 0, 3)
+    const markerPosition = this.resultMarker
+      ? partToUsage(this.resultMarker.position, this.rotation)
+      : null
     this.onMarkerMove(
-      this.resultMarker
-        ? this.camera.project(
-            this.resultMarker.position,
-            this.canvas.clientWidth,
-            this.canvas.clientHeight,
-          )
+      markerPosition
+        ? this.camera.project(markerPosition, this.canvas.clientWidth, this.canvas.clientHeight)
         : null,
     )
+    if (!this.options.plate) {
+      let box = null
+      if (this.partBox) {
+        const [lo, hi] = this.partBox
+        const project = (point: number[]) =>
+          this.camera.project(point, this.canvas.clientWidth, this.canvas.clientHeight)
+        box = [0, 1, 2].map((axis) => {
+          const to = [...lo]
+          to[axis] = hi[axis]!
+          return {
+            from: project(lo),
+            to: project(to),
+            middle: project(to.map((value, index) => (value + lo[index]!) / 2)),
+          }
+        })
+      }
+      this.options.onOverlay?.({ box, gizmo: gizmoAxes(view) })
+    }
   }
 
   private updateArrows() {
     this.freeArrows()
     if (this.partMesh) {
-      const data = loadArrows(this.loads, this.partMesh, this.axes, this.unit, this.camera.radius)
+      const data = loadArrows(
+        this.loads,
+        this.partMesh,
+        this.rotation,
+        this.unit,
+        this.camera.radius,
+      )
       if (data.length) {
         const gl = this.gl
         const vao = gl.createVertexArray()
@@ -1012,10 +1068,11 @@ export class Viewer {
     gl.clearBufferuiv(GL.COLOR, 0, new Uint32Array(4))
     gl.clear(GL.DEPTH_BUFFER_BIT)
     const view = this.camera.view()
+    const partView = this.options.plate ? view : modelView(view, this.rotation)
     const proj = this.camera.projection()[0]
     let u = p.pickFace.u
     gl.useProgram(p.pickFace.program)
-    gl.uniformMatrix4fv(u.uView!, false, view)
+    gl.uniformMatrix4fv(u.uView!, false, partView)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
     gl.uniform1f(u.uDeformation!, this.deformation)
     gl.uniform1ui(u.uType!, 0)
@@ -1025,6 +1082,7 @@ export class Viewer {
     gl.depthFunc(GL.LEQUAL)
     if (this.plate) {
       gl.colorMask(false, false, false, false)
+      gl.uniformMatrix4fv(u.uView!, false, view)
       gl.uniform1f(u.uDeformation!, 0)
       gl.bindVertexArray(this.plate.vao)
       gl.drawElements(GL.TRIANGLES, this.plate.indexCount, GL.UNSIGNED_INT, 0)
@@ -1033,7 +1091,7 @@ export class Viewer {
     if (!this.options.plate) {
       u = p.pickEdge.u
       gl.useProgram(p.pickEdge.program)
-      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniform2f(u.uViewport!, w, h)
       gl.uniform1f(u.uWidth!, 6 * devicePixelRatio)
@@ -1043,7 +1101,7 @@ export class Viewer {
 
       u = p.pickVertex.u
       gl.useProgram(p.pickVertex.program)
-      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniform2f(u.uViewport!, w, h)
       gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)

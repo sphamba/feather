@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { PartMesh } from '@/mesh'
+import { axisRotation, identityRotation } from '@/orientation'
 import { Camera } from './camera'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -43,6 +44,7 @@ it('moves the viewer camera to the weak point', async () => {
   const viewer = Object.assign(Object.create(Viewer.prototype), {
     camera,
     request,
+    rotation: identityRotation(),
   }) as InstanceType<typeof Viewer>
   viewer.showWeakPoint([1, 2, 3])
   expect(camera.target).toEqual([1, 2, 3])
@@ -57,6 +59,8 @@ it('preserves the camera for simplified surfaces and fits new parts', async () =
   const fit = vi.fn<() => void>()
   const viewer = Object.assign(Object.create(Viewer.prototype), {
     gl,
+    options: {},
+    rotation: identityRotation(),
     freeVolumeMesh: vi.fn<() => void>(),
     freeMesh: vi.fn<() => void>(),
     updateEntityState: vi.fn<() => void>(),
@@ -81,4 +85,62 @@ it('preserves the camera for simplified surfaces and fits new parts', async () =
 
   viewer.setMesh(mesh)
   expect(fit).toHaveBeenCalledOnce()
+})
+
+it('composes a column-major model view from the row-major usage rotation', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { modelView } = await import('./viewer')
+  const view = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1])
+  const transformed = modelView(view, axisRotation(2, 90))
+  const expected = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1]
+  for (let i = 0; i < 16; i++) expect(transformed[i]).toBeCloseTo(expected[i]!)
+})
+
+it('recomputes exact usage bounds and refits with the camera rotation preserved', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const fit = vi.fn<(preserveRotation?: boolean) => void>()
+  const updateArrows = vi.fn<() => void>()
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    options: {},
+    rotation: identityRotation(),
+    partMesh: { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 2, 0]) } as PartMesh,
+    fit,
+    updateArrows,
+  }) as InstanceType<typeof Viewer>
+
+  viewer.setRotation(axisRotation(2, 90))
+
+  expect(fit).toHaveBeenCalledWith(true)
+  expect(updateArrows).toHaveBeenCalledOnce()
+  viewer.setRotation(axisRotation(2, 90))
+  expect(fit).toHaveBeenCalledOnce()
+  expect(updateArrows).toHaveBeenCalledTimes(2)
+  const box = (viewer as unknown as { partBox: number[][] }).partBox
+  const expected = [
+    [-2, 0, 0],
+    [0, 1, 0],
+  ]
+  for (let i = 0; i < 2; i++)
+    for (let j = 0; j < 3; j++) expect(box[i]![j]).toBeCloseTo(expected[i]![j]!)
+})
+
+it('focuses a weak point after transforming it to the usage frame', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const camera = new Camera()
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    camera,
+    rotation: axisRotation(2, 90),
+    request: vi.fn<() => void>(),
+  }) as InstanceType<typeof Viewer>
+
+  viewer.showWeakPoint([1, 0, 0])
+
+  expect(camera.target[0]).toBeCloseTo(0)
+  expect(camera.target[1]).toBeCloseTo(1)
+  expect(camera.target[2]).toBeCloseTo(0)
 })

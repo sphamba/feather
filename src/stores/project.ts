@@ -12,8 +12,18 @@ import {
   type SolveInput,
 } from '@/core'
 import { bounds, faceAreas, faceSamples, meanNormal, surfaceVolume, type FaceSample } from '@/mesh'
+import {
+  identityRotation,
+  partToUsage,
+  turnRotation,
+  usageBounds,
+  usageToPart,
+  type Rotation,
+} from '@/orientation'
 import { checkRigidBody } from '@/rigid'
 import type { ResultField } from '@/viewer/result'
+
+export { usageToPart } from '@/orientation'
 
 export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Solve', 'Results']
 
@@ -177,7 +187,7 @@ type StressResult = Omit<
 export function loadResultant(
   load: Load,
   mesh: PartMesh | null,
-  axes: number[],
+  rotation: Rotation,
   unit: Unit,
 ): [number, number, number] {
   if (load.kind === 'force') {
@@ -201,17 +211,7 @@ export function loadResultant(
       for (let i = 0; i < 3; i++) vector[i] = vector[i]! + face.vector[i]! * pressure
     }
   }
-  return axes.map((i) => vector[i]!) as [number, number, number]
-}
-
-export function usageToPart(
-  direction: [number, number, number],
-  axes: number[],
-): [number, number, number] {
-  const vector: [number, number, number] = [0, 0, 0]
-  for (let usageAxis = 0; usageAxis < 3; usageAxis++)
-    vector[axes[usageAxis]!] = direction[usageAxis]!
-  return vector
+  return partToUsage(vector, rotation)
 }
 
 const SHEAR_Z_RATIO = 0.64
@@ -318,7 +318,7 @@ export function updateSafety(
 export function loadArrows(
   loads: Load[],
   mesh: PartMesh,
-  axes: number[],
+  rotation: Rotation,
   unit: Unit,
   radius: number,
 ): Float32Array {
@@ -330,7 +330,7 @@ export function loadArrows(
     const selected = samples.filter((sample) => faceIds.has(sample.faceId))
     const area = [...faceIds].reduce((sum, id) => sum + (areas[id]?.area ?? 0), 0)
     if (load.kind === 'force') {
-      const direction = usageToPart(load.direction, axes)
+      const direction = usageToPart(load.direction, rotation)
       const magnitude = Math.hypot(...direction)
       if (!Number.isFinite(magnitude) || magnitude === 0 || area === 0) continue
       const force = load.value * (load.unit === 'kg' ? 9.81 : 1)
@@ -403,7 +403,7 @@ export function validateSupportOrLoad(item: Support | Load): string {
 function makeSolveInput(
   supports: Support[],
   loads: Load[],
-  axes: number[],
+  rotation: Rotation,
   unit: Unit,
   filamentId: string,
   selfWeight: boolean,
@@ -429,7 +429,7 @@ function makeSolveInput(
         load.value * (load.unit === 'kPa' ? 0.001 : 1) * (load.sense === 'push' ? -1 : 1)
       loadValues.push(0, pressure, 0, 0)
     } else {
-      const direction = usageToPart(load.direction, axes)
+      const direction = usageToPart(load.direction, rotation)
       const magnitude = Math.hypot(...direction)
       const force = load.value * (load.unit === 'kg' ? 9.81 : 1)
       loadValues.push(1, ...direction.map((value) => (value / magnitude) * force))
@@ -437,7 +437,7 @@ function makeSolveInput(
   }
   return {
     material: new Float64Array([material.E, material.nu, material.density * 1e-12]),
-    gravity: new Float64Array(selfWeight ? usageToPart([0, 0, -9810], axes) : [0, 0, 0]),
+    gravity: new Float64Array(selfWeight ? usageToPart([0, 0, -9810], rotation) : [0, 0, 0]),
     scale: UNITS[unit],
     fixedFaces: supportIds('fixed', 'face'),
     fixedEdges: supportIds('fixed', 'edge'),
@@ -468,7 +468,7 @@ export const useProjectStore = defineStore('project', () => {
   const simplifying = ref(false)
   const simplifyError = ref('')
   const unit = ref<Unit>('mm')
-  const axes = ref([0, 1, 2])
+  const rotation = ref<Rotation>(identityRotation())
 
   const filament = ref('PLA')
   const printDirection = ref<[number, number, number]>([0, 0, 1])
@@ -505,12 +505,14 @@ export const useProjectStore = defineStore('project', () => {
   const bands = ref(0)
   const scale = ref(5)
 
-  const sizeMm = computed(
-    () => part.value && axes.value.map((i) => part.value!.size[i]! * UNITS[unit.value]),
-  )
+  const sizeMm = computed(() => {
+    if (!part.value) return null
+    const [lo, hi] = usageBounds(part.value.mesh.positions, rotation.value)
+    return lo.map((value, axis) => (hi[axis]! - value) * UNITS[unit.value])
+  })
   const wallThickness = computed(() => walls.value * lineWidth.value)
   const printSummary = computed(() => {
-    const usage = axes.value.map((axis) => printDirection.value[axis]!)
+    const usage = partToUsage(printDirection.value, rotation.value)
     const axis = usage.findIndex((value) => Math.abs(Math.abs(value) - 1) < 1e-6)
     if (axis >= 0 && usage.every((value, index) => index === axis || Math.abs(value) < 1e-6))
       return `Printed with usage ${usage[axis]! < 0 ? '−' : '+'}${'XYZ'[axis]} up`
@@ -535,7 +537,7 @@ export const useProjectStore = defineStore('project', () => {
   })
   const loadText = (l: Load) => `${LOAD_KINDS[l.kind].label}, ${fmt(l.value)} ${l.unit}`
   const resultant = (load: Load) =>
-    loadResultant(load, part.value?.mesh ?? null, axes.value, unit.value)
+    loadResultant(load, part.value?.mesh ?? null, rotation.value, unit.value)
   const totalLoad = computed<[number, number, number]>(() => {
     const total: [number, number, number] = [0, 0, 0]
     for (const load of loads.value) {
@@ -564,7 +566,9 @@ export const useProjectStore = defineStore('project', () => {
           : `${LOAD_KINDS[item.kind].label} load`
       return { ok: !problem, text: problem ? `${name}: ${problem}` : `${name} is valid.` }
     })
-    const rigid = part.value ? checkRigidBody(part.value.mesh, supports.value, axes.value) : null
+    const rigid = part.value
+      ? checkRigidBody(part.value.mesh, supports.value, rotation.value)
+      : null
     const fixedFaces = new Set(
       supports.value
         .filter((support) => support.kind === 'fixed' && support.target.type === 'face')
@@ -724,8 +728,8 @@ export const useProjectStore = defineStore('project', () => {
       simplify.value = false
       simplifyT.value = 0.1
       simplifyError.value = ''
-      axes.value = [0, 1, 2]
-      printDirection.value = usageToPart([0, 0, 1], axes.value)
+      rotation.value = identityRotation()
+      printDirection.value = usageToPart([0, 0, 1], rotation.value)
       printFace.value = null
       error.value = ''
     } catch (e) {
@@ -736,11 +740,8 @@ export const useProjectStore = defineStore('project', () => {
   const importFile = async (file: File) =>
     importBytes(file.name, new Uint8Array(await file.arrayBuffer()))
 
-  function turn(axis: 0 | 1 | 2) {
-    const [i, j] = [0, 1, 2].filter((k) => k !== axis) as [number, number]
-    const a = [...axes.value]
-    ;[a[i], a[j]] = [a[j]!, a[i]!]
-    axes.value = a
+  function turn(axis: 0 | 1 | 2, degrees: number) {
+    rotation.value = turnRotation(rotation.value, axis, degrees)
   }
 
   function setPrintFace(face: number) {
@@ -811,7 +812,7 @@ export const useProjectStore = defineStore('project', () => {
       const input = makeSolveInput(
         supports.value,
         loads.value,
-        axes.value,
+        rotation.value,
         unit.value,
         filament.value,
         selfWeight.value,
@@ -971,7 +972,7 @@ export const useProjectStore = defineStore('project', () => {
   })
 
   watch(
-    [part, unit, axes, filament, infill, walls, lineWidth, supports, loads, selfWeight],
+    [part, unit, rotation, filament, infill, walls, lineWidth, supports, loads, selfWeight],
     () => {
       result.value = null
       outdated.value = false
@@ -997,7 +998,7 @@ export const useProjectStore = defineStore('project', () => {
     simplifying,
     simplifyError,
     unit,
-    axes,
+    rotation,
     filament,
     printDirection,
     infill,

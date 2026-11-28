@@ -1,3 +1,5 @@
+import { identityRotation, partToUsage, type Rotation } from '@/orientation'
+
 export type Vector3 = [number, number, number]
 
 export interface RigidMesh {
@@ -95,19 +97,20 @@ function symmetricEigen(matrix: number[]) {
   }
 }
 
-function freeMotion(mode: number[], axes: number[]) {
+function freeMotion(mode: number[], rotation: Rotation) {
   let component = 0
   for (let i = 1; i < 6; i++) if (Math.abs(mode[i]!) > Math.abs(mode[component]!)) component = i
-  const partAxis = component % 3
-  const mappedAxis = axes.indexOf(partAxis)
-  const axis = 'XYZ'[mappedAxis < 0 ? partAxis : mappedAxis]
-  return `The part can ${component < 3 ? 'slide along' : 'turn around'} ${axis}.`
+  const start = component < 3 ? 0 : 3
+  const direction = partToUsage([mode[start]!, mode[start + 1]!, mode[start + 2]!], rotation)
+  let axis = 0
+  for (let i = 1; i < 3; i++) if (Math.abs(direction[i]!) > Math.abs(direction[axis]!)) axis = i
+  return `The part can ${component < 3 ? 'slide along' : 'turn around'} ${'XYZ'[axis]}.`
 }
 
 export function checkRigidBody(
   mesh: RigidMesh,
   supports: RigidSupport[],
-  axes: number[] = [0, 1, 2],
+  rotation: Rotation = identityRotation(),
 ): RigidBodyResult {
   const lo: Vector3 = [Infinity, Infinity, Infinity]
   const hi: Vector3 = [-Infinity, -Infinity, -Infinity]
@@ -167,6 +170,6 @@ export function checkRigidBody(
     eigenvectors: vectors,
     message: held
       ? 'The supports prevent all rigid-body motions.'
-      : freeMotion(vectors[0] ?? [1, 0, 0, 0, 0, 0], axes),
+      : freeMotion(vectors[0] ?? [1, 0, 0, 0, 0, 0], rotation),
   }
 }

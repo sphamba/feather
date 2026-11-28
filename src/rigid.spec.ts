@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { axisRotation } from '@/orientation'
 import { checkRigidBody, type RigidSupport, type Vector3 } from './rigid'
 
 const faces: { normal: Vector3; corners: Vector3[] }[] = [
@@ -90,4 +91,14 @@ it('holds a cube resting on three orthogonal faces', () => {
   const result = checkRigidBody(mesh, supports('rests', [0, 2, 4]))
   expect(result.held).toBe(true)
   expect(result.eigenvalues[0]! / result.eigenvalues[5]!).toBeGreaterThan(1e-10)
+})
+
+it('names a free rotation in the usage frame', () => {
+  const result = checkRigidBody(
+    { ...mesh, vertexPositions: new Float32Array([0, 0, 0, 1, 0, 0]) },
+    [{ kind: 'fixed', target: { type: 'vertex', ids: [0, 1] } }],
+    axisRotation(2, 90),
+  )
+  expect(result.held).toBe(false)
+  expect(result.message).toBe('The part can turn around Y.')
 })
