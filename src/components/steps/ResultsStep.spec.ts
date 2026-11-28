@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, type App } from 'vue'
 import type { BucklingData } from '@/core'
 import { useProjectStore, type Result } from '@/stores/project'
@@ -17,15 +17,21 @@ function render(
   weakestCause: Result['weakestCause'],
   outdated = false,
   buckling?: BucklingData,
+  overrides: Partial<Result> = {},
+  largeRotation = false,
 ) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const p = useProjectStore()
+  p.largeRotation = largeRotation
   p.result = {
     minSafetyFactor: safetyFactor,
     weakestCause,
     maxDeformation: 1,
     maxVonMises: 2,
+    loadFraction: 1,
+    maxStrain: 0,
+    ...overrides,
   } as Result
   p.outdated = outdated
   if (buckling) p.buckling = buckling
@@ -100,6 +106,48 @@ it('offers only the available positive buckling modes and selects through the st
 
   buttons[1]!.dispatchEvent(new Event('click'))
   expect(p.bucklingMode).toBe(1)
+})
+
+it('offers a large-rotation solve for a triangle rotated by 10 degrees', () => {
+  const angle = (10 * Math.PI) / 180
+  const host = render(2.5, 'material', false, undefined, {
+    maxDeformation: 0,
+    mesh: {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+    } as Result['mesh'],
+    fields: {
+      displacement: new Float32Array([0, 0, 0, 0, 0, 0, 0, Math.cos(angle) - 1, Math.sin(angle)]),
+      deformation: new Float32Array(3),
+      stress: new Float32Array(3),
+    },
+  })
+  const advice = 'The part turns a lot. Solve again with Large rotations for an accurate result.'
+  expect(
+    Array.from(host.querySelectorAll('p'), (p) => p.textContent!.replace(/\s+/g, ' ').trim()),
+  ).toContain(advice)
+  const button = Array.from(host.querySelectorAll('button')).find(
+    (candidate) => candidate.textContent?.trim() === 'Solve with Large rotations',
+  )
+  expect(button).toBeDefined()
+
+  const run = vi.spyOn(useProjectStore(), 'runLargeRotationSolve').mockResolvedValue(true)
+  button!.dispatchEvent(new Event('click'))
+  expect(run).toHaveBeenCalledOnce()
+})
+
+it('shows the large-strain note for a large-rotation result', () => {
+  const host = render(2.5, 'material', false, undefined, { maxStrain: 0.031 }, true)
+  expect(
+    Array.from(host.querySelectorAll('p'), (p) => p.textContent!.replace(/\s+/g, ' ').trim()),
+  ).toContain('The strain is large. The material model is not accurate at this strain.')
+})
+
+it('shows the load fraction of a partial result', () => {
+  const host = render(2.5, 'material', false, undefined, { loadFraction: 0.625 })
+  expect(
+    Array.from(host.querySelectorAll('p'), (p) => p.textContent!.replace(/\s+/g, ' ').trim()),
+  ).toContain('The result is at 62.5 % of the load')
 })
 
 it('groups the safety card, outdated note and stats in one field', () => {

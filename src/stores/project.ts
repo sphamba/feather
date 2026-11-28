@@ -192,6 +192,8 @@ export interface Result {
   maxDeformationNode: number
   maxVonMises: number
   maxVonMisesAt: [number, number, number]
+  loadFraction: number
+  maxStrain: number
   openFaces: Uint32Array
   deformationGradients?: Float32Array
   fields: ResultFields
@@ -609,6 +611,7 @@ function makeSolveInput(
   selfWeight: boolean,
   wallThickness: number,
   infill: number,
+  largeRotation: boolean,
 ): SolveInput {
   const supportIds = (kind: SupportKind, type: SupportTarget['type']) =>
     new Uint32Array(
@@ -649,6 +652,7 @@ function makeSolveInput(
     loadValues: new Float64Array(loadValues),
     wallThickness,
     infill,
+    largeRotation,
   }
 }
 
@@ -684,6 +688,7 @@ export const useProjectStore = defineStore('project', () => {
   const selection = ref<SupportTarget>({ type: 'face', ids: [] })
   const openId = ref<number | null>(null)
   const selfWeight = ref(false)
+  const largeRotation = ref(false)
   let nextId = 1
   let importId = 0
   let simplifyId = 0
@@ -925,6 +930,7 @@ export const useProjectStore = defineStore('project', () => {
     supports: Support[]
     loads: Load[]
     selfWeight: boolean
+    largeRotation: boolean
   }
   let snapshot: WatchedSnapshot | null = null
   let restoring = false
@@ -941,6 +947,7 @@ export const useProjectStore = defineStore('project', () => {
       supports: structuredClone(toRaw(supports.value)),
       loads: structuredClone(toRaw(loads.value)),
       selfWeight: selfWeight.value,
+      largeRotation: largeRotation.value,
     }
   }
 
@@ -957,6 +964,7 @@ export const useProjectStore = defineStore('project', () => {
       supports.value = structuredClone(saved.supports)
       loads.value = structuredClone(saved.loads)
       selfWeight.value = saved.selfWeight
+      largeRotation.value = saved.largeRotation
     } finally {
       restoring = false
     }
@@ -1237,10 +1245,14 @@ export const useProjectStore = defineStore('project', () => {
         selfWeight.value,
         wallThickness.value,
         infill.value / 100,
+        largeRotation.value,
       )
       const solution = await solvePart(input, (stage, iteration, residual) => {
         if (id !== solveId) return
-        solve.stage = stage === 'Solve' || iteration > 0 ? `${stage} iteration ${iteration}` : stage
+        solve.stage =
+          stage === 'Solve' || (iteration > 0 && !stage.startsWith('Newton iteration'))
+            ? `${stage} iteration ${iteration}`
+            : stage
         solve.progress = Number.isFinite(residual)
           ? residual <= 0
             ? 1
@@ -1282,6 +1294,8 @@ export const useProjectStore = defineStore('project', () => {
         maxDeformationNode,
         maxVonMises: solution.maxVonMises,
         maxVonMisesAt: at(solution.maxVonMisesAt),
+        loadFraction: solution.loadFraction,
+        maxStrain: solution.maxStrain,
         openFaces: solution.openFaces,
         deformationGradients: solution.deformationGradients,
         fields: {
@@ -1303,6 +1317,7 @@ export const useProjectStore = defineStore('project', () => {
       const entry = studyEntry(nextResult, previous)
       study.value = addToStudy ? [...study.value, entry] : [entry]
       result.value = nextResult
+      scale.value = input.largeRotation ? 1 : 5
       workerHasResult.value = true
       if (studyStarted.value) snapshot = takeSnapshot()
       Object.assign(solve, { progress: 1, stage: 'Done' })
@@ -1317,6 +1332,21 @@ export const useProjectStore = defineStore('project', () => {
         outdated.value = false
       }
     }
+  }
+
+  async function runLargeRotationSolve() {
+    const started = studyStarted.value
+    if (started && !(await confirmStudyDelete())) return false
+    restoring = started
+    try {
+      if (started) clearResultAndStudy()
+      largeRotation.value = true
+    } finally {
+      restoring = false
+    }
+    step.value = 3
+    await runSolve()
+    return true
   }
 
   async function refine() {
@@ -1474,7 +1504,19 @@ export const useProjectStore = defineStore('project', () => {
   })
 
   watch(
-    [part, unit, rotation, filament, infill, walls, lineWidth, supports, loads, selfWeight],
+    [
+      part,
+      unit,
+      rotation,
+      filament,
+      infill,
+      walls,
+      lineWidth,
+      supports,
+      loads,
+      selfWeight,
+      largeRotation,
+    ],
     async () => {
       if (restoring) return
       if (!studyStarted.value) {
@@ -1518,6 +1560,7 @@ export const useProjectStore = defineStore('project', () => {
     selection,
     openId,
     selfWeight,
+    largeRotation,
     volumeMesh,
     meshing,
     meshStage,
@@ -1567,6 +1610,7 @@ export const useProjectStore = defineStore('project', () => {
     updateSupport,
     updateLoad,
     runSolve,
+    runLargeRotationSolve,
     refine,
     checkBuckling,
     stopBuckling,

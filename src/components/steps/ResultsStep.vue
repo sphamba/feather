@@ -5,6 +5,57 @@ import ConvergenceChart from '../ConvergenceChart.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 
 const p = useProjectStore()
+
+function surfaceNormal(
+  positions: Float32Array,
+  a: number,
+  b: number,
+  c: number,
+  displacement?: Float32Array,
+): [number, number, number] {
+  const at = (index: number, axis: number) =>
+    positions[index * 3 + axis]! + (displacement?.[index * 3 + axis] ?? 0)
+  const u = [0, 1, 2].map((axis) => at(b, axis) - at(a, axis))
+  const v = [0, 1, 2].map((axis) => at(c, axis) - at(a, axis))
+  return [
+    u[1]! * v[2]! - u[2]! * v[1]!,
+    u[2]! * v[0]! - u[0]! * v[2]!,
+    u[0]! * v[1]! - u[1]! * v[0]!,
+  ]
+}
+
+const needsLargeRotation = computed(() => {
+  const result = p.result
+  if (p.largeRotation || !result) return false
+  const size = p.sizeMm
+  if (
+    size?.length === 3 &&
+    size.every((value) => Number.isFinite(value) && value > 0) &&
+    result.maxDeformation > 0.05 * Math.min(...size)
+  )
+    return true
+  const positions = result.mesh?.positions
+  const indices = result.mesh?.indices
+  const displacement = result.fields?.displacement
+  if (!positions || !indices || !displacement || displacement.length < positions.length)
+    return false
+  let maximum = 0
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const a = indices[i]!
+    const b = indices[i + 1]!
+    const c = indices[i + 2]!
+    if ((Math.max(a, b, c) + 1) * 3 > positions.length) continue
+    const before = surfaceNormal(positions, a, b, c)
+    const after = surfaceNormal(positions, a, b, c, displacement)
+    const lengths = Math.hypot(...before) * Math.hypot(...after)
+    if (!(lengths > 0)) continue
+    const dot = before.reduce((sum, value, axis) => sum + value * after[axis]!, 0) / lengths
+    if (!Number.isFinite(dot)) continue
+    maximum = Math.max(maximum, Math.acos(Math.max(-1, Math.min(1, dot))))
+  }
+  return maximum > Math.PI / 36
+})
+
 const buckling = computed(() => p.buckling)
 const bucklingCheck = computed(() => p.bucklingCheck)
 const bucklingMode = computed({
@@ -120,6 +171,24 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       </template>
       <p v-if="bucklingCheck.error" class="error" role="alert">{{ bucklingCheck.error }}</p>
       <p v-if="p.outdated" class="help" role="status">Outdated: a new simulation is in progress.</p>
+      <p v-if="needsLargeRotation" class="help" role="status">
+        The part turns a lot. Solve again with Large rotations for an accurate result.
+      </p>
+      <button
+        v-if="needsLargeRotation"
+        class="btn ghost"
+        type="button"
+        :disabled="p.meshing || p.solve.running"
+        @click="p.runLargeRotationSolve()"
+      >
+        Solve with Large rotations
+      </button>
+      <p v-if="p.largeRotation && p.result.maxStrain > 0.03" class="help" role="status">
+        The strain is large. The material model is not accurate at this strain.
+      </p>
+      <p v-if="p.result.loadFraction < 1" class="help" role="status">
+        The result is at {{ fmt(p.result.loadFraction * 100) }} % of the load
+      </p>
       <dl class="stats">
         <div>
           <dt>Maximum deformation</dt>

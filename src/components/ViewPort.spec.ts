@@ -7,6 +7,7 @@ import { useProjectStore, type Result } from '@/stores/project'
 
 const viewerMocks = vi.hoisted(() => ({
   setBuckling: vi.fn<(result: BucklingData | null, mode: number) => void>(),
+  setDeformation: vi.fn<(scale: number) => void>(),
 }))
 
 vi.mock('@/viewer/viewer', async (importOriginal) => {
@@ -17,7 +18,11 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
       return new Proxy(
         {},
         {
-          get: (_, key) => (key === 'setBuckling' ? viewerMocks.setBuckling : vi.fn<() => void>()),
+          get: (_, key) => {
+            if (key === 'setBuckling') return viewerMocks.setBuckling
+            if (key === 'setDeformation') return viewerMocks.setDeformation
+            return vi.fn<() => void>()
+          },
         },
       )
     },
@@ -36,6 +41,7 @@ afterEach(() => {
   for (const app of apps) app.unmount()
   apps.length = 0
   viewerMocks.setBuckling.mockClear()
+  viewerMocks.setDeformation.mockClear()
 })
 
 it('shows the normalized phi legend only for an available buckling mode', async () => {
@@ -64,6 +70,8 @@ it('shows the normalized phi legend only for an available buckling mode', async 
     maxDeformationNode: 0,
     maxVonMises: 40,
     maxDeformation: 3,
+    loadFraction: 1,
+    maxStrain: 0,
     openFaces: new Uint32Array(),
   } as Result
   p.step = 4
@@ -101,4 +109,44 @@ it('shows the normalized phi legend only for an available buckling mode', async 
   await nextTick()
   expect(host.querySelector('.legend b')!.textContent).toBe('Deformation (mm)')
   expect(host.querySelector('.ends')!.textContent).toBe('01.53')
+})
+
+it('passes the selected scale directly to the viewer for large rotations', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.largeRotation = true
+  p.scale = 7
+  p.result = {
+    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) },
+    fields: {
+      displacement: new Float32Array(6),
+      deformation: new Float32Array(2),
+      stress: new Float32Array(2),
+    },
+    nodePositions: new Float32Array(6),
+    volumeDisplacement: new Float32Array(6),
+    minSafetyFactorAt: [0, 0, 0],
+    minSafetyFactorNode: 0,
+    maxDeformationAt: [0, 0, 0],
+    maxDeformationNode: 0,
+    maxVonMises: 40,
+    maxDeformation: 3,
+    loadFraction: 1,
+    maxStrain: 0,
+    openFaces: new Uint32Array(),
+  } as Result
+  p.step = 4
+
+  const host = document.createElement('div')
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(host)
+  await nextTick()
+
+  expect(viewerMocks.setDeformation).toHaveBeenLastCalledWith(7)
+  p.scale = 3
+  await nextTick()
+  expect(viewerMocks.setDeformation).toHaveBeenLastCalledWith(3)
 })

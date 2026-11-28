@@ -52,6 +52,15 @@ const p = useProjectStore()
     </ul>
   </div>
   <div class="field">
+    <label class="toggle">
+      <input v-model="p.largeRotation" type="checkbox" role="switch" /> Large rotations
+    </label>
+    <p class="help">
+      Useful for compliant mechanisms and thin flexures that bend a lot. The strain must stay small.
+      The solve takes about 10 times longer.
+    </p>
+  </div>
+  <div class="field">
     <button
       class="btn go"
       :disabled="!p.canSolve || p.meshing || p.solve.running"
@@ -76,6 +85,17 @@ const p = useProjectStore()
 </template>
 
 <style scoped>
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.toggle input {
+  accent-color: var(--filament);
+  width: 18px;
+  height: 18px;
+}
 .mesh {
   justify-self: start;
 }

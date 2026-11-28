@@ -666,6 +666,8 @@ it('keeps size checks separate and gates later steps on support checks', async (
     maxDeformationNode: 0,
     maxVonMises: 1,
     maxVonMisesAt: [0, 0, 0],
+    loadFraction: 1,
+    maxStrain: 0,
     openFaces: new Uint32Array(),
     fields: {
       displacement: new Float32Array(),
@@ -858,6 +860,33 @@ it('solves only when the setup is complete, and clears the result on change', as
   p.updateLoad(p.loads[0]!.id, { vector: [0, 0, -2] })
   await nextTick()
   expect(p.result).toBeNull()
+})
+
+it('clears a linear result and solves again with large rotations', async () => {
+  const p = await readyForSolve()
+  expect(p.largeRotation).toBe(false)
+  core.solvePart.mockResolvedValueOnce(solution())
+  await p.runSolve()
+  expect(p.result).not.toBeNull()
+  expect(p.scale).toBe(5)
+
+  p.largeRotation = true
+  expect(p.result).toBeNull()
+
+  core.solvePart.mockImplementationOnce(async (_input, onProgress) => {
+    onProgress?.('Load step 2 of 5', 0, Number.NaN)
+    expect(p.solve.stage).toBe('Load step 2 of 5')
+    onProgress?.('Newton iteration 3', 3, 0.01)
+    expect(p.solve.stage).toBe('Newton iteration 3')
+    expect(p.solve.stage).not.toContain('iteration iteration')
+    return { ...solution(), loadFraction: 0.625, maxStrain: 0.04 }
+  })
+  await p.runSolve()
+
+  expect(core.solvePart).toHaveBeenCalledTimes(2)
+  expect(core.solvePart.mock.calls[1]![0].largeRotation).toBe(true)
+  expect(p.result).toMatchObject({ loadFraction: 0.625, maxStrain: 0.04 })
+  expect(p.scale).toBe(1)
 })
 
 it('checks buckling, gives an earlier buckling failure first and clears on a load change', async () => {
@@ -1065,6 +1094,8 @@ it('computes layer and material failure from axial tension', () => {
     maxDeformationNode: 0,
     maxVonMises: 40,
     maxVonMisesAt: [0, 0, 0],
+    loadFraction: 1,
+    maxStrain: 0,
     openFaces: new Uint32Array(),
     fields: {
       displacement: new Float32Array(),
@@ -1355,6 +1386,37 @@ it('restores loads and keeps results when study deletion is cancelled', async ()
   expect(p.study).toBe(study)
   expect(core.loadStl).not.toHaveBeenCalled()
   expect(core.meshPart).not.toHaveBeenCalled()
+  expect(core.solvePart).not.toHaveBeenCalled()
+})
+
+it('restores large rotations and keeps results when study deletion is cancelled', async () => {
+  const p = await startedStudy()
+  const result = p.result
+  const study = p.study
+  core.askConfirm.mockResolvedValueOnce(false)
+  core.solvePart.mockClear()
+
+  p.largeRotation = true
+  await vi.waitFor(() => expect(p.largeRotation).toBe(false))
+
+  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(p.result).toBe(result)
+  expect(p.study).toBe(study)
+  expect(core.solvePart).not.toHaveBeenCalled()
+})
+
+it('does not toggle or solve when a large-rotation study deletion is cancelled', async () => {
+  const p = await startedStudy()
+  const result = p.result
+  const study = p.study
+  core.askConfirm.mockResolvedValueOnce(false)
+  core.solvePart.mockClear()
+
+  expect(await p.runLargeRotationSolve()).toBe(false)
+
+  expect(p.largeRotation).toBe(false)
+  expect(p.result).toBe(result)
+  expect(p.study).toBe(study)
   expect(core.solvePart).not.toHaveBeenCalled()
 })
 

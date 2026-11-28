@@ -51,7 +51,9 @@ const markerText = computed(() => (result.value ? safetyMarkerLabel(result.value
 const currentDeformation = computed(() => {
   const value = result.value
   return value?.fields
-    ? deformationScale(value.mesh.positions, value.fields.displacement, p.scale)
+    ? p.largeRotation
+      ? p.scale
+      : deformationScale(value.mesh.positions, value.fields.displacement, p.scale)
     : 0
 })
 
@@ -154,6 +156,7 @@ watch(
       p.field,
       p.bands,
       p.scale,
+      p.largeRotation,
       p.volumeMesh,
       p.rotation,
       p.slice.on,
