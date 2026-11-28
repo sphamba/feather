@@ -680,7 +680,7 @@ impl Part {
             }
         };
         self.refine_backup = None;
-        let (solution, post, load_fraction, max_strain, note) = match solution {
+        let (solution, post, load_fraction, max_strain, note, tet_quadrature) = match solution {
             CompletedSolve::Linear(solution) => {
                 let post = if let Some(regions) = &regions {
                     post_process_skin(
@@ -700,7 +700,7 @@ impl Part {
                         [material[0], material[1], material[2]],
                     )
                 };
-                (solution, post, 1.0, 0.0, None)
+                (solution, post, 1.0, 0.0, None, None)
             }
             CompletedSolve::Nonlinear(solution) => {
                 let crate::fem::nonlinear::NonlinearSolution {
@@ -722,7 +722,14 @@ impl Part {
                     &tet_quadrature,
                     &skin_quadrature,
                 );
-                (contact, post, load_fraction, max_strain, note)
+                (
+                    contact,
+                    post,
+                    load_fraction,
+                    max_strain,
+                    note,
+                    Some(tet_quadrature),
+                )
             }
         };
         let open_faces = supports
@@ -745,19 +752,18 @@ impl Part {
             projectors,
             ..
         } = solution;
-        if large_rotation {
-            self.h_e = None;
-            self.epsilon_e = None;
-        } else {
-            let unscaled = displacement
-                .iter()
-                .map(|value| value / scale)
-                .collect::<Vec<_>>();
-            let (h_e, epsilon_e) =
-                indicator(fe, &unscaled, [material[0], material[1], material[2]]);
-            self.h_e = Some(h_e);
-            self.epsilon_e = Some(epsilon_e);
-        }
+        let unscaled = displacement
+            .iter()
+            .map(|value| value / scale)
+            .collect::<Vec<_>>();
+        let (h_e, epsilon_e) = indicator(
+            fe,
+            &unscaled,
+            [material[0], material[1], material[2]],
+            tet_quadrature.as_deref(),
+        );
+        self.h_e = Some(h_e);
+        self.epsilon_e = Some(epsilon_e);
         let surface_nodes = generated.map_or_else(
             || VolumeMesh::from_tet10(fe, 0).surface_nodes,
             |mesh| mesh.surface_nodes,
@@ -1083,74 +1089,83 @@ mod tests {
 
     #[test]
     fn scaled_part_solve_returns_surface_fields() {
-        let mut source = fixture(
-            vec![
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [0.0, 0.0, 1.0],
-            ],
-            vec![[0, 1, 2, 3]],
-        );
-        source.boundary_face_ids = vec![0, 1, 2, 3];
-        let geometry = Geometry {
-            mesh: Mesh {
+        for large_rotation in [false, true] {
+            let mut source = fixture(
+                vec![
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                ],
+                vec![[0, 1, 2, 3]],
+            );
+            source.boundary_face_ids = vec![0, 1, 2, 3];
+            let geometry = Geometry {
+                mesh: Mesh {
+                    vertices: vec![],
+                    triangles: vec![],
+                },
+                triangle_face: vec![],
+                faces: vec![],
+                edges: vec![],
                 vertices: vec![],
-                triangles: vec![],
-            },
-            triangle_face: vec![],
-            faces: vec![],
-            edges: vec![],
-            vertices: vec![],
-            smoothed_edges: Default::default(),
-        };
-        let fe = tet10(&source, &geometry, &Bvh::new(&geometry.mesh));
-        let surface_count = VolumeMesh::from_tet10(&fe, 0).surface_positions.len() / 3;
-        let render = geometry.render();
-        let mut part = Part {
-            original: geometry.clone(),
-            geometry,
-            render,
-            bvh: None,
-            fe: Some(fe),
-            h_e: None,
-            epsilon_e: None,
-            refine_backup: None,
-            last_solve: None,
-        };
-        let solution = part
-            .solve(
-                vec![2000.0, 0.3, 0.0],
-                vec![0.0; 3],
-                10.0,
-                vec![0],
-                vec![],
-                vec![],
-                vec![],
-                vec![],
-                vec![3],
-                vec![0],
-                vec![1.0, 0.0, 0.0, 1.0],
-                None,
-                None,
-                None,
-                None,
-            )
-            .unwrap();
-        assert_eq!(solution.deformation().len(), surface_count);
-        assert_eq!(solution.stress().len(), surface_count);
-        assert_eq!(solution.displacement().len(), 3 * surface_count);
-        assert_eq!(solution.volume_displacement().len(), 3 * 10);
-        assert!(solution.displacement().iter().all(|v| v.is_finite()));
-        assert!(solution.stress().iter().all(|v| v.is_finite()));
-        assert!(part.h_e.is_some() && part.epsilon_e.is_some());
-        assert!(solution.max_deformation() > 0.0);
-        assert!(
-            solution
-                .max_deformation_at()
-                .iter()
-                .all(|&value| { value.abs() < 1e-10 || (value.abs() - 10.0).abs() < 1e-10 })
-        );
+                smoothed_edges: Default::default(),
+            };
+            let fe = tet10(&source, &geometry, &Bvh::new(&geometry.mesh));
+            let tet_count = fe.tets.len();
+            let surface_count = VolumeMesh::from_tet10(&fe, 0).surface_positions.len() / 3;
+            let render = geometry.render();
+            let mut part = Part {
+                original: geometry.clone(),
+                geometry,
+                render,
+                bvh: None,
+                fe: Some(fe),
+                h_e: None,
+                epsilon_e: None,
+                refine_backup: None,
+                last_solve: None,
+            };
+            let solution = part
+                .solve(
+                    vec![2000.0, 0.3, 0.0],
+                    vec![0.0; 3],
+                    10.0,
+                    vec![0],
+                    vec![],
+                    vec![],
+                    vec![],
+                    vec![],
+                    vec![3],
+                    vec![0],
+                    vec![1.0, 0.0, 0.0, 1.0],
+                    None,
+                    None,
+                    None,
+                    Some(large_rotation),
+                )
+                .unwrap();
+            assert_eq!(solution.deformation().len(), surface_count);
+            assert_eq!(solution.stress().len(), surface_count);
+            assert_eq!(solution.displacement().len(), 3 * surface_count);
+            assert_eq!(solution.volume_displacement().len(), 3 * 10);
+            assert!(solution.displacement().iter().all(|v| v.is_finite()));
+            assert!(solution.stress().iter().all(|v| v.is_finite()));
+            assert!(part.h_e.is_some() && part.epsilon_e.is_some());
+            let h_e = part.h_e.as_ref().unwrap();
+            let epsilon_e = part.epsilon_e.as_ref().unwrap();
+            assert_eq!(h_e.len(), tet_count);
+            assert_eq!(epsilon_e.len(), tet_count);
+            assert!(h_e.iter().all(|value| value.is_finite()));
+            assert!(epsilon_e.iter().all(|value| value.is_finite()));
+            assert!(solution.max_deformation() > 0.0);
+            assert!(
+                solution
+                    .max_deformation_at()
+                    .iter()
+                    .all(|&value| { value.abs() < 1e-10 || (value.abs() - 10.0).abs() < 1e-10 })
+            );
+        }
     }
 
     #[test]

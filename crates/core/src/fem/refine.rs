@@ -1,5 +1,6 @@
 use crate::fem::elastic::isotropic_d;
 use crate::fem::element::{tet10_det_j, tet10_stresses};
+use crate::fem::nonlinear::{NonlinearQuadratureState, tensor_voigt};
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
 use crate::fem::shape::tet10_values;
 use crate::geometry::Geometry;
@@ -14,6 +15,7 @@ pub fn indicator(
     mesh: &Tet10Mesh,
     displacement: &[f64],
     material: [f64; 3],
+    nonlinear: Option<&[[NonlinearQuadratureState; 4]]>,
 ) -> (Vec<f64>, Vec<f64>) {
     assert_eq!(displacement.len(), 3 * mesh.nodes.len());
     let d = isotropic_d(material[0], material[1]);
@@ -22,11 +24,16 @@ pub fn indicator(
     let stresses: Vec<_> = mesh
         .tets
         .iter()
-        .map(|tet| {
-            let positions: [Point; 10] = tet.map(|node| mesh.nodes[node as usize]);
-            let local: [f64; 30] =
-                std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
-            tet10_stresses(&positions, &d, &local)
+        .enumerate()
+        .map(|(index, tet)| {
+            if let Some(quadrature) = nonlinear {
+                quadrature[index].map(|state| tensor_voigt(state.cauchy))
+            } else {
+                let positions: [Point; 10] = tet.map(|node| mesh.nodes[node as usize]);
+                let local: [f64; 30] =
+                    std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
+                tet10_stresses(&positions, &d, &local)
+            }
         })
         .collect();
 
@@ -339,7 +346,7 @@ mod tests {
                 ]
             })
             .collect::<Vec<_>>();
-        let (h, error) = indicator(&mesh, &displacement, [2000.0, 0.3, 0.0]);
+        let (h, error) = indicator(&mesh, &displacement, [2000.0, 0.3, 0.0], None);
         assert!((h[0] - (3.0 + 3.0 * 2.0_f64.sqrt()) / 6.0).abs() < 1e-14);
         assert!(error.iter().all(|error| error.abs() < 1e-10), "{error:?}");
 

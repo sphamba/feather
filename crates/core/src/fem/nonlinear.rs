@@ -80,7 +80,7 @@ fn stress_tensor(stress: [f64; 6]) -> [[f64; 3]; 3] {
     ]
 }
 
-fn tensor_voigt(tensor: [[f64; 3]; 3]) -> [f64; 6] {
+pub(crate) fn tensor_voigt(tensor: [[f64; 3]; 3]) -> [f64; 6] {
     [
         tensor[0][0],
         tensor[1][1],
