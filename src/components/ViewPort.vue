@@ -16,6 +16,9 @@ const canvas = useTemplateRef('canvas')
 let viewer: Viewer | undefined
 const marker = ref<{ x: number; y: number; visible: boolean } | null>(null)
 const result = computed(() => p.result as Result | null)
+const displayedMesh = computed(() =>
+  p.step === 4 && result.value ? result.value.mesh : p.volumeMesh,
+)
 const field = computed(() => p.field as ResultField)
 const maximum = computed(() =>
   field.value === 'stress' ? (result.value?.maxVonMises ?? 0) : (result.value?.maxDeformation ?? 0),
@@ -26,7 +29,7 @@ const markerText = computed(() => (result.value ? safetyMarkerLabel(result.value
 function updateResults() {
   const value = result.value
   viewer?.setOpenFaces(p.step === 4 && value ? value.openFaces : [])
-  if (p.step !== 4 || !value?.fields || !p.volumeMesh) {
+  if (p.step !== 4 || !value?.fields) {
     marker.value = null
     viewer?.setResult(null)
     viewer?.setDeformation(0)
@@ -36,9 +39,7 @@ function updateResults() {
   viewer?.setResult(value.fields)
   viewer?.setField(field.value, maximum.value)
   viewer?.setBands(p.bands)
-  viewer?.setDeformation(
-    deformationScale(p.volumeMesh.positions, value.fields.displacement, p.scale),
-  )
+  viewer?.setDeformation(deformationScale(value.mesh.positions, value.fields.displacement, p.scale))
   viewer?.setResultMarker(
     field.value === 'stress' ? value.minSafetyFactorAt : value.maxDeformationAt,
   )
@@ -56,7 +57,7 @@ function updateSupportsAndLoads() {
 onMounted(() => {
   viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position))
   if (p.part) viewer.setMesh(p.part.mesh)
-  viewer.setVolumeMesh(p.volumeMesh)
+  viewer.setVolumeMesh(displayedMesh.value)
   viewer.setShowMeshLines(p.step === 3 && p.showMeshLines)
   viewer.setPicking(p.step === 2)
   viewer.setSelection(p.selection)
@@ -73,10 +74,7 @@ watch(
   (mesh) => mesh && viewer?.setMesh(mesh, p.simplifying),
   { flush: 'sync' },
 )
-watch(
-  () => p.volumeMesh,
-  (mesh) => viewer?.setVolumeMesh(mesh),
-)
+watch(displayedMesh, (mesh) => viewer?.setVolumeMesh(mesh))
 watch(() => [p.step, p.result, p.field, p.bands, p.scale, p.volumeMesh] as const, updateResults)
 watch(
   () => [p.step, p.showMeshLines] as const,

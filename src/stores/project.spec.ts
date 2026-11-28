@@ -415,6 +415,7 @@ it('keeps size checks separate and gates later steps on support checks', async (
   expect(p.canGo(3)).toBe(true)
   expect(p.canGo(4)).toBe(false)
   p.result = {
+    mesh: generatedMesh(),
     stressComponents: new Float32Array(6),
     nodePositions: new Float32Array(3),
     surfaceNodes: new Uint32Array([0]),
@@ -642,6 +643,7 @@ it('builds the flat solve request and converts the solution to file units', asyn
 
 it('computes layer and material failure from axial tension', () => {
   const stress: Parameters<typeof updateSafety>[0] = {
+    mesh: generatedMesh(),
     stressComponents: new Float32Array([0, 0, 40, 0, 0, 0]),
     nodePositions: new Float32Array([1, 2, 3]),
     surfaceNodes: new Uint32Array([0]),
@@ -745,6 +747,7 @@ it('refines with the same setup and keeps the old result until the new solve suc
   const loads = p.loads
   const oldResult = p.result
   const oldMesh = p.volumeMesh
+  expect(oldResult?.mesh).toBe(oldMesh)
   const refinedMesh = { ...generatedMesh(), nodeCount: 8 }
   let finishRefine!: (mesh: GeneratedMesh) => void
   core.refinePart.mockImplementation(
@@ -774,11 +777,13 @@ it('refines with the same setup and keeps the old result until the new solve suc
   await vi.waitFor(() => expect(core.solvePart).toHaveBeenCalledTimes(2))
   expect(p.outdated).toBe(true)
   expect(p.result).toBe(oldResult)
-  expect(p.volumeMesh).toBe(oldMesh)
+  expect(p.result?.mesh).toBe(oldMesh)
+  expect(p.volumeMesh).toBe(refinedMesh)
   finishSolve({ ...solution(), maxDeformation: 8 })
   await request
 
   expect(p.result?.maxDeformation).toBe(8)
+  expect(p.result?.mesh).toBe(refinedMesh)
   expect(p.volumeMesh).toBe(refinedMesh)
   expect(p.outdated).toBe(false)
   expect(p.refinedFrom).toBe(4)

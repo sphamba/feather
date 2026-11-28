@@ -143,6 +143,7 @@ export interface ResultFields {
   stress: Float32Array
 }
 export interface Result {
+  mesh: GeneratedMesh
   stressComponents: Float32Array
   nodePositions: Float32Array
   surfaceNodes: Uint32Array
@@ -473,7 +474,6 @@ export const useProjectStore = defineStore('project', () => {
   const result = ref<Result | null>(null)
   const outdated = ref(false)
   const refinedFrom = ref<number | null>(null)
-  let refinedMesh: GeneratedMesh | null = null
   const field = ref<ResultField>('stress')
   const bands = ref(0)
   const scale = ref(5)
@@ -754,6 +754,7 @@ export const useProjectStore = defineStore('project', () => {
         }
       }
       solve.stage = 'Solve'
+      const mesh = volumeMesh.value!
       const input = makeSolveInput(
         supports.value,
         loads.value,
@@ -777,13 +778,10 @@ export const useProjectStore = defineStore('project', () => {
         displacement[i] = solution.displacement[i]! / input.scale
       const at = (point: [number, number, number]) =>
         point.map((value) => value / input.scale) as [number, number, number]
-      if (refinedMesh) {
-        volumeMesh.value = markRaw(refinedMesh)
-        refinedMesh = null
-      }
       const solved: StressResult = {
+        mesh,
         stressComponents: solution.stressComponents,
-        nodePositions: volumeMesh.value!.linePositions.slice(),
+        nodePositions: mesh.linePositions.slice(),
         surfaceNodes: solution.surfaceNodes,
         maxDeformation: solution.maxDeformation,
         maxDeformationAt: at(solution.maxDeformationAt),
@@ -847,10 +845,10 @@ export const useProjectStore = defineStore('project', () => {
     } finally {
       if (id === meshId) meshing.value = false
     }
-    refinedMesh = mesh
+    volumeMesh.value = markRaw(mesh)
     await runSolve()
-    if (refinedMesh === null) refinedFrom.value = oldNodeCount
-    refinedMesh = null
+    if (solve.stage === 'Done') refinedFrom.value = oldNodeCount
+    else if (result.value) volumeMesh.value = result.value.mesh
   }
 
   function stopSolve() {

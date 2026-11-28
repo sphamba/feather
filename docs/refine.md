@@ -53,7 +53,7 @@ The mesher already accepts `results: Option<&dyn Fn(Point) -> f64>`, which `Size
 | Timeline, "Solve" step     | While a mesh or a solve runs, the summary shows the stage and the percentage ("Generating mesh, 40 %", "Solving, 60 %"), and the step has a busy mark. It shows this on all steps                                                                                                                                                                                 |
 | Timeline, Results step     | The summary is "Outdated" while `outdated` is true                                                                                                                                                                                                                                                                                                                |
 
-- [ ] Mesh of a result (the row above): replace the pending mesh of `refine()` with `result.mesh`.
+- [x] Mesh of a result (the row above): replace the pending mesh of `refine()` with `result.mesh`.
 
 ## 5. Tests
 

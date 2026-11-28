@@ -87,8 +87,8 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
             : 'Makes a finer mesh where the stress changes quickly (about 2 × the nodes), then runs the simulation again.'
         }}
       </p>
-      <p v-if="p.refinedFrom !== null && p.volumeMesh" class="help">
-        Mesh: {{ fmt(p.volumeMesh.nodeCount) }} nodes, was {{ fmt(p.refinedFrom) }} nodes
+      <p v-if="p.refinedFrom !== null && p.result" class="help">
+        Mesh: {{ fmt(p.result.mesh.nodeCount) }} nodes, was {{ fmt(p.refinedFrom) }} nodes
       </p>
     </div>
   </template>
