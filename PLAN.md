@@ -194,7 +194,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 - [ ] Show the von Mises stress (MPa) at the pointer position (probe), with the failure index and the region (wall or infill).
 - [ ] Show the maximum von Mises stress and its position.
 - [ ] Let the user select other fields: displacement magnitude, von Mises stress, equivalent plastic strain.
-- [ ] Add a cut plane to see the stresses inside the part (walls and infill).
+- [ ] Add a cut plane to see the stresses inside the part (walls and infill). The user drags the plane in the 3D view and can swap the visible side. The plan is in `docs/slice.md`.
 - [ ] Add a load step slider and an animation from zero load to full load.
 - [ ] Show the undeformed shape as a ghost outline.
 
