@@ -213,6 +213,14 @@ it('fits the plate preview to the part with a margin and follows new part bounds
   expect(camera.pitch).toBe(-0.3)
 })
 
+it('clips with the same warped position used for the surface draw', () => {
+  const vertex = readFileSync('src/viewer/shaders/mesh.vert.glsl', 'utf8')
+  const fragment = readFileSync('src/viewer/shaders/mesh.frag.glsl', 'utf8')
+  expect(vertex).toContain('vClipPosition = position + uDeformation * displacement;')
+  expect(vertex).toContain('vec4(vClipPosition, 1.0)')
+  expect(fragment).toContain('dot(vClipPosition, uClip.xyz)')
+})
+
 it('sets the clip plane in the part frame and flips its sign with Swap side', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', vi.fn<() => void>())
@@ -554,8 +562,14 @@ it('warps slice caps with permanent displacement only for plastic deformation', 
   }
   const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])
   const tets = new Uint32Array([0, 1, 2, 3, 0, 0, 0, 0, 0, 0])
-  const volumeDisplacement = new Float32Array(12).fill(10)
-  const volumePermanentDisplacement = new Float32Array(12).fill(1)
+  const volumeDisplacement = new Float32Array(12)
+  const volumePermanentDisplacement = new Float32Array(12)
+  for (let node = 0; node < 4; node++) {
+    volumeDisplacement[node * 3] = 10
+    volumeDisplacement[node * 3 + 1] = 10
+    volumePermanentDisplacement[node * 3] = 1
+    volumePermanentDisplacement[node * 3 + 1] = 1
+  }
   const volumePlasticStrain = new Float32Array([0.1, 0.2, 0.3, 0.4])
   const stressComponents = new Float32Array(24)
   const result = {
@@ -599,7 +613,7 @@ it('warps slice caps with permanent displacement only for plastic deformation', 
 
   viewer['field'] = 'deformation'
   viewer['updateCap']()
-  const deformation = new Float32Array(4).fill(Math.hypot(10, 10, 10))
+  const deformation = new Float32Array(4).fill(Math.hypot(10, 10))
   expect(gpu.capPositions).toEqual(expected(volumeDisplacement, deformation).positions)
 
   viewer['field'] = 'stress'

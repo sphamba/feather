@@ -62,13 +62,19 @@ describe('sliceCap', () => {
     expect(flipped).toEqual(cap)
   })
 
-  it('moves cap vertices by the interpolated displacement times the scale', () => {
+  it('cuts the warped tetrahedron with interpolated values', () => {
     const displacement = new Float32Array(30)
-    displacement.set([2, 0, 0], 3)
-    displacement.set([0, 4, 0], 6)
-    displacement.set([0, 0, 6], 9)
-    const cap = sliceCap(positions, tets, values, displacement, [1 / 6, 1 / 6, 1 / 6], [1, 1, 1], 2)
-    expect(Array.from(cap.positions)).toEqual([2.5, 0, 0, 0, 4.5, 0, 0, 0, 6.5])
+    for (let node = 0; node < 4; node++) displacement[node * 3] = 1
+    const cap = sliceCap(positions, tets, values, displacement, [1.5, 0, 0], [1, 0, 0], 1)
+    expect(Array.from(cap.positions)).toEqual([1.5, 0, 0, 1.5, 0.5, 0, 1.5, 0, 0.5])
+    expect(Array.from(cap.values)).toEqual([1, 3, 4])
+  })
+
+  it('keeps the cap triangle when the plane goes through a tet node', () => {
+    const onPlane = new Float32Array([0, 0, 0, 1, 0, 0, -1, 1, 0, -1, 0, 1])
+    const cap = sliceCap(onPlane, tets, values, new Float32Array(12), [0, 0, 0], [1, 0, 0], 0)
+    expect(Array.from(cap.positions)).toEqual([0, 0, 0, 0, 0.5, 0, 0, 0, 0.5])
+    expect(Array.from(cap.values)).toEqual([0, 3, 4])
   })
 })
 

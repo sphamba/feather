@@ -20,46 +20,42 @@ export function sliceCap(
 
   for (let tet = 0; tet + 9 < tets.length; tet += 10) {
     const corners = [0, 1, 2, 3].map((corner) => tets[tet + corner]!)
-    const distances = corners.map((node) =>
-      n.reduce(
-        (sum, component, axis) => sum + component * (positions[node * 3 + axis]! - origin[axis]!),
-        0,
-      ),
+    const points = corners.map((node) =>
+      [0, 1, 2].map((axis) => positions[node * 3 + axis]! + scale * displacement[node * 3 + axis]!),
+    )
+    const distances = points.map((point) =>
+      n.reduce((sum, component, axis) => sum + component * (point[axis]! - origin[axis]!), 0),
     )
     const polygon: number[] = []
-    const planePolygon: number[] = []
     const polygonValues: number[] = []
+    for (let corner = 0; corner < 4; corner++) {
+      if (distances[corner] !== 0) continue
+      polygon.push(...points[corner]!)
+      polygonValues.push(values[corners[corner]!]!)
+    }
     for (let a = 0; a < 4; a++) {
       for (let b = a + 1; b < 4; b++) {
         const da = distances[a]!
         const db = distances[b]!
         if (da * db >= 0) continue
-        const from = corners[a]!
-        const to = corners[b]!
+        const from = points[a]!
+        const to = points[b]!
         const t = da / (da - db)
-        for (let axis = 0; axis < 3; axis++) {
-          const position =
-            positions[from * 3 + axis]! +
-            t * (positions[to * 3 + axis]! - positions[from * 3 + axis]!)
-          const move =
-            displacement[from * 3 + axis]! +
-            t * (displacement[to * 3 + axis]! - displacement[from * 3 + axis]!)
-          planePolygon.push(position)
-          polygon.push(position + scale * move)
-        }
-        polygonValues.push(values[from]! + t * (values[to]! - values[from]!))
+        for (let axis = 0; axis < 3; axis++)
+          polygon.push(from[axis]! + t * (to[axis]! - from[axis]!))
+        polygonValues.push(values[corners[a]!]! + t * (values[corners[b]!]! - values[corners[a]!]!))
       }
     }
     const cuts = polygonValues.length
     if (cuts !== 3 && cuts !== 4) continue
     const order = cuts === 3 ? [0, 1, 2] : [0, 1, 3, 2]
-    const ux = planePolygon[3]! - planePolygon[0]!
-    const uy = planePolygon[4]! - planePolygon[1]!
-    const uz = planePolygon[5]! - planePolygon[2]!
+    const ux = polygon[3]! - polygon[0]!
+    const uy = polygon[4]! - polygon[1]!
+    const uz = polygon[5]! - polygon[2]!
     const last = (order.length - 1) * 3
-    const vx = planePolygon[last]! - planePolygon[0]!
-    const vy = planePolygon[last + 1]! - planePolygon[1]!
-    const vz = planePolygon[last + 2]! - planePolygon[2]!
+    const vx = polygon[last]! - polygon[0]!
+    const vy = polygon[last + 1]! - polygon[1]!
+    const vz = polygon[last + 2]! - polygon[2]!
     const facing =
       (uy * vz - uz * vy) * n[0]! + (uz * vx - ux * vz) * n[1]! + (ux * vy - uy * vx) * n[2]!
     if (facing < 0) order.reverse()

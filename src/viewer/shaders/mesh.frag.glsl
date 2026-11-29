@@ -3,6 +3,7 @@ precision highp float;
 precision highp int;
 in vec3 vNormal;
 in vec3 vPosition;
+in vec3 vClipPosition;
 in float vScalar;
 flat in uint vEntityId;
 flat in uint vTriangleId;
@@ -76,7 +77,7 @@ bool insideLoadRegion() {
 }
 
 void main() {
-  if (uClipOn && dot(vPosition, uClip.xyz) + uClip.w > 0.0) discard;
+  if (uClipOn && dot(vClipPosition, uClip.xyz) + uClip.w > 0.0) discard;
   vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
   vec3 litNormal = n;
   if (uLayers && !uPlate && !uCap && !uXray) {

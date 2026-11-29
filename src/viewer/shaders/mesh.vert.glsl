@@ -10,6 +10,7 @@ uniform mat4 uProj;
 uniform float uDeformation;
 out vec3 vNormal;
 out vec3 vPosition;
+out vec3 vClipPosition;
 out float vScalar;
 flat out uint vEntityId;
 flat out uint vTriangleId;
@@ -17,8 +18,9 @@ flat out uint vTriangleId;
 void main() {
   vNormal = mat3(uView) * normal;
   vPosition = position;
+  vClipPosition = position + uDeformation * displacement;
   vScalar = scalar;
   vEntityId = faceId;
   vTriangleId = triangleId;
-  gl_Position = uProj * uView * vec4(position + uDeformation * displacement, 1.0);
+  gl_Position = uProj * uView * vec4(vClipPosition, 1.0);
 }
