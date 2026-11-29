@@ -76,13 +76,18 @@ it('shows six presets and one Custom button with the selected pressed state', as
   expect(host.textContent).toContain('Preset source: Custom values')
 })
 
-it('keeps the chart outside the closed disclosure and visible when it opens', async () => {
+it('keeps the source, chart and solid filament notice inside the disclosure', async () => {
   const { host } = render()
   const details = host.querySelector<HTMLDetailsElement>('details.material-fields')!
   const chart = host.querySelector('.material-chart')!
+  const help = [...host.querySelectorAll('.help')]
+  const source = help.find((item) => item.textContent?.startsWith('Preset source:'))!
+  const notice = help.find((item) => item.textContent?.includes('Solid filament model.'))!
+  const selectedNote = help.find((item) => item.textContent?.startsWith('PLA:'))!
 
   expect(details.open).toBe(false)
-  expect(details.contains(chart)).toBe(false)
+  for (const item of [source, chart, notice]) expect(details.contains(item)).toBe(true)
+  expect(details.contains(selectedNote)).toBe(false)
   expect(chart.querySelector('svg')).not.toBeNull()
   expect(chart.textContent).toContain('Solver model')
   expect(chart.textContent).toContain('Strength XY')
@@ -94,7 +99,7 @@ it('keeps the chart outside the closed disclosure and visible when it opens', as
 
   expect(details.open).toBe(true)
   expect(host.querySelector('.material-chart')).toBe(chart)
-  expect(host.textContent).toContain('Plasticity switch in the Solve step')
+  expect(notice.textContent).toContain('Plasticity switch in the Solve step')
 })
 
 it('shows all seven fields with units, ranges and the Plasticity hint', () => {

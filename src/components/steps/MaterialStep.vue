@@ -205,16 +205,15 @@ watch(
       </button>
     </div>
     <p class="help">{{ p.filament }}: {{ selected?.note }}</p>
-    <p class="help">Preset source: {{ selected?.source }}</p>
-
-    <LineChart class="material-chart" v-bind="chart" />
-    <p class="help">
-      Solid filament model. Infill is not included. The plastic branch is used only when the
-      Plasticity switch in the Solve step is on.
-    </p>
 
     <details class="material-fields">
       <summary>Material values</summary>
+      <p class="help">Preset source: {{ selected?.source }}</p>
+      <LineChart class="material-chart" v-bind="chart" />
+      <p class="help">
+        Solid filament model. Infill is not included. The plastic branch is used only when the
+        Plasticity switch in the Solve step is on.
+      </p>
       <div class="material-grid">
         <label v-for="field in MATERIAL_FIELDS" :key="field.key">
           <span>{{ field.label }}</span>

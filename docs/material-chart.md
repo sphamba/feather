@@ -112,7 +112,7 @@ The existing `selected` computed searches `FILAMENT_BUTTONS`. The button loop us
 
 ## 3. Layout and fields
 
-Keep the chart in the first Material field, below the filament buttons and the selected material help. Put the disclosure after the chart. Do not put the chart in the disclosure. Do not use the Plasticity switch in a chart or field condition.
+Keep the filament buttons and selected material help in the first Material field. Put the source, chart, solid filament notice and material fields in one disclosure after the selected material help. The disclosure starts closed. Do not use the Plasticity switch in a chart or field condition.
 
 ```vue
 <template>
@@ -129,16 +129,15 @@ Keep the chart in the first Material field, below the filament buttons and the s
       </button>
     </div>
     <p class="help">{{ p.filament }}: {{ selected?.note }}</p>
-    <p class="help">Preset source: {{ selected?.source }}</p>
-
-    <LineChart class="material-chart" v-bind="chart" />
-    <p class="help">
-      Solid filament model. Infill is not included. The plastic branch is used only when the
-      Plasticity switch in the Solve step is on.
-    </p>
 
     <details class="material-fields">
       <summary>Material values</summary>
+      <p class="help">Preset source: {{ selected?.source }}</p>
+      <LineChart class="material-chart" v-bind="chart" />
+      <p class="help">
+        Solid filament model. Infill is not included. The plastic branch is used only when the
+        Plasticity switch in the Solve step is on.
+      </p>
       <div class="material-grid">
         <label v-for="field in MATERIAL_FIELDS" :key="field.key">
           <span>{{ field.label }}</span>
@@ -161,7 +160,7 @@ Keep the chart in the first Material field, below the filament buttons and the s
 </template>
 ```
 
-Keep print direction, infill, and walls unchanged below this field. Use native `details` and `summary`. With no `open` attribute, the fields start closed each time the component mounts. The chart stays visible when the disclosure opens or closes. The disclosure does not need store state.
+Keep print direction, infill, and walls unchanged below this field. Use native `details` and `summary`. With no `open` attribute, all disclosure content starts closed each time the component mounts. The disclosure does not need store state.
 
 ### 3.1 Input limits
 
@@ -473,22 +472,23 @@ Use the existing Vitest, Vue `createApp`, and Pinia patterns. Add no test depend
 | `src/components/LineChart.spec.ts`          | Mount with a mocked `ResizeObserver`. Check linear and log coordinates, the one-value log domain, grid and tick count, line dashes, horizontal labels, marker title and attributes, series key, accessible label, and observer disconnect. Check that the linear-only line is clipped without clipping markers                                                                                                                                                                                                          |
 | `src/components/ConvergenceChart.spec.ts`   | Keep the current file and expectations. It must pass unchanged after the refactor                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `src/stores/project.spec.ts`                | Check preset reset of all seven fields. Check first edit copies every preset value into Custom and changes one value. Check later Custom edits do not copy again. Check a preset round trip retains Custom until an edit from that preset replaces the cache. Check solve input `[E, nu, density × 1e-12, yield, hardening]` and self-weight use active Custom values. Check every field clears result, study, and buckling with no `askConfirm`, while the mesh stays. Check print direction still recalculates safety |
-| `src/components/steps/MaterialStep.spec.ts` | Stub the existing viewer and `LineChart` where geometry is not under test. Check seven filament buttons and Custom pressed state. Check chart visibility with the disclosure closed and opened. Check all seven labels, units, ranges, and the Plasticity hint. Check valid edits call `editMaterial`. Check `nu = 0.5`, blank input, and out-of-range input restore the old value and do not call the action. Check preset selection restores fields                                                                   |
+| `src/components/steps/MaterialStep.spec.ts` | Stub the existing viewer and `LineChart` where geometry is not under test. Check seven filament buttons and Custom pressed state. Check that the source, chart and solid filament notice are in the disclosure. Check that the disclosure starts closed. Check all seven labels, units, ranges, and the Plasticity hint. Check valid edits call `editMaterial`. Check `nu = 0.5`, blank input, and out-of-range input restore the old value and do not call the action. Check preset selection restores fields          |
 | Existing full suite                         | Replace the old strength-edit live-result expectation with the new clear-result rule. Keep the `goTo` dialog tests and all other solve tests                                                                                                                                                                                                                                                                                                                                                                            |
 
 For the chart helper, include one table-driven strength case for `strengthXY > strengthZ`, one for `strengthZ > strengthXY`, and one for equal strengths. Assert `1.5 max(εy, εS)` before tick rounding, not only the presence of SVG elements.
 
 Do a manual browser check after the unit tests.
 
-| View                                     | Check                                                                                                                               |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Material step, disclosure closed         | Buttons, selected note, source, full chart, line key, strength labels, yield label, and hint are visible without opening the fields |
-| PLA preset                               | The model has the initial slope 2900 MPa, yields at 45 MPa, and continues with slope `2900 × 20 / 2920` MPa                         |
-| Custom with `H = 0` below both strengths | The model is horizontal after yield and does not cross either strength line                                                         |
-| Custom with yield above both strengths   | Both strength lines and the yield marker are in the plot                                                                            |
-| 430 px sidebar and narrow mobile panel   | No horizontal chart or field overflow occurs. All disclosure controls remain available by keyboard                                  |
-| Solve step with Plasticity off and on    | The Material chart does not change. Only the hint explains when the solver uses the plastic branch                                  |
-| Convergence dialog                       | The chart, marker sizes, text, summary, verdict, and hidden table have no visible change                                            |
+| View                                     | Check                                                                                                                |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Material step, disclosure closed         | The buttons, selected note and disclosure summary are visible. The source, chart and fields are not visible          |
+| Material step, disclosure open           | The source, full chart, line key, strength labels, yield label, solid filament hint and all seven fields are visible |
+| PLA preset                               | The model has the initial slope 2900 MPa, yields at 45 MPa, and continues with slope `2900 × 20 / 2920` MPa          |
+| Custom with `H = 0` below both strengths | The model is horizontal after yield and does not cross either strength line                                          |
+| Custom with yield above both strengths   | Both strength lines and the yield marker are in the plot                                                             |
+| 430 px sidebar and narrow mobile panel   | No horizontal chart or field overflow occurs. All disclosure controls remain available by keyboard                   |
+| Solve step with Plasticity off and on    | The Material chart does not change. Only the hint explains when the solver uses the plastic branch                   |
+| Convergence dialog                       | The chart, marker sizes, text, summary, verdict, and hidden table have no visible change                             |
 
 ## 8. Implementation waves
 
