@@ -1,0 +1,78 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createApp, type App } from 'vue'
+import { useProjectStore } from '@/stores/project'
+import StepSection from './StepSection.vue'
+
+vi.mock('./steps/PartStep.vue', () => ({
+  default: { template: '<div data-panel="part" />' },
+}))
+vi.mock('./steps/MaterialStep.vue', () => ({
+  default: { template: '<div data-panel="material" />' },
+}))
+vi.mock('./steps/SupportsStep.vue', () => ({
+  default: { template: '<div data-panel="supports" />' },
+}))
+vi.mock('./steps/SolveStep.vue', () => ({
+  default: { template: '<div data-panel="solve" />' },
+}))
+vi.mock('./steps/ResultsStep.vue', () => ({
+  default: { template: '<div data-panel="results" />' },
+}))
+
+const mounted: { app: App; host: HTMLElement }[] = []
+
+afterEach(() => {
+  for (const { app, host } of mounted) {
+    app.unmount()
+    host.remove()
+  }
+  mounted.length = 0
+})
+
+function mountSection(setup: (p: ReturnType<typeof useProjectStore>) => void) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  setup(p)
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(StepSection, { picking: false })
+  mounted.push({ app, host })
+  app.use(pinia)
+  app.mount(host)
+  return host
+}
+
+it('shows the full step title, existing help, and only the current panel', () => {
+  const host = mountSection((p) => {
+    p.step = 1
+  })
+
+  expect(host.querySelector('h2')!.textContent).toBe('2. Material & print')
+  expect(host.querySelector('.lead')!.textContent).toBe(
+    'Filament and slicer settings. Layers are weaker than lines.',
+  )
+  expect(host.querySelectorAll('[data-panel]')).toHaveLength(1)
+  expect(host.querySelector('[data-panel="material"]')).not.toBeNull()
+})
+
+it('shows the solve percentage status', () => {
+  const host = mountSection((p) => {
+    p.step = 3
+    p.solve.running = true
+    p.solve.progress = 0.426
+  })
+
+  expect(host.querySelector('[role="status"]')!.textContent).toBe('Solving, 43 %')
+})
+
+it('shows the Results outdated status', () => {
+  const host = mountSection((p) => {
+    p.step = 4
+    p.outdated = true
+  })
+
+  expect(host.querySelector('[role="status"]')!.textContent).toBe(
+    'Outdated: a new simulation is in progress.',
+  )
+})

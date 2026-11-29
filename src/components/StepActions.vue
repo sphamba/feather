@@ -1,0 +1,99 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useProjectStore } from '@/stores/project'
+
+withDefaults(defineProps<{ picking?: boolean; peek?: boolean }>(), {
+  picking: false,
+  peek: false,
+})
+const emit = defineEmits<{ donePicking: [] }>()
+const p = useProjectStore()
+const running = computed(() => p.solve.running || p.bucklingCheck.running)
+const active = computed(() => (p.bucklingCheck.running ? p.bucklingCheck : p.solve))
+const percent = computed(() => Math.round(active.value.progress * 100))
+const runDisabled = computed(
+  () => !p.canSolve || p.meshing || p.solve.running || p.bucklingCheck.running,
+)
+
+function stop() {
+  if (p.bucklingCheck.running) p.stopBuckling()
+  else p.stopSolve()
+}
+</script>
+
+<template>
+  <div class="step-actions">
+    <button v-if="picking" class="btn go done-picking" @click="emit('donePicking')">
+      Done picking
+    </button>
+    <template v-else>
+      <button v-if="p.step > 0 && !(peek && running)" class="btn ghost" @click="p.goTo(p.step - 1)">
+        Back
+      </button>
+      <button
+        v-if="p.step < 3"
+        class="btn next"
+        :disabled="!p.canGo(p.step + 1)"
+        @click="p.goTo(p.step + 1)"
+      >
+        Next
+      </button>
+      <template v-else-if="p.step === 3">
+        <button class="btn go" :disabled="runDisabled" @click="p.runSolve()">Run simulation</button>
+        <button v-if="running" class="btn ghost" @click="stop">Stop</button>
+        <p v-if="running" class="run-status">{{ active.stage }}, {{ percent }} %</p>
+        <div
+          v-if="running"
+          class="run-progress"
+          role="progressbar"
+          :aria-valuenow="percent"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-label="p.bucklingCheck.running ? 'Buckling progress' : 'Solve progress'"
+        >
+          <i :style="{ width: `${percent}%` }" />
+        </div>
+      </template>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.step-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 24px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.next,
+.done-picking {
+  margin-left: auto;
+}
+.run-status {
+  flex-basis: 100%;
+  order: 3;
+  color: var(--muted);
+  font-size: 13px;
+}
+.run-progress {
+  flex-basis: 100%;
+  order: 4;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--soft);
+}
+.run-progress i {
+  display: block;
+  height: 100%;
+  background: var(--filament);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .run-progress i {
+    transition: width 240ms ease-out;
+  }
+}
+</style>
