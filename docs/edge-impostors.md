@@ -482,3 +482,14 @@ gl.depthFunc(GL.LEQUAL)
 ```
 
 The measured border pixel now has `(108, 117, 126, 255)` in the drawing buffer. Its alpha is 255 above the opaque face. An adjacent lower border pixel has `(132, 141, 150, 255)`. The color changes over about 1 px, with 256 possible alpha levels instead of 4 sample-coverage levels.
+
+## 8. Hidden bounding box size lines
+
+The Part step draws its three size lines in the SVG overlay. This path has no part depth. Move only these lines to the existing capsule impostor program.
+
+Plan:
+
+1. Upload the six line endpoints in the usage frame to a small dynamic buffer. Draw three instanced capsule quads only in the Part step.
+2. Keep depth writes off. Draw with `GREATER` depth and alpha 0.3, then with `LEQUAL` depth and alpha 1. Restore `LESS` depth. Use premultiplied alpha blending and the exact capsule depth. Use a flat color and a 3 CSS px width, multiplied by the device pixel ratio.
+3. Keep the size text labels in the SVG overlay. Remove only the SVG line elements and their style. Do not change the normal edge impostors, vertex impostors or slice passes. Clear the flat color after the size lines.
+4. Test the buffer data, the two pass states and the restored state. Compare before and after screenshots with a part in front of a size line. Compare the line widths and colors.
