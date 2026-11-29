@@ -388,6 +388,7 @@ export class Viewer {
     })
     if (!gl) throw new Error('WebGL2 is not available. The 3D view cannot show the part.')
     this.gl = gl
+    gl.vertexAttribI4ui(5, 0, 0, 0, 0)
     this.programs = {
       mesh: this.program(meshVert, meshFrag),
       pickFace: this.program(meshVert, pickFrag),

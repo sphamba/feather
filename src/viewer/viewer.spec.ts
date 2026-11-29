@@ -9,6 +9,42 @@ const noop = () => undefined
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('initializes the generic triangleId attribute as an unsigned integer', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', () => ({ addEventListener: noop }))
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = noop
+      disconnect = noop
+    },
+  )
+  const { Viewer } = await import('./viewer')
+  const gl = new Proxy(
+    {
+      vertexAttribI4ui: vi.fn<(...args: unknown[]) => void>(),
+      createProgram: () => ({}),
+      createShader: () => ({}),
+      getShaderParameter: () => true,
+      getProgramParameter: (_program: unknown, parameter: unknown) =>
+        parameter === WebGL2RenderingContext.ACTIVE_UNIFORMS ? 0 : true,
+      createVertexArray: () => ({}),
+      createTexture: () => ({}),
+    },
+    { get: (target, key) => Reflect.get(target, key) ?? noop },
+  )
+  const canvas = {
+    getContext: () => gl,
+    addEventListener: noop,
+  } as unknown as HTMLCanvasElement
+
+  const viewer = new Viewer(canvas, noop, noop)
+
+  expect(gl.vertexAttribI4ui).toHaveBeenCalledOnce()
+  expect(gl.vertexAttribI4ui).toHaveBeenCalledWith(5, 0, 0, 0, 0)
+  viewer.dispose()
+})
+
 it('copies highlights and uploads fixed, resting and load state bits', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', vi.fn<() => void>())
