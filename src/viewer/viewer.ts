@@ -1416,11 +1416,10 @@ export class Viewer {
       gl.depthFunc(GL.LESS)
     }
     if (!this.options.plate) {
-      gl.disable(GL.BLEND)
+      gl.enable(GL.BLEND)
       gl.depthMask(true)
       gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
       gl.depthFunc(GL.LEQUAL)
-      gl.enable(GL.SAMPLE_ALPHA_TO_COVERAGE)
       u = use(p.edge, { uEntityState: this.entityTexture! })
       gl.uniform1i(u.uXray!, 0)
       gl.uniformMatrix4fv(u.uView!, false, partView)

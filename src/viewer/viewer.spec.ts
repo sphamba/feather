@@ -235,6 +235,10 @@ it('uses analytic capsule and sphere coverage with exact depth and preserves arr
   expect(common).toContain('gl_FragDepth = 0.5 * clip.z / clip.w + 0.5')
   expect(edgeFragment).toContain('capsuleHit(origin, direction, vA, vB, vRadius)')
   expect(vertexFragment).toContain('sphereHit(origin, direction, vA, vRadius)')
+  expect(edgeFragment).toContain('float opacity = (uXray ? 0.35 : 1.0) * alpha;')
+  expect(vertexFragment).toContain('float opacity = (uXray ? 0.35 : 1.0) * alpha;')
+  expect(edgeFragment).toContain('color = vec4(rgb * opacity, opacity);')
+  expect(vertexFragment).toContain('color = vec4(rgb * opacity, opacity);')
   expect(pickFragment).toContain('writeHitDepth(surface)')
   expect(edgeVertex).not.toContain('gl_Position.z -=')
   expect(vertexShader).not.toContain('uPickOffset')
@@ -337,6 +341,7 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
   const states: [string, unknown][] = []
   const inverseMatrices: unknown[] = []
   const draws: unknown[][] = []
+  const instancedStates: unknown[][] = []
   let vao: unknown
   let color: number[] = []
   let depth: unknown
@@ -366,6 +371,8 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
         if (value === GL.SAMPLE_ALPHA_TO_COVERAGE) states.push(['coverage', false])
       },
       lineWidth: (value: unknown) => (width = value),
+      drawArraysInstanced: () =>
+        instancedStates.push([[...blend], blended, states.map((state) => [...state])]),
       drawArrays: (mode: unknown, first: unknown, count: unknown) =>
         draws.push([
           vao,
@@ -414,10 +421,17 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
   viewer['draw']()
 
   expect(offsets).toEqual([[1, 1]])
+  expect(instancedStates[0]).toEqual([
+    [GL.ONE, GL.ONE_MINUS_SRC_ALPHA],
+    true,
+    [
+      ['mask', false],
+      ['mask', true],
+    ],
+  ])
   expect(states).toEqual([
     ['mask', false],
     ['mask', true],
-    ['coverage', true],
     ['coverage', false],
     ['mask', false],
     ['mask', true],

@@ -35,6 +35,6 @@ void main() {
     : vec3(0.2, 0.65, 0.95);
   vec3 base = baseState == 0u ? vec3(0.3, 0.34, 0.38) : tint;
   vec3 rgb = uXray ? tint : base;
-  float opacity = 0.35 * alpha;
-  color = uXray ? vec4(rgb * opacity, opacity) : vec4(rgb, alpha);
+  float opacity = (uXray ? 0.35 : 1.0) * alpha;
+  color = vec4(rgb * opacity, opacity);
 }
