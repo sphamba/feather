@@ -92,6 +92,33 @@ impl SizeField {
                 }
             }
         };
+        let mut feature_ends = vec![0_usize; mesh.vertices.len()];
+        let mut same_face_ends = vec![0_usize; mesh.vertices.len()];
+        for edge in &geometry.edges {
+            if edge.points.first() == edge.points.last() {
+                continue;
+            }
+            for &point in [edge.points.first().unwrap(), edge.points.last().unwrap()] {
+                feature_ends[point as usize] += 1;
+                if edge.faces.len() == 2 && edge.faces[0] == edge.faces[1] {
+                    same_face_ends[point as usize] += 1;
+                }
+            }
+        }
+        for (point, &ends) in same_face_ends.iter().enumerate() {
+            if ends != 1 || feature_ends[point] != 1 {
+                continue;
+            }
+            // The free end of a sharp edge inside one face retains nearby source sampling.
+            let shortest = mesh
+                .triangles
+                .iter()
+                .filter(|tri| tri.contains(&(point as u32)))
+                .flat_map(|tri| [[tri[0], tri[1]], [tri[1], tri[2]], [tri[2], tri[0]]])
+                .map(|[a, b]| dot(sub(p(a), p(b)), sub(p(a), p(b))).sqrt())
+                .fold(f64::INFINITY, f64::min);
+            deposit(p(point as u32), shortest);
+        }
         for (t, &tri) in mesh.triangles.iter().enumerate() {
             let points = tri.map(p);
             let steps = [

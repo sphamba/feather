@@ -56,6 +56,7 @@ function toSolution(solution: Solution): SolutionData {
       loadFraction: solution.loadFraction,
       maxStrain: solution.maxStrain,
       note: solution.note,
+      warnings: solution.warnings,
       deformationGradients: solution.deformationGradients,
       coreDeformationGradients: solution.coreDeformationGradients,
     }

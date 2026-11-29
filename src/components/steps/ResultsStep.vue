@@ -210,6 +210,9 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       <p v-if="p.result.loadFraction < 1" class="help" role="status">
         {{ p.result.note ?? `The result is at ${fmt(p.result.loadFraction * 100)} % of the load` }}
       </p>
+      <ul v-if="p.result.warnings.length" class="warnings" aria-label="Mesh warnings">
+        <li v-for="warning in p.result.warnings" :key="warning">{{ warning }}</li>
+      </ul>
       <dl class="stats">
         <div>
           <dt>Maximum deformation</dt>
@@ -328,6 +331,13 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
 .buckling-result {
   margin: 0;
   font-size: 14px;
+}
+.warnings {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
 }
 .bar {
   height: 8px;

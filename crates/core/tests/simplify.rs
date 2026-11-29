@@ -219,6 +219,13 @@ fn close_edges_remove_thin_chamfer() {
 }
 
 #[test]
+fn thin_chamfer_original_meshes() {
+    let original = thin_chamfer_cube();
+    let mesh = make_mesh(&original, &Params::default(), None, &mut |_, _| {}).unwrap();
+    check_mesh("thin_chamfer_cube original", &original, &mesh);
+}
+
+#[test]
 fn small_hole_only_changes_face_ids() {
     let original = plate_with_hole();
     assert!(
@@ -306,17 +313,6 @@ fn bracket_simplifies_and_meshes() {
             simplified.vertices.len(),
             triangle_quality(&simplified)
         );
-        if size == 0.1 {
-            match feather_core::mesh::mesh(&simplified, &Params::default(), None, &mut |_, _| {}) {
-                Err(error) => assert_eq!(
-                    error.to_string(),
-                    "the mesh has no elements. Use a smaller simplification size"
-                ),
-                Ok(mesh) => panic!("expected no elements, got {} tets", mesh.tets.len()),
-            }
-            eprintln!("bracket size {size}: 0 tets, expected no-elements error");
-            continue;
-        }
         let after = bracket_mesh(&simplified);
         assert!(!after.tets.is_empty());
         eprintln!("bracket size {size}: {} tets", after.tets.len());
@@ -686,9 +682,9 @@ fn asset(name: &str) -> &'static [u8] {
     }
 }
 
-// Run: CARGO_TARGET_DIR=/home/phamba/repos/feather/target-sm cargo test --release --test simplify exhaustive_diagnostics -- --ignored --nocapture
+// Run: CARGO_TARGET_DIR=/home/phamba/repos/feather/target-mr cargo test --release --test simplify exhaustive_diagnostics -- --ignored --nocapture
 #[test]
-#[ignore = "release diagnostics: bracket 0.1 no elements, teardrop volume over 1%, thin-chamfer original no elements, thin-wall post-separation quality"]
+#[ignore = "release diagnostics include large meshes"]
 fn exhaustive_diagnostics() {
     let mut cases = Vec::new();
     for name in [

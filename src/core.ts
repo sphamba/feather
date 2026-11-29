@@ -43,6 +43,7 @@ export interface SolutionData {
   loadFraction: number
   maxStrain: number
   note?: string
+  warnings: string[]
   deformationGradients?: Float32Array
   coreDeformationGradients?: Float32Array
 }

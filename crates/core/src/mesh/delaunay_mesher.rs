@@ -1,6 +1,6 @@
 //! Bottom-up Delaunay volume mesh generation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::features::{FeatureError, check, delaunay_feature_nodes};
 use super::size::SizeField;
@@ -12,6 +12,58 @@ use crate::geometry::bvh::Bvh;
 fn triangle_key(mut triangle: [u32; 3]) -> [u32; 3] {
     triangle.sort_unstable();
     triangle
+}
+
+fn usable_retry(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh, theta: f64) -> bool {
+    if mesh.tets.is_empty()
+        || mesh
+            .tets
+            .iter()
+            .any(|tet| volume(tet.map(|node| mesh.nodes[node as usize])) <= 0.0)
+    {
+        return false;
+    }
+    let report = quality::report(&mesh.nodes, &mesh.tets);
+    if report.min_dihedral <= theta
+        || report.max_dihedral >= 180.0 - theta
+        || !report.min_dihedral.is_finite()
+        || !report.max_dihedral.is_finite()
+    {
+        return false;
+    }
+    let stl_volume: f64 = geometry
+        .mesh
+        .triangles
+        .iter()
+        .map(|triangle| {
+            let [a, b, c] = triangle.map(|node| geometry.mesh.vertices[node as usize]);
+            volume([[0.0; 3], a, b, c]) / 6.0
+        })
+        .sum();
+    if (report.volume - stl_volume).abs() > 0.01 * stl_volume.abs() {
+        return false;
+    }
+    let boundary = boundary_triangles(&mesh.tets);
+    if boundary.len() != mesh.boundary_face_ids.len() {
+        return false;
+    }
+    let present: BTreeSet<_> = mesh.boundary_face_ids.iter().copied().collect();
+    if (0..geometry.faces.len() as u32).any(|face| !present.contains(&face)) {
+        return false;
+    }
+    boundary
+        .iter()
+        .zip(&mesh.boundary_face_ids)
+        .all(|(tri, id)| {
+            let center = [0, 1, 2].map(|axis| {
+                tri.iter()
+                    .map(|&node| mesh.nodes[node as usize][axis])
+                    .sum::<f64>()
+                    / 3.0
+            });
+            let closest = bvh.closest(&geometry.mesh, center);
+            geometry.triangle_face.get(closest.2 as usize) == Some(id)
+        })
 }
 
 /// Runs the single-pass Delaunay pipeline from docs/mesh_delaunay.md.
@@ -58,8 +110,31 @@ pub fn mesh(
     let max_steiner = params
         .max_steiner_factor
         .saturating_mul(surface.nodes.len());
+    let retry_surface = surface::SurfaceMesh {
+        nodes: surface.nodes.clone(),
+        locks: surface.locks.clone(),
+        triangles: surface.triangles.clone(),
+        face_ids: surface.face_ids.clone(),
+    };
     let recovered = recover::recover(surface, geometry, &bvh, max_steiner);
+    // Retry a clean flat-hull failure. Do not repeat a divergent split sequence.
+    let recovered = if recovered.tets.is_empty() && recovered.warnings.len() == 2 {
+        recover::recover_with_enclosure(retry_surface, geometry, &bvh, max_steiner, 16.0)
+    } else {
+        recovered
+    };
     progress("boundary recovery", 1);
+    if recovered.tets.is_empty() {
+        let mesh = super::octree_mesh(geometry, params, results, progress)?;
+        if mesh.tets.is_empty() {
+            return Err(FeatureError::NoElements {
+                boundary_recovered: false,
+                missing_edges: recovered.missing_edges,
+                missing_faces: recovered.missing_faces,
+            });
+        }
+        return Ok(mesh);
+    }
     let mut refined = refine::refine(
         recovered,
         |p| size.at(p),
@@ -84,7 +159,11 @@ pub fn mesh(
     progress("feature separation", 1);
 
     if refined.tets.is_empty() {
-        return Err(FeatureError::NoElements);
+        return Err(FeatureError::NoElements {
+            boundary_recovered: true,
+            missing_edges: 0,
+            missing_faces: 0,
+        });
     }
     let mut face_ids = BTreeMap::new();
     for (&triangle, &id) in refined.boundary.iter().zip(&refined.face_ids) {
@@ -130,6 +209,15 @@ pub fn mesh(
     )
     .unwrap_or(0);
     if bad_dihedral > 0 {
+        let retry_params = Params {
+            graded_surface: true,
+            ..params.clone()
+        };
+        if let Ok(retry) = super::octree_mesh(geometry, &retry_params, results, progress)
+            && usable_retry(&retry, geometry, &bvh, params.theta_reject)
+        {
+            return Ok(retry);
+        }
         warnings.push(format!(
             "{bad_dihedral} tetrahedra remain outside the dihedral-angle target of {:.1} degrees.",
             params.theta_reject

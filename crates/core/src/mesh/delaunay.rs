@@ -75,6 +75,10 @@ fn spread(x: u64) -> u64 {
 
 impl Delaunay {
     pub fn new(bbox_lo: Point, bbox_hi: Point) -> Self {
+        Self::new_with_enclosure(bbox_lo, bbox_hi, 4.0)
+    }
+
+    pub(crate) fn new_with_enclosure(bbox_lo: Point, bbox_hi: Point, enclosure: f64) -> Self {
         assert!(
             bbox_lo.iter().chain(&bbox_hi).all(|x| x.is_finite()),
             "Delaunay bounding-box coordinates must be finite"
@@ -90,7 +94,7 @@ impl Delaunay {
         );
         let center = [0, 1, 2].map(|k| bbox_lo[k] + (bbox_hi[k] - bbox_lo[k]) / 2.0);
         // Finite enclosing nodes can affect very flat hull tets; symbolic infinite nodes remove this limit.
-        let width = 4.0 * scale;
+        let width = enclosure * scale;
         let nodes = vec![
             center.map(|x| x - width),
             [

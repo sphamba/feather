@@ -174,6 +174,7 @@ pub fn tet10(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh) -> Tet10Mesh {
         },
     )
     .unwrap_or_default();
+    let mut rejected = vec![false; nodes.len()];
     for (node, candidate) in middle_ids.into_iter().zip(candidates) {
         let Some(candidate) = candidate else {
             continue;
@@ -188,6 +189,7 @@ pub fn tet10(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh) -> Tet10Mesh {
         });
         if !valid {
             nodes[node as usize] = middle_nodes[node as usize];
+            rejected[node as usize] = true;
         }
     }
 
@@ -197,7 +199,7 @@ pub fn tet10(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh) -> Tet10Mesh {
         .collect();
     let straight_count = boundary_middle
         .iter()
-        .filter(|&&node| nodes[node as usize] == middle_nodes[node as usize])
+        .filter(|&&node| rejected[node as usize])
         .count();
     let mut warnings = mesh.warnings.clone();
     if straight_count * 100 > boundary_middle.len() {

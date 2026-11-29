@@ -20,7 +20,11 @@ pub struct FeatureSegment {
 pub enum FeatureError {
     OpenEdge(u32),
     NonManifoldEdge(u32),
-    NoElements,
+    NoElements {
+        boundary_recovered: bool,
+        missing_edges: usize,
+        missing_faces: usize,
+    },
 }
 
 impl fmt::Display for FeatureError {
@@ -34,9 +38,20 @@ impl fmt::Display for FeatureError {
                 f,
                 "edge {e} has three or more faces, the part is not manifold. Repair the STL file"
             ),
-            FeatureError::NoElements => {
-                f.write_str("the mesh has no elements. Use a smaller simplification size")
-            }
+            FeatureError::NoElements {
+                boundary_recovered: true,
+                ..
+            } => f.write_str(
+                "Boundary recovery completed, but interior classification produced no elements. Check the STL orientation and self-intersections, then retry with a smaller simplification size",
+            ),
+            FeatureError::NoElements {
+                boundary_recovered: false,
+                missing_edges,
+                missing_faces,
+            } => write!(
+                f,
+                "Boundary recovery left {missing_edges} surface edges and {missing_faces} surface faces missing, so interior classification produced no elements. The alternate mesher also returned no elements. Repair self-intersections or retry with a smaller simplification size",
+            ),
         }
     }
 }

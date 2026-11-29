@@ -25,6 +25,8 @@ pub struct Recovered {
     /// STL face ids aligned with `boundary`.
     pub face_ids: Vec<u32>,
     pub warnings: Vec<String>,
+    pub missing_edges: usize,
+    pub missing_faces: usize,
     pub edge_steiner: usize,
     pub face_steiner: usize,
 }
@@ -579,6 +581,17 @@ pub fn recover(
     recover_with_insertion_hook(surface, geometry, bvh, max_steiner, |_| {})
 }
 
+/// Recovers with a wider finite enclosure for a failed default recovery.
+pub fn recover_with_enclosure(
+    surface: SurfaceMesh,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    max_steiner: usize,
+    enclosure: f64,
+) -> Recovered {
+    recover_with_insertion_hook_enclosure(surface, geometry, bvh, max_steiner, |_| {}, enclosure)
+}
+
 /// Calls `inserted` with the live tetrahedron count after initial Delaunay insertion.
 pub fn recover_with_insertion_hook(
     surface: SurfaceMesh,
@@ -586,6 +599,17 @@ pub fn recover_with_insertion_hook(
     bvh: &Bvh,
     max_steiner: usize,
     inserted: impl FnOnce(usize),
+) -> Recovered {
+    recover_with_insertion_hook_enclosure(surface, geometry, bvh, max_steiner, inserted, 4.0)
+}
+
+fn recover_with_insertion_hook_enclosure(
+    surface: SurfaceMesh,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    max_steiner: usize,
+    inserted: impl FnOnce(usize),
+    enclosure: f64,
 ) -> Recovered {
     let SurfaceMesh {
         nodes,
@@ -600,7 +624,7 @@ pub fn recover_with_insertion_hook(
             hi[k] = hi[k].max(p[k]);
         }
     }
-    let mut delaunay = Delaunay::new(lo, hi);
+    let mut delaunay = Delaunay::new_with_enclosure(lo, hi, enclosure);
     let ids = delaunay.insert_all(&nodes);
     let mut locks = vec![Lock::Free; delaunay.nodes.len()];
     for (old, &new) in ids.iter().enumerate() {
@@ -700,6 +724,8 @@ pub fn recover_with_insertion_hook(
         boundary: work.triangles,
         face_ids: work.face_ids,
         warnings: work.warnings,
+        missing_edges,
+        missing_faces,
         edge_steiner,
         face_steiner,
     };

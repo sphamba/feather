@@ -252,6 +252,7 @@ pub struct Solution {
     load_fraction: f64,
     max_strain: f64,
     note: Option<String>,
+    warnings: Vec<String>,
     deformation_gradients: Vec<f32>,
     core_deformation_gradients: Vec<f32>,
 }
@@ -341,6 +342,11 @@ impl Solution {
     #[wasm_bindgen(getter)]
     pub fn note(&self) -> Option<String> {
         self.note.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
     }
 
     #[wasm_bindgen(getter, js_name = deformationGradients)]
@@ -840,6 +846,7 @@ impl Part {
             load_fraction,
             max_strain,
             note,
+            warnings: fe.warnings.clone(),
             deformation_gradients: post
                 .deformation_gradients
                 .iter()
@@ -1109,8 +1116,7 @@ mod tests {
         {
             assert_eq!(position, &volume_positions[node as usize]);
         }
-        assert_eq!(mesh.warnings[0], "test warning");
-        assert_eq!(mesh.warnings.len(), 2);
+        assert_eq!(mesh.warnings, ["test warning"]);
         assert_eq!(mesh.passes, 3);
         assert_eq!(mesh.node_count(), 10);
         assert_eq!(mesh.tet_count(), 1);
@@ -1180,6 +1186,8 @@ mod tests {
                     Some(large_strain),
                 )
                 .unwrap();
+            assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
+            assert_eq!(solution.warnings[0], "test warning");
             assert_eq!(solution.deformation().len(), surface_count);
             assert_eq!(solution.core_stress_components().len(), 60);
             assert!(
@@ -1231,6 +1239,36 @@ mod tests {
             .fold(0.0_f32, |maximum, (a, b)| maximum.max((a - b).abs()));
         eprintln!("LS 5: largeStrain flag combination maximum difference {difference}");
         assert_eq!(alone, combined);
+    }
+
+    #[test]
+    fn implicit_mesh_solve_returns_mesh_warnings_and_none_for_a_flat_cube() {
+        let mut part = load_stl(include_bytes!("../../../assets/cube_ascii.stl")).unwrap();
+        assert!(part.fe.is_none());
+
+        let solution = part
+            .solve(
+                vec![2000.0, 0.3, 0.0],
+                vec![0.0; 3],
+                1.0,
+                vec![0],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![1],
+                vec![0],
+                vec![1.0, 0.0, 0.0, 1.0],
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+
+        assert!(solution.warnings.is_empty(), "{:?}", solution.warnings);
+        assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
     }
 
     #[test]

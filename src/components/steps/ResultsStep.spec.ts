@@ -62,6 +62,7 @@ function render(
     maxVonMises: 2,
     loadFraction: 1,
     maxStrain: 0,
+    warnings: [],
     ...overrides,
   } as Result
   p.outdated = outdated
@@ -236,6 +237,14 @@ it('shows the load fraction of a partial result', () => {
   expect(
     Array.from(host.querySelectorAll('p'), (p) => p.textContent!.replace(/\s+/g, ' ').trim()),
   ).toContain('The result is at 62.5 % of the load')
+})
+
+it('shows mesh warnings without reporting an error', () => {
+  const warning = 'The mesh volume is different from the part volume by 1.2 %.'
+  const host = render(2.5, 'material', false, undefined, { warnings: [warning] })
+
+  expect(host.querySelector('[aria-label="Mesh warnings"]')!.textContent).toBe(warning)
+  expect(host.querySelector('[role="alert"]')).toBeNull()
 })
 
 it('groups the safety card, outdated note and stats in one field', () => {

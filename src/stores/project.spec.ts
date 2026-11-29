@@ -118,6 +118,7 @@ const solution = (): SolutionData => ({
   openFaces: new Uint32Array([4]),
   loadFraction: 1,
   maxStrain: 0,
+  warnings: ['The mesh volume is different from the part volume by 1.2 %.'],
 })
 
 async function readyForSolve() {
@@ -668,6 +669,7 @@ it('keeps size checks separate and gates later steps on support checks', async (
     maxVonMisesAt: [0, 0, 0],
     loadFraction: 1,
     maxStrain: 0,
+    warnings: [],
     openFaces: new Uint32Array(),
     fields: {
       displacement: new Float32Array(),
@@ -1118,6 +1120,17 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(p.summaries[4]).toBe('6 mm max deformation, 4 MPa max stress')
 })
 
+it('keeps mesh warnings non-blocking through a solve', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+
+  await p.runSolve()
+
+  expect(p.result?.warnings).toEqual(solution().warnings)
+  expect(p.solve.error).toBe('')
+  expect(p.step).toBe(4)
+})
+
 it('keeps solve progress at its maximum and resets it for each run', async () => {
   const p = await readyForSolve()
   core.solvePart.mockImplementation(async (_input, onProgress) => {
@@ -1154,6 +1167,7 @@ it('computes layer and material failure from axial tension', () => {
     maxVonMisesAt: [0, 0, 0],
     loadFraction: 1,
     maxStrain: 0,
+    warnings: [],
     openFaces: new Uint32Array(),
     fields: {
       displacement: new Float32Array(),
@@ -1236,6 +1250,7 @@ it('uses the tet deformation gradient for infill failure at a wall', () => {
     maxVonMisesAt: [0, 0, 0],
     loadFraction: 1,
     maxStrain: 0,
+    warnings: [],
     openFaces: new Uint32Array(),
     deformationGradients: new Float32Array([0, 0, 1, 0, 1, 0, -1, 0, 0]),
     coreDeformationGradients: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]),

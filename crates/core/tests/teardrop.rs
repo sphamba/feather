@@ -6,8 +6,10 @@ use feather_core::fem::loads::{Load, load_vector};
 use feather_core::fem::solve_linear;
 use feather_core::fem::supports::{Supports, projectors};
 use feather_core::geometry::bvh::Bvh;
+use feather_core::geometry::simplify::simplify;
 use feather_core::geometry::{FACE_ANGLE_DEG, Geometry};
 use feather_core::mesh::quality::report;
+use feather_core::mesh::size::SizeField;
 use feather_core::mesh::tet10::{Tet10Mesh, tet10};
 use feather_core::mesh::{Lock, Params, Point, TetMesh, boundary_triangles, mesh};
 use feather_core::stl::parse;
@@ -115,7 +117,7 @@ fn geometry_contains_sharp_edges_inside_faces() {
     );
 }
 
-fn tetrahedron_mesh(geometry: &Geometry) -> TetMesh {
+fn diagonal(geometry: &Geometry) -> f64 {
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for point in &geometry.mesh.vertices {
         for i in 0..3 {
@@ -123,9 +125,27 @@ fn tetrahedron_mesh(geometry: &Geometry) -> TetMesh {
             hi[i] = hi[i].max(point[i]);
         }
     }
-    let diagonal = (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f64>().sqrt();
+    (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f64>().sqrt()
+}
+
+fn stl_volume(geometry: &Geometry) -> f64 {
+    geometry
+        .mesh
+        .triangles
+        .iter()
+        .map(|triangle| {
+            let [a, b, c] = triangle.map(|node| geometry.mesh.vertices[node as usize]);
+            (0..3)
+                .map(|i| a[i] * (b[(i + 1) % 3] * c[(i + 2) % 3] - b[(i + 2) % 3] * c[(i + 1) % 3]))
+                .sum::<f64>()
+                / 6.0
+        })
+        .sum()
+}
+
+fn tetrahedron_mesh(geometry: &Geometry) -> TetMesh {
     let params = Params {
-        h_global: diagonal / 16.0,
+        h_global: diagonal(geometry) / 16.0,
         ..Params::default()
     };
     mesh(geometry, &params, None, &mut |_, _| {}).unwrap()
@@ -211,18 +231,7 @@ fn release_mesh_is_closed_manifold_and_accurate() {
         "minimum dihedral {}",
         quality.min_dihedral
     );
-    let stl_volume: f64 = geometry
-        .mesh
-        .triangles
-        .iter()
-        .map(|triangle| {
-            let [a, b, c] = triangle.map(|node| geometry.mesh.vertices[node as usize]);
-            (0..3)
-                .map(|i| a[i] * (b[(i + 1) % 3] * c[(i + 2) % 3] - b[(i + 2) % 3] * c[(i + 1) % 3]))
-                .sum::<f64>()
-                / 6.0
-        })
-        .sum();
+    let stl_volume = stl_volume(&geometry);
     assert!(
         (quality.volume - stl_volume).abs() / stl_volume.abs() < 0.01,
         "mesh volume {}, STL volume {}, warnings {:?}",
@@ -266,6 +275,76 @@ fn release_mesh_is_closed_manifold_and_accurate() {
         quality.min_dihedral,
         (quality.volume - stl_volume).abs() / stl_volume.abs()
     );
+}
+
+#[test]
+fn free_tip_size_retains_source_sampling() {
+    let geometry = geometry();
+    let tip = geometry.vertices[1].point;
+    let position = geometry.mesh.vertices[tip as usize];
+    let shortest = geometry
+        .mesh
+        .triangles
+        .iter()
+        .filter(|triangle| triangle.contains(&tip))
+        .flat_map(|triangle| {
+            [
+                [triangle[0], triangle[1]],
+                [triangle[1], triangle[2]],
+                [triangle[2], triangle[0]],
+            ]
+        })
+        .map(|[a, b]| {
+            let a = geometry.mesh.vertices[a as usize];
+            let b = geometry.mesh.vertices[b as usize];
+            (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
+        })
+        .fold(f64::INFINITY, f64::min);
+    let size = SizeField::new(
+        &geometry,
+        &Bvh::new(&geometry.mesh),
+        diagonal(&geometry) / 4.0,
+        0.5,
+        1.5,
+        None,
+    );
+    assert!((size.at(position) - shortest).abs() < 1e-9);
+    let junction = geometry.mesh.vertices[geometry.vertices[0].point as usize];
+    assert!(size.at(junction) > 4.0 * shortest);
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn release_default_mesh_is_accurate_with_and_without_simplification() {
+    let original = geometry();
+    let exact = stl_volume(&original).abs();
+    let mut reference = None;
+    for size in [0.01, 0.1] {
+        let simplified = simplify(&original, size).unwrap();
+        for (kind, geometry) in [("original", &original), ("simplified", &simplified)] {
+            let params = Params::default();
+            let linear = mesh(geometry, &params, None, &mut |_, _| {})
+                .unwrap_or_else(|error| panic!("{kind} {size}: {error}"));
+            let quality = report(&linear.nodes, &linear.tets);
+            let error = (quality.volume - exact).abs() / exact;
+            assert!(error < 0.01, "{kind} {size}: volume error {error}");
+            assert!(quality.min_dihedral > params.theta_reject);
+            assert!(quality.max_dihedral < 180.0 - params.theta_reject);
+            assert!(linear.warnings.is_empty(), "{:?}", linear.warnings);
+            check_feature_chains(geometry, &linear);
+            let signature = (
+                linear.nodes,
+                linear.tets,
+                linear.locks,
+                linear.boundary_face_ids,
+            );
+            if let Some(expected) = &reference {
+                assert_eq!(&signature, expected);
+            } else {
+                reference = Some(signature);
+            }
+        }
+    }
 }
 
 fn extreme_faces(geometry: &Geometry) -> (u32, u32, usize) {
