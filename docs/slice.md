@@ -226,3 +226,26 @@ node_modules/.bin/oxfmt src/viewer/slice.ts src/viewer/slice.spec.ts src/viewer/
 ```
 
 The change is limited to `src/viewer/slice.ts`, the two mesh shaders and their TypeScript tests. `ResultsStep.vue` and the Rust code do not need changes.
+
+## 7. Plane fill and cap depth
+
+The cap is on the slice plane. The transparent plane fill has the same depth as the cap. A fill fragment passes the `LEQUAL` depth test on the cap. Small depth differences between the coplanar triangles make the fill cover the cap in an irregular pattern. This pattern hides or tints the cap.
+
+Draw only the fill with `LESS` and a positive polygon offset. The offset moves the fill away from the camera by at least one depth-buffer unit. The fill thus fails the depth test on the cap, which keeps its color. The fill still covers the other visible part fragments as before. Disable the offset before the outline and use `LEQUAL` for the outline. Do not offset the cap or the part. Their exact depths are necessary for the edge and vertex impostors. A stencil attachment is not necessary.
+
+```ts
+gl.depthFunc(GL.LESS)
+gl.lineWidth(2 * devicePixelRatio)
+u = use(p.line, {})
+gl.uniformMatrix4fv(u.uView!, false, view)
+gl.uniformMatrix4fv(u.uProj!, false, proj)
+gl.bindVertexArray(this.sliceGpu.planeVao)
+gl.uniform4f(u.uColor!, 0.2, 0.65, 0.95, 0.15)
+gl.enable(GL.POLYGON_OFFSET_FILL)
+gl.polygonOffset(1, 1)
+gl.drawArrays(GL.TRIANGLES, 0, 6)
+gl.disable(GL.POLYGON_OFFSET_FILL)
+gl.depthFunc(GL.LEQUAL)
+gl.uniform4f(u.uColor!, 0.2, 0.65, 0.95, 0.9)
+gl.drawArrays(GL.LINES, 6, 8)
+```

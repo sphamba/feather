@@ -324,7 +324,7 @@ it('orbits the camera without moving the slice when a drag starts on the plane',
   expect(camera.pitch).not.toBe(pitch)
 })
 
-it('keeps both cap passes unbiased and preserves the blended slice plane and outline', async () => {
+it('keeps both cap passes unbiased and offsets only the blended slice plane fill', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   vi.stubGlobal('devicePixelRatio', 1)
@@ -343,6 +343,7 @@ it('keeps both cap passes unbiased and preserves the blended slice plane and out
   let blend: unknown[] = []
   let blended = false
   let width: unknown
+  let offset = false
   const gl = new Proxy(
     {
       polygonOffset: (...args: number[]) => offsets.push(args),
@@ -356,15 +357,28 @@ it('keeps both cap passes unbiased and preserves the blended slice plane and out
       blendFunc: (...values: unknown[]) => (blend = values),
       enable: (value: unknown) => {
         if (value === GL.BLEND) blended = true
+        if (value === GL.POLYGON_OFFSET_FILL) offset = true
         if (value === GL.SAMPLE_ALPHA_TO_COVERAGE) states.push(['coverage', true])
       },
       disable: (value: unknown) => {
         if (value === GL.BLEND) blended = false
+        if (value === GL.POLYGON_OFFSET_FILL) offset = false
         if (value === GL.SAMPLE_ALPHA_TO_COVERAGE) states.push(['coverage', false])
       },
       lineWidth: (value: unknown) => (width = value),
       drawArrays: (mode: unknown, first: unknown, count: unknown) =>
-        draws.push([vao, mode, first, count, [...color], depth, [...blend], blended, width]),
+        draws.push([
+          vao,
+          mode,
+          first,
+          count,
+          [...color],
+          depth,
+          [...blend],
+          blended,
+          width,
+          offset,
+        ]),
     },
     { get: (target, key) => Reflect.get(target, key) ?? noop },
   )
@@ -399,7 +413,7 @@ it('keeps both cap passes unbiased and preserves the blended slice plane and out
 
   viewer['draw']()
 
-  expect(offsets).toEqual([])
+  expect(offsets).toEqual([[1, 1]])
   expect(states).toEqual([
     ['mask', false],
     ['mask', true],
@@ -414,6 +428,7 @@ it('keeps both cap passes unbiased and preserves the blended slice plane and out
     [GL.TRIANGLES, 0, 3],
     [GL.TRIANGLES, 0, 3],
   ])
+  expect(caps.every((call) => call[9] === false)).toBe(true)
   const plane = draws.filter((call) => call[0] === planeVao)
   expect(plane.map((call) => call.slice(1))).toEqual([
     [
@@ -421,10 +436,11 @@ it('keeps both cap passes unbiased and preserves the blended slice plane and out
       0,
       6,
       [0.2, 0.65, 0.95, 0.15],
-      GL.LEQUAL,
+      GL.LESS,
       [GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA],
       true,
       2,
+      true,
     ],
     [
       GL.LINES,
@@ -435,6 +451,7 @@ it('keeps both cap passes unbiased and preserves the blended slice plane and out
       [GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA],
       true,
       2,
+      false,
     ],
   ])
 })
