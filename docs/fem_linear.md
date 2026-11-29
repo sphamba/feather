@@ -44,7 +44,7 @@ The support and load checks move from "Check & solve" to "Supports & loads" (`PL
 - [x] Show the checks in `SupportsStep.vue`.
 - [x] The "Next" button of "Supports & loads" stays disabled while a check fails. Change `canGo` so that steps 3 and 4 need all support and load checks.
 - [x] If the current step is after "Supports & loads" and a check fails (for example, the user removes a support from the summary), go back to "Supports & loads".
-- [x] Keep the size and the mesh checks in "Check & solve".
+- [x] Keep the mesh checks in "Check & solve".
 - [x] Rigid-body check. Use the STL vertices of the supported entities:
   - Fixed face: all vertices of its triangles. Fixed edge: its polyline points. Fixed vertex: its point. Each point blocks the 3 directions.
   - Resting: each vertex of the face blocks the direction of the angle-weighted vertex normal of the face.
@@ -282,12 +282,12 @@ File: `crates/core/src/solver/pmg.rs`.
 
 The coarse PCG limit is 150 iterations. Release measurements selected this value over the initial limit of 30 iterations.
 
-| Case | Coarse limit | Outer iterations | Setup (ms) | Solve (ms) |
-| ---- | -----------: | ---------------: | ---------: | ---------: |
-| Bracket, block Jacobi | - | 997 | 8.30 | 71.57 |
-| Bracket, multigrid | 150 | 44 | 10.02 | 68.91 |
-| Cantilever `nz = 4`, block Jacobi | - | 1241 | 123.12 | 1234.15 |
-| Cantilever `nz = 4`, multigrid | 150 | 38 | 156.51 | 734.96 |
+| Case                              | Coarse limit | Outer iterations | Setup (ms) | Solve (ms) |
+| --------------------------------- | -----------: | ---------------: | ---------: | ---------: |
+| Bracket, block Jacobi             |            - |              997 |       8.30 |      71.57 |
+| Bracket, multigrid                |          150 |               44 |      10.02 |      68.91 |
+| Cantilever `nz = 4`, block Jacobi |            - |             1241 |     123.12 |    1234.15 |
+| Cantilever `nz = 4`, multigrid    |          150 |               38 |     156.51 |     734.96 |
 
 ### 17.6 Benchmark and tuning (wave 7e)
 
@@ -301,34 +301,34 @@ The coarse PCG limit is 150 iterations. Release measurements selected this value
 
 The results use one native release run. Setup includes assembly, load and projector construction, and preconditioner construction. Solve includes the outer solve and all preconditioner calls. The coarse share is the coarse PCG time divided by the solve time.
 
-| Case | DOFs | Preconditioner | Iterations | Setup (ms) | Solve (ms) | Coarse share |
-| ---- | ---: | -------------- | ---------: | ---------: | ---------: | -----------: |
-| Bracket | 2 073 | Block Jacobi | 997 | 10.83 | 70.86 | 0.0% |
-| Bracket | 2 073 | Multigrid | 55 | 11.48 | 94.45 | 63.1% |
-| Cantilever `nz = 1` | 567 | Block Jacobi | 324 | 2.75 | 6.04 | 0.0% |
-| Cantilever `nz = 1` | 567 | Multigrid | 15 | 2.51 | 5.31 | 55.6% |
-| Cantilever `nz = 2` | 3 075 | Block Jacobi | 626 | 16.52 | 67.05 | 0.0% |
-| Cantilever `nz = 2` | 3 075 | Multigrid | 18 | 18.69 | 46.09 | 61.8% |
-| Cantilever `nz = 4` | 19 683 | Block Jacobi | 1241 | 122.63 | 1217.07 | 0.0% |
-| Cantilever `nz = 4` | 19 683 | Multigrid | 42 | 148.35 | 942.87 | 48.1% |
-| Cantilever `nz = 9` | 196 023 | Block Jacobi | 2815 | 1489.90 | 38706.93 | 0.0% |
-| Cantilever `nz = 9` | 196 023 | Multigrid | 52 | 1766.35 | 11853.26 | 45.9% |
+| Case                |    DOFs | Preconditioner | Iterations | Setup (ms) | Solve (ms) | Coarse share |
+| ------------------- | ------: | -------------- | ---------: | ---------: | ---------: | -----------: |
+| Bracket             |   2 073 | Block Jacobi   |        997 |      10.83 |      70.86 |         0.0% |
+| Bracket             |   2 073 | Multigrid      |         55 |      11.48 |      94.45 |        63.1% |
+| Cantilever `nz = 1` |     567 | Block Jacobi   |        324 |       2.75 |       6.04 |         0.0% |
+| Cantilever `nz = 1` |     567 | Multigrid      |         15 |       2.51 |       5.31 |        55.6% |
+| Cantilever `nz = 2` |   3 075 | Block Jacobi   |        626 |      16.52 |      67.05 |         0.0% |
+| Cantilever `nz = 2` |   3 075 | Multigrid      |         18 |      18.69 |      46.09 |        61.8% |
+| Cantilever `nz = 4` |  19 683 | Block Jacobi   |       1241 |     122.63 |    1217.07 |         0.0% |
+| Cantilever `nz = 4` |  19 683 | Multigrid      |         42 |     148.35 |     942.87 |        48.1% |
+| Cantilever `nz = 9` | 196 023 | Block Jacobi   |       2815 |    1489.90 |   38706.93 |         0.0% |
+| Cantilever `nz = 9` | 196 023 | Multigrid      |         52 |    1766.35 |   11853.26 |        45.9% |
 
 All multigrid results stay within 0.5% of block Jacobi for maximum deformation and maximum von Mises stress. The ignored `release_benchmark` tests in `bracket.rs` and `cantilever.rs` reproduce these measurements.
 
 The tuning runs start with the wave 7d configuration. The coarse tolerance is `1e-2`. The table gives results for the large cantilever mesh. Timing varies with system load, so close settings need repeated runs.
 
-| Coarse limit | Degree | Cycle | Lower bound | Iterations | Setup (ms) | Solve (ms) | Total (ms) |
-| -----------: | -----: | ----- | ----------: | ---------: | ---------: | ---------: | ---------: |
-| 5 | 2 | V(2, 2) | 0.1 | 3498 | 1701.68 | 465694.02 | 467395.70 |
-| 10 | 2 | V(2, 2) | 0.1 | 736 | 1810.10 | 120256.04 | 122066.14 |
-| 20 | 2 | V(2, 2) | 0.1 | 396 | 1739.01 | 65760.99 | 67500.00 |
-| 150 | 2 | V(2, 2) | 0.1 | 53 | 1795.07 | 14357.37 | 16152.44 |
-| 150 | 1 | V(2, 2) | 0.1 | 71 | 1780.76 | 15254.41 | 17035.17 |
-| 150 | 3 | V(2, 2) | 0.1 | 62 | 1687.89 | 18289.64 | 19977.53 |
-| 150 | 2 | V(1, 1) | 0.1 | 75 | 1759.29 | 15308.61 | 17067.90 |
-| 150 | 1 | V(1, 1) | 0.1 | 77 | 1699.57 | 16477.09 | 18176.66 |
-| 150 | 2 | V(2, 2) | 0.3 | 52 | 1766.35 | 11853.26 | 13619.61 |
+| Coarse limit | Degree | Cycle   | Lower bound | Iterations | Setup (ms) | Solve (ms) | Total (ms) |
+| -----------: | -----: | ------- | ----------: | ---------: | ---------: | ---------: | ---------: |
+|            5 |      2 | V(2, 2) |         0.1 |       3498 |    1701.68 |  465694.02 |  467395.70 |
+|           10 |      2 | V(2, 2) |         0.1 |        736 |    1810.10 |  120256.04 |  122066.14 |
+|           20 |      2 | V(2, 2) |         0.1 |        396 |    1739.01 |   65760.99 |   67500.00 |
+|          150 |      2 | V(2, 2) |         0.1 |         53 |    1795.07 |   14357.37 |   16152.44 |
+|          150 |      1 | V(2, 2) |         0.1 |         71 |    1780.76 |   15254.41 |   17035.17 |
+|          150 |      3 | V(2, 2) |         0.1 |         62 |    1687.89 |   18289.64 |   19977.53 |
+|          150 |      2 | V(1, 1) |         0.1 |         75 |    1759.29 |   15308.61 |   17067.90 |
+|          150 |      1 | V(1, 1) |         0.1 |         77 |    1699.57 |   16477.09 |   18176.66 |
+|          150 |      2 | V(2, 2) |         0.3 |         52 |    1766.35 |   11853.26 |   13619.61 |
 
 The kept setting uses coarse limit 150 with tolerance `1e-2`, Chebyshev degree 2, V(2, 2), lower bound 0.3 and upper bound 1.1. It has the lowest total time, with the large mesh as the main factor. The values are named constants in `pmg.rs`.
 

@@ -708,10 +708,9 @@ it('checks each item and reports its first validation problem', () => {
   ])
 })
 
-it('keeps size checks separate and gates later steps on support checks', async () => {
+it('gates later steps on support checks', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
-  expect(p.checks).toEqual([{ ok: true, text: 'The size is between 1 mm and 2 m.' }])
   expect(p.canGo(2)).toBe(true)
   expect(p.canGo(3)).toBe(false)
   expect(p.canSolve).toBe(false)

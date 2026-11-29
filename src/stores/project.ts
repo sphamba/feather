@@ -888,15 +888,6 @@ export const useProjectStore = defineStore('project', () => {
     return total
   })
 
-  const checks = computed(() => {
-    const size = sizeMm.value ?? []
-    return [
-      {
-        ok: size.length > 0 && Math.min(...size) >= 1 && Math.max(...size) <= 2000,
-        text: 'The size is between 1 mm and 2 m.',
-      },
-    ]
-  })
   const supportChecks = computed(() => {
     const itemChecks = [...supports.value, ...loads.value].map((item) => {
       const problem = validateSupportOrLoad(item)
@@ -930,12 +921,7 @@ export const useProjectStore = defineStore('project', () => {
       ...itemChecks,
     ]
   })
-  const canSolve = computed(
-    () =>
-      !!part.value &&
-      checks.value.every((check) => check.ok) &&
-      supportChecks.value.every((check) => check.ok),
-  )
+  const canSolve = computed(() => !!part.value && supportChecks.value.every((check) => check.ok))
   const canGo = (i: number) =>
     i === 0 ||
     (!!part.value &&
@@ -1627,7 +1613,6 @@ export const useProjectStore = defineStore('project', () => {
     sizeMm,
     wallThickness,
     partWeight,
-    checks,
     supportChecks,
     canSolve,
     canGo,
