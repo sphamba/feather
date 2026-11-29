@@ -54,16 +54,33 @@ const p = useProjectStore()
   <div class="field">
     <label class="toggle">
       <input
-        :checked="p.largeRotation"
+        :checked="p.largeRotation || p.largeStrain"
+        :disabled="p.largeStrain"
         type="checkbox"
         role="switch"
-        @click.prevent="p.setLargeRotation(!p.largeRotation)"
+        @click.prevent="p.setSolveMode('largeRotation', !p.largeRotation)"
       />
       Large rotations
     </label>
-    <p class="help">
+    <p v-if="p.largeStrain" class="help">Large strain includes large rotations.</p>
+    <p v-else class="help">
       Useful for compliant mechanisms and thin flexures that bend a lot. The strain must stay small.
       The solve takes about 10 times longer.
+    </p>
+  </div>
+  <div class="field">
+    <label class="toggle">
+      <input
+        :checked="p.largeStrain"
+        type="checkbox"
+        role="switch"
+        @click.prevent="p.setSolveMode('largeStrain', !p.largeStrain)"
+      />
+      Large strain
+    </label>
+    <p class="help">
+      Useful for rubber-like materials that stretch more than 3 %. The solve takes about 10 times
+      longer.
     </p>
   </div>
   <div class="field">

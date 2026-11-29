@@ -12,7 +12,7 @@ pub fn plane_stress(young: f64, poisson: f64) -> [[f64; 3]; 3] {
     ]
 }
 
-fn core_modulus(young: f64, infill: f64) -> f64 {
+pub fn core_modulus(young: f64, infill: f64) -> f64 {
     if infill >= 1.0 {
         young
     } else {

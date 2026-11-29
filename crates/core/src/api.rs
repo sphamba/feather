@@ -483,6 +483,7 @@ impl Part {
         wall_thickness: Option<f64>,
         infill: Option<f64>,
         large_rotation: Option<bool>,
+        large_strain: Option<bool>,
     ) -> Result<Solution, JsError> {
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
@@ -574,6 +575,7 @@ impl Part {
             lift_faces,
         };
         let large_rotation = large_rotation.unwrap_or(false);
+        let large_strain = large_strain.unwrap_or(false);
         let generated = if self.fe.is_none() {
             Some(self.mesh(None)?)
         } else {
@@ -626,7 +628,7 @@ impl Part {
         }
         let solid_regions = SkinRegions::solid();
         let active_regions = regions.as_ref().unwrap_or(&solid_regions);
-        let solution = if large_rotation {
+        let solution = if large_rotation || large_strain {
             crate::fem::nonlinear::solve_nonlinear(
                 &nodes,
                 &fe.tets,
@@ -640,6 +642,7 @@ impl Part {
                 [gravity[0], gravity[1], gravity[2]],
                 &supports,
                 &loads,
+                large_strain,
                 &mut progress,
             )
             .map(CompletedSolve::Nonlinear)
@@ -807,7 +810,7 @@ impl Part {
             material: [material[0], material[1], material[2]],
             scale,
             surface_nodes: surface_nodes.clone(),
-            large_rotation,
+            large_rotation: large_rotation || large_strain,
         });
         Ok(Solution {
             displacement: surface_displacement,
@@ -1116,7 +1119,11 @@ mod tests {
 
     #[test]
     fn scaled_part_solve_returns_surface_fields() {
-        for large_rotation in [false, true] {
+        let mut large_strain_alone = None;
+        let mut large_strain_and_rotation = None;
+        for (large_rotation, large_strain) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
             let mut source = fixture(
                 vec![
                     [0.0, 0.0, 0.0],
@@ -1170,6 +1177,7 @@ mod tests {
                     Some(0.2),
                     Some(0.5),
                     Some(large_rotation),
+                    Some(large_strain),
                 )
                 .unwrap();
             assert_eq!(solution.deformation().len(), surface_count);
@@ -1204,7 +1212,25 @@ mod tests {
                     .iter()
                     .all(|&value| { value.abs() < 1e-10 || (value.abs() - 10.0).abs() < 1e-10 })
             );
+            assert_eq!(
+                part.last_solve.as_ref().unwrap().large_rotation,
+                large_rotation || large_strain
+            );
+            if large_strain && !large_rotation {
+                large_strain_alone = Some(solution.volume_displacement());
+            }
+            if large_strain && large_rotation {
+                large_strain_and_rotation = Some(solution.volume_displacement());
+            }
         }
+        let alone = large_strain_alone.unwrap();
+        let combined = large_strain_and_rotation.unwrap();
+        let difference = alone
+            .iter()
+            .zip(&combined)
+            .fold(0.0_f32, |maximum, (a, b)| maximum.max((a - b).abs()));
+        eprintln!("LS 5: largeStrain flag combination maximum difference {difference}");
+        assert_eq!(alone, combined);
     }
 
     #[test]

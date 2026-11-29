@@ -17,6 +17,7 @@ export interface SolveInput {
   wallThickness: number
   infill: number
   largeRotation?: boolean
+  largeStrain?: boolean
 }
 
 export interface BucklingData {
@@ -204,7 +205,7 @@ export async function solvePart(
   onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
 ): Promise<SolutionData> {
   const sharedStop =
-    input.largeRotation &&
+    (input.largeRotation || input.largeStrain) &&
     globalThis.crossOriginIsolated &&
     typeof SharedArrayBuffer !== 'undefined'
       ? new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))

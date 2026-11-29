@@ -176,42 +176,45 @@ it('matches the hovered force text before an open card with the same target', as
   )
 })
 
-it('passes the selected scale directly to the viewer for large rotations', async () => {
-  const pinia = createPinia()
-  setActivePinia(pinia)
-  const p = useProjectStore()
-  p.largeRotation = true
-  p.scale = 7
-  p.result = {
-    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) },
-    fields: {
-      displacement: new Float32Array(6),
-      deformation: new Float32Array(2),
-      stress: new Float32Array(2),
-    },
-    nodePositions: new Float32Array(6),
-    volumeDisplacement: new Float32Array(6),
-    minSafetyFactorAt: [0, 0, 0],
-    minSafetyFactorNode: 0,
-    maxDeformationAt: [0, 0, 0],
-    maxDeformationNode: 0,
-    maxVonMises: 40,
-    maxDeformation: 3,
-    loadFraction: 1,
-    maxStrain: 0,
-    openFaces: new Uint32Array(),
-  } as Result
-  p.step = 4
+it.each(['largeRotation', 'largeStrain'] as const)(
+  'passes the selected scale directly to the viewer for %s',
+  async (mode) => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const p = useProjectStore()
+    p[mode] = true
+    p.scale = 7
+    p.result = {
+      mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) },
+      fields: {
+        displacement: new Float32Array(6),
+        deformation: new Float32Array(2),
+        stress: new Float32Array(2),
+      },
+      nodePositions: new Float32Array(6),
+      volumeDisplacement: new Float32Array(6),
+      minSafetyFactorAt: [0, 0, 0],
+      minSafetyFactorNode: 0,
+      maxDeformationAt: [0, 0, 0],
+      maxDeformationNode: 0,
+      maxVonMises: 40,
+      maxDeformation: 3,
+      loadFraction: 1,
+      maxStrain: 0,
+      openFaces: new Uint32Array(),
+    } as Result
+    p.step = 4
 
-  const host = document.createElement('div')
-  const app = createApp((await import('./ViewPort.vue')).default)
-  apps.push(app)
-  app.use(pinia)
-  app.mount(host)
-  await nextTick()
+    const host = document.createElement('div')
+    const app = createApp((await import('./ViewPort.vue')).default)
+    apps.push(app)
+    app.use(pinia)
+    app.mount(host)
+    await nextTick()
 
-  expect(viewerMocks.setDeformation).toHaveBeenLastCalledWith(7)
-  p.scale = 3
-  await nextTick()
-  expect(viewerMocks.setDeformation).toHaveBeenLastCalledWith(3)
-})
+    expect(viewerMocks.setDeformation).toHaveBeenLastCalledWith(7)
+    p.scale = 3
+    await nextTick()
+    expect(viewerMocks.setDeformation).toHaveBeenLastCalledWith(3)
+  },
+)

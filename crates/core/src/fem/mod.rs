@@ -5,6 +5,7 @@ pub mod elastic;
 pub mod element;
 pub mod geometric;
 pub mod loads;
+pub mod material;
 pub mod membrane;
 pub mod nonlinear;
 pub mod post;

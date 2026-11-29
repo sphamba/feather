@@ -908,6 +908,22 @@ it('clears a linear result and solves again with large rotations', async () => {
   expect(p.scale).toBe(1)
 })
 
+it('uses finite kinematics and true scale for large strain without large rotations', async () => {
+  const p = await readyForSolve()
+  expect(p.largeStrain).toBe(false)
+  core.solvePart.mockResolvedValueOnce(solution())
+
+  await p.setSolveMode('largeStrain', true)
+  await p.runSolve()
+
+  expect(p.largeRotation).toBe(false)
+  expect(core.solvePart.mock.calls[0]![0]).toMatchObject({
+    largeRotation: true,
+    largeStrain: true,
+  })
+  expect(p.scale).toBe(1)
+})
+
 it('checks buckling, gives an earlier buckling failure first and clears on a load change', async () => {
   const p = await readyForSolve()
   core.solvePart.mockResolvedValue(solution())
@@ -1475,42 +1491,48 @@ it('clears the result and study without asking when a parameter changes', async 
   expect(core.askConfirm).not.toHaveBeenCalled()
 })
 
-it('keeps the large-rotation value and study when changing it from Solve is cancelled', async () => {
-  const p = await startedStudy()
-  const result = p.result
-  const study = p.study
-  p.step = 3
-  core.askConfirm.mockResolvedValueOnce(false)
+it.each(['largeRotation', 'largeStrain'] as const)(
+  'keeps the %s value and study when changing it from Solve is cancelled',
+  async (mode) => {
+    const p = await startedStudy()
+    const result = p.result
+    const study = p.study
+    p.step = 3
+    core.askConfirm.mockResolvedValueOnce(false)
 
-  await p.setLargeRotation(true)
+    await p.setSolveMode(mode, true)
 
-  expect(core.askConfirm).toHaveBeenCalledWith({
-    title: 'Delete convergence study',
-    text: 'This change deletes the convergence study (2 meshes).',
-    confirm: 'Delete study',
-    danger: true,
-  })
-  expect(p.largeRotation).toBe(false)
-  expect(p.result).toBe(result)
-  expect(p.study).toBe(study)
-  expect(p.step).toBe(3)
-})
+    expect(core.askConfirm).toHaveBeenCalledWith({
+      title: 'Delete convergence study',
+      text: 'This change deletes the convergence study (2 meshes).',
+      confirm: 'Delete study',
+      danger: true,
+    })
+    expect(p[mode]).toBe(false)
+    expect(p.result).toBe(result)
+    expect(p.study).toBe(study)
+    expect(p.step).toBe(3)
+  },
+)
 
-it('clears the study and sets large rotations when changing it from Solve is confirmed', async () => {
-  const p = await startedStudy()
-  p.step = 3
-  core.askConfirm.mockResolvedValueOnce(true)
-  core.solvePart.mockClear()
+it.each(['largeRotation', 'largeStrain'] as const)(
+  'clears the study and sets %s when changing it from Solve is confirmed',
+  async (mode) => {
+    const p = await startedStudy()
+    p.step = 3
+    core.askConfirm.mockResolvedValueOnce(true)
+    core.solvePart.mockClear()
 
-  await p.setLargeRotation(true)
+    await p.setSolveMode(mode, true)
 
-  expect(core.askConfirm).toHaveBeenCalledTimes(1)
-  expect(p.largeRotation).toBe(true)
-  expect(p.result).toBeNull()
-  expect(p.study).toEqual([])
-  expect(p.step).toBe(3)
-  expect(core.solvePart).not.toHaveBeenCalled()
-})
+    expect(core.askConfirm).toHaveBeenCalledTimes(1)
+    expect(p[mode]).toBe(true)
+    expect(p.result).toBeNull()
+    expect(p.study).toEqual([])
+    expect(p.step).toBe(3)
+    expect(core.solvePart).not.toHaveBeenCalled()
+  },
+)
 
 it('does not toggle or solve when a large-rotation study deletion is cancelled', async () => {
   const p = await startedStudy()

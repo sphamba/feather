@@ -107,7 +107,8 @@ async function handle(request: Request) {
     }
     if (request.type === 'solve') {
       if (!currentPart) throw new Error('Import a part before you solve it.')
-      const sharedStop = request.largeRotation ? request.sharedStop : undefined
+      const sharedStop =
+        request.largeRotation || request.largeStrain ? request.sharedStop : undefined
       self.postMessage(
         {
           id: request.id,
@@ -117,7 +118,7 @@ async function handle(request: Request) {
       )
       return {
         solution: toSolution(
-          currentPart.solve(
+          Reflect.apply(currentPart.solve, currentPart, [
             request.material,
             request.gravity,
             request.scale,
@@ -139,7 +140,8 @@ async function handle(request: Request) {
             request.wallThickness,
             request.infill,
             request.largeRotation ?? false,
-          ),
+            request.largeStrain ?? false,
+          ]),
         ),
       }
     }

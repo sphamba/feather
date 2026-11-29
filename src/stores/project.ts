@@ -630,6 +630,7 @@ function makeSolveInput(
   wallThickness: number,
   infill: number,
   largeRotation: boolean,
+  largeStrain: boolean,
 ): SolveInput {
   const supportIds = (kind: SupportKind, type: SupportTarget['type']) =>
     new Uint32Array(
@@ -670,7 +671,8 @@ function makeSolveInput(
     loadValues: new Float64Array(loadValues),
     wallThickness,
     infill,
-    largeRotation,
+    largeRotation: largeRotation || largeStrain,
+    largeStrain,
   }
 }
 
@@ -708,6 +710,7 @@ export const useProjectStore = defineStore('project', () => {
   const editingFeatures = ref(false)
   const selfWeight = ref(false)
   const largeRotation = ref(false)
+  const largeStrain = ref(false)
   let nextId = 1
   let importId = 0
   let simplifyId = 0
@@ -1228,6 +1231,7 @@ export const useProjectStore = defineStore('project', () => {
         wallThickness.value,
         infill.value / 100,
         largeRotation.value,
+        largeStrain.value,
       )
       const solution = await solvePart(input, (stage, iteration, _residual, p) => {
         if (id !== solveId) return
@@ -1298,7 +1302,7 @@ export const useProjectStore = defineStore('project', () => {
       const entry = studyEntry(nextResult, previous)
       study.value = addToStudy ? [...study.value, entry] : [entry]
       result.value = nextResult
-      scale.value = input.largeRotation ? 1 : 5
+      scale.value = input.largeRotation || input.largeStrain ? 1 : 5
       workerHasResult.value = true
       Object.assign(solve, { progress: 1, stage: 'Done' })
       outdated.value = false
@@ -1314,13 +1318,14 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
-  async function setLargeRotation(value: boolean) {
-    if (value === largeRotation.value) return
+  async function setSolveMode(mode: 'largeRotation' | 'largeStrain', value: boolean) {
+    const target = mode === 'largeRotation' ? largeRotation : largeStrain
+    if (value === target.value) return
     if (studyStarted.value) {
       if (!(await confirmStudyDelete())) return
       clearResultAndStudy()
     }
-    largeRotation.value = value
+    target.value = value
   }
 
   async function runLargeRotationSolve() {
@@ -1504,6 +1509,7 @@ export const useProjectStore = defineStore('project', () => {
       loads,
       selfWeight,
       largeRotation,
+      largeStrain,
     ],
     () => clearResultAndStudy(),
     {
@@ -1538,6 +1544,7 @@ export const useProjectStore = defineStore('project', () => {
     editingFeatures,
     selfWeight,
     largeRotation,
+    largeStrain,
     volumeMesh,
     meshing,
     meshStage,
@@ -1589,7 +1596,7 @@ export const useProjectStore = defineStore('project', () => {
     updateSupport,
     updateLoad,
     runSolve,
-    setLargeRotation,
+    setSolveMode,
     runLargeRotationSolve,
     refine,
     checkBuckling,

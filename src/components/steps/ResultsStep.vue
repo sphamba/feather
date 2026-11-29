@@ -26,7 +26,7 @@ function surfaceNormal(
 
 const needsLargeRotation = computed(() => {
   const result = p.result
-  if (p.largeRotation || !result) return false
+  if (p.largeRotation || p.largeStrain || !result) return false
   const size = p.sizeMm
   if (
     size?.length === 3 &&
@@ -200,7 +200,11 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       >
         Solve with Large rotations
       </button>
-      <p v-if="p.largeRotation && p.result.maxStrain > 0.03" class="help" role="status">
+      <p
+        v-if="p.largeRotation && !p.largeStrain && p.result.maxStrain > 0.03"
+        class="help"
+        role="status"
+      >
         The strain is large. The material model is not accurate at this strain.
       </p>
       <p v-if="p.result.loadFraction < 1" class="help" role="status">

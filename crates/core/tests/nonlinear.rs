@@ -1,8 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
+use feather_core::fem::elastic::isotropic_d;
 use feather_core::fem::loads::Load;
-use feather_core::fem::nonlinear::{NonlinearSolution, solve_nonlinear};
+use feather_core::fem::material::NeoHookean;
+use feather_core::fem::nonlinear::{
+    NonlinearSolution, solve_nonlinear, tet10_large_strain, tet10_nonlinear,
+    tri6_membrane_large_strain,
+};
 use feather_core::fem::supports::Supports;
 use feather_core::fem::{SkinRegions, solve_linear, solve_linear_skin};
 use feather_core::mesh::{Lock, boundary_triangles};
@@ -222,8 +227,31 @@ fn solve_with_supports(
         [0.0; 3],
         supports,
         loads,
+        false,
         progress,
     )
+}
+
+#[cfg(feature = "threads")]
+fn solve_large_strain(mesh: &Mesh, regions: &SkinRegions, loads: &[Load]) -> NonlinearSolution {
+    let infill = if regions.faces.is_empty() { 1.0 } else { 0.5 };
+    solve_nonlinear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &vec![Lock::Free; mesh.nodes.len()],
+        None,
+        regions,
+        infill,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports(),
+        loads,
+        true,
+        &mut |_, _, _, _| false,
+    )
+    .unwrap()
 }
 
 fn solve(mesh: &Mesh, regions: &SkinRegions, loads: &[Load]) -> NonlinearSolution {
@@ -593,4 +621,332 @@ fn unstable_shallow_arch_returns_partial_step_with_note() {
         100.0 * result.load_fraction
     );
     assert_eq!(result.note.as_deref(), Some(expected.as_str()));
+}
+
+fn unit_tet_positions() -> [[f64; 3]; 10] {
+    let corners = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ];
+    std::array::from_fn(|node| {
+        if node < 4 {
+            corners[node]
+        } else {
+            let [a, b] = EDGES[node - 4];
+            std::array::from_fn(|component| 0.5 * (corners[a][component] + corners[b][component]))
+        }
+    })
+}
+
+fn curved_tri_positions() -> [[f64; 3]; 6] {
+    let corners = [[0.1, -0.2, 0.3], [1.7, 0.1, 0.0], [0.0, 1.4, 0.5]];
+    std::array::from_fn(|node| {
+        if node < 3 {
+            corners[node]
+        } else {
+            let a = corners[node - 3];
+            let b = corners[(node - 2) % 3];
+            std::array::from_fn(|component| {
+                0.5 * (a[component] + b[component])
+                    + if node == 4 && component == 2 {
+                        -0.03
+                    } else {
+                        0.0
+                    }
+            })
+        }
+    })
+}
+
+fn affine_displacement<const N: usize>(
+    positions: &[[f64; 3]],
+    deformation: [[f64; 3]; 3],
+) -> [f64; N] {
+    std::array::from_fn(|index| {
+        let node = index / 3;
+        let component = index % 3;
+        (0..3)
+            .map(|j| deformation[component][j] * positions[node][j])
+            .sum::<f64>()
+            - positions[node][component]
+    })
+}
+
+fn largest_absolute(values: impl IntoIterator<Item = f64>) -> f64 {
+    values
+        .into_iter()
+        .fold(0.0_f64, |maximum, value| maximum.max(value.abs()))
+}
+
+#[test]
+fn ls_1_small_strain_agrees_with_saint_venant_kirchhoff() {
+    let positions = unit_tet_positions();
+    let deformation = [
+        [1.0005, 0.00015, -0.0001],
+        [0.0001, 0.99965, 0.0002],
+        [-0.00005, 0.00012, 1.00025],
+    ];
+    let displacement = affine_displacement(&positions, deformation);
+    let law = NeoHookean {
+        young: 2000.0,
+        poisson: 0.3,
+    };
+    let large = tet10_large_strain(&positions, &displacement, law).unwrap();
+    let legacy = tet10_nonlinear(&positions, &displacement, &isotropic_d(2000.0, 0.3)).unwrap();
+    let force_scale = largest_absolute(legacy.internal_force);
+    let force_error = largest_absolute(
+        large
+            .internal_force
+            .iter()
+            .zip(legacy.internal_force)
+            .map(|(&actual, reference)| actual - reference),
+    ) / force_scale;
+    let mut stress_error = 0.0_f64;
+    for (actual, reference) in large.quadrature.iter().zip(legacy.quadrature) {
+        let scale = largest_absolute(reference.second_piola.concat());
+        let error = largest_absolute(
+            actual
+                .second_piola
+                .concat()
+                .into_iter()
+                .zip(reference.second_piola.concat())
+                .map(|(actual, reference)| actual - reference),
+        );
+        stress_error = stress_error.max(error / scale);
+    }
+    assert!(force_error < 0.005, "force error {force_error}");
+    assert!(stress_error < 0.005, "stress error {stress_error}");
+    eprintln!("LS 1: force error {force_error:.6e}, stress error {stress_error:.6e}");
+}
+
+#[test]
+fn ls_2_ninety_degree_rigid_rotation_has_zero_stress() {
+    let rotation = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    let law = NeoHookean {
+        young: 2000.0,
+        poisson: 0.3,
+    };
+    let tet = unit_tet_positions();
+    let displacement = affine_displacement(&tet, rotation);
+    let tet_result = tet10_large_strain(&tet, &displacement, law).unwrap();
+    let tri = curved_tri_positions();
+    let displacement = affine_displacement(&tri, rotation);
+    let tri_result = tri6_membrane_large_strain(&tri, &displacement, law, 0.4).unwrap();
+    let maximum = [
+        largest_absolute(tet_result.internal_force),
+        largest_absolute(
+            tet_result
+                .quadrature
+                .iter()
+                .flat_map(|state| state.cauchy.concat()),
+        ),
+        largest_absolute(tri_result.internal_force),
+        largest_absolute(
+            tri_result
+                .quadrature
+                .iter()
+                .flat_map(|state| state.cauchy.concat()),
+        ),
+    ]
+    .into_iter()
+    .fold(0.0_f64, f64::max);
+    assert!(maximum < 1e-9, "maximum residual quantity {maximum}");
+    eprintln!("LS 2: maximum force/stress magnitude {maximum:.6e}");
+}
+
+#[test]
+fn ls_3_uniaxial_stretch_to_100_percent_matches_analytic_force() {
+    let positions = unit_tet_positions();
+    let young = 2000.0;
+    let poisson = 0.3;
+    let law = NeoHookean { young, poisson };
+    let lambda = 2.0;
+    let mu = young / (2.0 * (1.0 + poisson));
+    let kappa = young / (3.0 * (1.0 - 2.0 * poisson));
+    let transverse_stress = |lateral: f64| {
+        let j = lambda * lateral * lateral;
+        let q = mu * j.powf(-2.0 / 3.0);
+        let trace = lambda * lambda + 2.0 * lateral * lateral;
+        0.5 * kappa * (j * j - 1.0) + q * (lateral * lateral - trace / 3.0)
+    };
+    let mut low = 0.05;
+    let mut high = 1.0;
+    for _ in 0..100 {
+        let middle = 0.5 * (low + high);
+        if transverse_stress(middle) < 0.0 {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let lateral = 0.5 * (low + high);
+    let deformation = [[lambda, 0.0, 0.0], [0.0, lateral, 0.0], [0.0, 0.0, lateral]];
+    let displacement = affine_displacement(&positions, deformation);
+    let result = tet10_large_strain(&positions, &displacement, law).unwrap();
+    // Affine virtual work gives the resultant conjugate to axial stretch.
+    let actual = 3.0
+        * positions
+            .iter()
+            .enumerate()
+            .map(|(node, position)| result.internal_force[3 * node] * position[0])
+            .sum::<f64>();
+    let j = lambda * lateral * lateral;
+    let q = mu * j.powf(-2.0 / 3.0);
+    let trace = lambda * lambda + 2.0 * lateral * lateral;
+    let axial_kirchhoff = 0.5 * kappa * (j * j - 1.0) + q * (lambda * lambda - trace / 3.0);
+    let expected = 0.5 * axial_kirchhoff / lambda;
+    let error = (actual - expected).abs() / expected.abs();
+    assert!(error < 0.01, "force {actual} != analytic {expected}");
+    eprintln!(
+        "LS 3: force {actual:.12} N, analytic {expected:.12} N, error {error:.6e}, lateral stretch {lateral:.12}"
+    );
+}
+
+#[test]
+fn ls_4_large_strain_tet10_and_tri6_tangents_match_finite_differences() {
+    let law = NeoHookean {
+        young: 2000.0,
+        poisson: 0.3,
+    };
+    let tet = unit_tet_positions();
+    let deformation = [[1.02, 0.12, -0.06], [0.08, 0.93, 0.05], [-0.03, 0.07, 1.05]];
+    let mut displacement = affine_displacement(&tet, deformation);
+    for (index, value) in displacement.iter_mut().enumerate() {
+        *value += 0.0005 * ((17 * index + 3) % 11) as f64;
+    }
+    let result = tet10_large_strain(&tet, &displacement, law).unwrap();
+    let scale = largest_absolute(result.tangent.concat());
+    let step = 1e-6;
+    let mut tet_error = 0.0_f64;
+    for column in 0..30 {
+        let mut plus = displacement;
+        let mut minus = displacement;
+        plus[column] += step;
+        minus[column] -= step;
+        let f_plus = tet10_large_strain(&tet, &plus, law).unwrap().internal_force;
+        let f_minus = tet10_large_strain(&tet, &minus, law)
+            .unwrap()
+            .internal_force;
+        for row in 0..30 {
+            let numerical = (f_plus[row] - f_minus[row]) / (2.0 * step);
+            tet_error = tet_error.max((result.tangent[row][column] - numerical).abs() / scale);
+        }
+    }
+
+    let tri = curved_tri_positions();
+    let deformation = [
+        [1.07, -0.08, 0.04],
+        [0.05, 0.96, -0.03],
+        [-0.02, 0.06, 1.03],
+    ];
+    let mut displacement = affine_displacement(&tri, deformation);
+    for (index, value) in displacement.iter_mut().enumerate() {
+        *value += 0.0004 * ((13 * index + 5) % 9) as f64;
+    }
+    let result = tri6_membrane_large_strain(&tri, &displacement, law, 0.4).unwrap();
+    let scale = largest_absolute(result.tangent.concat());
+    let mut tri_error = 0.0_f64;
+    for column in 0..18 {
+        let mut plus = displacement;
+        let mut minus = displacement;
+        plus[column] += step;
+        minus[column] -= step;
+        let f_plus = tri6_membrane_large_strain(&tri, &plus, law, 0.4)
+            .unwrap()
+            .internal_force;
+        let f_minus = tri6_membrane_large_strain(&tri, &minus, law, 0.4)
+            .unwrap()
+            .internal_force;
+        for row in 0..18 {
+            let numerical = (f_plus[row] - f_minus[row]) / (2.0 * step);
+            tri_error = tri_error.max((result.tangent[row][column] - numerical).abs() / scale);
+        }
+    }
+    assert!(tet_error < 1e-5, "TET10 tangent error {tet_error}");
+    assert!(tri_error < 1e-5, "TRI6 tangent error {tri_error}");
+    eprintln!("LS 4: TET10 error {tet_error:.6e}, TRI6 error {tri_error:.6e}");
+}
+
+fn displacement_fingerprint(displacement: &[f64]) -> u64 {
+    displacement.iter().fold(0xcbf29ce484222325, |hash, value| {
+        (hash ^ value.to_bits()).wrapping_mul(0x100000001b3)
+    })
+}
+
+#[test]
+fn ls_6_legacy_displacements_match_fixed_bitwise_fingerprints() {
+    let mesh = structured_box([12.0, 3.0, 3.0], [2, 1, 1]);
+    let loads = [Load::Force {
+        faces: vec![1],
+        f: [2.0e-3, 0.0, -1.0e-3],
+    }];
+    let locks = vec![Lock::Free; mesh.nodes.len()];
+    let linear = solve_linear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &locks,
+        None,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports(),
+        &loads,
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    let nonlinear = solve(&mesh, &SkinRegions::solid(), &loads);
+    let linear_hash = displacement_fingerprint(&linear);
+    let nonlinear_hash = displacement_fingerprint(&nonlinear.contact.displacement);
+    eprintln!(
+        "LS 6: all-off fingerprint {linear_hash:016x}, rotations-only fingerprint {nonlinear_hash:016x}, tip z {:.12} / {:.12} mm",
+        tip_displacement(&mesh, &linear, 2),
+        tip_displacement(&mesh, &nonlinear.contact.displacement, 2),
+    );
+    assert_eq!(linear_hash, 0x2aaa383b5a69bfed);
+    assert_eq!(nonlinear_hash, 0x4d7a8e6eb87c97fd);
+}
+
+#[cfg(feature = "threads")]
+#[test]
+fn ls_7_large_strain_is_identical_with_one_two_four_and_eight_threads() {
+    let mesh = structured_box([12.0, 3.0, 3.0], [1, 1, 1]);
+    let regions = long_side_regions(&mesh);
+    let loads = [Load::Force {
+        faces: vec![1],
+        f: [0.02, 0.0, -0.01],
+    }];
+    let run = || solve_large_strain(&mesh, &regions, &loads);
+    let serial = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap()
+        .install(run);
+    let fingerprint = |solution: &NonlinearSolution| {
+        let mut values = solution.contact.displacement.clone();
+        for state in solution.tet_quadrature.iter().flatten() {
+            values.extend(state.cauchy.concat());
+        }
+        for state in solution.skin_quadrature.iter().flatten() {
+            values.extend(state.cauchy.concat());
+        }
+        displacement_fingerprint(&values)
+    };
+    let expected = fingerprint(&serial);
+    eprintln!("LS 7: one thread result fingerprint {expected:016x}");
+    for threads in [2, 4, 8] {
+        let actual = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(run);
+        assert_eq!(actual.contact.displacement, serial.contact.displacement);
+        assert_eq!(actual.max_strain, serial.max_strain);
+        assert_eq!(actual.load_fraction, serial.load_fraction);
+        let hash = fingerprint(&actual);
+        eprintln!("LS 7: {threads} threads result fingerprint {hash:016x}");
+        assert_eq!(hash, expected);
+    }
 }
