@@ -56,6 +56,18 @@ const cross3 = (a: ArrayLike<number>, b: ArrayLike<number>): Vector3 => [
   a[0]! * b[1]! - a[1]! * b[0]!,
 ]
 
+export function layerOrigin(
+  box: [ArrayLike<number>, ArrayLike<number>],
+  direction: ArrayLike<number>,
+) {
+  let result = Infinity
+  for (let corner = 0; corner < 8; corner++) {
+    const point = [0, 1, 2].map((axis) => box[(corner >> axis) & 1]![axis]!)
+    result = Math.min(result, dot(point, direction))
+  }
+  return result
+}
+
 export function normalizedBucklingMode(result: BucklingData, mode: number, diagonal: number) {
   const count = result.factors.length
   if (!count || mode < 0 || mode >= count || result.modes.length % count !== 0) return null
@@ -303,6 +315,10 @@ export class Viewer {
   private fieldMax = 1
   private resultMax = 1
   private deformation = 0
+  private layerStep = 0
+  private layerDirection: Vector3 = [0, 0, 1]
+  private layerPitch = 0.4
+  private layerOrigin = 0
   private buckling: ActiveBuckling | null = null
   private bucklingStarted = 0
   private reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -507,6 +523,7 @@ export class Viewer {
     this.partBox = this.options.plate
       ? bounds(mesh.positions)
       : usageBounds(mesh.positions, this.rotation)
+    this.updateLayerOrigin()
     this.setBox(preserveCamera)
     this.updateArrows()
     this.request()
@@ -779,6 +796,28 @@ export class Viewer {
     const partOrigin = usageToPart(origin, rotation)
     this.clip.set([...partNormal, -dot(partNormal, partOrigin)])
     this.sliceBox = box
+  }
+
+  setLayers(step: number, direction: Vector3, pitch: number) {
+    this.layerStep = step
+    this.layerDirection = [...direction]
+    this.layerPitch = Number.isFinite(pitch) ? Math.max(1e-6, pitch) : 0.4
+    this.updateLayerOrigin()
+    this.request()
+  }
+
+  private updateLayerOrigin() {
+    if (!this.partMesh) return
+    const direction: Vector3 = this.options.plate ? [0, 0, 1] : this.layerDirection
+    this.layerOrigin = layerOrigin(bounds(this.partMesh.positions), direction)
+  }
+
+  private layerUniforms(u: Record<string, WebGLUniformLocation>, on: boolean) {
+    const direction: Vector3 = this.options.plate ? [0, 0, 1] : this.layerDirection
+    this.gl.uniform1i(u.uLayers!, on && (this.options.plate || this.layerStep > 0) ? 1 : 0)
+    this.gl.uniform3f(u.uLayerDirection!, ...direction)
+    this.gl.uniform1f(u.uLayerPitch!, this.layerPitch)
+    this.gl.uniform1f(u.uLayerOrigin!, this.layerOrigin)
   }
 
   setBands(n: number) {
@@ -1389,6 +1428,7 @@ export class Viewer {
       gl.uniform1f(u.uDeformation!, 0)
       gl.uniform1i(u.uPlate!, 0)
       gl.uniform1i(u.uCap!, 1)
+      this.layerUniforms(u, false)
       this.clipUniforms(u, false)
       gl.bindVertexArray(this.sliceGpu.capVao)
       gl.polygonOffset(-lineWidth / 2, -1)
@@ -1401,6 +1441,7 @@ export class Viewer {
       gl.uniformMatrix4fv(u.uView!, false, view)
       gl.uniform1i(u.uPlate!, 1)
       gl.uniform1i(u.uCap!, 0)
+      this.layerUniforms(u, false)
       this.clipUniforms(u, false)
       gl.uniform1i(u.uResult!, 0)
       gl.uniform1f(u.uDeformation!, 0)
@@ -1411,6 +1452,7 @@ export class Viewer {
     gl.uniformMatrix4fv(u.uView!, false, partView)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
     gl.uniform3f(u.uUp!, view[8]!, view[9]!, view[10]!)
+    this.layerUniforms(u, true)
     gl.uniform1f(u.uDeformation!, deformation)
     gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
     gl.uniform1i(u.uPlate!, 0)
@@ -1435,6 +1477,7 @@ export class Viewer {
     gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
     gl.uniform1f(u.uDeformation!, deformation)
     gl.uniform1i(u.uCap!, 0)
+    this.layerUniforms(u, true)
     this.clipUniforms(u, !!this.slice)
     gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
     gl.enable(GL.POLYGON_OFFSET_FILL)
@@ -1569,6 +1612,7 @@ export class Viewer {
         gl.uniform1i(u.uXray!, 1)
         gl.uniform1i(u.uPlate!, 0)
         gl.uniform1i(u.uCap!, 0)
+        this.layerUniforms(u, false)
         this.clipUniforms(u, !!this.slice)
         gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
         gl.uniform1f(u.uDeformation!, deformation)

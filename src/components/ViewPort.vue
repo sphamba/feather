@@ -142,6 +142,10 @@ function updateBuckling() {
   viewer?.setBuckling(p.bucklingMode === null ? null : p.buckling, p.bucklingMode ?? 0)
 }
 
+function updateLayers() {
+  viewer?.setLayers(p.step, p.printDirection, p.lineWidth / UNITS[p.unit])
+}
+
 onMounted(() => {
   viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position), {
     onHighlightMove: (value) => (highlight.value = value),
@@ -156,6 +160,7 @@ onMounted(() => {
   updateSupportsAndLoads()
   updateResults()
   updateBuckling()
+  updateLayers()
   window.addEventListener('show-weak-point', showWeakPoint)
   window.addEventListener('support-highlight', onSupportHighlight)
 })
@@ -171,6 +176,9 @@ watch(
 )
 watch(displayedMesh, (mesh) => viewer?.setVolumeMesh(mesh))
 watch(() => [p.buckling, p.bucklingMode] as const, updateBuckling)
+watch(() => [p.step, p.printDirection, p.lineWidth, p.unit] as const, updateLayers, {
+  deep: true,
+})
 watch(
   () =>
     [

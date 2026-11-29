@@ -44,6 +44,10 @@ function turnDirection(a: Vector, b: Vector, t: number): Vector {
   return vector.map((value) => value / length) as Vector
 }
 
+function updateLayers() {
+  viewer?.setLayers(1, p.printDirection, p.lineWidth / UNITS[p.unit])
+}
+
 onMounted(() => {
   viewer = new Viewer(
     canvas.value!,
@@ -59,6 +63,7 @@ onMounted(() => {
   viewer.setPlate(plateCm.value * 10)
   viewer.setPicking(true)
   show(current, false)
+  updateLayers()
 })
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame)
@@ -73,6 +78,7 @@ watch(
   },
 )
 watch(plateCm, (size) => viewer?.setPlate(size * 10))
+watch(() => [p.lineWidth, p.unit] as const, updateLayers)
 watch(
   () => p.printDirection,
   (value) => {

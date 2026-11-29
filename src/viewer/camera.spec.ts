@@ -61,6 +61,7 @@ it('preserves the camera for simplified surfaces and fits new parts', async () =
     gl,
     options: {},
     rotation: identityRotation(),
+    layerDirection: [0, 0, 1],
     freeVolumeMesh: vi.fn<() => void>(),
     freeMesh: vi.fn<() => void>(),
     updateEntityState: vi.fn<() => void>(),

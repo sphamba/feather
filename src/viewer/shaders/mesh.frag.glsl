@@ -6,7 +6,12 @@ in vec3 vPosition;
 in float vScalar;
 flat in uint vEntityId;
 flat in uint vTriangleId;
+uniform mat4 uView;
 uniform vec3 uUp;
+uniform bool uLayers;
+uniform vec3 uLayerDirection;
+uniform float uLayerPitch;
+uniform float uLayerOrigin;
 uniform highp usampler2D uEntityState;
 uniform sampler2D uColorMap;
 uniform bool uResult;
@@ -39,6 +44,19 @@ float segmentDistanceSquared(vec3 point, vec3 a, vec3 b) {
   return dot(offset, offset);
 }
 
+vec3 layerNormal(vec3 n) {
+  float s = (dot(vPosition, uLayerDirection) - uLayerOrigin) / uLayerPitch;
+  float f = fract(s) - 0.5;
+  float nd = dot(n, uLayerDirection);
+  float fade = max(smoothstep(0.85, 0.95, abs(nd)), smoothstep(0.3, 0.5, fwidth(s)));
+  vec3 tangent = uLayerDirection - nd * n;
+  float tangentLength = length(tangent);
+  if (fade >= 1.0 || tangentLength < 1e-8) return n;
+  float angle = 2.0 * f * radians(20.0);
+  vec3 tilted = cos(angle) * n + sin(angle) * tangent / tangentLength;
+  return normalize(mix(tilted, n, fade));
+}
+
 bool insideLoadRegion() {
   ivec2 size = textureSize(uLoadMask, 0);
   ivec2 coord = ivec2(int(vTriangleId) % size.x, int(vTriangleId) / size.x);
@@ -60,7 +78,12 @@ bool insideLoadRegion() {
 void main() {
   if (uClipOn && dot(vPosition, uClip.xyz) + uClip.w > 0.0) discard;
   vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
-  float light = clamp(0.4 + 0.6 * dot(n, uUp) + 0.35 * n.x, 0.0, 1.0);
+  vec3 litNormal = n;
+  if (uLayers && !uPlate && !uCap && !uXray) {
+    vec3 partNormal = normalize(transpose(mat3(uView)) * n);
+    litNormal = normalize(mat3(uView) * layerNormal(partNormal));
+  }
+  float light = clamp(0.4 + 0.6 * dot(litNormal, uUp) + 0.35 * litNormal.x, 0.0, 1.0);
   vec3 base = mix(SHADED, LIT, light);
   if (uPlate) {
     base *= vec3(0.114, 0.129, 0.149);

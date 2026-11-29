@@ -28,6 +28,7 @@ const viewer = vi.hoisted(() => {
     setSupportsAndLoads() {}
     setOpenFaces() {}
     setResult() {}
+    setLayers = vi.fn<(...args: unknown[]) => void>()
     setBuckling() {}
     setDeformation() {}
     setResultMarker() {}
