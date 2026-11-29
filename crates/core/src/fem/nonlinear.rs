@@ -962,6 +962,7 @@ pub fn tri6_membrane_plastic(
 
 pub struct NonlinearSolution {
     pub contact: ContactSolution,
+    pub permanent_displacement: Option<Vec<f64>>,
     pub tet_quadrature: Vec<[NonlinearQuadratureState; 4]>,
     pub skin_quadrature: Vec<[NonlinearQuadratureState; 6]>,
     pub tet_history: Vec<[MaterialHistory; 4]>,
@@ -1371,49 +1372,109 @@ pub fn solve_nonlinear(
     let mut step_number = 0;
     let mut stopped = false;
     let mut outer_iterations: u32;
+    let mut unloading = false;
+    let mut loaded: Option<NonlinearSolution> = None;
 
-    while load_fraction < 1.0 {
+    macro_rules! finish_load {
+        ($label:lifetime, $solution:expr) => {{
+            if plasticity {
+                loaded = Some($solution);
+                cached = None;
+                unloading = true;
+                step_size = 0.2_f64.min(load_fraction);
+                step_number = 0;
+                stopped = false;
+                continue $label;
+            }
+            return Ok($solution);
+        }};
+    }
+
+    'steps: while if unloading {
+        load_fraction > 0.0
+    } else {
+        load_fraction < 1.0
+    } {
         let mut cuts = 0;
         loop {
-            let target = (load_fraction + step_size).min(1.0);
+            let target = if unloading {
+                (load_fraction - step_size).max(0.0)
+            } else {
+                (load_fraction + step_size).min(1.0)
+            };
             let base = load_fraction;
-            let remaining = ((1.0 - load_fraction) / (target - load_fraction)).ceil() as usize;
+            let remaining = if unloading {
+                (load_fraction / (load_fraction - target)).ceil() as usize
+            } else {
+                ((1.0 - load_fraction) / (target - load_fraction)).ceil() as usize
+            };
             step_number += 1;
-            let stage = format!("Load step {step_number} of {}", step_number + remaining - 1);
+            let kind = if unloading { "Unload" } else { "Load" };
+            let stage = format!(
+                "{kind} step {step_number} of {}",
+                step_number + remaining - 1
+            );
             outer_iterations = 0;
             if progress(&stage, 0, f64::NAN, base) {
-                return match cached {
-                    Some(mut solution) => {
-                        solution.iterations = outer_iterations;
-                        solution.note = Some(format!(
-                            "The result is at {:.1} % of the load",
-                            100.0 * solution.load_fraction
-                        ));
-                        Ok(solution)
+                if unloading {
+                    return Ok(loaded.take().unwrap());
+                }
+                let mut solution = match cached {
+                    Some(solution) => solution,
+                    None => {
+                        return Err(
+                            "The nonlinear solve was stopped before a load step converged."
+                                .to_string(),
+                        );
                     }
-                    None => Err(
-                        "The nonlinear solve was stopped before a load step converged.".to_string(),
-                    ),
                 };
+                solution.iterations = outer_iterations;
+                solution.note = Some(format!(
+                    "The result is at {:.1} % of the load",
+                    100.0 * solution.load_fraction
+                ));
+                finish_load!('steps, solution);
             }
             let initial = cached.as_ref().map_or_else(
-                || vec![0.0; 3 * nodes.len()],
+                || {
+                    if unloading {
+                        loaded.as_ref().unwrap().contact.displacement.clone()
+                    } else {
+                        vec![0.0; 3 * nodes.len()]
+                    }
+                },
                 |solution| solution.contact.displacement.clone(),
             );
             let contact = !supports.lift_faces.is_empty();
             let committed_tet = cached.as_ref().map_or_else(
-                || vec![[MaterialHistory::default(); 4]; tets.len()],
+                || {
+                    if unloading {
+                        loaded.as_ref().unwrap().tet_history.clone()
+                    } else {
+                        vec![[MaterialHistory::default(); 4]; tets.len()]
+                    }
+                },
                 |solution| solution.tet_history.clone(),
             );
             let committed_skin = cached.as_ref().map_or_else(
-                || vec![[MaterialHistory::default(); 6]; regions.faces.len()],
+                || {
+                    if unloading {
+                        loaded.as_ref().unwrap().skin_history.clone()
+                    } else {
+                        vec![[MaterialHistory::default(); 6]; regions.faces.len()]
+                    }
+                },
                 |solution| solution.skin_history.clone(),
             );
+            let active = cached
+                .as_ref()
+                .map(|solution| solution.contact.active.clone())
+                .or_else(|| unloading.then(|| loaded.as_ref().unwrap().contact.active.clone()));
             let result = (|| {
-                let mut active_set = cached.as_ref().map_or_else(
-                    || ActiveSet::new(face_ids, supports),
-                    |solution| ActiveSet::resume(solution.contact.active.clone()),
-                );
+                let mut active_set = match active {
+                    Some(active) => ActiveSet::resume(active),
+                    None => ActiveSet::new(face_ids, supports),
+                };
                 let mut displacement = initial;
                 let mut newton_iterations = 0;
                 let mut initial_changes = None;
@@ -1494,7 +1555,12 @@ pub fn solve_nonlinear(
                             } else {
                                 residual_norm
                             };
-                            let newton_tolerance = 1e-6 * external_norm;
+                            let tolerance_norm = if target == 0.0 {
+                                dead.iter().map(|value| value * value).sum::<f64>().sqrt()
+                            } else {
+                                external_norm
+                            };
+                            let newton_tolerance = 1e-6 * tolerance_norm;
                             if residual_norm <= newton_tolerance
                                 && correction_norm <= displacement_tolerance
                             {
@@ -1637,6 +1703,7 @@ pub fn solve_nonlinear(
                             matrix: assembly.matrix,
                             projectors,
                         },
+                        permanent_displacement: None,
                         tet_quadrature: assembly.tet_quadrature,
                         skin_quadrature: assembly.skin_quadrature,
                         tet_history: assembly.tet_history,
@@ -1646,54 +1713,78 @@ pub fn solve_nonlinear(
                         note: None,
                         iterations: outer_iterations,
                     };
-                    if iterations < 5 && load_fraction < 1.0 {
-                        step_size = (1.5 * (target - base)).min(1.0 - load_fraction);
+                    let remaining = if unloading {
+                        target
                     } else {
-                        step_size = (target - base).min(1.0 - load_fraction);
+                        1.0 - load_fraction
+                    };
+                    let step = if unloading {
+                        base - target
+                    } else {
+                        target - base
+                    };
+                    if iterations < 5 && remaining > 0.0 {
+                        step_size = (1.5 * step).min(remaining);
+                    } else {
+                        step_size = step.min(remaining);
                     }
-                    if load_fraction == 1.0 {
+                    if remaining == 0.0 {
                         if !contact {
                             let stage = format!("Newton iteration {iterations}");
-                            let _ = progress(&stage, iterations, f64::NAN, 1.0);
+                            let _ = progress(&stage, iterations, f64::NAN, target);
                         }
-                        return Ok(solution);
+                        if unloading {
+                            let mut loaded = loaded.take().unwrap();
+                            loaded.permanent_displacement =
+                                Some(solution.contact.displacement.clone());
+                            return Ok(loaded);
+                        }
+                        finish_load!('steps, solution);
                     }
                     cached = Some(solution);
                     break;
                 }
                 Err(error) => {
+                    if unloading && (stopped || cuts == 5) {
+                        return Ok(loaded.take().unwrap());
+                    }
                     if stopped {
-                        return match cached {
-                            Some(mut solution) => {
-                                solution.iterations = outer_iterations;
-                                solution.note = Some(format!(
-                                    "The result is at {:.1} % of the load",
-                                    100.0 * solution.load_fraction
-                                ));
-                                Ok(solution)
-                            }
-                            None => Err(error),
+                        let mut solution = match cached {
+                            Some(solution) => solution,
+                            None => return Err(error),
                         };
+                        solution.iterations = outer_iterations;
+                        solution.note = Some(format!(
+                            "The result is at {:.1} % of the load",
+                            100.0 * solution.load_fraction
+                        ));
+                        finish_load!('steps, solution);
                     }
                     if cuts == 5 {
-                        return match cached {
-                            Some(mut solution) => {
-                                solution.iterations = outer_iterations;
-                                solution.note = Some(format!(
-                                    "The solve stopped at {:.1} % of the load. The part can snap through or buckle at this load.",
-                                    100.0 * solution.load_fraction
+                        let mut solution = match cached {
+                            Some(solution) => solution,
+                            None => {
+                                return Err(format!(
+                                    "The nonlinear solve did not converge at {:.1} % of the load: {error}",
+                                    100.0 * load_fraction
                                 ));
-                                Ok(solution)
                             }
-                            None => Err(format!(
-                                "The nonlinear solve did not converge at {:.1} % of the load: {error}",
-                                100.0 * load_fraction
-                            )),
                         };
+                        solution.iterations = outer_iterations;
+                        solution.note = Some(format!(
+                            "The solve stopped at {:.1} % of the load. The part can snap through or buckle at this load.",
+                            100.0 * solution.load_fraction
+                        ));
+                        finish_load!('steps, solution);
                     }
                     cuts += 1;
                     step_number -= 1;
-                    step_size = 0.5 * (target - load_fraction);
+                    step_size = 0.5
+                        * if unloading {
+                            load_fraction - target
+                        } else {
+                            target - load_fraction
+                        };
                 }
             }
         }

@@ -182,6 +182,7 @@ export interface ResultFields {
   deformation: Float32Array
   stress: Float32Array
   plasticStrain?: Float32Array
+  permanentDisplacement?: Float32Array
 }
 export interface StudyEntry {
   tets: number
@@ -742,6 +743,7 @@ export const useProjectStore = defineStore('project', () => {
   const largeRotation = ref(false)
   const largeStrain = ref(false)
   const plasticity = ref(false)
+  const bucklingEnabled = ref(false)
   let nextId = 1
   let importId = 0
   let simplifyId = 0
@@ -786,7 +788,6 @@ export const useProjectStore = defineStore('project', () => {
       result.value !== null &&
       workerHasResult.value &&
       !outdated.value &&
-      !solve.running &&
       !meshing.value &&
       !bucklingCheck.running,
   )
@@ -1280,6 +1281,9 @@ export const useProjectStore = defineStore('project', () => {
       const volumeDisplacement = new Float32Array(solution.volumeDisplacement.length)
       for (let i = 0; i < volumeDisplacement.length; i++)
         volumeDisplacement[i] = solution.volumeDisplacement[i]! / input.scale
+      const permanentDisplacement = solution.permanentDisplacement
+        ? Float32Array.from(solution.permanentDisplacement, (value) => value / input.scale)
+        : undefined
       const at = (point: [number, number, number]) =>
         point.map((value) => value / input.scale) as [number, number, number]
       const nodePositions = mesh.linePositions.slice()
@@ -1323,6 +1327,7 @@ export const useProjectStore = defineStore('project', () => {
           deformation: solution.deformation,
           stress: solution.stress,
           plasticStrain: solution.plasticStrain,
+          permanentDisplacement,
         },
       }
       const nextResult = markRaw(
@@ -1342,6 +1347,7 @@ export const useProjectStore = defineStore('project', () => {
       workerHasResult.value = true
       Object.assign(solve, { progress: 1, stage: 'Done' })
       outdated.value = false
+      if (bucklingEnabled.value) await checkBuckling()
       step.value = 4
     } catch (e) {
       if (id === solveId && !(e instanceof Error && e.name === 'AbortError'))
@@ -1355,10 +1361,10 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function setSolveMode(
-    mode: 'largeRotation' | 'largeStrain' | 'plasticity',
+    mode: 'largeRotation' | 'largeStrain' | 'plasticity' | 'buckling',
     value: boolean,
   ) {
-    const target = { largeRotation, largeStrain, plasticity }[mode]
+    const target = { largeRotation, largeStrain, plasticity, buckling: bucklingEnabled }[mode]
     if (value === target.value) return
     if (studyStarted.value) {
       if (!(await confirmStudyDelete())) return
@@ -1462,7 +1468,11 @@ export const useProjectStore = defineStore('project', () => {
   watch(
     result,
     (value, previous) => {
-      if (field.value === 'plasticStrain' && !value?.fields.plasticStrain) field.value = 'stress'
+      if (
+        field.value === 'plasticStrain' &&
+        !(value && value.maxPlasticStrain > 0 && value.fields.plasticStrain)
+      )
+        field.value = 'stress'
       const box = resultBounds(value)
       if (!box) return
       const oldBox = resultBounds(previous)
@@ -1551,6 +1561,7 @@ export const useProjectStore = defineStore('project', () => {
       largeRotation,
       largeStrain,
       plasticity,
+      bucklingEnabled,
     ],
     () => clearResultAndStudy(),
     {
@@ -1587,6 +1598,7 @@ export const useProjectStore = defineStore('project', () => {
     largeRotation,
     largeStrain,
     plasticity,
+    bucklingEnabled,
     volumeMesh,
     meshing,
     meshStage,

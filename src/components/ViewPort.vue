@@ -40,7 +40,11 @@ const bucklingMaximum = computed(() => {
   const diagonal = Math.hypot(...lo.map((value, axis) => hi[axis]! - value))
   return normalizedBucklingMode(buckling, mode, diagonal)?.max ?? null
 })
-const legendMaximum = computed(() => bucklingMaximum.value ?? maximum.value)
+const legendMaximum = computed(
+  () =>
+    bucklingMaximum.value ??
+    (field.value === 'plasticStrain' ? 100 * maximum.value : maximum.value),
+)
 const legendLabel = computed(() =>
   bucklingMaximum.value !== null
     ? 'Buckling mode |φ|'
@@ -48,7 +52,7 @@ const legendLabel = computed(() =>
       ? 'Von Mises stress (MPa)'
       : field.value === 'deformation'
         ? 'Deformation (mm)'
-        : 'Plastic strain',
+        : 'Plastic deformation (%)',
 )
 const ramp = computed(() => resultGradient(field.value, p.bands))
 const markerText = computed(() => (result.value ? safetyMarkerLabel(result.value) : ''))

@@ -405,10 +405,10 @@ fn box_mesh() -> TestMesh {
     }
 }
 
-fn solve_options(
+fn solve_force(
     mesh: &TestMesh,
     flags: [bool; 3],
-    load: f64,
+    force: [f64; 3],
     yield_stress: f64,
 ) -> Result<NonlinearSolution, String> {
     solve_nonlinear(
@@ -428,13 +428,22 @@ fn solve_options(
         },
         &[Load::Force {
             faces: vec![1],
-            f: [load, 0.0, -0.4 * load],
+            f: force,
         }],
         flags[0],
         flags[1],
         flags[2],
         &mut |_, _, _, _| false,
     )
+}
+
+fn solve_options(
+    mesh: &TestMesh,
+    flags: [bool; 3],
+    load: f64,
+    yield_stress: f64,
+) -> Result<NonlinearSolution, String> {
+    solve_force(mesh, flags, [load, 0.0, -0.4 * load], yield_stress)
 }
 
 fn difference(actual: &[f64], expected: &[f64]) -> f64 {
@@ -447,6 +456,43 @@ fn difference(actual: &[f64], expected: &[f64]) -> f64 {
         .zip(expected)
         .fold(0.0_f64, |maximum, (a, b)| maximum.max((a - b).abs()))
         / scale
+}
+
+#[test]
+fn sw_2_unloaded_bar_keeps_only_plastic_strain() {
+    let mesh = box_mesh();
+    let average_tip_strain = |displacement: &[f64]| {
+        let tip = mesh
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(node, position)| (position[0] == 12.0).then_some(node))
+            .collect::<Vec<_>>();
+        tip.iter()
+            .map(|&node| displacement[3 * node] / 12.0)
+            .sum::<f64>()
+            / tip.len() as f64
+    };
+    let load = 0.135;
+    let young = 2000.0;
+    let result = solve_force(&mesh, [false, false, true], [load, 0.0, 0.0], 0.005).unwrap();
+    let permanent = result.permanent_displacement.as_ref().unwrap();
+    let expected = average_tip_strain(&result.contact.displacement) - load / 9.0 / young;
+    let actual = average_tip_strain(permanent);
+    let error = (actual - expected).abs() / expected;
+    eprintln!(
+        "SW 2: past-yield permanent strain {actual:.12}, eps - sigma/E {expected:.12}, relative error {error:.6e}"
+    );
+    assert!(expected > 0.0);
+    assert!(error < 0.005, "permanent strain relative error {error}");
+
+    let below = solve_force(&mesh, [false, false, true], [0.02, 0.0, 0.0], 0.005).unwrap();
+    let permanent = below.permanent_displacement.as_ref().unwrap();
+    let maximum = permanent
+        .iter()
+        .fold(0.0_f64, |maximum, value| maximum.max(value.abs()));
+    eprintln!("SW 2: below-yield maximum permanent displacement {maximum:.6e}");
+    assert!(maximum < 1e-10, "permanent displacement {maximum}");
 }
 
 #[test]

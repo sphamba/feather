@@ -933,6 +933,7 @@ it('solves independently with plasticity and maps the plastic strain result', as
   const returned = {
     ...solution(),
     plasticStrain: new Float32Array([0, 0.01, 0.02, 0.027]),
+    permanentDisplacement: new Float32Array([1, 2, 3, 4, 5, 6]),
     volumePlasticStrain: new Float32Array([0.027, 0.02, 0.01, 0]),
     maxPlasticStrain: 0.027,
   }
@@ -957,11 +958,64 @@ it('solves independently with plasticity and maps the plastic strain result', as
     volumePlasticStrain: returned.volumePlasticStrain,
   })
   expect(p.result!.fields.plasticStrain).toBe(returned.plasticStrain)
+  expect(p.result!.fields.permanentDisplacement).toEqual(returned.permanentDisplacement)
 
   p.field = 'plasticStrain'
   p.plasticity = false
   expect(p.result).toBeNull()
   expect(p.field).toBe('stress')
+})
+
+it('runs buckling after the static solve when the switch is on', async () => {
+  const p = await readyForSolve()
+  const checked = { factors: new Float64Array([2]), modes: new Float32Array(9) }
+  let staticDone = false
+  core.solvePart.mockImplementation(async () => {
+    staticDone = true
+    return solution()
+  })
+  core.checkBuckling.mockImplementation(async () => {
+    expect(staticDone).toBe(true)
+    expect(p.result).not.toBeNull()
+    expect(p.step).toBe(3)
+    return checked
+  })
+
+  await p.setSolveMode('buckling', true)
+  p.step = 3
+  await p.runSolve()
+
+  expect(core.checkBuckling).toHaveBeenCalledWith(3, expect.any(Function))
+  expect(p.bucklingCheck).toMatchObject({ running: false, progress: 1, stage: 'Done' })
+  expect(p.buckling).toBe(checked)
+  expect(p.step).toBe(4)
+})
+
+it('stops the automatic buckling check and keeps the static result', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  let finish!: (value: BucklingData) => void
+  core.checkBuckling.mockImplementation(
+    () =>
+      new Promise<BucklingData>((resolve) => {
+        finish = resolve
+      }),
+  )
+  await p.setSolveMode('buckling', true)
+  p.step = 3
+
+  const running = p.runSolve()
+  await vi.waitFor(() => expect(p.bucklingCheck.running).toBe(true))
+  expect(p.step).toBe(3)
+  p.stopBuckling()
+  finish({ factors: new Float64Array([2]), modes: new Float32Array(9) })
+  await running
+
+  expect(core.cancelBuckling).toHaveBeenCalledTimes(1)
+  expect(p.bucklingCheck).toMatchObject({ running: false, progress: 0, stage: '', error: '' })
+  expect(p.buckling).toBeNull()
+  expect(p.result).not.toBeNull()
+  expect(p.step).toBe(4)
 })
 
 it('checks buckling, gives an earlier buckling failure first and clears on a load change', async () => {
@@ -1099,7 +1153,10 @@ it('builds the flat solve request and converts the solution to file units', asyn
     expect(p.solve).toMatchObject({ progress: 0, stage: 'Generate mesh' })
     return generatedMesh()
   })
-  const returned = solution()
+  const returned = {
+    ...solution(),
+    permanentDisplacement: new Float32Array([10, 20, 30, 40, 50, 60]),
+  }
   core.solvePart.mockImplementation(async (_input, onProgress) => {
     expect(p.solve).toMatchObject({ progress: 0, stage: 'Solve' })
     onProgress?.('Solve', 0, 10, 0)
@@ -1155,6 +1212,7 @@ it('builds the flat solve request and converts the solution to file units', asyn
   )
   expect(p.result!.fields.deformation).toBe(returned.deformation)
   expect(p.result!.fields.stress).toBe(returned.stress)
+  expect(p.result!.fields.permanentDisplacement).toEqual(new Float32Array([1, 2, 3, 4, 5, 6]))
   expect(p.summaries[4]).toBe('6 mm max deformation, 4 MPa max stress')
 })
 
@@ -1546,9 +1604,14 @@ it('clears the result and study without asking when a parameter changes', async 
   expect(core.askConfirm).not.toHaveBeenCalled()
 })
 
-it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
+it.each([
+  ['largeRotation', 'largeRotation'],
+  ['largeStrain', 'largeStrain'],
+  ['plasticity', 'plasticity'],
+  ['buckling', 'bucklingEnabled'],
+] as const)(
   'keeps the %s value and study when changing it from Solve is cancelled',
-  async (mode) => {
+  async (mode, property) => {
     const p = await startedStudy()
     const result = p.result
     const study = p.study
@@ -1563,16 +1626,21 @@ it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
       confirm: 'Delete study',
       danger: true,
     })
-    expect(p[mode]).toBe(false)
+    expect(p[property]).toBe(false)
     expect(p.result).toBe(result)
     expect(p.study).toBe(study)
     expect(p.step).toBe(3)
   },
 )
 
-it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
+it.each([
+  ['largeRotation', 'largeRotation'],
+  ['largeStrain', 'largeStrain'],
+  ['plasticity', 'plasticity'],
+  ['buckling', 'bucklingEnabled'],
+] as const)(
   'clears the study and sets %s when changing it from Solve is confirmed',
-  async (mode) => {
+  async (mode, property) => {
     const p = await startedStudy()
     p.step = 3
     core.askConfirm.mockResolvedValueOnce(true)
@@ -1581,7 +1649,7 @@ it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
     await p.setSolveMode(mode, true)
 
     expect(core.askConfirm).toHaveBeenCalledTimes(1)
-    expect(p[mode]).toBe(true)
+    expect(p[property]).toBe(true)
     expect(p.result).toBeNull()
     expect(p.study).toEqual([])
     expect(p.step).toBe(3)

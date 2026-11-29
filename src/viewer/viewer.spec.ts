@@ -452,6 +452,73 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
   expect(hovered).toEqual({ type: 'vertex', id: 5 })
 })
 
+it('uses permanent displacement only for plastic warp and preserves buckling warp', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const gl = {
+    bindVertexArray: noop,
+    disableVertexAttribArray: noop,
+    deleteBuffer: noop,
+    createBuffer: vi.fn<() => object>(() => ({})),
+    bindBuffer: noop,
+    bufferData: vi.fn<(...args: unknown[]) => void>(),
+    enableVertexAttribArray: noop,
+    vertexAttribPointer: noop,
+    bindTexture: noop,
+    texSubImage2D: noop,
+  }
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    gl,
+    resultFields: null,
+    volumeMesh: { vaos: [{}], resultBuffers: [] },
+    buckling: null,
+    field: 'plasticStrain',
+    fieldMax: 1,
+    resultMax: 1,
+    partBox: [
+      [0, 0, 0],
+      [10, 0, 0],
+    ],
+    request: noop,
+  }) as InstanceType<typeof Viewer>
+  const displacement = new Float32Array([1, 2, 3])
+  const permanentDisplacement = new Float32Array([4, 5, 6])
+  const deformation = new Float32Array([2])
+  const stress = new Float32Array([3])
+  const plasticStrain = new Float32Array([4])
+  const fields = { displacement, permanentDisplacement, deformation, stress, plasticStrain }
+  const uploads = () => gl.bufferData.mock.calls.map((call) => call[1])
+
+  viewer.setResult(fields)
+  expect(uploads()).toEqual([permanentDisplacement, plasticStrain])
+
+  gl.bufferData.mockClear()
+  viewer.setField('stress', 3)
+  expect(uploads()).toEqual([displacement, stress])
+
+  gl.bufferData.mockClear()
+  viewer.setField('deformation', 2)
+  expect(uploads()).toEqual([displacement, deformation])
+
+  gl.bufferData.mockClear()
+  viewer.setField('plasticStrain', 4)
+  expect(uploads()).toEqual([permanentDisplacement, plasticStrain])
+
+  gl.bufferData.mockClear()
+  viewer.setBuckling({
+    factors: new Float64Array([2]),
+    modes: new Float32Array([0, 3, 4]),
+  })
+  const buckling = viewer['buckling']!
+  expect(buckling).not.toBeNull()
+  expect(uploads()).toEqual([buckling.displacement, buckling.scalar])
+
+  gl.bufferData.mockClear()
+  viewer.setBuckling(null)
+  expect(uploads()).toEqual([permanentDisplacement, plasticStrain])
+})
+
 it('normalizes the selected buckling mode and uses its magnitude as the scalar', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', vi.fn<() => void>())

@@ -2,6 +2,18 @@
 import { fmt, useProjectStore } from '@/stores/project'
 
 const p = useProjectStore()
+type SolveMode = 'largeRotation' | 'largeStrain' | 'plasticity' | 'buckling'
+
+async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolean) {
+  const input = event.currentTarget as HTMLInputElement
+  await p.setSolveMode(mode, value)
+  input.checked =
+    mode === 'largeRotation'
+      ? p.largeRotation || p.largeStrain
+      : mode === 'buckling'
+        ? p.bucklingEnabled
+        : p[mode]
+}
 </script>
 
 <template>
@@ -58,7 +70,7 @@ const p = useProjectStore()
         :disabled="p.largeStrain"
         type="checkbox"
         role="switch"
-        @click.prevent="p.setSolveMode('largeRotation', !p.largeRotation)"
+        @click="toggleSolveMode($event, 'largeRotation', !p.largeRotation)"
       />
       Large rotations
     </label>
@@ -74,7 +86,7 @@ const p = useProjectStore()
         :checked="p.largeStrain"
         type="checkbox"
         role="switch"
-        @click.prevent="p.setSolveMode('largeStrain', !p.largeStrain)"
+        @click="toggleSolveMode($event, 'largeStrain', !p.largeStrain)"
       />
       Large strain
     </label>
@@ -89,7 +101,7 @@ const p = useProjectStore()
         :checked="p.plasticity"
         type="checkbox"
         role="switch"
-        @click.prevent="p.setSolveMode('plasticity', !p.plasticity)"
+        @click="toggleSolveMode($event, 'plasticity', !p.plasticity)"
       />
       Plasticity
     </label>
@@ -99,16 +111,34 @@ const p = useProjectStore()
     </p>
   </div>
   <div class="field">
+    <label class="toggle">
+      <input
+        :checked="p.bucklingEnabled"
+        type="checkbox"
+        role="switch"
+        @click="toggleSolveMode($event, 'buckling', !p.bucklingEnabled)"
+      />
+      Buckling
+    </label>
+    <p class="help">Runs a linear buckling check after the static solve.</p>
+  </div>
+  <div class="field">
     <button
       class="btn go"
-      :disabled="!p.canSolve || p.meshing || p.solve.running"
+      :disabled="!p.canSolve || p.meshing || p.solve.running || p.bucklingCheck.running"
       @click="p.runSolve()"
     >
       Run simulation
     </button>
-    <button v-if="p.solve.running" class="btn ghost" @click="p.stopSolve">Stop</button>
+    <button
+      v-if="p.solve.running && !p.bucklingCheck.running"
+      class="btn ghost"
+      @click="p.stopSolve"
+    >
+      Stop
+    </button>
     <div
-      v-if="p.solve.running"
+      v-if="p.solve.running && !p.bucklingCheck.running"
       class="bar"
       role="progressbar"
       :aria-valuenow="Math.round(p.solve.progress * 100)"
@@ -119,6 +149,22 @@ const p = useProjectStore()
     </div>
     <p class="help" aria-live="polite">{{ p.solve.stage }}</p>
     <p v-if="p.solve.error" class="error" role="alert">{{ p.solve.error }}</p>
+    <template v-if="p.bucklingCheck.running">
+      <div
+        class="bar"
+        role="progressbar"
+        :aria-valuenow="Math.round(p.bucklingCheck.progress * 100)"
+        aria-valuemin="0"
+        aria-valuemax="100"
+      >
+        <i :style="{ width: `${p.bucklingCheck.progress * 100}%` }" />
+      </div>
+      <div class="row">
+        <p class="help" role="status">{{ p.bucklingCheck.stage }}</p>
+        <button class="btn ghost small" type="button" @click="p.stopBuckling()">Stop</button>
+      </div>
+    </template>
+    <p v-if="p.bucklingCheck.error" class="error" role="alert">{{ p.bucklingCheck.error }}</p>
   </div>
 </template>
 
@@ -191,5 +237,8 @@ const p = useProjectStore()
   height: 100%;
   background: var(--filament);
   transition: width 0.3s;
+}
+.row .help {
+  flex: 1;
 }
 </style>

@@ -17,7 +17,13 @@ import {
   type Unit,
 } from '@/stores/project'
 import { Camera } from './camera'
-import { resultColorMap, type Result, type ResultField, type ResultFields } from './result'
+import {
+  resultColorMap,
+  warpDisplacement,
+  type Result,
+  type ResultField,
+  type ResultFields,
+} from './result'
 import { dragOffset, sliceCap } from './slice'
 import arrowFrag from './shaders/arrow.frag.glsl?raw'
 import blurFrag from './shaders/blur.frag.glsl?raw'
@@ -685,7 +691,7 @@ export class Viewer {
       const gl = this.gl
       gl.bindVertexArray(surface.vaos[0]!)
       for (const [location, data, size] of [
-        [3, this.buckling?.displacement ?? fields.displacement, 3],
+        [3, this.buckling?.displacement ?? warpDisplacement(fields, this.field), 3],
         [4, this.buckling?.scalar ?? fields[this.field] ?? fields.stress, 1],
       ] as const) {
         const buffer = gl.createBuffer()
@@ -719,14 +725,15 @@ export class Viewer {
       GL.UNSIGNED_BYTE,
       resultColorMap(field),
     )
-    const buffer = this.volumeMesh?.resultBuffers[1]
-    if (buffer && this.resultFields) {
-      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
-      gl.bufferData(
-        GL.ARRAY_BUFFER,
-        this.buckling?.scalar ?? this.resultFields[field] ?? this.resultFields.stress,
-        GL.DYNAMIC_DRAW,
-      )
+    const buffers = this.volumeMesh?.resultBuffers
+    if (this.resultFields && buffers?.length === 2) {
+      for (const [buffer, data] of [
+        [buffers[0], this.buckling?.displacement ?? warpDisplacement(this.resultFields, field)],
+        [buffers[1], this.buckling?.scalar ?? this.resultFields[field] ?? this.resultFields.stress],
+      ] as const) {
+        gl.bindBuffer(GL.ARRAY_BUFFER, buffer!)
+        gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
+      }
     }
     this.request()
   }
@@ -744,7 +751,10 @@ export class Viewer {
     if (this.resultFields && buffers?.length === 2) {
       const gl = this.gl
       for (const [buffer, data] of [
-        [buffers[0], this.buckling?.displacement ?? this.resultFields.displacement],
+        [
+          buffers[0],
+          this.buckling?.displacement ?? warpDisplacement(this.resultFields, this.field),
+        ],
         [
           buffers[1],
           this.buckling?.scalar ?? this.resultFields[this.field] ?? this.resultFields.stress,

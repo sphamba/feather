@@ -1,7 +1,10 @@
 import { bounds } from '@/mesh'
-import { fmt, type Result } from '@/stores/project'
+import { fmt, type Result, type ResultFields as StoreResultFields } from '@/stores/project'
 
-export type { Result, ResultFields } from '@/stores/project'
+export type { Result } from '@/stores/project'
+export interface ResultFields extends StoreResultFields {
+  permanentDisplacement?: Float32Array
+}
 export type ResultField = 'stress' | 'deformation' | 'plasticStrain'
 
 export const safetyMarkerLabel = (result: Pick<Result, 'minSafetyFactor' | 'minSafetyStress'>) =>
@@ -71,6 +74,12 @@ export function resultGradient(field: ResultField, bands: number): string {
     if (bands) stops.push(`${color} ${((i + 1) * 100) / count}%`)
   }
   return `linear-gradient(90deg, ${stops.join(', ')})`
+}
+
+export function warpDisplacement(fields: ResultFields, field: ResultField): Float32Array {
+  return field === 'plasticStrain'
+    ? (fields.permanentDisplacement ?? fields.displacement)
+    : fields.displacement
 }
 
 export function deformedResultPoint(

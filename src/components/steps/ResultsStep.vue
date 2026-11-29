@@ -101,8 +101,8 @@ const fields = [
 ] as const
 const showFields = computed(() => [
   ...fields,
-  ...(p.plasticity && p.result?.fields.plasticStrain
-    ? [['plasticStrain', 'Plastic strain'] as const]
+  ...(p.result && p.result.maxPlasticStrain > 0 && p.result.fields.plasticStrain
+    ? [['plasticStrain', 'Plastic deformation'] as const]
     : []),
   ...(hasBucklingMode.value ? [['buckling', 'Buckling'] as const] : []),
 ])
@@ -166,29 +166,6 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
         </template>
         <template v-else>No buckling under this load.</template>
       </p>
-      <button
-        v-if="p.canCheckBuckling && !buckling"
-        class="btn ghost"
-        type="button"
-        @click="p.checkBuckling()"
-      >
-        Check buckling
-      </button>
-      <template v-if="bucklingCheck.running">
-        <div
-          class="bar"
-          role="progressbar"
-          :aria-valuenow="Math.round(bucklingCheck.progress * 100)"
-          aria-valuemin="0"
-          aria-valuemax="100"
-        >
-          <i :style="{ width: `${bucklingCheck.progress * 100}%` }" />
-        </div>
-        <div class="row">
-          <p class="help" role="status">{{ bucklingCheck.stage }}</p>
-          <button class="btn ghost small" type="button" @click="p.stopBuckling()">Stop</button>
-        </div>
-      </template>
       <p v-if="bucklingCheck.error" class="error" role="alert">{{ bucklingCheck.error }}</p>
       <p v-if="p.outdated" class="help" role="status">Outdated: a new simulation is in progress.</p>
       <p v-if="needsLargeRotation" class="help" role="status">
@@ -212,6 +189,13 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       </p>
       <p v-if="p.result.maxPlasticStrain > 0" class="help" role="status">
         The part yields. The permanent strain is up to {{ fmt(100 * p.result.maxPlasticStrain) }} %.
+      </p>
+      <p
+        v-if="p.result.maxPlasticStrain > 0 && !p.result.fields.permanentDisplacement"
+        class="help"
+        role="status"
+      >
+        The permanent deformation is not available.
       </p>
       <p v-if="p.result.loadFraction < 1" class="help" role="status">
         {{ p.result.note ?? `The result is at ${fmt(p.result.loadFraction * 100)} % of the load` }}

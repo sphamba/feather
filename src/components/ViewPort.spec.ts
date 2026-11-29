@@ -117,8 +117,8 @@ it('shows the normalized phi legend only for an available buckling mode', async 
 
   p.field = 'plasticStrain'
   await nextTick()
-  expect(host.querySelector('.legend b')!.textContent).toBe('Plastic strain')
-  expect(host.querySelector('.ends')!.textContent).toBe('00.10.2')
+  expect(host.querySelector('.legend b')!.textContent).toBe('Plastic deformation (%)')
+  expect(host.querySelector('.ends')!.textContent).toBe('01224')
 })
 
 it('matches the hovered force text before an open card with the same target', async () => {

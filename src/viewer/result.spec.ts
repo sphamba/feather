@@ -4,6 +4,7 @@ import {
   deformationScale,
   resultColorMap,
   safetyMarkerLabel,
+  warpDisplacement,
   type ResultField,
 } from './result'
 
@@ -30,6 +31,21 @@ describe('resultColorMap', () => {
     const map = resultColorMap('deformation')
     expect(Array.from(map.slice(128 * 3, 129 * 3))).toEqual([204, 72, 119])
   })
+})
+
+it('uses permanent displacement for plastic warp and loaded displacement when it is missing', () => {
+  const displacement = new Float32Array([1, 2, 3])
+  const permanentDisplacement = new Float32Array([4, 5, 6])
+  const stress = new Float32Array()
+  const deformation = new Float32Array()
+  const fields = { displacement, permanentDisplacement, stress, deformation }
+
+  expect(warpDisplacement(fields, 'plasticStrain')).toBe(permanentDisplacement)
+  expect(warpDisplacement(fields, 'stress')).toBe(displacement)
+  expect(warpDisplacement(fields, 'deformation')).toBe(displacement)
+  expect(warpDisplacement({ displacement, stress, deformation }, 'plasticStrain')).toBe(
+    displacement,
+  )
 })
 
 it('moves surface and interior result points by scaled volume displacement', () => {

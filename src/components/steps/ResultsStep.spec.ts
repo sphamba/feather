@@ -236,7 +236,7 @@ it.each([
   expect(messages.includes(note)).toBe(modes.showsNote)
 })
 
-it('shows the plastic strain field and yield note only when they are available', async () => {
+it('shows the plastic deformation field and notes only when they are available', async () => {
   const fields = {
     displacement: new Float32Array(3),
     deformation: new Float32Array(1),
@@ -258,23 +258,42 @@ it('shows the plastic strain field and yield note only when they are available',
     Array.from(host.querySelectorAll('[aria-label="Show"] button'), (button) =>
       button.textContent?.trim(),
     )
-  expect(fieldButtons()).toEqual(['Stress', 'Deformation', 'Plastic strain'])
+  expect(fieldButtons()).toEqual(['Stress', 'Deformation', 'Plastic deformation'])
   expect(host.textContent).toContain('The part yields. The permanent strain is up to 1.2 %.')
+  expect(host.textContent).toContain('The permanent deformation is not available.')
 
   Array.from(host.querySelectorAll('[aria-label="Show"] button'))
-    .find((button) => button.textContent?.trim() === 'Plastic strain')!
+    .find((button) => button.textContent?.trim() === 'Plastic deformation')!
     .dispatchEvent(new Event('click'))
   await nextTick()
   expect(p.field).toBe('plasticStrain')
 
+  p.result = {
+    ...p.result!,
+    fields: { ...fields, permanentDisplacement: new Float32Array(3) },
+  }
+  await nextTick()
+  expect(host.textContent).not.toContain('The permanent deformation is not available.')
+
   p.result = { ...p.result!, maxPlasticStrain: 0 }
   await nextTick()
   expect(host.textContent).not.toContain('The part yields.')
-
-  p.result = { ...p.result!, fields: { ...fields, plasticStrain: undefined } }
-  await nextTick()
   expect(fieldButtons()).toEqual(['Stress', 'Deformation'])
   expect(p.field).toBe('stress')
+})
+
+it('offers Buckling only when a buckling result was computed', async () => {
+  const host = render(5, 'material')
+  const p = useProjectStore()
+  const fieldButtons = () =>
+    Array.from(host.querySelectorAll('[aria-label="Show"] button'), (button) =>
+      button.textContent?.trim(),
+    )
+  expect(fieldButtons()).toEqual(['Stress', 'Deformation'])
+
+  p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(3) }
+  await nextTick()
+  expect(fieldButtons()).toEqual(['Stress', 'Deformation', 'Buckling'])
 })
 
 it('shows the load fraction of a partial result', () => {
