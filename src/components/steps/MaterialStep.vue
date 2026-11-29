@@ -1,13 +1,101 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import LineChart from '@/components/LineChart.vue'
+import { materialCurves } from '@/material-chart'
 import { meanNormal, placeOnPlate, plateSize } from '@/mesh'
-import { FILAMENTS, fmt, UNITS, useProjectStore } from '@/stores/project'
+import { FILAMENTS, fmt, UNITS, useProjectStore, type MaterialKey } from '@/stores/project'
 import { Viewer } from '@/viewer/viewer'
 
 type Vector = [number, number, number]
 
 const p = useProjectStore()
-const selected = computed(() => FILAMENTS.find((f) => f.id === p.filament))
+const FILAMENT_BUTTONS = [
+  ...FILAMENTS,
+  {
+    id: 'Custom',
+    color: '#5b6672',
+    note: 'Material values edited for this project.',
+    source: 'Custom values',
+  },
+]
+const MATERIAL_FIELDS = [
+  { key: 'E' as MaterialKey, label: 'Elastic modulus (MPa)', min: 1, max: 100000 },
+  { key: 'nu' as MaterialKey, label: 'Poisson ratio', min: 0, max: 0.5 },
+  { key: 'density' as MaterialKey, label: 'Density (kg/m³)', min: 1, max: 25000 },
+  { key: 'yield' as MaterialKey, label: 'Yield stress (MPa)', min: 0.1, max: 10000 },
+  { key: 'hardening' as MaterialKey, label: 'Hardening modulus (MPa)', min: 0, max: 100000 },
+  { key: 'strengthXY' as MaterialKey, label: 'In-plane strength (MPa)', min: 0.1, max: 10000 },
+  { key: 'strengthZ' as MaterialKey, label: 'Layer strength (MPa)', min: 0.1, max: 10000 },
+] as const
+const selected = computed(() => FILAMENT_BUTTONS.find((f) => f.id === p.filament))
+const chart = computed(() => {
+  const curves = materialCurves(p.material)
+  return {
+    ariaLabel: `${p.filament} material chart. Elastic modulus ${fmt(p.material.E)} MPa. Yield stress ${fmt(p.material.yield)} MPa. In-plane strength ${fmt(p.material.strengthXY)} MPa. Layer strength ${fmt(p.material.strengthZ)} MPa.`,
+    x: {
+      min: 0,
+      max: curves.xTicks[curves.xTicks.length - 1]!,
+      ticks: curves.xTicks,
+      title: 'Strain (%)',
+      format: fmt,
+    },
+    y: {
+      min: 0,
+      max: curves.yTicks[curves.yTicks.length - 1]!,
+      ticks: curves.yTicks,
+      title: 'Stress (MPa)',
+      format: fmt,
+    },
+    series: [
+      { label: 'Solver model', color: 'var(--ink)', points: curves.model },
+      {
+        label: 'Linear only, Plasticity off',
+        color: 'var(--muted)',
+        dash: '6 4',
+        points: curves.linear,
+      },
+    ],
+    horizontalLines: [
+      {
+        value: p.material.strengthXY,
+        label: 'Strength XY',
+        color: 'var(--fail)',
+        align: 'start' as const,
+      },
+      {
+        value: p.material.strengthZ,
+        label: 'Strength Z',
+        color: 'var(--warn)',
+        align: 'end' as const,
+      },
+    ],
+    markers: [
+      {
+        ...curves.yieldPoint,
+        radius: 4,
+        label: 'Yield',
+        title: `Yield: ${fmt(curves.yieldPoint.x)} % strain, ${fmt(curves.yieldPoint.y)} MPa stress`,
+      },
+    ],
+  }
+})
+
+function changeMaterial(key: MaterialKey, event: Event) {
+  const input = event.target as HTMLInputElement
+  const value = input.valueAsNumber
+  input.setCustomValidity(
+    key === 'nu' && Number.isFinite(value) && value >= 0.5
+      ? 'Poisson ratio must be less than 0.5.'
+      : '',
+  )
+  if (!Number.isFinite(value) || !input.reportValidity()) {
+    input.value = String(p.material[key])
+    input.setCustomValidity('')
+    return
+  }
+  p.editMaterial(key, value)
+}
+
 const canvas = useTemplateRef('canvas')
 const hover = ref<number | null>(null)
 const hoverText = computed(() => {
@@ -107,7 +195,7 @@ watch(
     <span class="label">Filament</span>
     <div class="chips" role="group" aria-label="Filament">
       <button
-        v-for="f in FILAMENTS"
+        v-for="f in FILAMENT_BUTTONS"
         :key="f.id"
         :aria-pressed="p.filament === f.id"
         @click="p.filament = f.id"
@@ -116,17 +204,34 @@ watch(
       </button>
     </div>
     <p class="help">{{ p.filament }}: {{ selected?.note }}</p>
-    <div class="strengths">
-      <label>
-        <span>In-plane strength (MPa)</span>
-        <input v-model.number="p.strengthXY" type="number" min="0.1" step="0.1" />
-      </label>
-      <label>
-        <span>Layer strength (MPa)</span>
-        <input v-model.number="p.strengthZ" type="number" min="0.1" step="0.1" />
-      </label>
-    </div>
     <p class="help">Preset source: {{ selected?.source }}</p>
+
+    <LineChart class="material-chart" v-bind="chart" />
+    <p class="help">
+      Solid filament model. Infill is not included. The plastic branch is used only when the
+      Plasticity switch in the Solve step is on.
+    </p>
+
+    <details class="material-fields">
+      <summary>Material values</summary>
+      <div class="material-grid">
+        <label v-for="field in MATERIAL_FIELDS" :key="field.key">
+          <span>{{ field.label }}</span>
+          <input
+            :value="p.material[field.key]"
+            type="number"
+            required
+            :min="field.min"
+            :max="field.max"
+            step="any"
+            @change="changeMaterial(field.key, $event)"
+          />
+        </label>
+      </div>
+      <p class="help">
+        The yield and hardening values apply when Plasticity is on. The other values always apply.
+      </p>
+    </details>
   </div>
   <div class="field">
     <span class="label">Print direction</span>
@@ -204,16 +309,35 @@ watch(
   gap: 6px;
   font-size: 14px;
 }
-.strengths {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+.material-chart {
+  width: 100%;
+  margin-top: 6px;
 }
-.strengths label {
+.material-fields {
+  border-top: 1px solid var(--soft);
+  padding-top: 10px;
+}
+.material-fields summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+.material-grid {
   display: grid;
-  gap: 4px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  padding-top: 12px;
+}
+.material-grid label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--muted);
   font-size: 13px;
+}
+.material-fields .help {
+  margin-top: 10px;
 }
 .chips button[aria-pressed='true'] {
   border-color: var(--ink);
