@@ -24,7 +24,7 @@ import {
   type ResultField,
   type ResultFields,
 } from './result'
-import { dragOffset, sliceCap } from './slice'
+import { sliceCap } from './slice'
 import arrowFrag from './shaders/arrow.frag.glsl?raw'
 import blurFrag from './shaders/blur.frag.glsl?raw'
 import compositeFrag from './shaders/composite.frag.glsl?raw'
@@ -51,16 +51,6 @@ const span = (p: [number, number][]) => Math.hypot(p[0]![0] - p[1]![0], p[0]![1]
 const axisIndex = (axis: SliceSettings['axis']) => (axis === 'x' ? 0 : axis === 'y' ? 1 : 2)
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>) =>
   a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!
-const sub = (a: ArrayLike<number>, b: ArrayLike<number>): Vector3 => [
-  a[0]! - b[0]!,
-  a[1]! - b[1]!,
-  a[2]! - b[2]!,
-]
-const cross3 = (a: ArrayLike<number>, b: ArrayLike<number>): Vector3 => [
-  a[1]! * b[2]! - a[2]! * b[1]!,
-  a[2]! * b[0]! - a[0]! * b[2]!,
-  a[0]! * b[1]! - a[1]! * b[0]!,
-]
 
 export function layerOrigin(
   box: [ArrayLike<number>, ArrayLike<number>],
@@ -98,29 +88,6 @@ export function normalizedBucklingMode(result: BucklingData, mode: number, diago
 type ActiveBuckling = NonNullable<ReturnType<typeof normalizedBucklingMode>> & {
   result: BucklingData
   mode: number
-}
-
-function rayTriangle(
-  origin: ArrayLike<number>,
-  direction: ArrayLike<number>,
-  a: Vector3,
-  b: Vector3,
-  c: Vector3,
-) {
-  const ab = sub(b, a)
-  const ac = sub(c, a)
-  const h = cross3(direction, ac)
-  const determinant = dot(ab, h)
-  if (Math.abs(determinant) < 1e-12) return null
-  const f = 1 / determinant
-  const s = sub(origin, a)
-  const u = f * dot(s, h)
-  if (u < 0 || u > 1) return null
-  const q = cross3(s, ab)
-  const v = f * dot(direction, q)
-  if (v < 0 || u + v > 1) return null
-  const t = f * dot(ac, q)
-  return t >= 0 ? t : null
 }
 
 type EntityType = 'face' | 'edge' | 'vertex'
@@ -202,7 +169,6 @@ interface GpuSlice {
   capVao: WebGLVertexArrayObject
   buffers: WebGLBuffer[]
   capCount: number
-  capPositions: Float32Array
 }
 
 interface GpuPlate {
@@ -312,10 +278,7 @@ export class Viewer {
   private sliceGpu?: GpuSlice
   private sliceStale = false
   private capStale = false
-  private sliceDragging = false
-  private sliceSlow = false
   private sliceBox?: [Vector3, Vector3]
-  private sliceQuad?: Vector3[]
   private clip = new Float32Array(4)
   private field: ResultField = 'stress'
   private fieldMax = 1
@@ -384,7 +347,6 @@ export class Viewer {
       onHover?: (target: EntityTarget | null) => void
       onHighlightMove?: (position: HighlightPosition | null) => void
       onOverlay?: (overlay: ViewerOverlay | null) => void
-      onSliceOffset?: (offset: number) => void
     } = {},
   ) {
     const gl = canvas.getContext('webgl2', {
@@ -794,7 +756,6 @@ export class Viewer {
     this.capStale = true
     this.clip.fill(0)
     this.updateClip()
-    if (!this.slice) this.canvas.style.cursor = ''
     this.request()
   }
 
@@ -1212,17 +1173,13 @@ export class Viewer {
       capVao,
       buffers,
       capCount: 0,
-      capPositions: new Float32Array(),
     }
     return this.sliceGpu
   }
 
   private updateSlicePlane() {
     this.sliceStale = false
-    if (!this.slice) {
-      this.sliceQuad = undefined
-      return
-    }
+    if (!this.slice) return
     this.updateClip()
     const box = this.sliceBox!
     const axis = axisIndex(this.slice.settings.axis)
@@ -1241,7 +1198,6 @@ export class Viewer {
       return point
     }
     const corners = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)]
-    this.sliceQuad = corners
     const order = [0, 1, 2, 0, 2, 3, 0, 1, 1, 2, 2, 3, 3, 0]
     const positions = new Float32Array(order.flatMap((index) => corners[index]!))
     const gl = this.gl
@@ -1256,10 +1212,8 @@ export class Viewer {
     if (this.buckling) {
       const gpu = this.ensureSliceGpu()
       gpu.capCount = 0
-      gpu.capPositions = new Float32Array()
       return
     }
-    const started = performance.now()
     const { settings, result, rotation } = this.slice
     const values = new Float32Array(result.volumeDisplacement.length / 3)
     if (this.field === 'deformation') {
@@ -1312,92 +1266,11 @@ export class Viewer {
       gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
     }
     gpu.capCount = cap.values.length
-    gpu.capPositions = cap.positions
-    if (performance.now() - started > 30) this.sliceSlow = true
   }
 
   private clipUniforms(u: Record<string, WebGLUniformLocation>, on: boolean) {
     this.gl.uniform4fv(u.uClip!, this.clip)
     this.gl.uniform1i(u.uClipOn!, on ? 1 : 0)
-  }
-
-  private pointerRay(x: number, y: number) {
-    const [nx, ny] = this.ndc(x, y)
-    const inverse = this.camera.projection()[1]
-    const w = -inverse[11]! + inverse[15]!
-    const near = [(inverse[0]! * nx) / w, (inverse[5]! * ny) / w, -1 / w]
-    const view = this.camera.view()
-    const direction = [0, 1, 2].map((row) =>
-      near.reduce((sum, value, column) => sum + view[column * 4 + row]! * value, 0),
-    )
-    const length = Math.hypot(...direction)
-    const origin = [0, 1, 2].map(
-      (row) => -view[row]! * view[12]! - view[4 + row]! * view[13]! - view[8 + row]! * view[14]!,
-    ) as Vector3
-    return { origin, direction: direction.map((value) => value / length) as Vector3 }
-  }
-
-  private sliceHit(x: number, y: number) {
-    if (!this.slice || !this.sliceQuad) return false
-    const ray = this.pointerRay(x, y)
-    const axis = axisIndex(this.slice.settings.axis)
-    const normal: Vector3 = [0, 0, 0]
-    normal[axis] = 1
-    const origin = [...this.sliceQuad[0]!] as Vector3
-    const denominator = dot(ray.direction, normal)
-    if (Math.abs(denominator) > 1e-12) {
-      const t = dot(sub(origin, ray.origin), normal) / denominator
-      const point = ray.origin.map((value, index) => value + t * ray.direction[index]!)
-      const axes = [0, 1, 2].filter((index) => index !== axis)
-      const lo = axes.map((index) => Math.min(...this.sliceQuad!.map((corner) => corner[index]!)))
-      const hi = axes.map((index) => Math.max(...this.sliceQuad!.map((corner) => corner[index]!)))
-      const tolerance = this.camera.radius * 0.015
-      if (
-        t >= 0 &&
-        axes.every((index, i) => point[index]! >= lo[i]! && point[index]! <= hi[i]!) &&
-        axes.some(
-          (index, i) =>
-            Math.abs(point[index]! - lo[i]!) <= tolerance ||
-            Math.abs(point[index]! - hi[i]!) <= tolerance,
-        )
-      )
-        return true
-    }
-    const { rotation } = this.slice
-    const partOrigin = usageToPart(ray.origin, rotation)
-    const partDirection = usageToPart(ray.direction, rotation)
-    const positions = this.sliceGpu?.capPositions ?? new Float32Array()
-    for (let i = 0; i + 8 < positions.length; i += 9) {
-      const a = Array.from(positions.subarray(i, i + 3)) as Vector3
-      const b = Array.from(positions.subarray(i + 3, i + 6)) as Vector3
-      const c = Array.from(positions.subarray(i + 6, i + 9)) as Vector3
-      if (rayTriangle(partOrigin, partDirection, a, b, c) !== null) return true
-    }
-    return false
-  }
-
-  private dragSlice(x: number, y: number) {
-    if (!this.slice || !this.sliceBox) return
-    const ray = this.pointerRay(x, y)
-    const axis = axisIndex(this.slice.settings.axis)
-    const normal: Vector3 = [0, 0, 0]
-    normal[axis] = 1
-    const center = this.sliceBox[0].map(
-      (value, index) => (value + this.sliceBox![1][index]!) / 2,
-    ) as Vector3
-    const offset = dragOffset(
-      ray.origin,
-      ray.direction,
-      center,
-      normal,
-      this.sliceBox[0][axis]!,
-      this.sliceBox[1][axis]!,
-    )
-    this.slice.settings.offset = offset
-    this.options.onSliceOffset?.(offset)
-    this.sliceStale = true
-    this.capStale = true
-    this.request()
   }
 
   private draw() {
@@ -1416,7 +1289,7 @@ export class Viewer {
     if (this.symbolsStale && Math.abs(this.camera.dist / this.symbolBuildDistance - 1) > 0.15)
       this.updateArrows()
     if (this.sliceStale) this.updateSlicePlane()
-    if (this.capStale && (!this.sliceDragging || !this.sliceSlow)) this.updateCap()
+    if (this.capStale) this.updateCap()
     const deformation = this.displayDeformation()
 
     const [color, normal, depth, ao0, ao1] = targets.textures
@@ -2017,7 +1890,6 @@ export class Viewer {
     )
     on('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId)
-      const drag = e.button === 0 && !this.down && this.sliceHit(e.clientX, e.clientY)
       if (e.button === 0) {
         if (this.down) this.down.multiple = true
         else
@@ -2031,23 +1903,11 @@ export class Viewer {
       }
       this.setHover(null)
       this.pointers.set(e.pointerId, [e.clientX, e.clientY])
-      if (drag) {
-        this.sliceDragging = true
-        this.sliceSlow = false
-        c.style.cursor = 'grabbing'
-      }
     })
     on('pointerup', (e) => {
       const down = this.down
       if (down?.id === e.pointerId) {
         this.down = undefined
-        if (this.sliceDragging) {
-          this.sliceDragging = false
-          this.sliceSlow = false
-          this.capStale = true
-          c.style.cursor = 'grab'
-          this.request()
-        }
         if (
           e.button === 0 &&
           this.picking &&
@@ -2060,33 +1920,18 @@ export class Viewer {
       this.pointers.delete(e.pointerId)
     })
     const cancel = (e: PointerEvent) => {
-      if (this.down?.id === e.pointerId) {
-        this.down = undefined
-        if (this.sliceDragging) {
-          this.sliceDragging = false
-          this.sliceSlow = false
-          this.capStale = true
-          c.style.cursor = ''
-          this.request()
-        }
-      }
+      if (this.down?.id === e.pointerId) this.down = undefined
       this.pointers.delete(e.pointerId)
     }
     on('pointercancel', cancel)
     on('lostpointercapture', cancel)
     on('pointerleave', () => {
-      if (!this.pointers.size) {
-        this.setHover(null)
-        c.style.cursor = ''
-      }
+      if (!this.pointers.size) this.setHover(null)
     })
     on('pointermove', (e) => {
       const last = this.pointers.get(e.pointerId)
       if (!last) {
-        if (!this.pointers.size) {
-          c.style.cursor = this.slice && this.sliceHit(e.clientX, e.clientY) ? 'grab' : ''
-          if (this.picking) this.setHover(this.pick(e.clientX, e.clientY))
-        }
+        if (!this.pointers.size && this.picking) this.setHover(this.pick(e.clientX, e.clientY))
         return
       }
       if (
@@ -2096,10 +1941,6 @@ export class Viewer {
         this.down.dragged = true
       const before = [...this.pointers.values()]
       this.pointers.set(e.pointerId, [e.clientX, e.clientY])
-      if (this.sliceDragging) {
-        if (this.down?.id === e.pointerId) this.dragSlice(e.clientX, e.clientY)
-        return
-      }
       if (before.length === 1) {
         const [dx, dy] = [e.clientX - last[0], e.clientY - last[1]]
         if (e.buttons & 2 || e.shiftKey) {

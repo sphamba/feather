@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dragOffset, sliceCap } from './slice'
+import { sliceCap } from './slice'
 
 const tets = new Uint32Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
 const positions = new Float32Array([
@@ -75,16 +75,5 @@ describe('sliceCap', () => {
     const cap = sliceCap(onPlane, tets, values, new Float32Array(12), [0, 0, 0], [1, 0, 0], 0)
     expect(Array.from(cap.positions)).toEqual([0, 0, 0, 0, 0.5, 0, 0, 0, 0.5])
     expect(Array.from(cap.values)).toEqual([0, 3, 4])
-  })
-})
-
-describe('dragOffset', () => {
-  it('uses the point on the normal line nearest to an unnormalized pointer ray', () => {
-    expect(dragOffset([2, 0, 4], [0, 3, -2], [1, 0, 0], [0, 0, 2], -10, 10)).toBeCloseTo(4)
-  })
-
-  it('clamps the offset to the bounding box limits', () => {
-    expect(dragOffset([8, 4, 0], [0, -1, 0], [0, 0, 0], [2, 0, 0], -1, 5)).toBe(5)
-    expect(dragOffset([-9, 4, 0], [0, -1, 0], [0, 0, 0], [2, 0, 0], -1, 5)).toBe(-1)
   })
 })

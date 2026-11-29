@@ -72,24 +72,3 @@ export function sliceCap(
     values: new Float32Array(result.values),
   }
 }
-
-export function dragOffset(
-  rayOrigin: ArrayLike<number>,
-  rayDirection: ArrayLike<number>,
-  lineOrigin: ArrayLike<number>,
-  lineNormal: ArrayLike<number>,
-  min: number,
-  max: number,
-): number {
-  const normalLength = Math.hypot(lineNormal[0]!, lineNormal[1]!, lineNormal[2]!)
-  const n = [0, 1, 2].map((axis) => lineNormal[axis]! / (normalLength || 1))
-  const w = [0, 1, 2].map((axis) => lineOrigin[axis]! - rayOrigin[axis]!)
-  const b = n.reduce((sum, component, axis) => sum + component * rayDirection[axis]!, 0)
-  const c = [0, 1, 2].reduce((sum, axis) => sum + rayDirection[axis]! ** 2, 0)
-  const d = n.reduce((sum, component, axis) => sum + component * w[axis]!, 0)
-  const e = [0, 1, 2].reduce((sum, axis) => sum + rayDirection[axis]! * w[axis]!, 0)
-  const denominator = c - b * b
-  const current = n.reduce((sum, component, axis) => sum + component * lineOrigin[axis]!, 0)
-  const offset = denominator > 1e-12 ? current + (b * e - c * d) / denominator : current
-  return Math.min(max, Math.max(min, offset))
-}

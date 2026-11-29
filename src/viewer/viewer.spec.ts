@@ -257,6 +257,51 @@ it('sets the clip plane in the part frame and flips its sign with Swap side', as
   expect(gl.uniform4fv).toHaveBeenLastCalledWith(uniforms.uClip, new Float32Array([-1, 0, 0, 2]))
 })
 
+it('orbits the camera without moving the slice when a drag starts on the plane', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const canvas = document.createElement('canvas')
+  canvas.width = 800
+  canvas.height = 600
+  canvas.setPointerCapture = vi.fn<(pointerId: number) => void>()
+  const camera = new Camera()
+  camera.aspect = canvas.width / canvas.height
+  camera.fit([0, 0, 0], [1, 1, 1])
+  const settings = { on: true, axis: 'z' as const, offset: 0.25, flip: false }
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    canvas,
+    camera,
+    options: {},
+    reducedMotion: { addEventListener: noop },
+    events: new AbortController(),
+    pointers: new Map(),
+    picking: false,
+    hover: null,
+    request: vi.fn<() => void>(),
+    slice: { settings },
+  }) as InstanceType<typeof Viewer>
+  viewer['listen']()
+  const point = camera.project([0.5, 0.5, settings.offset], canvas.width, canvas.height)
+  const yaw = camera.yaw
+  const pitch = camera.pitch
+
+  canvas.dispatchEvent(
+    new MouseEvent('pointerdown', { clientX: point.x, clientY: point.y, button: 0 }),
+  )
+  canvas.dispatchEvent(
+    new MouseEvent('pointermove', {
+      clientX: point.x + 20,
+      clientY: point.y + 10,
+      buttons: 1,
+    }),
+  )
+
+  expect(settings.offset).toBe(0.25)
+  expect(camera.yaw).not.toBe(yaw)
+  expect(camera.pitch).not.toBe(pitch)
+})
+
 it('offsets both cap passes and preserves the blended slice plane and outline', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
@@ -469,7 +514,6 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
     hover: null,
     pointers: new Map(),
     events: new AbortController(),
-    sliceDragging: false,
   }) as InstanceType<typeof Viewer>
   viewer['listen']()
   const point = Array.from(part.vertexPositions.subarray(15, 18))
@@ -558,7 +602,7 @@ it('warps slice caps with permanent displacement only for plastic deformation', 
   const { Viewer } = await import('./viewer')
   const gl = {
     bindBuffer: noop,
-    bufferData: noop,
+    bufferData: vi.fn<(...args: unknown[]) => void>(),
   }
   const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])
   const tets = new Uint32Array([0, 1, 2, 3, 0, 0, 0, 0, 0, 0])
@@ -587,7 +631,6 @@ it('warps slice caps with permanent displacement only for plastic deformation', 
   }
   const gpu = {
     buffers: [{}, {}, {}, {}],
-    capPositions: new Float32Array(),
     capCount: 0,
   }
   const viewer = Object.assign(Object.create(Viewer.prototype), {
@@ -607,18 +650,22 @@ it('warps slice caps with permanent displacement only for plastic deformation', 
     sliceCap(positions, tets, values, displacement, [0, 0, 0.25], [0, 0, 1], 1)
 
   viewer['updateCap']()
-  expect(gpu.capPositions).toEqual(
+  expect(gl.bufferData.mock.calls[gl.bufferData.mock.calls.length - 3]![1]).toEqual(
     expected(volumePermanentDisplacement, volumePlasticStrain).positions,
   )
 
   viewer['field'] = 'deformation'
   viewer['updateCap']()
   const deformation = new Float32Array(4).fill(Math.hypot(10, 10))
-  expect(gpu.capPositions).toEqual(expected(volumeDisplacement, deformation).positions)
+  expect(gl.bufferData.mock.calls[gl.bufferData.mock.calls.length - 3]![1]).toEqual(
+    expected(volumeDisplacement, deformation).positions,
+  )
 
   viewer['field'] = 'stress'
   viewer['updateCap']()
-  expect(gpu.capPositions).toEqual(expected(volumeDisplacement, new Float32Array(4)).positions)
+  expect(gl.bufferData.mock.calls[gl.bufferData.mock.calls.length - 3]![1]).toEqual(
+    expected(volumeDisplacement, new Float32Array(4)).positions,
+  )
 })
 
 it('normalizes the selected buckling mode and uses its magnitude as the scalar', async () => {

@@ -160,7 +160,6 @@ onMounted(() => {
   viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position), {
     onHighlightMove: (value) => (highlight.value = value),
     onOverlay: (value) => (overlay.value = value),
-    onSliceOffset: (offset) => (p.slice.offset = offset),
   })
   if (p.part) viewer.setMesh(p.part.mesh)
   viewer.setVolumeMesh(displayedMesh.value)
