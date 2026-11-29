@@ -1,4 +1,4 @@
-pub const INFILL_MODULUS_C: f64 = 0.37;
+pub const INFILL_MODULUS_C: f64 = 1.0;
 pub const INFILL_MODULUS_N: f64 = 1.37;
 pub const INFILL_STRENGTH_C: f64 = 1.32;
 pub const INFILL_STRENGTH_N: f64 = 1.89;
@@ -65,6 +65,19 @@ mod tests {
         );
         assert!((core_strength_scale(0.2) - 1.32 * 0.2_f64.powf(1.89)).abs() < 1e-15);
         assert_eq!(core_strength_scale(0.95), 1.0);
+    }
+
+    #[test]
+    fn infill_modulus_is_continuous_and_wall_modulus_stays_nonnegative() {
+        let young = 2000.0;
+        let full = core_modulus(young, 1.0);
+        assert_eq!(full, young);
+        assert!((core_modulus(young, 1.0 - 1e-9) - full).abs() < 1e-5);
+        assert!((core_modulus(young, 1.0 + 1e-9) - full).abs() < 1e-5);
+        for percent in 0..=110 {
+            let infill = percent as f64 / 100.0;
+            assert!(young - core_modulus(young, infill) >= 0.0);
+        }
     }
 
     #[test]

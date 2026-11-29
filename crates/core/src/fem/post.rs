@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use crate::fem::elastic::{INFILL_MODULUS_C, INFILL_MODULUS_N, core_material, plane_stress};
+use crate::fem::elastic::{core_material, core_modulus, plane_stress};
 use crate::fem::membrane::{TRI6_MEMBRANE_POINTS, tri6_membrane_stresses};
 use crate::fem::nonlinear::NonlinearQuadratureState;
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
@@ -411,10 +411,11 @@ fn post_process_impl(
     let mut skin_gradient_sums = vec![[[0.0; 3]; 3]; gradient_nodes];
     let mut skin_counts = vec![0_usize; nodes.len()];
     let skin_c = plane_stress(material[0], material[1]);
-    let skin_stress_scale = if infill >= 1.0 {
-        1.0
+    let wall_modulus = material[0] - core_modulus(material[0], infill);
+    let skin_stress_scale = if wall_modulus > 0.0 {
+        material[0] / wall_modulus
     } else {
-        1.0 / (1.0 - INFILL_MODULUS_C * infill.powf(INFILL_MODULUS_N))
+        1.0
     };
     let skin_posts: Vec<_> = (0..regions.faces.len()).map(|_| OnceLock::new()).collect();
     for_chunks(regions.faces.len(), 4096, |range| {

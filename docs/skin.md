@@ -25,13 +25,13 @@ The linear solve is isotropic. The skin and the core are isotropic in this task.
 
 ### 1.1 Infill scaling law
 
-| Item   | Decision                                                                                                                                                                                                                                                                                                                                                                      |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Law    | Gibson-Ashby below 100 % infill: `E_core / E = C_E ρ^n_E`, `S_core / S = min(1, C_S ρ^n_S)` for the strengths `S`                                                                                                                                                                                                                                                             |
-| Values | `C_E = 0.37`, `n_E = 1.37`, `C_S = 1.32`, `n_S = 1.89`. Lambiase et al. fitted these values to compression tests of FDM PEEK gyroid specimens at 10, 20 and 30 % relative density. [Design guidelines for FDM-processed PEEK lattice structures](https://doi.org/10.1007/s00170-025-16774-3), equations 3 and 4 and section 3.2.2. The solid material is used at 100 % infill |
-| Place  | Constants in `crates/core/src/fem/elastic.rs`, next to the isotropic `D` matrix                                                                                                                                                                                                                                                                                               |
+| Item   | Decision                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Law    | Gibson-Ashby: `E_core / E = C_E ρ^n_E`, `S_core / S = min(1, C_S ρ^n_S)` for the strengths `S`. `C_E = 1` gives `E_core = E` at 100 % infill, so the modulus law is continuous at full density                                                                                                                                                                                                                                 |
+| Values | `C_E = 1`, `n_E = 1.37`, `C_S = 1.32`, `n_S = 1.89`. The modulus law uses `C_E = 1` with `n_E = 1.37` from the cited fit. Lambiase et al. fitted the exponents and strength coefficient to compression tests of FDM PEEK gyroid specimens at 10, 20 and 30 % relative density. [Design guidelines for FDM-processed PEEK lattice structures](https://doi.org/10.1007/s00170-025-16774-3), equations 3 and 4 and section 3.2.2. |
+| Place  | Constants in `crates/core/src/fem/elastic.rs`, next to the isotropic `D` matrix                                                                                                                                                                                                                                                                                                                                                |
 
-Ceiling: the fit comes from 10 to 30 % PEEK gyroid compression tests. The core modulus changes directly from the fitted value below 100 % infill to `E` at 100 % infill. Upgrade: a fit over the full density range for the filaments of the application.
+Ceiling: the fit comes from 10 to 30 % PEEK gyroid compression tests. The modulus law extends this fit to full density with `C_E = 1`. Upgrade: a fit over the full density range for the filaments of the application.
 
 ## 2. Stress and failure
 
@@ -42,6 +42,10 @@ Ceiling: the fit comes from 10 to 30 % PEEK gyroid compression tests. The core m
 | Von Mises field                  | At a node with a wall: the wall stress. At every other node: the infill stress                                                                                                                                                                           |
 | Failure index (`docs/safety.md`) | At a node with a wall: the worse of the wall check with the filament strengths and the infill check with the strengths times `core_strength_scale(ρ)`. At every other node: the infill check. The cause is "Infill fails" when the infill check is worse |
 | Region output                    | `nodeRegions` has one value for each volume mesh node. Codes: 0 for wall and 1 for infill                                                                                                                                                                |
+
+For nonlinear wall results, the reduced wall law scales the modulus, yield stress and hardening by `(E − E_core) / E`. Post-processing multiplies the reduced wall Cauchy stress by `E / (E − E_core)`, which gives the full wall material response. A guard uses a scale of 1 when `E − E_core` is not positive. At 100 % infill, there are no wall triangles.
+
+Ceiling: the stress multiplier increases near full infill and can increase numerical error until wall prisms replace the membrane model.
 
 ## 3. Implementation
 
