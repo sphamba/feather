@@ -11,11 +11,17 @@ export class Camera {
   dist = 1
   radius = 1
   aspect = 1
+  private clipCenter?: number[]
+  private clipRadius?: number
 
-  fit(lo: number[], hi: number[], preserveRotation = false) {
+  fit(lo: number[], hi: number[], preserveRotation = false, clip?: [number[], number[]]) {
     this.target = lo.map((l, i) => (l + hi[i]!) / 2)
     this.center = this.target
     this.radius = Math.max(Math.hypot(...hi.map((h, i) => h - lo[i]!)) / 2, 1e-6)
+    this.clipCenter = clip?.[0].map((l, i) => (l + clip[1][i]!) / 2)
+    this.clipRadius = clip
+      ? Math.max(Math.hypot(...clip[1].map((h, i) => h - clip[0][i]!)) / 2, 1e-6)
+      : undefined
     if (!preserveRotation) {
       this.yaw = -45 * DEG
       this.pitch = 30 * DEG
@@ -93,9 +99,11 @@ export class Camera {
 
   projection(): [Float32Array, Float32Array] {
     const { back } = this.basis()
-    const depth = this.center.reduce((s, c, i) => s + (this.target[i]! - c) * back[i]!, this.dist)
-    const n = Math.max(depth - this.radius * 1.05, this.radius * 0.02)
-    const f = Math.max(depth + this.radius * 1.05, n * 2)
+    const center = this.clipCenter ?? this.center
+    const radius = this.clipRadius ?? this.radius
+    const depth = center.reduce((s, c, i) => s + (this.target[i]! - c) * back[i]!, this.dist)
+    const n = Math.max(depth - radius * 1.05, radius * 0.02)
+    const f = Math.max(depth + radius * 1.05, n * 2)
     const y = 1 / TAN
     const x = y / this.aspect
     const c = (f + n) / (n - f)

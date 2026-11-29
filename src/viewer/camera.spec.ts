@@ -23,6 +23,61 @@ it('fits the view without changing rotation when requested', () => {
   expect(camera.dist).toBeCloseTo(camera.radius * Math.sqrt(1 + 1 / tangent ** 2))
 })
 
+it('keeps the clip box in range after zoom, pan and orbit', () => {
+  const camera = new Camera()
+  const clip: [number[], number[]] = [
+    [-50, -50, -1],
+    [50, 50, 0],
+  ]
+  camera.fit([-10, -10, 0], [10, 10, 40], false, clip)
+
+  const expectClipInDepth = () => {
+    const [projection] = camera.projection()
+    const near = projection[14]! / (projection[10]! - 1)
+    const far = projection[14]! / (projection[10]! + 1)
+    const view = camera.view()
+    for (let corner = 0; corner < 8; corner++) {
+      const point = [0, 1, 2].map((axis) => clip[(corner >> axis) & 1]![axis]!)
+      const depth = -point.reduce(
+        (sum, value, axis) => sum + value * view[axis * 4 + 2]!,
+        view[14]!,
+      )
+      expect(depth).toBeGreaterThan(near * (1 - 1e-6))
+      expect(depth).toBeLessThan(far * (1 + 1e-6))
+    }
+  }
+
+  expectClipInDepth()
+  camera.zoom(0.7, 0, 0)
+  expectClipInDepth()
+  camera.pan(0.1, -0.05)
+  expectClipInDepth()
+  camera.orbit(20, -10)
+  expectClipInDepth()
+})
+
+it('keeps the projection unchanged without a clip box', () => {
+  const camera = new Camera()
+  camera.aspect = 1.5
+  camera.fit([-1, -2, -3], [5, 4, 3])
+
+  const back = [
+    Math.cos(camera.pitch) * Math.cos(camera.yaw),
+    Math.cos(camera.pitch) * Math.sin(camera.yaw),
+    Math.sin(camera.pitch),
+  ]
+  const depth = camera.center.reduce(
+    (sum, value, axis) => sum + (camera.target[axis]! - value) * back[axis]!,
+    camera.dist,
+  )
+  const near = Math.max(depth - camera.radius * 1.05, camera.radius * 0.02)
+  const far = Math.max(depth + camera.radius * 1.05, near * 2)
+  const expected = new Float32Array([(far + near) / (near - far), (2 * far * near) / (near - far)])
+  const [projection] = camera.projection()
+  expect(projection[10]).toBe(expected[0])
+  expect(projection[14]).toBe(expected[1])
+})
+
 it('focuses the weak point and keeps zoom when it is visible', () => {
   const camera = new Camera()
   camera.fit([-10, -10, -10], [10, 10, 10])

@@ -1007,7 +1007,7 @@ export class Viewer {
   private fit(preserveRotation = false) {
     const box = this.options.plate ? this.partBox : this.box
     if (!box) return
-    this.camera.fit(...box, preserveRotation)
+    this.camera.fit(...box, preserveRotation, this.options.plate ? this.box : undefined)
     if (this.options.plate) this.camera.dist *= 1.1
     this.symbolsStale = true
     this.request()
