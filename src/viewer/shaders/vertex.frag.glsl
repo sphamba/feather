@@ -1,7 +1,3 @@
-#version 300 es
-precision highp float;
-precision highp int;
-in vec2 vLocal;
 flat in uint vEntityId;
 uniform highp usampler2D uEntityState;
 uniform uint uStateOffset;
@@ -10,7 +6,18 @@ uniform bool uMarker;
 layout(location = 0) out vec4 color;
 
 void main() {
-  if (dot(vLocal, vLocal) > 1.0) discard;
+  vec3 direction;
+  vec3 origin = viewRay(direction);
+  float t = sphereHit(origin, direction, vA, vRadius);
+  float rayT = max(-dot(origin - vA, direction), 0.0);
+  vec3 rayPoint = origin + rayT * direction;
+  float signedDistance = length(rayPoint - vA) - vRadius;
+  float alpha = coverage(signedDistance);
+  if (alpha <= 0.0) discard;
+  vec3 surface = t >= 0.0
+    ? origin + direction * t
+    : vA + vRadius * normalize(rayPoint - vA);
+  writeHitDepth(surface);
   ivec2 size = textureSize(uEntityState, 0);
   uint index = uStateOffset + vEntityId;
   ivec2 coord = ivec2(int(index % uint(size.x)), int(index / uint(size.x)));
@@ -27,6 +34,7 @@ void main() {
     : baseState == 4u ? vec3(0.890, 0.659, 0.106)
     : vec3(0.2, 0.65, 0.95);
   vec3 base = baseState == 0u ? vec3(0.3, 0.34, 0.38) : tint;
-  float opacity = uXray ? 0.35 : 1.0;
-  color = vec4((uXray ? tint : base) * opacity, opacity);
+  vec3 rgb = uXray ? tint : base;
+  float opacity = 0.35 * alpha;
+  color = uXray ? vec4(rgb * opacity, opacity) : vec4(rgb, alpha);
 }

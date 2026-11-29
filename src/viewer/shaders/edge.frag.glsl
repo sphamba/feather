@@ -1,10 +1,4 @@
-#version 300 es
-precision highp float;
-precision highp int;
-in vec2 vLocal;
-flat in float vLength;
 flat in uint vEntityId;
-uniform float uWidth;
 uniform highp usampler2D uEntityState;
 uniform uint uStateOffset;
 uniform bool uXray;
@@ -13,10 +7,18 @@ layout(location = 0) out vec4 color;
 const vec3 EDGE = vec3(0.3, 0.34, 0.38);
 
 void main() {
-  float x = vLocal.x - clamp(vLocal.x, 0.0, vLength);
-  float pixels = (sqrt(x * x + vLocal.y * vLocal.y) - 1.0) * 0.5 * uWidth;
-  float a = clamp(0.5 - pixels, 0.0, 1.0);
-  if (a <= 0.0) discard;
+  vec3 direction;
+  vec3 origin = viewRay(direction);
+  float t = capsuleHit(origin, direction, vA, vB, vRadius);
+  vec3 rayPoint;
+  vec3 segmentPoint;
+  float signedDistance = raySegmentDistance(origin, direction, vA, vB, rayPoint, segmentPoint) - vRadius;
+  float alpha = coverage(signedDistance);
+  if (alpha <= 0.0) discard;
+  vec3 surface = t >= 0.0
+    ? origin + direction * t
+    : segmentPoint + vRadius * normalize(rayPoint - segmentPoint);
+  writeHitDepth(surface);
   ivec2 size = textureSize(uEntityState, 0);
   uint index = uStateOffset + vEntityId;
   ivec2 coord = ivec2(int(index % uint(size.x)), int(index / uint(size.x)));
@@ -32,6 +34,7 @@ void main() {
     : baseState == 3u ? vec3(0.118, 0.620, 0.416)
     : baseState == 4u ? vec3(0.890, 0.659, 0.106)
     : vec3(0.2, 0.65, 0.95);
-  float opacity = uXray ? 0.35 : 1.0;
-  color = vec4((uXray || baseState != 0u ? tint : EDGE) * a * opacity, a * opacity);
+  vec3 rgb = uXray || baseState != 0u ? tint : EDGE;
+  float opacity = 0.35 * alpha;
+  color = uXray ? vec4(rgb * opacity, opacity) : vec4(rgb, alpha);
 }

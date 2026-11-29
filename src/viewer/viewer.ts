@@ -26,6 +26,7 @@ import {
 } from './result'
 import { sliceCap } from './slice'
 import arrowFrag from './shaders/arrow.frag.glsl?raw'
+import arrowVert from './shaders/arrow.vert.glsl?raw'
 import blurFrag from './shaders/blur.frag.glsl?raw'
 import compositeFrag from './shaders/composite.frag.glsl?raw'
 import edgeFrag from './shaders/edge.frag.glsl?raw'
@@ -37,6 +38,8 @@ import lineFrag from './shaders/line.frag.glsl?raw'
 import lineVert from './shaders/line.vert.glsl?raw'
 import screenVert from './shaders/screen.vert.glsl?raw'
 import gtaoFrag from './shaders/gtao.frag.glsl?raw'
+import impostorCommon from './shaders/impostor-common.glsl?raw'
+import pickImpostorFrag from './shaders/pick-impostor.frag.glsl?raw'
 import vertexFrag from './shaders/vertex.frag.glsl?raw'
 import vertexVert from './shaders/vertex.vert.glsl?raw'
 import { boxDimensions, gizmoAxes, type ViewerOverlay } from './overlay'
@@ -46,6 +49,7 @@ const GL = WebGL2RenderingContext
 const stacked = window.matchMedia('(max-width: 960px)')
 const FIT_DISTANCE_PER_RADIUS = Math.sqrt(1 + 1 / Math.tan((35 * Math.PI) / 360) ** 2)
 const FORCE_ARROW_LINE_WIDTH = 8
+const impostor = (fragment: string) => `${impostorCommon}\n${fragment}`
 
 const span = (p: [number, number][]) => Math.hypot(p[0]![0] - p[1]![0], p[0]![1] - p[1]![1])
 const axisIndex = (axis: SliceSettings['axis']) => (axis === 'x' ? 0 : axis === 'y' ? 1 : 2)
@@ -360,12 +364,12 @@ export class Viewer {
     this.programs = {
       mesh: this.program(meshVert, meshFrag),
       pickFace: this.program(meshVert, pickFrag),
-      pickEdge: this.program(edgeVert, pickFrag),
-      pickVertex: this.program(vertexVert, pickFrag),
+      pickEdge: this.program(edgeVert, impostor(pickImpostorFrag)),
+      pickVertex: this.program(vertexVert, impostor(pickImpostorFrag)),
       line: this.program(lineVert, lineFrag),
-      edge: this.program(edgeVert, edgeFrag),
-      vertex: this.program(vertexVert, vertexFrag),
-      arrow: this.program(edgeVert, arrowFrag),
+      edge: this.program(edgeVert, impostor(edgeFrag)),
+      vertex: this.program(vertexVert, impostor(vertexFrag)),
+      arrow: this.program(arrowVert, arrowFrag),
       gtao: this.program(screenVert, gtaoFrag),
       blur: this.program(screenVert, blurFrag),
       composite: this.program(screenVert, compositeFrag),
@@ -1329,9 +1333,7 @@ export class Viewer {
       this.layerUniforms(u, false)
       this.clipUniforms(u, false)
       gl.bindVertexArray(this.sliceGpu.capVao)
-      gl.polygonOffset(-lineWidth / 2, -1)
       gl.drawArrays(GL.TRIANGLES, 0, this.sliceGpu.capCount)
-      gl.polygonOffset(lineWidth / 2, 1)
       gl.uniform1i(u.uCap!, 0)
     }
     const drawPlate = () => {
@@ -1378,12 +1380,9 @@ export class Viewer {
     this.layerUniforms(u, true)
     this.clipUniforms(u, !!this.slice)
     gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
-    gl.enable(GL.POLYGON_OFFSET_FILL)
-    gl.polygonOffset(lineWidth / 2, 1)
     gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
     drawCap()
     drawPlate()
-    gl.disable(GL.POLYGON_OFFSET_FILL)
 
     gl.depthMask(false)
     if (this.plate) {
@@ -1405,6 +1404,7 @@ export class Viewer {
     if (this.showMeshLines && volumeMesh?.lineCount) {
       gl.enable(GL.BLEND)
       gl.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+      gl.depthFunc(GL.LEQUAL)
       gl.lineWidth(1)
       u = use(p.line, {})
       gl.uniformMatrix4fv(u.uView!, false, partView)
@@ -1413,15 +1413,19 @@ export class Viewer {
       gl.bindVertexArray(volumeMesh.vaos[1]!)
       gl.drawElements(GL.LINES, volumeMesh.lineCount, GL.UNSIGNED_INT, 0)
       gl.disable(GL.BLEND)
+      gl.depthFunc(GL.LESS)
     }
     if (!this.options.plate) {
-      gl.enable(GL.BLEND)
+      gl.disable(GL.BLEND)
+      gl.depthMask(true)
       gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
       gl.depthFunc(GL.LEQUAL)
+      gl.enable(GL.SAMPLE_ALPHA_TO_COVERAGE)
       u = use(p.edge, { uEntityState: this.entityTexture! })
       gl.uniform1i(u.uXray!, 0)
       gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
+      gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
       gl.uniform2f(u.uViewport!, w, h)
       gl.uniform1f(u.uWidth!, lineWidth)
       gl.uniform1ui(u.uStateOffset!, this.stateOffset.edge)
@@ -1431,6 +1435,7 @@ export class Viewer {
         u = use(p.vertex, { uEntityState: this.entityTexture! })
         gl.uniformMatrix4fv(u.uView!, false, partView)
         gl.uniformMatrix4fv(u.uProj!, false, proj)
+        gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
         gl.uniform2f(u.uViewport!, w, h)
         gl.uniform1f(u.uWidth!, 12 * devicePixelRatio)
         gl.uniform1f(u.uHotWidth!, 16 * devicePixelRatio)
@@ -1443,10 +1448,16 @@ export class Viewer {
       if (this.resultMarker && !this.buckling) {
         const hidden =
           !!this.slice && dot(this.resultMarker.position, this.clip) + this.clip[3]! > 0
-        if (hidden) gl.disable(GL.DEPTH_TEST)
+        if (hidden) {
+          gl.disable(GL.DEPTH_TEST)
+          gl.depthMask(false)
+          gl.disable(GL.SAMPLE_ALPHA_TO_COVERAGE)
+          gl.enable(GL.BLEND)
+        }
         u = use(p.vertex, { uEntityState: this.entityTexture! })
         gl.uniformMatrix4fv(u.uView!, false, partView)
         gl.uniformMatrix4fv(u.uProj!, false, proj)
+        gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
         gl.uniform2f(u.uViewport!, w, h)
         gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)
         gl.uniform1i(u.uSizeByState!, 0)
@@ -1458,6 +1469,9 @@ export class Viewer {
         gl.uniform1i(u.uMarker!, 0)
         if (hidden) gl.enable(GL.DEPTH_TEST)
       }
+      gl.disable(GL.SAMPLE_ALPHA_TO_COVERAGE)
+      gl.depthMask(false)
+      gl.enable(GL.BLEND)
       if (this.arrows?.count) {
         u = use(p.arrow, {})
         gl.uniformMatrix4fv(u.uView!, false, partView)
@@ -1500,6 +1514,8 @@ export class Viewer {
       }
       if (this.highlight.length || (this.picking && (this.hover || this.selected.ids.length))) {
         gl.disable(GL.DEPTH_TEST)
+        gl.depthMask(false)
+        gl.disable(GL.SAMPLE_ALPHA_TO_COVERAGE)
         u = use(p.mesh, {
           uEntityState: this.entityTexture!,
           uColorMap: this.colorMap,
@@ -1527,6 +1543,7 @@ export class Viewer {
         u = use(p.vertex, { uEntityState: this.entityTexture! })
         gl.uniformMatrix4fv(u.uView!, false, partView)
         gl.uniformMatrix4fv(u.uProj!, false, proj)
+        gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
         gl.uniform2f(u.uViewport!, w, h)
         gl.uniform1f(u.uWidth!, 12 * devicePixelRatio)
         gl.uniform1f(u.uHotWidth!, 16 * devicePixelRatio)
@@ -1783,7 +1800,7 @@ export class Viewer {
     gl.clear(GL.DEPTH_BUFFER_BIT)
     const view = this.camera.view()
     const partView = this.options.plate ? view : modelView(view, this.rotation)
-    const proj = this.camera.projection()[0]
+    const [proj, invProj] = this.camera.projection()
     let u = p.pickFace.u
     gl.useProgram(p.pickFace.program)
     gl.uniformMatrix4fv(u.uView!, false, partView)
@@ -1807,9 +1824,10 @@ export class Viewer {
       gl.useProgram(p.pickEdge.program)
       gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
+      gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
       gl.uniform2f(u.uViewport!, w, h)
-      gl.uniform1f(u.uWidth!, 12 * devicePixelRatio)
-      gl.uniform1i(u.uNoCaps!, 1)
+      gl.uniform1f(u.uWidth!, (stacked.matches ? 2 : 4) * devicePixelRatio)
+      gl.uniform1i(u.uCapsule!, 1)
       gl.uniform1ui(u.uType!, 1)
       gl.bindVertexArray(mesh.vaos[1]!)
       gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
@@ -1821,12 +1839,14 @@ export class Viewer {
       gl.uniform1i(u.uEntityState!, 0)
       gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
+      gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
       gl.uniform2f(u.uViewport!, w, h)
-      gl.uniform1f(u.uWidth!, 20 * devicePixelRatio)
-      gl.uniform1i(u.uSizeByState!, 0)
-      gl.uniform1f(u.uPickOffset!, 0.000002)
+      gl.uniform1f(u.uWidth!, 12 * devicePixelRatio)
+      gl.uniform1f(u.uHotWidth!, 16 * devicePixelRatio)
+      gl.uniform1i(u.uSizeByState!, 1)
+      gl.uniform1i(u.uCapsule!, 0)
       gl.uniform1ui(u.uType!, 2)
-      gl.depthFunc(GL.LESS)
+      gl.depthFunc(GL.LEQUAL)
       gl.bindVertexArray(mesh.vaos[2]!)
       gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
     }

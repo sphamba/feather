@@ -221,6 +221,28 @@ it('clips with the same warped position used for the surface draw', () => {
   expect(fragment).toContain('dot(vClipPosition, uClip.xyz)')
 })
 
+it('uses analytic capsule and sphere coverage with exact depth and preserves arrows', () => {
+  const common = readFileSync('src/viewer/shaders/impostor-common.glsl', 'utf8')
+  const edgeVertex = readFileSync('src/viewer/shaders/edge.vert.glsl', 'utf8')
+  const edgeFragment = readFileSync('src/viewer/shaders/edge.frag.glsl', 'utf8')
+  const vertexShader = readFileSync('src/viewer/shaders/vertex.vert.glsl', 'utf8')
+  const vertexFragment = readFileSync('src/viewer/shaders/vertex.frag.glsl', 'utf8')
+  const pickFragment = readFileSync('src/viewer/shaders/pick-impostor.frag.glsl', 'utf8')
+  const arrowVertex = readFileSync('src/viewer/shaders/arrow.vert.glsl', 'utf8')
+  const viewer = readFileSync('src/viewer/viewer.ts', 'utf8')
+
+  expect(common).toContain('fwidth(signedDistance)')
+  expect(common).toContain('gl_FragDepth = 0.5 * clip.z / clip.w + 0.5')
+  expect(edgeFragment).toContain('capsuleHit(origin, direction, vA, vB, vRadius)')
+  expect(vertexFragment).toContain('sphereHit(origin, direction, vA, vRadius)')
+  expect(pickFragment).toContain('writeHitDepth(surface)')
+  expect(edgeVertex).not.toContain('gl_Position.z -=')
+  expect(vertexShader).not.toContain('uPickOffset')
+  expect(arrowVertex).toContain('vLength = 2.0 * len / uWidth')
+  expect(viewer).toContain('this.program(arrowVert, arrowFrag)')
+  expect(viewer.match(/impostor\(pickImpostorFrag\)/g)).toHaveLength(2)
+})
+
 it('sets the clip plane in the part frame and flips its sign with Swap side', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', vi.fn<() => void>())
@@ -302,7 +324,7 @@ it('orbits the camera without moving the slice when a drag starts on the plane',
   expect(camera.pitch).not.toBe(pitch)
 })
 
-it('offsets both cap passes and preserves the blended slice plane and outline', async () => {
+it('keeps both cap passes unbiased and preserves the blended slice plane and outline', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   vi.stubGlobal('devicePixelRatio', 1)
@@ -312,6 +334,8 @@ it('offsets both cap passes and preserves the blended slice plane and outline', 
   const capVao = {}
   const planeVao = {}
   const offsets: number[][] = []
+  const states: [string, unknown][] = []
+  const inverseMatrices: unknown[] = []
   const draws: unknown[][] = []
   let vao: unknown
   let color: number[] = []
@@ -322,15 +346,21 @@ it('offsets both cap passes and preserves the blended slice plane and outline', 
   const gl = new Proxy(
     {
       polygonOffset: (...args: number[]) => offsets.push(args),
+      depthMask: (value: unknown) => states.push(['mask', value]),
+      uniformMatrix4fv: (location: unknown, _transpose: unknown, value: unknown) => {
+        if (location === inverseUniform) inverseMatrices.push(value)
+      },
       bindVertexArray: (value: unknown) => (vao = value),
       uniform4f: (_location: unknown, ...values: number[]) => (color = values),
       depthFunc: (value: unknown) => (depth = value),
       blendFunc: (...values: unknown[]) => (blend = values),
       enable: (value: unknown) => {
         if (value === GL.BLEND) blended = true
+        if (value === GL.SAMPLE_ALPHA_TO_COVERAGE) states.push(['coverage', true])
       },
       disable: (value: unknown) => {
         if (value === GL.BLEND) blended = false
+        if (value === GL.SAMPLE_ALPHA_TO_COVERAGE) states.push(['coverage', false])
       },
       lineWidth: (value: unknown) => (width = value),
       drawArrays: (mode: unknown, first: unknown, count: unknown) =>
@@ -338,7 +368,8 @@ it('offsets both cap passes and preserves the blended slice plane and outline', 
     },
     { get: (target, key) => Reflect.get(target, key) ?? noop },
   )
-  const program = { program: {}, u: {} }
+  const inverseUniform = {}
+  const program = { program: {}, u: { uInvProj: inverseUniform } }
   const viewer = Object.assign(Object.create(Viewer.prototype), {
     canvas: { width: 1, height: 1 },
     gl,
@@ -368,13 +399,16 @@ it('offsets both cap passes and preserves the blended slice plane and outline', 
 
   viewer['draw']()
 
-  expect(offsets).toEqual([
-    [-2, -1],
-    [2, 1],
-    [2, 1],
-    [-2, -1],
-    [2, 1],
+  expect(offsets).toEqual([])
+  expect(states).toEqual([
+    ['mask', false],
+    ['mask', true],
+    ['coverage', true],
+    ['coverage', false],
+    ['mask', false],
+    ['mask', true],
   ])
+  expect(inverseMatrices[0]).toEqual(viewer['camera'].projection()[1])
   const caps = draws.filter((call) => call[0] === capVao)
   expect(caps.map((call) => call.slice(1, 4))).toEqual([
     [GL.TRIANGLES, 0, 3],
@@ -410,7 +444,7 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
     'WebGL2RenderingContext',
     new Proxy({}, { get: (_, key) => (key === 'TEXTURE0' ? 33984 : key) }),
   )
-  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
   vi.stubGlobal('devicePixelRatio', 1)
   vi.resetModules()
   const { Viewer } = await import('./viewer')
@@ -430,9 +464,19 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
   camera.aspect = canvas.width / canvas.height
   camera.fit(...bounds(part.positions))
   const pickFace = { program: 'face', u: {} }
-  const pickEdge = { program: 'edge', u: {} }
+  const pickEdge = { program: 'edge', u: { uInvProj: {}, uCapsule: {}, uWidth: {} } }
   const entityStateUniform = {}
-  const pickVertex = { program: 'vertex', u: { uEntityState: entityStateUniform } }
+  const pickVertex = {
+    program: 'vertex',
+    u: {
+      uEntityState: entityStateUniform,
+      uInvProj: {},
+      uCapsule: {},
+      uWidth: {},
+      uHotWidth: {},
+      uSizeByState: {},
+    },
+  }
   const floatTexture = {}
   const entityTexture = {}
   const pixel = new Uint32Array(4)
@@ -441,6 +485,10 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
   let activeUnit = texture0 + 1
   let currentProgram: unknown
   let samplerUnit = 0
+  const widths: unknown[][] = []
+  const modes: unknown[][] = []
+  const inverseMatrices: unknown[][] = []
+  const depthFunctions: unknown[] = []
   const gl = {
     bindFramebuffer: noop,
     viewport: noop,
@@ -448,11 +496,15 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
     clearBufferuiv: () => pixel.fill(0),
     clear: noop,
     useProgram: (program: unknown) => (currentProgram = program),
-    uniformMatrix4fv: noop,
+    uniformMatrix4fv: (location: unknown, _transpose: unknown, value: unknown) => {
+      if (location === pickEdge.u.uInvProj || location === pickVertex.u.uInvProj)
+        inverseMatrices.push([location, value])
+    },
     uniform2f: noop,
-    uniform1f: noop,
+    uniform1f: (location: unknown, value: unknown) => widths.push([location, value]),
     uniform1ui: noop,
     uniform1i: (location: unknown, unit: number) => {
+      modes.push([location, unit])
       if (location === entityStateUniform) samplerUnit = unit
     },
     activeTexture: (unit: number) => (activeUnit = unit),
@@ -464,7 +516,7 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
       if (textures.get(texture0 + samplerUnit) !== entityTexture) return
       pixel[0] = (2 << 30) | 6
     },
-    depthFunc: noop,
+    depthFunc: (value: unknown) => depthFunctions.push(value),
     readPixels: (...args: unknown[]) => (args[args.length - 1] as Uint32Array).set(pixel),
     disable: noop,
     pixelStorei: noop,
@@ -527,6 +579,27 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
   expect(onSelect).toHaveBeenCalledWith({ type: 'vertex', id: 5 }, false)
   expect(onHover).toHaveBeenCalledWith({ type: 'vertex', id: 5 })
   expect(hovered).toEqual({ type: 'vertex', id: 5 })
+  expect(widths).toEqual(
+    expect.arrayContaining([
+      [pickEdge.u.uWidth, 4],
+      [pickVertex.u.uWidth, 12],
+      [pickVertex.u.uHotWidth, 16],
+    ]),
+  )
+  expect(modes).toEqual(
+    expect.arrayContaining([
+      [pickEdge.u.uCapsule, 1],
+      [pickVertex.u.uCapsule, 0],
+      [pickVertex.u.uSizeByState, 1],
+    ]),
+  )
+  expect(inverseMatrices).toEqual(
+    expect.arrayContaining([
+      [pickEdge.u.uInvProj, camera.projection()[1]],
+      [pickVertex.u.uInvProj, camera.projection()[1]],
+    ]),
+  )
+  expect(depthFunctions).toContain(WebGL2RenderingContext.LEQUAL)
 })
 
 it('uses permanent displacement only for plastic warp and preserves buckling warp', async () => {
