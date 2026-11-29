@@ -1,11 +1,11 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach, expect, it, vi } from 'vitest'
-import { createApp, type App } from 'vue'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createApp, nextTick, type App } from 'vue'
 import { useProjectStore } from '@/stores/project'
 import AppRoot from './App.vue'
 
 vi.mock('./components/ViewPort.vue', () => ({
-  default: { template: '<section aria-label="3D view" />' },
+  default: { template: '<section aria-label="3D1 view" />' },
 }))
 vi.mock('./components/steps/PartStep.vue', () => ({
   default: { template: '<div data-panel="part" />' },
@@ -23,26 +23,89 @@ vi.mock('./components/steps/ResultsStep.vue', () => ({
   default: { template: '<div data-panel="results" />' },
 }))
 
+const media = vi.hoisted(() => ({
+  matches: false,
+  addEventListener: vi.fn<(type: string, listener: (event: MediaQueryListEvent) => void) => void>(),
+  removeEventListener:
+    vi.fn<(type: string, listener: (event: MediaQueryListEvent) => void) => void>(),
+}))
+
 const mounted: { app: App; host: HTMLElement }[] = []
+const cleanups: (() => void)[] = []
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (query: string) => {
+    return {
+      matches: media.matches,
+      media: query,
+      addEventListener: media.addEventListener,
+      removeEventListener: media.removeEventListener,
+    } as unknown as MediaQueryList
+  })
+})
 
 afterEach(() => {
   for (const { app, host } of mounted) {
     app.unmount()
     host.remove()
   }
+  for (const cleanup of cleanups) cleanup()
   mounted.length = 0
+  cleanups.length = 0
+  media.matches = false
+  media.addEventListener.mockClear()
+  media.removeEventListener.mockClear()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
-it('renders one logo, one timeline, and one current panel without an app header', () => {
+function mountApp(mobile: boolean, setup?: (p: ReturnType<typeof useProjectStore>) => void) {
+  media.matches = mobile
   const pinia = createPinia()
   setActivePinia(pinia)
   const p = useProjectStore()
-  p.step = 1
+  setup?.(p)
   const host = document.body.appendChild(document.createElement('div'))
   const app = createApp(AppRoot)
   mounted.push({ app, host })
   app.use(pinia)
   app.mount(host)
+  return {
+    p,
+    host,
+    drawer: host.querySelector<HTMLElement>('.drawer')!,
+    handle: host.querySelector<HTMLButtonElement>('.drawer-handle')!,
+  }
+}
+
+async function settle() {
+  await nextTick()
+  await nextTick()
+}
+
+function prepareDrag(drawer: HTMLElement, handle: HTMLButtonElement) {
+  Object.defineProperty(drawer, 'offsetHeight', { configurable: true, value: 588 })
+  handle.setPointerCapture = vi.fn<(pointerId: number) => void>()
+  handle.hasPointerCapture = vi.fn<(pointerId: number) => boolean>(() => true)
+  handle.releasePointerCapture = vi.fn<(pointerId: number) => void>()
+  let now = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+  return (time: number) => {
+    now = time
+  }
+}
+
+function pointer(type: string, clientY: number) {
+  const event = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent
+  Object.assign(event, { pointerId: 1, isPrimary: true, button: 0, clientY })
+  return event
+}
+
+it('renders one logo, one timeline, and one current panel without an app header', () => {
+  const { host } = mountApp(false, (p) => {
+    p.step = 1
+  })
 
   expect(host.querySelector(':scope > header')).toBeNull()
   expect(host.querySelectorAll('.brand')).toHaveLength(1)
@@ -52,4 +115,191 @@ it('renders one logo, one timeline, and one current panel without an app header'
   expect(host.querySelectorAll('[data-panel]')).toHaveLength(1)
   expect(host.querySelector('[data-panel="material"]')).not.toBeNull()
   expect(host.querySelector('.step-section h2')!.textContent).toBe('2. Material & print')
+})
+
+it('opens by handle, updates modal state, and focuses the handle', async () => {
+  const { host, drawer, handle } = mountApp(true)
+  const view = host.querySelector<HTMLElement>('.view')!
+  const brand = host.querySelector<HTMLElement>('.brand')!
+  const content = host.querySelector<HTMLElement>('#drawer-content')!
+  expect(handle.getAttribute('aria-expanded')).toBe('false')
+  expect(content.hasAttribute('inert')).toBe(true)
+
+  handle.click()
+  await settle()
+
+  expect(handle.getAttribute('aria-expanded')).toBe('true')
+  expect(document.activeElement).toBe(handle)
+  expect(drawer.classList).toContain('open')
+  expect(drawer.getAttribute('role')).toBe('dialog')
+  expect(drawer.getAttribute('aria-modal')).toBe('true')
+  expect(content.hasAttribute('inert')).toBe(false)
+  expect(view.hasAttribute('inert')).toBe(true)
+  expect(brand.hasAttribute('inert')).toBe(true)
+  expect(host.querySelector('.backdrop')).not.toBeNull()
+})
+
+it.each(['handle', 'backdrop', 'Escape'])('closes by %s and returns focus', async (method) => {
+  const { host, drawer, handle } = mountApp(true)
+  handle.click()
+  await settle()
+
+  if (method === 'handle') handle.click()
+  else if (method === 'backdrop') host.querySelector<HTMLElement>('.backdrop')!.click()
+  else
+    drawer.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    )
+  await settle()
+
+  expect(drawer.classList).not.toContain('open')
+  expect(handle.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(handle)
+  expect(host.querySelector('.backdrop')).toBeNull()
+  expect(host.querySelector('.view')!.hasAttribute('inert')).toBe(false)
+  expect(host.querySelector('#drawer-content')!.hasAttribute('inert')).toBe(true)
+})
+
+it('prevents default and stops propagation when Escape closes the drawer', async () => {
+  const { drawer, handle } = mountApp(true)
+  handle.click()
+  await settle()
+  const parentListener = vi.fn<(event: KeyboardEvent) => void>()
+  drawer.parentElement!.addEventListener('keydown', parentListener)
+  const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+
+  drawer.dispatchEvent(event)
+  await settle()
+
+  expect(event.defaultPrevented).toBe(true)
+  expect(parentListener).not.toHaveBeenCalled()
+})
+
+it('wraps Tab and Shift+Tab inside the open mobile drawer', async () => {
+  const { drawer, handle } = mountApp(true)
+  handle.click()
+  await settle()
+  const items = [
+    handle,
+    ...drawer.querySelectorAll<HTMLButtonElement>('#drawer-content button:not([disabled])'),
+  ]
+  for (const item of items)
+    Object.defineProperty(item, 'getClientRects', { value: () => ({ length: 1 }) })
+  const last = items[items.length - 1]!
+
+  last.focus()
+  drawer.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+  )
+  expect(document.activeElement).toBe(handle)
+
+  handle.focus()
+  drawer.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }),
+  )
+  expect(document.activeElement).toBe(last)
+})
+
+it('opens on a long slow swipe up and closes on a long slow swipe down', async () => {
+  const { drawer, handle } = mountApp(true)
+  const setTime = prepareDrag(drawer, handle)
+
+  handle.dispatchEvent(pointer('pointerdown', 500))
+  setTime(500)
+  handle.dispatchEvent(pointer('pointermove', 350))
+  setTime(1000)
+  handle.dispatchEvent(pointer('pointerup', 200))
+  await settle()
+  expect(drawer.classList).toContain('open')
+
+  setTime(2000)
+  handle.dispatchEvent(pointer('pointerdown', 200))
+  setTime(2500)
+  handle.dispatchEvent(pointer('pointermove', 350))
+  setTime(3000)
+  handle.dispatchEvent(pointer('pointerup', 500))
+  await settle()
+  expect(drawer.classList).not.toContain('open')
+})
+
+it('opens on a short fast swipe even below the distance threshold', async () => {
+  const { drawer, handle } = mountApp(true)
+  const setTime = prepareDrag(drawer, handle)
+
+  handle.dispatchEvent(pointer('pointerdown', 300))
+  setTime(10)
+  handle.dispatchEvent(pointer('pointerup', 280))
+  await settle()
+
+  expect(drawer.classList).toContain('open')
+})
+
+it('does not toggle again when a drag produces a click', async () => {
+  vi.useFakeTimers()
+  const { drawer, handle } = mountApp(true)
+  const setTime = prepareDrag(drawer, handle)
+  handle.dispatchEvent(pointer('pointerdown', 300))
+  setTime(100)
+  handle.dispatchEvent(pointer('pointerup', 200))
+  await settle()
+  expect(drawer.classList).toContain('open')
+
+  handle.click()
+  await settle()
+  expect(drawer.classList).toContain('open')
+  vi.runAllTimers()
+})
+
+it('collapses for feature picking and keeps reopening nonmodal until Done picking', async () => {
+  const { p, host, drawer, handle } = mountApp(true, (project) => {
+    project.step = 2
+    project.addSupport('fixed', { type: 'face', ids: [0] })
+  })
+  const toggleFeatureEditing = vi.spyOn(p, 'toggleFeatureEditing')
+  handle.click()
+  await settle()
+
+  p.toggleFeatureEditing()
+  await settle()
+  const done = host.querySelector<HTMLButtonElement>('.peek .done-picking')!
+  expect(drawer.classList).not.toContain('open')
+  expect(host.querySelector('.backdrop')).toBeNull()
+  expect(document.activeElement).toBe(done)
+
+  handle.click()
+  await settle()
+  expect(p.editingFeatures).toBe(true)
+  expect(drawer.classList).toContain('open')
+  expect(drawer.getAttribute('role')).toBeNull()
+  expect(drawer.getAttribute('aria-modal')).toBeNull()
+  expect(host.querySelector('.backdrop')).toBeNull()
+  expect(host.querySelector('.view')!.hasAttribute('inert')).toBe(false)
+
+  done.click()
+  await settle()
+  expect(toggleFeatureEditing).toHaveBeenCalledTimes(2)
+  expect(p.editingFeatures).toBe(false)
+  expect(drawer.classList).toContain('open')
+})
+
+it('collapses for result picking and sends false when Done picking reopens', async () => {
+  const { host, drawer, handle } = mountApp(true, (p) => {
+    p.step = 4
+  })
+  const details: boolean[] = []
+  const listener = (event: Event) => details.push((event as CustomEvent<boolean>).detail)
+  window.addEventListener('result-pick-mode', listener)
+  cleanups.push(() => window.removeEventListener('result-pick-mode', listener))
+  handle.click()
+  await settle()
+
+  window.dispatchEvent(new CustomEvent('result-pick-mode', { detail: true }))
+  await settle()
+  expect(drawer.classList).not.toContain('open')
+  expect(document.activeElement).toBe(host.querySelector('.peek .done-picking'))
+
+  host.querySelector<HTMLButtonElement>('.peek .done-picking')!.click()
+  await settle()
+  expect(details).toEqual([true, false])
+  expect(drawer.classList).toContain('open')
 })
