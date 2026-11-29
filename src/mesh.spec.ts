@@ -2,6 +2,14 @@ import { readFileSync } from 'node:fs'
 import { initSync, load_stl } from '@wasm'
 import { beforeAll, expect, it } from 'vitest'
 import {
+  identityRotation,
+  partToUsage,
+  rotationBetween,
+  turnRotation,
+  usageBounds,
+  type Vector3,
+} from './orientation'
+import {
   bounds,
   faceAreas,
   faceSamples,
@@ -188,7 +196,8 @@ it('puts each cube face on the plate with its normal along -Z', () => {
   for (let face = 0; face < cube.faceCount; face++) {
     const { normal, flat } = meanNormal(cube, face)
     expect(flat).toBe(true)
-    const placed = placeOnPlate(cube, normal.map((value) => -value) as [number, number, number])
+    const direction = normal.map((value) => -value) as Vector3
+    const placed = placeOnPlate(cube, rotationBetween(direction, [0, 0, 1]))
     const placedNormal = meanNormal(placed, face).normal
     expect(placedNormal[0]).toBeCloseTo(0)
     expect(placedNormal[1]).toBeCloseTo(0)
@@ -200,10 +209,35 @@ it('puts each cube face on the plate with its normal along -Z', () => {
   }
 })
 
+it('applies the full rotation, centres the part, and drops it on the plate', () => {
+  const rotation = turnRotation(turnRotation(identityRotation(), 0, 30), 2, 90)
+  const placed = placeOnPlate(cube, rotation)
+  const [rotatedLo, rotatedHi] = usageBounds(cube.positions, rotation)
+  const offset: Vector3 = [
+    -(rotatedLo[0] + rotatedHi[0]) / 2,
+    -(rotatedLo[1] + rotatedHi[1]) / 2,
+    -rotatedLo[2],
+  ]
+  const [lo, hi] = bounds(placed.positions)
+
+  for (let i = 0; i < placed.positions.length; i += 3) {
+    const point: Vector3 = [cube.positions[i]!, cube.positions[i + 1]!, cube.positions[i + 2]!]
+    const expected = partToUsage(point, rotation)
+    for (let axis = 0; axis < 3; axis++)
+      expect(placed.positions[i + axis]).toBeCloseTo(expected[axis]! + offset[axis]!)
+  }
+  expect(lo[0]! + hi[0]!).toBeCloseTo(0)
+  expect(lo[1]! + hi[1]!).toBeCloseTo(0)
+  expect(lo[2]).toBeCloseTo(0)
+  expect(placed.indices).toBe(cube.indices)
+  expect(placed.faceIds).toBe(cube.faceIds)
+})
+
 it('places the bracket on the plate without changing face ids', () => {
   const mesh = toMesh(load_stl(new Uint8Array(readFileSync('assets/bracket.stl'))))
   const length = Math.hypot(1, 2, 3)
-  const placed = placeOnPlate(mesh, [1 / length, 2 / length, 3 / length])
+  const direction: Vector3 = [1 / length, 2 / length, 3 / length]
+  const placed = placeOnPlate(mesh, rotationBetween(direction, [0, 0, 1]))
   expect(bounds(placed.positions)[0][2]).toBeCloseTo(0)
   expect(placed.faceIds).toBe(mesh.faceIds)
 })

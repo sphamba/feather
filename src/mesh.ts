@@ -1,4 +1,5 @@
 import type { Part, VolumeMesh } from '@wasm'
+import type { Rotation } from '@/orientation'
 
 export interface PartMesh {
   positions: Float32Array
@@ -265,25 +266,16 @@ export function plateSize(diagonalMm: number): number {
   return [1, 2, 5, 10].find((value) => value * magnitude >= target)! * magnitude
 }
 
-export function placeOnPlate(mesh: PartMesh, direction: [number, number, number]): PartMesh {
-  const d = direction.map((value) => value / Math.hypot(...direction))
-  const sine = Math.hypot(d[0]!, d[1]!)
-  const cosine = d[2]!
-  const axis = sine ? [d[1]! / sine, -d[0]! / sine, 0] : [1, 0, 0]
+export function placeOnPlate(mesh: PartMesh, rotation: Rotation): PartMesh {
   const rotate = (data: Float32Array) => {
     const result = new Float32Array(data.length)
     for (let i = 0; i < data.length; i += 3) {
-      const [x, y, z] = [data[i]!, data[i + 1]!, data[i + 2]!]
-      if (!sine) {
-        result[i] = x
-        result[i + 1] = cosine > 0 ? y : -y
-        result[i + 2] = cosine > 0 ? z : -z
-        continue
+      for (let row = 0; row < 3; row++) {
+        result[i + row] =
+          rotation[row * 3]! * data[i]! +
+          rotation[row * 3 + 1]! * data[i + 1]! +
+          rotation[row * 3 + 2]! * data[i + 2]!
       }
-      const dot = axis[0]! * x + axis[1]! * y
-      result[i] = x * cosine + axis[1]! * z * sine + axis[0]! * dot * (1 - cosine)
-      result[i + 1] = y * cosine - axis[0]! * z * sine + axis[1]! * dot * (1 - cosine)
-      result[i + 2] = z * cosine + (axis[0]! * y - axis[1]! * x) * sine
     }
     return result
   }

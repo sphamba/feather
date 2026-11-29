@@ -5,7 +5,7 @@ import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { isReactive, nextTick } from 'vue'
 import type { BucklingData, SolutionData, SolveInput } from '@/core'
 import type { ConfirmOptions } from '@/dialog'
-import { identityRotation, partToUsage, type Rotation } from '@/orientation'
+import { identityRotation, partToUsage, turnRotation, type Rotation } from '@/orientation'
 import {
   faceAreas,
   faceSamples,
@@ -185,6 +185,7 @@ it('sets the print direction from a face and keeps it in the part frame', async 
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   expect(p.printDirection).toEqual([0, 0, 1])
+  expect(p.printRotation).toEqual(identityRotation())
   expect(partToUsage(p.printDirection, p.rotation)).toEqual([0, 0, 1])
   p.turn(0, 90)
   const usage = partToUsage(p.printDirection, p.rotation)
@@ -195,24 +196,45 @@ it('sets the print direction from a face and keeps it in the part frame', async 
 
   const normal = meanNormal(p.part!.mesh, 0).normal
   p.setPrintFace(0)
-  expect(p.printDirection).toEqual(normal.map((value) => -value))
+  p.printDirection.forEach((value, axis) => expect(value).toBeCloseTo(-normal[axis]!))
   const direction = [...p.printDirection]
   p.turn(0, 90)
   expect(p.printDirection).toEqual(direction)
 })
 
-it('turns the print direction without changing the orientation in use', async () => {
+it('turns the print pose without changing the orientation in use', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   const rotation = [...p.rotation]
 
   p.turnPrint(0, 90)
-  p.printDirection.forEach((value, axis) => expect(value).toBeCloseTo([0, -1, 0][axis]!))
+  p.printDirection.forEach((value, axis) => expect(value).toBeCloseTo([0, 1, 0][axis]!))
   expect(p.rotation).toEqual(rotation)
 
+  const direction = [...p.printDirection]
   p.turnPrint(2, 90)
-  p.printDirection.forEach((value, axis) => expect(value).toBeCloseTo([1, 0, 0][axis]!))
+  expect(p.printDirection).toEqual(direction)
   expect(p.rotation).toEqual(rotation)
+  expect(partToUsage([1, 0, 0], p.printRotation)[1]).toBeCloseTo(1)
+})
+
+it('uses the shortest face correction and retains an existing plate spin', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.turnPrint(2, 90)
+  const current = [...p.printRotation]
+
+  p.setPrintFace(0)
+  expect(p.printRotation).toEqual(current)
+
+  const face = 3
+  const { normal } = meanNormal(p.part!.mesh, face)
+  expect(normal).toEqual([1, 0, 0])
+  p.setPrintFace(face)
+  const expected = turnRotation(turnRotation(identityRotation(), 2, 90), 0, -90)
+  p.printRotation.forEach((value, index) => expect(value).toBeCloseTo(expected[index]!))
+  const placedNormal = partToUsage(normal, p.printRotation)
+  placedNormal.forEach((value, axis) => expect(value).toBeCloseTo([0, 0, -1][axis]!))
 })
 
 it('computes the skin and core weight, then adds self-weight in usage -Z', async () => {
@@ -1511,13 +1533,32 @@ it('recomputes safety after a direction change without a solve', async () => {
   const previous = p.result
   const components = p.result!.stressComponents
 
-  p.printDirection = [1, 0, 0]
+  p.turnPrint(1, 90)
 
   expect(p.result).not.toBe(previous)
   expect(p.result!.minSafetyFactor).toBeCloseTo((0.64 * 17) / 40)
   expect(p.result!.weakestCause).toBe('layers')
   expect(p.result!.stressComponents).toBe(components)
   expect(core.solvePart).toHaveBeenCalledTimes(1)
+})
+
+it('keeps results and solve input when the print pose spins on the plate', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  const input = core.solvePart.mock.calls[0]![0]
+  const direction = [...p.printDirection]
+  const study = p.study
+
+  p.turnPrint(2, 90)
+  expect(p.printDirection).toEqual(direction)
+  expect(p.result).not.toBeNull()
+  expect(p.study).toBe(study)
+
+  p.setPrintFace(0)
+  expect(p.result).not.toBeNull()
+  await p.runSolve()
+  expect(core.solvePart.mock.calls[1]![0]).toEqual(input)
 })
 
 it.each([

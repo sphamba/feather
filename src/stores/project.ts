@@ -16,9 +16,10 @@ import {
 } from '@/core'
 import { bounds, faceAreas, faceSamples, meanNormal, surfaceVolume, type FaceSample } from '@/mesh'
 import {
-  axisRotation,
   identityRotation,
+  multiply,
   partToUsage,
+  rotationBetween,
   turnRotation,
   usageBounds,
   usageToPart,
@@ -762,7 +763,8 @@ export const useProjectStore = defineStore('project', () => {
     get: () => active.strengthZ,
     set: (value: number) => editMaterial('strengthZ', value),
   })
-  const printDirection = ref<[number, number, number]>([0, 0, 1])
+  const printRotation = ref<Rotation>(identityRotation())
+  const printDirection = computed(() => usageToPart([0, 0, 1], printRotation.value))
   const printFace = ref<number | null>(null)
   const infill = ref(20)
   const walls = ref(3)
@@ -1130,7 +1132,7 @@ export const useProjectStore = defineStore('project', () => {
       simplifyT.value = 0.1
       simplifyError.value = ''
       rotation.value = identityRotation()
-      printDirection.value = usageToPart([0, 0, 1], rotation.value)
+      printRotation.value = identityRotation()
       printFace.value = null
       error.value = ''
     } catch (e) {
@@ -1146,14 +1148,16 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   function turnPrint(axis: 0 | 1 | 2, degrees: number) {
-    printDirection.value = partToUsage(printDirection.value, axisRotation(axis, degrees))
+    printRotation.value = turnRotation(printRotation.value, axis, degrees)
   }
 
   function setPrintFace(face: number) {
     if (!part.value) return
     const { normal, flat } = meanNormal(part.value.mesh, face)
     if (!flat) return
-    printDirection.value = normal.map((value) => -value) as [number, number, number]
+    const currentNormal = partToUsage(normal, printRotation.value)
+    const correction = rotationBetween(currentNormal, [0, 0, -1])
+    printRotation.value = multiply(correction, printRotation.value)
     printFace.value = face
   }
 
@@ -1560,6 +1564,7 @@ export const useProjectStore = defineStore('project', () => {
     filament,
     material,
     editMaterial,
+    printRotation,
     printDirection,
     infill,
     walls,

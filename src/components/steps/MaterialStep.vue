@@ -4,10 +4,9 @@ import LineChart from '@/components/LineChart.vue'
 import TurnControls from '@/components/TurnControls.vue'
 import { materialCurves } from '@/material-chart'
 import { meanNormal, placeOnPlate, plateSize } from '@/mesh'
+import { interpolateRotation, type Rotation } from '@/orientation'
 import { FILAMENTS, fmt, UNITS, useProjectStore, type MaterialKey } from '@/stores/project'
 import { Viewer } from '@/viewer/viewer'
-
-type Vector = [number, number, number]
 
 const p = useProjectStore()
 const FILAMENT_BUTTONS = [
@@ -110,27 +109,11 @@ const plateCm = computed(() =>
 )
 let viewer: Viewer | undefined
 let frame = 0
-let current = [...p.printDirection] as Vector
+let current = [...p.printRotation] as Rotation
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
 
-function show(direction: Vector, preserveCamera = true) {
-  if (p.part) viewer?.setMesh(placeOnPlate(p.part.mesh, direction), preserveCamera)
-}
-
-function turnDirection(a: Vector, b: Vector, t: number): Vector {
-  if (t === 1) return b
-  const dot = a.reduce((sum, value, axis) => sum + value * b[axis]!, 0)
-  if (dot < -0.9999) {
-    const cross: Vector = Math.abs(a[0]) < 0.9 ? [0, -a[2], a[1]] : [a[2], 0, -a[0]]
-    const length = Math.hypot(...cross)
-    return a.map(
-      (value, axis) =>
-        value * Math.cos(Math.PI * t) + (cross[axis]! / length) * Math.sin(Math.PI * t),
-    ) as Vector
-  }
-  const vector = a.map((value, axis) => value * (1 - t) + b[axis]! * t) as Vector
-  const length = Math.hypot(...vector) || 1
-  return vector.map((value) => value / length) as Vector
+function show(rotation: Rotation, preserveCamera = true) {
+  if (p.part) viewer?.setMesh(placeOnPlate(p.part.mesh, rotation), preserveCamera)
 }
 
 function updateLayers() {
@@ -162,18 +145,18 @@ watch(
   () => p.part?.mesh,
   () => {
     cancelAnimationFrame(frame)
-    current = [...p.printDirection]
+    current = [...p.printRotation]
     show(current, false)
   },
 )
 watch(plateCm, (size) => viewer?.setPlate(size * 10))
 watch(() => [p.lineWidth, p.unit] as const, updateLayers)
 watch(
-  () => p.printDirection,
+  () => p.printRotation,
   (value) => {
     cancelAnimationFrame(frame)
-    const start = [...current] as Vector
-    const end = [...value] as Vector
+    const start = [...current] as Rotation
+    const end = [...value] as Rotation
     if (reduced.matches) {
       current = end
       show(current)
@@ -182,7 +165,7 @@ watch(
     const began = performance.now()
     const animate = (now: number) => {
       const t = Math.min(1, (now - began) / 300)
-      current = turnDirection(start, end, t)
+      current = interpolateRotation(start, end, t)
       show(current)
       if (t < 1) frame = requestAnimationFrame(animate)
     }

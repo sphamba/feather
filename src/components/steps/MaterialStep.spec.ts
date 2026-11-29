@@ -1,15 +1,22 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
+import { placeOnPlate, type PartMesh } from '@/mesh'
+import { identityRotation, turnRotation, type Vector3 } from '@/orientation'
 import { useProjectStore, type MaterialKey } from '@/stores/project'
 import MaterialStep from './MaterialStep.vue'
+
+const viewer = vi.hoisted(() => ({
+  setMesh: vi.fn<(mesh: PartMesh, preserveCamera?: boolean) => void>(),
+  setLayers: vi.fn<(step: number, direction: Vector3, lineWidth: number) => void>(),
+}))
 
 vi.mock('@/viewer/viewer', () => ({
   Viewer: class {
     setPlate() {}
     setPicking() {}
-    setMesh() {}
-    setLayers() {}
+    setMesh = viewer.setMesh
+    setLayers = viewer.setLayers
     dispose() {}
   },
 }))
@@ -22,6 +29,7 @@ afterEach(() => {
   for (const host of hosts) host.remove()
   apps.length = 0
   hosts.length = 0
+  vi.clearAllMocks()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -218,8 +226,41 @@ it('shows the angle next to the print direction turn buttons', async () => {
     .click()
 
   expect(p.printDirection[0]).toBeCloseTo(0)
-  expect(p.printDirection[1]).toBeCloseTo(-Math.SQRT1_2)
+  expect(p.printDirection[1]).toBeCloseTo(Math.SQRT1_2)
   expect(p.printDirection[2]).toBeCloseTo(Math.SQRT1_2)
+})
+
+it('spins the displayed part around plate Z without changing the layer direction', async () => {
+  const { host, p } = render()
+  const mesh: PartMesh = {
+    positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: new Uint32Array([0, 1, 2]),
+    faceIds: new Uint32Array([0, 0, 0]),
+    edgePositions: new Float32Array(),
+    edgeIds: new Uint32Array(),
+    triangleFace: new Uint32Array([0]),
+    vertexPositions: new Float32Array(),
+    faceCount: 1,
+    edgeCount: 0,
+  }
+  p.part = { name: 'triangle.stl', triangles: 1, size: [2, 1, 0], mesh, bytes: new Uint8Array() }
+  await nextTick()
+  const before =
+    viewer.setMesh.mock.calls[viewer.setMesh.mock.calls.length - 1]![0].positions.slice()
+  const direction = viewer.setLayers.mock.calls[viewer.setLayers.mock.calls.length - 1]![1]
+
+  Array.from(host.querySelectorAll('button'))
+    .find((button) => button.textContent?.trim() === 'Turn around Z')!
+    .click()
+  await nextTick()
+
+  expect(p.printRotation).toEqual(turnRotation(identityRotation(), 2, 90))
+  expect(p.printDirection).toEqual([0, 0, 1])
+  const placed = viewer.setMesh.mock.calls[viewer.setMesh.mock.calls.length - 1]![0]
+  expect(placed.positions).not.toEqual(before)
+  expect(placed.positions).toEqual(placeOnPlate(mesh, p.printRotation).positions)
+  expect(viewer.setLayers.mock.calls[viewer.setLayers.mock.calls.length - 1]![1]).toEqual(direction)
 })
 
 it('clips the linear-only line above the y range and ignores the Plasticity switch', async () => {
