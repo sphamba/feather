@@ -1282,11 +1282,15 @@ export class Viewer {
     origin[axis] = settings.offset
     normal[axis] = 1
     const partNormal = usageToPart(normal, rotation)
+    const displacement =
+      this.field === 'plasticStrain'
+        ? (result.volumePermanentDisplacement ?? result.volumeDisplacement)
+        : result.volumeDisplacement
     const cap = sliceCap(
       result.nodePositions,
       result.mesh.tets,
       values,
-      result.volumeDisplacement,
+      displacement,
       usageToPart(origin, rotation),
       partNormal,
       this.displayDeformation(),

@@ -411,6 +411,16 @@ fn solve_force(
     force: [f64; 3],
     yield_stress: f64,
 ) -> Result<NonlinearSolution, String> {
+    solve_force_with_progress(mesh, flags, force, yield_stress, &mut |_, _, _, _| false)
+}
+
+fn solve_force_with_progress(
+    mesh: &TestMesh,
+    flags: [bool; 3],
+    force: [f64; 3],
+    yield_stress: f64,
+    progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
+) -> Result<NonlinearSolution, String> {
     solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
@@ -433,7 +443,7 @@ fn solve_force(
         flags[0],
         flags[1],
         flags[2],
-        &mut |_, _, _, _| false,
+        progress,
     )
 }
 
@@ -485,6 +495,34 @@ fn sw_2_unloaded_bar_keeps_only_plastic_strain() {
     );
     assert!(expected > 0.0);
     assert!(error < 0.005, "permanent strain relative error {error}");
+    let linear = solve_linear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &vec![Lock::Free; mesh.nodes.len()],
+        None,
+        [young, 0.3, 0.0],
+        [0.0; 3],
+        &Supports {
+            fixed_faces: vec![0],
+            ..Supports::default()
+        },
+        &[Load::Force {
+            faces: vec![1],
+            f: [load, 0.0, 0.0],
+        }],
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    let reference = result
+        .contact
+        .displacement
+        .iter()
+        .zip(linear)
+        .map(|(loaded, linear)| loaded - linear)
+        .collect::<Vec<_>>();
+    assert_eq!(permanent, &reference);
 
     let below = solve_force(&mesh, [false, false, true], [0.02, 0.0, 0.0], 0.005).unwrap();
     let permanent = below.permanent_displacement.as_ref().unwrap();
@@ -493,6 +531,136 @@ fn sw_2_unloaded_bar_keeps_only_plastic_strain() {
         .fold(0.0_f64, |maximum, value| maximum.max(value.abs()));
     eprintln!("SW 2: below-yield maximum permanent displacement {maximum:.6e}");
     assert!(maximum < 1e-10, "permanent displacement {maximum}");
+}
+
+#[test]
+fn sw_4_follower_load_has_one_bounded_permanent_deformation_solve_and_keeps_loaded_results() {
+    let mesh = box_mesh();
+    let mut permanent_newton_callbacks = 0_usize;
+    let mut permanent_started = false;
+    let result = solve_nonlinear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &vec![Lock::Free; mesh.nodes.len()],
+        None,
+        &SkinRegions::solid(),
+        1.0,
+        [2000.0, 0.3, 0.0, 0.005, 100.0],
+        [0.0; 3],
+        &Supports {
+            fixed_faces: vec![0],
+            ..Supports::default()
+        },
+        &[Load::Pressure {
+            faces: vec![1],
+            p: 0.02,
+        }],
+        true,
+        false,
+        true,
+        &mut |stage, _iteration, _, _| {
+            if stage == "Permanent deformation" {
+                permanent_started = true;
+            } else if permanent_started && stage.starts_with("Newton") {
+                permanent_newton_callbacks += 1;
+            }
+            false
+        },
+    )
+    .unwrap();
+    let loaded_stress = result
+        .tet_quadrature
+        .iter()
+        .flatten()
+        .flat_map(|state| state.cauchy.iter().flatten())
+        .fold(0.0_f64, |maximum, value| maximum.max(value.abs()));
+    let loaded_displacement = result
+        .contact
+        .displacement
+        .iter()
+        .fold(0.0_f64, |maximum, value| maximum.max(value.abs()));
+    assert!(loaded_stress > 0.0);
+    assert!(loaded_displacement > 0.0);
+    assert!(result.load_fraction == 1.0);
+    assert!(permanent_started);
+    assert!(permanent_newton_callbacks <= 21);
+    eprintln!(
+        "permanent Newton callbacks {permanent_newton_callbacks}, permanent available {}",
+        result.permanent_displacement.is_some()
+    );
+    if result.permanent_displacement.is_none() {
+        assert_eq!(
+            result.note.as_deref(),
+            Some("The permanent deformation is not available.")
+        );
+    }
+}
+
+#[test]
+fn sw_4_permanent_deformation_failure_keeps_loaded_results_and_progress_never_decreases() {
+    let mesh = box_mesh();
+    let mut progress = Vec::new();
+    let mut stages = Vec::new();
+    let completed = solve_force_with_progress(
+        &mesh,
+        [false, false, true],
+        [0.135, 0.0, 0.0],
+        0.005,
+        &mut |stage, _, _, p| {
+            stages.push(stage.to_string());
+            progress.push(p);
+            false
+        },
+    )
+    .unwrap();
+    let loaded = solve_force_with_progress(
+        &mesh,
+        [false, false, true],
+        [0.135, 0.0, 0.0],
+        0.005,
+        &mut |stage, _, _, _| stage == "Permanent deformation",
+    )
+    .unwrap();
+    assert!(loaded.permanent_displacement.is_none());
+    assert_eq!(
+        loaded.note.as_deref(),
+        Some("The permanent deformation is not available.")
+    );
+    assert!(completed.permanent_displacement.is_some());
+    assert!(stages.iter().any(|stage| stage == "Permanent deformation"));
+    assert!(!stages.iter().any(|stage| stage.starts_with("Unload")));
+    assert_eq!(completed.load_fraction, 1.0);
+    assert_eq!(completed.contact.displacement, loaded.contact.displacement);
+    assert_eq!(completed.tet_history, loaded.tet_history);
+    assert_eq!(completed.skin_history, loaded.skin_history);
+    for (actual, expected) in completed
+        .tet_quadrature
+        .iter()
+        .flatten()
+        .chain(completed.skin_quadrature.iter().flatten())
+        .zip(
+            loaded
+                .tet_quadrature
+                .iter()
+                .flatten()
+                .chain(loaded.skin_quadrature.iter().flatten()),
+        )
+    {
+        assert_eq!(actual.deformation_gradient, expected.deformation_gradient);
+        assert_eq!(actual.second_piola, expected.second_piola);
+        assert_eq!(actual.cauchy, expected.cauchy);
+        assert_eq!(
+            actual.equivalent_plastic_strain,
+            expected.equivalent_plastic_strain
+        );
+    }
+    let decrease = progress
+        .windows(2)
+        .find(|pair| pair[1] < pair[0])
+        .map(|pair| (pair[0], pair[1]));
+    assert_eq!(decrease, None, "progress went backward: {progress:?}");
 }
 
 #[test]

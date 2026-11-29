@@ -1,0 +1,142 @@
+use std::time::Instant;
+
+use feather_core::api::load_stl;
+use feather_core::geometry::Geometry;
+use feather_core::stl::parse;
+
+#[test]
+fn plastic_solve_returns_loaded_fields_and_only_permanent_displacement_unloads() {
+    let mut part = load_stl(include_bytes!("../../../assets/cube_ascii.stl")).unwrap();
+    let solution = part
+        .solve(
+            vec![2000.0, 0.3, 0.0, 0.001, 100.0],
+            vec![0.0; 3],
+            1.0,
+            vec![0],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![1],
+            vec![0],
+            vec![1.0, 0.0, 0.0, 1.0],
+            None,
+            None,
+            None,
+            Some(false),
+            Some(false),
+            Some(true),
+        )
+        .unwrap();
+
+    assert_eq!(solution.load_fraction(), 1.0);
+    assert!(solution.max_deformation() > 0.0);
+    assert!(solution.max_von_mises() > 0.0);
+    assert!(solution.max_plastic_strain() > 0.0);
+    assert!(solution.deformation().iter().any(|value| *value > 0.0));
+    assert!(solution.stress().iter().any(|value| *value > 0.0));
+    let permanent = solution.permanent_displacement().unwrap();
+    assert_eq!(permanent.len(), solution.displacement().len());
+    assert!(permanent.iter().any(|value| value.abs() > 0.0));
+    assert_ne!(permanent, solution.displacement());
+    assert!(
+        solution
+            .volume_displacement()
+            .iter()
+            .any(|value| *value != 0.0)
+    );
+    let volume_permanent = solution.volume_permanent_displacement().unwrap();
+    assert_eq!(volume_permanent.len(), solution.volume_displacement().len());
+    assert!(volume_permanent.iter().any(|value| value.abs() > 0.0));
+    assert_ne!(volume_permanent, solution.volume_displacement());
+}
+
+#[test]
+#[ignore = "release benchmark"]
+fn bracket_plastic_api_wall_times() {
+    let bytes = include_bytes!("../../../assets/bracket.stl");
+    let geometry = Geometry::from_mesh(parse(bytes).unwrap());
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for position in &geometry.mesh.vertices {
+        for axis in 0..3 {
+            low[axis] = low[axis].min(position[axis]);
+            high[axis] = high[axis].max(position[axis]);
+        }
+    }
+    let axis = (0..3)
+        .max_by(|&a, &b| (high[a] - low[a]).total_cmp(&(high[b] - low[b])))
+        .unwrap();
+    let centers = geometry
+        .faces
+        .iter()
+        .map(|face| {
+            let mut center = [0.0; 3];
+            let mut count = 0;
+            for &triangle in &face.triangles {
+                for node in geometry.mesh.triangles[triangle as usize] {
+                    let position = geometry.mesh.vertices[node as usize];
+                    for axis in 0..3 {
+                        center[axis] += position[axis];
+                    }
+                    count += 1;
+                }
+            }
+            center.map(|value| value / count as f64)
+        })
+        .collect::<Vec<_>>();
+    let fixed = (0..centers.len())
+        .min_by(|&a, &b| centers[a][axis].total_cmp(&centers[b][axis]))
+        .unwrap() as u32;
+    let loaded = (0..centers.len())
+        .max_by(|&a, &b| centers[a][axis].total_cmp(&centers[b][axis]))
+        .unwrap() as u32;
+    let mut force = [0.0; 3];
+    force[axis] = 10.0;
+
+    for (name, large_rotation, large_strain) in [
+        ("small strain", false, false),
+        ("large rotation", true, false),
+        ("large strain", true, true),
+    ] {
+        let mut part = load_stl(bytes).unwrap();
+        eprintln!("bracket {name}: mesh started");
+        part.mesh(None).unwrap();
+        eprintln!("bracket {name}: solve started");
+        let started = Instant::now();
+        let solution = part
+            .solve(
+                vec![2000.0, 0.3, 0.0, 0.5, 100.0],
+                vec![0.0; 3],
+                1.0,
+                vec![fixed],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![loaded],
+                vec![0],
+                vec![1.0, force[0], force[1], force[2]],
+                None,
+                None,
+                None,
+                Some(large_rotation),
+                Some(large_strain),
+                Some(true),
+            )
+            .unwrap();
+        let milliseconds = 1000.0 * started.elapsed().as_secs_f64();
+        eprintln!(
+            "bracket {name}: wall {milliseconds:.3} ms, max |u| {:.9} mm, max Mises {:.9} MPa, max plastic {:.9}, permanent {}, note {:?}",
+            solution.max_deformation(),
+            solution.max_von_mises(),
+            solution.max_plastic_strain(),
+            solution.permanent_displacement().is_some(),
+            solution.note(),
+        );
+        assert_eq!(solution.load_fraction(), 1.0);
+        assert!(solution.max_deformation() > 0.0);
+        assert!(solution.max_von_mises() > 0.0);
+        assert!(solution.max_plastic_strain() > 0.0);
+    }
+}

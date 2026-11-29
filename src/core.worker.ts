@@ -30,6 +30,7 @@ let currentPart: Part | undefined
 type PlasticSolution = Solution & {
   readonly plasticStrain?: Float32Array
   readonly permanentDisplacement?: Float32Array
+  readonly volumePermanentDisplacement?: Float32Array
   readonly volumePlasticStrain?: Float32Array
   readonly maxPlasticStrain: number
 }
@@ -53,6 +54,7 @@ function toSolution(solution: Solution): SolutionData {
       stress: solution.stress,
       plasticStrain: plastic.plasticStrain,
       permanentDisplacement: plastic.permanentDisplacement,
+      volumePermanentDisplacement: plastic.volumePermanentDisplacement,
       volumePlasticStrain: plastic.volumePlasticStrain,
       stressComponents: solution.stressComponents,
       coreStressComponents: solution.coreStressComponents,

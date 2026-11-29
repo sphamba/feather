@@ -25,13 +25,13 @@ The field select in the Results step:
 | Plastic deformation | The result has `ε̄p > 0`    | Equivalent plastic strain `ε̄p` (%)  | The permanent displacement after the unload |
 | Buckling            | The Buckling switch was on | Mode shape (no change)              | The mode shape (no change)                  |
 
-## 3. Unload for the permanent displacement
+## 3. Permanent displacement
 
-- After the last converged load step with Plasticity on, the solver unloads in load steps from 1 to 0 with the same Newton loop and the committed history. The displacement at load 0 is the permanent displacement.
-- The unload changes the reported loaded result in no way. The loaded fields, the failure index and the plastic strain note come from load 1.
-- A failed unload step halves as in the load. If the unload does not converge, the result keeps the loaded fields and shows "The permanent deformation is not available." in the Results step.
-- The Newton tolerance at load 0 uses the norm of the full external load at load 1 (a zero load has no norm). The unload has a fixed budget of load steps and Newton iterations, and the progress bar goes on from the load progress (it never goes back).
-- Ceiling: one unload, no load cycles.
+- After the last converged load step with Plasticity on, one final stage named "Permanent deformation" runs. The loaded displacement, stress, failure index and plastic strain do not change.
+- With small strain and no lift supports, one linear elastic solve uses the same load, supports and regions. The permanent displacement is `u_perm = u_loaded - u_lin`.
+- With large rotations, large strain or lift supports, one Newton solve runs at load 0. It starts from the loaded displacement and committed loaded history. There are no unload steps. Its tolerance uses the full external load norm at load 1. Its Newton budget is bounded.
+- If this solve stops or fails, the loaded result stays and the Results step shows "The permanent deformation is not available." Progress never goes back.
+- Ceiling: reverse yielding during the unload is not modelled.
 
 ## 3a. What each field shows
 

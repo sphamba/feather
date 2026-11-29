@@ -200,6 +200,7 @@ export interface Result {
   nodeRegions: Uint8Array
   nodePositions: Float32Array
   volumeDisplacement: Float32Array
+  volumePermanentDisplacement?: Float32Array
   surfaceNodes: Uint32Array
   fi: Float32Array
   cause: Uint8Array
@@ -1284,6 +1285,9 @@ export const useProjectStore = defineStore('project', () => {
       const permanentDisplacement = solution.permanentDisplacement
         ? Float32Array.from(solution.permanentDisplacement, (value) => value / input.scale)
         : undefined
+      const volumePermanentDisplacement = solution.volumePermanentDisplacement
+        ? Float32Array.from(solution.volumePermanentDisplacement, (value) => value / input.scale)
+        : undefined
       const at = (point: [number, number, number]) =>
         point.map((value) => value / input.scale) as [number, number, number]
       const nodePositions = mesh.linePositions.slice()
@@ -1307,6 +1311,7 @@ export const useProjectStore = defineStore('project', () => {
         nodeRegions: solution.nodeRegions,
         nodePositions,
         volumeDisplacement,
+        volumePermanentDisplacement,
         surfaceNodes: solution.surfaceNodes,
         maxDeformation: solution.maxDeformation,
         maxDeformationAt,

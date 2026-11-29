@@ -1366,58 +1366,69 @@ pub fn solve_nonlinear(
             .sqrt()
     };
     let displacement_tolerance = 1e-6 * diagonal.max(f64::MIN_POSITIVE);
+    let (full_pressure, full_moment) = if large_rotation || large_strain {
+        (
+            follower_pressure_vector(nodes, faces, face_ids, loads, 1.0),
+            follower_moment_vector(nodes, nodes, faces, face_ids, loads, 1.0),
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let full_load_norm = dead
+        .iter()
+        .enumerate()
+        .map(|(index, dead)| {
+            let external = dead
+                + full_pressure.get(index).copied().unwrap_or(0.0)
+                + full_moment.get(index).copied().unwrap_or(0.0);
+            external * external
+        })
+        .sum::<f64>()
+        .sqrt();
     let mut cached: Option<NonlinearSolution> = None;
     let mut load_fraction = 0.0_f64;
     let mut step_size = 0.2_f64;
     let mut step_number = 0;
     let mut stopped = false;
     let mut outer_iterations: u32;
-    let mut unloading = false;
+    let mut permanent = false;
     let mut loaded: Option<NonlinearSolution> = None;
+    let report = progress;
+    let mut maximum_progress = 0.0_f64;
+    let progress = &mut |stage: &str, iteration: usize, residual: f64, p: f64| {
+        maximum_progress = maximum_progress.max(p);
+        report(stage, iteration, residual, maximum_progress)
+    };
 
-    macro_rules! finish_load {
-        ($label:lifetime, $solution:expr) => {{
-            if plasticity {
-                loaded = Some($solution);
-                cached = None;
-                unloading = true;
-                step_size = 0.2_f64.min(load_fraction);
-                step_number = 0;
-                stopped = false;
-                continue $label;
-            }
-            return Ok($solution);
-        }};
-    }
-
-    'steps: while if unloading {
-        load_fraction > 0.0
-    } else {
-        load_fraction < 1.0
-    } {
+    'steps: while load_fraction < 1.0 || permanent {
         let mut cuts = 0;
         loop {
-            let target = if unloading {
-                (load_fraction - step_size).max(0.0)
+            let target = if permanent {
+                0.0
             } else {
                 (load_fraction + step_size).min(1.0)
             };
             let base = load_fraction;
-            let remaining = if unloading {
-                (load_fraction / (load_fraction - target)).ceil() as usize
+            let overall_progress = |load_progress: f64| {
+                if permanent { 1.0 } else { load_progress }
+            };
+            let remaining = if permanent {
+                1
             } else {
                 ((1.0 - load_fraction) / (target - load_fraction)).ceil() as usize
             };
             step_number += 1;
-            let kind = if unloading { "Unload" } else { "Load" };
-            let stage = format!(
-                "{kind} step {step_number} of {}",
-                step_number + remaining - 1
-            );
+            let stage = if permanent {
+                "Permanent deformation".to_string()
+            } else {
+                format!("Load step {step_number} of {}", step_number + remaining - 1)
+            };
             outer_iterations = 0;
-            if progress(&stage, 0, f64::NAN, base) {
-                if unloading {
-                    return Ok(loaded.take().unwrap());
+            if progress(&stage, 0, f64::NAN, overall_progress(base)) {
+                if permanent {
+                    let mut loaded = loaded.take().unwrap();
+                    loaded.note = Some("The permanent deformation is not available.".to_string());
+                    return Ok(loaded);
                 }
                 let mut solution = match cached {
                     Some(solution) => solution,
@@ -1433,11 +1444,74 @@ pub fn solve_nonlinear(
                     "The result is at {:.1} % of the load",
                     100.0 * solution.load_fraction
                 ));
-                finish_load!('steps, solution);
+                if plasticity {
+                    loaded = Some(solution);
+                    cached = None;
+                    permanent = true;
+                    stopped = false;
+                    continue 'steps;
+                }
+                return Ok(solution);
+            }
+            if permanent && !large_rotation && !large_strain && supports.lift_faces.is_empty() {
+                let mut loaded = loaded.take().unwrap();
+                let matrix = if regions.faces.is_empty() {
+                    BsrMatrix::assemble(
+                        nodes,
+                        tets,
+                        &core_material(material[0], material[1], infill),
+                    )
+                } else {
+                    crate::fem::assembly::assemble_skin(
+                        nodes,
+                        tets,
+                        faces,
+                        &regions.faces,
+                        &regions.thickness,
+                        &core_material(material[0], material[1], infill),
+                        &wall_material(material[0], material[1], infill),
+                    )
+                };
+                let external = dead
+                    .iter()
+                    .map(|value| loaded.load_fraction * value)
+                    .collect::<Vec<_>>();
+                let linear = crate::fem::contact::solve(
+                    nodes,
+                    tets,
+                    faces,
+                    face_ids,
+                    locks,
+                    geometry,
+                    matrix,
+                    &external,
+                    supports,
+                    &mut |_, iteration, residual, _| {
+                        let _ = progress("Permanent deformation", iteration, residual, 1.0);
+                    },
+                );
+                match linear {
+                    Ok(linear) => {
+                        loaded.permanent_displacement = Some(
+                            loaded
+                                .contact
+                                .displacement
+                                .iter()
+                                .zip(linear.displacement)
+                                .map(|(loaded, linear)| loaded - linear)
+                                .collect(),
+                        );
+                    }
+                    Err(_) => {
+                        loaded.note =
+                            Some("The permanent deformation is not available.".to_string());
+                    }
+                }
+                return Ok(loaded);
             }
             let initial = cached.as_ref().map_or_else(
                 || {
-                    if unloading {
+                    if permanent {
                         loaded.as_ref().unwrap().contact.displacement.clone()
                     } else {
                         vec![0.0; 3 * nodes.len()]
@@ -1448,7 +1522,7 @@ pub fn solve_nonlinear(
             let contact = !supports.lift_faces.is_empty();
             let committed_tet = cached.as_ref().map_or_else(
                 || {
-                    if unloading {
+                    if permanent {
                         loaded.as_ref().unwrap().tet_history.clone()
                     } else {
                         vec![[MaterialHistory::default(); 4]; tets.len()]
@@ -1458,7 +1532,7 @@ pub fn solve_nonlinear(
             );
             let committed_skin = cached.as_ref().map_or_else(
                 || {
-                    if unloading {
+                    if permanent {
                         loaded.as_ref().unwrap().skin_history.clone()
                     } else {
                         vec![[MaterialHistory::default(); 6]; regions.faces.len()]
@@ -1469,7 +1543,7 @@ pub fn solve_nonlinear(
             let active = cached
                 .as_ref()
                 .map(|solution| solution.contact.active.clone())
-                .or_else(|| unloading.then(|| loaded.as_ref().unwrap().contact.active.clone()));
+                .or_else(|| permanent.then(|| loaded.as_ref().unwrap().contact.active.clone()));
             let result = (|| {
                 let mut active_set = match active {
                     Some(active) => ActiveSet::resume(active),
@@ -1491,7 +1565,7 @@ pub fn solve_nonlinear(
                         } else {
                             newton_p
                         };
-                        base + (target - base) * step_p
+                        overall_progress(base + (target - base) * step_p)
                     };
                     let stage = format!("Contact {contact_step}");
                     if contact {
@@ -1556,7 +1630,7 @@ pub fn solve_nonlinear(
                                 residual_norm
                             };
                             let tolerance_norm = if target == 0.0 {
-                                dead.iter().map(|value| value * value).sum::<f64>().sqrt()
+                                full_load_norm
                             } else {
                                 external_norm
                             };
@@ -1666,7 +1740,12 @@ pub fn solve_nonlinear(
                             forces,
                         } => {
                             if contact {
-                                let _ = progress(&stage, iterations, f64::NAN, target);
+                                let _ = progress(
+                                    &stage,
+                                    iterations,
+                                    f64::NAN,
+                                    overall_progress(target),
+                                );
                             }
                             return Ok((
                                 assembly,
@@ -1713,16 +1792,13 @@ pub fn solve_nonlinear(
                         note: None,
                         iterations: outer_iterations,
                     };
-                    let remaining = if unloading {
-                        target
-                    } else {
-                        1.0 - load_fraction
-                    };
-                    let step = if unloading {
-                        base - target
-                    } else {
-                        target - base
-                    };
+                    if permanent {
+                        let mut loaded = loaded.take().unwrap();
+                        loaded.permanent_displacement = Some(solution.contact.displacement);
+                        return Ok(loaded);
+                    }
+                    let remaining = 1.0 - load_fraction;
+                    let step = target - base;
                     if iterations < 5 && remaining > 0.0 {
                         step_size = (1.5 * step).min(remaining);
                     } else {
@@ -1731,22 +1807,27 @@ pub fn solve_nonlinear(
                     if remaining == 0.0 {
                         if !contact {
                             let stage = format!("Newton iteration {iterations}");
-                            let _ = progress(&stage, iterations, f64::NAN, target);
+                            let _ =
+                                progress(&stage, iterations, f64::NAN, overall_progress(target));
                         }
-                        if unloading {
-                            let mut loaded = loaded.take().unwrap();
-                            loaded.permanent_displacement =
-                                Some(solution.contact.displacement.clone());
-                            return Ok(loaded);
+                        if plasticity {
+                            loaded = Some(solution);
+                            cached = None;
+                            permanent = true;
+                            stopped = false;
+                            continue 'steps;
                         }
-                        finish_load!('steps, solution);
+                        return Ok(solution);
                     }
                     cached = Some(solution);
                     break;
                 }
                 Err(error) => {
-                    if unloading && (stopped || cuts == 5) {
-                        return Ok(loaded.take().unwrap());
+                    if permanent {
+                        let mut loaded = loaded.take().unwrap();
+                        loaded.note =
+                            Some("The permanent deformation is not available.".to_string());
+                        return Ok(loaded);
                     }
                     if stopped {
                         let mut solution = match cached {
@@ -1758,7 +1839,14 @@ pub fn solve_nonlinear(
                             "The result is at {:.1} % of the load",
                             100.0 * solution.load_fraction
                         ));
-                        finish_load!('steps, solution);
+                        if plasticity {
+                            loaded = Some(solution);
+                            cached = None;
+                            permanent = true;
+                            stopped = false;
+                            continue 'steps;
+                        }
+                        return Ok(solution);
                     }
                     if cuts == 5 {
                         let mut solution = match cached {
@@ -1775,16 +1863,18 @@ pub fn solve_nonlinear(
                             "The solve stopped at {:.1} % of the load. The part can snap through or buckle at this load.",
                             100.0 * solution.load_fraction
                         ));
-                        finish_load!('steps, solution);
+                        if plasticity {
+                            loaded = Some(solution);
+                            cached = None;
+                            permanent = true;
+                            stopped = false;
+                            continue 'steps;
+                        }
+                        return Ok(solution);
                     }
                     cuts += 1;
                     step_number -= 1;
-                    step_size = 0.5
-                        * if unloading {
-                            load_fraction - target
-                        } else {
-                            target - load_fraction
-                        };
+                    step_size = 0.5 * (target - load_fraction);
                 }
             }
         }

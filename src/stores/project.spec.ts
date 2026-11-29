@@ -934,6 +934,7 @@ it('solves independently with plasticity and maps the plastic strain result', as
     ...solution(),
     plasticStrain: new Float32Array([0, 0.01, 0.02, 0.027]),
     permanentDisplacement: new Float32Array([1, 2, 3, 4, 5, 6]),
+    volumePermanentDisplacement: new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
     volumePlasticStrain: new Float32Array([0.027, 0.02, 0.01, 0]),
     maxPlasticStrain: 0.027,
   }
@@ -957,8 +958,15 @@ it('solves independently with plasticity and maps the plastic strain result', as
     maxPlasticStrain: 0.027,
     volumePlasticStrain: returned.volumePlasticStrain,
   })
+  expect(p.result!.fields.displacement).toEqual(returned.displacement)
+  expect(p.result!.volumeDisplacement).toEqual(returned.volumeDisplacement)
+  expect(p.result!.fields.deformation).toBe(returned.deformation)
+  expect(p.result!.fields.stress).toBe(returned.stress)
+  expect(p.result!.stressComponents).toBe(returned.stressComponents)
   expect(p.result!.fields.plasticStrain).toBe(returned.plasticStrain)
+  expect(p.result!.volumePlasticStrain).toBe(returned.volumePlasticStrain)
   expect(p.result!.fields.permanentDisplacement).toEqual(returned.permanentDisplacement)
+  expect(p.result!.volumePermanentDisplacement).toEqual(returned.volumePermanentDisplacement)
 
   p.field = 'plasticStrain'
   p.plasticity = false

@@ -248,6 +248,7 @@ impl BucklingResult {
 pub struct Solution {
     displacement: Vec<f32>,
     permanent_displacement: Option<Vec<f32>>,
+    volume_permanent_displacement: Option<Vec<f32>>,
     volume_displacement: Vec<f32>,
     deformation: Vec<f32>,
     stress: Vec<f32>,
@@ -282,6 +283,11 @@ impl Solution {
     #[wasm_bindgen(getter, js_name = permanentDisplacement)]
     pub fn permanent_displacement(&self) -> Option<Vec<f32>> {
         self.permanent_displacement.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = volumePermanentDisplacement)]
+    pub fn volume_permanent_displacement(&self) -> Option<Vec<f32>> {
+        self.volume_permanent_displacement.clone()
     }
 
     #[wasm_bindgen(getter, js_name = volumeDisplacement)]
@@ -875,21 +881,26 @@ impl Part {
             surface_nodes: surface_nodes.clone(),
             large_rotation: large_rotation || large_strain,
         });
-        let permanent_displacement = permanent_displacement.map(|displacement: Vec<f64>| {
-            let mut surface = Vec::with_capacity(3 * surface_nodes.len());
-            for &node in &surface_nodes {
-                let node = node as usize;
-                surface.extend(
-                    displacement[3 * node..3 * node + 3]
-                        .iter()
-                        .map(|&value| value as f32),
-                );
+        let (volume_permanent_displacement, permanent_displacement) = match permanent_displacement {
+            Some(displacement) => {
+                let volume = displacement.iter().map(|&value| value as f32).collect();
+                let mut surface = Vec::with_capacity(3 * surface_nodes.len());
+                for &node in &surface_nodes {
+                    let node = node as usize;
+                    surface.extend(
+                        displacement[3 * node..3 * node + 3]
+                            .iter()
+                            .map(|&value| value as f32),
+                    );
+                }
+                (Some(volume), Some(surface))
             }
-            surface
-        });
+            None => (None, None),
+        };
         Ok(Solution {
             displacement: surface_displacement,
             permanent_displacement,
+            volume_permanent_displacement,
             volume_displacement,
             deformation,
             stress,

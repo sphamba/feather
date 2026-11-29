@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { bounds, toMesh } from '../mesh'
 import { Camera } from './camera'
 import type { Result } from './result'
+import { sliceCap } from './slice'
 
 const noop = () => undefined
 
@@ -517,6 +518,69 @@ it('uses permanent displacement only for plastic warp and preserves buckling war
   gl.bufferData.mockClear()
   viewer.setBuckling(null)
   expect(uploads()).toEqual([permanentDisplacement, plasticStrain])
+})
+
+it('warps slice caps with permanent displacement only for plastic deformation', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const gl = {
+    bindBuffer: noop,
+    bufferData: noop,
+  }
+  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])
+  const tets = new Uint32Array([0, 1, 2, 3, 0, 0, 0, 0, 0, 0])
+  const volumeDisplacement = new Float32Array(12).fill(10)
+  const volumePermanentDisplacement = new Float32Array(12).fill(1)
+  const volumePlasticStrain = new Float32Array([0.1, 0.2, 0.3, 0.4])
+  const stressComponents = new Float32Array(24)
+  const result = {
+    nodePositions: positions,
+    mesh: { tets },
+    volumeDisplacement,
+    volumePermanentDisplacement,
+    volumePlasticStrain,
+    stressComponents,
+  } as Result
+  const slice = {
+    settings: { on: true, axis: 'z' as const, offset: 0.25, flip: false },
+    result,
+    rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
+  }
+  const gpu = {
+    buffers: [{}, {}, {}, {}],
+    capPositions: new Float32Array(),
+    capCount: 0,
+  }
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    gl,
+    slice,
+    sliceBox: [
+      [0, 0, 0],
+      [1, 1, 1],
+    ],
+    sliceGpu: gpu,
+    buckling: null,
+    deformation: 1,
+    unit: 'mm',
+    field: 'plasticStrain',
+  }) as InstanceType<typeof Viewer>
+  const expected = (displacement: Float32Array, values: Float32Array) =>
+    sliceCap(positions, tets, values, displacement, [0, 0, 0.25], [0, 0, 1], 1)
+
+  viewer['updateCap']()
+  expect(gpu.capPositions).toEqual(
+    expected(volumePermanentDisplacement, volumePlasticStrain).positions,
+  )
+
+  viewer['field'] = 'deformation'
+  viewer['updateCap']()
+  const deformation = new Float32Array(4).fill(Math.hypot(10, 10, 10))
+  expect(gpu.capPositions).toEqual(expected(volumeDisplacement, deformation).positions)
+
+  viewer['field'] = 'stress'
+  viewer['updateCap']()
+  expect(gpu.capPositions).toEqual(expected(volumeDisplacement, new Float32Array(4)).positions)
 })
 
 it('normalizes the selected buckling mode and uses its magnitude as the scalar', async () => {

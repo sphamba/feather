@@ -33,6 +33,7 @@ export interface SolutionData {
   stress: Float32Array
   plasticStrain?: Float32Array
   permanentDisplacement?: Float32Array
+  volumePermanentDisplacement?: Float32Array
   volumePlasticStrain?: Float32Array
   stressComponents: Float32Array
   coreStressComponents?: Float32Array
