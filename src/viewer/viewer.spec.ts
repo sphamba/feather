@@ -7,15 +7,22 @@ import type { Result } from './result'
 import { sliceCap } from './slice'
 
 const noop = () => undefined
+const resizeEntry = (width: number, height: number) =>
+  ({ contentRect: { width, height } }) as ResizeObserverEntry
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('initializes the generic triangleId attribute as an unsigned integer', async () => {
+it('initializes attributes and refits with the current rotation after a real resize', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', () => ({ addEventListener: noop }))
+  vi.stubGlobal('devicePixelRatio', 2)
+  let resizeObserver: ResizeObserverCallback | undefined
   vi.stubGlobal(
     'ResizeObserver',
     class {
+      constructor(callback: ResizeObserverCallback) {
+        resizeObserver = callback
+      }
       observe = noop
       disconnect = noop
     },
@@ -37,12 +44,29 @@ it('initializes the generic triangleId attribute as an unsigned integer', async 
   const canvas = {
     getContext: () => gl,
     addEventListener: noop,
+    width: 400,
+    height: 300,
   } as unknown as HTMLCanvasElement
 
   const viewer = new Viewer(canvas, noop, noop)
 
   expect(gl.vertexAttribI4ui).toHaveBeenCalledOnce()
   expect(gl.vertexAttribI4ui).toHaveBeenCalledWith(5, 0, 0, 0, 0)
+  const fit = vi.fn<(preserveRotation?: boolean) => void>()
+  const resize = vi.fn<() => void>()
+  viewer['fit'] = fit
+  viewer['resize'] = resize
+  resizeObserver!([resizeEntry(200, 150)], {} as ResizeObserver)
+  expect(fit).not.toHaveBeenCalled()
+  expect(resize).toHaveBeenCalledOnce()
+
+  resizeObserver!([resizeEntry(200, 100)], {} as ResizeObserver)
+  expect(canvas.width).toBe(400)
+  expect(canvas.height).toBe(200)
+  expect(viewer['camera'].aspect).toBe(2)
+  expect(fit).toHaveBeenCalledOnce()
+  expect(fit).toHaveBeenCalledWith(true)
+  expect(resize).toHaveBeenCalledTimes(2)
   viewer.dispose()
 })
 

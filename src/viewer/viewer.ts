@@ -429,9 +429,13 @@ export class Viewer {
 
     this.observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry!.contentRect
-      canvas.width = Math.max(1, Math.round(width * devicePixelRatio))
-      canvas.height = Math.max(1, Math.round(height * devicePixelRatio))
+      const nextWidth = Math.max(1, Math.round(width * devicePixelRatio))
+      const nextHeight = Math.max(1, Math.round(height * devicePixelRatio))
+      const changed = canvas.width !== nextWidth || canvas.height !== nextHeight
+      canvas.width = nextWidth
+      canvas.height = nextHeight
       this.camera.aspect = canvas.width / canvas.height
+      if (changed) this.fit(true)
       this.resize()
     })
     this.observer.observe(canvas)

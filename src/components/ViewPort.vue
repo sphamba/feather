@@ -320,14 +320,14 @@ canvas {
   position: absolute;
   inset: 0;
   width: 100%;
-  height: 100%;
+  height: calc(100% - var(--viewer-bottom-inset, 0px));
   touch-action: none;
 }
 .bbox {
   position: absolute;
   inset: 0;
   width: 100%;
-  height: 100%;
+  height: calc(100% - var(--viewer-bottom-inset, 0px));
   pointer-events: none;
 }
 .bbox line {
@@ -344,7 +344,7 @@ canvas {
 .gizmo {
   position: absolute;
   right: 8px;
-  bottom: 8px;
+  bottom: calc(8px + var(--viewer-bottom-inset, 0px));
   width: 72px;
   height: 72px;
   pointer-events: none;
@@ -377,6 +377,11 @@ canvas {
   font-size: 13px;
   color: var(--muted);
 }
+@media (max-width: 959.98px) {
+  .hint {
+    top: 64px;
+  }
+}
 .marker-label {
   position: absolute;
   transform: translate(-50%, calc(-100% - 10px));
@@ -392,7 +397,7 @@ canvas {
 .legend {
   position: absolute;
   left: 16px;
-  bottom: 16px;
+  bottom: calc(16px + var(--viewer-bottom-inset, 0px));
   width: 230px;
   background: rgba(255, 255, 255, 0.92);
   border: 1px solid var(--line);

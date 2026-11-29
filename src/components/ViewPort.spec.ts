@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
+import viewPortSource from './ViewPort.vue?raw'
 import type { BucklingData } from '@/core'
 import type { PartMesh } from '@/mesh'
 import { useProjectStore, type Result } from '@/stores/project'
@@ -9,13 +10,20 @@ const viewerMocks = vi.hoisted(() => ({
   setBuckling: vi.fn<(result: BucklingData | null, mode: number) => void>(),
   setDeformation: vi.fn<(scale: number) => void>(),
   setHighlight: vi.fn<(...args: unknown[]) => void>(),
+  onOverlay: vi.fn<(options: { onOverlay?: (overlay: { box: []; gizmo: [] }) => void }) => void>(),
 }))
 
 vi.mock('@/viewer/viewer', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/viewer/viewer')>()
   return {
     ...actual,
-    Viewer: function () {
+    Viewer: function (
+      _canvas: HTMLCanvasElement,
+      _select: unknown,
+      _marker: unknown,
+      options: { onOverlay?: (overlay: { box: []; gizmo: [] }) => void },
+    ) {
+      viewerMocks.onOverlay(options)
       return new Proxy(
         {},
         {
@@ -38,13 +46,18 @@ vi.stubGlobal(
 )
 
 const apps: App[] = []
+const styles: HTMLStyleElement[] = []
 
 afterEach(() => {
   for (const app of apps) app.unmount()
+  for (const style of styles) style.remove()
   apps.length = 0
+  styles.length = 0
+  document.body.replaceChildren()
   viewerMocks.setBuckling.mockClear()
   viewerMocks.setDeformation.mockClear()
   viewerMocks.setHighlight.mockClear()
+  viewerMocks.onOverlay.mockReset()
 })
 
 it('shows the normalized phi legend only for an available buckling mode', async () => {
@@ -225,3 +238,57 @@ it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
     expect(viewerMocks.setDeformation).toHaveBeenLastCalledWith(3)
   },
 )
+
+it('applies the viewer bottom inset to the canvas and overlays', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.part = {
+    name: 'part.stl',
+    triangles: 1,
+    size: [20, 0, 0],
+    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) } as PartMesh,
+    bytes: new Uint8Array(),
+  }
+  viewerMocks.onOverlay.mockImplementation((options) => options.onOverlay?.({ box: [], gizmo: [] }))
+  const host = document.createElement('div')
+  host.style.setProperty('--viewer-bottom-inset', '88px')
+  const style = document.head.appendChild(document.createElement('style'))
+  style.textContent = viewPortSource.match(/<style scoped>([\s\S]*?)<\/style>/)![1]!
+  styles.push(style)
+  document.body.append(host)
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(host)
+  host.querySelector<HTMLElement>('.vp')!.style.height = '932px'
+  await nextTick()
+
+  for (const selector of ['canvas', '.bbox'])
+    expect(getComputedStyle(host.querySelector(selector)!).height).toBe('calc(100% - 88px)')
+  expect(getComputedStyle(host.querySelector('.gizmo')!).bottom).toBe('96px')
+
+  p.result = {
+    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) },
+    fields: {
+      displacement: new Float32Array(6),
+      deformation: new Float32Array(2),
+      stress: new Float32Array(2),
+    },
+    nodePositions: new Float32Array(6),
+    volumeDisplacement: new Float32Array(6),
+    minSafetyFactorAt: [0, 0, 0],
+    minSafetyFactorNode: 0,
+    maxDeformationAt: [0, 0, 0],
+    maxDeformationNode: 0,
+    maxVonMises: 40,
+    maxDeformation: 3,
+    loadFraction: 1,
+    maxStrain: 0,
+    maxPlasticStrain: 0,
+    openFaces: new Uint32Array(),
+  } as Result
+  p.step = 4
+  await nextTick()
+  expect(getComputedStyle(host.querySelector('.legend')!).bottom).toBe('104px')
+})
