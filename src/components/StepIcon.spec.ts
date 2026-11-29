@@ -9,7 +9,7 @@ afterEach(() => {
   apps.length = 0
 })
 
-it('renders all five icons with the shared SVG attributes and two paths', () => {
+it('renders all five icons with the shared SVG attributes and sizing transforms', () => {
   for (const step of [0, 1, 2, 3, 4] as const) {
     const host = document.createElement('div')
     const app = createApp(StepIcon, { step })
@@ -23,6 +23,15 @@ it('renders all five icons with the shared SVG attributes and two paths', () => 
     expect(svg.getAttribute('stroke-width')).toBe('1.75')
     expect(svg.getAttribute('stroke-linecap')).toBe('round')
     expect(svg.getAttribute('stroke-linejoin')).toBe('round')
-    expect(svg.querySelectorAll('path')).toHaveLength(2)
+    expect(svg.querySelector('g')!.getAttribute('transform')).toBeTruthy()
+
+    const paths = [...svg.querySelectorAll('path')]
+    expect(paths).toHaveLength(step === 3 ? 3 : 2)
+    for (const path of paths.slice(0, 2)) {
+      expect(path.getAttribute('vector-effect')).toBe('non-scaling-stroke')
+    }
+    const lastPath = paths[paths.length - 1]!
+    expect(lastPath.getAttribute('fill')).toBe(step === 3 ? 'currentColor' : null)
+    expect(lastPath.getAttribute('stroke')).toBe(step === 3 ? 'none' : null)
   }
 })
