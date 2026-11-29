@@ -168,9 +168,12 @@ it('sets the print direction from a face and keeps it in the part frame', async 
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   expect(p.printDirection).toEqual([0, 0, 1])
-  expect(p.details[1]).toContainEqual(['Print direction', 'Printed with usage +Z up'])
+  expect(partToUsage(p.printDirection, p.rotation)).toEqual([0, 0, 1])
   p.turn(0, 90)
-  expect(p.details[1]).toContainEqual(['Print direction', 'Printed with usage −Y up'])
+  const usage = partToUsage(p.printDirection, p.rotation)
+  expect(usage[0]).toBeCloseTo(0)
+  expect(usage[1]).toBeCloseTo(-1)
+  expect(usage[2]).toBeCloseTo(0)
   p.turn(0, -90)
 
   const normal = meanNormal(p.part!.mesh, 0).normal
@@ -1188,7 +1191,6 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(input.infill).toBe(0.35)
   expect(p).not.toHaveProperty('pattern')
   expect(p.summaries[1]).toBe('PETG, 35 %, 2 mm walls')
-  expect(p.details[1]).toContainEqual(['Infill', '35 %'])
   expect(input.material).toEqual(new Float64Array([1600, 0.38, 1270e-12, 35, 20]))
   for (const [axis, value] of [9810, 0, 0].entries()) expect(input.gravity[axis]).toBeCloseTo(value)
   expect(input.fixedFaces).toEqual(new Uint32Array([0]))

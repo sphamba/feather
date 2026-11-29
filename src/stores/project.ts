@@ -815,15 +815,6 @@ export const useProjectStore = defineStore('project', () => {
     return lo.map((value, axis) => (hi[axis]! - value) * UNITS[unit.value])
   })
   const wallThickness = computed(() => walls.value * lineWidth.value)
-  const printSummary = computed(() => {
-    const usage = partToUsage(printDirection.value, rotation.value)
-    const axis = usage.findIndex((value) => Math.abs(Math.abs(value) - 1) < 1e-6)
-    if (axis >= 0 && usage.every((value, index) => index === axis || Math.abs(value) < 1e-6))
-      return `Printed with usage ${usage[axis]! < 0 ? '−' : '+'}${'XYZ'[axis]} up`
-    return printFace.value === null
-      ? 'Custom print direction'
-      : `Face down: face ${printFace.value + 1}`
-  })
   const verdict = computed(() => (result.value ? safetyVerdict(result.value.minSafetyFactor) : ''))
   const failureText = computed(() => {
     if (!result.value) return ''
@@ -853,10 +844,6 @@ export const useProjectStore = defineStore('project', () => {
     const volume = fraction * partVolume.value + (1 - fraction) * wallThickness.value * area
     return material.density * volume * 1e-9 * 9.81
   })
-  const loadText = (load: Load) => {
-    const value = load.kind === 'force' ? Math.hypot(...load.vector) : load.value
-    return `${LOAD_KINDS[load.kind].label}, ${fmt(value)} ${load.unit}`
-  }
   const resultant = (load: Load) =>
     loadResultant(load, part.value?.mesh ?? null, rotation.value, unit.value)
   const totalLoad = computed<[number, number, number]>(() => {
@@ -939,29 +926,6 @@ export const useProjectStore = defineStore('project', () => {
         : `${fmt(result.value.maxDeformation)} mm max deformation, ${fmt(result.value.maxVonMises)} MPa max stress`
       : '',
   ])
-  const details = computed<[string, string][][]>(() => [
-    part.value
-      ? [
-          ['File', part.value.name],
-          ['Triangles', fmt(part.value.triangles)],
-          ['Size', `${sizeMm.value!.map(fmt).join(' × ')} mm`],
-        ]
-      : [],
-    [
-      ['Filament', filament.value],
-      ['Print direction', printSummary.value],
-      ['Infill', `${infill.value} %`],
-      ['Walls', `${walls.value} × ${fmt(lineWidth.value)} mm = ${fmt(wallThickness.value)} mm`],
-    ],
-    [
-      ['Supports', supports.value.map((s) => SUPPORT_KINDS[s.kind]).join(', ') || 'None'],
-      ['Loads', loads.value.map(loadText).join('; ') || 'None'],
-      ['Self-weight', selfWeight.value ? 'On' : 'Off'],
-    ],
-    [],
-    [],
-  ])
-
   function clearVolumeMesh() {
     meshId++
     volumeMesh.value = null
@@ -1636,8 +1600,6 @@ export const useProjectStore = defineStore('project', () => {
     canGo,
     goTo,
     summaries,
-    details,
-    loadText,
     resultant,
     totalLoad,
     importBytes,
