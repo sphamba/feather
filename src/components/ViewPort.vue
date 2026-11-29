@@ -234,13 +234,6 @@ watch(
   (selection) => viewer?.setSelection(selection),
   { deep: true },
 )
-const HINTS = [
-  'Drag the part to turn it. Click a face to put it at the bottom.',
-  'Layer lines show the print direction.',
-  'Click a face to add a support or a load.',
-  '',
-  '',
-]
 
 function drop(e: DragEvent) {
   over.value = false
@@ -297,7 +290,6 @@ function drop(e: DragEvent) {
       {{ highlight.text }}
     </div>
     <p v-if="!p.part" class="empty">Drop an STL file here</p>
-    <p v-else-if="HINTS[p.step]" class="hint">{{ HINTS[p.step] }}</p>
     <div v-if="p.step === 4 && result" class="legend">
       <b>{{ legendLabel }}</b>
       <div class="ramp" :style="{ background: ramp }" />
@@ -371,22 +363,6 @@ canvas {
   color: var(--muted);
   font-size: 18px;
   pointer-events: none;
-}
-.hint {
-  position: absolute;
-  left: 16px;
-  top: 14px;
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 13px;
-  color: var(--muted);
-}
-@media (max-width: 959.98px) {
-  .hint {
-    top: 64px;
-  }
 }
 .marker-label {
   position: absolute;
