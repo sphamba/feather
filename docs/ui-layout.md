@@ -1129,3 +1129,349 @@ Keep the current application usable after each wave. Do not remove the old panel
 | 6. Mobile drawer and picking | `App.vue`, `App.spec.ts`, `ResultsStep.vue` and its spec only when pick mode is present                                 | Add gestures, focus, modal and nonmodal states, keyboard, and pick collapse. Run App and Supports specs                                                           |
 | 7. Viewer inset              | `ViewPort.vue`, `viewer.ts`, `ViewPort.spec.ts`, `viewer.spec.ts`                                                       | Add the CSS inset and refit on resize. Run both viewer-related specs and the manual mobile fit check                                                              |
 | 8. Full check                | All changed files                                                                                                       | Run `node_modules/.bin/oxfmt` on changed Vue, TypeScript, and Markdown files, then `pnpm typecheck` and `pnpm test`                                               |
+
+## 12. Timeline circles, scroll reset and mobile peek
+
+Keep one `StepTimeline` in `App.vue`. Move it out of `.drawer-content`, so that the folded mobile drawer can use the same timeline as the desktop and the open drawer. Do not add a second action bar or a second timeline. `StepIcon.vue` and the current state logic stay unchanged.
+
+### 12.1 Circles and connector alignment
+
+The current connector is 12 px too low. Its `top: 31px` and its height of 2 px put its centre at 32 px from the list item. The centre of the 40 px icon is at 20 px. Change the connector to `top: 19px`. This puts the centre of the 2 px connector at the centre of the circle.
+
+In `StepTimeline.vue`, add the progress state to the existing script. Keep `stepState`, `disabledReason`, and `stateText` unchanged.
+
+```ts
+import { computed } from 'vue'
+
+const props = withDefaults(defineProps<{ peek?: boolean }>(), { peek: false })
+const running = computed(() => p.solve.running || p.bucklingCheck.running)
+const active = computed(() => (p.bucklingCheck.running ? p.bucklingCheck : p.solve))
+const percent = computed(() => Math.round(active.value.progress * 100))
+```
+
+Put the progress bar directly after the existing `ol`. It exists only in the folded mobile drawer while a solve or a buckling check runs. The open drawer continues to use the full progress display in `StepActions`.
+
+```vue
+<div
+  v-if="props.peek && running"
+  class="peek-progress"
+  role="progressbar"
+  :aria-valuenow="percent"
+  aria-valuemin="0"
+  aria-valuemax="100"
+  :aria-label="p.bucklingCheck.running ? 'Buckling progress' : 'Solve progress'"
+>
+  <i :style="{ width: `${percent}%` }" />
+</div>
+```
+
+Use these exact changes in the scoped CSS. Keep the badges, labels, state colors, and disabled behavior. A done current step has a safe fill and an accent ring. Other current steps have a panel fill and an accent ring.
+
+```css
+li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  top: 19px;
+  left: calc(50% + 23px);
+  width: calc(100% - 46px);
+  height: 2px;
+  background: var(--line);
+}
+.step-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--muted);
+}
+.done .step-icon {
+  border-color: var(--safe);
+  background: var(--safe);
+  color: var(--panel);
+}
+.current .step-icon {
+  border-color: var(--filament);
+  color: var(--filament);
+  box-shadow: 0 0 0 3px var(--filament-tint);
+}
+.current.done .step-icon {
+  color: var(--panel);
+}
+.peek-progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  overflow: hidden;
+  background: var(--soft);
+}
+.peek-progress i {
+  display: block;
+  height: 100%;
+  background: var(--filament);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .peek-progress i {
+    transition: width 240ms ease-out;
+  }
+}
+```
+
+Remove the old `.current .step-icon` rule. Keep the existing reduced-motion rule for the spinner.
+
+### 12.2 Scroll reset and separator
+
+In `StepSection.vue`, import `ref`, `useTemplateRef`, and `watch` with `computed`. Add this state after the store.
+
+```ts
+const stepScroll = useTemplateRef<HTMLDivElement>('stepScroll')
+const scrolled = ref(false)
+
+function updateScrolled() {
+  scrolled.value = (stepScroll.value?.scrollTop ?? 0) > 0
+}
+
+watch(
+  () => p.step,
+  () => {
+    if (stepScroll.value) stepScroll.value.scrollTop = 0
+    scrolled.value = false
+  },
+  { flush: 'post' },
+)
+```
+
+Use the same scroll element for the reset, the separator, and the scroll listener.
+
+```vue
+<div
+  ref="stepScroll"
+  class="step-scroll"
+  :class="{ scrolled }"
+  @scroll.passive="updateScrolled"
+>
+  <Transition name="step">
+    <div class="step-panel" :key="p.step">
+      <component :is="PANELS[p.step]" />
+    </div>
+  </Transition>
+</div>
+```
+
+Keep the border transparent at the top. This prevents a layout change when the separator appears. Add the border declaration to `.step-scroll`, then add the visible state.
+
+```css
+.step-scroll {
+  position: relative;
+  min-height: 0;
+  padding: 0 24px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid transparent;
+}
+.step-scroll.scrolled {
+  border-top-color: var(--line);
+}
+```
+
+The step watcher runs after the new panel renders. It resets an overflowing panel to the top. A later user scroll shows the separator only while `scrollTop > 0`.
+
+### 12.3 Timeline-only mobile peek
+
+In `App.vue`, remove `STEPS`, `StepIcon`, and `StepActions` from the imports. Add one constant for the JavaScript drawer gesture.
+
+```ts
+const PEEK_HEIGHT = 134
+```
+
+Replace `88` with `PEEK_HEIGHT` in the two `dragStart` calculations. Keep all velocity and distance thresholds unchanged.
+
+```ts
+travel: Math.max(1, height - PEEK_HEIGHT),
+```
+
+```ts
+dragOffset.value = open.value ? 0 : Math.max(1, height - PEEK_HEIGHT)
+```
+
+Use this drawer template. The handle remains available in the peek. The timeline is its sibling, not part of the inert content. `StepSection` keeps the full actions. A timeline click calls only `goTo`, so it does not open the drawer.
+
+```vue
+<aside
+  id="step-drawer"
+  ref="drawer"
+  class="drawer"
+  :class="{ open, dragging }"
+  :style="dragOffset === null ? undefined : { transform: `translateY(${dragOffset}px)` }"
+  :role="mobile && open && !picking ? 'dialog' : undefined"
+  :aria-modal="mobile && open && !picking ? 'true' : undefined"
+  aria-label="Simulation steps"
+  @keydown="onDrawerKeydown"
+>
+  <div class="peek">
+    <button
+      ref="handle"
+      class="drawer-handle"
+      type="button"
+      :aria-expanded="mobile && open"
+      aria-controls="drawer-content"
+      :aria-label="open ? 'Close simulation steps' : 'Open simulation steps'"
+      @click="toggleDrawer"
+      @pointerdown="dragStart"
+      @pointermove="dragMove"
+      @pointerup="dragEnd"
+      @pointercancel="dragCancel"
+    >
+      <span aria-hidden="true" />
+    </button>
+  </div>
+  <nav class="timeline-nav" aria-label="Steps">
+    <StepTimeline :peek="mobile && !open" />
+  </nav>
+  <div id="drawer-content" class="drawer-content" :inert="mobile && !open ? true : undefined">
+    <StepSection :picking="mobile && picking" @done-picking="finishPicking" />
+  </div>
+</aside>
+```
+
+Automatic pick collapse can no longer focus a peek action. Focus the handle instead. Done picking remains in the full drawer.
+
+```ts
+watch(picking, async (active) => {
+  if (!active || !mobile.value) return
+  open.value = false
+  dragCancel()
+  await nextTick()
+  handle.value?.focus()
+})
+```
+
+Use these base layout rules. The desktop has two visible grid rows because `.peek` is not displayed.
+
+```css
+.drawer {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-column: 1;
+  grid-row: 1;
+  min-height: 0;
+  padding-top: 72px;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+.drawer-content {
+  display: grid;
+  min-height: 0;
+}
+.peek {
+  display: none;
+}
+.timeline-nav {
+  position: relative;
+  min-width: 0;
+}
+```
+
+In the existing mobile media query, use these rules. Keep the other shell, brand, backdrop, handle, and drawer rules that do not conflict with them.
+
+```css
+.shell {
+  --peek-height: 134px;
+  --viewer-bottom-inset: var(--peek-height);
+  grid-template-columns: 1fr;
+}
+.drawer {
+  position: fixed;
+  z-index: 30;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  grid-template-rows: 44px auto minmax(0, 1fr);
+  height: 85dvh;
+  padding-top: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -12px 30px rgb(24 33 43 / 18%);
+  transform: translateY(calc(100% - var(--peek-height)));
+  transition: transform 240ms ease-out;
+}
+.peek {
+  display: block;
+  height: 44px;
+}
+```
+
+Remove the old mobile `.peek` grid rule, `.peek-current`, `.peek-actions`, `.open .peek`, and the mobile `.drawer-content` height rule. The visible folded height is `44px + 90px = 134px`. The absolute 3 px progress bar stays inside the timeline row and does not increase this height. Keep `.drawer.open`, `.drawer.dragging`, and the reduced-motion drawer rule.
+
+In `StepActions.vue`, remove the `peek` prop and its default. Change the Back condition to `v-if="p.step > 0"`. The full action bar keeps Back, Stop, status, and progress during a run. Remove all peek action CSS from `App.vue`.
+
+### 12.4 Tests
+
+Use the current Vitest, Vue, and Pinia test setup. Do not add a dependency. Keep explicit type parameters on all `vi.fn` calls.
+
+| Spec                                  | Add or change        | Cases                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/components/StepTimeline.spec.ts` | Change               | Check `border-radius: 50%` in the component source only through the browser check, not jsdom layout. Check done, current, failed, locked, and running states through the existing classes and badges. Mount with `peek: true` and both run states. Check one progress bar, its label, value, and width. Mount with the default peek value and check that the peek progress bar is absent. Keep all navigation, tooltip, and ARIA tests |
+| `src/components/StepSection.spec.ts`  | Change               | Set `scrollTop` above zero, send `scroll`, and check the `scrolled` class. Set `scrollTop` to zero, send `scroll`, and check that the class is absent. Scroll down, change `p.step`, wait for the post watcher, and check `scrollTop === 0` and no `scrolled` class                                                                                                                                                                    |
+| `src/components/StepActions.spec.ts`  | Change               | Remove the running peek case. Keep the full running bar checks and check that Back remains present                                                                                                                                                                                                                                                                                                                                     |
+| `src/App.spec.ts`                     | Add cases            | In a folded mobile drawer, check one timeline, no `.step-actions`, and no Back, Next, Run simulation, Stop, or Done picking button. Click a reachable timeline step, check `goTo`, and check that the drawer stays folded and `.drawer-content` stays inert. Open the drawer and check that the full actions remain. Check the 134 px inset through the browser check below                                                            |
+| `src/App.spec.ts`                     | Change picking cases | After automatic collapse, check focus on the handle and a visible timeline with no Done picking button. Open the drawer, then click Done picking in `.drawer-content`. Keep the existing modal, nonmodal, viewer, and event assertions                                                                                                                                                                                                 |
+
+Use this scroll test pattern in `StepSection.spec.ts`. Import `nextTick` from Vue.
+
+```ts
+it('resets scroll on a step change and shows the separator only below the top', async () => {
+  const host = mountSection((p) => {
+    p.step = 0
+  })
+  const scroll = host.querySelector<HTMLDivElement>('.step-scroll')!
+
+  scroll.scrollTop = 20
+  scroll.dispatchEvent(new Event('scroll'))
+  await nextTick()
+  expect(scroll.classList).toContain('scrolled')
+
+  p.step = 1
+  await nextTick()
+  expect(scroll.scrollTop).toBe(0)
+  expect(scroll.classList).not.toContain('scrolled')
+
+  scroll.scrollTop = 10
+  scroll.dispatchEvent(new Event('scroll'))
+  await nextTick()
+  expect(scroll.classList).toContain('scrolled')
+
+  scroll.scrollTop = 0
+  scroll.dispatchEvent(new Event('scroll'))
+  await nextTick()
+  expect(scroll.classList).not.toContain('scrolled')
+})
+```
+
+Use a real Chromium browser for visual checks. Stub `ViewPort.vue` in the browser response if WebGL2 is missing. Do not change the application source for the stub. Measure the centres of `.step-icon` and `li:not(:last-child)::after`. Their difference must be less than 1 px on desktop and mobile. Save the images as `/tmp/feather-tl-after-desktop.png` and `/tmp/feather-tl-after-mobile.png`.
+
+| View                    | Check                                                                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1440 x 900 desktop      | The sidebar is 430 px. Every connector passes through its adjacent circle centres. Done circles are filled, and the current circle has an accent ring        |
+| 390 x 844 folded mobile | The handle and one timeline are visible. No action button is visible. The peek and `--viewer-bottom-inset` are 134 px. The connector is aligned              |
+| 390 x 844 open mobile   | The same timeline and full actions are visible. Only one timeline exists. A reachable step can be used with Enter and Space, and keeps `aria-current="step"` |
+| Running folded mobile   | A 3 px progress bar is below the timeline. Solve and buckling use their correct accessible labels. There are no action buttons                               |
+| Reduced motion          | The progress width has no transition. The existing drawer, step, and spinner motion remains disabled                                                         |
+
+### 12.5 Checks
+
+Run the requested checks after implementation.
+
+```sh
+pnpm -s vitest run --dir src
+node_modules/.bin/vue-tsc --build
+node_modules/.bin/oxlint src/App.vue src/App.spec.ts src/components/StepTimeline.vue src/components/StepTimeline.spec.ts src/components/StepSection.vue src/components/StepSection.spec.ts src/components/StepActions.vue src/components/StepActions.spec.ts
+node_modules/.bin/oxfmt src/App.vue src/App.spec.ts src/components/StepTimeline.vue src/components/StepTimeline.spec.ts src/components/StepSection.vue src/components/StepSection.spec.ts src/components/StepActions.vue src/components/StepActions.spec.ts
+```
