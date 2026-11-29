@@ -13,7 +13,7 @@ Use the existing instanced 6-vertex quads as support geometry. Add no geometry b
 | Depth                   | Constant NDC offset                   | Depth from the hit point or nearest silhouette point |
 | Main surface depth      | Polygon offset                        | No offset against impostors                          |
 | Pick                    | Wider shape, no caps and depth offset | Displayed shape, size and depth                      |
-| Main anti-aliasing      | Alpha border                          | Existing MSAA target and alpha-to-coverage           |
+| Main anti-aliasing      | Alpha border                          | Existing MSAA target and premultiplied coverage      |
 | Arrows                  | Share `edge.vert.glsl`                | Keep the current arrow shader in `arrow.vert.glsl`   |
 
 The main pass already renders to a multisample framebuffer with at most 4 samples. No framebuffer change is needed. `Camera` currently has only a perspective projection, so no orthographic branch is needed.
@@ -295,19 +295,19 @@ In `edge.frag.glsl`, keep the existing tint assignment and replace its last colo
 
 ```glsl
 vec3 rgb = uXray || baseState != 0u ? tint : EDGE;
-float opacity = 0.35 * alpha;
-color = uXray ? vec4(rgb * opacity, opacity) : vec4(rgb, alpha);
+float opacity = (uXray ? 0.35 : 1.0) * alpha;
+color = vec4(rgb * opacity, opacity);
 ```
 
 In `vertex.frag.glsl`, keep the existing tint and base assignments and use
 
 ```glsl
 vec3 rgb = uXray ? tint : base;
-float opacity = 0.35 * alpha;
-color = uXray ? vec4(rgb * opacity, opacity) : vec4(rgb, alpha);
+float opacity = (uXray ? 0.35 : 1.0) * alpha;
+color = vec4(rgb * opacity, opacity);
 ```
 
-Opaque draws disable blending, so alpha-to-coverage controls the resolved color without applying coverage twice. X-ray draws use the existing premultiplied blending without alpha-to-coverage.
+Opaque and x-ray draws use premultiplied blending without alpha-to-coverage. Analytic coverage controls one blend and gives a continuous border ramp.
 
 ### 3.5 Pick fragment shader and arrows
 
@@ -385,7 +385,7 @@ Depth and blend state changes are
 
 | Draw                      | Depth test          | Depth write | Blend             | Alpha-to-coverage |
 | ------------------------- | ------------------- | ----------- | ----------------- | ----------------- |
-| Opaque impostors          | On, `LEQUAL`        | On          | Off               | On                |
+| Opaque impostors          | On, `LEQUAL`        | On          | On, premultiplied | Off               |
 | Hidden sliced marker      | Off                 | Off         | On, premultiplied | Off               |
 | X-ray impostors           | Off                 | Off         | On, premultiplied | Off               |
 | Pick                      | On, `LEQUAL`        | On          | Off               | Off               |
@@ -396,13 +396,13 @@ Remove every polygon-offset call from `drawCap()` and remove `POLYGON_OFFSET_FIL
 Before opaque edges, execute
 
 ```ts
-gl.disable(GL.BLEND)
+gl.enable(GL.BLEND)
 gl.depthMask(true)
+gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
 gl.depthFunc(GL.LEQUAL)
-gl.enable(GL.SAMPLE_ALPHA_TO_COVERAGE)
 ```
 
-Before the hidden marker, also disable the depth test and depth writes, disable alpha-to-coverage and enable premultiplied blending. After the marker, restore depth testing, disable alpha-to-coverage, disable depth writes and enable the current blend mode for arrows. The x-ray block keeps depth testing and depth writes off and alpha-to-coverage off.
+Before the hidden marker, also disable the depth test and depth writes. Keep alpha-to-coverage off and premultiplied blending on. After the marker, restore depth testing, disable depth writes and keep the current blend mode for arrows. The x-ray block keeps depth testing and depth writes off and alpha-to-coverage off.
 
 No other draw order changes.
 
@@ -417,7 +417,7 @@ Do not implement these fallbacks unless the visual review requests them.
 
 Each pass keeps one instance per edge or vertex and one marker instance. Support area is about `(projectedLength + width + 2) * (width + 2)` pixels per edge and `(width + 2)²` pixels per sphere. X-ray passes repeat only existing instances. Picking is single sampled.
 
-For 500 edges of mean projected length 30 px at 4 px width, support is about 108,000 pixels. Fifty 12 px vertices add about 9,800 pixels. Each fragment does one compact ray test, one distance test and `fwidth`. Alpha-to-coverage uses the existing fixed-function MSAA resolve. `gl_FragDepth` can disable early depth rejection only for these small impostor passes. Opaque depth writes expose the exact surfaces to later draws. X-ray passes do not write depth.
+For 500 edges of mean projected length 30 px at 4 px width, support is about 108,000 pixels. Fifty 12 px vertices add about 9,800 pixels. Each fragment does one compact ray test, one distance test and `fwidth`. Analytic premultiplied coverage gives continuous border values on the existing MSAA target. `gl_FragDepth` can disable early depth rejection only for these small impostor passes. Opaque depth writes expose the exact surfaces to later draws. X-ray passes do not write depth.
 
 ## 6. Files and tests
 
@@ -437,7 +437,7 @@ Automated test list:
 
 1. Check source composition, capsule and sphere calls, `fwidth` coverage, exact hit depth and removal of all old offsets.
 2. Check that arrows use `arrowVert` and their shape is unchanged.
-3. Capture `uInvProj`, the opaque depth-write and blend state, alpha-to-coverage and state restoration in the draw mock.
+3. Capture `uInvProj`, the opaque depth-write and premultiplied blend state, disabled alpha-to-coverage and state restoration in the draw mock.
 4. Check pick mode, display sizes, inverse projection and `LEQUAL`. Keep the cube vertex hover and click test.
 5. Run the required commands.
 
@@ -458,3 +458,27 @@ Browser check:
 4. Check hover width, state colors, x-ray and visible or hidden result markers.
 5. Click edge and vertex cores and silhouettes. Geometry in front must block a pick. Take a screenshot.
 6. Stop Vite with the recorded PID.
+
+## 7. Border halo and anti-aliasing
+
+Alpha-to-coverage and fragment alpha must not both reduce an impostor border. Coverage first selects a part of the 4 samples. At those samples, the fragment alpha replaces the alpha 1.0 of an opaque face with a smaller value. The resolved pixel then has partial alpha above an opaque face. Browser composition adds the light page background to this pixel. Only 4 coverage levels are available, so the border can also show steps.
+
+At device pixel ratio 1, a pixel on the upper border of the edge between two faces measured `(114, 123, 132, 215)` in the drawing buffer. The edge core measured `(76, 86, 96, 255)`, and the adjacent face measured `(229, 233, 237, 255)`. The displayed border pixel measured `(152, 161, 171, 255)` after composition with the page background.
+
+Keep alpha-to-coverage off. Use the analytic coverage in one premultiplied alpha blend. In `edge.frag.glsl` and `vertex.frag.glsl`, use
+
+```glsl
+float opacity = (uXray ? 0.35 : 1.0) * alpha;
+color = vec4(rgb * opacity, opacity);
+```
+
+Before opaque edges, use
+
+```ts
+gl.enable(GL.BLEND)
+gl.depthMask(true)
+gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
+gl.depthFunc(GL.LEQUAL)
+```
+
+The measured border pixel now has `(108, 117, 126, 255)` in the drawing buffer. Its alpha is 255 above the opaque face. An adjacent lower border pixel has `(132, 141, 150, 255)`. The color changes over about 1 px, with 256 possible alpha levels instead of 4 sample-coverage levels.
