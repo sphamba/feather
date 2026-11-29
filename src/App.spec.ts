@@ -33,7 +33,7 @@ afterEach(() => {
   mounted.length = 0
 })
 
-it('renders one timeline and one current panel through StepSection', () => {
+it('renders one logo, one timeline, and one current panel without an app header', () => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const p = useProjectStore()
@@ -44,6 +44,10 @@ it('renders one timeline and one current panel through StepSection', () => {
   app.use(pinia)
   app.mount(host)
 
+  expect(host.querySelector(':scope > header')).toBeNull()
+  expect(host.querySelectorAll('.brand')).toHaveLength(1)
+  expect(host.querySelectorAll('.brand h1')).toHaveLength(1)
+  expect(host.querySelector('main.shell')).not.toBeNull()
   expect(host.querySelectorAll('.timeline')).toHaveLength(1)
   expect(host.querySelectorAll('[data-panel]')).toHaveLength(1)
   expect(host.querySelector('[data-panel="material"]')).not.toBeNull()
