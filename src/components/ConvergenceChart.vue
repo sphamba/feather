@@ -1,32 +1,7 @@
 <script lang="ts">
 import type { StudyEntry as ConvergenceEntry } from '@/stores/project'
 
-function niceStep(value: number) {
-  const power = 10 ** Math.floor(Math.log10(value))
-  const fraction = value / power
-  return (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10) * power
-}
-
-export function chartTicks(min: number, max: number): number[] {
-  if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 1]
-  if (max < min) [min, max] = [max, min]
-  if (max === min) max = min + 1
-  const step = niceStep((max - min) / 4)
-  const start = Math.floor(min / step) * step
-  const end = Math.ceil(max / step) * step
-  return Array.from({ length: Math.round((end - start) / step) + 1 }, (_, index) =>
-    Number((start + index * step).toPrecision(12)),
-  )
-}
-
-export function logTicks(min: number, max: number): number[] {
-  if (min <= 0 || max < min || !Number.isFinite(min) || !Number.isFinite(max)) return []
-  const powers = Array.from(
-    { length: Math.max(0, Math.floor(Math.log10(max)) - Math.ceil(Math.log10(min)) + 1) },
-    (_, index) => 10 ** (Math.ceil(Math.log10(min)) + index),
-  )
-  return powers.length >= 2 ? powers : [...new Set([min, ...powers, max])]
-}
+export { chartTicks, logTicks } from './LineChart.vue'
 
 function change(entry: ConvergenceEntry, previous: ConvergenceEntry) {
   return previous.stress === 0
@@ -55,53 +30,17 @@ export function convergenceVerdict(entries: ConvergenceEntry[]) {
 </script>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed } from 'vue'
+import LineChart, { chartTicks, logTicks } from './LineChart.vue'
 import { fmt, type StudyEntry } from '@/stores/project'
 
 const props = defineProps<{ entries: StudyEntry[] }>()
-const panel = ref<HTMLDivElement | null>(null)
-const width = ref(360)
-let observer: ResizeObserver | undefined
-
-onMounted(() => {
-  const resize = () => {
-    width.value = Math.round(panel.value?.clientWidth || 360)
-  }
-  resize()
-  if (typeof ResizeObserver !== 'undefined' && panel.value) {
-    observer = new ResizeObserver(resize)
-    observer.observe(panel.value)
-  }
-})
-onUnmounted(() => observer?.disconnect())
-
-const left = 58
-const right = 10
-const top = 8
-const bottom = 38
-const xTicks = computed(() =>
-  logTicks(props.entries[0]!.nodes, props.entries[props.entries.length - 1]!.nodes),
-)
+const lastEntry = () => props.entries[props.entries.length - 1]!
+const xTicks = computed(() => logTicks(props.entries[0]!.nodes, lastEntry().nodes))
 const yTicks = computed(() =>
   chartTicks(0, Math.max(...props.entries.map((entry) => entry.stress))),
 )
-const x = (nodes: number) => {
-  const min = Math.log10(props.entries[0]!.nodes)
-  const max = Math.log10(props.entries[props.entries.length - 1]!.nodes)
-  const fraction = max === min ? 0.5 : (Math.log10(nodes) - min) / (max - min)
-  return left + fraction * Math.max(1, width.value - left - right)
-}
-const y = (stress: number) => {
-  const min = yTicks.value[0]!
-  const max = yTicks.value[yTicks.value.length - 1]!
-  return top + ((max - stress) / (max - min)) * (160 - top - bottom)
-}
-const points = computed(() =>
-  props.entries.map((entry) => `${x(entry.nodes)},${y(entry.stress)}`).join(' '),
-)
-const lastChange = computed(() =>
-  change(props.entries[props.entries.length - 1]!, props.entries[props.entries.length - 2]!),
-)
+const lastChange = computed(() => change(lastEntry(), props.entries[props.entries.length - 2]!))
 const changeText = computed(
   () => `${lastChange.value >= 0 ? '+' : ''}${lastChange.value.toFixed(1)}`,
 )
@@ -109,77 +48,43 @@ const summary = computed(() => `Change from the previous mesh: ${changeText.valu
 const verdict = computed(() => convergenceVerdict(props.entries))
 const short = (value: number) =>
   value >= 1e6 ? `${fmt(value / 1e6)}M` : value >= 1e3 ? `${fmt(value / 1e3)}k` : fmt(value)
+const chart = computed(() => ({
+  ariaLabel: `${summary.value} ${verdict.value}`,
+  x: {
+    min: props.entries[0]!.nodes,
+    max: lastEntry().nodes,
+    ticks: xTicks.value,
+    title: 'Nodes (log scale)',
+    scale: 'log' as const,
+    format: short,
+  },
+  y: {
+    min: 0,
+    max: yTicks.value[yTicks.value.length - 1]!,
+    ticks: yTicks.value,
+    title: 'Stress at the weak point (MPa)',
+    format: fmt,
+  },
+  series: [
+    {
+      color: 'var(--ink)',
+      points: props.entries.map((entry) => ({ x: entry.nodes, y: entry.stress })),
+    },
+  ],
+  markers: props.entries.map((entry, index) => ({
+    x: entry.nodes,
+    y: entry.stress,
+    radius: index === props.entries.length - 1 ? 4 : 3,
+    hollow: entry.moved,
+    attributes: { 'data-moved': entry.moved ? 'true' : undefined },
+    title: `${fmt(entry.nodes)} nodes, ${fmt(entry.stress)} MPa, safety factor ${fmt(entry.safetyFactor)}`,
+  })),
+}))
 </script>
 
 <template>
-  <div ref="panel" class="convergence">
-    <svg
-      :viewBox="`0 0 ${width} 160`"
-      width="100%"
-      height="160"
-      role="img"
-      :aria-label="`${summary} ${verdict}`"
-    >
-      <line
-        v-for="tick in yTicks"
-        :key="`y-${tick}`"
-        :x1="left"
-        :x2="width - right"
-        :y1="y(tick)"
-        :y2="y(tick)"
-        stroke="var(--line)"
-      />
-      <line
-        v-for="tick in xTicks"
-        :key="`x-${tick}`"
-        :x1="x(tick)"
-        :x2="x(tick)"
-        :y1="top"
-        :y2="160 - bottom"
-        stroke="var(--line)"
-      />
-      <text
-        v-for="tick in yTicks"
-        :key="`ylabel-${tick}`"
-        :x="left - 7"
-        :y="y(tick) + 3"
-        text-anchor="end"
-      >
-        {{ fmt(tick) }}
-      </text>
-      <text
-        v-for="tick in xTicks"
-        :key="`xlabel-${tick}`"
-        :x="x(tick)"
-        :y="160 - bottom + 14"
-        text-anchor="middle"
-      >
-        {{ short(tick) }}
-      </text>
-      <text :x="left + (width - left - right) / 2" y="155" text-anchor="middle">
-        Nodes (log scale)
-      </text>
-      <text transform="translate(11 65) rotate(-90)" text-anchor="middle">
-        Stress at the weak point (MPa)
-      </text>
-      <polyline :points="points" fill="none" stroke="var(--ink)" stroke-width="1.5" />
-      <circle
-        v-for="(entry, index) in entries"
-        :key="index"
-        :cx="x(entry.nodes)"
-        :cy="y(entry.stress)"
-        :r="index === entries.length - 1 ? 4 : 3"
-        :fill="entry.moved ? 'var(--panel)' : 'var(--ink)'"
-        stroke="var(--ink)"
-        stroke-width="1.5"
-        :data-moved="entry.moved ? 'true' : undefined"
-      >
-        <title>
-          {{ fmt(entry.nodes) }} nodes, {{ fmt(entry.stress) }} MPa, safety factor
-          {{ fmt(entry.safetyFactor) }}
-        </title>
-      </circle>
-    </svg>
+  <div class="convergence">
+    <LineChart v-bind="chart" />
     <p class="help">{{ summary }}</p>
     <p class="verdict">{{ verdict }}</p>
     <table class="sr-only" aria-label="Convergence study">
@@ -210,14 +115,6 @@ const short = (value: number) =>
   display: grid;
   gap: 6px;
   padding-top: 8px;
-}
-svg {
-  display: block;
-  overflow: visible;
-}
-text {
-  fill: var(--muted);
-  font-size: 9px;
 }
 .verdict {
   font-size: 13px;
