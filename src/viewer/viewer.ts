@@ -335,6 +335,7 @@ export class Viewer {
   private loadTargetKey = ''
   private loadRadius = 0
   private box?: [number[], number[]]
+  private boxLines?: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer }
   private frame = 0
   private lost = false
   private pointers = new Map<number, [number, number]>()
@@ -1277,6 +1278,56 @@ export class Viewer {
     this.gl.uniform1i(u.uClipOn!, on ? 1 : 0)
   }
 
+  private drawBoxLines(view: Float32Array, proj: Float32Array, invProj: Float32Array) {
+    if (this.options.plate || this.layerStep !== 0 || !this.partBox) return
+    const gl = this.gl
+    if (!this.boxLines) {
+      const vao = gl.createVertexArray()
+      const buffer = gl.createBuffer()
+      gl.bindVertexArray(vao)
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+      for (const location of [0, 1]) {
+        gl.enableVertexAttribArray(location)
+        gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
+        gl.vertexAttribDivisor(location, 1)
+      }
+      gl.vertexAttribI4ui(2, 0, 0, 0, 0)
+      this.boxLines = { vao, buffer }
+    }
+    const { vao, buffer } = this.boxLines
+    const positions = new Float32Array(
+      boxDimensions(...this.partBox).flatMap((line) => [...line.from, ...line.to]),
+    )
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+    gl.bufferData(GL.ARRAY_BUFFER, positions, GL.DYNAMIC_DRAW)
+    const program = this.programs.edge
+    const u = program.u
+    gl.useProgram(program.program)
+    gl.activeTexture(GL.TEXTURE0)
+    gl.bindTexture(GL.TEXTURE_2D, this.entityTexture!)
+    gl.uniform1i(u.uEntityState!, 0)
+    gl.uniform1ui(u.uStateOffset!, 0)
+    gl.uniform1i(u.uXray!, 0)
+    gl.uniformMatrix4fv(u.uView!, false, view)
+    gl.uniformMatrix4fv(u.uProj!, false, proj)
+    gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
+    gl.uniform2f(u.uViewport!, this.canvas.width, this.canvas.height)
+    gl.uniform1f(u.uWidth!, 3 * devicePixelRatio)
+    gl.enable(GL.BLEND)
+    gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
+    gl.depthMask(false)
+    gl.depthFunc(GL.GREATER)
+    gl.uniform4f(u.uFlatColor!, 24 / 255, 33 / 255, 43 / 255, 0.3)
+    gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, 3)
+    gl.depthFunc(GL.LEQUAL)
+    gl.uniform4f(u.uFlatColor!, 24 / 255, 33 / 255, 43 / 255, 1)
+    gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, 3)
+    gl.uniform4f(u.uFlatColor!, 0, 0, 0, 0)
+    gl.depthFunc(GL.LESS)
+    gl.disable(GL.BLEND)
+  }
+
   private draw() {
     const { gl, targets, mesh, volumeMesh, programs: p } = this
     if (!targets) return
@@ -1415,6 +1466,7 @@ export class Viewer {
       gl.disable(GL.BLEND)
       gl.depthFunc(GL.LESS)
     }
+    this.drawBoxLines(view, proj, invProj)
     if (!this.options.plate) {
       gl.enable(GL.BLEND)
       gl.depthMask(true)

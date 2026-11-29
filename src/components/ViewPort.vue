@@ -253,9 +253,6 @@ function drop(e: DragEvent) {
   >
     <canvas ref="canvas" aria-hidden="true" />
     <svg v-if="p.step === 0 && p.part && overlay?.box" class="bbox" aria-hidden="true">
-      <g v-for="(line, axis) in overlay.box" :key="`lines-${axis}`">
-        <line :x1="line.from.x" :y1="line.from.y" :x2="line.to.x" :y2="line.to.y" />
-      </g>
       <text
         v-for="(line, axis) in overlay.box"
         :key="`labels-${axis}`"
@@ -327,10 +324,6 @@ canvas {
   width: 100%;
   height: calc(100% - var(--viewer-bottom-inset, 0px));
   pointer-events: none;
-}
-.bbox line {
-  stroke: var(--ink);
-  stroke-width: 3;
 }
 .bbox text {
   fill: var(--ink);

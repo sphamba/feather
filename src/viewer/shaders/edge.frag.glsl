@@ -2,6 +2,7 @@ flat in uint vEntityId;
 uniform highp usampler2D uEntityState;
 uniform uint uStateOffset;
 uniform bool uXray;
+uniform vec4 uFlatColor;
 layout(location = 0) out vec4 color;
 
 const vec3 EDGE = vec3(0.3, 0.34, 0.38);
@@ -36,5 +37,9 @@ void main() {
     : vec3(0.2, 0.65, 0.95);
   vec3 rgb = uXray || baseState != 0u ? tint : EDGE;
   float opacity = (uXray ? 0.35 : 1.0) * alpha;
+  if (uFlatColor.a > 0.0) {
+    rgb = uFlatColor.rgb;
+    opacity = uFlatColor.a * alpha;
+  }
   color = vec4(rgb * opacity, opacity);
 }
