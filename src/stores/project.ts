@@ -990,8 +990,8 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function goTo(target: number) {
-    if (step.value >= 3 && target < 3 && studyStarted.value) {
-      if (!(await confirmStudyDelete())) return
+    if (step.value >= 3 && target < 3) {
+      if (studyStarted.value && !(await confirmStudyDelete())) return
       clearResultAndStudy()
     }
     step.value = target
@@ -1014,15 +1014,6 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function generateMesh(onProgress?: ((stage: string, pass: number) => void) | PointerEvent) {
-    if (!part.value || meshing.value) return
-    if (studyStarted.value) {
-      if (!(await confirmStudyDelete())) return
-      result.value = null
-      clearBuckling()
-      study.value = []
-      outdated.value = false
-      refinedFrom.value = null
-    }
     if (!part.value || meshing.value) return
     const reportProgress = typeof onProgress === 'function' ? onProgress : undefined
     const id = ++meshId
@@ -1055,10 +1046,6 @@ export const useProjectStore = defineStore('project', () => {
 
   async function applySimplify() {
     if (!part.value) return
-    if (studyStarted.value) {
-      if (!(await confirmStudyDelete())) return
-      clearResultAndStudy()
-    }
     const id = ++simplifyId
     const size = simplify.value ? simplifyT.value ** 2 : 0
     clearVolumeMesh()
@@ -1081,10 +1068,8 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function importBytes(name: string, bytes: Uint8Array) {
-    if (studyStarted.value) {
-      if (!(await confirmStudyDelete())) return
-      clearResultAndStudy()
-    }
+    if (studyStarted.value && !(await confirmStudyDelete())) return
+    clearResultAndStudy()
     const id = ++importId
     openId.value = null
     const retainedBytes = bytes.slice()
@@ -1357,17 +1342,10 @@ export const useProjectStore = defineStore('project', () => {
   ) {
     const target = { largeRotation, largeStrain, plasticity, buckling: bucklingEnabled }[mode]
     if (value === target.value) return
-    if (studyStarted.value) {
-      if (!(await confirmStudyDelete())) return
-      clearResultAndStudy()
-    }
     target.value = value
   }
 
   async function runLargeRotationSolve() {
-    const started = studyStarted.value
-    if (started && !(await confirmStudyDelete())) return false
-    if (started) clearResultAndStudy()
     largeRotation.value = true
     step.value = 3
     await runSolve()
@@ -1535,31 +1513,6 @@ export const useProjectStore = defineStore('project', () => {
   watch(supportChecks, (current) => {
     if (step.value > 2 && current.some((check) => !check.ok)) step.value = 2
   })
-
-  watch(
-    [
-      part,
-      unit,
-      rotation,
-      filament,
-      active,
-      infill,
-      walls,
-      lineWidth,
-      supports,
-      loads,
-      selfWeight,
-      largeRotation,
-      largeStrain,
-      plasticity,
-      bucklingEnabled,
-    ],
-    () => clearResultAndStudy(),
-    {
-      deep: true,
-      flush: 'sync',
-    },
-  )
 
   return {
     step,

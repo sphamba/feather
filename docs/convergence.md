@@ -37,15 +37,17 @@ A custom inline SVG in a new component `src/components/ConvergenceChart.vue`, wi
 | An entry has `moved: true`                                                          | "The weak point moved. Refine again to check the new point."                                                     |
 | Other                                                                               | "Refine again to check the convergence."                                                                         |
 
-## 4. Confirmation
+## 4. Clearing and confirmation
 
-| Item    | Decision                                                                                                                                                                                                                                                                                            |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Changes | All the changes that clear the result now (the store watcher on the part, the unit, the orientation, the filament, the infill, the walls, the line width, the supports, the loads and the self weight), plus "Generate mesh" for a new initial mesh                                                 |
-| Dialog  | If the study is started, the app dialog of section 5: "This change deletes the convergence study (N meshes).", with the buttons "Cancel" and "Delete study". The answer is asynchronous: the new value shows until the user answers. The dialog is modal, so no other change can occur in this time |
-| Cancel  | The change is undone (also with Escape). The store keeps a snapshot of the watched values (`structuredClone` of the supports and the loads) when the study starts and after each accepted change. On cancel, the watcher writes the snapshot back and does not clear the result                     |
-| OK      | As now: the result and the study are cleared. After this, the next changes do not ask again                                                                                                                                                                                                         |
-| Mesh    | `generateMesh` asks before it starts. On cancel, it does nothing                                                                                                                                                                                                                                    |
+| Item          | Decision                                                                                                                                                                                        |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Input changes | Material, print, support, load, solve, mesh, unit, orientation and simplification changes keep the result, the study and the buckling result. The next "Run simulation" uses the new values     |
+| Mesh          | `generateMesh` makes a new volume mesh without a dialog. It keeps the result and study. Each result keeps its own mesh for display                                                              |
+| Leave         | Navigation from Solve or Results to Part, Material and print, or Supports and loads clears the result, the study and the buckling result. Navigation between Solve and Results keeps them       |
+| Dialog        | If the study is started, navigation to an earlier step opens the app dialog of section 5: "This change deletes the convergence study (N meshes).", with the buttons "Cancel" and "Delete study" |
+| Cancel        | Cancel and Escape keep the current step, the result and the study                                                                                                                               |
+| OK            | The app goes to the requested step and clears the result, the study and the buckling result                                                                                                     |
+| New part      | A new STL starts a new project. If a study is started, the same dialog opens before the import. An accepted import clears the result, the study and the buckling result                         |
 
 ## 5. Dialog component
 
@@ -59,19 +61,19 @@ A custom inline SVG in a new component `src/components/ConvergenceChart.vue`, wi
 
 ## 6. Tasks
 
-- [x] `src/stores/project.ts`: `study`, the entries in `runSolve` and `refine`, `studyStarted`, the guard in the clear watcher and in `generateMesh`.
+- [x] `src/stores/project.ts`: `study`, the entries in `runSolve` and `refine`, `studyStarted`, and the confirmation and clearing in `goTo`.
 - [x] `src/dialog.ts`, `src/components/AppDialog.vue` and `src/App.vue`: the dialog of section 5.
 - [x] `src/components/ConvergenceChart.vue` and `src/components/steps/ResultsStep.vue`: the chart and the verdict, below the "Refine simulation" field.
 
 ## 7. Tests
 
 - [x] Store: a solve and 2 refine solves give 3 entries with the tetrahedra and the stress. A stopped refine adds no entry. A new initial mesh solve starts a new study.
-- [x] Store: with a started study, a change of the loads with `askConfirm` (mocked) false restores the loads and keeps the result and the study. With true, it clears both. With 1 entry, no dialog shows. `generateMesh` with false does not start a mesh.
+- [x] Store: with a started study, input changes and `generateMesh` keep the result and study without a dialog. Navigation between Solve and Results keeps them. Navigation to an earlier step with `askConfirm` (mocked) false keeps them. With true, it clears them. With 1 entry, no dialog shows.
 - [x] Dialog: `askConfirm` resolves true on the confirm button and false on Cancel and on Escape. The cancel button has the focus at open. The focus goes back after close.
 - [x] Chart: `logTicks(3000, 120000)` gives 10⁴ and 10⁵. `chartTicks(0, 37)` gives 0, 10, 20, 30, 40. The verdict for 3 increasing values with an increasing change is the sharp corner text. The hollow dot shows for a moved entry.
 
 ## 8. Waves
 
-| Wave | Content         | Files                                                                                                                                                                                                | Needs                                                             |
-| ---- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| CV1  | Sections 1 to 7 | `src/stores/project.ts`, `src/stores/project.spec.ts`, `src/components/ConvergenceChart.vue`, `src/components/steps/ResultsStep.vue`, `src/dialog.ts`, `src/components/AppDialog.vue`, `src/App.vue` | The orientation task (it changes the watched values of the store) |
+| Wave | Content         | Files                                                                                                                                                                                                | Needs                                       |
+| ---- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| CV1  | Sections 1 to 7 | `src/stores/project.ts`, `src/stores/project.spec.ts`, `src/components/ConvergenceChart.vue`, `src/components/steps/ResultsStep.vue`, `src/dialog.ts`, `src/components/AppDialog.vue`, `src/App.vue` | The orientation task (it changes the store) |

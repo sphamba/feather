@@ -56,7 +56,7 @@ A part with compression in thin walls or slender columns can buckle at a load be
 - [x] A bar in tension gives no positive `λ`.
 - [x] Twice the load gives half the `λ`.
 - [x] A column with a resting face at the bottom (contact) gives the same `λ` as the fixed case with a bilateral bottom face, within 1 %.
-- [x] Store: `checkBuckling` sets `buckling`. A change of a load clears it. The summary gives buckling first when `λ` is less than the safety factor.
+- [x] Store: `checkBuckling` sets `buckling`. A change of a load keeps it. Navigation from Solve or Results to an earlier step clears it with the result. The summary gives buckling first when `λ` is less than the safety factor.
 
 ## 7. Waves
 

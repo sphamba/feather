@@ -951,7 +951,7 @@ it('uses positive right-handed turns and returns to identity after four quarter 
   for (let i = 0; i < 9; i++) expect(p.rotation[i]).toBeCloseTo(identity[i]!)
 })
 
-it('solves only when the setup is complete, and clears the result on change', async () => {
+it('solves only when the setup is complete and keeps the result when a load changes', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   expect(p.canSolve).toBe(false)
@@ -964,21 +964,23 @@ it('solves only when the setup is complete, and clears the result on change', as
   expect(p.step).toBe(4)
   expect(p.result?.maxDeformation).toBe(6)
   expect(p.solve.error).toBe('')
+  const result = p.result
   p.updateLoad(p.loads[0]!.id, { vector: [0, 0, -2] })
   await nextTick()
-  expect(p.result).toBeNull()
+  expect(p.result).toBe(result)
 })
 
-it('clears a linear result and solves again with large rotations', async () => {
+it('keeps a linear result until a large-rotation solve replaces it', async () => {
   const p = await readyForSolve()
   expect(p.largeRotation).toBe(false)
   core.solvePart.mockResolvedValueOnce(solution())
   await p.runSolve()
+  const result = p.result
   expect(p.result).not.toBeNull()
   expect(p.scale).toBe(5)
 
   p.largeRotation = true
-  expect(p.result).toBeNull()
+  expect(p.result).toBe(result)
 
   core.solvePart.mockImplementationOnce(async (_input, onProgress) => {
     onProgress?.('Load step 2 of 5', 0, Number.NaN, 0)
@@ -1054,8 +1056,8 @@ it('solves independently with plasticity and maps the plastic strain result', as
 
   p.field = 'plasticStrain'
   p.plasticity = false
-  expect(p.result).toBeNull()
-  expect(p.field).toBe('stress')
+  expect(p.result).not.toBeNull()
+  expect(p.field).toBe('plasticStrain')
 })
 
 it('uses active Custom values in the solve request and self-weight', async () => {
@@ -1130,7 +1132,7 @@ it('stops the automatic buckling check and keeps the static result', async () =>
   expect(p.step).toBe(4)
 })
 
-it('checks buckling, gives an earlier buckling failure first and clears on a load change', async () => {
+it('checks buckling, gives an earlier buckling failure first and keeps it after a load change', async () => {
   const p = await readyForSolve()
   core.solvePart.mockResolvedValue(solution())
   await p.runSolve()
@@ -1158,11 +1160,12 @@ it('checks buckling, gives an earlier buckling failure first and clears on a loa
   expect(p.failureText).toBe('. At 0.5× the load, the part buckles first.')
 
   p.bucklingMode = 2
+  const result = p.result
   p.updateLoad(p.loads[0]!.id, { vector: [0, 0, -2] })
   await nextTick()
-  expect(p.result).toBeNull()
-  expect(p.buckling).toBeNull()
-  expect(p.bucklingMode).toBeNull()
+  expect(p.result).toBe(result)
+  expect(p.buckling).toBe(checked)
+  expect(p.bucklingMode).toBe(2)
 })
 
 it('selects a valid buckling mode and clears it when no mode field is available', () => {
@@ -1507,24 +1510,24 @@ it.each([
   ['hardening', 0],
   ['strengthXY', 60],
   ['strengthZ', 20],
-] as const)(
-  'clears results without asking after a %s edit and keeps the mesh',
-  async (key, value) => {
-    const p = await startedStudy()
-    const mesh = p.volumeMesh
-    p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(9) }
-    core.askConfirm.mockClear()
+] as const)('keeps results without asking after a %s edit', async (key, value) => {
+  const p = await startedStudy()
+  const result = p.result
+  const study = p.study
+  p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(9) }
+  const buckling = p.buckling
+  const mesh = p.volumeMesh
+  core.askConfirm.mockClear()
 
-    p.editMaterial(key, value)
+  p.editMaterial(key, value)
 
-    expect(p.material[key]).toBe(value)
-    expect(p.result).toBeNull()
-    expect(p.study).toEqual([])
-    expect(p.buckling).toBeNull()
-    expect(p.volumeMesh).toBe(mesh)
-    expect(core.askConfirm).not.toHaveBeenCalled()
-  },
-)
+  expect(p.material[key]).toBe(value)
+  expect(p.result).toBe(result)
+  expect(p.study).toBe(study)
+  expect(p.buckling).toBe(buckling)
+  expect(p.volumeMesh).toBe(mesh)
+  expect(core.askConfirm).not.toHaveBeenCalled()
+})
 
 it('cancels a solve and ignores a late result from the cancelled request', async () => {
   const p = await readyForSolve()
@@ -1692,24 +1695,26 @@ it('does not add a stopped refinement to the study', async () => {
   expect(p.canCheckBuckling).toBe(false)
 })
 
-it('accepts an internal generate guard and starts a new one-entry study', async () => {
+it('starts a new one-entry study when a solve generates a mesh', async () => {
   const p = await startedStudy()
-  core.askConfirm.mockResolvedValueOnce(true)
   core.meshPart.mockResolvedValueOnce({ ...generatedMesh(), nodeCount: 28, tetCount: 7 })
   p.volumeMesh = null
 
   await p.runSolve()
 
-  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(core.askConfirm).not.toHaveBeenCalled()
   expect(p.studyStarted).toBe(false)
   expect(p.study).toHaveLength(1)
   expect(p.study[0]).toMatchObject({ tets: 7, nodes: 28 })
 })
 
-it('clears the result and study without asking when a parameter changes', async () => {
+it('keeps the result and study when a parameter changes in Solve', async () => {
   const p = await startedStudy()
+  const result = p.result
+  const study = p.study
   const load = p.loads[0] as Extract<Load, { kind: 'force' }>
   const value = load.vector[2]!
+  p.step = 3
   core.loadStl.mockClear()
   core.meshPart.mockClear()
   core.solvePart.mockClear()
@@ -1718,18 +1723,21 @@ it('clears the result and study without asking when a parameter changes', async 
   await nextTick()
 
   expect(p.loads[0]).toMatchObject({ vector: [0, 0, value + 2] })
-  expect(p.result).toBeNull()
-  expect(p.study).toEqual([])
+  expect(p.result).toBe(result)
+  expect(p.study).toBe(study)
   expect(core.askConfirm).not.toHaveBeenCalled()
   expect(core.loadStl).not.toHaveBeenCalled()
   expect(core.meshPart).not.toHaveBeenCalled()
   expect(core.solvePart).not.toHaveBeenCalled()
 
   await p.runSolve()
+  expect(core.solvePart.mock.calls[0]![0].loadValues[3]).toBe(value + 2)
+  const nextResult = p.result
+  const nextStudy = p.study
   load.vector[2] = load.vector[2]! + 1
   await nextTick()
-  expect(p.result).toBeNull()
-  expect(p.study).toEqual([])
+  expect(p.result).toBe(nextResult)
+  expect(p.study).toBe(nextStudy)
   expect(core.askConfirm).not.toHaveBeenCalled()
 })
 
@@ -1738,67 +1746,32 @@ it.each([
   ['largeStrain', 'largeStrain'],
   ['plasticity', 'plasticity'],
   ['buckling', 'bucklingEnabled'],
-] as const)(
-  'keeps the %s value and study when changing it from Solve is cancelled',
-  async (mode, property) => {
-    const p = await startedStudy()
-    const result = p.result
-    const study = p.study
-    p.step = 3
-    core.askConfirm.mockResolvedValueOnce(false)
-
-    await p.setSolveMode(mode, true)
-
-    expect(core.askConfirm).toHaveBeenCalledWith({
-      title: 'Delete convergence study',
-      text: 'This change deletes the convergence study (2 meshes).',
-      confirm: 'Delete study',
-      danger: true,
-    })
-    expect(p[property]).toBe(false)
-    expect(p.result).toBe(result)
-    expect(p.study).toBe(study)
-    expect(p.step).toBe(3)
-  },
-)
-
-it.each([
-  ['largeRotation', 'largeRotation'],
-  ['largeStrain', 'largeStrain'],
-  ['plasticity', 'plasticity'],
-  ['buckling', 'bucklingEnabled'],
-] as const)(
-  'clears the study and sets %s when changing it from Solve is confirmed',
-  async (mode, property) => {
-    const p = await startedStudy()
-    p.step = 3
-    core.askConfirm.mockResolvedValueOnce(true)
-    core.solvePart.mockClear()
-
-    await p.setSolveMode(mode, true)
-
-    expect(core.askConfirm).toHaveBeenCalledTimes(1)
-    expect(p[property]).toBe(true)
-    expect(p.result).toBeNull()
-    expect(p.study).toEqual([])
-    expect(p.step).toBe(3)
-    expect(core.solvePart).not.toHaveBeenCalled()
-  },
-)
-
-it('does not toggle or solve when a large-rotation study deletion is cancelled', async () => {
+] as const)('sets %s without asking or clearing the result and study', async (mode, property) => {
   const p = await startedStudy()
   const result = p.result
   const study = p.study
-  core.askConfirm.mockResolvedValueOnce(false)
+  p.step = 3
   core.solvePart.mockClear()
 
-  expect(await p.runLargeRotationSolve()).toBe(false)
+  await p.setSolveMode(mode, true)
 
-  expect(p.largeRotation).toBe(false)
+  expect(core.askConfirm).not.toHaveBeenCalled()
+  expect(p[property]).toBe(true)
   expect(p.result).toBe(result)
   expect(p.study).toBe(study)
+  expect(p.step).toBe(3)
   expect(core.solvePart).not.toHaveBeenCalled()
+})
+
+it('starts a large-rotation solve without asking to delete the study', async () => {
+  const p = await startedStudy()
+  core.solvePart.mockClear()
+
+  expect(await p.runLargeRotationSolve()).toBe(true)
+
+  expect(p.largeRotation).toBe(true)
+  expect(core.askConfirm).not.toHaveBeenCalled()
+  expect(core.solvePart).toHaveBeenCalledTimes(1)
 })
 
 it('asks when leaving Results for Material and cancel keeps the step and study', async () => {
@@ -1832,13 +1805,35 @@ it('clears the study and changes step when leaving Results is confirmed', async 
   expect(p.study).toEqual([])
 })
 
-it('moves between Solve and Results without asking', async () => {
+it('moves between Results and Solve without asking or clearing', async () => {
   const p = await startedStudy()
-  p.step = 3
+  const result = p.result
+  const study = p.study
 
+  await p.goTo(3)
+
+  expect(p.step).toBe(3)
+  expect(p.result).toBe(result)
+  expect(p.study).toBe(study)
   await p.goTo(4)
-
   expect(p.step).toBe(4)
+  expect(p.result).toBe(result)
+  expect(p.study).toBe(study)
+  expect(core.askConfirm).not.toHaveBeenCalled()
+})
+
+it('clears the result, study and buckling when leaving Results for Supports', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(9) }
+
+  await p.goTo(2)
+
+  expect(p.step).toBe(2)
+  expect(p.result).toBeNull()
+  expect(p.study).toEqual([])
+  expect(p.buckling).toBeNull()
   expect(core.askConfirm).not.toHaveBeenCalled()
 })
 
@@ -1852,20 +1847,23 @@ it('leaves Solve without asking when no study has started', async () => {
   expect(core.askConfirm).not.toHaveBeenCalled()
 })
 
-it('does not start a mesh when study deletion is cancelled', async () => {
+it('regenerates the mesh without asking or clearing the result and study', async () => {
   const p = await startedStudy()
   const result = p.result
   const study = p.study
   const mesh = p.volumeMesh
-  core.askConfirm.mockResolvedValueOnce(false)
+  const nextMesh = { ...generatedMesh(), nodeCount: 8 }
   core.meshPart.mockClear()
+  core.meshPart.mockResolvedValueOnce(nextMesh)
 
   await p.generateMesh()
 
-  expect(core.meshPart).not.toHaveBeenCalled()
+  expect(core.meshPart).toHaveBeenCalledTimes(1)
+  expect(core.askConfirm).not.toHaveBeenCalled()
   expect(p.meshing).toBe(false)
-  expect(p.volumeMesh).toBe(mesh)
+  expect(p.volumeMesh).toBe(nextMesh)
   expect(p.result).toBe(result)
+  expect(p.result?.mesh).toBe(mesh)
   expect(p.study).toBe(study)
 })
 
@@ -1888,45 +1886,23 @@ it('asks before an STL replacement and leaves core and store untouched on cancel
   expect(p.volumeMesh).toBe(mesh)
 })
 
-it('asks before simplification and leaves core and store untouched on cancel', async () => {
+it('simplifies geometry and keeps the old result, its mesh and the study', async () => {
   const p = await startedStudy()
-  const part = p.part
   const result = p.result
+  const resultMesh = p.result!.mesh
   const study = p.study
-  const mesh = p.volumeMesh
-  const supports = p.supports
-  const loads = p.loads
-  core.askConfirm.mockResolvedValueOnce(false)
-
-  await p.applySimplify()
-
-  expect(core.askConfirm).toHaveBeenCalledTimes(1)
-  expect(core.simplifyPart).not.toHaveBeenCalled()
-  expect(p.part).toBe(part)
-  expect(p.result).toBe(result)
-  expect(p.study).toBe(study)
-  expect(p.volumeMesh).toBe(mesh)
-  expect(p.supports).toBe(supports)
-  expect(p.loads).toBe(loads)
-})
-
-it('finishes simplification after asking and clears the old study once', async () => {
-  const p = await startedStudy()
   const oldMesh = p.part!.mesh
   const simplified = { ...oldMesh, positions: oldMesh.positions.map((value) => value + 1) }
-  core.askConfirm.mockResolvedValueOnce(true)
   core.simplifyPart.mockResolvedValueOnce(simplified)
 
   await p.applySimplify()
 
-  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(core.askConfirm).not.toHaveBeenCalled()
   expect(core.simplifyPart).toHaveBeenCalledTimes(1)
-  expect(core.askConfirm.mock.invocationCallOrder[0]!).toBeLessThan(
-    core.simplifyPart.mock.invocationCallOrder[0]!,
-  )
   expect(p.part!.mesh).toBe(simplified)
   expect(p.volumeMesh).toBeNull()
-  expect(p.result).toBeNull()
-  expect(p.study).toEqual([])
+  expect(p.result).toBe(result)
+  expect(p.result?.mesh).toBe(resultMesh)
+  expect(p.study).toBe(study)
   expect(p.simplifying).toBe(false)
 })

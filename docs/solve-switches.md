@@ -9,8 +9,8 @@
 | Plasticity      | `docs/nonlinear-material.md` section 3                                                                                               |
 | Buckling        | New. When on, the solve runs the buckling check of `docs/buckling.md` after the static solve, with the same progress and Stop button |
 
-- A click on a switch changes its state at once. When a convergence study exists, the app-style dialog asks first. A cancel keeps the old state.
-- Each switch clears the result, the same as the other solve settings.
+- A click on a switch changes its state at once. It keeps the result, the convergence study and the buckling result. No confirmation dialog shows.
+- The next "Run simulation" uses the switch values.
 - The "Check buckling" button in the Results step goes. The buckling factor line and the mode field stay.
 - Buckling stays linear (on the stress of the current result).
 
@@ -44,7 +44,7 @@ The field select in the Results step:
 
 ## 4. Tests
 
-1. A click on each switch turns it on and off in the browser DOM (not only in the store). With a study, the dialog cancel keeps the old state.
+1. A click on each switch turns it on and off in the browser DOM (not only in the store). With a study, the switch applies without a dialog and keeps the result and study.
 2. A bar in tension past the yield, unloaded: the permanent strain is `ε - σ/E` within 0.5 %. A load below the yield gives a permanent displacement of zero.
 3. The field select shows "Plastic deformation" only for a result with `ε̄p > 0`, and "Buckling" only when the Buckling switch was on.
 4. A plastic solve of the bracket and of a cantilever past the yield ends in a bounded time. Its Stress and Deformation fields are not zero and equal the loaded state. Only the Plastic deformation field uses the permanent displacement.

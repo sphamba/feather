@@ -10,7 +10,7 @@ An opt-in solve mode for parts that turn a lot but stay at a small strain, for e
 | Hint    | Below the toggle: "Useful for compliant mechanisms and thin flexures that bend a lot. The strain must stay small. The solve takes about 10 times longer."                                                                                                                                                |
 | Advice  | When the toggle is off and the linear result has a rotation of more than 5° or a displacement of more than 5 % of the smallest bounding box size, the Results step shows: "The part turns a lot. Solve again with Large rotations for an accurate result." with a button that sets the toggle and solves |
 | Strain  | When the toggle is on and the maximum Green-Lagrange strain is more than 3 %, the Results step shows: "The strain is large. The material model is not accurate at this strain."                                                                                                                          |
-| Store   | `largeRotation: boolean` in the store. It is one of the values that clear the result (and that ask before they delete a convergence study, `docs/convergence.md`)                                                                                                                                        |
+| Store   | `largeRotation: boolean` in the store. A change keeps the result, the convergence study and the buckling result. The next "Run simulation" uses the value                                                                                                                                                |
 | Results | The same fields as the linear solve. The deformation scale default is 1 (true scale), because the shape is the real deformed shape                                                                                                                                                                       |
 
 ## 2. Solver
@@ -53,7 +53,7 @@ An opt-in solve mode for parts that turn a lot but stay at a small strain, for e
 - [x] Pressure on a deformed face: the resultant follows the deformed normal.
 - [x] Contact: a beam that bends down to a resting face gets no penetration, and the contact force balances the load.
 - [x] Stop and failure: a load beyond a snap-through gives a partial result with `loadFraction` less than 1.
-- [x] Store: the toggle clears the result. The advice shows for a linear result with a rotation of 10°, and its button starts a solve with the toggle on.
+- [x] Store: the toggle keeps the result and study. The advice shows for a linear result with a rotation of 10°, and its button starts a solve with the toggle on.
 
 ## 6. Waves
 
@@ -61,4 +61,4 @@ An opt-in solve mode for parts that turn a lot but stay at a small strain, for e
 | ---- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | NL1  | Section 2 without contact, tests 1 to 6  | `crates/core/src/fem/nonlinear.rs`, `fem/mod.rs`, `fem/loads.rs`, `fem/post.rs`, `api.rs`, `crates/core/tests/*`      | B1 of `docs/buckling.md` (the geometric stiffness in `fem/geometric.rs`) |
 | NL2  | Contact, stop and failure, tests 7 and 8 | `crates/core/src/fem/contact.rs`, `fem/nonlinear.rs`, `crates/core/tests/*`                                           | NL1                                                                      |
-| NL3  | Sections 1 and 3, test 9                 | `src/stores/project.ts`, `src/core*.ts`, `src/components/steps/SolveStep.vue`, `src/components/steps/ResultsStep.vue` | NL1, and CV1 (the watched values)                                        |
+| NL3  | Sections 1 and 3, test 9                 | `src/stores/project.ts`, `src/core*.ts`, `src/components/steps/SolveStep.vue`, `src/components/steps/ResultsStep.vue` | NL1, and CV1 (the store)                                                 |

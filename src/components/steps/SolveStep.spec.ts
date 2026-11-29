@@ -66,28 +66,26 @@ it.each(switches)(
   },
 )
 
-it.each(switches)(
-  'restores $label in the DOM when study deletion is cancelled',
-  async ({ label, state }) => {
-    const { p, host } = mountSolveStep()
-    const entry = {
-      tets: 1,
-      nodes: 10,
-      stress: 1,
-      safetyFactor: 2,
-      at: [0, 0, 0] as [number, number, number],
-    }
-    p.study = [entry, { ...entry, tets: 2 }]
-    askConfirm.mockResolvedValueOnce(false)
-    const input = solveSwitch(host, label)
+it.each(switches)('applies $label without asking when a study exists', async ({ label, state }) => {
+  const { p, host } = mountSolveStep()
+  const entry = {
+    tets: 1,
+    nodes: 10,
+    stress: 1,
+    safetyFactor: 2,
+    at: [0, 0, 0] as [number, number, number],
+  }
+  p.study = [entry, { ...entry, tets: 2 }]
+  const input = solveSwitch(host, label)
 
-    input.click()
-    expect(input.checked).toBe(true)
-    expect(askConfirm).toHaveBeenCalledOnce()
-    await vi.waitFor(() => expect(input.checked).toBe(false))
-    expect(p[state]).toBe(false)
-  },
-)
+  input.click()
+  expect(input.checked).toBe(true)
+  await nextTick()
+
+  expect(askConfirm).not.toHaveBeenCalled()
+  expect(input.checked).toBe(true)
+  expect(p[state]).toBe(true)
+})
 
 it('includes large rotations in large strain and disables the rotation switch', async () => {
   const { p, host } = mountSolveStep()

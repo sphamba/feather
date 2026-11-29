@@ -50,7 +50,7 @@ Ceiling: operations 1 and 2 do not check for self-intersections. Upgrade: a BVH 
 - [x] `crates/core/src/geometry/simplify.rs`: `simplify(geometry: &Geometry, size: f64) -> Result<Geometry, String>`, with the operations of section 2 and the checks of section 3. Reuse the helpers in `crates/core/src/geometry.rs` and the collapse checks of `crates/core/src/mesh/surface.rs` if they apply.
 - [x] `Part` keeps the original `Geometry`. `Part::simplify(size)` makes `geometry` from the original, clears `bvh` and `fe`, and returns the same render data as `load_stl`.
 - [x] Worker request `{ type: 'simplify', size }`. It returns the mesh as the `load` request does.
-- [x] Store: `simplify` (boolean) and `simplifyT` (slider position). A change applies `size = simplify ? simplifyT² : 0`. It clears the volume mesh, the results, the supports, the loads and the selection (the face, edge and vertex ids change). An import resets both values.
+- [x] Store: `simplify` (boolean) and `simplifyT` (slider position). A change applies `size = simplify ? simplifyT² : 0`. It clears the volume mesh, the supports, the loads and the selection (the face, edge and vertex ids change). It keeps the result, the convergence study and the buckling result. The result keeps its old mesh for display. An import resets both values.
 - [x] `PartStep.vue`, after "Size": a field "Simplify geometry" with a checkbox. If on: a range input (0 to 1, step 0.01) that applies on `change`, the label "Remove features smaller than X mm" and the help "Removes short edges, thin faces and small holes. The supports and the loads are cleared." Disable the controls while it runs. Show the error message if the checks fail.
 
 ## 5. Tests
@@ -65,12 +65,12 @@ Ceiling: operations 1 and 2 do not check for self-intersections. Upgrade: a BVH 
 
 The simplified bracket results are closed and manifold. Their volume changes are less than 1 %.
 
-| Size | Feature edges | Vertices | Tets         | Minimum angle | Minimum area |
-| ---- | ------------- | -------- | ------------ | ------------- | ------------ |
-| Off  | 41            | 20       | 10036        | 0.065822°     | 0.958450 mm² |
-| 0.01 | 41            | 20       | 10036        | 0.065822°     | 0.958450 mm² |
-| 0.03 | 41            | 20       | 10036        | 0.065822°     | 0.958450 mm² |
-| 0.1  | 30            | 20       | 0, error     | 0.065822°     | 0.958450 mm² |
+| Size | Feature edges | Vertices | Tets     | Minimum angle | Minimum area |
+| ---- | ------------- | -------- | -------- | ------------- | ------------ |
+| Off  | 41            | 20       | 10036    | 0.065822°     | 0.958450 mm² |
+| 0.01 | 41            | 20       | 10036    | 0.065822°     | 0.958450 mm² |
+| 0.03 | 41            | 20       | 10036    | 0.065822°     | 0.958450 mm² |
+| 0.1  | 30            | 20       | 0, error | 0.065822°     | 0.958450 mm² |
 
 At size 0.1, the mesh has no elements and meshing returns an error, so use a smaller simplification size. The minimum angle is already present before simplification.
 
