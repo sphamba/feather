@@ -98,7 +98,7 @@ function stateText(i: number) {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   list-style: none;
   margin: 0;
-  padding: 12px 18px 16px;
+  padding: 4px 18px 16px;
 }
 li {
   position: relative;

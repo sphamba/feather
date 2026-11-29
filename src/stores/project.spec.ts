@@ -185,6 +185,20 @@ it('sets the print direction from a face and keeps it in the part frame', async 
   expect(p.printDirection).toEqual(direction)
 })
 
+it('turns the print direction without changing the orientation in use', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const rotation = [...p.rotation]
+
+  p.turnPrint(0, 90)
+  p.printDirection.forEach((value, axis) => expect(value).toBeCloseTo([0, -1, 0][axis]!))
+  expect(p.rotation).toEqual(rotation)
+
+  p.turnPrint(2, 90)
+  p.printDirection.forEach((value, axis) => expect(value).toBeCloseTo([1, 0, 0][axis]!))
+  expect(p.rotation).toEqual(rotation)
+})
+
 it('computes the skin and core weight, then adds self-weight in usage -Z', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())

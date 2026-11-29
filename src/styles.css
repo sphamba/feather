@@ -154,8 +154,8 @@ output,
   font-variant-numeric: tabular-nums;
 }
 output {
+  flex: 0 0 10ch;
   font-weight: 700;
-  min-width: 4ch;
   text-align: right;
 }
 select {

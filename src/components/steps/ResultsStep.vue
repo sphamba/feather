@@ -225,8 +225,9 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
         <SegmentedControl v-model="colorMode" :options="colorModes" label="Color scale" />
       </div>
       <div v-if="p.bands" class="row">
-        <label class="help" for="bands">Number of bands: {{ p.bands }}</label>
+        <label class="help" for="bands">Number of bands</label>
         <input id="bands" v-model.number="p.bands" type="range" min="2" max="20" step="1" />
+        <output for="bands">{{ p.bands }}</output>
       </div>
       <div v-if="showField !== 'buckling'" class="row">
         <label class="help" for="scale">Deformation scale</label>

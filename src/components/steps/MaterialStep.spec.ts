@@ -199,6 +199,24 @@ it('restores every field when a preset is selected', async () => {
   for (const [label, value] of expected) expect(materialInput(host, label!).value).toBe(value)
 })
 
+it('shows the angle next to the print direction turn buttons', async () => {
+  const { host, p } = render()
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="Turn angle in degrees"]')!
+  expect(input.value).toBe('90')
+
+  input.value = '45'
+  input.dispatchEvent(new Event('input'))
+  input.dispatchEvent(new Event('change'))
+  await nextTick()
+  Array.from(host.querySelectorAll('button'))
+    .find((button) => button.textContent?.trim() === 'Turn around X')!
+    .click()
+
+  expect(p.printDirection[0]).toBeCloseTo(0)
+  expect(p.printDirection[1]).toBeCloseTo(-Math.SQRT1_2)
+  expect(p.printDirection[2]).toBeCloseTo(Math.SQRT1_2)
+})
+
 it('clips the linear-only line above the y range and ignores the Plasticity switch', async () => {
   const { host, p } = render()
   const chart = host.querySelector('.material-chart')!

@@ -7,7 +7,7 @@ import StepSection from './components/StepSection.vue'
 import ViewPort from './components/ViewPort.vue'
 
 const p = useProjectStore()
-const PEEK_HEIGHT = 134
+const PEEK_HEIGHT = 114
 const media = window.matchMedia('(max-width: 959.98px)')
 const mobile = ref(media.matches)
 const open = ref(false)
@@ -271,7 +271,7 @@ h1 {
   grid-column: 1;
   grid-row: 1;
   min-height: 0;
-  padding-top: 72px;
+  padding-top: 64px;
   border-right: 1px solid var(--line);
   background: var(--panel);
 }
@@ -291,7 +291,7 @@ h1 {
 }
 @media (max-width: 959.98px) {
   .shell {
-    --peek-height: 134px;
+    --peek-height: 114px;
     --viewer-bottom-inset: var(--peek-height);
     grid-template-columns: 1fr;
   }
@@ -322,7 +322,7 @@ h1 {
     right: 0;
     bottom: 0;
     left: 0;
-    grid-template-rows: 44px auto minmax(0, 1fr);
+    grid-template-rows: 32px auto minmax(0, 1fr);
     height: 85dvh;
     padding-top: 0;
     overflow: hidden;
@@ -340,23 +340,27 @@ h1 {
   }
   .peek {
     display: block;
-    height: 44px;
+    height: 32px;
   }
   .drawer-handle {
-    grid-column: 1 / -1;
-    justify-self: center;
+    display: grid;
+    place-items: center;
     width: 72px;
-    height: 44px;
+    height: 32px;
+    margin: 0 auto;
     padding: 0;
     border: 0;
     background: transparent;
     touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .drawer-handle:focus:not(:focus-visible) {
+    outline: none;
   }
   .drawer-handle span {
     display: block;
     width: 36px;
     height: 4px;
-    margin: auto;
     border-radius: 99px;
     background: var(--line);
   }

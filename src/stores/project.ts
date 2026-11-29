@@ -16,6 +16,7 @@ import {
 } from '@/core'
 import { bounds, faceAreas, faceSamples, meanNormal, surfaceVolume, type FaceSample } from '@/mesh'
 import {
+  axisRotation,
   identityRotation,
   partToUsage,
   turnRotation,
@@ -1125,6 +1126,10 @@ export const useProjectStore = defineStore('project', () => {
     rotation.value = turnRotation(rotation.value, axis, degrees)
   }
 
+  function turnPrint(axis: 0 | 1 | 2, degrees: number) {
+    printDirection.value = partToUsage(printDirection.value, axisRotation(axis, degrees))
+  }
+
   function setPrintFace(face: number) {
     if (!part.value) return
     const { normal, flat } = meanNormal(part.value.mesh, face)
@@ -1625,6 +1630,7 @@ export const useProjectStore = defineStore('project', () => {
     applySimplify,
     generateMesh,
     turn,
+    turnPrint,
     setPrintFace,
     select,
     toggleFeatureEditing,

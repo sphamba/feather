@@ -352,9 +352,7 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
                 {{ l.unit }}
               </label>
               <div v-if="l.target.type !== 'face'" class="row">
-                <label class="help" :for="`load-radius-${l.id}`">
-                  Radius {{ fmt(l.radius ?? 0) }} {{ p.unit }}
-                </label>
+                <label class="help" :for="`load-radius-${l.id}`">Radius</label>
                 <input
                   :id="`load-radius-${l.id}`"
                   :value="radiusT(l)"
@@ -365,6 +363,7 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
                   aria-label="Load radius"
                   @input="updateRadius(l, $event)"
                 />
+                <output :for="`load-radius-${l.id}`">{{ fmt(l.radius ?? 0) }} {{ p.unit }}</output>
               </div>
             </template>
           </div>

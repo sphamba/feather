@@ -308,7 +308,9 @@ it.each(['edge', 'vertex'] as const)(
     if (load.kind !== 'force') throw new Error('Expected a force load')
     const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
     const label = host.querySelector(`label[for="load-radius-${load.id}"]`)!
+    const output = host.querySelector(`output[for="load-radius-${load.id}"]`)!
 
+    expect(label.textContent?.trim()).toBe('Radius')
     expect(slider.min).toBe('0.01')
     expect(slider.max).toBe('1')
     expect(slider.step).toBe('0.01')
@@ -326,9 +328,9 @@ it.each(['edge', 'vertex'] as const)(
       expect(actualRadius).toBeDefined()
       if (actualRadius === undefined) throw new Error('Expected a defined radius')
       expect(actualRadius).toBeCloseTo(radius)
-      expect(label.textContent).toContain('cm')
+      expect(output.textContent).toContain('cm')
     }
-    expect(label.textContent?.trim()).toBe('Radius 13 cm')
+    expect(output.textContent?.trim()).toBe('13 cm')
   },
 )
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import LineChart from '@/components/LineChart.vue'
+import TurnControls from '@/components/TurnControls.vue'
 import { materialCurves } from '@/material-chart'
 import { meanNormal, placeOnPlate, plateSize } from '@/mesh'
 import { FILAMENTS, fmt, UNITS, useProjectStore, type MaterialKey } from '@/stores/project'
@@ -240,6 +241,7 @@ watch(
       <canvas ref="canvas" aria-hidden="true" />
       <p v-if="hoverText" class="plate-hover">{{ hoverText }}</p>
     </div>
+    <TurnControls @turn="p.turnPrint" />
   </div>
   <div class="field">
     <label class="label" for="infill">Infill</label>

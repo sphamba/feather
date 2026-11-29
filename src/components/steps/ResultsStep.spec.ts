@@ -311,6 +311,26 @@ it('shows mesh warnings without reporting an error', () => {
   expect(host.querySelector('[role="alert"]')).toBeNull()
 })
 
+it('formats small and large slice offsets in the shared output', async () => {
+  const host = render(2.5, 'material', false, undefined, {
+    mesh: {
+      positions: new Float32Array([0, 0, 0, 1000, 1000, 1000]),
+    } as Result['mesh'],
+  })
+  const p = useProjectStore()
+  p.slice.on = true
+  await nextTick()
+  const output = host.querySelector<HTMLOutputElement>('output[for="slice-offset"]')!
+
+  p.slice.offset = 0.5
+  await nextTick()
+  expect(output.textContent).toBe('0.5 mm')
+
+  p.slice.offset = 1000
+  await nextTick()
+  expect(output.textContent).toBe('1,000 mm')
+})
+
 it('groups the safety card and stats without an inline outdated note', () => {
   const host = render(2.5, 'material', true)
   const field = host.querySelector('.safety')!.parentElement!

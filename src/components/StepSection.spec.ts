@@ -52,6 +52,8 @@ it('shows the full step title, existing help, and only the current panel', () =>
   expect(host.querySelector('.lead')!.textContent).toBe(
     'Filament and slicer settings. Layers are weaker than lines.',
   )
+  expect(host.querySelector('h2')!.closest('.step-scroll')).toBeNull()
+  expect(host.querySelector('.lead')!.closest('.step-scroll')).not.toBeNull()
   expect(host.querySelectorAll('[data-panel]')).toHaveLength(1)
   expect(host.querySelector('[data-panel="material"]')).not.toBeNull()
 })
@@ -92,6 +94,7 @@ it('shows the solve percentage status', () => {
   })
 
   expect(host.querySelector('[role="status"]')!.textContent).toBe('Solving, 43 %')
+  expect(host.querySelector('[role="status"]')!.closest('.step-scroll')).not.toBeNull()
 })
 
 it('shows the Results outdated status', () => {
@@ -103,4 +106,5 @@ it('shows the Results outdated status', () => {
   expect(host.querySelector('[role="status"]')!.textContent).toBe(
     'Outdated: a new simulation is in progress.',
   )
+  expect(host.querySelector('[role="status"]')!.closest('.step-scroll')).not.toBeNull()
 })

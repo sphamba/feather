@@ -46,8 +46,6 @@ const status = computed(() => {
   <section class="step-section" aria-labelledby="step-title">
     <header class="step-heading">
       <h2 id="step-title">{{ p.step + 1 }}. {{ STEPS[p.step] }}</h2>
-      <p class="lead">{{ HELP[p.step] }}</p>
-      <p v-if="status" class="step-status" role="status">{{ status }}</p>
     </header>
     <div
       ref="stepScroll"
@@ -57,6 +55,8 @@ const status = computed(() => {
     >
       <Transition name="step">
         <div class="step-panel" :key="p.step">
+          <p class="lead">{{ HELP[p.step] }}</p>
+          <p v-if="status" class="step-status" role="status">{{ status }}</p>
           <component :is="PANELS[p.step]" />
         </div>
       </Transition>
@@ -72,7 +72,7 @@ const status = computed(() => {
   min-height: 0;
 }
 .step-heading {
-  padding: 0 24px 14px;
+  padding: 0 24px 12px;
 }
 h2 {
   font-size: 20px;
@@ -80,14 +80,21 @@ h2 {
 }
 .lead,
 .step-status {
-  margin-top: 4px;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.45;
 }
+.lead {
+  margin-bottom: 4px;
+}
 .step-status {
+  margin: 4px 0 8px;
   color: var(--ink);
   font-weight: 600;
+}
+.step-panel > .field:first-of-type {
+  border-top: 0;
+  padding-top: 4px;
 }
 .step-scroll {
   position: relative;

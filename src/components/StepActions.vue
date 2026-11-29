@@ -88,6 +88,17 @@ function stop() {
   height: 100%;
   background: var(--filament);
 }
+@media (max-width: 959.98px) {
+  .step-actions {
+    padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+  }
+  .step-actions .btn {
+    min-height: 40px;
+    padding: 6px 12px;
+    font-size: 14px;
+    line-height: 20px;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .run-progress i {
     transition: width 240ms ease-out;
