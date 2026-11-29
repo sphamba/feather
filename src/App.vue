@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { STEPS, useProjectStore } from '@/stores/project'
+import { useProjectStore } from '@/stores/project'
 import AppDialog from './components/AppDialog.vue'
-import StepIcon from './components/StepIcon.vue'
 import StepTimeline from './components/StepTimeline.vue'
 import StepSection from './components/StepSection.vue'
-import StepActions from './components/StepActions.vue'
 import ViewPort from './components/ViewPort.vue'
 
 const p = useProjectStore()
+const PEEK_HEIGHT = 134
 const media = window.matchMedia('(max-width: 959.98px)')
 const mobile = ref(media.matches)
 const open = ref(false)
@@ -64,12 +63,12 @@ function dragStart(event: PointerEvent) {
     startY: event.clientY,
     lastY: event.clientY,
     lastTime: performance.now(),
-    travel: Math.max(1, height - 88),
+    travel: Math.max(1, height - PEEK_HEIGHT),
     velocity: 0,
     moved: false,
   }
   dragging.value = true
-  dragOffset.value = open.value ? 0 : Math.max(1, height - 88)
+  dragOffset.value = open.value ? 0 : Math.max(1, height - PEEK_HEIGHT)
   handle.value?.setPointerCapture(event.pointerId)
 }
 
@@ -159,7 +158,7 @@ watch(picking, async (active) => {
   open.value = false
   dragCancel()
   await nextTick()
-  drawer.value?.querySelector<HTMLButtonElement>('.peek .done-picking')?.focus()
+  handle.value?.focus()
 })
 watch(
   () => p.step,
@@ -221,14 +220,11 @@ onBeforeUnmount(() => {
         >
           <span aria-hidden="true" />
         </button>
-        <div class="peek-current">
-          <StepIcon :step="p.step as 0 | 1 | 2 | 3 | 4" />
-          <span>{{ p.step + 1 }}. {{ STEPS[p.step] }}</span>
-        </div>
-        <StepActions class="peek-actions" :picking="picking" peek @done-picking="finishPicking" />
       </div>
+      <nav class="timeline-nav" aria-label="Steps">
+        <StepTimeline :peek="mobile && !open" />
+      </nav>
       <div id="drawer-content" class="drawer-content" :inert="mobile && !open ? true : undefined">
-        <nav aria-label="Steps"><StepTimeline /></nav>
         <StepSection :picking="mobile && picking" @done-picking="finishPicking" />
       </div>
     </aside>
@@ -270,6 +266,8 @@ h1 {
   letter-spacing: -0.02em;
 }
 .drawer {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   grid-column: 1;
   grid-row: 1;
   min-height: 0;
@@ -279,19 +277,22 @@ h1 {
 }
 .drawer-content {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  height: 100%;
   min-height: 0;
 }
 .peek {
   display: none;
+}
+.timeline-nav {
+  position: relative;
+  min-width: 0;
 }
 .backdrop {
   display: none;
 }
 @media (max-width: 959.98px) {
   .shell {
-    --viewer-bottom-inset: 88px;
+    --peek-height: 134px;
+    --viewer-bottom-inset: var(--peek-height);
     grid-template-columns: 1fr;
   }
   .view {
@@ -321,13 +322,14 @@ h1 {
     right: 0;
     bottom: 0;
     left: 0;
+    grid-template-rows: 44px auto minmax(0, 1fr);
     height: 85dvh;
     padding-top: 0;
     overflow: hidden;
     border: 0;
     border-radius: 16px 16px 0 0;
     box-shadow: 0 -12px 30px rgb(24 33 43 / 18%);
-    transform: translateY(calc(100% - 88px));
+    transform: translateY(calc(100% - var(--peek-height)));
     transition: transform 240ms ease-out;
   }
   .drawer.open {
@@ -337,12 +339,8 @@ h1 {
     transition: none;
   }
   .peek {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: 44px 44px;
-    align-items: center;
-    height: 88px;
-    padding: 0 12px;
+    display: block;
+    height: 44px;
   }
   .drawer-handle {
     grid-column: 1 / -1;
@@ -361,51 +359,6 @@ h1 {
     margin: auto;
     border-radius: 99px;
     background: var(--line);
-  }
-  .peek-current {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    gap: 8px;
-    font-size: 14px;
-    font-weight: 700;
-  }
-  .peek-current svg {
-    flex: none;
-    width: 20px;
-    height: 20px;
-    color: var(--filament);
-  }
-  .peek-current span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .peek-actions {
-    padding: 0;
-    border: 0;
-  }
-  .peek-actions :deep(.run-status) {
-    display: none;
-  }
-  .peek-actions :deep(.run-progress) {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    height: 3px;
-    border-radius: 0;
-  }
-  .open .peek {
-    grid-template-rows: 44px;
-    height: 44px;
-  }
-  .open .peek-current,
-  .open .peek-actions {
-    display: none;
-  }
-  .drawer-content {
-    height: calc(100% - 44px);
   }
 }
 @media (max-width: 959.98px) and (prefers-reduced-motion: reduce) {

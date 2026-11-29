@@ -15,13 +15,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function mountTimeline(setup?: (p: ReturnType<typeof useProjectStore>) => void) {
+function mountTimeline(setup?: (p: ReturnType<typeof useProjectStore>) => void, peek = false) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const p = useProjectStore()
   setup?.(p)
   const host = document.body.appendChild(document.createElement('div'))
-  const app = createApp(StepTimeline)
+  const app = createApp(StepTimeline, { peek })
   mounted.push({ app, host })
   app.use(pinia)
   app.mount(host)
@@ -146,6 +146,32 @@ it('disables Results without a result and supplies a reason after valid support 
   expect(stepButtons(host)[4]!.disabled).toBe(true)
   expect(steps(host)[4]!.title).toBe('Run a simulation first.')
   expect(stepButtons(host)[4]!.getAttribute('aria-label')).toContain('Run a simulation first.')
+})
+
+it('shows solve and buckling progress only in the mobile peek', async () => {
+  const { p, host } = mountTimeline((project) => {
+    project.solve.running = true
+    project.solve.progress = 0.2
+    project.bucklingCheck.running = true
+    project.bucklingCheck.progress = 0.65
+  }, true)
+
+  let bar = host.querySelector<HTMLElement>('.peek-progress')!
+  expect(bar.getAttribute('aria-valuenow')).toBe('65')
+  expect(bar.getAttribute('aria-label')).toBe('Buckling progress')
+  expect(bar.querySelector('i')!.style.width).toBe('65%')
+
+  p.bucklingCheck.running = false
+  await nextTick()
+  bar = host.querySelector<HTMLElement>('.peek-progress')!
+  expect(bar.getAttribute('aria-valuenow')).toBe('20')
+  expect(bar.getAttribute('aria-label')).toBe('Solve progress')
+  expect(bar.querySelector('i')!.style.width).toBe('20%')
+
+  const full = mountTimeline((project) => {
+    project.solve.running = true
+  })
+  expect(full.host.querySelector('.peek-progress')).toBeNull()
 })
 
 it('calls goTo for a reachable step', () => {

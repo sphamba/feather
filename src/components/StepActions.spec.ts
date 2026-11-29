@@ -106,16 +106,12 @@ it('uses the existing Run simulation disabled rule', async () => {
   expect(run.disabled).toBe(false)
 })
 
-it('hides Back in a running Solve peek but keeps it in the full bar', () => {
-  const full = mountActions(3, {}, (p) => {
+it('keeps Back in the full bar while Solve runs', () => {
+  const { host } = mountActions(3, {}, (p) => {
     p.solve.running = true
   })
-  expect(button(full.host, 'Back')).toBeDefined()
 
-  const peek = mountActions(3, { peek: true }, (p) => {
-    p.solve.running = true
-  })
-  expect(button(peek.host, 'Back')).toBeUndefined()
+  expect(button(host, 'Back')).toBeDefined()
 })
 
 it('hands off from static solve progress to buckling progress and Stop', async () => {

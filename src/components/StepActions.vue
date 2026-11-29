@@ -2,9 +2,8 @@
 import { computed } from 'vue'
 import { useProjectStore } from '@/stores/project'
 
-withDefaults(defineProps<{ picking?: boolean; peek?: boolean }>(), {
+withDefaults(defineProps<{ picking?: boolean }>(), {
   picking: false,
-  peek: false,
 })
 const emit = defineEmits<{ donePicking: [] }>()
 const p = useProjectStore()
@@ -27,9 +26,7 @@ function stop() {
       Done picking
     </button>
     <template v-else>
-      <button v-if="p.step > 0 && !(peek && running)" class="btn ghost" @click="p.goTo(p.step - 1)">
-        Back
-      </button>
+      <button v-if="p.step > 0" class="btn ghost" @click="p.goTo(p.step - 1)">Back</button>
       <button
         v-if="p.step < 3"
         class="btn next"

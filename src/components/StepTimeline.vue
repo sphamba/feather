@@ -1,8 +1,13 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { STEPS, useProjectStore } from '@/stores/project'
 import StepIcon from './StepIcon.vue'
 
+const props = withDefaults(defineProps<{ peek?: boolean }>(), { peek: false })
 const p = useProjectStore()
+const running = computed(() => p.solve.running || p.bucklingCheck.running)
+const active = computed(() => (p.bucklingCheck.running ? p.bucklingCheck : p.solve))
+const percent = computed(() => Math.round(active.value.progress * 100))
 const SHORT = ['Part', 'Material', 'Supports', 'Solve', 'Results']
 const STATE_TEXT = { done: 'Done', failed: 'Failed', 'not-done': 'Not done' }
 type StepState = keyof typeof STATE_TEXT
@@ -74,6 +79,17 @@ function stateText(i: number) {
       </button>
     </li>
   </ol>
+  <div
+    v-if="props.peek && running"
+    class="peek-progress"
+    role="progressbar"
+    :aria-valuenow="percent"
+    aria-valuemin="0"
+    aria-valuemax="100"
+    :aria-label="p.bucklingCheck.running ? 'Buckling progress' : 'Solve progress'"
+  >
+    <i :style="{ width: `${percent}%` }" />
+  </div>
 </template>
 
 <style scoped>
@@ -92,7 +108,7 @@ li:not(:last-child)::after {
   content: '';
   position: absolute;
   z-index: 0;
-  top: 31px;
+  top: 19px;
   left: calc(50% + 23px);
   width: calc(100% - 46px);
   height: 2px;
@@ -131,7 +147,7 @@ button:hover:enabled .short-label {
   width: 40px;
   height: 40px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 50%;
   background: var(--panel);
   color: var(--muted);
 }
@@ -140,11 +156,18 @@ button:hover:enabled .short-label {
   width: 20px;
   height: 20px;
 }
+.done .step-icon {
+  border-color: var(--safe);
+  background: var(--safe);
+  color: var(--panel);
+}
 .current .step-icon {
   border-color: var(--filament);
-  background: var(--filament);
-  color: var(--panel);
+  color: var(--filament);
   box-shadow: 0 0 0 3px var(--filament-tint);
+}
+.current.done .step-icon {
+  color: var(--panel);
 }
 .current .short-label {
   color: var(--filament);
@@ -186,6 +209,25 @@ button:hover:enabled .short-label {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+.peek-progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  overflow: hidden;
+  background: var(--soft);
+}
+.peek-progress i {
+  display: block;
+  height: 100%;
+  background: var(--filament);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .peek-progress i {
+    transition: width 240ms ease-out;
   }
 }
 @media (prefers-reduced-motion: reduce) {

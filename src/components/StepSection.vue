@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { STEPS, useProjectStore } from '@/stores/project'
 import PartStep from './steps/PartStep.vue'
 import MaterialStep from './steps/MaterialStep.vue'
@@ -11,6 +11,22 @@ import StepActions from './StepActions.vue'
 defineProps<{ picking: boolean }>()
 const emit = defineEmits<{ donePicking: [] }>()
 const p = useProjectStore()
+const stepScroll = useTemplateRef<HTMLDivElement>('stepScroll')
+const scrolled = ref(false)
+
+function updateScrolled() {
+  scrolled.value = (stepScroll.value?.scrollTop ?? 0) > 0
+}
+
+watch(
+  () => p.step,
+  () => {
+    if (stepScroll.value) stepScroll.value.scrollTop = 0
+    scrolled.value = false
+  },
+  { flush: 'post' },
+)
+
 const PANELS = [PartStep, MaterialStep, SupportsStep, SolveStep, ResultsStep]
 const HELP = [
   'Import an STL file, check the size, and set the orientation in use.',
@@ -33,7 +49,12 @@ const status = computed(() => {
       <p class="lead">{{ HELP[p.step] }}</p>
       <p v-if="status" class="step-status" role="status">{{ status }}</p>
     </header>
-    <div class="step-scroll">
+    <div
+      ref="stepScroll"
+      class="step-scroll"
+      :class="{ scrolled }"
+      @scroll.passive="updateScrolled"
+    >
       <Transition name="step">
         <div class="step-panel" :key="p.step">
           <component :is="PANELS[p.step]" />
@@ -74,6 +95,10 @@ h2 {
   padding: 0 24px 24px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  border-top: 1px solid transparent;
+}
+.step-scroll.scrolled {
+  border-top-color: var(--line);
 }
 .step-enter-active,
 .step-leave-active {

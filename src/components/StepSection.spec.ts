@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createApp, type App } from 'vue'
+import { createApp, nextTick, type App } from 'vue'
 import { useProjectStore } from '@/stores/project'
 import StepSection from './StepSection.vue'
 
@@ -54,6 +54,34 @@ it('shows the full step title, existing help, and only the current panel', () =>
   )
   expect(host.querySelectorAll('[data-panel]')).toHaveLength(1)
   expect(host.querySelector('[data-panel="material"]')).not.toBeNull()
+})
+
+it('resets scroll on a step change and shows the separator only below the top', async () => {
+  const host = mountSection((p) => {
+    p.step = 0
+  })
+  const p = useProjectStore()
+  const scroll = host.querySelector<HTMLDivElement>('.step-scroll')!
+
+  scroll.scrollTop = 20
+  scroll.dispatchEvent(new Event('scroll'))
+  await nextTick()
+  expect(scroll.classList).toContain('scrolled')
+
+  p.step = 1
+  await nextTick()
+  expect(scroll.scrollTop).toBe(0)
+  expect(scroll.classList).not.toContain('scrolled')
+
+  scroll.scrollTop = 10
+  scroll.dispatchEvent(new Event('scroll'))
+  await nextTick()
+  expect(scroll.classList).toContain('scrolled')
+
+  scroll.scrollTop = 0
+  scroll.dispatchEvent(new Event('scroll'))
+  await nextTick()
+  expect(scroll.classList).not.toContain('scrolled')
 })
 
 it('shows the solve percentage status', () => {

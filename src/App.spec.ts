@@ -117,6 +117,29 @@ it('renders one logo, one timeline, and one current panel without an app header'
   expect(host.querySelector('.step-section h2')!.textContent).toBe('2. Material & print')
 })
 
+it('navigates from the folded timeline without opening the mobile drawer', async () => {
+  const { p, host, drawer, handle } = mountApp(true, (project) => {
+    vi.spyOn(project, 'canGo').mockReturnValue(true)
+  })
+  const goTo = vi.spyOn(p, 'goTo').mockResolvedValue()
+  const content = host.querySelector<HTMLElement>('#drawer-content')!
+
+  expect(host.querySelectorAll('.timeline-nav .timeline')).toHaveLength(1)
+  expect(host.querySelectorAll('.timeline-nav button')).toHaveLength(5)
+  expect(host.querySelector('.peek .step-actions')).toBeNull()
+  expect(host.querySelector('.peek .btn')).toBeNull()
+
+  host.querySelectorAll<HTMLButtonElement>('.timeline-nav button')[1]!.click()
+  await settle()
+  expect(goTo).toHaveBeenCalledWith(1)
+  expect(drawer.classList).not.toContain('open')
+  expect(content.hasAttribute('inert')).toBe(true)
+
+  handle.click()
+  await settle()
+  expect(host.querySelector('#drawer-content .step-actions')).not.toBeNull()
+})
+
 it('opens by handle, updates modal state, and focuses the handle', async () => {
   const { host, drawer, handle } = mountApp(true)
   const view = host.querySelector<HTMLElement>('.view')!
@@ -261,13 +284,15 @@ it('collapses for feature picking and keeps reopening nonmodal until Done pickin
 
   p.toggleFeatureEditing()
   await settle()
-  const done = host.querySelector<HTMLButtonElement>('.peek .done-picking')!
   expect(drawer.classList).not.toContain('open')
   expect(host.querySelector('.backdrop')).toBeNull()
-  expect(document.activeElement).toBe(done)
+  expect(document.activeElement).toBe(handle)
+  expect(host.querySelector('.peek .done-picking')).toBeNull()
+  expect(host.querySelector('.timeline-nav .timeline')).not.toBeNull()
 
   handle.click()
   await settle()
+  const done = host.querySelector<HTMLButtonElement>('#drawer-content .done-picking')!
   expect(p.editingFeatures).toBe(true)
   expect(drawer.classList).toContain('open')
   expect(drawer.getAttribute('role')).toBeNull()
@@ -296,9 +321,12 @@ it('collapses for result picking and sends false when Done picking reopens', asy
   window.dispatchEvent(new CustomEvent('result-pick-mode', { detail: true }))
   await settle()
   expect(drawer.classList).not.toContain('open')
-  expect(document.activeElement).toBe(host.querySelector('.peek .done-picking'))
+  expect(document.activeElement).toBe(handle)
+  expect(host.querySelector('.peek .done-picking')).toBeNull()
 
-  host.querySelector<HTMLButtonElement>('.peek .done-picking')!.click()
+  handle.click()
+  await settle()
+  host.querySelector<HTMLButtonElement>('#drawer-content .done-picking')!.click()
   await settle()
   expect(details).toEqual([true, false])
   expect(drawer.classList).toContain('open')
