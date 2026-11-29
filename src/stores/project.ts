@@ -419,12 +419,13 @@ export function loadArrows(
   unit: Unit,
   radius: number,
 ): Float32Array {
-  const samples = faceSamples(mesh)
   const areas = faceAreas(mesh)
   const raw: { sample: FaceSample; direction: [number, number, number]; magnitude: number }[] = []
   for (const load of loads) {
     const targetIds = new Set(load.target.ids)
-    const selected = samples.filter((sample) => {
+    const selected = (
+      load.target.type === 'face' ? faceSamples(mesh, load.target.ids) : faceSamples(mesh)
+    ).filter((sample) => {
       if (load.target.type === 'face') return targetIds.has(sample.faceId)
       if (load.kind !== 'force' || !load.radius || !Number.isFinite(load.radius)) return false
       if (load.target.type === 'vertex')
@@ -534,14 +535,14 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
   }
   const normalAt = (position: Vector): Vector => unit(normals.get(position.join(',')) ?? [0, 0, 1])
   const samples: (Pick<FaceSample, 'position' | 'normal'> & { kind: SupportKind })[] = []
-  const surfaceSamples = faceSamples(mesh)
   for (const support of supports) {
     const ids = new Set(support.target.ids)
     if (support.target.type === 'face') {
       samples.push(
-        ...surfaceSamples
-          .filter((sample) => ids.has(sample.faceId))
-          .map((sample) => ({ ...sample, kind: support.kind })),
+        ...faceSamples(mesh, support.target.ids).map((sample) => ({
+          ...sample,
+          kind: support.kind,
+        })),
       )
     } else if (support.target.type === 'vertex') {
       for (const id of ids) {

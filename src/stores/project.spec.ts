@@ -484,6 +484,37 @@ for (const kind of ['fixed', 'rests', 'lift'] as const) {
   }
 }
 
+it('uses joint face samples for support glyphs and load arrows', () => {
+  const mesh: PartMesh = {
+    positions: new Float32Array([
+      0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 2, 0, 0, 2, 1, 0, 1, 0, 0, 2,
+      1, 0, 1, 1, 0,
+    ]),
+    normals: new Float32Array(36),
+    indices: Uint32Array.from({ length: 12 }, (_, i) => i),
+    faceIds: new Uint32Array(),
+    edgePositions: new Float32Array(),
+    edgeIds: new Uint32Array(),
+    triangleFace: new Uint32Array([0, 0, 1, 1]),
+    vertexPositions: new Float32Array(),
+    faceCount: 2,
+    edgeCount: 0,
+  }
+  const samples = faceSamples(mesh, [0, 1])
+  const support: Support = { id: 1, kind: 'fixed', target: { type: 'face', ids: [1, 0] } }
+  const glyphs = supportGlyphs([support], mesh, 10)
+  const arrows = loadArrows([pressureLoad(1, [1, 0])], mesh, identityRotation(), 'mm', 100)
+
+  expect(glyphs).toHaveLength(samples.length * 6 * 6)
+  expect(arrows).toHaveLength(samples.length * 6)
+  for (const [i, sample] of samples.entries()) {
+    expect(glyphs[i * 36]).toBeCloseTo(sample.position[0])
+    expect(glyphs[i * 36 + 1]).toBeCloseTo(sample.position[1])
+    expect(arrows[i * 6]).toBeCloseTo(sample.position[0])
+    expect(arrows[i * 6 + 1]).toBeCloseTo(sample.position[1])
+  }
+})
+
 it('scales force arrows by surface traction and applies the usage-to-part direction', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
@@ -568,7 +599,10 @@ it('scales pressure arrows by surface traction and anchors push and pull', async
   const zDirection = (arrow: number) =>
     (arrows[arrow * 6 + 5]! - arrows[arrow * 6 + 2]!) / length(arrow)
   expect(zDirection(0)).toBeCloseTo(1)
-  expect(zDirection(2 * face0.length)).toBeCloseTo(-1)
+  const joint = faceSamples(p.part!.mesh, [0, 1])
+  for (const [i, sample] of joint.entries())
+    expect(zDirection(face0.length + i)).toBeCloseTo(-sample.normal[2]!)
+  expect(zDirection(pull)).toBeCloseTo(-1)
   expect(arrows[5]).toBeCloseTo(face0[0]!.position[2]! - 40 * 0.01)
   expect(arrows[2]).toBeCloseTo(face0[0]!.position[2]! - 40 * 1.01)
   expect(arrows[pull * 6 + 2]).toBeCloseTo(face0[0]!.position[2]! - 40 * 0.01)

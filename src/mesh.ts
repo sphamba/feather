@@ -91,29 +91,46 @@ export interface FaceSample {
   normal: [number, number, number]
 }
 
-const faceSampleCache = new WeakMap<PartMesh, FaceSample[]>()
+const faceSampleCache = new WeakMap<PartMesh, Map<string, FaceSample[]>>()
 
-export function faceSamples(mesh: PartMesh): FaceSample[] {
-  const cached = faceSampleCache.get(mesh)
-  if (cached) return cached
+function mulberry32(seed: number): () => number {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let value = seed
+    value = Math.imul(value ^ (value >>> 15), value | 1)
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61)
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296
+  }
+}
 
+const distanceSquared = (a: readonly number[], b: readonly number[]): number =>
+  (a[0]! - b[0]!) ** 2 + (a[1]! - b[1]!) ** 2 + (a[2]! - b[2]!) ** 2
+
+function jointFaceSamples(mesh: PartMesh, ids: number[]): FaceSample[] {
   const [lo, hi] = bounds(mesh.positions)
   const radius = Math.hypot(...hi.map((v, axis) => v - lo[axis]!)) / 2
   const spacing = radius * 0.05
-  const faces = new Map<
-    number,
-    {
-      area: number
-      triangles: {
-        a: number
-        b: number
-        c: number
-        normal: [number, number, number]
-        cumulative: number
-      }[]
-    }
-  >()
+  const areas = faceAreas(mesh)
+  const anchorCount = ids.reduce((total, id) => {
+    const area = areas[id]?.area ?? 0
+    return area > 0
+      ? total + Math.min(16, Math.max(4, Math.round((4 * area) / spacing ** 2)))
+      : total
+  }, 0)
+
+  const selected = new Set(ids)
+  const triangles: {
+    faceId: number
+    a: number
+    b: number
+    c: number
+    normal: [number, number, number]
+    cumulative: number
+  }[] = []
+  let totalArea = 0
   for (let i = 0; i < mesh.indices.length; i += 3) {
+    const faceId = mesh.triangleFace[i / 3]!
+    if (!selected.has(faceId)) continue
     const a = mesh.indices[i]! * 3
     const b = mesh.indices[i + 1]! * 3
     const c = mesh.indices[i + 2]! * 3
@@ -130,60 +147,106 @@ export function faceSamples(mesh: PartMesh): FaceSample[] {
     ]
     const twiceArea = Math.hypot(...cross)
     if (twiceArea === 0) continue
-    const faceId = mesh.triangleFace[i / 3]!
-    let face = faces.get(faceId)
-    if (!face) {
-      face = { area: 0, triangles: [] }
-      faces.set(faceId, face)
-    }
-    const area = twiceArea / 2
-    face.area += area
-    face.triangles.push({
+    totalArea += twiceArea / 2
+    triangles.push({
+      faceId,
       a,
       b,
       c,
       normal: cross.map((n) => n / twiceArea) as [number, number, number],
-      cumulative: face.area,
+      cumulative: totalArea,
     })
   }
+  if (anchorCount === 0 || totalArea === 0) return []
 
-  const sampled: FaceSample[] = []
-  for (const [faceId, face] of faces) {
-    const count = Math.min(16, Math.max(4, Math.round((4 * face.area) / spacing ** 2)))
-    const kept: FaceSample[] = []
-    let triangleIndex = 0
-    for (let k = 0; k < count; k++) {
-      const target = ((k + 0.5) / count) * face.area
-      while (
-        triangleIndex + 1 < face.triangles.length &&
-        target > face.triangles[triangleIndex]!.cumulative
-      )
-        triangleIndex++
-      const { a, b, c, normal } = face.triangles[triangleIndex]!
-      let u = (0.5 + k * 0.7548776662466927) % 1
-      let v = (0.5 + k * 0.5698402909980532) % 1
-      if (u + v > 1) {
-        u = 1 - u
-        v = 1 - v
-      }
-      const position = [0, 1, 2].map(
-        (axis) =>
-          mesh.positions[a + axis]! +
-          u * (mesh.positions[b + axis]! - mesh.positions[a + axis]!) +
-          v * (mesh.positions[c + axis]! - mesh.positions[a + axis]!),
-      ) as [number, number, number]
-      if (
-        kept.length < 4 ||
-        kept.every(
-          (sample) =>
-            Math.hypot(...position.map((value, axis) => value - sample.position[axis]!)) >= spacing,
-        )
-      )
-        kept.push({ faceId, position, normal })
+  let seed = 0x811c9dc5
+  for (const id of ids) seed = Math.imul(seed ^ id, 0x01000193)
+  const random = mulberry32(seed >>> 0)
+  const candidates: FaceSample[] = []
+  for (let k = 0; k < 30 * anchorCount; k++) {
+    const target = random() * totalArea
+    let low = 0
+    let high = triangles.length - 1
+    while (low < high) {
+      const middle = (low + high) >>> 1
+      if (target > triangles[middle]!.cumulative) low = middle + 1
+      else high = middle
     }
-    sampled.push(...kept)
+    const { faceId, a, b, c, normal } = triangles[low]!
+    let u = random()
+    let v = random()
+    if (u + v > 1) {
+      u = 1 - u
+      v = 1 - v
+    }
+    const position = [0, 1, 2].map(
+      (axis) =>
+        mesh.positions[a + axis]! +
+        u * (mesh.positions[b + axis]! - mesh.positions[a + axis]!) +
+        v * (mesh.positions[c + axis]! - mesh.positions[a + axis]!),
+    ) as [number, number, number]
+    candidates.push({ faceId, position, normal })
   }
-  faceSampleCache.set(mesh, sampled)
+
+  const centroid: [number, number, number] = [0, 0, 0]
+  for (const candidate of candidates)
+    for (let axis = 0; axis < 3; axis++)
+      centroid[axis] = centroid[axis]! + candidate.position[axis]!
+  for (let axis = 0; axis < 3; axis++) centroid[axis] = centroid[axis]! / candidates.length
+
+  let next = 0
+  let nearestCentroid = Infinity
+  for (const [i, candidate] of candidates.entries()) {
+    const distance = distanceSquared(candidate.position, centroid)
+    if (distance < nearestCentroid) {
+      nearestCentroid = distance
+      next = i
+    }
+  }
+  const nearest = Array.from({ length: candidates.length }, () => Infinity)
+  const sampled: FaceSample[] = []
+  for (let k = 0; k < anchorCount; k++) {
+    const sample = candidates[next]!
+    sampled.push(sample)
+    let farthest = 0
+    let farthestDistance = -1
+    for (const [i, candidate] of candidates.entries()) {
+      nearest[i] = Math.min(nearest[i]!, distanceSquared(candidate.position, sample.position))
+      if (nearest[i]! > farthestDistance) {
+        farthestDistance = nearest[i]!
+        farthest = i
+      }
+    }
+    next = farthest
+  }
+  return sampled
+}
+
+export function faceSamples(mesh: PartMesh, faceIds?: readonly number[]): FaceSample[] {
+  let cache = faceSampleCache.get(mesh)
+  if (!cache) {
+    cache = new Map()
+    faceSampleCache.set(mesh, cache)
+  }
+  if (!faceIds) {
+    const cached = cache.get('per-face')
+    if (cached) return cached
+    const sampled = Array.from({ length: mesh.faceCount }, (_, id) => id).flatMap((id) =>
+      faceSamples(mesh, [id]),
+    )
+    cache.set('per-face', sampled)
+    return sampled
+  }
+
+  const requested = new Set(faceIds)
+  const ids = Array.from({ length: mesh.faceCount }, (_, id) => id).filter((id) =>
+    requested.has(id),
+  )
+  const key = `joint:${ids.join(',')}`
+  const cached = cache.get(key)
+  if (cached) return cached
+  const sampled = jointFaceSamples(mesh, ids)
+  cache.set(key, sampled)
   return sampled
 }
 
