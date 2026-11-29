@@ -311,10 +311,11 @@ it('shows mesh warnings without reporting an error', () => {
   expect(host.querySelector('[role="alert"]')).toBeNull()
 })
 
-it('groups the safety card, outdated note and stats in one field', () => {
+it('groups the safety card and stats without an inline outdated note', () => {
   const host = render(2.5, 'material', true)
   const field = host.querySelector('.safety')!.parentElement!
   expect(host.firstElementChild).toBe(field)
   expect(field.classList).toContain('field')
-  expect(Array.from(field.children).map((child) => child.tagName)).toEqual(['DIV', 'P', 'DL'])
+  expect(host.textContent).not.toContain('Outdated: a new simulation is in progress.')
+  expect(Array.from(field.children).map((child) => child.tagName)).toEqual(['DIV', 'DL'])
 })

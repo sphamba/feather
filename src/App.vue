@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AppDialog from './components/AppDialog.vue'
 import StepTimeline from './components/StepTimeline.vue'
+import StepSection from './components/StepSection.vue'
 import ViewPort from './components/ViewPort.vue'
 </script>
 
@@ -13,7 +14,10 @@ import ViewPort from './components/ViewPort.vue'
     <h1>Feather</h1>
   </header>
   <main>
-    <nav aria-label="Steps"><StepTimeline /></nav>
+    <aside>
+      <nav aria-label="Steps"><StepTimeline /></nav>
+      <StepSection :picking="false" />
+    </aside>
     <ViewPort />
   </main>
   <AppDialog />
@@ -43,7 +47,7 @@ main {
   grid-template-columns: 430px 1fr;
   height: calc(100vh - 56px);
 }
-nav {
+aside {
   background: var(--panel);
   border-right: 1px solid var(--line);
   overflow: auto;

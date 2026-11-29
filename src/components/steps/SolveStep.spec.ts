@@ -37,12 +37,6 @@ function solveSwitch(host: HTMLElement, label: string) {
   )!
 }
 
-function button(host: HTMLElement, label: string) {
-  return Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
-    (item) => item.textContent!.trim() === label,
-  )!
-}
-
 const switches = [
   { label: 'Large rotations', mode: 'largeRotation', state: 'largeRotation' },
   { label: 'Large strain', mode: 'largeStrain', state: 'largeStrain' },
@@ -109,36 +103,22 @@ it('includes large rotations in large strain and disables the rotation switch', 
   )
 })
 
-it('hands off from static solve progress to buckling progress and Stop', async () => {
+it('leaves run controls and active progress to StepActions but keeps error alerts', async () => {
   const { p, host } = mountSolveStep()
-  const stopSolve = vi.spyOn(p, 'stopSolve').mockImplementation(() => {})
-  const stopBuckling = vi.spyOn(p, 'stopBuckling').mockImplementation(() => {})
   p.solve.running = true
   p.solve.progress = 0.2
   p.solve.stage = 'Solving'
+  p.solve.error = 'Solve failed.'
   p.bucklingCheck.running = true
   p.bucklingCheck.progress = 0.65
   p.bucklingCheck.stage = 'Buckling modes'
   p.bucklingCheck.error = 'Buckling failed.'
   await nextTick()
 
-  let bars = host.querySelectorAll<HTMLElement>('[role="progressbar"]')
-  expect(bars).toHaveLength(1)
-  expect(bars[0]!.getAttribute('aria-valuenow')).toBe('65')
-  expect(bars[0]!.querySelector('i')!.style.width).toBe('65%')
-  expect(host.textContent).toContain('Buckling modes')
-  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Buckling failed.')
-  expect(button(host, 'Run simulation').disabled).toBe(true)
-  button(host, 'Stop').click()
-  expect(stopBuckling).toHaveBeenCalledOnce()
-  expect(stopSolve).not.toHaveBeenCalled()
-
-  p.bucklingCheck.running = false
-  await nextTick()
-  bars = host.querySelectorAll<HTMLElement>('[role="progressbar"]')
-  expect(bars).toHaveLength(1)
-  expect(bars[0]!.getAttribute('aria-valuenow')).toBe('20')
-  expect(host.textContent).toContain('Solving')
-  button(host, 'Stop').click()
-  expect(stopSolve).toHaveBeenCalledOnce()
+  expect(host.textContent).not.toContain('Run simulation')
+  expect(host.textContent).not.toContain('Buckling modes')
+  expect(host.querySelector('[role="progressbar"]')).toBeNull()
+  expect(Array.from(host.querySelectorAll('[role="alert"]'), (alert) => alert.textContent)).toEqual(
+    ['Solve failed.', 'Buckling failed.'],
+  )
 })

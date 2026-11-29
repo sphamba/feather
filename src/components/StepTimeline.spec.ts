@@ -1,49 +1,159 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
-import { useProjectStore, type Result } from '@/stores/project'
+import { useProjectStore } from '@/stores/project'
 import StepTimeline from './StepTimeline.vue'
 
-vi.mock('./steps/MaterialStep.vue', () => ({ default: { template: '<div />' } }))
-
-const apps: App[] = []
+const mounted: { app: App; host: HTMLElement }[] = []
 
 afterEach(() => {
-  for (const app of apps) app.unmount()
-  apps.length = 0
+  for (const { app, host } of mounted) {
+    app.unmount()
+    host.remove()
+  }
+  mounted.length = 0
+  vi.restoreAllMocks()
 })
 
-it('shows timeline states and hides solve progress when not solving', async () => {
+function mountTimeline(setup?: (p: ReturnType<typeof useProjectStore>) => void) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const p = useProjectStore()
-  p.step = 3
-  const host = document.createElement('div')
+  setup?.(p)
+  const host = document.body.appendChild(document.createElement('div'))
   const app = createApp(StepTimeline)
-  apps.push(app)
+  mounted.push({ app, host })
   app.use(pinia)
   app.mount(host)
-  const steps = () => Array.from(host.querySelectorAll('ol > li'))
-  const states = () =>
-    steps()
-      .slice(2)
-      .map((step) => step.className.split(' ')[0])
+  return { p, host }
+}
 
-  expect(states()).toEqual(['not-done', 'not-done', 'not-done'])
-  expect(host.querySelector('[role="progressbar"]')).toBeNull()
+function steps(host: HTMLElement) {
+  return Array.from(host.querySelectorAll<HTMLElement>('.timeline > li'))
+}
 
-  p.addSupport('fixed', { type: 'face', ids: [] })
+function stepButtons(host: HTMLElement) {
+  return Array.from(host.querySelectorAll<HTMLButtonElement>('.timeline button'))
+}
+
+function overrideSupportChecks(
+  p: ReturnType<typeof useProjectStore>,
+  checks: { ok: boolean; text: string }[],
+) {
+  Object.defineProperty(p, 'supportChecks', { configurable: true, value: checks })
+}
+
+function setPart(p: ReturnType<typeof useProjectStore>) {
+  p.part = {
+    name: 'Part',
+    triangles: 0,
+    size: [1, 1, 1],
+    bytes: new Uint8Array(),
+    mesh: {
+      positions: new Float32Array(),
+      normals: new Float32Array(),
+      indices: new Uint32Array(),
+      faceIds: new Uint32Array(),
+      edgePositions: new Float32Array(),
+      edgeIds: new Uint32Array(),
+      triangleFace: new Uint32Array(),
+      vertexPositions: new Float32Array(),
+      faceCount: 0,
+      edgeCount: 0,
+    },
+  }
+}
+
+it('renders five navigation buttons with short labels, current state, and no popover', () => {
+  const { host } = mountTimeline((p) => {
+    p.step = 1
+  })
+  const items = steps(host)
+  const buttons = stepButtons(host)
+
+  expect(buttons).toHaveLength(5)
+  expect(Array.from(host.querySelectorAll('.short-label'), (label) => label.textContent)).toEqual([
+    'Part',
+    'Material',
+    'Supports',
+    'Solve',
+    'Results',
+  ])
+  expect(items[1]!.classList).toContain('current')
+  expect(items[1]!.getAttribute('aria-current')).toBeNull()
+  expect(buttons[1]!.getAttribute('aria-current')).toBe('step')
+  expect(host.querySelectorAll('[aria-current="step"]')).toHaveLength(1)
+  expect(items[0]!.querySelector('.badge.done')!.textContent).toBe('✓')
+  expect(host.querySelector('.pop')).toBeNull()
+  expect(host.querySelector('dl')).toBeNull()
+})
+
+it('shows failed and running badges with accessible state text', async () => {
+  const { p, host } = mountTimeline((project) => {
+    project.step = 2
+    project.addSupport('fixed', { type: 'face', ids: [] })
+  })
+  expect(steps(host)[2]!.querySelector('.badge.failed')!.textContent).toBe('×')
+
+  p.step = 3
   p.solve.error = 'The solve failed.'
   await nextTick()
-  expect(states()).toEqual(['failed', 'failed', 'failed'])
+  expect(steps(host)[3]!.querySelector('.badge.failed')!.textContent).toBe('×')
 
   p.supports = []
   p.solve.error = ''
-  p.result = { maxDeformation: 0, maxVonMises: 0 } as Result
+  p.solve.running = true
   await nextTick()
-  expect(states()).toEqual(['not-done', 'done', 'done'])
+  expect(steps(host)[3]!.querySelector('.badge.spinner')).not.toBeNull()
+  expect(stepButtons(host)[3]!.getAttribute('aria-label')).toContain('In progress')
+})
 
-  p.outdated = true
-  await nextTick()
-  expect(states()).toEqual(['not-done', 'done', 'failed'])
+it('disables Material without a part and supplies the tooltip and accessible reason', () => {
+  const { host } = mountTimeline()
+  const material = steps(host)[1]!
+
+  expect(stepButtons(host)[1]!.disabled).toBe(true)
+  expect(material.title).toBe('Import a part first.')
+  expect(stepButtons(host)[1]!.getAttribute('aria-label')).toBe(
+    'Material & print, step 2 of 5, Not done. Import a part first.',
+  )
+})
+
+it('uses a failed support check as the disabled Solve reason', () => {
+  const { host } = mountTimeline((p) => {
+    setPart(p)
+    overrideSupportChecks(p, [
+      { ok: true, text: 'The part is held.' },
+      { ok: true, text: 'At least one load is set.' },
+      { ok: false, text: 'The part can turn around Z.' },
+      { ok: true, text: 'No load is on a fixed face.' },
+    ])
+    vi.spyOn(p, 'canGo').mockReturnValue(false)
+  })
+
+  expect(stepButtons(host)[3]!.disabled).toBe(true)
+  expect(steps(host)[3]!.title).toBe('The part can turn around Z.')
+  expect(stepButtons(host)[3]!.getAttribute('aria-label')).toContain('The part can turn around Z.')
+})
+
+it('disables Results without a result and supplies a reason after valid support checks', () => {
+  const { host } = mountTimeline((p) => {
+    setPart(p)
+    overrideSupportChecks(p, [{ ok: true, text: 'The setup is valid.' }])
+    vi.spyOn(p, 'canGo').mockReturnValue(false)
+  })
+
+  expect(stepButtons(host)[4]!.disabled).toBe(true)
+  expect(steps(host)[4]!.title).toBe('Run a simulation first.')
+  expect(stepButtons(host)[4]!.getAttribute('aria-label')).toContain('Run a simulation first.')
+})
+
+it('calls goTo for a reachable step', () => {
+  const { p, host } = mountTimeline((project) => {
+    vi.spyOn(project, 'canGo').mockReturnValue(true)
+  })
+  const goTo = vi.spyOn(p, 'goTo').mockResolvedValue()
+
+  stepButtons(host)[1]!.click()
+  expect(goTo).toHaveBeenCalledWith(1)
 })

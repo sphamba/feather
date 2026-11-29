@@ -167,7 +167,6 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
         <template v-else>No buckling under this load.</template>
       </p>
       <p v-if="bucklingCheck.error" class="error" role="alert">{{ bucklingCheck.error }}</p>
-      <p v-if="p.outdated" class="help" role="status">Outdated: a new simulation is in progress.</p>
       <p v-if="needsLargeRotation" class="help" role="status">
         The part turns a lot. Solve again with Large rotations for an accurate result.
       </p>
