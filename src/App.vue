@@ -181,9 +181,46 @@ onBeforeUnmount(() => {
   <main class="shell">
     <ViewPort class="view" :inert="mobile && open && !picking ? true : undefined" />
     <div class="brand" :inert="mobile && open && !picking ? true : undefined">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M4 20 C8 12 13 6 21 3 C19 11 13 17 6 19 Z" fill="#2747d8" />
-        <path d="M4 20 L15 9" stroke="#fff" stroke-width="1.4" />
+      <svg viewBox="-1 1 24 24" aria-hidden="true">
+        <defs>
+          <mask
+            id="feather-logo-cutouts"
+            x="-1"
+            y="1"
+            width="24"
+            height="24"
+            maskUnits="userSpaceOnUse"
+          >
+            <rect x="-1" y="1" width="24" height="24" fill="#fff" />
+            <path
+              d="M5 19L18.125 5.875"
+              fill="none"
+              stroke="#000"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+            <path
+              d="M10 14L8.191 10.383M15 9L18.038 10.519"
+              fill="none"
+              stroke="#000"
+              stroke-width="1.5"
+              stroke-linecap="butt"
+            />
+          </mask>
+        </defs>
+        <path
+          d="M4 20C6 11 11 5 20 4C19 12 14 18 4 20Z"
+          fill="#2747d8"
+          stroke="none"
+          mask="url(#feather-logo-cutouts)"
+        />
+        <path
+          d="M2 22L5 19"
+          fill="none"
+          stroke="#2747d8"
+          stroke-width="1.5"
+          stroke-linecap="butt"
+        />
       </svg>
       <h1>Feather</h1>
     </div>
