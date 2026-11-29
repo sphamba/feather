@@ -35,6 +35,19 @@ export type SliceAxis = 'x' | 'y' | 'z'
 export const UNITS = { mm: 1, cm: 10, m: 1000, inch: 25.4 }
 export type Unit = keyof typeof UNITS
 
+export interface MaterialValues {
+  E: number
+  nu: number
+  density: number
+  yield: number
+  hardening: number
+  strengthXY: number
+  strengthZ: number
+}
+export type MaterialKey = keyof MaterialValues
+
+const valuesOf = (value: MaterialValues): MaterialValues => ({ ...value })
+
 export const FILAMENTS = [
   {
     id: 'PLA',
@@ -649,7 +662,7 @@ function makeSolveInput(
   loads: Load[],
   rotation: Rotation,
   unit: Unit,
-  filamentId: string,
+  values: MaterialValues,
   selfWeight: boolean,
   wallThickness: number,
   infill: number,
@@ -663,7 +676,6 @@ function makeSolveInput(
         .filter((support) => support.kind === kind && support.target.type === type)
         .flatMap((support) => support.target.ids),
     )
-  const material = FILAMENTS.find((item) => item.id === filamentId) ?? FILAMENTS[0]!
   const loadIds = loads.flatMap((load) => load.target.ids)
   const loadOffsets: number[] = []
   const loadValues: number[] = []
@@ -684,11 +696,11 @@ function makeSolveInput(
   }
   return {
     material: new Float64Array([
-      material.E,
-      material.nu,
-      material.density * 1e-12,
-      material.yield,
-      material.hardening,
+      values.E,
+      values.nu,
+      values.density * 1e-12,
+      values.yield,
+      values.hardening,
     ]),
     gravity: new Float64Array(selfWeight ? usageToPart([0, 0, -9810], rotation) : [0, 0, 0]),
     scale: UNITS[unit],
@@ -727,10 +739,30 @@ export const useProjectStore = defineStore('project', () => {
   const rotation = ref<Rotation>(identityRotation())
 
   const filament = ref('PLA')
+  const active = reactive<MaterialValues>(valuesOf(FILAMENTS[0]!))
+  const custom = reactive<MaterialValues>(valuesOf(FILAMENTS[0]!))
+  const material = computed<MaterialValues>(() => ({ ...active }))
+
+  function editMaterial(key: MaterialKey, value: number) {
+    if (!Number.isFinite(value)) return
+    if (filament.value !== 'Custom') {
+      Object.assign(custom, active)
+      filament.value = 'Custom'
+    }
+    active[key] = value
+    custom[key] = value
+  }
+
+  const strengthXY = computed({
+    get: () => active.strengthXY,
+    set: (value: number) => editMaterial('strengthXY', value),
+  })
+  const strengthZ = computed({
+    get: () => active.strengthZ,
+    set: (value: number) => editMaterial('strengthZ', value),
+  })
   const printDirection = ref<[number, number, number]>([0, 0, 1])
   const printFace = ref<number | null>(null)
-  const strengthXY = ref(FILAMENTS[0]!.strengthXY)
-  const strengthZ = ref(FILAMENTS[0]!.strengthZ)
   const infill = ref(20)
   const walls = ref(3)
   const lineWidth = ref(0.4)
@@ -835,14 +867,13 @@ export const useProjectStore = defineStore('project', () => {
     () => (part.value ? surfaceVolume(part.value.mesh) : 0) * UNITS[unit.value] ** 3,
   )
   const partWeight = computed(() => {
-    const material = FILAMENTS.find((item) => item.id === filament.value) ?? FILAMENTS[0]!
     const fraction = infill.value / 100
     const area = part.value
       ? faceAreas(part.value.mesh).reduce((sum, face) => sum + face.area, 0) *
         UNITS[unit.value] ** 2
       : 0
     const volume = fraction * partVolume.value + (1 - fraction) * wallThickness.value * area
-    return material.density * volume * 1e-9 * 9.81
+    return active.density * volume * 1e-9 * 9.81
   })
   const resultant = (load: Load) =>
     loadResultant(load, part.value?.mesh ?? null, rotation.value, unit.value)
@@ -1223,7 +1254,7 @@ export const useProjectStore = defineStore('project', () => {
         loads.value,
         rotation.value,
         unit.value,
-        filament.value,
+        material.value,
         selfWeight.value,
         wallThickness.value,
         infill.value / 100,
@@ -1303,8 +1334,8 @@ export const useProjectStore = defineStore('project', () => {
         updateSafety(
           solved,
           printDirection.value,
-          strengthXY.value,
-          strengthZ.value,
+          active.strengthXY,
+          active.strengthZ,
           infill.value / 100,
         ),
       )
@@ -1471,23 +1502,22 @@ export const useProjectStore = defineStore('project', () => {
   watch(
     filament,
     (id) => {
-      const material = FILAMENTS.find((item) => item.id === id) ?? FILAMENTS[0]!
-      strengthXY.value = material.strengthXY
-      strengthZ.value = material.strengthZ
+      const preset = FILAMENTS.find((item) => item.id === id) ?? FILAMENTS[0]!
+      Object.assign(active, id === 'Custom' ? custom : valuesOf(preset))
     },
     { flush: 'sync' },
   )
 
   watch(
-    [printDirection, strengthXY, strengthZ],
+    printDirection,
     () => {
       if (result.value)
         result.value = markRaw(
           updateSafety(
             result.value,
             printDirection.value,
-            strengthXY.value,
-            strengthZ.value,
+            active.strengthXY,
+            active.strengthZ,
             infill.value / 100,
           ),
         )
@@ -1521,6 +1551,7 @@ export const useProjectStore = defineStore('project', () => {
       unit,
       rotation,
       filament,
+      active,
       infill,
       walls,
       lineWidth,
@@ -1550,6 +1581,8 @@ export const useProjectStore = defineStore('project', () => {
     unit,
     rotation,
     filament,
+    material,
+    editMaterial,
     printDirection,
     infill,
     walls,

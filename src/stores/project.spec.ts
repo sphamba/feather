@@ -16,6 +16,7 @@ import {
   type PartMesh,
 } from '@/mesh'
 import {
+  FILAMENTS,
   loadArrows,
   loadResultant,
   safetyVerdict,
@@ -204,6 +205,73 @@ it('computes the skin and core weight, then adds self-weight in usage -Z', async
   expect(p.totalLoad[2]).toBeCloseTo(-weight)
   p.turn(0, 90)
   expect(p.totalLoad[2]).toBeCloseTo(-weight)
+})
+
+it('resets all active values from each picked preset', () => {
+  const p = useProjectStore()
+  p.editMaterial('E', 3100)
+  p.editMaterial('strengthZ', 99)
+
+  p.filament = 'PETG'
+
+  expect(p.material).toMatchObject({
+    E: 1600,
+    nu: 0.38,
+    density: 1270,
+    yield: 35,
+    hardening: 20,
+    strengthXY: 47,
+    strengthZ: 18,
+  })
+})
+
+it('copies preset values to Custom on the first edit and retains later edits', () => {
+  const p = useProjectStore()
+  p.editMaterial('E', 3100)
+  p.editMaterial('density', 1300)
+  p.editMaterial('E', Number.NaN)
+  p.filament = 'PETG'
+
+  p.filament = 'Custom'
+
+  expect(p.material).toMatchObject({
+    E: 3100,
+    nu: 0.36,
+    density: 1300,
+    yield: 45,
+    hardening: 20,
+    strengthXY: 51,
+    strengthZ: 17,
+  })
+  p.editMaterial('yield', 50)
+  p.filament = 'PLA'
+  p.filament = 'Custom'
+  expect(p.material.yield).toBe(50)
+  expect(p.material.E).toBe(3100)
+})
+
+it('replaces the Custom cache on an edit from another preset', () => {
+  const p = useProjectStore()
+  p.editMaterial('E', 3100)
+  p.filament = 'PETG'
+  p.filament = 'Custom'
+  expect(p.material.E).toBe(3100)
+
+  p.filament = 'ABS'
+  p.editMaterial('nu', 0.4)
+  p.filament = 'PLA'
+  p.filament = 'Custom'
+
+  expect(p.material).toMatchObject({
+    E: 1900,
+    nu: 0.4,
+    density: 1040,
+    yield: 29,
+    hardening: 50,
+    strengthXY: 33,
+    strengthZ: 28,
+  })
+  expect(FILAMENTS[2]!.nu).toBe(0.35)
 })
 
 it('computes the push resultant of 1 MPa pressure on one cube face', async () => {
@@ -977,6 +1045,26 @@ it('solves independently with plasticity and maps the plastic strain result', as
   expect(p.field).toBe('stress')
 })
 
+it('uses active Custom values in the solve request and self-weight', async () => {
+  const p = await readyForSolve()
+  p.editMaterial('E', 4000)
+  p.editMaterial('nu', 0.3)
+  p.editMaterial('density', 2000)
+  p.editMaterial('yield', 60)
+  p.editMaterial('hardening', 0)
+  p.infill = 100
+  p.selfWeight = true
+  core.solvePart.mockResolvedValue(solution())
+
+  await p.runSolve()
+
+  expect(core.solvePart.mock.calls[0]![0].material).toEqual(
+    new Float64Array([4000, 0.3, 2000e-12, 60, 0]),
+  )
+  expect(p.partWeight).toBeCloseTo(2000 * 8 * 1e-9 * 9.81)
+  expect(p.totalLoad[2]).toBeCloseTo(-10 - p.partWeight)
+})
+
 it('runs buckling after the static solve when the switch is on', async () => {
   const p = await readyForSolve()
   const checked = { factors: new Float64Array([2]), modes: new Float32Array(9) }
@@ -1382,30 +1470,48 @@ it.each([
   expect(safetyVerdict(sf)).toBe(text)
 })
 
-it('recomputes safety after strength and direction changes without a solve', async () => {
+it('recomputes safety after a direction change without a solve', async () => {
   const p = await readyForSolve()
   core.solvePart.mockResolvedValue(solution())
   await p.runSolve()
-  const stress = p.result!.minSafetyStress
-  p.strengthZ = 1000
-  for (const [sf, verdict] of [
-    [0.5, 'Will break'],
-    [1.5, 'Near the limit'],
-    [3, 'Strong enough'],
-  ] as const) {
-    p.strengthXY = stress * sf
-    expect(p.result!.minSafetyFactor).toBeCloseTo(sf)
-    expect(p.verdict).toBe(verdict)
-  }
-
+  const previous = p.result
   const components = p.result!.stressComponents
-  p.strengthZ = 17
+
   p.printDirection = [1, 0, 0]
+
+  expect(p.result).not.toBe(previous)
   expect(p.result!.minSafetyFactor).toBeCloseTo((0.64 * 17) / 40)
   expect(p.result!.weakestCause).toBe('layers')
   expect(p.result!.stressComponents).toBe(components)
   expect(core.solvePart).toHaveBeenCalledTimes(1)
 })
+
+it.each([
+  ['E', 4000],
+  ['nu', 0.3],
+  ['density', 2000],
+  ['yield', 60],
+  ['hardening', 0],
+  ['strengthXY', 60],
+  ['strengthZ', 20],
+] as const)(
+  'clears results without asking after a %s edit and keeps the mesh',
+  async (key, value) => {
+    const p = await startedStudy()
+    const mesh = p.volumeMesh
+    p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(9) }
+    core.askConfirm.mockClear()
+
+    p.editMaterial(key, value)
+
+    expect(p.material[key]).toBe(value)
+    expect(p.result).toBeNull()
+    expect(p.study).toEqual([])
+    expect(p.buckling).toBeNull()
+    expect(p.volumeMesh).toBe(mesh)
+    expect(core.askConfirm).not.toHaveBeenCalled()
+  },
+)
 
 it('cancels a solve and ignores a late result from the cancelled request', async () => {
   const p = await readyForSolve()
