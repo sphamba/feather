@@ -5,9 +5,13 @@ import viewPortSource from './ViewPort.vue?raw'
 import type { BucklingData } from '@/core'
 import type { PartMesh } from '@/mesh'
 import { useProjectStore, type Result } from '@/stores/project'
+import type { ResultField } from '@/viewer/result'
 
 const viewerMocks = vi.hoisted(() => ({
+  onMarker:
+    vi.fn<(marker: (position: { x: number; y: number; visible: boolean }) => void) => void>(),
   setBuckling: vi.fn<(result: BucklingData | null, mode: number) => void>(),
+  setField: vi.fn<(field: ResultField, max: number) => void>(),
   setDeformation: vi.fn<(scale: number) => void>(),
   setHighlight: vi.fn<(...args: unknown[]) => void>(),
   onOverlay: vi.fn<(options: { onOverlay?: (overlay: { box: []; gizmo: [] }) => void }) => void>(),
@@ -20,15 +24,17 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
     Viewer: function (
       _canvas: HTMLCanvasElement,
       _select: unknown,
-      _marker: unknown,
+      marker: (position: { x: number; y: number; visible: boolean }) => void,
       options: { onOverlay?: (overlay: { box: []; gizmo: [] }) => void },
     ) {
+      viewerMocks.onMarker(marker)
       viewerMocks.onOverlay(options)
       return new Proxy(
         {},
         {
           get: (_, key) => {
             if (key === 'setBuckling') return viewerMocks.setBuckling
+            if (key === 'setField') return viewerMocks.setField
             if (key === 'setDeformation') return viewerMocks.setDeformation
             if (key === 'setHighlight') return viewerMocks.setHighlight
             return vi.fn<() => void>()
@@ -54,10 +60,69 @@ afterEach(() => {
   apps.length = 0
   styles.length = 0
   document.body.replaceChildren()
+  viewerMocks.onMarker.mockReset()
   viewerMocks.setBuckling.mockClear()
+  viewerMocks.setField.mockClear()
   viewerMocks.setDeformation.mockClear()
   viewerMocks.setHighlight.mockClear()
   viewerMocks.onOverlay.mockReset()
+})
+
+function stressResult(maxVonMises: number): Result {
+  return {
+    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) },
+    fields: {
+      displacement: new Float32Array(3),
+      deformation: new Float32Array(1),
+      stress: new Float32Array([maxVonMises]),
+    },
+    nodePositions: new Float32Array(3),
+    volumeDisplacement: new Float32Array(3),
+    minSafetyFactor: 0.5,
+    minSafetyFactorAt: [0, 0, 0],
+    minSafetyFactorNode: 0,
+    minSafetyStress: maxVonMises,
+    maxDeformationAt: [0, 0, 0],
+    maxDeformationNode: 0,
+    maxVonMises,
+    maxDeformation: 3,
+    loadFraction: 1,
+    maxStrain: 0,
+    maxPlasticStrain: 0,
+    openFaces: new Uint32Array(),
+  } as Result
+}
+
+it('caps the stress colour range and legend without changing the maximum marker', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.result = stressResult(90)
+  p.strengthXY = 45
+  p.step = 4
+  p.bands = 5
+  viewerMocks.onMarker.mockImplementation((marker) => marker({ x: 10, y: 20, visible: true }))
+
+  const host = document.createElement('div')
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(host)
+  await nextTick()
+
+  expect(viewerMocks.setField).toHaveBeenLastCalledWith('stress', 45)
+  expect(host.querySelector('.ends')!.textContent).toBe('0≥ 45')
+  expect(host.querySelector('.marker-label')!.textContent).toBe('SF 0.5, 90 MPa')
+
+  p.bands = 0
+  await nextTick()
+  expect(host.querySelector('.ends')!.textContent).toBe('022.5≥ 45')
+
+  p.strengthXY = 100
+  await nextTick()
+  expect(viewerMocks.setField).toHaveBeenLastCalledWith('stress', 90)
+  expect(host.querySelector('.ends')!.textContent).toBe('04590')
+  expect(host.querySelector('.marker-label')!.textContent).toBe('SF 0.5, 90 MPa')
 })
 
 it('shows the normalized phi legend only for an available buckling mode', async () => {

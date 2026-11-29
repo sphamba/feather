@@ -27,7 +27,7 @@ const displayedMesh = computed(() =>
 )
 const field = computed(() => p.field as ResultField)
 const maximum = computed(() => {
-  if (field.value === 'stress') return result.value?.maxVonMises ?? 0
+  if (field.value === 'stress') return Math.min(result.value?.maxVonMises ?? 0, p.strengthXY)
   if (field.value === 'deformation') return result.value?.maxDeformation ?? 0
   return result.value?.maxPlasticStrain ?? 0
 })
@@ -40,6 +40,12 @@ const bucklingMaximum = computed(() => {
   const diagonal = Math.hypot(...lo.map((value, axis) => hi[axis]! - value))
   return normalizedBucklingMode(buckling, mode, diagonal)?.max ?? null
 })
+const stressCapped = computed(
+  () =>
+    bucklingMaximum.value === null &&
+    field.value === 'stress' &&
+    (result.value?.maxVonMises ?? 0) > p.strengthXY,
+)
 const legendMaximum = computed(
   () =>
     bucklingMaximum.value ??
@@ -193,6 +199,7 @@ watch(
     [
       p.step,
       p.result,
+      p.strengthXY,
       p.field,
       p.bands,
       p.scale,
@@ -296,7 +303,7 @@ function drop(e: DragEvent) {
       <div class="ramp" :style="{ background: ramp }" />
       <div class="ends">
         <span>0</span><span v-if="!p.bands">{{ fmt(legendMaximum / 2) }}</span
-        ><span>{{ fmt(legendMaximum) }}</span>
+        ><span>{{ stressCapped ? '≥ ' : '' }}{{ fmt(legendMaximum) }}</span>
       </div>
     </div>
   </section>
