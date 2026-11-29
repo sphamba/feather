@@ -138,5 +138,6 @@ fn bracket_plastic_api_wall_times() {
         assert!(solution.max_deformation() > 0.0);
         assert!(solution.max_von_mises() > 0.0);
         assert!(solution.max_plastic_strain() > 0.0);
+        assert!(solution.permanent_displacement().is_some());
     }
 }

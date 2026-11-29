@@ -1365,7 +1365,8 @@ pub fn solve_nonlinear(
             .sum::<f64>()
             .sqrt()
     };
-    let displacement_tolerance = 1e-6 * diagonal.max(f64::MIN_POSITIVE);
+    let displacement_tolerance =
+        if plasticity { 1e-5 } else { 1e-6 } * diagonal.max(f64::MIN_POSITIVE);
     let (full_pressure, full_moment) = if large_rotation || large_strain {
         (
             follower_pressure_vector(nodes, faces, face_ids, loads, 1.0),
@@ -1388,10 +1389,14 @@ pub fn solve_nonlinear(
     let mut cached: Option<NonlinearSolution> = None;
     let mut load_fraction = 0.0_f64;
     let mut step_size = 0.2_f64;
+    let mut last_increment = Vec::new();
+    let mut last_step_size = 0.0_f64;
     let mut step_number = 0;
     let mut stopped = false;
     let mut outer_iterations: u32;
     let mut permanent = false;
+    let mut permanent_step_size: Option<f64> = None;
+    let mut permanent_steps = 0;
     let mut loaded: Option<NonlinearSolution> = None;
     let report = progress;
     let mut maximum_progress = 0.0_f64;
@@ -1404,7 +1409,7 @@ pub fn solve_nonlinear(
         let mut cuts = 0;
         loop {
             let target = if permanent {
-                0.0
+                permanent_step_size.map_or(0.0, |step| (load_fraction - step).max(0.0))
             } else {
                 (load_fraction + step_size).min(1.0)
             };
@@ -1517,29 +1522,34 @@ pub fn solve_nonlinear(
                         vec![0.0; 3 * nodes.len()]
                     }
                 },
-                |solution| solution.contact.displacement.clone(),
+                |solution| {
+                    let mut displacement = solution.contact.displacement.clone();
+                    if plasticity && !permanent && last_step_size > 0.0 {
+                        let scale = (target - base) / last_step_size;
+                        for (value, increment) in displacement.iter_mut().zip(&last_increment) {
+                            *value += scale * increment;
+                        }
+                    }
+                    displacement
+                },
             );
             let contact = !supports.lift_faces.is_empty();
-            let committed_tet = cached.as_ref().map_or_else(
-                || {
-                    if permanent {
-                        loaded.as_ref().unwrap().tet_history.clone()
-                    } else {
-                        vec![[MaterialHistory::default(); 4]; tets.len()]
-                    }
-                },
-                |solution| solution.tet_history.clone(),
-            );
-            let committed_skin = cached.as_ref().map_or_else(
-                || {
-                    if permanent {
-                        loaded.as_ref().unwrap().skin_history.clone()
-                    } else {
-                        vec![[MaterialHistory::default(); 6]; regions.faces.len()]
-                    }
-                },
-                |solution| solution.skin_history.clone(),
-            );
+            let committed_tet = if permanent {
+                loaded.as_ref().unwrap().tet_history.clone()
+            } else {
+                cached.as_ref().map_or_else(
+                    || vec![[MaterialHistory::default(); 4]; tets.len()],
+                    |solution| solution.tet_history.clone(),
+                )
+            };
+            let committed_skin = if permanent {
+                loaded.as_ref().unwrap().skin_history.clone()
+            } else {
+                cached.as_ref().map_or_else(
+                    || vec![[MaterialHistory::default(); 6]; regions.faces.len()],
+                    |solution| solution.skin_history.clone(),
+                )
+            };
             let active = cached
                 .as_ref()
                 .map(|solution| solution.contact.active.clone())
@@ -1580,7 +1590,16 @@ pub fn solve_nonlinear(
                         let mut initial_residual = None;
                         let mut correction_norm = f64::INFINITY;
                         let mut newton_previous_p = 0.0;
-                        for iteration in 0..=20 {
+                        let mut last_displacement = Vec::new();
+                        let mut last_correction = Vec::new();
+                        let mut last_residual_norm = 0.0;
+                        let mut backtracks = 0;
+                        let newton_limit = if permanent && permanent_step_size.is_none() {
+                            8
+                        } else {
+                            40
+                        };
+                        for iteration in 0..=newton_limit {
                             let current = deformed_nodes(nodes, &displacement);
                             let assembly = assemble_nonlinear(
                                 nodes,
@@ -1634,7 +1653,8 @@ pub fn solve_nonlinear(
                             } else {
                                 external_norm
                             };
-                            let newton_tolerance = 1e-6 * tolerance_norm;
+                            let newton_tolerance =
+                                if plasticity { 1e-5 } else { 1e-6 } * tolerance_norm;
                             if residual_norm <= newton_tolerance
                                 && correction_norm <= displacement_tolerance
                             {
@@ -1647,8 +1667,34 @@ pub fn solve_nonlinear(
                                 );
                                 return Ok((assembly, displacement, reaction, iteration));
                             }
-                            if iteration == 20 {
-                                return Err("Newton did not converge in 20 iterations.".to_string());
+                            if iteration == newton_limit {
+                                return Err(format!(
+                                    "Newton did not converge in {newton_limit} iterations."
+                                ));
+                            }
+                            if (permanent || (plasticity && cached.is_some()))
+                                && !last_correction.is_empty()
+                                && residual_norm
+                                    > if permanent {
+                                        last_residual_norm
+                                    } else {
+                                        2.0 * last_residual_norm
+                                    }
+                            {
+                                if backtracks == 16 {
+                                    return Err(
+                                        "The Newton line search did not converge.".to_string()
+                                    );
+                                }
+                                displacement.copy_from_slice(&last_displacement);
+                                for (value, correction) in
+                                    displacement.iter_mut().zip(&mut last_correction)
+                                {
+                                    *correction *= 0.5;
+                                    *value += *correction;
+                                }
+                                backtracks += 1;
+                                continue;
                             }
                             let first_residual = *initial_residual.get_or_insert(residual_norm);
                             let newton_current_p =
@@ -1714,6 +1760,12 @@ pub fn solve_nonlinear(
                                 return Err(
                                     "The displacement correction is not finite.".to_string()
                                 );
+                            }
+                            if plasticity {
+                                last_displacement.clone_from(&displacement);
+                                last_correction.clone_from(&correction);
+                                last_residual_norm = residual_norm;
+                                backtracks = 0;
                             }
                             for (value, correction) in displacement.iter_mut().zip(correction) {
                                 *value += correction;
@@ -1793,13 +1845,27 @@ pub fn solve_nonlinear(
                         iterations: outer_iterations,
                     };
                     if permanent {
-                        let mut loaded = loaded.take().unwrap();
-                        loaded.permanent_displacement = Some(solution.contact.displacement);
-                        return Ok(loaded);
+                        if target == 0.0 {
+                            let mut loaded = loaded.take().unwrap();
+                            loaded.permanent_displacement = Some(solution.contact.displacement);
+                            return Ok(loaded);
+                        }
+                        permanent_steps += 1;
+                        if permanent_steps == 4 {
+                            let mut loaded = loaded.take().unwrap();
+                            loaded.note =
+                                Some("The permanent deformation is not available.".to_string());
+                            return Ok(loaded);
+                        }
+                        permanent_step_size = Some(load_fraction);
+                        cached = Some(solution);
+                        break;
                     }
                     let remaining = 1.0 - load_fraction;
                     let step = target - base;
-                    if iterations < 5 && remaining > 0.0 {
+                    if plasticity && remaining > 0.0 {
+                        step_size = 0.5_f64.min(remaining);
+                    } else if iterations < 5 && remaining > 0.0 {
                         step_size = (1.5 * step).min(remaining);
                     } else {
                         step_size = step.min(remaining);
@@ -1819,15 +1885,37 @@ pub fn solve_nonlinear(
                         }
                         return Ok(solution);
                     }
+                    if plasticity {
+                        last_increment = solution.contact.displacement.clone();
+                        if let Some(previous) = &cached {
+                            for (value, previous) in last_increment
+                                .iter_mut()
+                                .zip(&previous.contact.displacement)
+                            {
+                                *value -= previous;
+                            }
+                        }
+                        last_step_size = step;
+                    }
                     cached = Some(solution);
                     break;
                 }
                 Err(error) => {
                     if permanent {
-                        let mut loaded = loaded.take().unwrap();
-                        loaded.note =
-                            Some("The permanent deformation is not available.".to_string());
-                        return Ok(loaded);
+                        if stopped || permanent_steps >= 4 || cuts == 2 {
+                            let mut loaded = loaded.take().unwrap();
+                            loaded.note =
+                                Some("The permanent deformation is not available.".to_string());
+                            return Ok(loaded);
+                        }
+                        if permanent_step_size.is_some() {
+                            cuts += 1;
+                            permanent_step_size = Some(0.5 * (load_fraction - target));
+                        } else {
+                            permanent_step_size = Some(0.5 * load_fraction);
+                        }
+                        step_number -= 1;
+                        continue;
                     }
                     if stopped {
                         let mut solution = match cached {
