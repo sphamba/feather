@@ -10,31 +10,6 @@ const active = computed(() => (p.bucklingCheck.running ? p.bucklingCheck : p.sol
 const percent = computed(() => Math.round(active.value.progress * 100))
 const SHORT = ['Part', 'Material', 'Supports', 'Solve', 'Results']
 const STATE_TEXT = { done: 'Done', failed: 'Failed', 'not-done': 'Not done' }
-type StepState = keyof typeof STATE_TEXT
-
-function stepState(i: number): StepState {
-  if (i < 2) return i < p.step ? 'done' : 'not-done'
-  if (i === 2) {
-    if (p.canGo(3)) return 'done'
-    const [, , rigid, fixedFace, ...items] = p.supportChecks
-    if (
-      (p.supports.length > 0 && rigid?.ok === false) ||
-      fixedFace?.ok === false ||
-      items.some((check) => !check.ok)
-    )
-      return 'failed'
-  }
-  if (i === 3) {
-    if (p.meshing || p.solve.running) return 'not-done'
-    if (p.solve.error) return 'failed'
-    return p.result ? 'done' : 'not-done'
-  }
-  if (i === 4) {
-    if (p.solve.error || p.outdated) return 'failed'
-    return p.result ? 'done' : 'not-done'
-  }
-  return 'not-done'
-}
 
 function disabledReason(i: number) {
   if (p.canGo(i)) return undefined
@@ -48,7 +23,7 @@ function disabledReason(i: number) {
 }
 
 function stateText(i: number) {
-  return i === 3 && p.solve.running ? 'In progress' : STATE_TEXT[stepState(i)]
+  return i === 3 && p.solve.running ? 'In progress' : STATE_TEXT[p.stepState(i)]
 }
 </script>
 
@@ -57,7 +32,7 @@ function stateText(i: number) {
     <li
       v-for="(name, i) in STEPS"
       :key="name"
-      :class="[stepState(i), { current: i === p.step }]"
+      :class="[p.stepState(i), { current: i === p.step }]"
       :title="disabledReason(i)"
     >
       <button
@@ -70,8 +45,8 @@ function stateText(i: number) {
         <span class="step-icon">
           <StepIcon :step="i as 0 | 1 | 2 | 3 | 4" />
           <span v-if="i === 3 && p.solve.running" class="badge spinner" aria-hidden="true" />
-          <span v-else-if="stepState(i) === 'done'" class="badge done" aria-hidden="true">✓</span>
-          <span v-else-if="stepState(i) === 'failed'" class="badge failed" aria-hidden="true"
+          <span v-else-if="p.stepState(i) === 'done'" class="badge done" aria-hidden="true">✓</span>
+          <span v-else-if="p.stepState(i) === 'failed'" class="badge failed" aria-hidden="true"
             >×</span
           >
         </span>

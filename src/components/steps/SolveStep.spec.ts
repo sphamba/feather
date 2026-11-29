@@ -76,6 +76,9 @@ it.each(switches)('applies $label without asking when a study exists', async ({ 
     at: [0, 0, 0] as [number, number, number],
   }
   p.study = [entry, { ...entry, tets: 2 }]
+  p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(9) }
+  const study = p.study
+  const buckling = p.buckling
   const input = solveSwitch(host, label)
 
   input.click()
@@ -85,6 +88,8 @@ it.each(switches)('applies $label without asking when a study exists', async ({ 
   expect(askConfirm).not.toHaveBeenCalled()
   expect(input.checked).toBe(true)
   expect(p[state]).toBe(true)
+  expect(p.study).toBe(study)
+  expect(p.buckling).toBe(buckling)
 })
 
 it('includes large rotations in large strain and disables the rotation switch', async () => {

@@ -22,7 +22,7 @@ A part with compression in thin walls or slender columns can buckle at a load be
 | Line    | "Buckling at 4.2× the load." Below 1: in the fail color, "The part buckles before it gets to this load." From 1 to 3: in the warn color, "Real parts buckle at a lower load than this value (small defects). Keep a margin of at least 3." Above 3: in the safe color. With no positive `λ`: "No buckling under this load." |
 | Compare | When `λ` is less than the safety factor, the summary gives buckling as the first failure: "At N× the load, the part buckles first."                                                                                                                                                                                         |
 | Mode    | A new result field "Buckling mode" with a segmented control 1, 2, 3. The viewer shows the mode shape `φ`, normalized to a maximum of 10 % of the bounding box diagonal, with a back and forth animation (respect `prefers-reduced-motion`: a static shape). The color map shows the magnitude of `φ`, with no unit          |
-| Clear   | The buckling result is part of the result: it clears with the result. A refine solve clears it. It is not part of the convergence study                                                                                                                                                                                     |
+| Clear   | The buckling result belongs to the displayed result. It stays during navigation and while a new solve runs. A successful solve clears the old buckling result when the new static result is ready. A failed or stopped solve keeps it. A new STL import clears it with the result. It is not part of the convergence study  |
 
 ## 3. Nonlinear buckling (later)
 
@@ -56,7 +56,7 @@ A part with compression in thin walls or slender columns can buckle at a load be
 - [x] A bar in tension gives no positive `λ`.
 - [x] Twice the load gives half the `λ`.
 - [x] A column with a resting face at the bottom (contact) gives the same `λ` as the fixed case with a bilateral bottom face, within 1 %.
-- [x] Store: `checkBuckling` sets `buckling`. A change of a load keeps it. Navigation from Solve or Results to an earlier step clears it with the result. The summary gives buckling first when `λ` is less than the safety factor.
+- [x] Store: `checkBuckling` sets `buckling`. A change of a load keeps it. Navigation from Solve or Results to an earlier step keeps it with the result and clears only the study. A running solve keeps the old result and buckling data until a new static result is ready. The summary gives buckling first when `λ` is less than the safety factor.
 
 ## 7. Waves
 

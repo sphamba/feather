@@ -929,6 +929,30 @@ export const useProjectStore = defineStore('project', () => {
       (i < 3 || supportChecks.value.every((check) => check.ok)) &&
       (i < 4 || !!result.value))
 
+  function stepState(i: number): 'done' | 'failed' | 'not-done' {
+    if (i < 2) return i < step.value ? 'done' : 'not-done'
+    if (i === 2) {
+      if (canGo(3)) return 'done'
+      const [, , rigid, fixedFace, ...items] = supportChecks.value
+      if (
+        (supports.value.length > 0 && rigid?.ok === false) ||
+        fixedFace?.ok === false ||
+        items.some((check) => !check.ok)
+      )
+        return 'failed'
+    }
+    if (i === 3) {
+      if (meshing.value || solve.running) return 'not-done'
+      if (solve.error) return 'failed'
+      return result.value ? 'done' : 'not-done'
+    }
+    if (i === 4) {
+      if (solve.error || outdated.value) return 'failed'
+      return result.value ? 'done' : 'not-done'
+    }
+    return 'not-done'
+  }
+
   const summaries = computed(() => [
     part.value ? `${part.value.name}, ${sizeMm.value!.map(fmt).join(' × ')} mm` : '',
     `${filament.value}, ${infill.value} %, ${fmt(wallThickness.value)} mm walls`,
@@ -992,7 +1016,8 @@ export const useProjectStore = defineStore('project', () => {
   async function goTo(target: number) {
     if (step.value >= 3 && target < 3) {
       if (studyStarted.value && !(await confirmStudyDelete())) return
-      clearResultAndStudy()
+      study.value = []
+      refinedFrom.value = null
     }
     step.value = target
   }
@@ -1068,7 +1093,16 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function importBytes(name: string, bytes: Uint8Array) {
-    if (studyStarted.value && !(await confirmStudyDelete())) return
+    if (
+      [1, 2, 3, 4].some((i) => stepState(i) === 'done') &&
+      !(await askConfirm({
+        title: 'Replace current part',
+        text: 'All current work will be lost: the part, material edits, supports and loads, mesh, result and convergence study.',
+        confirm: 'Import new part',
+        danger: true,
+      }))
+    )
+      return
     clearResultAndStudy()
     const id = ++importId
     openId.value = null
@@ -1205,7 +1239,6 @@ export const useProjectStore = defineStore('project', () => {
 
   async function runSolve(addToStudy = false) {
     if (!canSolve.value || solve.running || meshing.value || bucklingCheck.running) return
-    clearBuckling()
     const id = ++solveId
     Object.assign(solve, {
       running: true,
@@ -1318,6 +1351,7 @@ export const useProjectStore = defineStore('project', () => {
       const previous = addToStudy ? study.value[study.value.length - 1] : undefined
       const entry = studyEntry(nextResult, previous)
       study.value = addToStudy ? [...study.value, entry] : [entry]
+      clearBuckling()
       result.value = nextResult
       scale.value = input.largeRotation || input.largeStrain || input.plasticity ? 1 : 5
       workerHasResult.value = true
@@ -1362,7 +1396,6 @@ export const useProjectStore = defineStore('project', () => {
       bucklingCheck.running
     )
       return
-    clearBuckling()
     const id = ++meshId
     const oldNodeCount = volumeMesh.value.nodeCount
     step.value = 3
@@ -1574,6 +1607,7 @@ export const useProjectStore = defineStore('project', () => {
     supportChecks,
     canSolve,
     canGo,
+    stepState,
     goTo,
     summaries,
     resultant,

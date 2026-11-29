@@ -449,15 +449,15 @@ The existing `src/components/ConvergenceChart.spec.ts` must pass without an expe
 
 A filament change resets the active values from the preset or the Custom cache. A valid material field edit applies the Custom rules in section 2. Both keep the result, the convergence study, the buckling result and the volume mesh. They do not cancel a running solve or buckling check. The next "Run simulation" uses the active values.
 
-| Action                                                             | Result and study                           | Volume mesh | Confirmation dialog   |
-| ------------------------------------------------------------------ | ------------------------------------------ | ----------- | --------------------- |
-| Pick a preset or Custom                                            | Keep                                       | Keep        | None                  |
-| Valid edit of any of the seven fields                              | Keep                                       | Keep        | None                  |
-| Invalid field edit                                                 | Keep                                       | Keep        | None                  |
-| Change print direction                                             | Recalculate safety on the displayed result | Keep        | None                  |
-| Leave Solve or Results for an earlier step with a started study    | Clear after confirmation                   | Keep        | Existing study dialog |
-| Leave Solve or Results for an earlier step without a started study | Clear                                      | Keep        | None                  |
-| Move between Solve and Results                                     | Keep                                       | Keep        | None                  |
+| Action                                                             | Result and study                            | Volume mesh | Confirmation dialog   |
+| ------------------------------------------------------------------ | ------------------------------------------- | ----------- | --------------------- |
+| Pick a preset or Custom                                            | Keep                                        | Keep        | None                  |
+| Valid edit of any of the seven fields                              | Keep                                        | Keep        | None                  |
+| Invalid field edit                                                 | Keep                                        | Keep        | None                  |
+| Change print direction                                             | Recalculate safety on the displayed result  | Keep        | None                  |
+| Leave Solve or Results for an earlier step with a started study    | Keep result, clear study after confirmation | Keep        | Existing study dialog |
+| Leave Solve or Results for an earlier step without a started study | Keep result, clear study                    | Keep        | None                  |
+| Move between Solve and Results                                     | Keep                                        | Keep        | None                  |
 
 Do not call `confirmStudyDelete` from `editMaterial` or from the filament watch. Do not add a result-clearing action that duplicates `clearResultAndStudy`. The next solve sends the active values and uses the kept mesh.
 

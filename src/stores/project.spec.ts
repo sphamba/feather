@@ -84,6 +84,12 @@ beforeEach(() => {
 })
 
 const cube = () => new Uint8Array(readFileSync('assets/cube_ascii.stl'))
+const replacePartConfirm = {
+  title: 'Replace current part',
+  text: 'All current work will be lost: the part, material edits, supports and loads, mesh, result and convergence study.',
+  confirm: 'Import new part',
+  danger: true,
+}
 const RZ90: Rotation = [0, -1, 0, 1, 0, 0, 0, 0, 1]
 const RX_NEG90: Rotation = [1, 0, 0, 0, 0, 1, 0, -1, 0]
 const generatedMesh = () => ({
@@ -154,6 +160,16 @@ it('imports an STL file and converts the size to mm', async () => {
   p.unit = 'cm'
   expect(p.sizeMm).toEqual([20, 20, 20])
   expect(p.summaries[0]).toBe('cube.stl, 20 × 20 × 20 mm')
+})
+
+it('imports a replacement without a dialog when no step after Part is complete', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+
+  await p.importBytes('new-cube.stl', cube())
+
+  expect(p.part?.name).toBe('new-cube.stl')
+  expect(core.askConfirm).not.toHaveBeenCalled()
 })
 
 it('computes the usage size from vertices after a 45 degree turn', async () => {
@@ -873,6 +889,7 @@ it('edits an open target only in feature mode and clears stale open state', asyn
   p.step = 2
   p.addLoad('pressure', { type: 'face', ids: [1] })
   p.toggleFeatureEditing()
+  core.askConfirm.mockResolvedValueOnce(true)
   await p.importBytes('new-cube.stl', cube())
   expect(p.openId).toBeNull()
   expect(p.editingFeatures).toBe(false)
@@ -929,6 +946,7 @@ it('clears supports and loads when a new STL is loaded', async () => {
   p.simplify = true
   p.simplifyT = 0.5
   p.turn(1, -45)
+  core.askConfirm.mockResolvedValueOnce(true)
   await p.importBytes('new-cube.stl', cube())
   expect(p.rotation).toEqual(identityRotation())
   expect(p.supports).toEqual([])
@@ -1574,6 +1592,7 @@ it('refines with the same setup and keeps the old result until the new solve suc
   const oldResult = p.result
   const oldMesh = p.volumeMesh
   p.buckling = { factors: new Float64Array([2]), modes: new Float32Array([1, 2, 3]) }
+  const buckling = p.buckling
   expect(oldResult?.mesh).toBe(oldMesh)
   const refinedMesh = { ...generatedMesh(), nodeCount: 8 }
   let finishRefine!: (mesh: GeneratedMesh) => void
@@ -1593,8 +1612,8 @@ it('refines with the same setup and keeps the old result until the new solve suc
 
   const request = p.refine()
   expect(p.step).toBe(3)
-  expect(p.buckling).toBeNull()
-  expect(p.bucklingMode).toBeNull()
+  expect(p.buckling).toBe(buckling)
+  expect(p.bucklingMode).toBe(0)
   expect(p.outdated).toBe(true)
   expect(p.result).toBe(oldResult)
   expect(p.volumeMesh).toBe(oldMesh)
@@ -1615,6 +1634,8 @@ it('refines with the same setup and keeps the old result until the new solve suc
   expect(p.result?.mesh).toBe(refinedMesh)
   expect(p.volumeMesh).toBe(refinedMesh)
   expect(p.outdated).toBe(false)
+  expect(p.buckling).toBeNull()
+  expect(p.bucklingMode).toBeNull()
   expect(p.refinedFrom).toBe(4)
   expect(p.step).toBe(4)
   expect(p.study).toHaveLength(2)
@@ -1793,16 +1814,21 @@ it('asks when leaving Results for Material and cancel keeps the step and study',
   expect(p.study).toBe(study)
 })
 
-it('clears the study and changes step when leaving Results is confirmed', async () => {
+it('clears only the study when leaving Results is confirmed', async () => {
   const p = await startedStudy()
+  const result = p.result
+  p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(9) }
+  const buckling = p.buckling
   core.askConfirm.mockResolvedValueOnce(true)
 
   await p.goTo(1)
 
   expect(core.askConfirm).toHaveBeenCalledTimes(1)
   expect(p.step).toBe(1)
-  expect(p.result).toBeNull()
+  expect(p.result).toBe(result)
+  expect(p.buckling).toBe(buckling)
   expect(p.study).toEqual([])
+  expect(p.refinedFrom).toBeNull()
 })
 
 it('moves between Results and Solve without asking or clearing', async () => {
@@ -1822,18 +1848,20 @@ it('moves between Results and Solve without asking or clearing', async () => {
   expect(core.askConfirm).not.toHaveBeenCalled()
 })
 
-it('clears the result, study and buckling when leaving Results for Supports', async () => {
+it('keeps the result and buckling and clears the study when leaving Results for Supports', async () => {
   const p = await readyForSolve()
   core.solvePart.mockResolvedValue(solution())
   await p.runSolve()
+  const result = p.result
   p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(9) }
+  const buckling = p.buckling
 
   await p.goTo(2)
 
   expect(p.step).toBe(2)
-  expect(p.result).toBeNull()
+  expect(p.result).toBe(result)
   expect(p.study).toEqual([])
-  expect(p.buckling).toBeNull()
+  expect(p.buckling).toBe(buckling)
   expect(core.askConfirm).not.toHaveBeenCalled()
 })
 
@@ -1844,7 +1872,44 @@ it('leaves Solve without asking when no study has started', async () => {
   await p.goTo(1)
 
   expect(p.step).toBe(1)
+  expect(p.result).toBeNull()
+  expect(p.study).toEqual([])
   expect(core.askConfirm).not.toHaveBeenCalled()
+})
+
+it('keeps a running solve and its old result during backward navigation', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValueOnce(solution())
+  await p.runSolve()
+  const result = p.result
+  p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(9) }
+  const buckling = p.buckling
+  let finish!: (value: SolutionData) => void
+  core.solvePart.mockImplementationOnce(
+    () =>
+      new Promise<SolutionData>((resolve) => {
+        finish = resolve
+      }),
+  )
+
+  const running = p.runSolve()
+  await vi.waitFor(() => expect(core.solvePart).toHaveBeenCalledTimes(2))
+  expect(p.result).toBe(result)
+  expect(p.buckling).toBe(buckling)
+
+  await p.goTo(2)
+
+  expect(p.step).toBe(2)
+  expect(p.solve.running).toBe(true)
+  expect(core.cancelSolve).not.toHaveBeenCalled()
+  expect(p.result).toBe(result)
+  expect(p.buckling).toBe(buckling)
+  expect(core.askConfirm).not.toHaveBeenCalled()
+
+  finish({ ...solution(), maxDeformation: 8 })
+  await running
+  expect(p.result?.maxDeformation).toBe(8)
+  expect(p.buckling).toBeNull()
 })
 
 it('regenerates the mesh without asking or clearing the result and study', async () => {
@@ -1867,7 +1932,7 @@ it('regenerates the mesh without asking or clearing the result and study', async
   expect(p.study).toBe(study)
 })
 
-it('asks before an STL replacement and leaves core and store untouched on cancel', async () => {
+it('asks before an STL replacement once and leaves core and store untouched on cancel', async () => {
   const p = await startedStudy()
   const part = p.part
   const result = p.result
@@ -1878,12 +1943,29 @@ it('asks before an STL replacement and leaves core and store untouched on cancel
 
   await p.importBytes('replacement.stl', cube())
 
-  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(core.askConfirm).toHaveBeenCalledOnce()
+  expect(core.askConfirm).toHaveBeenCalledWith(replacePartConfirm)
   expect(core.loadStl).not.toHaveBeenCalled()
   expect(p.part).toBe(part)
   expect(p.result).toBe(result)
   expect(p.study).toBe(study)
   expect(p.volumeMesh).toBe(mesh)
+})
+
+it('imports a replacement after one confirmation and clears the old result and study', async () => {
+  const p = await startedStudy()
+  core.askConfirm.mockResolvedValueOnce(true)
+  core.loadStl.mockClear()
+
+  await p.importBytes('replacement.stl', cube())
+
+  expect(core.askConfirm).toHaveBeenCalledOnce()
+  expect(core.askConfirm).toHaveBeenCalledWith(replacePartConfirm)
+  expect(core.loadStl).toHaveBeenCalledOnce()
+  expect(p.part?.name).toBe('replacement.stl')
+  expect(p.result).toBeNull()
+  expect(p.study).toEqual([])
+  expect(p.volumeMesh).toBeNull()
 })
 
 it('simplifies geometry and keeps the old result, its mesh and the study', async () => {
