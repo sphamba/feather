@@ -84,6 +84,21 @@ const p = useProjectStore()
     </p>
   </div>
   <div class="field">
+    <label class="toggle">
+      <input
+        :checked="p.plasticity"
+        type="checkbox"
+        role="switch"
+        @click.prevent="p.setSolveMode('plasticity', !p.plasticity)"
+      />
+      Plasticity
+    </label>
+    <p class="help">
+      Useful for materials that yield and keep a permanent strain. The solve takes about 10 times
+      longer.
+    </p>
+  </div>
+  <div class="field">
     <button
       class="btn go"
       :disabled="!p.canSolve || p.meshing || p.solve.running"

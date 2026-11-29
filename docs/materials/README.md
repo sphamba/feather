@@ -21,9 +21,9 @@ These files give the property ranges of the printed materials, with sources. Eac
 | nu_xy             | -      | 0.36 | 0.35 | 0.38 | 0.40  | 0.37 | 0.49    |
 | nu_z              | -      | 0.36 | 0.32 | 0.38 | 0.40  | 0.33 | 0.49    |
 | G_xz              | MPa    | 920  | 600  | 500  | 340   | 600  | 10      |
-| yield_xy          | MPa    | 45   | 29   | 35   | 40    | 45   | -       |
+| yield_xy          | MPa    | 45   | 29   | 35   | 40    | 45   | 6.75    |
 | yield_z           | MPa    | 24   | 20   | 25   | 22    | 28   | -       |
-| hardening modulus | MPa    | 20   | 50   | 20   | 150   | 200  | -       |
+| hardening modulus | MPa    | 20   | 50   | 20   | 150   | 200  | 5       |
 | tensile_xy        | MPa    | 45   | 31   | 38   | 42    | 52   | 25      |
 | tensile_z         | MPa    | 26   | 21   | 25   | 22    | 30   | 9       |
 | shear strength    | MPa    | 14   | 18   | 14   | 13    | 16   | 5       |
@@ -31,3 +31,5 @@ These files give the property ranges of the printed materials, with sources. Eac
 | K                 | MPa    | -    | -    | -    | -     | -    | 500     |
 
 The nylon values are between the dry and the conditioned values. Moisture decreases the stiffness and the strength of nylon by a large amount (refer to [nylon.md](nylon.md)).
+
+The TPU yield and hardening values are only a low-strain numerical approximation for the optional Plasticity switch. The TPU material has no physical yield point (refer to [tpu.md](tpu.md)).

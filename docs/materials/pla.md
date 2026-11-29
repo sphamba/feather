@@ -119,7 +119,7 @@ Notes:
 | nu_xy             | 0.36  | -      | Measured low value [8]                                   |
 | nu_z              | 0.36  | -      | [8] (no Z data)                                          |
 | G_xz              | 920   | MPa    | Derived: E_z / (2 (1 + nu))                              |
-| yield_xy          | 45    | MPa    | Low half of the printed XY range [2], [3], [5], [7]      |
+| yield_xy          | 45    | MPa    | Rounded measured 0.2 % offset value 45.3 [20]            |
 | yield_z           | 24    | MPa    | Below the printed Z tensile strength [3], [5], [6]       |
 | hardening modulus | 20    | MPa    | Engineering choice: PLA softens after the yield peak     |
 | tensile_xy        | 45    | MPa    | Low half of the printed XY range [2], [3], [5], [7]      |
@@ -149,3 +149,4 @@ The values are conservative because they use the low half of the data sheet rang
 17. Waseem M. et al., "Multi-Response Optimization of Tensile Creep Behavior of PLA 3D Printed Parts Using Categorical Response Surface Methodology", Polymers 12(12):2962, 2020. https://doi.org/10.3390/polym12122962
 18. Slavković V. et al., "Thermo-Mechanical Behavior and Strain Rate Sensitivity of 3D-Printed PLA below the Glass Transition Temperature", Polymers 16(11):1526, 2024. https://doi.org/10.3390/polym16111526
 19. Liparoti S. et al., "Fused Filament Deposition of PLA: The Role of Interlayer Adhesion in the Mechanical Performances", Polymers 13(3):399, 2021. https://doi.org/10.3390/polym13030399
+20. Johnston S.R., Kazancı Z., "Analysis of additively manufactured (3D printed) dual-material auxetic structures under compression", Table 1, printed PLA 0.2 % offset yield. https://pureadmin.qub.ac.uk/ws/portalfiles/portal/225782683/Accepted_Manuscript.pdf

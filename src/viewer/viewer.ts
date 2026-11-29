@@ -686,7 +686,7 @@ export class Viewer {
       gl.bindVertexArray(surface.vaos[0]!)
       for (const [location, data, size] of [
         [3, this.buckling?.displacement ?? fields.displacement, 3],
-        [4, this.buckling?.scalar ?? fields[this.field], 1],
+        [4, this.buckling?.scalar ?? fields[this.field] ?? fields.stress, 1],
       ] as const) {
         const buffer = gl.createBuffer()
         gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
@@ -724,7 +724,7 @@ export class Viewer {
       gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
       gl.bufferData(
         GL.ARRAY_BUFFER,
-        this.buckling?.scalar ?? this.resultFields[field],
+        this.buckling?.scalar ?? this.resultFields[field] ?? this.resultFields.stress,
         GL.DYNAMIC_DRAW,
       )
     }
@@ -745,7 +745,10 @@ export class Viewer {
       const gl = this.gl
       for (const [buffer, data] of [
         [buffers[0], this.buckling?.displacement ?? this.resultFields.displacement],
-        [buffers[1], this.buckling?.scalar ?? this.resultFields[this.field]],
+        [
+          buffers[1],
+          this.buckling?.scalar ?? this.resultFields[this.field] ?? this.resultFields.stress,
+        ],
       ] as const) {
         gl.bindBuffer(GL.ARRAY_BUFFER, buffer!)
         gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
@@ -1250,6 +1253,9 @@ export class Viewer {
         values[node] =
           Math.hypot(...result.volumeDisplacement.subarray(node * 3, node * 3 + 3)) *
           UNITS[this.unit]
+    } else if (this.field === 'plasticStrain') {
+      if (result.volumePlasticStrain)
+        values.set(result.volumePlasticStrain.subarray(0, values.length))
     } else {
       for (let node = 0; node < values.length; node++) {
         const [xx, yy, zz, yz, zx, xy] = result.stressComponents.subarray(node * 6, node * 6 + 6)

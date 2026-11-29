@@ -119,6 +119,7 @@ const solution = (): SolutionData => ({
   loadFraction: 1,
   maxStrain: 0,
   warnings: ['The mesh volume is different from the part volume by 1.2 %.'],
+  maxPlasticStrain: 0,
 })
 
 async function readyForSolve() {
@@ -670,6 +671,7 @@ it('keeps size checks separate and gates later steps on support checks', async (
     loadFraction: 1,
     maxStrain: 0,
     warnings: [],
+    maxPlasticStrain: 0,
     openFaces: new Uint32Array(),
     fields: {
       displacement: new Float32Array(),
@@ -926,6 +928,42 @@ it('uses finite kinematics and true scale for large strain without large rotatio
   expect(p.scale).toBe(1)
 })
 
+it('solves independently with plasticity and maps the plastic strain result', async () => {
+  const p = await readyForSolve()
+  const returned = {
+    ...solution(),
+    plasticStrain: new Float32Array([0, 0.01, 0.02, 0.027]),
+    volumePlasticStrain: new Float32Array([0.027, 0.02, 0.01, 0]),
+    maxPlasticStrain: 0.027,
+  }
+  core.solvePart.mockResolvedValue(returned)
+
+  await p.setSolveMode('plasticity', true)
+  await p.runSolve()
+
+  expect(core.solvePart.mock.calls[0]![0]).toMatchObject({
+    largeRotation: false,
+    largeStrain: false,
+    plasticity: true,
+  })
+  expect(core.solvePart.mock.calls[0]![0].material).toEqual(
+    new Float64Array([2900, 0.36, 1240e-12, 45, 20]),
+  )
+  expect(p.largeRotation).toBe(false)
+  expect(p.largeStrain).toBe(false)
+  expect(p.scale).toBe(1)
+  expect(p.result).toMatchObject({
+    maxPlasticStrain: 0.027,
+    volumePlasticStrain: returned.volumePlasticStrain,
+  })
+  expect(p.result!.fields.plasticStrain).toBe(returned.plasticStrain)
+
+  p.field = 'plasticStrain'
+  p.plasticity = false
+  expect(p.result).toBeNull()
+  expect(p.field).toBe('stress')
+})
+
 it('checks buckling, gives an earlier buckling failure first and clears on a load change', async () => {
   const p = await readyForSolve()
   core.solvePart.mockResolvedValue(solution())
@@ -1086,7 +1124,7 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(p).not.toHaveProperty('pattern')
   expect(p.summaries[1]).toBe('PETG, 35 %, 2 mm walls')
   expect(p.details[1]).toContainEqual(['Infill', '35 %'])
-  expect(input.material).toEqual(new Float64Array([1600, 0.38, 1270e-12]))
+  expect(input.material).toEqual(new Float64Array([1600, 0.38, 1270e-12, 35, 20]))
   for (const [axis, value] of [9810, 0, 0].entries()) expect(input.gravity[axis]).toBeCloseTo(value)
   expect(input.fixedFaces).toEqual(new Uint32Array([0]))
   expect(input.fixedEdges).toEqual(new Uint32Array([2]))
@@ -1168,6 +1206,7 @@ it('computes layer and material failure from axial tension', () => {
     loadFraction: 1,
     maxStrain: 0,
     warnings: [],
+    maxPlasticStrain: 0,
     openFaces: new Uint32Array(),
     fields: {
       displacement: new Float32Array(),
@@ -1251,6 +1290,7 @@ it('uses the tet deformation gradient for infill failure at a wall', () => {
     loadFraction: 1,
     maxStrain: 0,
     warnings: [],
+    maxPlasticStrain: 0,
     openFaces: new Uint32Array(),
     deformationGradients: new Float32Array([0, 0, 1, 0, 1, 0, -1, 0, 0]),
     coreDeformationGradients: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]),
@@ -1506,7 +1546,7 @@ it('clears the result and study without asking when a parameter changes', async 
   expect(core.askConfirm).not.toHaveBeenCalled()
 })
 
-it.each(['largeRotation', 'largeStrain'] as const)(
+it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
   'keeps the %s value and study when changing it from Solve is cancelled',
   async (mode) => {
     const p = await startedStudy()
@@ -1530,7 +1570,7 @@ it.each(['largeRotation', 'largeStrain'] as const)(
   },
 )
 
-it.each(['largeRotation', 'largeStrain'] as const)(
+it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
   'clears the study and sets %s when changing it from Solve is confirmed',
   async (mode) => {
     const p = await startedStudy()

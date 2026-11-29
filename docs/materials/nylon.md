@@ -117,7 +117,7 @@ Notes:
 | nu_xy             | 0.40  | -      | [14], [2]                                                                                             |
 | nu_z              | 0.40  | -      | [14], [2]                                                                                             |
 | G_xz              | 340   | MPa    | Derived: E_z / (2 (1 + nu))                                                                           |
-| yield_xy          | 40    | MPa    | Low range of the printed and conditioned values [3], [6], [9]                                         |
+| yield_xy          | 40    | MPa    | Representative printed value. Measured 0.2 % offset values include 34.4 [23]                          |
 | yield_z           | 22    | MPa    | 0.55 of yield_xy. The measured Z/XY strength ratio is 0.27 to 0.72 [1], [15]                          |
 | hardening modulus | 150   | MPa    | Derived from [1], reduced because the dry material necks and softens                                  |
 | tensile_xy        | 42    | MPa    | Between the conditioned 33.2 MPa and the dry 61.4 MPa [1], [16]                                       |
@@ -150,3 +150,4 @@ The values are conservative because they use the low half of the dry ranges, the
 20. Gong R., Wang X., Zhang Y., Wu H., "Influence of Filament Moisture on 3D Printing Nylon", Technologies 13(8):376, 2025. https://doi.org/10.3390/technologies13080376
 21. Yankin A. et al., "Optimization of Fatigue Performance of FDM ABS and Nylon Printed Parts", Micromachines 14(2):304, 2023. https://doi.org/10.3390/mi14020304
 22. Costanzo A. et al., "Fused Deposition Modeling of Polyamides: Crystallization and Weld Formation", Polymers 12(12):2980, 2020. https://doi.org/10.3390/polym12122980
+23. Johnston S.R., Kazancı Z., "Analysis of additively manufactured (3D printed) dual-material auxetic structures under compression", Table 1, printed Nylon 0.2 % offset yield. https://pureadmin.qub.ac.uk/ws/portalfiles/portal/225782683/Accepted_Manuscript.pdf

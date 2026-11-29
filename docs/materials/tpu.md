@@ -156,21 +156,22 @@ Notes:
 
 ## 6. Recommended preset values
 
-| Parameter                            | Value                                  | Unit   | Basis                                                                                                                                                      |
-| ------------------------------------ | -------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| density                              | 1220                                   | kg/m^3 | [2], [6], [8]                                                                                                                                              |
-| model type                           | hyperelastic, compressible neo-Hookean | -      | PLAN.md section 12.3                                                                                                                                       |
-| mu                                   | 10                                     | MPa    | Published fit for a printed 95A TPU, mu = 9.70 MPa [20]. Rounded.                                                                                          |
-| K                                    | 500                                    | MPa    | Below the measured 807.8 MPa of a printed 80A part [26] and the 1250 MPa assigned to a bulk 95A [25]. Printed TPU has voids, thus it is more compressible. |
-| E_xy                                 | 30                                     | MPa    | Derived: 3 mu.                                                                                                                                             |
-| E_z                                  | 24                                     | MPa    | Derived: 0.8 E_xy, from the measured ratio 0.75 to 0.85 [2], [5], [34].                                                                                    |
-| nu_xy                                | 0.49                                   | -      | Derived from mu and K.                                                                                                                                     |
-| nu_z                                 | 0.49                                   | -      | Derived from mu and K.                                                                                                                                     |
-| G_xz                                 | 10                                     | MPa    | Equal to mu for an isotropic neo-Hookean material.                                                                                                         |
-| yield_xy, yield_z, hardening modulus | Not applicable                         | MPa    | TPU has no yield. Use the hyperelastic model.                                                                                                              |
-| tensile_xy                           | 25                                     | MPa    | Low range of the printed data [5], [8], [2].                                                                                                               |
-| tensile_z                            | 9                                      | MPa    | Between the UltiMaker 6.4 MPa [5] and the Ultrafuse 12.2 MPa [4].                                                                                          |
-| shear strength                       | 5                                      | MPa    | Derived: tensile_z / sqrt(3). No measured data.                                                                                                            |
+| Parameter         | Value                                  | Unit   | Basis                                                                                                                                                      |
+| ----------------- | -------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| density           | 1220                                   | kg/m^3 | [2], [6], [8]                                                                                                                                              |
+| model type        | hyperelastic, compressible neo-Hookean | -      | PLAN.md section 12.3                                                                                                                                       |
+| mu                | 10                                     | MPa    | Published fit for a printed 95A TPU, mu = 9.70 MPa [20]. Rounded.                                                                                          |
+| K                 | 500                                    | MPa    | Below the measured 807.8 MPa of a printed 80A part [26] and the 1250 MPa assigned to a bulk 95A [25]. Printed TPU has voids, thus it is more compressible. |
+| E_xy              | 30                                     | MPa    | Derived: 3 mu.                                                                                                                                             |
+| E_z               | 24                                     | MPa    | Derived: 0.8 E_xy, from the measured ratio 0.75 to 0.85 [2], [5], [34].                                                                                    |
+| nu_xy             | 0.49                                   | -      | Derived from mu and K.                                                                                                                                     |
+| nu_z              | 0.49                                   | -      | Derived from mu and K.                                                                                                                                     |
+| G_xz              | 10                                     | MPa    | Equal to mu for an isotropic neo-Hookean material.                                                                                                         |
+| yield_xy, yield_z | 6.75                                   | MPa    | Formal 0.2 % offset intersection for the optional Plasticity switch [36]. This is a low-strain numerical approximation, not a physical yield point.        |
+| hardening modulus | 5                                      | MPa    | Numerical approximation for the optional Plasticity switch, based on the low-strain curve of [36]. It is not measured plastic hardening.                   |
+| tensile_xy        | 25                                     | MPa    | Low range of the printed data [5], [8], [2].                                                                                                               |
+| tensile_z         | 9                                      | MPa    | Between the UltiMaker 6.4 MPa [5] and the Ultrafuse 12.2 MPa [4].                                                                                          |
+| shear strength    | 5                                      | MPa    | Derived: tensile_z / sqrt(3). No measured data.                                                                                                            |
 
 The values are conservative because mu and tensile_z come from the low half of the measured ranges, K is well below the measured bulk modulus, and the Z direction controls the shear strength.
 
@@ -211,3 +212,4 @@ The values are conservative because mu and tensile_z come from the low half of t
 33. Ursini C., Collini L., "Fused Deposition Modeling of a TPU: Mechanical Behaviour and Additive Manufacturing", Materials 14(19):5645, 2021. https://pmc.ncbi.nlm.nih.gov/articles/PMC8510261/
 34. Adrover-Monserrat B. et al., "Anisotropy of FFF printed TPU", Polymer 282:126241, 2023. https://doi.org/10.1016/j.polymer.2023.126241
 35. Bruère V., Lion A. et al., "Mechanical behaviour and relaxation of FFF printed Filaflex 70A", Progress in Additive Manufacturing, 2023. https://doi.org/10.1007/s40964-023-00418-7
+36. Mian A. et al., "An Insight into the Characteristics of 3D Printed Polymer Materials for Orthoses Applications", Polymers 16(3):403, 2024, formal TPU 0.2 % offset intersection 6.75 MPa. https://doi.org/10.3390/polym16030403

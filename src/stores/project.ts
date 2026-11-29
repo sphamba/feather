@@ -43,6 +43,9 @@ export const FILAMENTS = [
     E: 2900,
     nu: 0.36,
     density: 1240,
+    yield: 45,
+    hardening: 20,
+    plasticitySource: 'docs/materials/pla.md section 6',
     strengthXY: 51,
     strengthZ: 17,
     source: 'Prusament PLA TDS v1.1',
@@ -54,6 +57,9 @@ export const FILAMENTS = [
     E: 1600,
     nu: 0.38,
     density: 1270,
+    yield: 35,
+    hardening: 20,
+    plasticitySource: 'docs/materials/petg.md section 6',
     strengthXY: 47,
     strengthZ: 18,
     source: 'Prusament PETG TDS v1.1',
@@ -65,6 +71,9 @@ export const FILAMENTS = [
     E: 1900,
     nu: 0.35,
     density: 1040,
+    yield: 29,
+    hardening: 50,
+    plasticitySource: 'docs/materials/abs.md section 6',
     strengthXY: 33,
     strengthZ: 28,
     source: 'Bambu Lab ABS TDS v3.0',
@@ -76,6 +85,9 @@ export const FILAMENTS = [
     E: 1200,
     nu: 0.4,
     density: 1040,
+    yield: 40,
+    hardening: 150,
+    plasticitySource: 'docs/materials/nylon.md section 6',
     strengthXY: 78,
     strengthZ: 45.8,
     source: 'Polymaker PolyMide CoPA TDS v5.4, dry',
@@ -87,6 +99,9 @@ export const FILAMENTS = [
     E: 2000,
     nu: 0.37,
     density: 1200,
+    yield: 45,
+    hardening: 200,
+    plasticitySource: 'docs/materials/pc.md section 6',
     strengthXY: 53.44,
     strengthZ: 41.43,
     source: 'Polymaker PolyMax PC TDS v5.5',
@@ -98,6 +113,9 @@ export const FILAMENTS = [
     E: 30,
     nu: 0.49,
     density: 1220,
+    yield: 6.75,
+    hardening: 5,
+    plasticitySource: 'docs/materials/tpu.md section 6, low-strain approximation',
     strengthXY: 29.6,
     strengthZ: 23.2,
     source: 'Bambu Lab TPU 95A TDS v2.0, dry',
@@ -163,6 +181,7 @@ export interface ResultFields {
   displacement: Float32Array
   deformation: Float32Array
   stress: Float32Array
+  plasticStrain?: Float32Array
 }
 export interface StudyEntry {
   tets: number
@@ -197,7 +216,9 @@ export interface Result {
   note?: string
   warnings: string[]
   maxStrain: number
+  maxPlasticStrain: number
   openFaces: Uint32Array
+  volumePlasticStrain?: Float32Array
   deformationGradients?: Float32Array
   coreDeformationGradients?: Float32Array
   fields: ResultFields
@@ -632,6 +653,7 @@ function makeSolveInput(
   infill: number,
   largeRotation: boolean,
   largeStrain: boolean,
+  plasticity: boolean,
 ): SolveInput {
   const supportIds = (kind: SupportKind, type: SupportTarget['type']) =>
     new Uint32Array(
@@ -659,7 +681,13 @@ function makeSolveInput(
     }
   }
   return {
-    material: new Float64Array([material.E, material.nu, material.density * 1e-12]),
+    material: new Float64Array([
+      material.E,
+      material.nu,
+      material.density * 1e-12,
+      material.yield,
+      material.hardening,
+    ]),
     gravity: new Float64Array(selfWeight ? usageToPart([0, 0, -9810], rotation) : [0, 0, 0]),
     scale: UNITS[unit],
     fixedFaces: supportIds('fixed', 'face'),
@@ -674,6 +702,7 @@ function makeSolveInput(
     infill,
     largeRotation: largeRotation || largeStrain,
     largeStrain,
+    plasticity,
   }
 }
 
@@ -712,6 +741,7 @@ export const useProjectStore = defineStore('project', () => {
   const selfWeight = ref(false)
   const largeRotation = ref(false)
   const largeStrain = ref(false)
+  const plasticity = ref(false)
   let nextId = 1
   let importId = 0
   let simplifyId = 0
@@ -1233,6 +1263,7 @@ export const useProjectStore = defineStore('project', () => {
         infill.value / 100,
         largeRotation.value,
         largeStrain.value,
+        plasticity.value,
       )
       const solution = await solvePart(input, (stage, iteration, _residual, p) => {
         if (id !== solveId) return
@@ -1280,15 +1311,18 @@ export const useProjectStore = defineStore('project', () => {
         maxVonMisesAt: at(solution.maxVonMisesAt),
         loadFraction: solution.loadFraction,
         maxStrain: solution.maxStrain,
+        maxPlasticStrain: solution.maxPlasticStrain,
         note: solution.note,
         warnings: solution.warnings,
         openFaces: solution.openFaces,
+        volumePlasticStrain: solution.volumePlasticStrain,
         deformationGradients: solution.deformationGradients,
         coreDeformationGradients: solution.coreDeformationGradients,
         fields: {
           displacement,
           deformation: solution.deformation,
           stress: solution.stress,
+          plasticStrain: solution.plasticStrain,
         },
       }
       const nextResult = markRaw(
@@ -1304,7 +1338,7 @@ export const useProjectStore = defineStore('project', () => {
       const entry = studyEntry(nextResult, previous)
       study.value = addToStudy ? [...study.value, entry] : [entry]
       result.value = nextResult
-      scale.value = input.largeRotation || input.largeStrain ? 1 : 5
+      scale.value = input.largeRotation || input.largeStrain || input.plasticity ? 1 : 5
       workerHasResult.value = true
       Object.assign(solve, { progress: 1, stage: 'Done' })
       outdated.value = false
@@ -1320,8 +1354,11 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
-  async function setSolveMode(mode: 'largeRotation' | 'largeStrain', value: boolean) {
-    const target = mode === 'largeRotation' ? largeRotation : largeStrain
+  async function setSolveMode(
+    mode: 'largeRotation' | 'largeStrain' | 'plasticity',
+    value: boolean,
+  ) {
+    const target = { largeRotation, largeStrain, plasticity }[mode]
     if (value === target.value) return
     if (studyStarted.value) {
       if (!(await confirmStudyDelete())) return
@@ -1425,6 +1462,7 @@ export const useProjectStore = defineStore('project', () => {
   watch(
     result,
     (value, previous) => {
+      if (field.value === 'plasticStrain' && !value?.fields.plasticStrain) field.value = 'stress'
       const box = resultBounds(value)
       if (!box) return
       const oldBox = resultBounds(previous)
@@ -1512,6 +1550,7 @@ export const useProjectStore = defineStore('project', () => {
       selfWeight,
       largeRotation,
       largeStrain,
+      plasticity,
     ],
     () => clearResultAndStudy(),
     {
@@ -1547,6 +1586,7 @@ export const useProjectStore = defineStore('project', () => {
     selfWeight,
     largeRotation,
     largeStrain,
+    plasticity,
     volumeMesh,
     meshing,
     meshStage,

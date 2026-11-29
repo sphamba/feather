@@ -64,6 +64,7 @@ it('shows the normalized phi legend only for an available buckling mode', async 
       displacement: new Float32Array(3),
       deformation: new Float32Array(1),
       stress: new Float32Array(1),
+      plasticStrain: new Float32Array([0.05]),
     },
     nodePositions: new Float32Array(3),
     volumeDisplacement: new Float32Array(3),
@@ -73,6 +74,7 @@ it('shows the normalized phi legend only for an available buckling mode', async 
     maxDeformationNode: 0,
     maxVonMises: 40,
     maxDeformation: 3,
+    maxPlasticStrain: 0.24,
     loadFraction: 1,
     maxStrain: 0,
     openFaces: new Uint32Array(),
@@ -112,6 +114,11 @@ it('shows the normalized phi legend only for an available buckling mode', async 
   await nextTick()
   expect(host.querySelector('.legend b')!.textContent).toBe('Deformation (mm)')
   expect(host.querySelector('.ends')!.textContent).toBe('01.53')
+
+  p.field = 'plasticStrain'
+  await nextTick()
+  expect(host.querySelector('.legend b')!.textContent).toBe('Plastic strain')
+  expect(host.querySelector('.ends')!.textContent).toBe('00.10.2')
 })
 
 it('matches the hovered force text before an open card with the same target', async () => {
@@ -176,7 +183,7 @@ it('matches the hovered force text before an open card with the same target', as
   )
 })
 
-it.each(['largeRotation', 'largeStrain'] as const)(
+it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
   'passes the selected scale directly to the viewer for %s',
   async (mode) => {
     const pinia = createPinia()

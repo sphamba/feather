@@ -27,6 +27,12 @@ const ready = loadCore<Wasm>(
 )
 let currentPart: Part | undefined
 
+type PlasticSolution = Solution & {
+  readonly plasticStrain?: Float32Array
+  readonly volumePlasticStrain?: Float32Array
+  readonly maxPlasticStrain: number
+}
+
 type Request = (
   | { type: 'load'; bytes: Uint8Array }
   | { type: 'simplify'; size: number }
@@ -37,12 +43,15 @@ type Request = (
 ) & { id: number }
 
 function toSolution(solution: Solution): SolutionData {
+  const plastic = solution as PlasticSolution
   try {
     return {
       displacement: solution.displacement,
       volumeDisplacement: solution.volumeDisplacement,
       deformation: solution.deformation,
       stress: solution.stress,
+      plasticStrain: plastic.plasticStrain,
+      volumePlasticStrain: plastic.volumePlasticStrain,
       stressComponents: solution.stressComponents,
       coreStressComponents: solution.coreStressComponents,
       nodeRegions: solution.nodeRegions,
@@ -55,6 +64,7 @@ function toSolution(solution: Solution): SolutionData {
       openFaces: solution.openFaces,
       loadFraction: solution.loadFraction,
       maxStrain: solution.maxStrain,
+      maxPlasticStrain: plastic.maxPlasticStrain,
       note: solution.note,
       warnings: solution.warnings,
       deformationGradients: solution.deformationGradients,
@@ -109,7 +119,9 @@ async function handle(request: Request) {
     if (request.type === 'solve') {
       if (!currentPart) throw new Error('Import a part before you solve it.')
       const sharedStop =
-        request.largeRotation || request.largeStrain ? request.sharedStop : undefined
+        request.largeRotation || request.largeStrain || request.plasticity
+          ? request.sharedStop
+          : undefined
       self.postMessage(
         {
           id: request.id,
@@ -142,6 +154,7 @@ async function handle(request: Request) {
             request.infill,
             request.largeRotation ?? false,
             request.largeStrain ?? false,
+            request.plasticity ?? false,
           ]),
         ),
       }

@@ -26,9 +26,11 @@ const displayedMesh = computed(() =>
   p.step === 4 && result.value ? result.value.mesh : p.volumeMesh,
 )
 const field = computed(() => p.field as ResultField)
-const maximum = computed(() =>
-  field.value === 'stress' ? (result.value?.maxVonMises ?? 0) : (result.value?.maxDeformation ?? 0),
-)
+const maximum = computed(() => {
+  if (field.value === 'stress') return result.value?.maxVonMises ?? 0
+  if (field.value === 'deformation') return result.value?.maxDeformation ?? 0
+  return result.value?.maxPlasticStrain ?? 0
+})
 const bucklingMaximum = computed(() => {
   const buckling = p.buckling
   const mode = p.bucklingMode
@@ -44,14 +46,16 @@ const legendLabel = computed(() =>
     ? 'Buckling mode |φ|'
     : field.value === 'stress'
       ? 'Von Mises stress (MPa)'
-      : 'Deformation (mm)',
+      : field.value === 'deformation'
+        ? 'Deformation (mm)'
+        : 'Plastic strain',
 )
 const ramp = computed(() => resultGradient(field.value, p.bands))
 const markerText = computed(() => (result.value ? safetyMarkerLabel(result.value) : ''))
 const currentDeformation = computed(() => {
   const value = result.value
   return value?.fields
-    ? p.largeRotation || p.largeStrain
+    ? p.largeRotation || p.largeStrain || p.plasticity
       ? p.scale
       : deformationScale(value.mesh.positions, value.fields.displacement, p.scale)
     : 0
@@ -78,9 +82,11 @@ function updateResults() {
   viewer?.setDeformation(currentDeformation.value)
   viewer?.setSlice(p.step === 4 && value?.fields ? p.slice : null, value, p.rotation)
   viewer?.setResultMarker(
-    field.value === 'stress'
-      ? resultPoint(value, value.minSafetyFactorAt, value.minSafetyFactorNode)
-      : resultPoint(value, value.maxDeformationAt, value.maxDeformationNode),
+    field.value === 'plasticStrain'
+      ? null
+      : field.value === 'stress'
+        ? resultPoint(value, value.minSafetyFactorAt, value.minSafetyFactorNode)
+        : resultPoint(value, value.maxDeformationAt, value.maxDeformationNode),
   )
 }
 
@@ -189,6 +195,7 @@ watch(
       p.scale,
       p.largeRotation,
       p.largeStrain,
+      p.plasticity,
       p.volumeMesh,
       p.rotation,
       p.slice.on,

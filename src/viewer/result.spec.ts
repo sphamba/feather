@@ -15,6 +15,7 @@ describe('resultColorMap', () => {
   it.each([
     ['stress', [13, 8, 135], [240, 249, 33]],
     ['deformation', [13, 8, 135], [240, 249, 33]],
+    ['plasticStrain', [13, 8, 135], [240, 249, 33]],
   ] as [ResultField, number[], number[]][])(
     'uses the legend colors for %s',
     (field, first, last) => {

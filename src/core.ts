@@ -18,6 +18,7 @@ export interface SolveInput {
   infill: number
   largeRotation?: boolean
   largeStrain?: boolean
+  plasticity?: boolean
 }
 
 export interface BucklingData {
@@ -30,6 +31,8 @@ export interface SolutionData {
   volumeDisplacement: Float32Array
   deformation: Float32Array
   stress: Float32Array
+  plasticStrain?: Float32Array
+  volumePlasticStrain?: Float32Array
   stressComponents: Float32Array
   coreStressComponents?: Float32Array
   nodeRegions: Uint8Array
@@ -42,6 +45,7 @@ export interface SolutionData {
   openFaces: Uint32Array
   loadFraction: number
   maxStrain: number
+  maxPlasticStrain: number
   note?: string
   warnings: string[]
   deformationGradients?: Float32Array
@@ -206,7 +210,7 @@ export async function solvePart(
   onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
 ): Promise<SolutionData> {
   const sharedStop =
-    (input.largeRotation || input.largeStrain) &&
+    (input.largeRotation || input.largeStrain || input.plasticity) &&
     globalThis.crossOriginIsolated &&
     typeof SharedArrayBuffer !== 'undefined'
       ? new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))

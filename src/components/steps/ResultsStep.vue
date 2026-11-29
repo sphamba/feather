@@ -26,7 +26,7 @@ function surfaceNormal(
 
 const needsLargeRotation = computed(() => {
   const result = p.result
-  if (p.largeRotation || p.largeStrain || !result) return false
+  if (p.largeRotation || p.largeStrain || p.plasticity || !result) return false
   const size = p.sizeMm
   if (
     size?.length === 3 &&
@@ -101,11 +101,14 @@ const fields = [
 ] as const
 const showFields = computed(() => [
   ...fields,
+  ...(p.plasticity && p.result?.fields.plasticStrain
+    ? [['plasticStrain', 'Plastic strain'] as const]
+    : []),
   ...(hasBucklingMode.value ? [['buckling', 'Buckling'] as const] : []),
 ])
 const showField = computed({
   get: () => (p.bucklingMode === null ? p.field : 'buckling'),
-  set: (value: 'stress' | 'deformation' | 'buckling') => {
+  set: (value: 'stress' | 'deformation' | 'plasticStrain' | 'buckling') => {
     if (value === 'buckling') {
       const selected = bucklingModes.value.find(([mode]) => Number(mode) - 1 === p.bucklingMode)
       const first = selected ?? bucklingModes.value[0]
@@ -206,6 +209,9 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
         role="status"
       >
         The strain is large. The material model is not accurate at this strain.
+      </p>
+      <p v-if="p.result.maxPlasticStrain > 0" class="help" role="status">
+        The part yields. The permanent strain is up to {{ fmt(100 * p.result.maxPlasticStrain) }} %.
       </p>
       <p v-if="p.result.loadFraction < 1" class="help" role="status">
         {{ p.result.note ?? `The result is at ${fmt(p.result.loadFraction * 100)} % of the load` }}

@@ -39,6 +39,17 @@ extern "C" {
 
 type RefineBackup = (Tet10Mesh, Vec<f64>, Vec<f64>, Option<LastSolve>);
 
+fn solve_material(material: &[f64], plasticity: bool) -> Result<[f64; 5], &'static str> {
+    match (material.len(), plasticity) {
+        (3, false) => Ok([material[0], material[1], material[2], 1.0e300, 0.0]),
+        (5, _) => Ok(material.try_into().unwrap()),
+        (3, true) => {
+            Err("Plasticity requires 5 material values: E, nu, density, yield and hardening.")
+        }
+        _ => Err("Material must have 3 values without plasticity or 5 values with plasticity."),
+    }
+}
+
 struct LastSolve {
     matrix: BsrMatrix,
     displacement: Vec<f64>,
@@ -255,6 +266,9 @@ pub struct Solution {
     warnings: Vec<String>,
     deformation_gradients: Vec<f32>,
     core_deformation_gradients: Vec<f32>,
+    plastic_strain: Vec<f32>,
+    volume_plastic_strain: Vec<f32>,
+    max_plastic_strain: f64,
 }
 
 #[wasm_bindgen]
@@ -357,6 +371,21 @@ impl Solution {
     #[wasm_bindgen(getter, js_name = coreDeformationGradients)]
     pub fn core_deformation_gradients(&self) -> Vec<f32> {
         self.core_deformation_gradients.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = plasticStrain)]
+    pub fn plastic_strain(&self) -> Vec<f32> {
+        self.plastic_strain.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = volumePlasticStrain)]
+    pub fn volume_plastic_strain(&self) -> Vec<f32> {
+        self.volume_plastic_strain.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = maxPlasticStrain)]
+    pub fn max_plastic_strain(&self) -> f64 {
+        self.max_plastic_strain
     }
 }
 
@@ -490,17 +519,20 @@ impl Part {
         infill: Option<f64>,
         large_rotation: Option<bool>,
         large_strain: Option<bool>,
+        plasticity: Option<bool>,
     ) -> Result<Solution, JsError> {
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
+        let plasticity = plasticity.unwrap_or(false);
+        let material = solve_material(&material, plasticity).map_err(JsError::new)?;
         if !wall_thickness.is_finite() || wall_thickness < 0.0 {
             return Err(JsError::new("The wall thickness must not be negative."));
         }
         if !infill.is_finite() || !(0.05..=1.0).contains(&infill) {
             return Err(JsError::new("The infill fraction must be from 0.05 to 1."));
         }
-        if material.len() != 3 || gravity.len() != 3 {
-            return Err(JsError::new("Material and gravity must have 3 values."));
+        if gravity.len() != 3 {
+            return Err(JsError::new("Gravity must have 3 values."));
         }
         if !scale.is_finite() || scale <= 0.0 {
             return Err(JsError::new("The unit scale must be positive."));
@@ -634,7 +666,7 @@ impl Part {
         }
         let solid_regions = SkinRegions::solid();
         let active_regions = regions.as_ref().unwrap_or(&solid_regions);
-        let solution = if large_rotation || large_strain {
+        let solution = if large_rotation || large_strain || plasticity {
             crate::fem::nonlinear::solve_nonlinear(
                 &nodes,
                 &fe.tets,
@@ -644,11 +676,19 @@ impl Part {
                 Some(solve_geometry),
                 active_regions,
                 infill,
-                [material[0], material[1], material[2]],
+                [
+                    material[0],
+                    material[1],
+                    material[2],
+                    material[3],
+                    material[4],
+                ],
                 [gravity[0], gravity[1], gravity[2]],
                 &supports,
                 &loads,
+                large_rotation,
                 large_strain,
+                plasticity,
                 &mut progress,
             )
             .map(CompletedSolve::Nonlinear)
@@ -730,6 +770,8 @@ impl Part {
                         contact,
                         tet_quadrature,
                         skin_quadrature,
+                        tet_history: _,
+                        skin_history: _,
                         load_fraction,
                         max_strain,
                         note,
@@ -796,6 +838,7 @@ impl Part {
         let mut surface_displacement = Vec::with_capacity(3 * surface_nodes.len());
         let mut deformation = Vec::with_capacity(surface_nodes.len());
         let mut stress = Vec::with_capacity(surface_nodes.len());
+        let mut plastic_strain = Vec::with_capacity(surface_nodes.len());
         for &surface_node in &surface_nodes {
             let node = surface_node as usize;
             surface_displacement.extend(
@@ -805,7 +848,12 @@ impl Part {
             );
             deformation.push(post.deformation[node] as f32);
             stress.push(post.stress[node] as f32);
+            plastic_strain.push(post.plastic_strain[node] as f32);
         }
+        let max_plastic_strain = post
+            .plastic_strain
+            .iter()
+            .fold(0.0_f64, |maximum, &value| maximum.max(value));
         let volume_displacement = displacement.iter().map(|&value| value as f32).collect();
         self.last_solve = Some(LastSolve {
             matrix,
@@ -861,6 +909,13 @@ impl Part {
                 .flatten()
                 .map(|&value| value as f32)
                 .collect(),
+            plastic_strain,
+            volume_plastic_strain: post
+                .plastic_strain
+                .iter()
+                .map(|&value| value as f32)
+                .collect(),
+            max_plastic_strain,
         })
     }
 
@@ -1184,6 +1239,7 @@ mod tests {
                     Some(0.5),
                     Some(large_rotation),
                     Some(large_strain),
+                    Some(false),
                 )
                 .unwrap();
             assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
@@ -1204,6 +1260,16 @@ mod tests {
             assert_eq!(solution.stress().len(), surface_count);
             assert_eq!(solution.displacement().len(), 3 * surface_count);
             assert_eq!(solution.volume_displacement().len(), 3 * 10);
+            assert_eq!(solution.plastic_strain().len(), surface_count);
+            assert_eq!(solution.volume_plastic_strain().len(), 10);
+            assert!(solution.plastic_strain().iter().all(|&value| value == 0.0));
+            assert!(
+                solution
+                    .volume_plastic_strain()
+                    .iter()
+                    .all(|&value| value == 0.0)
+            );
+            assert_eq!(solution.max_plastic_strain(), 0.0);
             assert!(solution.displacement().iter().all(|v| v.is_finite()));
             assert!(solution.stress().iter().all(|v| v.is_finite()));
             assert!(part.h_e.is_some() && part.epsilon_e.is_some());
@@ -1264,11 +1330,21 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap();
 
         assert!(solution.warnings.is_empty(), "{:?}", solution.warnings);
         assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
+    }
+
+    #[test]
+    fn plasticity_requires_five_material_values() {
+        let error = solve_material(&[2000.0, 0.3, 0.0], true).unwrap_err();
+        let nonplastic = solve_material(&[2000.0, 0.3, 0.0], false).unwrap();
+        assert_eq!(&nonplastic[..3], &[2000.0, 0.3, 0.0]);
+        assert_eq!(nonplastic.len(), 5);
+        assert!(error.contains("Plasticity requires 5 material values"));
     }
 
     #[test]

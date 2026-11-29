@@ -223,10 +223,12 @@ fn solve_with_supports(
         None,
         regions,
         infill,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, 1.0e300, 0.0],
         [0.0; 3],
         supports,
         loads,
+        true,
+        false,
         false,
         progress,
     )
@@ -244,11 +246,13 @@ fn solve_large_strain(mesh: &Mesh, regions: &SkinRegions, loads: &[Load]) -> Non
         None,
         regions,
         infill,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, 1.0e300, 0.0],
         [0.0; 3],
         &supports(),
         loads,
         true,
+        true,
+        false,
         &mut |_, _, _, _| false,
     )
     .unwrap()

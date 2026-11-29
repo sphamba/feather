@@ -30,8 +30,10 @@ it('includes large rotations in large strain and disables the rotation switch', 
 
   const rotations = solveSwitch(host, 'Large rotations')
   const strain = solveSwitch(host, 'Large strain')
+  const plasticity = solveSwitch(host, 'Plasticity')
   expect(rotations.checked).toBe(false)
   expect(strain.checked).toBe(false)
+  expect(plasticity.checked).toBe(false)
 
   p.largeStrain = true
   await nextTick()
@@ -41,8 +43,12 @@ it('includes large rotations in large strain and disables the rotation switch', 
   expect(rotations.parentElement!.nextElementSibling!.textContent).toBe(
     'Large strain includes large rotations.',
   )
+  expect(plasticity.checked).toBe(false)
+  expect(plasticity.disabled).toBe(false)
 
   const setSolveMode = vi.spyOn(p, 'setSolveMode')
   strain.click()
   expect(setSolveMode).toHaveBeenCalledWith('largeStrain', false)
+  plasticity.click()
+  expect(setSolveMode).toHaveBeenCalledWith('plasticity', true)
 })

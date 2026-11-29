@@ -2,7 +2,7 @@ import { bounds } from '@/mesh'
 import { fmt, type Result } from '@/stores/project'
 
 export type { Result, ResultFields } from '@/stores/project'
-export type ResultField = 'stress' | 'deformation'
+export type ResultField = 'stress' | 'deformation' | 'plasticStrain'
 
 export const safetyMarkerLabel = (result: Pick<Result, 'minSafetyFactor' | 'minSafetyStress'>) =>
   `SF ${fmt(result.minSafetyFactor)}, ${fmt(result.minSafetyStress)} MPa`
@@ -43,7 +43,7 @@ const PLASMA = [
   [0.940015, 0.975158, 0.131326],
 ] as const
 
-const STOPS = { stress: PLASMA, deformation: PLASMA }
+const STOPS = { stress: PLASMA, deformation: PLASMA, plasticStrain: PLASMA }
 
 export function resultColorMap(field: ResultField): Uint8Array {
   const stops = STOPS[field]

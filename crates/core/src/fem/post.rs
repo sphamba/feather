@@ -17,6 +17,7 @@ use crate::par::{
 struct TetPost {
     region: usize,
     values: [f64; 4],
+    plastic_values: [f64; 4],
     component_values: [[f64; 4]; 6],
     gradient_values: Option<[[[f64; 4]; 3]; 3]>,
     volume: f64,
@@ -26,6 +27,7 @@ struct TetPost {
 
 struct SkinPost {
     components: [[f64; 6]; 6],
+    plastic_values: [f64; 6],
     gradients: Option<[[[f64; 6]; 3]; 3]>,
     max_von_mises: f64,
     max_von_mises_at: Point,
@@ -66,6 +68,7 @@ pub struct Post {
     pub max_von_mises_at: Point,
     pub deformation_gradients: Vec<[[f64; 3]; 3]>,
     pub core_deformation_gradients: Vec<[[f64; 3]; 3]>,
+    pub plastic_strain: Vec<f64>,
 }
 
 fn tensor_voigt(tensor: [[f64; 3]; 3]) -> [f64; 6] {
@@ -269,6 +272,9 @@ fn post_process_impl(
             });
             let quadrature = tensors.map(von_mises);
             let values = corner_values(quadrature);
+            let plastic_values = corner_values(nonlinear.map_or([0.0; 4], |(states, _)| {
+                states[index].map(|state| state.equivalent_plastic_strain)
+            }));
             let component_values: [[f64; 4]; 6] = std::array::from_fn(|component| {
                 corner_values(tensors.map(|stress| stress[component]))
             });
@@ -302,6 +308,7 @@ fn post_process_impl(
                     .set(TetPost {
                         region: 0,
                         values,
+                        plastic_values,
                         component_values,
                         gradient_values,
                         volume,
@@ -442,6 +449,12 @@ fn post_process_impl(
                     );
                 }
             }
+            let plastic_values = nonlinear.map_or([0.0; 6], |(_, states)| {
+                extrapolate(
+                    states[skin_index].map(|state| state.equivalent_plastic_strain),
+                    &extrapolation,
+                )
+            });
             let component_values: [[f64; 6]; 6] = std::array::from_fn(|component| {
                 extrapolate(
                     std::array::from_fn(|point| tensors[point][component]),
@@ -465,6 +478,7 @@ fn post_process_impl(
                 skin_posts[skin_index]
                     .set(SkinPost {
                         components,
+                        plastic_values,
                         gradients,
                         max_von_mises: maximum.0,
                         max_von_mises_at: maximum.1,
@@ -579,6 +593,34 @@ fn post_process_impl(
         }
     });
 
+    let mut plastic_sums = vec![0.0; nodes.len()];
+    for (tet, post) in tets.iter().zip(&tet_posts) {
+        for corner in 0..4 {
+            plastic_sums[tet[corner] as usize] += post.volume * post.plastic_values[corner];
+        }
+        for (local, &[a, b]) in EDGES.iter().enumerate() {
+            plastic_sums[tet[local + 4] as usize] +=
+                post.volume * 0.5 * (post.plastic_values[a] + post.plastic_values[b]);
+        }
+    }
+    let mut skin_plastic_sums = vec![0.0; nodes.len()];
+    for (face, post) in skin_cells.iter().zip(&skin_posts) {
+        for (local, &node) in face.iter().enumerate() {
+            skin_plastic_sums[node as usize] += post.plastic_values[local];
+        }
+    }
+    let mut plastic_strain = vec![0.0; nodes.len()];
+    for_chunks_mut(&mut plastic_strain, 4096, |start, values| {
+        for (node, value) in values.iter_mut().enumerate() {
+            let node = start + node;
+            if skin_counts[node] > 0 {
+                *value = (skin_plastic_sums[node] / skin_counts[node] as f64).max(0.0);
+            } else if weights[0][node] > 0.0 {
+                *value = (plastic_sums[node] / weights[0][node]).max(0.0);
+            }
+        }
+    });
+
     Post {
         deformation,
         stress,
@@ -591,6 +633,7 @@ fn post_process_impl(
         max_von_mises_at,
         deformation_gradients,
         core_deformation_gradients,
+        plastic_strain,
     }
 }
 

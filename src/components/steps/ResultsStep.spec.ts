@@ -49,12 +49,14 @@ function render(
   overrides: Partial<Result> = {},
   largeRotation = false,
   largeStrain = false,
+  plasticity = false,
 ) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const p = useProjectStore()
   p.largeRotation = largeRotation
   p.largeStrain = largeStrain
+  p.plasticity = plasticity
   p.result = {
     minSafetyFactor: safetyFactor,
     weakestCause,
@@ -172,9 +174,10 @@ it('returns to normal results without deleting buckling data', async () => {
 })
 
 it.each([
-  { largeRotation: false, largeStrain: false, showsAdvice: true },
-  { largeRotation: true, largeStrain: false, showsAdvice: false },
-  { largeRotation: false, largeStrain: true, showsAdvice: false },
+  { largeRotation: false, largeStrain: false, plasticity: false, showsAdvice: true },
+  { largeRotation: true, largeStrain: false, plasticity: false, showsAdvice: false },
+  { largeRotation: false, largeStrain: true, plasticity: false, showsAdvice: false },
+  { largeRotation: false, largeStrain: false, plasticity: true, showsAdvice: false },
 ])('shows large-rotation advice only when both nonlinear modes are off', (modes) => {
   const angle = (10 * Math.PI) / 180
   const host = render(
@@ -196,6 +199,7 @@ it.each([
     },
     modes.largeRotation,
     modes.largeStrain,
+    modes.plasticity,
   )
   const advice = 'The part turns a lot. Solve again with Large rotations for an accurate result.'
   const messages = Array.from(host.querySelectorAll('p'), (p) =>
@@ -230,6 +234,47 @@ it.each([
     p.textContent!.replace(/\s+/g, ' ').trim(),
   )
   expect(messages.includes(note)).toBe(modes.showsNote)
+})
+
+it('shows the plastic strain field and yield note only when they are available', async () => {
+  const fields = {
+    displacement: new Float32Array(3),
+    deformation: new Float32Array(1),
+    stress: new Float32Array(1),
+    plasticStrain: new Float32Array([0.01234]),
+  }
+  const host = render(
+    2.5,
+    'material',
+    false,
+    undefined,
+    { maxPlasticStrain: 0.01234, fields },
+    false,
+    false,
+    true,
+  )
+  const p = useProjectStore()
+  const fieldButtons = () =>
+    Array.from(host.querySelectorAll('[aria-label="Show"] button'), (button) =>
+      button.textContent?.trim(),
+    )
+  expect(fieldButtons()).toEqual(['Stress', 'Deformation', 'Plastic strain'])
+  expect(host.textContent).toContain('The part yields. The permanent strain is up to 1.2 %.')
+
+  Array.from(host.querySelectorAll('[aria-label="Show"] button'))
+    .find((button) => button.textContent?.trim() === 'Plastic strain')!
+    .dispatchEvent(new Event('click'))
+  await nextTick()
+  expect(p.field).toBe('plasticStrain')
+
+  p.result = { ...p.result!, maxPlasticStrain: 0 }
+  await nextTick()
+  expect(host.textContent).not.toContain('The part yields.')
+
+  p.result = { ...p.result!, fields: { ...fields, plasticStrain: undefined } }
+  await nextTick()
+  expect(fieldButtons()).toEqual(['Stress', 'Deformation'])
+  expect(p.field).toBe('stress')
 })
 
 it('shows the load fraction of a partial result', () => {
