@@ -1475,3 +1475,414 @@ node_modules/.bin/vue-tsc --build
 node_modules/.bin/oxlint src/App.vue src/App.spec.ts src/components/StepTimeline.vue src/components/StepTimeline.spec.ts src/components/StepSection.vue src/components/StepSection.spec.ts src/components/StepActions.vue src/components/StepActions.spec.ts
 node_modules/.bin/oxfmt src/App.vue src/App.spec.ts src/components/StepTimeline.vue src/components/StepTimeline.spec.ts src/components/StepSection.vue src/components/StepSection.spec.ts src/components/StepActions.vue src/components/StepActions.spec.ts
 ```
+
+## 13. UI polish
+
+Keep one timeline, one step panel, and one action bar. Reuse the current global control styles and the project store. Do not add a dependency.
+
+| File                                    | Change | Purpose                                                 |
+| --------------------------------------- | ------ | ------------------------------------------------------- |
+| `src/App.vue`                           | Change | Reduce the space above the timeline and polish handle   |
+| `src/components/StepTimeline.vue`       | Change | Reduce the top padding                                  |
+| `src/components/StepActions.vue`        | Change | Make mobile actions smaller with a 40 px minimum target |
+| `src/components/StepSection.vue`        | Change | Keep only the title fixed                               |
+| `src/components/TurnControls.vue`       | Add    | Share the angle input and three turn buttons            |
+| `src/components/steps/PartStep.vue`     | Change | Reuse the turn control and share its slider value rule  |
+| `src/components/steps/MaterialStep.vue` | Change | Add print direction turns below the plate view          |
+| `src/components/steps/SupportsStep.vue` | Change | Put the radius value in a fixed-width output            |
+| `src/components/steps/ResultsStep.vue`  | Change | Put the band count in a fixed-width output              |
+| `src/stores/project.ts`                 | Change | Turn only the print direction in the Material step      |
+| `src/styles.css`                        | Change | Use one fixed-width numeric output rule                 |
+
+### 13.1 Timeline and mobile handle
+
+In `StepTimeline.vue`, change only the top padding. This applies to desktop and mobile.
+
+```css
+.timeline {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 4px 18px 16px;
+}
+```
+
+In `App.vue`, reduce the desktop top padding from 72 px to 64 px.
+
+```css
+.drawer {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-column: 1;
+  grid-row: 1;
+  min-height: 0;
+  padding-top: 64px;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+```
+
+Use a 32 px handle row. Center the button with its own display and margin rules. The current `grid-column` and `justify-self` declarations have no effect because `.peek` is a block. Remove the tap highlight. Suppress the outline for pointer focus only. The existing global `:focus-visible` rule continues to show the keyboard focus ring.
+
+```css
+@media (max-width: 959.98px) {
+  .shell {
+    --peek-height: 114px;
+    --viewer-bottom-inset: var(--peek-height);
+    grid-template-columns: 1fr;
+  }
+  .drawer {
+    grid-template-rows: 32px auto minmax(0, 1fr);
+  }
+  .peek {
+    display: block;
+    height: 32px;
+  }
+  .drawer-handle {
+    display: grid;
+    place-items: center;
+    width: 72px;
+    height: 32px;
+    margin: 0 auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .drawer-handle:focus:not(:focus-visible) {
+    outline: none;
+  }
+  .drawer-handle span {
+    display: block;
+    width: 36px;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--line);
+  }
+}
+```
+
+Keep the other mobile drawer declarations. The new timeline row is 82 px high, so the folded drawer is `32px + 82px = 114px`. Update the JavaScript constant to keep drag distances equal to the CSS height.
+
+```ts
+const PEEK_HEIGHT = 114
+```
+
+### 13.2 Compact mobile actions
+
+Keep the desktop action sizes. Add this media query to the scoped style in `StepActions.vue`. The `min-height` keeps every action target at 40 px or more.
+
+```css
+@media (max-width: 959.98px) {
+  .step-actions {
+    padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+  }
+  .step-actions .btn {
+    min-height: 40px;
+    padding: 6px 12px;
+    font-size: 14px;
+    line-height: 20px;
+  }
+}
+```
+
+### 13.3 Fixed title and scrolling introduction
+
+The timeline is outside `.drawer-content` and stays fixed. Keep the `h2` outside the scroll element. Move the help and status into the keyed panel, so both scroll with the step content and take part in the existing step transition. Keep `StepActions` outside the scroll element.
+
+Use this template in `StepSection.vue`. The script and scroll watcher do not change.
+
+```vue
+<template>
+  <section class="step-section" aria-labelledby="step-title">
+    <header class="step-heading">
+      <h2 id="step-title">{{ p.step + 1 }}. {{ STEPS[p.step] }}</h2>
+    </header>
+    <div
+      ref="stepScroll"
+      class="step-scroll"
+      :class="{ scrolled }"
+      @scroll.passive="updateScrolled"
+    >
+      <Transition name="step">
+        <div class="step-panel" :key="p.step">
+          <p class="lead">{{ HELP[p.step] }}</p>
+          <p v-if="status" class="step-status" role="status">{{ status }}</p>
+          <component :is="PANELS[p.step]" />
+        </div>
+      </Transition>
+    </div>
+    <StepActions :picking="picking" @done-picking="emit('donePicking')" />
+  </section>
+</template>
+```
+
+Keep the transparent top border on `.step-scroll` and the `.scrolled` color change from section 12. The border is directly below the fixed title. Use these related style changes.
+
+```css
+.step-heading {
+  padding: 0 24px 12px;
+}
+.lead,
+.step-status {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.lead {
+  margin-bottom: 4px;
+}
+.step-status {
+  margin: 4px 0 8px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.step-panel > .field:first-of-type {
+  border-top: 0;
+  padding-top: 4px;
+}
+```
+
+The existing scroll reset still sets `scrollTop = 0` after a step change. The separator still occurs only while `scrollTop > 0`.
+
+### 13.4 Shared turn control
+
+Add `src/components/TurnControls.vue`. It owns the local angle, uses the existing clamp, and emits the axis and angle. It does not own project state.
+
+```vue
+<script setup lang="ts">
+import { ref } from 'vue'
+import { clampDegrees } from '@/orientation'
+
+const emit = defineEmits<{ turn: [axis: 0 | 1 | 2, degrees: number] }>()
+const angle = ref(90)
+
+function clampAngle() {
+  angle.value = clampDegrees(angle.value)
+}
+
+function turn(axis: 0 | 1 | 2) {
+  clampAngle()
+  emit('turn', axis, angle.value)
+}
+</script>
+
+<template>
+  <label class="row">
+    <span class="help">Angle</span>
+    <input
+      v-model.number="angle"
+      type="number"
+      aria-label="Turn angle in degrees"
+      min="-180"
+      max="180"
+      step="1"
+      class="angle"
+      @change="clampAngle"
+    />
+    <span class="help">degrees</span>
+  </label>
+  <div class="row">
+    <button
+      v-for="(axis, i) in ['X', 'Y', 'Z']"
+      :key="axis"
+      type="button"
+      class="btn ghost small"
+      @click="turn(i as 0 | 1 | 2)"
+    >
+      Turn around {{ axis }}
+    </button>
+  </div>
+</template>
+
+<style scoped>
+.angle {
+  width: 7ch;
+}
+</style>
+```
+
+In `PartStep.vue`, import the shared control. Remove the local `angle`, `clampAngle`, `turn`, and the `clampDegrees` import. Replace the angle label and turn-button rows with this line.
+
+```vue
+<TurnControls @turn="p.turn" />
+```
+
+The Part behavior stays unchanged. `p.turn` changes only `p.rotation`, which is the orientation in use.
+
+In `MaterialStep.vue`, import the same control. Put it inside the Print direction field, directly after `.plate-scene`.
+
+```vue
+<div class="field">
+  <span class="label">Print direction</span>
+  <p class="help">Click a face to put it on the plate. Drag to turn the view.</p>
+  <div class="plate-scene">
+    <canvas ref="canvas" aria-hidden="true" />
+    <p v-if="hoverText" class="plate-hover">{{ hoverText }}</p>
+  </div>
+  <TurnControls @turn="p.turnPrint" />
+</div>
+```
+
+Add `axisRotation` to the existing orientation imports in `project.ts`. Add this action next to `turn`, and return it next to `turn`.
+
+```ts
+function turnPrint(axis: 0 | 1 | 2, degrees: number) {
+  printDirection.value = partToUsage(printDirection.value, axisRotation(axis, degrees))
+}
+```
+
+The Material buttons change only `p.printDirection`, the unit vector in the part frame. They do not change `p.rotation`. The action pre-multiplies the vector by the same `axisRotation` used for the Part turns. The axes belong to the print preview. `placeOnPlate` then maps the new print direction to plate +Z. Thus Z turns the part about the plate up axis. This follows the Part control behavior, but keeps usage orientation, load directions, and gravity unchanged. The existing `printDirection` watcher updates result safety as before.
+
+### 13.5 Stable slider values
+
+Use an `output` element for every numeric value next to a range input. In `src/styles.css`, keep the existing `font-variant-numeric: tabular-nums` declaration and replace the output size rule with this rule. Ten characters cover the largest radius value with the inch unit. A fixed flex basis prevents the range input from moving when the value changes width.
+
+```css
+output {
+  flex: 0 0 10ch;
+  font-weight: 700;
+  text-align: right;
+}
+```
+
+The Infill, deformation scale, and slice offset already use outputs. Change the three remaining value labels as follows.
+
+In `PartStep.vue`, keep the simplify label static and put its value after the range input.
+
+```vue
+<div class="row">
+  <label class="help" for="simplify-size">Remove features smaller than</label>
+  <input
+    id="simplify-size"
+    v-model.number="p.simplifyT"
+    type="range"
+    min="0"
+    max="1"
+    step="0.01"
+    :disabled="p.simplifying"
+    @change="p.applySimplify"
+  />
+  <output for="simplify-size"
+    >{{ fmt(p.simplifyT ** 2 * Math.hypot(...p.part.size) * UNITS[p.unit]) }} mm</output
+  >
+</div>
+```
+
+In `SupportsStep.vue`, keep the radius label static and add an output after the existing range input.
+
+```vue
+<label class="help" :for="`load-radius-${l.id}`">Radius</label>
+<input
+  :id="`load-radius-${l.id}`"
+  :value="radiusT(l)"
+  type="range"
+  min="0.01"
+  max="1"
+  step="0.01"
+  aria-label="Load radius"
+  @input="updateRadius(l, $event)"
+/>
+<output :for="`load-radius-${l.id}`">{{ fmt(l.radius ?? 0) }} {{ p.unit }}</output>
+```
+
+In `ResultsStep.vue`, use the same rule for the band count. The slice offset markup and its `fmt(... * UNITS[p.unit])` conversion stay unchanged.
+
+```vue
+<div v-if="p.bands" class="row">
+  <label class="help" for="bands">Number of bands</label>
+  <input id="bands" v-model.number="p.bands" type="range" min="2" max="20" step="1" />
+  <output for="bands">{{ p.bands }}</output>
+</div>
+```
+
+### 13.6 Tests
+
+Keep explicit type parameters on all `vi.fn` calls. Add `TurnControls.spec.ts` with the existing app cleanup pattern. This is the main shared-control test.
+
+```ts
+const turn = vi.fn<(axis: 0 | 1 | 2, degrees: number) => void>()
+const host = document.body.appendChild(document.createElement('div'))
+const app = createApp(TurnControls, { onTurn: turn })
+app.mount(host)
+
+const input = host.querySelector<HTMLInputElement>('input[type="number"]')!
+input.value = '200'
+input.dispatchEvent(new Event('input'))
+input.dispatchEvent(new Event('change'))
+await nextTick()
+expect(input.value).toBe('180')
+
+const z = Array.from(host.querySelectorAll('button')).find(
+  (button) => button.textContent?.trim() === 'Turn around Z',
+)!
+z.click()
+expect(turn).toHaveBeenCalledWith(2, 180)
+```
+
+In `MaterialStep.spec.ts`, use the existing Viewer stub and `render()` helper. Click `Turn around Z` and check this call.
+
+```ts
+expect(turnPrint).toHaveBeenCalledWith(2, 90)
+```
+
+Add this store test beside the current print-direction test. It also shows that the two orientation states stay separate.
+
+```ts
+it('turns the print direction without changing the orientation in use', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const rotation = [...p.rotation]
+
+  p.turnPrint(0, 90)
+  p.printDirection.forEach((value, axis) => expect(value).toBeCloseTo([0, -1, 0][axis]!))
+  expect(p.rotation).toEqual(rotation)
+
+  p.turnPrint(2, 90)
+  p.printDirection.forEach((value, axis) => expect(value).toBeCloseTo([1, 0, 0][axis]!))
+  expect(p.rotation).toEqual(rotation)
+})
+```
+
+Extend the existing `StepSection` tests to check that `h2` is outside `.step-scroll`, while `.lead` and `[role="status"]` are inside it. Keep the current separator and scroll-reset test unchanged. In `SupportsStep.spec.ts`, query the radius output instead of expecting its value in the label.
+
+```ts
+const output = host.querySelector(`output[for="load-radius-${load.id}"]`)!
+expect(output.textContent).toContain('cm')
+expect(output.textContent?.trim()).toBe('13 cm')
+```
+
+Add a Results test that enables Slice with a positioned result mesh and checks the existing formatted output at a small and a large offset. Layout assertions belong in Chromium, not jsdom.
+
+| Browser check               | Required result                                                                                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Desktop timeline            | The top space is 16 px smaller than before. One timeline is visible                                                                                          |
+| Mobile folded drawer        | The handle is horizontally centered. The folded height and viewer inset are 114 px                                                                           |
+| Handle pointer and keyboard | A pointer tap has no highlight or focus outline. Tab to the handle shows the `:focus-visible` ring                                                           |
+| Mobile actions              | Each action button has a computed height of at least 40 px. The font and padding are smaller than desktop                                                    |
+| Fixed regions               | Scroll a long panel. The timeline and `h2` stay fixed. The help and status leave the view. The separator occurs only below the top                           |
+| Material turns              | X, Y, and Z change the preview. The store checks show that only `printDirection` changes                                                                     |
+| Slider stability            | Record the slice range input `getBoundingClientRect().x` before and after dragging from a short value to a long value. The difference must be less than 1 px |
+| Other range outputs         | Infill, simplify, bands, scale, and radius use the same fixed-width, right-aligned, tabular-number output rule                                               |
+
+### 13.7 Checks and screenshots
+
+Run the required checks after implementation.
+
+```sh
+pnpm -s vitest run --dir src
+node_modules/.bin/vue-tsc --build
+node_modules/.bin/oxlint src/App.vue src/components/StepTimeline.vue src/components/StepActions.vue src/components/StepSection.vue src/components/TurnControls.vue src/components/TurnControls.spec.ts src/components/StepSection.spec.ts src/components/steps/PartStep.vue src/components/steps/MaterialStep.vue src/components/steps/MaterialStep.spec.ts src/components/steps/SupportsStep.vue src/components/steps/SupportsStep.spec.ts src/components/steps/ResultsStep.vue src/components/steps/ResultsStep.spec.ts src/stores/project.ts src/stores/project.spec.ts src/styles.css
+node_modules/.bin/oxfmt docs/ui-layout.md src/App.vue src/components/StepTimeline.vue src/components/StepActions.vue src/components/StepSection.vue src/components/TurnControls.vue src/components/TurnControls.spec.ts src/components/StepSection.spec.ts src/components/steps/PartStep.vue src/components/steps/MaterialStep.vue src/components/steps/MaterialStep.spec.ts src/components/steps/SupportsStep.vue src/components/steps/SupportsStep.spec.ts src/components/steps/ResultsStep.vue src/components/steps/ResultsStep.spec.ts src/stores/project.ts src/stores/project.spec.ts src/styles.css
+```
+
+Use headless Chromium. Stub the main viewer and the `Viewer` class imported by `MaterialStep.vue`. Do not add a development-only stub to application source. Save these images, then stop the temporary server and browser.
+
+| File                              | View                                                       |
+| --------------------------------- | ---------------------------------------------------------- |
+| `/tmp/feather-up-desktop.png`     | 1440 x 900 desktop                                         |
+| `/tmp/feather-up-mobile-peek.png` | 390 x 844 folded drawer                                    |
+| `/tmp/feather-up-mobile-full.png` | 390 x 844 open drawer                                      |
+| `/tmp/feather-up-material.png`    | Material step with the plate view and the new turn control |
