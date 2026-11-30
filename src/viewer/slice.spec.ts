@@ -8,6 +8,12 @@ const positions = new Float32Array([
 ])
 const values = new Float32Array([0, 2, 4, 6, 8, 10, 12, 14, 16, 18])
 const zeroDisplacement = new Float32Array(30)
+const prism = new Uint32Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
+const prismPositions = new Float32Array([
+  0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0.5, 0, 0.5, 0,
+  1, 0.5, 0.5, 1, 0, 0.5, 1, 0, 0, 0.5, 1, 0, 0.5, 0, 1, 0.5,
+])
+const prismValues = Float32Array.from({ length: 15 }, (_, node) => node * 2)
 
 function triangleArea(data: ArrayLike<number>, triangle: number): number {
   const at = (vertex: number, axis: number) => data[triangle * 9 + vertex * 3 + axis]!
@@ -35,7 +41,7 @@ describe('sliceCap', () => {
     )
     expect(cap.positions).toHaveLength(9)
     expect(Array.from(cap.positions)).toEqual([0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5])
-    expect(Array.from(cap.values)).toEqual([1, 2, 3])
+    expect(Array.from(cap.values)).toEqual([8, 12, 14])
     expect(triangleArea(cap.positions, 0)).toBeCloseTo(Math.sqrt(3) / 8)
   })
 
@@ -43,7 +49,7 @@ describe('sliceCap', () => {
     const cap = sliceCap(positions, tets, values, zeroDisplacement, [0.25, 0.25, 0], [1, 1, 0], 0)
     expect(cap.positions).toHaveLength(18)
     expect(Array.from(cap.positions)).toEqual([
-      0.5, 0, 0, 0, 0.5, 0, 0, 0.5, 0.5, 0.5, 0, 0, 0, 0.5, 0.5, 0.5, 0, 0.5,
+      0.5, 0, 0, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0.5, 0.5, 0.5, 0, 0.5, 0.5, 0, 0,
     ])
     expect(triangleArea(cap.positions, 0) + triangleArea(cap.positions, 1)).toBeCloseTo(
       Math.sqrt(2) / 4,
@@ -64,43 +70,41 @@ describe('sliceCap', () => {
 
   it('cuts the warped tetrahedron with interpolated values', () => {
     const displacement = new Float32Array(30)
-    for (let node = 0; node < 4; node++) displacement[node * 3] = 1
+    for (let node = 0; node < 10; node++) displacement[node * 3] = 1
     const cap = sliceCap(positions, tets, values, displacement, [1.5, 0, 0], [1, 0, 0], 1)
-    expect(Array.from(cap.positions)).toEqual([1.5, 0, 0, 1.5, 0.5, 0, 1.5, 0, 0.5])
-    expect(Array.from(cap.values)).toEqual([1, 3, 4])
+    expect(Array.from(cap.positions)).toEqual([1.5, 0.5, 0, 1.5, 0, 0.5, 1.5, 0, 0])
+    expect(Array.from(cap.values)).toEqual([10, 16, 8])
   })
 
-  it('keeps the cap triangle when the plane goes through a tet node', () => {
-    const onPlane = new Float32Array([0, 0, 0, 1, 0, 0, -1, 1, 0, -1, 0, 1])
-    const cap = sliceCap(onPlane, tets, values, new Float32Array(12), [0, 0, 0], [1, 0, 0], 0)
-    expect(Array.from(cap.positions)).toEqual([0, 0, 0, 0, 0.5, 0, 0, 0, 0.5])
-    expect(Array.from(cap.values)).toEqual([0, 3, 4])
+  it('moves a cap point with a displaced tet mid node', () => {
+    const displacement = new Float32Array(30)
+    displacement[4 * 3 + 2] = 0.25
+    const cap = sliceCap(positions, tets, values, displacement, [0, 0, 0.25], [0, 0, 1], 1)
+    const vertex = cap.values.findIndex(
+      (_, index) =>
+        cap.positions[index * 3] === 0.5 &&
+        cap.positions[index * 3 + 1] === 0 &&
+        cap.positions[index * 3 + 2] === 0.25,
+    )
+    expect(vertex).not.toBe(-1)
+    expect(cap.values[vertex]).toBe(values[4])
+  })
+
+  it('keeps the cap when the plane goes through a tet node', () => {
+    const onPlane = new Float32Array([
+      0, 0, 0, 1, 0, 0, -1, 1, 0, -1, 0, 1, 0.5, 0, 0, 0, 0.5, 0, -0.5, 0.5, 0, -0.5, 0, 0.5, 0, 0,
+      0.5, -0.5, 0.5, 0.5,
+    ])
+    const cap = sliceCap(onPlane, tets, values, zeroDisplacement, [0, 0, 0], [1, 0, 0], 0)
+    expect(cap.positions).toHaveLength(45)
+    expect(
+      Array.from({ length: cap.values.length / 3 }, (_, triangle) =>
+        triangleArea(cap.positions, triangle),
+      ).reduce((sum, area) => sum + area, 0),
+    ).toBeCloseTo(1 / 8)
   })
 
   it('cuts a prism into tetrahedra without changing the cap area', () => {
-    const prismPositions = new Float32Array([
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      1,
-      1,
-      0,
-      1,
-      0,
-      1,
-      1,
-      ...Array.from({ length: 27 }, () => 0),
-    ])
-    const prism = new Uint32Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
-    const prismValues = Float32Array.from({ length: 15 }, (_, node) => node * 2)
     const cap = sliceCap(
       prismPositions,
       new Uint32Array(),
@@ -120,9 +124,32 @@ describe('sliceCap', () => {
     ).toBeCloseTo(0.5)
     for (let vertex = 0; vertex < cap.values.length; vertex++) {
       expect(cap.positions[vertex * 3 + 2]).toBeCloseTo(0.5)
-      expect(cap.values[vertex]).toBeGreaterThanOrEqual(3)
-      expect(cap.values[vertex]).toBeLessThanOrEqual(7)
+      expect(cap.values[vertex]).toBeGreaterThanOrEqual(24)
+      expect(cap.values[vertex]).toBeLessThanOrEqual(40)
     }
+  })
+
+  it('moves a cap point with a displaced prism mid node', () => {
+    const displacement = new Float32Array(45)
+    displacement[6 * 3 + 2] = 0.25
+    const cap = sliceCap(
+      prismPositions,
+      new Uint32Array(),
+      prismValues,
+      displacement,
+      [0, 0, 0.25],
+      [0, 0, 1],
+      1,
+      prism,
+    )
+    const vertex = cap.values.findIndex(
+      (_, index) =>
+        cap.positions[index * 3] === 0.5 &&
+        cap.positions[index * 3 + 1] === 0 &&
+        cap.positions[index * 3 + 2] === 0.25,
+    )
+    expect(vertex).not.toBe(-1)
+    expect(cap.values[vertex]).toBe(prismValues[6])
   })
 
   it('uses reduced-cell values at a raw and reduced interface', () => {
@@ -145,9 +172,9 @@ describe('sliceCap', () => {
       reducedValues,
     )
 
-    expect(Array.from(cap.values.slice(0, 3))).toEqual([50, 100, 100])
-    expect(cap.values.length).toBeGreaterThan(3)
-    for (const value of cap.values.slice(3)) {
+    expect(Array.from(cap.values.slice(0, 6))).toEqual([50, 50, 50, 1, 1, 1])
+    expect(cap.values.length).toBeGreaterThan(6)
+    for (const value of cap.values.slice(6)) {
       expect(value).toBeGreaterThanOrEqual(2)
       expect(value).toBeLessThanOrEqual(8)
     }

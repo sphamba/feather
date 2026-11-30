@@ -1,3 +1,41 @@
+const TET10_TETS = [
+  0, 4, 6, 7, 4, 1, 5, 8, 6, 5, 2, 9, 7, 8, 9, 3, 4, 5, 6, 9, 4, 6, 7, 9, 4, 7, 8, 9, 4, 8, 5, 9,
+]
+const PRISM_TETS = [0, 1, 2, 5, 0, 1, 5, 4, 0, 4, 5, 3]
+const PRISM_REFINEMENT = [
+  0, 6, 8, 12, 15, 17, 6, 1, 7, 15, 13, 16, 8, 7, 2, 17, 16, 14, 6, 7, 8, 15, 16, 17, 12, 15, 17, 3,
+  9, 11, 15, 13, 16, 9, 4, 10, 17, 16, 14, 11, 10, 5, 15, 16, 17, 9, 10, 11,
+]
+
+function penta15Values(xi: number, eta: number, z: number): number[] {
+  const c = [1 - xi - eta, xi, eta]
+  const h = [(1 - z) / 2, (1 + z) / 2]
+  const v = 1 - z * z
+  const triangle = [
+    c[0]! * (2 * c[0]! - 1),
+    xi * (2 * xi - 1),
+    eta * (2 * eta - 1),
+    4 * xi * c[0]!,
+    4 * xi * eta,
+    4 * eta * c[0]!,
+  ]
+  const values = Array.from({ length: 15 }, () => 0)
+  for (let face = 0; face < 2; face++) {
+    for (let i = 0; i < 3; i++) {
+      values[i + 3 * face] = triangle[i]! * h[face]! - (c[i]! * v) / 2
+      values[i + 6 + 3 * face] = triangle[i + 3]! * h[face]!
+    }
+  }
+  for (let i = 0; i < 3; i++) values[i + 12] = c[i]! * v
+  return values
+}
+
+const PRISM_CENTRES = [
+  penta15Values(0.5, 0, 0),
+  penta15Values(0.5, 0.5, 0),
+  penta15Values(0, 0.5, 0),
+]
+
 export function sliceCap(
   positions: ArrayLike<number>,
   tets: ArrayLike<number>,
@@ -20,28 +58,40 @@ export function sliceCap(
   }
   const n = [0, 1, 2].map((axis) => (sign * normal[axis]!) / (length || 1))
   const result = { positions: [] as number[], values: [] as number[] }
+  const points = Array.from({ length: 18 }, () => [0, 0, 0])
+  const cellValues = new Float64Array(18)
+  const corners = [0, 0, 0, 0]
+  const distances = [0, 0, 0, 0]
+  const polygon: number[] = []
+  const polygonValues: number[] = []
 
-  function cutTet(corners: number[], cellValues: ArrayLike<number>) {
-    const points = corners.map((node) =>
-      [0, 1, 2].map((axis) => positions[node * 3 + axis]! + scale * displacement[node * 3 + axis]!),
-    )
-    const distances = points.map((point) =>
-      n.reduce((sum, component, axis) => sum + component * (point[axis]! - origin[axis]!), 0),
-    )
-    const polygon: number[] = []
-    const polygonValues: number[] = []
+  function cutTet() {
+    polygon.length = 0
+    polygonValues.length = 0
+    let onPlane = 0
+    let offPlane = 0
     for (let corner = 0; corner < 4; corner++) {
-      if (distances[corner] !== 0) continue
-      polygon.push(...points[corner]!)
+      const point = points[corners[corner]!]!
+      distances[corner] = n.reduce(
+        (sum, component, axis) => sum + component * (point[axis]! - origin[axis]!),
+        0,
+      )
+      if (distances[corner] !== 0) {
+        offPlane = distances[corner]!
+        continue
+      }
+      onPlane++
+      polygon.push(...point)
       polygonValues.push(cellValues[corners[corner]!]!)
     }
+    if (onPlane === 4 || (onPlane === 3 && offPlane > 0)) return
     for (let a = 0; a < 4; a++) {
       for (let b = a + 1; b < 4; b++) {
         const da = distances[a]!
         const db = distances[b]!
         if (da * db >= 0) continue
-        const from = points[a]!
-        const to = points[b]!
+        const from = points[corners[a]!]!
+        const to = points[corners[b]!]!
         const t = da / (da - db)
         for (let axis = 0; axis < 3; axis++)
           polygon.push(from[axis]! + t * (to[axis]! - from[axis]!))
@@ -72,17 +122,45 @@ export function sliceCap(
   }
 
   for (let tet = 0; tet + 9 < tets.length; tet += 10) {
-    const corners = [0, 1, 2, 3].map((corner) => tets[tet + corner]!)
-    cutTet(corners, rawTets[tet / 10] === 0 ? coreValues : values)
+    const sourceValues = rawTets[tet / 10] === 0 ? coreValues : values
+    for (let local = 0; local < 10; local++) {
+      const node = tets[tet + local]!
+      for (let axis = 0; axis < 3; axis++)
+        points[local]![axis] = positions[node * 3 + axis]! + scale * displacement[node * 3 + axis]!
+      cellValues[local] = sourceValues[node]!
+    }
+    for (let subTet = 0; subTet < TET10_TETS.length; subTet += 4) {
+      for (let corner = 0; corner < 4; corner++) corners[corner] = TET10_TETS[subTet + corner]!
+      cutTet()
+    }
   }
 
-  const prismTets = [0, 1, 2, 5, 0, 1, 5, 4, 0, 4, 5, 3]
   for (let prism = 0; prism + 14 < prisms.length; prism += 15) {
-    for (let tet = 0; tet < prismTets.length; tet += 4)
-      cutTet(
-        [0, 1, 2, 3].map((corner) => prisms[prism + prismTets[tet + corner]!]!),
-        values,
-      )
+    for (let local = 0; local < 15; local++) {
+      const node = prisms[prism + local]!
+      for (let axis = 0; axis < 3; axis++)
+        points[local]![axis] = positions[node * 3 + axis]! + scale * displacement[node * 3 + axis]!
+      cellValues[local] = values[node]!
+    }
+    for (let centre = 0; centre < PRISM_CENTRES.length; centre++) {
+      const weights = PRISM_CENTRES[centre]!
+      const point = points[centre + 15]!
+      point.fill(0)
+      let centreValue = 0
+      for (let local = 0; local < 15; local++) {
+        for (let axis = 0; axis < 3; axis++)
+          point[axis] = point[axis]! + weights[local]! * points[local]![axis]!
+        centreValue += weights[local]! * cellValues[local]!
+      }
+      cellValues[centre + 15] = centreValue
+    }
+    for (let subPrism = 0; subPrism < PRISM_REFINEMENT.length; subPrism += 6) {
+      for (let tet = 0; tet < PRISM_TETS.length; tet += 4) {
+        for (let corner = 0; corner < 4; corner++)
+          corners[corner] = PRISM_REFINEMENT[subPrism + PRISM_TETS[tet + corner]!]!
+        cutTet()
+      }
+    }
   }
 
   return {
