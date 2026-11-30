@@ -7,6 +7,17 @@ use crate::solver::pcg::{
 };
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+const PRISM_EDGES: [[usize; 2]; 9] = [
+    [0, 1],
+    [1, 2],
+    [2, 0],
+    [3, 4],
+    [4, 5],
+    [5, 3],
+    [0, 3],
+    [1, 4],
+    [2, 5],
+];
 const COARSE_LIMIT: usize = 150;
 const COARSE_TOLERANCE: f64 = 1e-2;
 const CHEBYSHEV_DEGREE: usize = 2;
@@ -23,6 +34,7 @@ pub struct Transfer {
     mid_offsets: Vec<usize>,
     mid_nodes: Vec<u32>,
     coarse_tets: Vec<[u32; 4]>,
+    coarse_prisms: Vec<[u32; 6]>,
 }
 
 fn apply_block(block: &Block, x: [f64; 3]) -> [f64; 3] {
@@ -58,19 +70,38 @@ fn multiply(a: &Block, b: &Block) -> Block {
 
 impl Transfer {
     pub fn new(n_nodes: usize, tets: &[[u32; 10]], projectors: &[Block]) -> Self {
+        Self::new_mixed(n_nodes, tets, &[], projectors)
+    }
+
+    pub fn new_mixed(
+        n_nodes: usize,
+        tets: &[[u32; 10]],
+        prisms: &[[u32; 15]],
+        projectors: &[Block],
+    ) -> Self {
         assert!(n_nodes <= projectors.len());
         let mut edges = vec![[u32::MAX; 2]; projectors.len() - n_nodes];
+        let mut set_edge = |corners: &[u32], mid: u32, a: usize, b: usize| {
+            assert!((mid as usize) >= n_nodes && (mid as usize) < projectors.len());
+            let edge = [corners[a].min(corners[b]), corners[a].max(corners[b])];
+            let stored = &mut edges[mid as usize - n_nodes];
+            assert!(*stored == [u32::MAX; 2] || *stored == edge);
+            *stored = edge;
+        };
         for tet in tets {
             for &corner in &tet[..4] {
                 assert!((corner as usize) < n_nodes);
             }
             for (local, &[a, b]) in EDGES.iter().enumerate() {
-                let mid = tet[local + 4];
-                assert!((mid as usize) >= n_nodes && (mid as usize) < projectors.len());
-                let edge = [tet[a].min(tet[b]), tet[a].max(tet[b])];
-                let stored = &mut edges[mid as usize - n_nodes];
-                assert!(*stored == [u32::MAX; 2] || *stored == edge);
-                *stored = edge;
+                set_edge(&tet[..4], tet[local + 4], a, b);
+            }
+        }
+        for prism in prisms {
+            for &corner in &prism[..6] {
+                assert!((corner as usize) < n_nodes);
+            }
+            for (local, &[a, b]) in PRISM_EDGES.iter().enumerate() {
+                set_edge(&prism[..6], prism[local + 6], a, b);
             }
         }
         assert!(edges.iter().all(|edge| *edge != [u32::MAX; 2]));
@@ -97,6 +128,10 @@ impl Transfer {
             .iter()
             .map(|tet| [tet[0], tet[1], tet[2], tet[3]])
             .collect();
+        let coarse_prisms = prisms
+            .iter()
+            .map(|prism| prism[..6].try_into().unwrap())
+            .collect();
         Self {
             n_corners: n_nodes,
             projectors: projectors.to_vec(),
@@ -104,6 +139,7 @@ impl Transfer {
             mid_offsets,
             mid_nodes,
             coarse_tets,
+            coarse_prisms,
         }
     }
 
@@ -168,7 +204,8 @@ impl Transfer {
 
     pub fn coarse_matrix(&self, fine: &BsrMatrix) -> BsrMatrix {
         assert_eq!(fine.n_nodes(), self.projectors.len());
-        let mut coarse = BsrMatrix::pattern(self.n_corners, &self.coarse_tets);
+        let mut coarse =
+            BsrMatrix::mixed_pattern(self.n_corners, &self.coarse_tets, &self.coarse_prisms);
         coarse.values = map_reduce(
             self.n_corners,
             VECTOR_CHUNK,
@@ -290,13 +327,23 @@ impl<'a> Multigrid<'a> {
         tets: &[[u32; 10]],
         projectors: &[Block],
     ) -> Result<Self, String> {
+        Self::new_mixed(matrix, tets, &[], projectors)
+    }
+
+    pub fn new_mixed(
+        matrix: &'a BsrMatrix,
+        tets: &[[u32; 10]],
+        prisms: &[[u32; 15]],
+        projectors: &[Block],
+    ) -> Result<Self, String> {
         let n_corners = tets
             .iter()
             .flat_map(|tet| &tet[..4])
+            .chain(prisms.iter().flat_map(|prism| &prism[..6]))
             .max()
             .map(|&node| node as usize + 1)
             .unwrap_or(0);
-        let transfer = Transfer::new(n_corners, tets, projectors);
+        let transfer = Transfer::new_mixed(n_corners, tets, prisms, projectors);
         #[cfg(not(target_arch = "wasm32"))]
         let coarse_matrix_started = std::time::Instant::now();
         let coarse = transfer.coarse_matrix(matrix);

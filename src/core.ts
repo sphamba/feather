@@ -76,8 +76,8 @@ type Pending = {
 type Request =
   | { type: 'load'; bytes: Uint8Array }
   | { type: 'simplify'; size: number }
-  | { type: 'mesh' }
-  | { type: 'refine' }
+  | { type: 'mesh'; wallThickness: number; infill: number }
+  | { type: 'refine'; wallThickness: number; infill: number }
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
 
@@ -193,19 +193,27 @@ export async function simplifyPart(size: number): Promise<PartMesh> {
 
 async function volumeMesh(
   type: 'mesh' | 'refine',
-  onProgress?: (stage: string, pass: number) => void,
+  onProgress: ((stage: string, pass: number) => void) | undefined,
+  wallThickness: number,
+  infill: number,
 ): Promise<GeneratedMesh> {
-  const response = await request({ type }, [], (progress) => {
+  const response = await request({ type, wallThickness, infill }, [], (progress) => {
     if ('pass' in progress) onProgress?.(progress.stage, progress.pass)
   })
   if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
   return response.volumeMesh
 }
 
-export const meshPart = (onProgress?: (stage: string, pass: number) => void) =>
-  volumeMesh('mesh', onProgress)
-export const refinePart = (onProgress?: (stage: string, pass: number) => void) =>
-  volumeMesh('refine', onProgress)
+export const meshPart = (
+  onProgress?: (stage: string, pass: number) => void,
+  wallThickness = 0,
+  infill = 1,
+) => volumeMesh('mesh', onProgress, wallThickness, infill)
+export const refinePart = (
+  onProgress?: (stage: string, pass: number) => void,
+  wallThickness = 0,
+  infill = 1,
+) => volumeMesh('refine', onProgress, wallThickness, infill)
 
 export async function solvePart(
   input: SolveInput,

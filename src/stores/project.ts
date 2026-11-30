@@ -1052,13 +1052,17 @@ export const useProjectStore = defineStore('project', () => {
     meshProgress.value = 0
     meshing.value = true
     try {
-      const mesh = await meshPart((stage, pass) => {
-        if (id !== meshId) return
-        meshStage.value = stage
-        meshPass.value = pass
-        meshProgress.value = Math.max(meshProgress.value, meshFraction(stage, pass))
-        reportProgress?.(stage, pass)
-      })
+      const mesh = await meshPart(
+        (stage, pass) => {
+          if (id !== meshId) return
+          meshStage.value = stage
+          meshPass.value = pass
+          meshProgress.value = Math.max(meshProgress.value, meshFraction(stage, pass))
+          reportProgress?.(stage, pass)
+        },
+        wallThickness.value,
+        infill.value / 100,
+      )
       if (id !== meshId) return
       volumeMesh.value = markRaw(mesh)
       workerHasResult.value = false
@@ -1413,12 +1417,16 @@ export const useProjectStore = defineStore('project', () => {
     Object.assign(solve, { progress: 0, stage: 'Generate mesh', error: '' })
     let mesh: GeneratedMesh
     try {
-      mesh = await refinePart((stage, pass) => {
-        if (id !== meshId) return
-        meshStage.value = stage
-        meshPass.value = pass
-        meshProgress.value = Math.max(meshProgress.value, meshFraction(stage, pass))
-      })
+      mesh = await refinePart(
+        (stage, pass) => {
+          if (id !== meshId) return
+          meshStage.value = stage
+          meshPass.value = pass
+          meshProgress.value = Math.max(meshProgress.value, meshFraction(stage, pass))
+        },
+        wallThickness.value,
+        infill.value / 100,
+      )
       if (id !== meshId) return
       meshProgress.value = 1
     } catch (e) {

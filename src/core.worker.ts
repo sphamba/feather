@@ -38,8 +38,8 @@ type PlasticSolution = Solution & {
 type Request = (
   | { type: 'load'; bytes: Uint8Array }
   | { type: 'simplify'; size: number }
-  | { type: 'mesh' }
-  | { type: 'refine' }
+  | { type: 'mesh'; wallThickness: number; infill: number }
+  | { type: 'refine'; wallThickness: number; infill: number }
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
 ) & { id: number }
@@ -96,7 +96,9 @@ async function handle(request: Request) {
         self.postMessage({ id: request.id, progress: { stage, pass } }, { transfer: [] })
       }
       const mesh =
-        request.type === 'mesh' ? currentPart.mesh(progress) : currentPart.refine(progress)
+        request.type === 'mesh'
+          ? currentPart.mesh(request.wallThickness, request.infill, progress)
+          : currentPart.refine(request.wallThickness, request.infill, progress)
       return { volumeMesh: toVolumeMesh(mesh) }
     }
     if (request.type === 'simplify') {

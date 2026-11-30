@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
+use crate::fem::elastic::{core_material, isotropic_d};
 use crate::fem::element::tet10_stiffness;
-use crate::fem::membrane::tri6_membrane_stiffness;
+use crate::fem::prism::penta15_stiffness;
 use crate::mesh::Point;
 use crate::par::{
     ColoredPtr, SERIAL_LIMIT, color_elements, for_chunks_mut, scatter_colored,
@@ -23,8 +24,20 @@ impl BsrMatrix {
     }
 
     pub fn pattern<const N: usize>(n: usize, cells: &[[u32; N]]) -> Self {
+        Self::mixed_pattern(n, cells, &[] as &[[u32; 0]])
+    }
+
+    pub fn mixed_pattern<const A: usize, const B: usize>(
+        n: usize,
+        first: &[[u32; A]],
+        second: &[[u32; B]],
+    ) -> Self {
         let mut adjacency = vec![BTreeSet::new(); n];
-        for cell in cells {
+        for cell in first
+            .iter()
+            .map(|cell| cell.as_slice())
+            .chain(second.iter().map(|cell| cell.as_slice()))
+        {
             for &row in cell {
                 adjacency[row as usize].extend(cell.iter().map(|&column| column as usize));
             }
@@ -209,51 +222,51 @@ fn add_computed_elements<const N: usize, C>(
 }
 
 pub fn assemble(nodes: &[Point], tets: &[[u32; 10]], d: &D) -> BsrMatrix {
-    assemble_impl(nodes, tets, |_| *d, &[], &[], &[], &[[0.0; 3]; 3])
+    let mut matrix = BsrMatrix::pattern(nodes.len(), tets);
+    add_computed_elements(&mut matrix, tets, |index| {
+        let positions = tets[index].map(|node| nodes[node as usize]);
+        tet10_stiffness(&positions, d)
+    });
+    matrix
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn assemble_skin(
+pub fn assemble_mixed(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    prisms: &[[u32; 15]],
+    raw_tets: &[bool],
+    infill: f64,
+    material: [f64; 2],
+) -> BsrMatrix {
+    assert_eq!(raw_tets.len(), tets.len());
+    let raw = isotropic_d(material[0], material[1]);
+    let core = core_material(material[0], material[1], infill);
+    let mut matrix = BsrMatrix::mixed_pattern(nodes.len(), tets, prisms);
+    add_computed_elements(&mut matrix, tets, |index| {
+        let positions = tets[index].map(|node| nodes[node as usize]);
+        tet10_stiffness(&positions, if raw_tets[index] { &raw } else { &core })
+    });
+    add_computed_elements(&mut matrix, prisms, |index| {
+        let positions = prisms[index].map(|node| nodes[node as usize]);
+        penta15_stiffness(&positions, &raw)
+    });
+    matrix
+}
+
+pub(crate) fn assemble_membrane_tangent(
     nodes: &[Point],
     tets: &[[u32; 10]],
     faces: &[[u32; 6]],
-    skin_faces: &[usize],
+    membrane_faces: &[usize],
     thickness: &[f64],
     core: &D,
     plane_stress: &[[f64; 3]; 3],
 ) -> BsrMatrix {
-    assert_eq!(thickness.len(), skin_faces.len());
-    assemble_impl(
-        nodes,
-        tets,
-        |_| *core,
-        faces,
-        skin_faces,
-        thickness,
-        plane_stress,
-    )
-}
-
-fn assemble_impl(
-    nodes: &[Point],
-    tets: &[[u32; 10]],
-    tet_d: impl Fn(usize) -> D + Sync,
-    faces: &[[u32; 6]],
-    skin_faces: &[usize],
-    thickness: &[f64],
-    plane_stress: &[[f64; 3]; 3],
-) -> BsrMatrix {
-    let skin: Vec<&[u32; 6]> = skin_faces.iter().map(|&index| &faces[index]).collect();
-    let mut matrix = BsrMatrix::pattern(nodes.len(), tets);
-    add_computed_elements(&mut matrix, tets, |index| {
-        let tet = &tets[index];
-        let positions: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
-        tet10_stiffness(&positions, &tet_d(index))
-    });
-    add_computed_elements(&mut matrix, &skin, |index| {
-        let face = skin[index];
-        let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-        tri6_membrane_stiffness(&positions, plane_stress, thickness[index])
+    let mut matrix = assemble(nodes, tets, core);
+    let cells: Vec<_> = membrane_faces.iter().map(|&index| faces[index]).collect();
+    add_computed_elements(&mut matrix, &cells, |index| {
+        let positions = cells[index].map(|node| nodes[node as usize]);
+        crate::fem::membrane::tri6_membrane_stiffness(&positions, plane_stress, thickness[index])
     });
     matrix
 }
@@ -288,25 +301,6 @@ mod tests {
         let mut actual = vec![f64::NAN; x.len()];
         matrix.mat_vec_into(&x, &mut actual);
         assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn skin_uses_the_tet_pattern() {
-        let (nodes, tets) = one_tet();
-        let d = isotropic_d(2000.0, 0.3);
-        let solid = assemble(&nodes, &tets, &d);
-        let skin = assemble_skin(
-            &nodes,
-            &tets,
-            &[[0, 2, 1, 6, 5, 4]],
-            &[0],
-            &[0.2],
-            &isotropic_d(100.0, 0.3),
-            &crate::fem::elastic::plane_stress(1900.0, 0.3),
-        );
-        assert_eq!(solid.row_offsets, skin.row_offsets);
-        assert_eq!(solid.columns, skin.columns);
-        assert_ne!(solid.values, skin.values);
     }
 
     #[test]

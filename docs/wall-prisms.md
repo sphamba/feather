@@ -222,3 +222,44 @@ Standard smoothed aggregation can degrade on elements stretched by an order of m
 Expect the planned two-level CG preconditioner to grow modestly at aspect ratio 5 to 10, with more risk near 20. Use a planning allowance of two times the solid-model outer iterations at aspect ratio 10 and contrast 20, and three times at aspect ratio 20. This is a test budget, not a convergence guarantee.
 
 **Plan effect:** P3 must sweep aspect ratios 5, 10 and 20 at contrasts 1, 3 and 20, with several mesh sizes. Keep the aspect-ratio target near 10 until these measurements exist. If growth exceeds the budget, use the same materials on the Galerkin coarse level, preserve material interfaces in aggregates, and add anisotropy-aware aggregation or semi-coarsening before tuning only the smoother.
+
+### 7.2 P3 solver measurements
+
+The conditioning sweep used an axial bar with 2 or 4 cells along its length. Each value is an outer CG iteration count with the mixed p-multigrid preconditioner.
+
+| Prism aspect ratio | Modulus ratio | 2 cells | 4 cells |
+| ------------------ | ------------- | ------- | ------- |
+| 5                  | 1             | 14      | 16      |
+| 5                  | 3             | 18      | 19      |
+| 5                  | 20            | 22      | 23      |
+| 10                 | 1             | 16      | 18      |
+| 10                 | 3             | 20      | 20      |
+| 10                 | 20            | 24      | 25      |
+| 20                 | 1             | 23      | 28      |
+| 20                 | 3             | 32      | 32      |
+| 20                 | 20            | 35      | 45      |
+
+The counts grow with aspect ratio and modulus ratio, but remain small in this regular mesh. The bracket is a less favourable case. Its coarse octree mesh uses the tet layer fallback and has no prisms. The solid solve used 47 iterations and the two-material fallback solve used 815.
+
+The cylinder also uses the tet layer fallback at depth 3. The measured mid-side axial stress `p95 / median` is 1.987267. Rim vertices at `z = 0` fail the prism checks. Their prism determinants become negative. Two incident tets also lose dihedral quality, while their volumes remain positive. The original tets pass the quality checks. The exact-surface miter direction crosses the coarse chamfered rim faces. Graded surface meshing did not change this case. The solve succeeds with the fallback and reports its warning. The stress ratio is a measurement for this fallback case, not an acceptance threshold.
+
+The default Delaunay mesher gives these results with one pass. The octree values use depth 3.
+
+| Case     | Mesher   | Side-wall prisms | Solid iterations | Wall iterations | Stress p95 | Stress median | `p95 / median` |
+| -------- | -------- | ---------------- | ---------------- | --------------- | ---------- | ------------- | -------------- |
+| Cylinder | Octree   | 0                |                  |                 | 0.570206   | 0.286930      | 1.987267       |
+| Cylinder | Delaunay | 57               |                  |                 | 0.615937   | 0.236371      | 2.605801       |
+| Bracket  | Octree   | 0                | 47               | 815             |            |               |                |
+| Bracket  | Delaunay | 5108             | 97               | 495             |            |               |                |
+
+The Delaunay cylinder keeps its side-wall prisms and has no fallback warning. All 233 tets are reduced, so this is a clean prism and core test with no raw-tet completion cells. Its largest stresses occur in the first mid-side row above the fixed cap, near `z = 0.25`. Its prism aspect ratio has median 2.167 and p95 3.335, so flat elements and an irregular material map do not explain the end effect.
+
+| Delaunay cylinder solve | Material in all layer cells | Wide-band ratio | 40 to 60 percent band ratio |
+| ----------------------- | --------------------------- | --------------- | --------------------------- |
+| TET10 bypass            | Raw                         | 1.109862        | 1.036595                    |
+| Layered control         | Raw                         | 1.153829        | 1.073522                    |
+| Mixed                   | Raw prisms, reduced tets    | 2.605801        | 1.411860                    |
+
+The raw-material layered control isolates the geometry, recovery and prism assembly from the material contrast. Its ratio stays near the TET10 baseline. The high mixed ratio occurs when the soft core is added. A small independent change to the miter directions or recovery is therefore not justified. The 40 to 60 percent band reduces the contrast-driven variation, but it remains above 1.35. Both mixed ratios remain measurements.
+
+The Delaunay bracket has 5108 prisms. Its prism aspect ratio has median 7.879, p95 49.593 and maximum 96.743. Many cells therefore exceed the aspect-ratio target of about 10. The mixed solve uses 5.103 times the solid iteration count. The Delaunay cases remain acceptance measurements for prisms and fallback warnings, with the stress ratio and iteration growth recorded. Their targets need finer cells near the wall and a stronger preconditioner for the material interfaces and flat cells. The section 3.1 miter directions are unchanged.

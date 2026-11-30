@@ -116,13 +116,14 @@ fn jacobian(positions: &[Point; 15], natural: [f64; 3]) -> [[f64; 3]; 3] {
 }
 
 pub fn penta15_det_j(positions: &[Point; 15], natural: [f64; 3]) -> f64 {
-    det3(jacobian(positions, natural))
+    // The outer wall normal is opposite to the reference through-thickness axis.
+    -det3(jacobian(positions, natural))
 }
 
 pub fn penta15_gradients(positions: &[Point; 15], natural: [f64; 3]) -> ([[f64; 3]; 15], f64) {
     let derivatives = penta15_derivatives(natural[0], natural[1], natural[2]);
     let j = jacobian(positions, natural);
-    let det_j = det3(j);
+    let det_j = -det3(j);
     let inv_j = inv3(j);
     let mut gradients = [[0.0; 3]; 15];
     for (gradient, derivative) in gradients.iter_mut().zip(derivatives) {
@@ -240,8 +241,8 @@ mod tests {
 
     fn reference_prism() -> [Point; 15] {
         straight_prism(
-            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            [[0.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 1.0, 2.0]],
+            [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            [[0.0, 0.0, 2.0], [0.0, 1.0, 2.0], [1.0, 0.0, 2.0]],
         )
     }
 

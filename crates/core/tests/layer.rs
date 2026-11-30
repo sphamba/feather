@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use feather_core::fem::element::{det3, tet10_det_j};
-use feather_core::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS, TRI6_POINTS};
+use feather_core::fem::prism::penta15_det_j;
+use feather_core::fem::quadrature::{PENTA15_POINTS, TET10_POINTS, TET10_WEIGHTS};
 use feather_core::fem::shape::tet10_derivatives;
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::layer::{LayerMesh, layer};
 use feather_core::mesh::tet10::tet10;
-use feather_core::mesh::{Params, Point, TetMesh, boundary_triangles, mesh};
+use feather_core::mesh::{Params, TetMesh, boundary_triangles, mesh};
 use feather_core::stl::{Mesh, parse};
 
 const TET_NATURAL_NODES: [[f64; 3]; 10] = [
@@ -40,55 +41,6 @@ const PRISM_NATURAL_NODES: [[f64; 3]; 15] = [
     [1.0, 0.0, 0.0],
     [0.0, 1.0, 0.0],
 ];
-
-fn prism_derivatives([xi, eta, z]: [f64; 3]) -> [[f64; 3]; 15] {
-    let c = [1.0 - xi - eta, xi, eta];
-    let dc = [[-1.0, 1.0, 0.0], [-1.0, 0.0, 1.0]];
-    let h = [(1.0 - z) / 2.0, (1.0 + z) / 2.0];
-    let dh = [-0.5, 0.5];
-    let v = 1.0 - z * z;
-    let mut d = [[0.0; 3]; 15];
-    for side in 0..2 {
-        for i in 0..3 {
-            let a = c[i] * (2.0 * c[i] - 1.0);
-            for q in 0..2 {
-                d[3 * side + i][q] = dc[q][i] * ((4.0 * c[i] - 1.0) * h[side] - v / 2.0);
-            }
-            d[3 * side + i][2] = a * dh[side] + c[i] * z;
-        }
-        let middle = [4.0 * c[0] * c[1], 4.0 * c[1] * c[2], 4.0 * c[2] * c[0]];
-        let dm = [
-            [4.0 * (c[0] - c[1]), -4.0 * c[1]],
-            [4.0 * c[2], 4.0 * c[1]],
-            [-4.0 * c[2], 4.0 * (c[0] - c[2])],
-        ];
-        for i in 0..3 {
-            for q in 0..2 {
-                d[6 + 3 * side + i][q] = dm[i][q] * h[side];
-            }
-            d[6 + 3 * side + i][2] = middle[i] * dh[side];
-        }
-    }
-    for i in 0..3 {
-        for q in 0..2 {
-            d[12 + i][q] = dc[q][i] * v;
-        }
-        d[12 + i][2] = -2.0 * c[i] * z;
-    }
-    d
-}
-
-fn prism_det_j(points: &[Point; 15], natural: [f64; 3]) -> f64 {
-    let mut j = [[0.0; 3]; 3];
-    for (point, derivative) in points.iter().zip(prism_derivatives(natural)) {
-        for physical in 0..3 {
-            for coordinate in 0..3 {
-                j[physical][coordinate] += point[physical] * derivative[coordinate];
-            }
-        }
-    }
-    -det3(j)
-}
 
 fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMesh) {
     let unlayered = tet10(linear, geometry, &Bvh::new(&geometry.mesh));
@@ -132,18 +84,11 @@ fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMe
             assert!(det3(j) > 0.0, "{name}: tet {cell} has nonpositive det J");
         }
     }
-    let quadrature: Vec<_> = [-0.7745966692414834, 0.0, 0.7745966692414834]
-        .into_iter()
-        .flat_map(|z| TRI6_POINTS.map(|p| [p[0], p[1], z]))
-        .collect();
     for (cell, prism) in mixed.prisms.iter().enumerate() {
         let points = prism.map(|node| mixed.nodes[node as usize]);
-        for natural in PRISM_NATURAL_NODES
-            .into_iter()
-            .chain(quadrature.iter().copied())
-        {
+        for natural in PRISM_NATURAL_NODES.into_iter().chain(PENTA15_POINTS) {
             assert!(
-                prism_det_j(&points, natural) > 0.0,
+                penta15_det_j(&points, natural) > 0.0,
                 "{name}: prism {cell} has nonpositive det J at {natural:?}"
             );
         }

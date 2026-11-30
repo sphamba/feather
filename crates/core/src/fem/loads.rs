@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::fem::element::tet10_det_j;
+use crate::fem::prism::penta15_self_weight;
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS, TRI6_POINTS, TRI6_WEIGHTS};
 use crate::fem::shape::{tet10_values, tri6_derivatives, tri6_values};
 use crate::geometry::{Geometry, cross, dot, sub, unit};
@@ -744,6 +745,52 @@ pub fn load_vector(
     let moment = moment_vector(nodes, faces, face_ids, loads, 1.0);
     for (value, moment) in result.iter_mut().zip(moment) {
         *value += moment;
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn mixed_load_vector(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    prisms: &[[u32; 15]],
+    raw_tets: &[bool],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    scale: f64,
+    density: f64,
+    infill: f64,
+    gravity: [f64; 3],
+    loads: &[Load],
+) -> Vec<f64> {
+    assert_eq!(raw_tets.len(), tets.len());
+    let mut result = load_vector(
+        nodes, tets, faces, face_ids, locks, geometry, scale, 0.0, gravity, loads,
+    );
+    for (tet, &raw) in tets.iter().zip(raw_tets) {
+        let positions = tet.map(|node| nodes[node as usize]);
+        let density = density * if raw { 1.0 } else { infill };
+        for (&natural, weight) in TET10_POINTS.iter().zip(TET10_WEIGHTS) {
+            let values = tet10_values(natural[0], natural[1], natural[2]);
+            let factor = density * tet10_det_j(&positions, natural) * weight;
+            for (local, &node) in tet.iter().enumerate() {
+                for component in 0..3 {
+                    result[3 * node as usize + component] +=
+                        values[local] * factor * gravity[component];
+                }
+            }
+        }
+    }
+    for prism in prisms {
+        let positions = prism.map(|node| nodes[node as usize]);
+        let force = penta15_self_weight(&positions, density, gravity);
+        for (local, &node) in prism.iter().enumerate() {
+            for component in 0..3 {
+                result[3 * node as usize + component] += force[3 * local + component];
+            }
+        }
     }
     result
 }

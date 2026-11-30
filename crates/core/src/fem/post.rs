@@ -3,7 +3,8 @@ use std::sync::OnceLock;
 use crate::fem::elastic::{core_material, core_modulus, plane_stress};
 use crate::fem::membrane::{TRI6_MEMBRANE_POINTS, tri6_membrane_stresses};
 use crate::fem::nonlinear::NonlinearQuadratureState;
-use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
+use crate::fem::prism::{PENTA15_RECOVERY, penta15_det_j, penta15_stresses, penta15_values};
+use crate::fem::quadrature::{PENTA15_POINTS, PENTA15_WEIGHTS, TET10_POINTS, TET10_WEIGHTS};
 use crate::fem::shape::{tet10_values, tri6_values};
 use crate::fem::{
     SkinRegions,
@@ -20,6 +21,14 @@ struct TetPost {
     plastic_values: [f64; 4],
     component_values: [[f64; 4]; 6],
     gradient_values: Option<[[[f64; 4]; 3]; 3]>,
+    volume: f64,
+    max_von_mises: f64,
+    max_von_mises_at: Point,
+}
+
+struct PrismPost {
+    values: [f64; 15],
+    component_values: [[f64; 15]; 6],
     volume: f64,
     max_von_mises: f64,
     max_von_mises_at: Point,
@@ -47,7 +56,7 @@ const TRI6_NATURAL_NODES: [[f64; 2]; 6] = [
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum Region {
-    Skin = 0,
+    Wall = 0,
     Core = 1,
 }
 
@@ -149,24 +158,22 @@ pub fn post_process(
     displacement: &[f64],
     material: [f64; 3],
 ) -> Post {
-    post_process_impl(
+    post_process_mixed(
         nodes,
         tets,
         &[],
-        &SkinRegions::solid(),
+        &vec![true; tets.len()],
         displacement,
         material,
         1.0,
-        None,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn post_process_skin(
+pub fn post_process_mixed(
     nodes: &[Point],
     tets: &[[u32; 10]],
-    faces: &[[u32; 6]],
-    regions: &SkinRegions,
+    prisms: &[[u32; 15]],
+    raw_tets: &[bool],
     displacement: &[f64],
     material: [f64; 3],
     infill: f64,
@@ -174,8 +181,10 @@ pub fn post_process_skin(
     post_process_impl(
         nodes,
         tets,
-        faces,
-        regions,
+        prisms,
+        raw_tets,
+        &[],
+        &SkinRegions::solid(),
         displacement,
         material,
         infill,
@@ -198,6 +207,8 @@ pub fn post_process_nonlinear(
     post_process_impl(
         nodes,
         tets,
+        &[],
+        &vec![false; tets.len()],
         faces,
         regions,
         displacement,
@@ -211,6 +222,8 @@ pub fn post_process_nonlinear(
 fn post_process_impl(
     nodes: &[Point],
     tets: &[[u32; 10]],
+    prisms: &[[u32; 15]],
+    raw_tets: &[bool],
     faces: &[[u32; 6]],
     regions: &SkinRegions,
     displacement: &[f64],
@@ -220,7 +233,9 @@ fn post_process_impl(
 ) -> Post {
     assert_eq!(displacement.len(), 3 * nodes.len());
     assert_eq!(regions.thickness.len(), regions.faces.len());
+    assert_eq!(raw_tets.len(), tets.len());
     let core_d = core_material(material[0], material[1], infill);
+    let raw_d = crate::fem::elastic::isotropic_d(material[0], material[1]);
     let mut deformation = vec![0.0; nodes.len()];
     for_chunks_mut(&mut deformation, 4096, |start, values| {
         for (node, value) in values.iter_mut().enumerate() {
@@ -265,7 +280,11 @@ fn post_process_impl(
             let tensors = if let Some((tet_quadrature, _)) = nonlinear {
                 tet_quadrature[index].map(|state| tensor_voigt(state.cauchy))
             } else {
-                tet10_stresses(&positions, &core_d, &local_displacement)
+                tet10_stresses(
+                    &positions,
+                    if raw_tets[index] { &raw_d } else { &core_d },
+                    &local_displacement,
+                )
             };
             let gradients = nonlinear.map(|(tet_quadrature, _)| {
                 tet_quadrature[index].map(|state| state.deformation_gradient)
@@ -306,7 +325,7 @@ fn post_process_impl(
             assert!(
                 tet_posts[index]
                     .set(TetPost {
-                        region: 0,
+                        region: usize::from(raw_tets[index]),
                         values,
                         plastic_values,
                         component_values,
@@ -406,13 +425,94 @@ fn post_process_impl(
         }
     });
 
+    let prism_posts: Vec<_> = (0..prisms.len()).map(|_| OnceLock::new()).collect();
+    for_chunks(prisms.len(), 4096, |range| {
+        for index in range {
+            let prism = &prisms[index];
+            let positions = prism.map(|node| nodes[node as usize]);
+            let local_displacement: [f64; 45] =
+                std::array::from_fn(|i| displacement[3 * prism[i / 3] as usize + i % 3]);
+            let tensors = penta15_stresses(&positions, &raw_d, &local_displacement);
+            let quadrature = tensors.map(von_mises);
+            let values: [f64; 15] = std::array::from_fn(|node| {
+                (0..9)
+                    .map(|point| PENTA15_RECOVERY[node][point] * quadrature[point])
+                    .sum()
+            });
+            let component_values: [[f64; 15]; 6] = std::array::from_fn(|component| {
+                std::array::from_fn(|node| {
+                    (0..9)
+                        .map(|point| PENTA15_RECOVERY[node][point] * tensors[point][component])
+                        .sum()
+                })
+            });
+            let mut volume = 0.0;
+            let mut maximum = (0.0_f64, [0.0; 3]);
+            for (point, (&natural, weight)) in
+                PENTA15_POINTS.iter().zip(PENTA15_WEIGHTS).enumerate()
+            {
+                volume += penta15_det_j(&positions, natural) * weight;
+                if quadrature[point] > maximum.0 {
+                    let shape = penta15_values(natural[0], natural[1], natural[2]);
+                    maximum = (
+                        quadrature[point],
+                        std::array::from_fn(|component| {
+                            positions
+                                .iter()
+                                .zip(shape)
+                                .map(|(position, value)| value * position[component])
+                                .sum()
+                        }),
+                    );
+                }
+            }
+            assert!(
+                prism_posts[index]
+                    .set(PrismPost {
+                        values,
+                        component_values,
+                        volume,
+                        max_von_mises: maximum.0,
+                        max_von_mises_at: maximum.1,
+                    })
+                    .is_ok()
+            );
+        }
+    });
+    let prism_posts: Vec<_> = prism_posts
+        .into_iter()
+        .map(|post| post.into_inner().unwrap())
+        .collect();
+    for post in &prism_posts {
+        if post.max_von_mises > max_von_mises {
+            max_von_mises = post.max_von_mises;
+            max_von_mises_at = post.max_von_mises_at;
+        }
+    }
+    let colors = color_elements(prisms);
+    // SAFETY: Prisms in one color have no shared nodes and colors run serially.
+    scatter_colored(&colors, |index| {
+        let prism = &prisms[index as usize];
+        let post = &prism_posts[index as usize];
+        for (local, &node) in prism.iter().enumerate() {
+            let node = node as usize;
+            unsafe {
+                *sum_ptrs[1].add(node) += post.volume * post.values[local];
+                for (component, values) in post.component_values.iter().enumerate() {
+                    (*component_ptrs[1].add(node))[component] += post.volume * values[local];
+                }
+                *weight_ptrs[1].add(node) += post.volume;
+            }
+        }
+    });
+
     let extrapolation = triangle_extrapolation();
     let mut skin_sums = vec![[0.0; 6]; nodes.len()];
     let mut skin_gradient_sums = vec![[[0.0; 3]; 3]; gradient_nodes];
     let mut skin_counts = vec![0_usize; nodes.len()];
     let skin_c = plane_stress(material[0], material[1]);
     let wall_modulus = material[0] - core_modulus(material[0], infill);
-    let skin_stress_scale = if wall_modulus > 0.0 {
+    let membrane_stress_scale = if wall_modulus > 0.0 {
         material[0] / wall_modulus
     } else {
         1.0
@@ -425,8 +525,9 @@ fn post_process_impl(
             let local_displacement: [f64; 18] =
                 std::array::from_fn(|i| displacement[3 * face[i / 3] as usize + i % 3]);
             let tensors = if let Some((_, skin_quadrature)) = nonlinear {
-                skin_quadrature[skin_index]
-                    .map(|state| tensor_voigt(state.cauchy).map(|value| skin_stress_scale * value))
+                skin_quadrature[skin_index].map(|state| {
+                    tensor_voigt(state.cauchy).map(|value| membrane_stress_scale * value)
+                })
             } else {
                 tri6_membrane_stresses(&positions, &local_displacement, &skin_c)
             };
@@ -530,8 +631,8 @@ fn post_process_impl(
     for_chunks_mut(&mut regions_at_nodes, 4096, |start, values| {
         for (node, region) in values.iter_mut().enumerate() {
             let node = start + node;
-            *region = if skin_counts[node] > 0 {
-                Region::Skin
+            *region = if skin_counts[node] > 0 || weights[1][node] > 0.0 {
+                Region::Wall
             } else {
                 Region::Core
             };
@@ -548,6 +649,11 @@ fn post_process_impl(
                 *core_components = component_sums[0][node].map(|value| value / weight);
                 *output_components = *core_components;
                 *output_stress = (sums[0][node] / weight).max(0.0);
+            }
+            if skin_counts[node] == 0 && weights[1][node] > 0.0 {
+                let weight = weights[1][node];
+                *output_components = component_sums[1][node].map(|value| value / weight);
+                *output_stress = (sums[1][node] / weight).max(0.0);
             }
             if skin_counts[node] > 0 {
                 let components = skin_sums[node].map(|value| value / skin_counts[node] as f64);
@@ -616,6 +722,8 @@ fn post_process_impl(
             let node = start + node;
             if skin_counts[node] > 0 {
                 *value = (skin_plastic_sums[node] / skin_counts[node] as f64).max(0.0);
+            } else if weights[1][node] > 0.0 {
+                *value = (plastic_sums[node] / weights[1][node]).max(0.0);
             } else if weights[0][node] > 0.0 {
                 *value = (plastic_sums[node] / weights[0][node]).max(0.0);
             }
@@ -723,14 +831,6 @@ mod tests {
             }
             tets.push(tet);
         }
-        let faces: Vec<_> = tets
-            .iter()
-            .map(|tet| [tet[0], tet[1], tet[2], tet[4], tet[5], tet[6]])
-            .collect();
-        let regions = SkinRegions {
-            faces: (0..faces.len()).collect(),
-            thickness: vec![0.2; faces.len()],
-        };
         let displacement: Vec<_> = nodes
             .iter()
             .flat_map(|point| {
@@ -742,11 +842,11 @@ mod tests {
             })
             .collect();
         let run = || {
-            post_process_skin(
+            post_process_mixed(
                 &nodes,
                 &tets,
-                &faces,
-                &regions,
+                &[],
+                &vec![false; tets.len()],
                 &displacement,
                 [2000.0, 0.3, 0.0],
                 1.0,

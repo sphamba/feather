@@ -5,8 +5,9 @@ use super::quality::{dihedral_angles, project_edge, project_face};
 use super::stuff::volume;
 use super::tet10::{det_j_samples, edge_key, middle_lock, midpoint};
 use super::{Lock, Point, TetMesh, boundary_triangles};
-use crate::fem::element::{det3, tet10_det_j};
-use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS, TRI6_POINTS, TRI6_WEIGHTS};
+use crate::fem::element::tet10_det_j;
+use crate::fem::prism::penta15_det_j;
+use crate::fem::quadrature::{PENTA15_POINTS, PENTA15_WEIGHTS, TET10_POINTS, TET10_WEIGHTS};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 
@@ -71,76 +72,12 @@ impl fmt::Display for LayerError {
 
 impl std::error::Error for LayerError {}
 
-fn prism_derivatives(natural: [f64; 3]) -> [[f64; 3]; 15] {
-    let [xi, eta, z] = natural;
-    let c = [1.0 - xi - eta, xi, eta];
-    let dc = [[-1.0, 1.0, 0.0], [-1.0, 0.0, 1.0]];
-    let h = [(1.0 - z) / 2.0, (1.0 + z) / 2.0];
-    let dh = [-0.5, 0.5];
-    let v = 1.0 - z * z;
-    let mut derivatives = [[0.0; 3]; 15];
-    for side in 0..2 {
-        for i in 0..3 {
-            let a = c[i] * (2.0 * c[i] - 1.0);
-            for q in 0..2 {
-                derivatives[3 * side + i][q] = dc[q][i] * ((4.0 * c[i] - 1.0) * h[side] - v / 2.0);
-            }
-            derivatives[3 * side + i][2] = a * dh[side] + c[i] * z;
-        }
-        let middle = [4.0 * c[0] * c[1], 4.0 * c[1] * c[2], 4.0 * c[2] * c[0]];
-        let dm = [
-            [4.0 * (c[0] - c[1]), -4.0 * c[1]],
-            [4.0 * c[2], 4.0 * c[1]],
-            [-4.0 * c[2], 4.0 * (c[0] - c[2])],
-        ];
-        for i in 0..3 {
-            for q in 0..2 {
-                derivatives[6 + 3 * side + i][q] = dm[i][q] * h[side];
-            }
-            derivatives[6 + 3 * side + i][2] = middle[i] * dh[side];
-        }
-    }
-    for i in 0..3 {
-        for q in 0..2 {
-            derivatives[12 + i][q] = dc[q][i] * v;
-        }
-        derivatives[12 + i][2] = -2.0 * c[i] * z;
-    }
-    derivatives
-}
-
-fn prism_det_j(points: &[Point; 15], natural: [f64; 3]) -> f64 {
-    let derivatives = prism_derivatives(natural);
-    let mut j = [[0.0; 3]; 3];
-    for (position, derivative) in points.iter().zip(derivatives) {
-        for physical in 0..3 {
-            for coordinate in 0..3 {
-                j[physical][coordinate] += position[physical] * derivative[coordinate];
-            }
-        }
-    }
-    // The outer triangle points out of the part, opposite to the reference extrusion direction.
-    -det3(j)
-}
-
-fn prism_quadrature() -> [([f64; 3], f64); 9] {
-    let z = [-0.7745966692414834, 0.0, 0.7745966692414834];
-    let w = [5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0];
-    std::array::from_fn(|i| {
-        let (tri, axial) = (i % 3, i / 3);
-        (
-            [TRI6_POINTS[tri][0], TRI6_POINTS[tri][1], z[axial]],
-            TRI6_WEIGHTS[tri] * w[axial],
-        )
-    })
-}
-
 fn prism_det_j_samples(points: &[Point; 15]) -> [f64; 24] {
     std::array::from_fn(|i| {
         if i < 15 {
-            prism_det_j(points, PRISM_NATURAL_NODES[i])
+            penta15_det_j(points, PRISM_NATURAL_NODES[i])
         } else {
-            prism_det_j(points, prism_quadrature()[i - 15].0)
+            penta15_det_j(points, PENTA15_POINTS[i - 15])
         }
     })
 }
@@ -476,7 +413,7 @@ pub fn layer(
     let minimum = thickness / 20.0;
     let mut heights = vec![thickness; original_count];
     let nodes = loop {
-        let nodes = relaxed_nodes(
+        let mut nodes = relaxed_nodes(
             &base,
             original_count,
             &outer,
@@ -484,6 +421,13 @@ pub fn layer(
             &directions,
             &heights,
         );
+        if fallback_components.iter().any(|&fallback| fallback) {
+            for i in 0..original_count {
+                if outer[i] == u32::MAX {
+                    nodes[i] = mesh.nodes[i];
+                }
+            }
+        }
         let mut reduce = vec![false; original_count];
         let mut failure_position = None;
         for (tet, &angle_limit) in mesh.tets.iter().zip(&angle_limits) {
@@ -739,9 +683,10 @@ pub fn layer(
     let mut core_volume = 0.0;
     for prism in &prisms {
         let points = prism_points(&nodes, prism);
-        wall_volume += prism_quadrature()
+        wall_volume += PENTA15_POINTS
             .iter()
-            .map(|&(natural, weight)| weight * prism_det_j(&points, natural))
+            .zip(PENTA15_WEIGHTS)
+            .map(|(&natural, weight)| weight * penta15_det_j(&points, natural))
             .sum::<f64>();
     }
     for (tet, &raw) in tets.iter().zip(&raw_tets) {

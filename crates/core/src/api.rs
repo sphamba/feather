@@ -4,12 +4,13 @@ use wasm_bindgen::prelude::*;
 
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::loads::Load;
-use crate::fem::post::{post_process, post_process_nonlinear, post_process_skin};
+use crate::fem::post::{post_process_mixed, post_process_nonlinear};
 use crate::fem::refine::{indicator, refine_mesh};
 use crate::fem::supports::Supports;
-use crate::fem::{SkinRegions, classify_skin, solve_linear_contact, solve_linear_contact_skin};
+use crate::fem::{SkinRegions, solve_linear_contact, solve_linear_contact_mixed};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, RenderMesh, render_surface};
+use crate::mesh::layer::{LayerMesh, layer};
 use crate::mesh::tet10::{Tet10Mesh, tet10};
 use crate::mesh::{self, Lock};
 use crate::stl::parse;
@@ -37,7 +38,84 @@ extern "C" {
     ) -> JsValue;
 }
 
-type RefineBackup = (Tet10Mesh, Vec<f64>, Vec<f64>, Option<LastSolve>);
+type RefineBackup = (MixedMesh, Vec<f64>, Vec<f64>, Option<LastSolve>);
+
+struct MixedMesh {
+    solid: Tet10Mesh,
+    prisms: Vec<[u32; 15]>,
+    raw_tets: Vec<bool>,
+    wall_volume: f64,
+    core_volume: f64,
+}
+
+impl std::ops::Deref for MixedMesh {
+    type Target = Tet10Mesh;
+
+    fn deref(&self) -> &Self::Target {
+        &self.solid
+    }
+}
+
+impl MixedMesh {
+    fn from_solid(solid: Tet10Mesh, raw: bool) -> Self {
+        let volume = solid
+            .tets
+            .iter()
+            .map(|tet| {
+                let positions = tet.map(|node| solid.nodes[node as usize]);
+                crate::fem::quadrature::TET10_POINTS
+                    .iter()
+                    .zip(crate::fem::quadrature::TET10_WEIGHTS)
+                    .map(|(&natural, weight)| {
+                        weight * crate::fem::element::tet10_det_j(&positions, natural)
+                    })
+                    .sum::<f64>()
+            })
+            .sum();
+        Self {
+            raw_tets: vec![raw; solid.tets.len()],
+            prisms: vec![],
+            wall_volume: if raw { volume } else { 0.0 },
+            core_volume: if raw { 0.0 } else { volume },
+            solid,
+        }
+    }
+
+    fn from_layer(mesh: LayerMesh) -> Self {
+        Self {
+            solid: Tet10Mesh {
+                nodes: mesh.nodes,
+                locks: mesh.locks,
+                tets: mesh.tets,
+                faces: mesh.faces,
+                face_ids: mesh.face_ids,
+                warnings: mesh.warnings,
+            },
+            prisms: mesh.prisms,
+            raw_tets: mesh.raw_tets,
+            wall_volume: mesh.wall_volume,
+            core_volume: mesh.core_volume,
+        }
+    }
+}
+
+fn quadratic_mesh(
+    linear: &crate::mesh::TetMesh,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    wall_thickness: f64,
+    infill: f64,
+) -> Result<MixedMesh, String> {
+    if infill >= 1.0 || wall_thickness <= 0.0 {
+        return Ok(MixedMesh::from_solid(
+            tet10(linear, geometry, bvh),
+            infill >= 1.0,
+        ));
+    }
+    layer(linear, geometry, bvh, wall_thickness)
+        .map(MixedMesh::from_layer)
+        .map_err(|error| error.to_string())
+}
 
 fn solve_material(material: &[f64], plasticity: bool) -> Result<[f64; 5], &'static str> {
     match (material.len(), plasticity) {
@@ -54,7 +132,6 @@ struct LastSolve {
     matrix: BsrMatrix,
     displacement: Vec<f64>,
     projectors: Vec<[[f64; 3]; 3]>,
-    regions: Option<SkinRegions>,
     infill: f64,
     material: [f64; 3],
     scale: f64,
@@ -68,7 +145,7 @@ pub struct Part {
     geometry: Geometry,
     render: RenderMesh,
     bvh: Option<Bvh>,
-    fe: Option<Tet10Mesh>,
+    fe: Option<MixedMesh>,
     h_e: Option<Vec<f64>>,
     epsilon_e: Option<Vec<f64>>,
     refine_backup: Option<RefineBackup>,
@@ -84,6 +161,10 @@ pub struct VolumeMesh {
     /// Volume mesh node for each render surface vertex.
     surface_nodes: Vec<u32>,
     tets: Vec<u32>,
+    prisms: Vec<u32>,
+    raw_tets: Vec<u8>,
+    wall_volume: f64,
+    core_volume: f64,
     boundary_triangles: Vec<u32>,
     boundary_edges: Vec<u32>,
     /// Lock-kind and entity-id pairs, two values per node.
@@ -94,7 +175,44 @@ pub struct VolumeMesh {
 }
 
 impl VolumeMesh {
+    #[cfg(test)]
     fn from_tet10(mesh: &Tet10Mesh, passes: u32) -> Self {
+        let volume = mesh
+            .tets
+            .iter()
+            .map(|tet| {
+                let positions = tet.map(|node| mesh.nodes[node as usize]);
+                crate::fem::quadrature::TET10_POINTS
+                    .iter()
+                    .zip(crate::fem::quadrature::TET10_WEIGHTS)
+                    .map(|(&natural, weight)| {
+                        weight * crate::fem::element::tet10_det_j(&positions, natural)
+                    })
+                    .sum::<f64>()
+            })
+            .sum();
+        Self::from_cells(mesh, &[], &[], volume, 0.0, passes)
+    }
+
+    fn from_mixed(mesh: &MixedMesh, passes: u32) -> Self {
+        Self::from_cells(
+            &mesh.solid,
+            &mesh.prisms,
+            &mesh.raw_tets,
+            mesh.wall_volume,
+            mesh.core_volume,
+            passes,
+        )
+    }
+
+    fn from_cells(
+        mesh: &Tet10Mesh,
+        prisms: &[[u32; 15]],
+        raw_tets: &[bool],
+        wall_volume: f64,
+        core_volume: f64,
+        passes: u32,
+    ) -> Self {
         let mut surface_triangles = Vec::with_capacity(4 * mesh.faces.len());
         let mut surface_face_ids = Vec::with_capacity(4 * mesh.faces.len());
         for (&[a, b, c, ab, bc, ca], &id) in mesh.faces.iter().zip(&mesh.face_ids) {
@@ -133,6 +251,14 @@ impl VolumeMesh {
             surface_indices: surface.indices,
             surface_nodes,
             tets: mesh.tets.iter().flatten().copied().collect(),
+            prisms: prisms.iter().flatten().copied().collect(),
+            raw_tets: if raw_tets.is_empty() {
+                vec![1; mesh.tets.len()]
+            } else {
+                raw_tets.iter().map(|&raw| u8::from(raw)).collect()
+            },
+            wall_volume,
+            core_volume,
             boundary_triangles: mesh.faces.iter().flatten().copied().collect(),
             boundary_edges: edges.into_iter().flatten().collect(),
             node_tags: mesh
@@ -184,6 +310,26 @@ impl VolumeMesh {
         self.tets.clone()
     }
 
+    #[wasm_bindgen(getter)]
+    pub fn prisms(&self) -> Vec<u32> {
+        self.prisms.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = rawTets)]
+    pub fn raw_tets(&self) -> Vec<u8> {
+        self.raw_tets.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = wallVolume)]
+    pub fn wall_volume(&self) -> f64 {
+        self.wall_volume
+    }
+
+    #[wasm_bindgen(getter, js_name = coreVolume)]
+    pub fn core_volume(&self) -> f64 {
+        self.core_volume
+    }
+
     #[wasm_bindgen(getter, js_name = boundaryTriangles)]
     pub fn boundary_triangles(&self) -> Vec<u32> {
         self.boundary_triangles.clone()
@@ -222,6 +368,11 @@ impl VolumeMesh {
     #[wasm_bindgen(getter, js_name = tetCount)]
     pub fn tet_count(&self) -> u32 {
         (self.tets.len() / 10) as u32
+    }
+
+    #[wasm_bindgen(getter, js_name = prismCount)]
+    pub fn prism_count(&self) -> u32 {
+        (self.prisms.len() / 15) as u32
     }
 }
 
@@ -441,7 +592,20 @@ impl Part {
         Ok(())
     }
 
-    pub fn mesh(&mut self, callback: Option<MeshProgress>) -> Result<VolumeMesh, JsError> {
+    pub fn mesh(
+        &mut self,
+        wall_thickness: Option<f64>,
+        infill: Option<f64>,
+        callback: Option<MeshProgress>,
+    ) -> Result<VolumeMesh, JsError> {
+        let wall_thickness = wall_thickness.unwrap_or(0.0);
+        let infill = infill.unwrap_or(1.0);
+        if !wall_thickness.is_finite() || wall_thickness < 0.0 {
+            return Err(JsError::new("The wall thickness must not be negative."));
+        }
+        if !infill.is_finite() || !(0.05..=1.0).contains(&infill) {
+            return Err(JsError::new("The infill fraction must be from 0.05 to 1."));
+        }
         // Cancellation is not available yet; upgrade the progress callback to return a stop flag.
         let mut progress = |stage: &str, pass: u32| {
             if let Some(callback) = &callback {
@@ -458,8 +622,9 @@ impl Part {
         let bvh = self
             .bvh
             .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
-        let fe = tet10(&linear, &self.geometry, bvh);
-        let result = VolumeMesh::from_tet10(&fe, linear.passes);
+        let fe = quadratic_mesh(&linear, &self.geometry, bvh, wall_thickness, infill)
+            .map_err(|error| JsError::new(&error))?;
+        let result = VolumeMesh::from_mixed(&fe, linear.passes);
         self.fe = Some(fe);
         self.h_e = None;
         self.epsilon_e = None;
@@ -468,7 +633,20 @@ impl Part {
         Ok(result)
     }
 
-    pub fn refine(&mut self, callback: Option<MeshProgress>) -> Result<VolumeMesh, JsError> {
+    pub fn refine(
+        &mut self,
+        wall_thickness: Option<f64>,
+        infill: Option<f64>,
+        callback: Option<MeshProgress>,
+    ) -> Result<VolumeMesh, JsError> {
+        let wall_thickness = wall_thickness.unwrap_or(0.0);
+        let infill = infill.unwrap_or(1.0);
+        if !wall_thickness.is_finite() || wall_thickness < 0.0 {
+            return Err(JsError::new("The wall thickness must not be negative."));
+        }
+        if !infill.is_finite() || !(0.05..=1.0).contains(&infill) {
+            return Err(JsError::new("The infill fraction must be from 0.05 to 1."));
+        }
         if self.refine_backup.is_some() {
             return Err(JsError::new("Solve before refining again."));
         }
@@ -496,8 +674,9 @@ impl Part {
         let bvh = self
             .bvh
             .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
-        let refined = tet10(&linear, &self.geometry, bvh);
-        let mut result = VolumeMesh::from_tet10(&refined, linear.passes);
+        let refined = quadratic_mesh(&linear, &self.geometry, bvh, wall_thickness, infill)
+            .map_err(|error| JsError::new(&error))?;
+        let mut result = VolumeMesh::from_mixed(&refined, linear.passes);
         if limited {
             result
                 .warnings
@@ -627,7 +806,7 @@ impl Part {
         let large_rotation = large_rotation.unwrap_or(false);
         let large_strain = large_strain.unwrap_or(false);
         let generated = if self.fe.is_none() {
-            Some(self.mesh(None)?)
+            Some(self.mesh(Some(wall_thickness / scale), Some(infill), None)?)
         } else {
             None
         };
@@ -646,24 +825,6 @@ impl Part {
                     .is_truthy()
             })
         };
-        let regions = if infill < 1.0 {
-            let bvh = self
-                .bvh
-                .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
-            let mut regions = classify_skin(
-                &fe.nodes,
-                &fe.faces,
-                Some((&self.geometry, bvh)),
-                wall_thickness / scale,
-                infill,
-            );
-            for thickness in &mut regions.thickness {
-                *thickness *= scale;
-            }
-            Some(regions)
-        } else {
-            None
-        };
         let scaled_geometry = (scale != 1.0).then(|| {
             let mut geometry = self.geometry.clone();
             for position in &mut geometry.mesh.vertices {
@@ -677,8 +838,13 @@ impl Part {
             Nonlinear(crate::fem::nonlinear::NonlinearSolution),
         }
         let solid_regions = SkinRegions::solid();
-        let active_regions = regions.as_ref().unwrap_or(&solid_regions);
+        let active_regions = &solid_regions;
         let solution = if large_rotation || large_strain || plasticity {
+            if !fe.prisms.is_empty() || fe.raw_tets.iter().any(|&raw| raw != (infill >= 1.0)) {
+                return Err(JsError::new(
+                    "Nonlinear and buckling solves with walls are not available yet.",
+                ));
+            }
             crate::fem::nonlinear::solve_nonlinear(
                 &nodes,
                 &fe.tets,
@@ -704,15 +870,16 @@ impl Part {
                 &mut progress,
             )
             .map(CompletedSolve::Nonlinear)
-        } else if let Some(regions) = &regions {
-            solve_linear_contact_skin(
+        } else if !fe.prisms.is_empty() || infill < 1.0 {
+            solve_linear_contact_mixed(
                 &nodes,
                 &fe.tets,
+                &fe.prisms,
                 &fe.faces,
                 &fe.face_ids,
                 &fe.locks,
                 Some(solve_geometry),
-                regions,
+                &fe.raw_tets,
                 infill,
                 [material[0], material[1], material[2]],
                 [gravity[0], gravity[1], gravity[2]],
@@ -758,24 +925,15 @@ impl Part {
         let (solution, post, load_fraction, max_strain, note, tet_quadrature, result_iterations) =
             match solution {
                 CompletedSolve::Linear(solution) => {
-                    let post = if let Some(regions) = &regions {
-                        post_process_skin(
-                            &nodes,
-                            &fe.tets,
-                            &fe.faces,
-                            regions,
-                            &solution.displacement,
-                            [material[0], material[1], material[2]],
-                            infill,
-                        )
-                    } else {
-                        post_process(
-                            &nodes,
-                            &fe.tets,
-                            &solution.displacement,
-                            [material[0], material[1], material[2]],
-                        )
-                    };
+                    let post = post_process_mixed(
+                        &nodes,
+                        &fe.tets,
+                        &fe.prisms,
+                        &fe.raw_tets,
+                        &solution.displacement,
+                        [material[0], material[1], material[2]],
+                        infill,
+                    );
                     (solution, post, 1.0, 0.0, None, None, iterations)
                 }
                 CompletedSolve::Nonlinear(solution) => {
@@ -847,7 +1005,7 @@ impl Part {
         self.h_e = Some(h_e);
         self.epsilon_e = Some(epsilon_e);
         let surface_nodes = generated.map_or_else(
-            || VolumeMesh::from_tet10(fe, 0).surface_nodes,
+            || VolumeMesh::from_mixed(fe, 0).surface_nodes,
             |mesh| mesh.surface_nodes,
         );
         let mut surface_displacement = Vec::with_capacity(3 * surface_nodes.len());
@@ -874,7 +1032,6 @@ impl Part {
             matrix,
             displacement,
             projectors,
-            regions,
             infill,
             material: [material[0], material[1], material[2]],
             scale,
@@ -971,6 +1128,11 @@ impl Part {
             .last_solve
             .as_ref()
             .ok_or_else(|| JsError::new("Solve before checking buckling."))?;
+        if !fe.prisms.is_empty() || fe.raw_tets.iter().any(|&raw| raw != (state.infill >= 1.0)) {
+            return Err(JsError::new(
+                "Nonlinear and buckling solves with walls are not available yet.",
+            ));
+        }
         if state.large_rotation {
             return Err(JsError::new(
                 "The linear buckling check is not available for a large-rotation result.",
@@ -990,7 +1152,7 @@ impl Part {
             &nodes,
             &fe.tets,
             &fe.faces,
-            state.regions.as_ref(),
+            None,
             state.infill,
             state.material,
             &state.matrix,
@@ -1248,7 +1410,7 @@ mod tests {
                 geometry,
                 render,
                 bvh: None,
-                fe: Some(fe),
+                fe: Some(MixedMesh::from_solid(fe, false)),
                 h_e: None,
                 epsilon_e: None,
                 refine_backup: None,
@@ -1279,17 +1441,6 @@ mod tests {
             assert_eq!(solution.warnings[0], "test warning");
             assert_eq!(solution.deformation().len(), surface_count);
             assert_eq!(solution.core_stress_components().len(), 60);
-            assert!(
-                part.last_solve
-                    .as_ref()
-                    .unwrap()
-                    .regions
-                    .as_ref()
-                    .unwrap()
-                    .thickness
-                    .iter()
-                    .all(|&thickness| thickness == 0.2)
-            );
             assert_eq!(solution.stress().len(), surface_count);
             assert_eq!(solution.displacement().len(), 3 * surface_count);
             assert_eq!(solution.volume_displacement().len(), 3 * 10);

@@ -1,4 +1,5 @@
-use crate::fem::shape::tri6_derivatives;
+use crate::fem::quadrature::{TRI6_POINTS, TRI6_WEIGHTS};
+use crate::fem::shape::{tri6_derivatives, tri6_values};
 use crate::geometry::{cross, dot, unit};
 use crate::mesh::Point;
 
@@ -122,6 +123,35 @@ pub fn tri6_membrane_stresses(
             tensor[0][1],
         ]
     })
+}
+
+pub fn tri6_membrane_self_weight(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    membrane_faces: &[usize],
+    thickness: &[f64],
+    density: f64,
+    gravity: [f64; 3],
+    f: &mut [f64],
+) {
+    assert_eq!(thickness.len(), membrane_faces.len());
+    if density == 0.0 || gravity == [0.0; 3] {
+        return;
+    }
+    for (&index, &thickness) in membrane_faces.iter().zip(thickness) {
+        let face = &faces[index];
+        let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+        for (&natural, weight) in TRI6_POINTS.iter().zip(TRI6_WEIGHTS) {
+            let values = tri6_values(natural[0], natural[1]);
+            let kinematics = kinematics(&positions, natural);
+            let factor = density * thickness * kinematics.area * weight;
+            for (local, &node) in face.iter().enumerate() {
+                for component in 0..3 {
+                    f[3 * node as usize + component] += values[local] * factor * gravity[component];
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

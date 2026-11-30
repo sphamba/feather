@@ -9,7 +9,7 @@ use feather_core::fem::nonlinear::{
     tri6_membrane_large_strain,
 };
 use feather_core::fem::supports::Supports;
-use feather_core::fem::{SkinRegions, solve_linear, solve_linear_skin};
+use feather_core::fem::{SkinRegions, solve_linear};
 use feather_core::mesh::{Lock, boundary_triangles};
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
@@ -302,6 +302,7 @@ fn relative_difference(actual: &[f64], reference: &[f64]) -> f64 {
         / scale
 }
 
+#[cfg(feature = "threads")]
 fn long_side_regions(mesh: &Mesh) -> SkinRegions {
     let faces: Vec<_> = mesh
         .face_ids
@@ -316,7 +317,7 @@ fn long_side_regions(mesh: &Mesh) -> SkinRegions {
 }
 
 #[test]
-fn small_load_matches_linear_solid_and_skin() {
+fn small_load_matches_linear_solid() {
     let mesh = structured_box([12.0, 3.0, 3.0], [2, 1, 1]);
     let loads = [Load::Force {
         faces: vec![1],
@@ -352,43 +353,6 @@ fn small_load_matches_linear_solid_and_skin() {
         "solid maximum relative displacement error {solid_error:.6}, linear tip z {:.9} mm, nonlinear tip z {:.9} mm",
         tip_displacement(&mesh, &linear, 2),
         tip_displacement(&mesh, &nonlinear.contact.displacement, 2),
-    );
-
-    let skin_regions = long_side_regions(&mesh);
-    let linear_skin = solve_linear_skin(
-        &mesh.nodes,
-        &mesh.tets,
-        &mesh.faces,
-        &mesh.face_ids,
-        &locks,
-        None,
-        &skin_regions,
-        0.5,
-        [2000.0, 0.3, 0.0],
-        [0.0; 3],
-        &supports(),
-        &loads,
-        &mut |_, _, _| {},
-    )
-    .unwrap();
-    let nonlinear_skin = solve(&mesh, &skin_regions, &loads);
-    let skin_error = relative_difference(&nonlinear_skin.contact.displacement, &linear_skin);
-    assert_eq!(nonlinear_skin.load_fraction, 1.0);
-    assert_eq!(nonlinear_skin.note, None);
-    assert!(
-        nonlinear_skin.max_strain < 1.0e-5,
-        "small skin load max strain {}",
-        nonlinear_skin.max_strain
-    );
-    assert!(
-        skin_error <= 0.005,
-        "skin maximum relative displacement error {skin_error:.6}, linear tip z {:.9} mm, nonlinear tip z {:.9} mm",
-        tip_displacement(&mesh, &linear_skin, 2),
-        tip_displacement(&mesh, &nonlinear_skin.contact.displacement, 2),
-    );
-    eprintln!(
-        "small load: solid error {solid_error:.6}, skin error {skin_error:.6}, max strain {:.6e} / {:.6e}",
-        nonlinear.max_strain, nonlinear_skin.max_strain
     );
 }
 

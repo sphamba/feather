@@ -245,6 +245,35 @@ pub fn solve(
     supports: &Supports,
     progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<ContactSolution, String> {
+    solve_mixed(
+        nodes,
+        tets,
+        &[],
+        faces,
+        face_ids,
+        locks,
+        geometry,
+        matrix,
+        f,
+        supports,
+        progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn solve_mixed(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    prisms: &[[u32; 15]],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    matrix: BsrMatrix,
+    f: &[f64],
+    supports: &Supports,
+    progress: &mut dyn FnMut(&str, usize, f64, f64),
+) -> Result<ContactSolution, String> {
     let contact = !supports.lift_faces.is_empty();
     let mut active_set = ActiveSet::new(face_ids, supports);
     let mut displacement = vec![0.0; 3 * nodes.len()];
@@ -257,7 +286,7 @@ pub fn solve(
         let directions = active_set.directions(nodes, faces, face_ids, locks, geometry, supports);
         let projectors = project_constraints(&directions);
         pcg::project_in_place(&mut displacement, &projectors);
-        let mut preconditioner = Multigrid::new(&matrix, tets, &projectors)?;
+        let mut preconditioner = Multigrid::new_mixed(&matrix, tets, prisms, &projectors)?;
         let stage = if contact {
             format!("Contact {step}")
         } else {

@@ -101,7 +101,7 @@ fn bracket_plastic_api_wall_times() {
     ] {
         let mut part = load_stl(bytes).unwrap();
         eprintln!("bracket {name}: mesh started");
-        part.mesh(None).unwrap();
+        part.mesh(None, None, None).unwrap();
         eprintln!("bracket {name}: solve started");
         let started = Instant::now();
         let solution = part

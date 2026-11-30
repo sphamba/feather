@@ -1,0 +1,881 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use feather_core::fem::elastic::core_modulus;
+use feather_core::fem::loads::{Load, mixed_load_vector};
+use feather_core::fem::post::{Region, post_process_mixed};
+use feather_core::fem::supports::Supports;
+use feather_core::fem::{solve_linear, solve_linear_contact_mixed, solve_linear_mixed};
+use feather_core::geometry::Geometry;
+use feather_core::geometry::bvh::Bvh;
+use feather_core::mesh::layer::{LayerMesh, layer};
+use feather_core::mesh::{Lock, Mesher, Params, Point, TetMesh, boundary_triangles, mesh};
+use feather_core::stl::{Mesh as StlMesh, parse};
+
+const HEX_TETS: [[usize; 4]; 6] = [
+    [0, 1, 3, 7],
+    [0, 3, 2, 7],
+    [0, 2, 6, 7],
+    [0, 6, 4, 7],
+    [0, 4, 5, 7],
+    [0, 5, 1, 7],
+];
+
+struct Tet10 {
+    nodes: Vec<Point>,
+    tets: Vec<[u32; 10]>,
+    faces: Vec<[u32; 6]>,
+    face_ids: Vec<u32>,
+}
+
+fn linear_box(dimensions: [f64; 3], counts: [usize; 3]) -> TetMesh {
+    let [nx, ny, nz] = counts;
+    let corner = |i, j, k| (i + (nx + 1) * (j + (ny + 1) * k)) as u32;
+    let mut nodes = Vec::new();
+    for k in 0..=nz {
+        for j in 0..=ny {
+            for i in 0..=nx {
+                nodes.push([
+                    dimensions[0] * i as f64 / nx as f64,
+                    dimensions[1] * j as f64 / ny as f64,
+                    dimensions[2] * k as f64 / nz as f64,
+                ]);
+            }
+        }
+    }
+    let mut tets = Vec::new();
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
+                let hex = [
+                    corner(i, j, k),
+                    corner(i + 1, j, k),
+                    corner(i, j + 1, k),
+                    corner(i + 1, j + 1, k),
+                    corner(i, j, k + 1),
+                    corner(i + 1, j, k + 1),
+                    corner(i, j + 1, k + 1),
+                    corner(i + 1, j + 1, k + 1),
+                ];
+                tets.extend(HEX_TETS.iter().map(|tet| tet.map(|node| hex[node])));
+            }
+        }
+    }
+    let boundary = boundary_triangles(&tets);
+    let face_ids = boundary
+        .iter()
+        .map(|face| {
+            let center: Point = std::array::from_fn(|component| {
+                face.iter()
+                    .map(|&node| nodes[node as usize][component])
+                    .sum::<f64>()
+                    / 3.0
+            });
+            if center[0].abs() < 1e-10 {
+                0
+            } else if (center[0] - dimensions[0]).abs() < 1e-10 {
+                1
+            } else if center[1].abs() < 1e-10 {
+                2
+            } else if (center[1] - dimensions[1]).abs() < 1e-10 {
+                3
+            } else if center[2].abs() < 1e-10 {
+                4
+            } else {
+                assert!((center[2] - dimensions[2]).abs() < 1e-10);
+                5
+            }
+        })
+        .collect();
+    TetMesh {
+        locks: box_locks(&box_geometry(dimensions), &nodes, dimensions),
+        nodes,
+        tets,
+        boundary_face_ids: face_ids,
+        warnings: vec![],
+        passes: 1,
+        conflict_counts: BTreeMap::new(),
+    }
+}
+
+fn box_geometry(dimensions: [f64; 3]) -> Geometry {
+    Geometry::from_mesh(StlMesh {
+        vertices: [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [0.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0],
+        ]
+        .map(|point| std::array::from_fn(|axis| point[axis] * dimensions[axis]))
+        .to_vec(),
+        triangles: vec![
+            [0, 2, 1],
+            [1, 2, 3],
+            [4, 5, 6],
+            [5, 7, 6],
+            [0, 1, 4],
+            [1, 5, 4],
+            [2, 6, 3],
+            [3, 6, 7],
+            [0, 4, 2],
+            [2, 4, 6],
+            [1, 3, 5],
+            [3, 7, 5],
+        ],
+    })
+}
+
+fn box_locks(geometry: &Geometry, nodes: &[Point], dimensions: [f64; 3]) -> Vec<Lock> {
+    nodes
+        .iter()
+        .map(|point| {
+            if let Some(corner) = geometry
+                .vertices
+                .iter()
+                .position(|vertex| geometry.mesh.vertices[vertex.point as usize] == *point)
+            {
+                return Lock::Corner(corner as u32);
+            }
+            let fixed: Vec<_> = (0..3)
+                .filter(|&axis| point[axis] == 0.0 || point[axis] == dimensions[axis])
+                .collect();
+            if fixed.len() >= 2
+                && let Some(edge) = geometry.edges.iter().position(|edge| {
+                    edge.points.iter().all(|&point_id| {
+                        let vertex = geometry.mesh.vertices[point_id as usize];
+                        fixed.iter().all(|&axis| vertex[axis] == point[axis])
+                    })
+                })
+            {
+                return Lock::Edge(edge as u32);
+            }
+            if let Some(face) = fixed.first().and_then(|&axis| {
+                geometry.faces.iter().position(|face| {
+                    face.triangles.iter().all(|&triangle| {
+                        geometry.mesh.triangles[triangle as usize]
+                            .iter()
+                            .all(|&point_id| {
+                                geometry.mesh.vertices[point_id as usize][axis] == point[axis]
+                            })
+                    })
+                })
+            }) {
+                return Lock::Face(face as u32);
+            }
+            Lock::Free
+        })
+        .collect()
+}
+
+fn wall_box(dimensions: [f64; 3], counts: [usize; 3], thickness: f64) -> LayerMesh {
+    let linear = linear_box(dimensions, counts);
+    let geometry = box_geometry(dimensions);
+    layer(&linear, &geometry, &Bvh::new(&geometry.mesh), thickness).expect("box wall layer")
+}
+
+fn solid_box(dimensions: [f64; 3], counts: [usize; 3]) -> Tet10 {
+    let linear = linear_box(dimensions, counts);
+    let geometry = box_geometry(dimensions);
+    let mesh = feather_core::mesh::tet10::tet10(&linear, &geometry, &Bvh::new(&geometry.mesh));
+    Tet10 {
+        nodes: mesh.nodes,
+        tets: mesh.tets,
+        faces: mesh.faces,
+        face_ids: mesh.face_ids,
+    }
+}
+
+fn solve(mesh: &LayerMesh, infill: f64, load: [f64; 3]) -> Vec<f64> {
+    let loads = [Load::Force {
+        faces: vec![1],
+        f: load,
+    }];
+    let supports = Supports {
+        fixed_faces: vec![0],
+        ..Supports::default()
+    };
+    solve_linear_mixed(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        None,
+        &mesh.raw_tets,
+        infill,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports,
+        &loads,
+        &mut |_, _, _| {},
+    )
+    .unwrap()
+}
+
+fn tip_average(mesh: &LayerMesh, displacement: &[f64], component: usize) -> f64 {
+    let nodes: BTreeSet<_> = mesh
+        .faces
+        .iter()
+        .zip(&mesh.face_ids)
+        .filter(|(_, id)| **id == 1)
+        .flat_map(|(face, _)| face.iter().copied())
+        .collect();
+    nodes
+        .iter()
+        .map(|&node| displacement[3 * node as usize + component])
+        .sum::<f64>()
+        / nodes.len() as f64
+}
+
+#[test]
+fn mixed_constant_strain_patch_uses_each_material_without_a_scale() {
+    const INFILL: f64 = 0.3;
+    let mesh = wall_box([4.0, 3.0, 2.0], [2, 1, 1], 0.2);
+    let strain = 0.001;
+    let displacement: Vec<_> = mesh
+        .nodes
+        .iter()
+        .flat_map(|point| [strain * point[0], 0.0, 0.0])
+        .collect();
+    let result = post_process_mixed(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.raw_tets,
+        &displacement,
+        [2000.0, 0.0, 0.0],
+        INFILL,
+    );
+    let core = core_modulus(2000.0, INFILL);
+    let mut raw_nodes = 0;
+    let mut core_nodes = 0;
+    for node in 0..mesh.nodes.len() {
+        match result.regions[node] {
+            Region::Wall => {
+                raw_nodes += 1;
+                assert!((result.stress_components[node][0] - 2000.0 * strain).abs() < 1e-8);
+            }
+            Region::Core => {
+                core_nodes += 1;
+                assert!((result.stress_components[node][0] - core * strain).abs() < 1e-8);
+            }
+        }
+    }
+    assert!(raw_nodes > 0 && core_nodes > 0);
+}
+
+#[test]
+fn wall_and_core_bar_matches_axial_stiffness() {
+    const L: f64 = 60.0;
+    const A: f64 = 4.0;
+    const T: f64 = 0.2;
+    const INFILL: f64 = 0.5;
+    const FORCE: f64 = 2.0;
+    let mesh = wall_box([L, A, A], [6, 1, 1], T);
+    let displacement = solve(&mesh, INFILL, [FORCE, 0.0, 0.0]);
+    let actual = FORCE / tip_average(&mesh, &displacement, 0);
+    let core_e = core_modulus(2000.0, INFILL);
+    let wall_area = A * A - (A - 2.0 * T).powi(2);
+    let expected = (2000.0 * wall_area + core_e * (A - 2.0 * T).powi(2)) / L;
+    assert!(
+        (actual - expected).abs() < 0.02 * expected,
+        "axial stiffness {actual} != {expected}"
+    );
+    eprintln!("wall and core bar: actual {actual:.9} N/mm, reference {expected:.9} N/mm");
+}
+
+#[test]
+fn mixed_self_weight_uses_the_cell_volumes_and_densities() {
+    const INFILL: f64 = 0.3;
+    const DENSITY: f64 = 1.2e-9;
+    let mesh = wall_box([12.0, 3.0, 2.0], [2, 1, 1], 0.2);
+    let gravity = [3.0, -4.0, -9810.0];
+    let f = mixed_load_vector(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.raw_tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        None,
+        1.0,
+        DENSITY,
+        INFILL,
+        gravity,
+        &[],
+    );
+    let mass = DENSITY * (mesh.wall_volume + INFILL * mesh.core_volume);
+    for (component, expected) in gravity.map(|value| mass * value).into_iter().enumerate() {
+        let actual: f64 = f
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|node| node[component])
+            .sum();
+        assert!((actual - expected).abs() < 1e-8 * expected.abs().max(1.0));
+    }
+}
+
+#[test]
+fn full_infill_is_bit_for_bit_identical_to_the_solid_solve() {
+    let mesh = solid_box([12.0, 3.0, 3.0], [2, 1, 1]);
+    let loads = [Load::Force {
+        faces: vec![1],
+        f: [2.0, 0.0, -1.0],
+    }];
+    let supports = Supports {
+        fixed_faces: vec![0],
+        ..Supports::default()
+    };
+    let locks = vec![Lock::Free; mesh.nodes.len()];
+    let raw_tets = vec![true; mesh.tets.len()];
+    let solid = solve_linear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &locks,
+        None,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports,
+        &loads,
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    let mixed = solve_linear_mixed(
+        &mesh.nodes,
+        &mesh.tets,
+        &[],
+        &mesh.faces,
+        &mesh.face_ids,
+        &locks,
+        None,
+        &raw_tets,
+        1.0,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports,
+        &loads,
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    assert_eq!(solid, mixed);
+}
+
+fn face_centers(geometry: &Geometry) -> Vec<Point> {
+    geometry
+        .faces
+        .iter()
+        .map(|face| {
+            let mut center = [0.0; 3];
+            let mut count = 0;
+            for &triangle in &face.triangles {
+                for node in geometry.mesh.triangles[triangle as usize] {
+                    let position = geometry.mesh.vertices[node as usize];
+                    for component in 0..3 {
+                        center[component] += position[component];
+                    }
+                    count += 1;
+                }
+            }
+            center.map(|value| value / count as f64)
+        })
+        .collect()
+}
+
+fn prism_aspect(nodes: &[Point], prism: &[u32; 15]) -> f64 {
+    let distance = |a: usize, b: usize| {
+        let pa = nodes[prism[a] as usize];
+        let pb = nodes[prism[b] as usize];
+        (0..3)
+            .map(|component| (pa[component] - pb[component]).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    let thickness = (distance(0, 3) + distance(1, 4) + distance(2, 5)) / 3.0;
+    let longest = [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)]
+        .map(|(a, b)| distance(a, b))
+        .into_iter()
+        .fold(0.0_f64, f64::max);
+    longest / thickness.max(f64::MIN_POSITIVE)
+}
+
+fn print_prism_aspects(mesh: &LayerMesh) {
+    let mut aspects: Vec<_> = mesh
+        .prisms
+        .iter()
+        .map(|prism| prism_aspect(&mesh.nodes, prism))
+        .collect();
+    aspects.sort_by(f64::total_cmp);
+    if !aspects.is_empty() {
+        eprintln!(
+            "prism aspect median {:.3}, p95 {:.3}, max {:.3}",
+            aspects[aspects.len() / 2],
+            aspects[aspects.len() * 19 / 20],
+            aspects[aspects.len() - 1]
+        );
+    }
+}
+
+struct CylinderResult {
+    mesh: LayerMesh,
+    ratio: f64,
+    p95: f64,
+    median: f64,
+    solid_ratio: f64,
+    mixed_narrow: f64,
+    solid_narrow: f64,
+}
+
+fn surface_stress_ratio(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    components: &[[f64; 6]],
+    lo: f64,
+    hi: f64,
+    lower: f64,
+    upper: f64,
+) -> (f64, f64, f64) {
+    let lower = lo + lower * (hi - lo);
+    let upper = lo + upper * (hi - lo);
+    let surface: BTreeSet<_> = faces.iter().flatten().copied().collect();
+    let mut stress: Vec<_> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(node, position)| {
+            surface.contains(&(*node as u32)) && position[2] > lower && position[2] < upper
+        })
+        .map(|(node, _)| components[node][2].abs())
+        .collect();
+    stress.sort_by(f64::total_cmp);
+    let median = stress[stress.len() / 2];
+    let p95 = stress[stress.len() * 19 / 20];
+    (p95 / median, p95, median)
+}
+
+fn cylinder_result(mesher: Mesher) -> CylinderResult {
+    const THICKNESS: f64 = 0.2;
+    const INFILL: f64 = 0.2;
+    let geometry = Geometry::from_mesh(
+        parse(include_bytes!("../../../assets/cylinder.stl")).expect("valid cylinder STL"),
+    );
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for position in &geometry.mesh.vertices {
+        for component in 0..3 {
+            lo[component] = lo[component].min(position[component]);
+            hi[component] = hi[component].max(position[component]);
+        }
+    }
+    let diagonal = (0..3)
+        .map(|component| (hi[component] - lo[component]).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    let params = Params {
+        max_passes: 1,
+        mesher,
+        ..Params::default()
+    };
+    let linear = mesh(
+        &geometry,
+        &match mesher {
+            Mesher::Octree => Params {
+                h_global: diagonal,
+                max_depth: 3,
+                ..params
+            },
+            Mesher::Delaunay => params,
+        },
+        None,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    let bvh = Bvh::new(&geometry.mesh);
+    let fe = layer(&linear, &geometry, &bvh, THICKNESS).expect("cylinder wall layer");
+    let centers = face_centers(&geometry);
+    let fixed = (0..centers.len())
+        .min_by(|&a, &b| centers[a][2].total_cmp(&centers[b][2]))
+        .unwrap() as u32;
+    let loaded = (0..centers.len())
+        .max_by(|&a, &b| centers[a][2].total_cmp(&centers[b][2]))
+        .unwrap() as u32;
+    let supports = Supports {
+        fixed_faces: vec![fixed],
+        ..Supports::default()
+    };
+    let loads = [Load::Force {
+        faces: vec![loaded],
+        f: [0.0, 0.0, -1.0],
+    }];
+    let displacement = solve_linear_mixed(
+        &fe.nodes,
+        &fe.tets,
+        &fe.prisms,
+        &fe.faces,
+        &fe.face_ids,
+        &fe.locks,
+        Some(&geometry),
+        &fe.raw_tets,
+        INFILL,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports,
+        &loads,
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    let result = post_process_mixed(
+        &fe.nodes,
+        &fe.tets,
+        &fe.prisms,
+        &fe.raw_tets,
+        &displacement,
+        [2000.0, 0.3, 0.0],
+        INFILL,
+    );
+    let (ratio, p95, median) = surface_stress_ratio(
+        &fe.nodes,
+        &fe.faces,
+        &result.stress_components,
+        lo[2],
+        hi[2],
+        0.25,
+        0.75,
+    );
+    let mixed_narrow = surface_stress_ratio(
+        &fe.nodes,
+        &fe.faces,
+        &result.stress_components,
+        lo[2],
+        hi[2],
+        0.4,
+        0.6,
+    )
+    .0;
+    let mut solid_ratio = f64::NAN;
+    let mut solid_narrow = f64::NAN;
+    if mesher == Mesher::Delaunay {
+        print_prism_aspects(&fe);
+        let solid = feather_core::mesh::tet10::tet10(&linear, &geometry, &bvh);
+        let displacement = solve_linear(
+            &solid.nodes,
+            &solid.tets,
+            &solid.faces,
+            &solid.face_ids,
+            &solid.locks,
+            Some(&geometry),
+            [2000.0, 0.3, 0.0],
+            [0.0; 3],
+            &supports,
+            &loads,
+            &mut |_, _, _| {},
+        )
+        .unwrap();
+        let solid_result = post_process_mixed(
+            &solid.nodes,
+            &solid.tets,
+            &[],
+            &vec![true; solid.tets.len()],
+            &displacement,
+            [2000.0, 0.3, 0.0],
+            1.0,
+        );
+        solid_ratio = surface_stress_ratio(
+            &solid.nodes,
+            &solid.faces,
+            &solid_result.stress_components,
+            lo[2],
+            hi[2],
+            0.25,
+            0.75,
+        )
+        .0;
+        solid_narrow = surface_stress_ratio(
+            &solid.nodes,
+            &solid.faces,
+            &solid_result.stress_components,
+            lo[2],
+            hi[2],
+            0.4,
+            0.6,
+        )
+        .0;
+    }
+    CylinderResult {
+        mesh: fe,
+        ratio,
+        p95,
+        median,
+        solid_ratio,
+        mixed_narrow,
+        solid_narrow,
+    }
+}
+
+#[test]
+fn octree_cylinder_fallback_is_measured() {
+    let result = cylinder_result(Mesher::Octree);
+    assert!(
+        result
+            .mesh
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("tet layer fallback"))
+    );
+    eprintln!(
+        "octree cylinder: p95 {:.9}, median {:.9}, ratio {:.9}",
+        result.p95, result.median, result.ratio
+    );
+    assert!(result.ratio.is_finite());
+}
+
+#[test]
+fn delaunay_cylinder_stress_is_measured() {
+    let result = cylinder_result(Mesher::Delaunay);
+    let fe = &result.mesh;
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    assert!(
+        !fe.warnings
+            .iter()
+            .any(|warning| warning.contains("tet layer fallback"))
+    );
+    for node in &fe.nodes {
+        lo = lo.min(node[2]);
+        hi = hi.max(node[2]);
+    }
+    let side_prisms = fe
+        .prisms
+        .iter()
+        .filter(|prism| {
+            let z = prism[..6]
+                .iter()
+                .map(|&node| fe.nodes[node as usize][2])
+                .sum::<f64>()
+                / 6.0;
+            z > lo + 0.25 * (hi - lo) && z < hi - 0.25 * (hi - lo)
+        })
+        .count();
+    assert!(side_prisms > 0);
+    eprintln!(
+        "Delaunay cylinder: {side_prisms} side prisms, p95 {:.9}, median {:.9}, mixed {:.9}, solid {:.9}, narrow mixed {:.9}, narrow solid {:.9}",
+        result.p95,
+        result.median,
+        result.ratio,
+        result.solid_ratio,
+        result.mixed_narrow,
+        result.solid_narrow
+    );
+    assert!(result.ratio.is_finite());
+}
+
+#[cfg(feature = "threads")]
+#[test]
+fn mixed_solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
+    let mesh = wall_box([12.0, 3.0, 3.0], [2, 1, 1], 0.2);
+    let infill = 0.4;
+    let material = [2000.0, 0.3, 0.0];
+    let run = || {
+        let displacement = solve(&mesh, infill, [0.0, 0.0, -1.0]);
+        let post = post_process_mixed(
+            &mesh.nodes,
+            &mesh.tets,
+            &mesh.prisms,
+            &mesh.raw_tets,
+            &displacement,
+            material,
+            infill,
+        );
+        (displacement, post)
+    };
+    let serial = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap()
+        .install(run);
+    for threads in [2, 4, 8] {
+        let parallel = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(run);
+        assert_eq!(parallel.0, serial.0);
+        assert_eq!(parallel.1.stress_components, serial.1.stress_components);
+        assert_eq!(
+            parallel.1.core_stress_components,
+            serial.1.core_stress_components
+        );
+        assert_eq!(parallel.1.regions, serial.1.regions);
+        assert_eq!(parallel.1.max_von_mises, serial.1.max_von_mises);
+    }
+}
+
+fn bracket_result(mesher: Mesher) -> (usize, usize, usize) {
+    let geometry = Geometry::from_mesh(
+        parse(include_bytes!("../../../assets/bracket.stl")).expect("valid bracket STL"),
+    );
+    let centers = face_centers(&geometry);
+    let extents = [0, 1, 2].map(|component| {
+        geometry
+            .mesh
+            .vertices
+            .iter()
+            .map(|point| point[component])
+            .fold(f64::NEG_INFINITY, f64::max)
+            - geometry
+                .mesh
+                .vertices
+                .iter()
+                .map(|point| point[component])
+                .fold(f64::INFINITY, f64::min)
+    });
+    let axis = (0..3)
+        .max_by(|&a, &b| extents[a].total_cmp(&extents[b]))
+        .unwrap();
+    let fixed = (0..centers.len())
+        .min_by(|&a, &b| centers[a][axis].total_cmp(&centers[b][axis]))
+        .unwrap() as u32;
+    let loaded = (0..centers.len())
+        .max_by(|&a, &b| centers[a][axis].total_cmp(&centers[b][axis]))
+        .unwrap() as u32;
+    let diagonal = extents
+        .iter()
+        .map(|value| value * value)
+        .sum::<f64>()
+        .sqrt();
+    let params = Params {
+        max_passes: 1,
+        mesher,
+        ..Params::default()
+    };
+    let linear = mesh(
+        &geometry,
+        &match mesher {
+            Mesher::Octree => Params {
+                h_global: diagonal,
+                max_depth: 3,
+                ..params
+            },
+            Mesher::Delaunay => params,
+        },
+        None,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    let bvh = Bvh::new(&geometry.mesh);
+    let solid = feather_core::mesh::tet10::tet10(&linear, &geometry, &bvh);
+    let wall_mesh = layer(&linear, &geometry, &bvh, 0.2).expect("bracket wall layer");
+    let supports = Supports {
+        fixed_faces: vec![fixed],
+        ..Supports::default()
+    };
+    let mut force = [0.0; 3];
+    force[axis] = 10.0;
+    let loads = [Load::Force {
+        faces: vec![loaded],
+        f: force,
+    }];
+    let mut solid_iterations = 0;
+    let solid = solve_linear(
+        &solid.nodes,
+        &solid.tets,
+        &solid.faces,
+        &solid.face_ids,
+        &solid.locks,
+        Some(&geometry),
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports,
+        &loads,
+        &mut |iteration, _, _| solid_iterations = iteration,
+    )
+    .unwrap();
+    let mut wall_iterations = 0;
+    let wall_solution = solve_linear_contact_mixed(
+        &wall_mesh.nodes,
+        &wall_mesh.tets,
+        &wall_mesh.prisms,
+        &wall_mesh.faces,
+        &wall_mesh.face_ids,
+        &wall_mesh.locks,
+        Some(&geometry),
+        &wall_mesh.raw_tets,
+        0.3,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports,
+        &loads,
+        &mut |_, iteration, _, _| wall_iterations = iteration,
+    )
+    .unwrap();
+    assert!(solid.iter().all(|value| value.is_finite()));
+    assert!(
+        wall_solution
+            .displacement
+            .iter()
+            .all(|value| value.is_finite())
+    );
+    if mesher == Mesher::Delaunay {
+        print_prism_aspects(&wall_mesh);
+    }
+    (wall_mesh.prisms.len(), solid_iterations, wall_iterations)
+}
+
+#[test]
+fn octree_bracket_iterations_are_measured() {
+    let (prisms, solid, wall) = bracket_result(Mesher::Octree);
+    eprintln!("octree bracket: {prisms} prisms, solid {solid}, wall {wall}");
+    assert!(solid > 0 && wall > 0);
+}
+
+#[test]
+fn delaunay_bracket_multigrid_is_measured() {
+    let (prisms, solid, wall) = bracket_result(Mesher::Delaunay);
+    eprintln!("Delaunay bracket: {prisms} prisms, solid {solid}, wall {wall}");
+    assert!(prisms > 0);
+    assert!(solid > 0 && wall > 0);
+}
+
+#[test]
+#[ignore = "conditioning measurement"]
+fn prism_conditioning_sweep() {
+    for aspect in [5.0, 10.0, 20.0] {
+        for contrast in [1.0_f64, 3.0, 20.0] {
+            let infill = (1.0 / contrast).powf(1.0 / 1.37);
+            for divisions in [2, 4] {
+                let length = divisions as f64 * aspect * 0.2;
+                let mesh = wall_box([length, 2.0, 2.0], [divisions, 1, 1], 0.2);
+                let mut iterations = 0;
+                let displacement = solve_linear_mixed(
+                    &mesh.nodes,
+                    &mesh.tets,
+                    &mesh.prisms,
+                    &mesh.faces,
+                    &mesh.face_ids,
+                    &mesh.locks,
+                    None,
+                    &mesh.raw_tets,
+                    infill,
+                    [2000.0, 0.3, 0.0],
+                    [0.0; 3],
+                    &Supports {
+                        fixed_faces: vec![0],
+                        ..Supports::default()
+                    },
+                    &[Load::Force {
+                        faces: vec![1],
+                        f: [1.0, 0.0, 0.0],
+                    }],
+                    &mut |iteration, _, _| iterations = iteration,
+                )
+                .unwrap();
+                assert!(displacement.iter().all(|value| value.is_finite()));
+                println!("{aspect:.0} | {contrast:.0} | {divisions} | {iterations}");
+            }
+        }
+    }
+}

@@ -31,9 +31,22 @@ import {
 
 const core = vi.hoisted(() => ({
   loadStl: vi.fn<(bytes: Uint8Array) => Promise<PartMesh>>(),
-  meshPart: vi.fn<(onProgress?: (stage: string, pass: number) => void) => Promise<GeneratedMesh>>(),
+  meshPart:
+    vi.fn<
+      (
+        onProgress?: (stage: string, pass: number) => void,
+        wallThickness?: number,
+        infill?: number,
+      ) => Promise<GeneratedMesh>
+    >(),
   refinePart:
-    vi.fn<(onProgress?: (stage: string, pass: number) => void) => Promise<GeneratedMesh>>(),
+    vi.fn<
+      (
+        onProgress?: (stage: string, pass: number) => void,
+        wallThickness?: number,
+        infill?: number,
+      ) => Promise<GeneratedMesh>
+    >(),
   simplifyPart: vi.fn<(size: number) => Promise<PartMesh>>(),
   solvePart:
     vi.fn<
@@ -103,6 +116,11 @@ const generatedMesh = () => ({
   nodeCount: 4,
   tetCount: 1,
   tets: new Uint32Array(10),
+  prismCount: 0,
+  prisms: new Uint32Array(),
+  rawTets: new Uint8Array([1]),
+  wallVolume: 1,
+  coreVolume: 0,
   nodeTags: new Uint32Array(8),
   boundaryFaceIds: new Uint32Array(1),
 })

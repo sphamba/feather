@@ -1,6 +1,7 @@
 use std::fmt;
 use std::sync::OnceLock;
 
+use crate::fem::SkinRegions;
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::contact::{ActiveSet, ActiveSetUpdate, ContactSolution, MAX_ACTIVE_SET_STEPS};
 use crate::fem::elastic::{core_material, core_modulus, core_strength_scale, wall_material};
@@ -16,11 +17,12 @@ use crate::fem::material::{
     ElastoPlastic, MaterialHistory, NeoHookean, PlasticKinematics, neo_hookean_plane_stress,
     neo_hookean_point, plastic_plane_stress, plastic_point,
 };
-use crate::fem::membrane::{TRI6_MEMBRANE_POINTS, TRI6_MEMBRANE_WEIGHTS};
+use crate::fem::membrane::{
+    TRI6_MEMBRANE_POINTS, TRI6_MEMBRANE_WEIGHTS, tri6_membrane_self_weight,
+};
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
 use crate::fem::shape::tri6_derivatives;
 use crate::fem::supports::{Supports, project_constraints};
-use crate::fem::{SkinRegions, add_skin_weight};
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
 use crate::par::{ColoredPtr, color_elements, for_chunks, for_chunks_mut, scatter_colored};
@@ -1342,7 +1344,7 @@ pub fn solve_nonlinear(
         gravity,
         loads,
     );
-    add_skin_weight(
+    tri6_membrane_self_weight(
         nodes,
         faces,
         &regions.faces,
@@ -1467,7 +1469,7 @@ pub fn solve_nonlinear(
                         &core_material(material[0], material[1], infill),
                     )
                 } else {
-                    crate::fem::assembly::assemble_skin(
+                    crate::fem::assembly::assemble_membrane_tangent(
                         nodes,
                         tets,
                         faces,
