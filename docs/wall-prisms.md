@@ -162,7 +162,7 @@ Every wave leaves the checks in `docs/development.md` green.
 | L1 | Frozen inner boundary: the lock `Inner` in recovery, refinement, feature separation and quality (section 3.1, step 8) | The node coordinates and triangle keys of an `Inner` boundary are the same before and after all core steps. No new node is on the boundary. A boundary that cannot be recovered gives a clear error. | none |
 | L2 | Layer-first mesh (section 3.1): directions, clearance heights, envelope repair, residual boundary, core on the frozen boundary, surface size rule. Delete the relaxation and `LayerError`. | Cube wall and core volumes, cylinder radial thickness, thin plate fully raw below `2t`, narrow slot with no intersections, bracket with no error, all section 3.1 step 12 checks. Section 7.2 values measured again. | O1, L1 |
 
-S1 and P1 to P7 are done. O1, M1 and L1 can run at the same time.
+All waves are done.
 
 ## 7. Results
 
