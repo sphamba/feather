@@ -702,6 +702,7 @@ pub fn layered_mesh(
             params,
             thickness,
             Vec::new(),
+            progress,
             reductions,
             0,
             None,
@@ -897,6 +898,7 @@ fn build_layer_retry(
     params: &Params,
     thickness: f64,
     mut warnings: Vec<String>,
+    progress: &mut dyn FnMut(&str, u32),
     recovery_reductions: Vec<f64>,
     recovery_retry: u32,
     previous_triangles: Option<Vec<[u32; 3]>>,
@@ -909,9 +911,10 @@ fn build_layer_retry(
     let OffsetField {
         neighbours: adjacent,
         directions,
-        mut heights,
+        heights: initial_heights,
         ..
     } = OffsetField::new(&surface, thickness);
+    let mut heights = initial_heights.clone();
     for (node, height) in heights.iter_mut().enumerate() {
         *height *= recovery_reductions[node];
     }
@@ -955,6 +958,7 @@ fn build_layer_retry(
     };
     mark_fallback(&mut heights, &mut fallback_components);
     for pass in 0..=20 {
+        progress("quality", 1);
         update_offsets(&mut nodes, &heights);
         let reduce = envelope_failures(
             &nodes,
@@ -1022,6 +1026,7 @@ fn build_layer_retry(
                     .saturating_mul(residual.nodes.len() / component.nodes.len().max(1)),
                 ..params.clone()
             };
+            progress("boundary recovery", 1);
             let core_result =
                 match delaunay_mesher::core(component.clone(), geometry, bvh, h, &component_params)
                 {
@@ -1053,6 +1058,17 @@ fn build_layer_retry(
                     }
                     result => result,
                 };
+            let current_reductions = || {
+                heights
+                    .iter()
+                    .zip(&initial_heights)
+                    .map(
+                        |(&height, &initial)| {
+                            if initial > 0.0 { height / initial } else { 0.0 }
+                        },
+                    )
+                    .collect::<Vec<_>>()
+            };
             let core = match core_result {
                 Ok(core) => core,
                 Err(FeatureError::UnrecoveredInner { .. }) if recovery_retry < 20 => {
@@ -1076,12 +1092,13 @@ fn build_layer_retry(
                             params,
                             thickness,
                             warnings,
-                            recovery_reductions,
+                            progress,
+                            current_reductions(),
                             recovery_retry + 1,
                             Some(surface.triangles.clone()),
                         );
                     }
-                    let mut reductions = recovery_reductions;
+                    let mut reductions = current_reductions();
                     let mut changed = false;
                     for point in missing.into_iter().flatten() {
                         if let Some(&combined) = inner_position.get(&point) {
@@ -1100,6 +1117,7 @@ fn build_layer_retry(
                         params,
                         thickness,
                         warnings,
+                        progress,
                         reductions,
                         recovery_retry + 1,
                         previous_triangles,

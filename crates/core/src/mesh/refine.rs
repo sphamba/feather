@@ -1086,13 +1086,22 @@ impl<'a> FeatureChecker<'a> {
             scan.apply_boundary(self, &contribution, true);
         }
         for (e, edge) in self.geometry.edges.iter().enumerate() {
-            if edge.points.first() == edge.points.last()
-                || self.strict_interior(&refined.nodes, &refined.locks, e as u32)
+            let target = e as u32;
+            let present = refined.locks.iter().any(|&lock| match lock {
+                Lock::Edge(edge) => edge == target,
+                Lock::Corner(corner) => self
+                    .corner_edges
+                    .get(corner as usize)
+                    .is_some_and(|edges| edges.contains(&target)),
+                Lock::Free | Lock::Face(_) | Lock::Inner => false,
+            });
+            if !present
+                || edge.points.first() == edge.points.last()
+                || self.strict_interior(&refined.nodes, &refined.locks, target)
             {
                 continue;
             }
             scan.missing_open_edges += 1;
-            let target = e as u32;
             let edges: BTreeSet<_> = scan
                 .mesh_edges
                 .keys()
