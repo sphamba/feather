@@ -35,11 +35,11 @@ Each cell has one material for its full volume and its full history. All solve p
 
 ### 2.2 Thin areas
 
-The prism layer of a vertex is as thick as the mesh permits, up to `t` (section 3, step 4). A prism can be thinner than `t` where the part is thin, at a concave corner or where the tets near the surface are small.
+The prism layer of a vertex is `t` thick, or less where the inward clearance or the envelope checks limit it (section 3.1, steps 4 and 5). A prism can be thinner than `t` where the part is thin or at a concave corner.
 
 The tet rule completes the wall in these areas. A tet whose centroid is nearer than `t` to the STL is raw. The query is `Bvh::closest`. It is a distance, not a ray. The results are:
 
-- **Part thinner than `2t`:** the prisms from the two sides each stop at about half the part thickness, and the tets between them are raw. The full section is raw, with no reduced core.
+- **Part thinner than `2t`:** the prisms from the two sides each stop at 0.45 times the part thickness, and the tets between them are raw. The full section is raw, with no reduced core.
 - **Thick part:** the inner prism faces are at distance `t`, so the centroids of the tets behind them are farther than `t`. These tets are reduced.
 - **Transition from thin to thick:** each tet gets its material from its own distance. No flood fill and no pocket logic is necessary.
 
@@ -49,33 +49,48 @@ This rule defines the wall as the volume nearer than `t` to the surface. At the 
 
 ### 3.1 Steps
 
-The layer step runs after the current TET4 mesher (octree or Delaunay) and before the quadratic conversion. It does not make a second volume mesh. It moves the boundary of the TET4 mesh inward and puts prisms in the gap.
+There is one mesher. It makes the outer surface, then the prism layer, then the Delaunay tets of the remaining volume. The core tets never move the layer, and the layer never moves a core tet.
 
-1. **Bypass.** At `r = 1` or `t = 0`, use the current path.
-2. **Split the boundary nodes.** For each TET4 boundary vertex, add a new outer node at the same position, with the same lock. The old node stays in its tets, becomes the inner node and loses its lock. Each boundary triangle `(a, b, c)` gives a PENTA6 with outer `(a', b', c')` and inner `(a, b, c)`.
-3. **Directions.** For each boundary vertex, find the shortest vector `d` with `n_i . d >= 1` for each inward normal `n_i` of the incident STL faces. Use a few projection passes. On a smooth surface, `d` is the mean normal with a length near 1. At a sharp edge or corner, `d` is the miter vector, so the wall is `t` thick on each face. Limit `|d|` to 2. Where the limit applies, the tet rule completes the wall.
-4. **Move and relax.** The target position of an inner node is `p + t * d`. Move the interior TET4 nodes with a few passes of Laplacian smoothing of the displacement, so the tets near the surface do not collapse. Then check each tet and each prism (positive volume, and a quality limit near the current one). Multiply `h` by 0.7 at each vertex of a cell that fails the check, and repeat. The mesh is conforming, so two fronts that cross always make a cell inverted. No front-to-front intersection test is necessary. The size field already limits the element size to the local part thickness, so a thin area has tets across it.
-5. **Minimum thickness.** If a vertex cannot reach `h >= t / 20`, use the tet layer fallback of section 3.3 for its surface component.
-6. **Materials.** Prisms are raw. Each tet gets its material from the rule in section 2.2.
-7. **Quadratic conversion.** Use one global mid-edge map for the tets and the prisms. Project each outer mid-edge node to the STL with the current `project_face` and `project_edge`. Put each inner mid-edge node at `outer mid + (offset_a + offset_b) / 2`, where `offset` is the vector from the outer corner to the inner corner. Put each through-thickness mid node at the middle of its edge. Then check `det J` at the 15 nodes and the 9 integration points of each prism, and use the current TET10 check for the tets. If a check fails, use the straight position for that node.
-8. **Output.** `nodes`, `locks`, `tets: Vec<[u32; 10]>`, `prisms: Vec<[u32; 15]>`, `raw_tets: Vec<bool>`, outer `faces` with `face_ids`, `wall_volume`, `core_volume` and `warnings`. Keep the corner nodes before the mid-edge nodes, as the multigrid needs. The outer faces are the outer triangles of the prisms.
+1. **Bypass.** At `r = 1` or `t = 0`, use the Delaunay mesher with no layer.
+2. **Surface.** Make the size field, the feature nodes and the outer surface triangulation, as the Delaunay mesher does now. The inner surface cannot get more nodes later, so the remesh size at a point `p` is `min(size(p), size(p + h d))`, with the first estimates of `h` and `d` from steps 3 and 4. The size field formulas do not change.
+3. **Directions.** Start from the angle-weighted mean of the inward normals of the incident triangles. Smooth a direction only with neighbours on the same STL face, or on the same feature edge. Then find the shortest vector `d` with `n_i . d >= 1` for each inward normal `n_i` of the incident STL faces. On a smooth surface, `d` is the mean normal with a length near 1. At a sharp edge or corner, `d` is the miter vector, so the wall is `t` thick on each face. Limit `|d|` to 2. Where the limit applies, the tet rule completes the wall. If `n_i . d <= 0` for an incident face, the height of the vertex is 0.
+4. **Heights.** `h_i = min(t, 0.45 c_i)`, where `c_i` is the inward ray clearance to the first nonincident STL triangle. The `local_thickness` query supplies `c_i`. Two opposite fronts then use at most 0.9 of the gap. Smooth the heights with `h_new = min(h_old, mean of the neighbour heights)`. This smoothing can only decrease a height.
+5. **Envelope repair.** The inner node of vertex `i` is at `p_i + h_i d_i`. Check each PENTA6 with `valid_prism`. Put the inner triangles in a BVH and test each pair that does not share a vertex for intersection. Also test each extrusion segment against the triangles that are not incident to it. Multiply the height of each vertex of a failed check by 0.9, apply the smoothing of step 4, and repeat. Stop after 20 passes. A clearance ray cannot find each collision, so this check is necessary.
+6. **Minimum thickness.** If a vertex cannot reach `h >= t / 20`, use the tet layer fallback of section 3.3 for its surface component. This is not an error.
+7. **Residual boundary.** The core boundary is the set of exposed faces of the accepted layer cells. Where no layer cell has a positive volume, the outer triangle is on the core boundary. Each node of this boundary gets the lock `Inner`.
+8. **Core.** Run the Delaunay insertion, recovery, refinement, feature separation and quality steps on the residual boundary. An `Inner` node does not move, and an `Inner` edge or triangle does not split. These steps add only `Free` interior nodes. Flips stay, because they do not change a boundary face. If the recovery of the frozen boundary fails, return a clear error. Do not use a partial core or a different mesher.
+9. **Materials.** Prisms and fallback layer tets are raw. Each core tet gets its material from the rule in section 2.2.
+10. **Quadratic conversion.** Use one global mid-edge map for the tets and the prisms. Project each outer mid-edge node to the STL with the current `project_face` and `project_edge`. Never project an `Inner` node. Put each inner mid-edge node at `outer mid + (offset_a + offset_b) / 2`, where `offset` is the vector from the outer corner to the inner corner. Put each through-thickness mid node at the middle of its edge. Then check `det J` at the 15 nodes and the 9 integration points of each prism, and use the current TET10 check for the tets. If a check fails, use the straight position for that node.
+11. **Output.** `nodes`, `locks`, `tets: Vec<[u32; 10]>`, `prisms: Vec<[u32; 15]>`, `raw_tets: Vec<bool>`, outer `faces` with `face_ids`, `wall_volume`, `core_volume` and `warnings`. Keep the corner nodes before the mid-edge nodes, as the multigrid needs. The outer faces are the outer triangles of the prisms. Before output, the locks `Inner` become `Free`.
+12. **Acceptance.** The core boundary is closed, the prism and tet interfaces are conforming, each linear cell has a positive volume, each sampled quadratic `det J` is positive, no two inner triangles that do not share a vertex intersect, and `V_wall + V_core = V_part`.
 
 Prism node order: 0 to 2 outer corners, 3 to 5 inner corners, 6 to 8 outer mid-edges `(01, 12, 20)`, 9 to 11 inner mid-edges, 12 to 14 through-thickness mid-edges. The outer triangle normal points out of the part.
 
 ### 3.2 Refinement
 
-Refinement regenerates the full mesh with the refined size field, as now. The layer step runs again with the same `t`. The STL face ids keep the supports and the loads. The error indicator stays per cell and per material. Convergence entries and labels count elements (tets plus prisms) instead of tets.
+Refinement regenerates the full mesh with the refined size field, as now. The layer runs again with the same `t`. The STL face ids keep the supports and the loads. The error indicator stays per cell and per material. Convergence entries and labels count elements (tets plus prisms) instead of tets.
 
 ### 3.3 Tet layer where a prism layer cannot fit
 
 A prism shares its quadrilateral side faces with its neighbours. A prism next to a collapsed vertex cannot become tets alone, because its quadrilateral face would not conform to the prism on the other side. For this reason, the fallback applies to a full connected surface component:
 
-1. If a vertex of a surface component cannot reach `h >= t / 20`, set `h = 0` at each vertex of that component that fails. Do not split these vertices.
+1. If a vertex of a surface component cannot reach `h >= t / 20`, set `h = 0` at each vertex of that component that fails. These vertices have no inner node.
 2. Split each PENTA6 of that component into three TET4. On each quadrilateral face, the diagonal starts at the vertex with the smallest global index. This rule gives the same diagonal on both sides of each face, and each prism split is valid.
 3. Remove the tets with zero volume. These are the tets at the collapsed vertices.
-4. The layer tets are raw. They go through the same quadratic conversion and checks as the other tets.
+4. The layer tets are raw. Their exposed faces are part of the residual boundary of section 3.1, step 7. They go through the same quadratic conversion and checks as the other tets.
 
-The rest of the part keeps its prisms. This fallback has more elements than the prism layer, but the same materials and the same wall volume. A local fallback (pyramid elements at the boundary of a small tet region) is an upgrade if the full-component fallback is too expensive.
+The rest of the part keeps its prisms. This fallback has more elements than the prism layer, but the same materials and the same wall volume. A local fallback (PYRA13 pyramids at a collapsed vertex) is an upgrade if the full-component fallback is too expensive.
+
+### 3.4 One mesher
+
+The Delaunay mesher is the only mesher. There is no octree, lattice, stuffing or warp mesh path, no mesher selector and no fallback to a second mesher. The Delaunay path can use any spatial search structure.
+
+| Case                                   | Behaviour                                                                                                                                                                                                              |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Boundary recovery makes no tets        | Return `FeatureError::NoElements` with a text that recommends a smaller simplification size. A bracket simplified with size 0.1 gives this error. Sizes 0.01 and 0.03 mesh with no error.                              |
+| Bad dihedrals after feature separation | Retry the Delaunay quality steps one time, with `quality_rounds = 20` and `theta_quality = 20` before and after feature separation. If bad tets remain, keep the best-effort warning. The normal path does not change. |
+
+The shared `volume` helper moves to `mesh/mod.rs`. `Params` keeps only the fields that the Delaunay mesher uses.
 
 ## 4. PENTA15 element
 
@@ -106,6 +121,18 @@ Use the TET10 Total Lagrangian code with 15 nodes and 9 points. Store nine `Nonl
 
 For each value, fit a field that is linear in `(xi, eta)` and quadratic in `z` to the 9 point values, and evaluate it at the 15 nodes. This is one constant `15 x 9` matrix. The maximum and the weak point also use the point values, so the fit cannot hide a peak.
 
+### 4.5 Column block preconditioner
+
+A flat prism couples its nodes through the thickness much more strongly than along the wall. Nodal block Jacobi cannot see this coupling. The fine Chebyshev smoother and the coarse PCG therefore use one block for each column of nodes through the wall.
+
+- **Groups.** On PENTA15, for each `i` from 0 to 2, one group is `[p[i], p[i + 3], p[i + 12]]` (9 DOF) and one group is `[p[i + 6], p[i + 9]]` (6 DOF). On the coarse PENTA6, one group is `[p[i], p[i + 3]]` (6 DOF). Each other node is a 3 DOF group. Groups are sorted and unique, so neighbouring prisms share a group. A mesh with no prisms gives only 3 DOF groups and the same values as now.
+- **Storage.** Flat CSR arrays: `block_offsets`, `block_nodes`, `inverse_offsets` and `inverse_values`.
+- **Inverse.** For each group, invert `Q K Q + (I - Q)` with partial-pivot LU, where `Q` is the block diagonal of the nodal projectors. Apply the inverse, then apply `Q` to each output node.
+- **Use.** One object scales the Chebyshev smoother and preconditions the coarse PCG. `lambda_max` uses the column scaling.
+- **Threads.** Each thread gets a contiguous range of groups. A group writes only its own nodes, so the result does not change with the thread count.
+- **Parameters.** Degree 2, V(2, 2), coarse tolerance `1e-2` and coarse limit 150 do not change.
+- **Memory.** About 11 MB more than nodal Jacobi on the Delaunay bracket (5108 prisms).
+
 ## 5. Post-processing, API and display
 
 - **Nodal values:** average the values in each material separately, weighted by element volume. At a node that touches a raw cell, the primary value is the raw value. If the node also touches a reduced cell, the reduced value goes to `coreStressComponents`. The failure check uses each material with its own strengths. There is no stress scale.
@@ -130,7 +157,12 @@ Every wave leaves the checks in `docs/development.md` green.
 | P6   | Validation and cleanup: thin-plate bending against a resolved TET10 reference (tip displacement within 5 %), remaining docs                                                                                                                                                                                | No live `SkinRegions`, `classify_skin`, `wall_scale`, `skin_stress_scale`, `wall_material` or `tri6_membrane`                                                                                                             | P4, P5 |
 | P7   | Tet layer fallback (section 3.3) in `mesh/layer.rs`                                                                                                                                                                                                                                                        | A part with a feature thinner than `t / 10` meshes with no error. The interfaces are conforming, there are no zero-volume cells, and `V_wall + V_core = V_part`. The other components keep their prisms.                  | P2     |
 
-S1 and P1 to P7 are done.
+| O1 | One mesher (section 3.4): the Delaunay quality retry and the clear recovery error, then delete the octree, lattice, stuffing and warp code, the mesher selector, the unused `Params` fields, the octree tests and `docs/mesh_octree.md`. Move the fixtures to the Delaunay mesher. | No octree symbol remains. The six assets with two refinement levels give the same meshes as before. The thin-chamfer cube has no bad tets. The bracket simplified with size 0.1 gives the clear error. | none |
+| M1 | Column block preconditioner (section 4.5) | Dense block apply equals a dense solve of the projected submatrix. No outer-count increase in the 18-case sweep. Delaunay bracket wall iterations at most 3 times the solid. Thread-count identity. `r = 1` bit for bit. | none |
+| L1 | Frozen inner boundary: the lock `Inner` in recovery, refinement, feature separation and quality (section 3.1, step 8) | The node coordinates and triangle keys of an `Inner` boundary are the same before and after all core steps. No new node is on the boundary. A boundary that cannot be recovered gives a clear error. | none |
+| L2 | Layer-first mesh (section 3.1): directions, clearance heights, envelope repair, residual boundary, core on the frozen boundary, surface size rule. Delete the relaxation and `LayerError`. | Cube wall and core volumes, cylinder radial thickness, thin plate fully raw below `2t`, narrow slot with no intersections, bracket with no error, all section 3.1 step 12 checks. Section 7.2 values measured again. | O1, L1 |
+
+S1 and P1 to P7 are done. O1, M1 and L1 can run at the same time.
 
 ## 7. Results
 
@@ -241,3 +273,40 @@ The signed error is `(wall tip - reference tip) / reference tip`. Positive error
 |                                  20 |            20 |  -0.028769380 |   -0.027746511 |  +3.686479 % |
 
 All cases pass the 5 % target. One prism layer is sufficient for this displacement measure. This result does not set a stress accuracy target.
+
+### 7.4 Layer-first, preconditioner and one-mesher search
+
+#### 7.4.1 Layer-first mesh
+
+The shrink step of section 7.1.2 moves the nodes of an existing core. A core tet with no wall vertex can then become inverted, and the old step had no remedy for it. Envelope-first methods do not have this failure, because the core does not exist when the layer moves.
+
+| Subject                               | Source                                                                                                                            | Result used in section 3.1                                                               |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Envelope first, then a Delaunay core  | [Tomac and Eller, 2014](https://www.sandia.gov/imr/Papers/30_IMR23_Tomac.pdf)                                                     | Smooth directions and heights per feature, BVH collision repair, then the core.          |
+| Clearance factor and height reduction | [Netgen boundary layer limiter](https://raw.githubusercontent.com/NGSolve/netgen/master/libsrc/meshing/boundarylayer_limiter.hpp) | Clearance factor 0.40, reduction factor 0.9, triangle-triangle tests in a box tree.      |
+| Boundary preservation in the core     | [TetGen -Y](https://wias-berlin.de/software/tetgen/switches.Y.html)                                                               | A frozen boundary can leave bad tets. Do not split the interface to hide this.           |
+| Transition where the layer stops      | [Garimella and Shephard, 2000](http://oss.jishulink.com/caenet/forums/upload/2006/8/9/7890f921-cf99-426b-b5a0-c99b537847e3.pdf)   | A collapsed vertex makes a pyramid. The component fallback is the first, simpler choice. |
+
+#### 7.4.2 Preconditioner
+
+On the Delaunay bracket, the coarse PCG reaches its limit of 150 in all 495 V-cycles. The coarse correction is the limit, not the fine smoothing. The times include assembly and setup, without the mesh.
+
+| Configuration                    | Wall iterations | Wall time (s) |
+| -------------------------------- | --------------: | ------------: |
+| Solid                            |              97 |         9.792 |
+| Nodal Jacobi, degree 2           |             495 |       132.257 |
+| Coarse PCG to `1e-8`, limit 3000 |             122 |       288.888 |
+| Nodal Jacobi, degree 4           |             452 |       154.380 |
+| Column blocks, degree 2          |             105 |        22.862 |
+| Column blocks, degree 4          |              94 |        35.777 |
+
+With column blocks, the 18-case bar sweep of section 7.2 needs 7 to 14 outer iterations, and each four-cell case is 1.21 to 2.48 times faster. Line relaxation ([Helenbrook and Atkins](https://doi.org/10.2514/1.15497)) and separate vertex and midside blocks ([Xiao, Zhou and Shu](https://doi.org/10.1002/nla.1966)) support this choice. Aggregation AMG with the six rigid-body modes is the upgrade if a later mesh still has a poor coarse correction.
+
+#### 7.4.3 One mesher
+
+Before its removal, the octree fallback was used in 3 of 65 release-suite mesh calls, 2 of 34 exhaustive simplification calls, and 0 of 22 asset and refinement calls. Two cases caused all of these calls.
+
+| Case                               | Without the fallback                               | Replacement                                                                           |
+| ---------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Bracket simplified with size 0.1   | No tets, 16629 edges and 17062 faces not recovered | Clear error. More Steiner points or a larger enclosure do not help.                   |
+| Thin-chamfer cube (width 0.001732) | 214 tets, 20 bad                                   | Quality retry with 20 rounds at 20 degrees: 208 tets, 0 bad, 2.272 to 175.957 degrees |
