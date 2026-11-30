@@ -1596,9 +1596,10 @@ it('computes layer and material failure from axial tension', () => {
   )
   expect(wallWithInfill.fi[0]).toBeCloseTo(0.2 / coreStrength)
   expect(wallWithInfill.weakestCause).toBe('infill')
+  expect(wallWithInfill.fields.stressUsage?.[0]).toBeCloseTo(0.8)
 
   const infillNode = updateSafety(
-    { ...stress, nodeRegions: new Uint8Array([1]) },
+    { ...stress, coreStressComponents: stress.stressComponents, nodeRegions: new Uint8Array([1]) },
     [0, 0, 1],
     50,
     20,
@@ -1607,6 +1608,7 @@ it('computes layer and material failure from axial tension', () => {
   expect(infillNode.fi[0]).toBeCloseTo(2 / coreStrength)
   expect(infillNode.cause[0]).toBe(2)
   expect(infillNode.weakestCause).toBe('infill')
+  expect(infillNode.fields.stressUsage?.[0]).toBeCloseTo(0.8 / coreStrength)
 })
 
 it('uses the tet deformation gradient for infill failure at a wall', () => {

@@ -19,6 +19,7 @@ import {
 import { Camera } from './camera'
 import {
   resultColorMap,
+  stressValues,
   warpDisplacement,
   type Result,
   type ResultField,
@@ -55,6 +56,8 @@ const span = (p: [number, number][]) => Math.hypot(p[0]![0] - p[1]![0], p[0]![1]
 const axisIndex = (axis: SliceSettings['axis']) => (axis === 'x' ? 0 : axis === 'y' ? 1 : 2)
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>) =>
   a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!
+const fieldValues = (fields: ResultFields, field: ResultField) =>
+  (field === 'stress' ? fields.stressUsage : undefined) ?? fields[field] ?? fields.stress
 
 export function layerOrigin(
   box: [ArrayLike<number>, ArrayLike<number>],
@@ -663,7 +666,7 @@ export class Viewer {
       gl.bindVertexArray(surface.vaos[0]!)
       for (const [location, data, size] of [
         [3, this.buckling?.displacement ?? warpDisplacement(fields, this.field), 3],
-        [4, this.buckling?.scalar ?? fields[this.field] ?? fields.stress, 1],
+        [4, this.buckling?.scalar ?? fieldValues(fields, this.field), 1],
       ] as const) {
         const buffer = gl.createBuffer()
         gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
@@ -700,7 +703,7 @@ export class Viewer {
     if (this.resultFields && buffers?.length === 2) {
       for (const [buffer, data] of [
         [buffers[0], this.buckling?.displacement ?? warpDisplacement(this.resultFields, field)],
-        [buffers[1], this.buckling?.scalar ?? this.resultFields[field] ?? this.resultFields.stress],
+        [buffers[1], this.buckling?.scalar ?? fieldValues(this.resultFields, field)],
       ] as const) {
         gl.bindBuffer(GL.ARRAY_BUFFER, buffer!)
         gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
@@ -726,10 +729,7 @@ export class Viewer {
           buffers[0],
           this.buckling?.displacement ?? warpDisplacement(this.resultFields, this.field),
         ],
-        [
-          buffers[1],
-          this.buckling?.scalar ?? this.resultFields[this.field] ?? this.resultFields.stress,
-        ],
+        [buffers[1], this.buckling?.scalar ?? fieldValues(this.resultFields, this.field)],
       ] as const) {
         gl.bindBuffer(GL.ARRAY_BUFFER, buffer!)
         gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
@@ -1234,19 +1234,9 @@ export class Viewer {
       values.set(result.wallFI)
       coreValues = result.coreFI
     } else {
-      const stressValues = (components: Float32Array) => {
-        const scalars = new Float32Array(values.length)
-        for (let node = 0; node < scalars.length; node++) {
-          const [xx, yy, zz, yz, zx, xy] = components.subarray(node * 6, node * 6 + 6)
-          scalars[node] = Math.sqrt(
-            0.5 * ((xx! - yy!) ** 2 + (yy! - zz!) ** 2 + (zz! - xx!) ** 2) +
-              3 * (yz! ** 2 + zx! ** 2 + xy! ** 2),
-          )
-        }
-        return scalars
-      }
-      values.set(stressValues(result.stressComponents))
-      if (result.coreStressComponents?.length === result.stressComponents.length)
+      values.set(result.wallStressUsage ?? stressValues(result.stressComponents))
+      if (result.coreStressUsage) coreValues = result.coreStressUsage
+      else if (result.coreStressComponents?.length === result.stressComponents.length)
         coreValues = stressValues(result.coreStressComponents)
     }
     const box = this.sliceBox!

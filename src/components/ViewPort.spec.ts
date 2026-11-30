@@ -97,6 +97,72 @@ function stressResult(maxVonMises: number): Result {
   } as Result
 }
 
+function regionalStressResult(wall: number, infill: number): Result {
+  return {
+    ...stressResult(Math.max(wall, infill)),
+    stressComponents: new Float32Array([0, 0, wall, 0, 0, 0, 0, 0, wall, 0, 0, 0]),
+    coreStressComponents: new Float32Array([0, 0, infill, 0, 0, 0, 0, 0, infill, 0, 0, 0]),
+    nodeRegions: new Uint8Array([0, 1]),
+    wallStressUsage: new Float32Array([wall / 50, wall / 50]),
+    coreStressUsage: new Float32Array([infill / 50, infill / 50]),
+  }
+}
+
+it('shows one stress legend at full infill and regional legends below full infill', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.infill = 100
+  p.result = regionalStressResult(20, 3)
+  p.step = 4
+
+  const host = document.createElement('div')
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(host)
+  await nextTick()
+
+  expect(host.querySelectorAll('.legend')).toHaveLength(1)
+  expect(host.querySelector('.legend b')!.textContent).toBe('Von Mises stress (MPa)')
+
+  p.infill = 99
+  await nextTick()
+  expect(Array.from(host.querySelectorAll('.legend b'), (label) => label.textContent)).toEqual([
+    'Von Mises stress walls (MPa)',
+    'Von Mises stress infill (MPa)',
+  ])
+})
+
+it.each([
+  { wall: 60, infill: 20, cappedRegion: 0 },
+  { wall: 20, infill: 60, cappedRegion: 1 },
+])(
+  'shows a cap mark only for the $cappedRegion regional legend',
+  async ({ wall, infill, cappedRegion }) => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const p = useProjectStore()
+    p.infill = 99
+    p.strengthXY = 50
+    p.result = regionalStressResult(wall, infill)
+    p.step = 4
+
+    const host = document.createElement('div')
+    const app = createApp((await import('./ViewPort.vue')).default)
+    apps.push(app)
+    app.use(pinia)
+    app.mount(host)
+    await nextTick()
+
+    const legends = host.querySelectorAll('.legend')
+    for (const [index, legend] of legends.entries())
+      expect(legend.querySelector('.ends')!.textContent).toBe(
+        index === cappedRegion ? '025≥ 50' : '02550',
+      )
+  },
+)
+
 it('caps the stress colour range and legend without changing the maximum marker', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -382,5 +448,5 @@ it('applies the viewer bottom inset to the canvas and overlays', async () => {
   } as Result
   p.step = 4
   await nextTick()
-  expect(getComputedStyle(host.querySelector('.legend')!).bottom).toBe('104px')
+  expect(getComputedStyle(host.querySelector('.legends')!).bottom).toBe('104px')
 })

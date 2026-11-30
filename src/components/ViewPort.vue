@@ -8,6 +8,7 @@ import {
   deformationScale,
   resultGradient,
   safetyMarkerLabel,
+  stressScaleTops,
   type Result,
   type ResultField,
 } from '@/viewer/result'
@@ -26,9 +27,32 @@ const displayedMesh = computed(() =>
   p.step === 4 && result.value ? result.value.mesh : p.volumeMesh,
 )
 const field = computed(() => p.field as ResultField)
+const stressRegions = computed(() => {
+  const value = result.value
+  if (
+    field.value !== 'stress' ||
+    p.infill >= 100 ||
+    !value?.wallStressUsage ||
+    !value.coreStressUsage
+  )
+    return null
+  let wallUsage = 0
+  let infillUsage = 0
+  value.nodeRegions.forEach((region, node) => {
+    if (region === 1) infillUsage = Math.max(infillUsage, value.coreStressUsage![node]!)
+    else wallUsage = Math.max(wallUsage, value.wallStressUsage![node]!)
+  })
+  const wallStrength = p.strengthXY
+  return {
+    wallUsage,
+    infillUsage,
+    ...stressScaleTops(wallUsage, infillUsage, wallStrength, wallStrength * p.coreStrength),
+  }
+})
 const maximum = computed(() => {
   if (field.value === 'safetyFactor') return 1.5
-  if (field.value === 'stress') return Math.min(result.value?.maxVonMises ?? 0, p.strengthXY)
+  if (field.value === 'stress')
+    return stressRegions.value?.k ?? Math.min(result.value?.maxVonMises ?? 0, p.strengthXY)
   if (field.value === 'deformation') return result.value?.maxDeformation ?? 0
   return result.value?.maxPlasticStrain ?? 0
 })
@@ -63,6 +87,23 @@ const legendLabel = computed(() =>
           ? 'Deformation (mm)'
           : 'Plastic deformation (%)',
 )
+const legends = computed(() => {
+  const regions = stressRegions.value
+  if (regions && bucklingMaximum.value === null)
+    return [
+      {
+        label: 'Von Mises stress walls (MPa)',
+        maximum: regions.wall,
+        capped: regions.wallUsage > 1,
+      },
+      {
+        label: 'Von Mises stress infill (MPa)',
+        maximum: regions.infill,
+        capped: regions.infillUsage > 1,
+      },
+    ]
+  return [{ label: legendLabel.value, maximum: legendMaximum.value, capped: stressCapped.value }]
+})
 const ramp = computed(() => resultGradient(field.value, p.bands))
 const markerText = computed(() => (result.value ? safetyMarkerLabel(result.value) : ''))
 const currentDeformation = computed(() => {
@@ -203,6 +244,7 @@ watch(
       p.step,
       p.result,
       p.strengthXY,
+      p.infill,
       p.field,
       p.bands,
       p.scale,
@@ -295,17 +337,19 @@ function drop(e: DragEvent) {
       {{ highlight.text }}
     </div>
     <p v-if="!p.part" class="empty">Drop an STL file here</p>
-    <div v-if="p.step === 4 && result" class="legend">
-      <b>{{ legendLabel }}</b>
-      <div class="ramp" :style="{ background: ramp }" />
-      <div class="ends">
-        <template v-if="field === 'safetyFactor'">
-          <span>∞</span><span>2</span><span>1</span><span>0.67</span>
-        </template>
-        <template v-else>
-          <span>0</span><span v-if="!p.bands">{{ fmt(legendMaximum / 2) }}</span
-          ><span>{{ stressCapped ? '≥ ' : '' }}{{ fmt(legendMaximum) }}</span>
-        </template>
+    <div v-if="p.step === 4 && result" class="legends">
+      <div v-for="legend in legends" :key="legend.label" class="legend">
+        <b>{{ legend.label }}</b>
+        <div class="ramp" :style="{ background: ramp }" />
+        <div class="ends">
+          <template v-if="field === 'safetyFactor'">
+            <span>∞</span><span>2</span><span>1</span><span>0.67</span>
+          </template>
+          <template v-else>
+            <span>0</span><span v-if="!p.bands">{{ fmt(legend.maximum / 2) }}</span
+            ><span>{{ legend.capped ? '≥ ' : '' }}{{ fmt(legend.maximum) }}</span>
+          </template>
+        </div>
       </div>
     </div>
   </section>
@@ -382,11 +426,16 @@ canvas {
   white-space: nowrap;
   pointer-events: none;
 }
-.legend {
+.legends {
   position: absolute;
   left: 16px;
   bottom: calc(16px + var(--viewer-bottom-inset, 0px));
+  display: grid;
+  gap: 8px;
   width: 230px;
+  max-width: calc(100% - 32px);
+}
+.legend {
   background: rgba(255, 255, 255, 0.92);
   border: 1px solid var(--line);
   border-radius: 10px;

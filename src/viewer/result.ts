@@ -7,6 +7,28 @@ export interface ResultFields extends StoreResultFields {
 }
 export type ResultField = 'stress' | 'deformation' | 'safetyFactor' | 'plasticStrain'
 
+export function stressValues(components: Float32Array): Float32Array {
+  const values = new Float32Array(components.length / 6)
+  for (let node = 0; node < values.length; node++) {
+    const [xx, yy, zz, yz, zx, xy] = components.subarray(node * 6, node * 6 + 6)
+    values[node] = Math.sqrt(
+      0.5 * ((xx! - yy!) ** 2 + (yy! - zz!) ** 2 + (zz! - xx!) ** 2) +
+        3 * (yz! ** 2 + zx! ** 2 + xy! ** 2),
+    )
+  }
+  return values
+}
+
+export function stressScaleTops(
+  wallUsage: number,
+  infillUsage: number,
+  wallStrength: number,
+  infillStrength: number,
+) {
+  const k = Math.min(1, Math.max(wallUsage, infillUsage))
+  return { k, wall: k * wallStrength, infill: k * infillStrength }
+}
+
 export const safetyMarkerLabel = (result: Pick<Result, 'minSafetyFactor' | 'minSafetyStress'>) =>
   `SF ${fmt(result.minSafetyFactor)}, ${fmt(result.minSafetyStress)} MPa`
 

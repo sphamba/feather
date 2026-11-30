@@ -196,6 +196,7 @@ export interface ResultFields {
   displacement: Float32Array
   deformation: Float32Array
   stress: Float32Array
+  stressUsage?: Float32Array
   safetyFactor: Float32Array
   plasticStrain?: Float32Array
   permanentDisplacement?: Float32Array
@@ -213,6 +214,8 @@ export interface Result {
   mesh: GeneratedMesh
   stressComponents: Float32Array
   coreStressComponents?: Float32Array
+  wallStressUsage?: Float32Array
+  coreStressUsage?: Float32Array
   nodeRegions: Uint8Array
   nodePositions: Float32Array
   volumeDisplacement: Float32Array
@@ -329,6 +332,8 @@ function nodeFailure(
   return [Math.max(material, layers), Number(layers > material), vm]
 }
 
+export const infillStrength = (infill: number) => Math.min(1, 1.32 * infill ** 1.89)
+
 export function updateSafety(
   result: StressResult,
   d: [number, number, number],
@@ -336,8 +341,11 @@ export function updateSafety(
   strengthZ: number,
   infill = 1,
 ): Result {
-  const coreStrength = Math.min(1, 1.32 * infill ** 1.89)
+  const coreStrength = infillStrength(infill)
   const count = result.stressComponents.length / 6
+  const regional = infill < 1 && result.coreStressComponents !== undefined
+  const wallStressUsage = regional ? new Float32Array(count) : undefined
+  const coreStressUsage = regional ? new Float32Array(count) : undefined
   const allFI = new Float32Array(count)
   const allWallFI = new Float32Array(count)
   const allCoreFI = new Float32Array(count)
@@ -387,6 +395,10 @@ export function updateSafety(
     )
     const core = result.nodeRegions[node] === 1
     const wall = result.nodeRegions[node] === 0 && result.coreStressComponents !== undefined
+    if (wallStressUsage && coreStressUsage) {
+      wallStressUsage[node] = vm / strengthXY
+      coreStressUsage[node] = coreVm / (strengthXY * coreStrength)
+    }
     const infillFails = (core || wall) && coreFI > solidFI
     const fi = core ? coreFI : wall ? Math.max(solidFI, coreFI) : solidFI
     const cause = infillFails || core ? 2 : solidCause
@@ -401,16 +413,23 @@ export function updateSafety(
     }
   }
   const safetyFactor = new Float32Array(result.surfaceNodes.length)
+  const stressUsage =
+    wallStressUsage && coreStressUsage ? new Float32Array(result.surfaceNodes.length) : undefined
   result.surfaceNodes.forEach((node, index) => {
     safetyFactor[index] = allFI[node]!
+    if (stressUsage && wallStressUsage && coreStressUsage)
+      stressUsage[index] =
+        result.nodeRegions[node] === 1 ? coreStressUsage[node]! : wallStressUsage[node]!
   })
   return {
     ...result,
+    wallStressUsage,
+    coreStressUsage,
     fi: allFI,
     wallFI: allWallFI,
     coreFI: allCoreFI,
     cause: allCause,
-    fields: { ...result.fields, safetyFactor },
+    fields: { ...result.fields, safetyFactor, stressUsage },
     minSafetyFactor: 1 / maxFI,
     minSafetyFactorAt: Array.from(result.nodePositions.subarray(weakest * 3, weakest * 3 + 3)) as [
       number,
@@ -779,6 +798,7 @@ export const useProjectStore = defineStore('project', () => {
   const printDirection = computed(() => usageToPart([0, 0, 1], printRotation.value))
   const printFace = ref<number | null>(null)
   const infill = ref(20)
+  const coreStrength = computed(() => infillStrength(infill.value / 100))
   const walls = ref(3)
   const lineWidth = ref(0.4)
 
@@ -1555,7 +1575,7 @@ export const useProjectStore = defineStore('project', () => {
   )
 
   watch(
-    [printDirection, strengthXY, strengthZ],
+    [printDirection, strengthXY, strengthZ, infill],
     () => {
       if (result.value)
         result.value = markRaw(
@@ -1611,6 +1631,7 @@ export const useProjectStore = defineStore('project', () => {
     lineWidth,
     strengthXY,
     strengthZ,
+    coreStrength,
     verdict,
     failureText,
     supports,

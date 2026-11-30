@@ -794,6 +794,7 @@ it('uses permanent displacement only for plastic warp and preserves buckling war
   const permanentDisplacement = new Float32Array([4, 5, 6])
   const deformation = new Float32Array([2])
   const stress = new Float32Array([3])
+  const stressUsage = new Float32Array([0.3])
   const plasticStrain = new Float32Array([4])
   const safetyFactor = new Float32Array([5])
   const fields = {
@@ -801,6 +802,7 @@ it('uses permanent displacement only for plastic warp and preserves buckling war
     permanentDisplacement,
     deformation,
     stress,
+    stressUsage,
     safetyFactor,
     plasticStrain,
   }
@@ -810,8 +812,8 @@ it('uses permanent displacement only for plastic warp and preserves buckling war
   expect(uploads()).toEqual([permanentDisplacement, plasticStrain])
 
   gl.bufferData.mockClear()
-  viewer.setField('stress', 3)
-  expect(uploads()).toEqual([displacement, stress])
+  viewer.setField('stress', 0.4)
+  expect(uploads()).toEqual([displacement, stressUsage])
 
   gl.bufferData.mockClear()
   viewer.setField('deformation', 2)
@@ -925,6 +927,20 @@ it('builds slice caps with field values and the selected displacement', async ()
   viewer['updateCap']()
   expect(gl.bufferData.mock.calls[gl.bufferData.mock.calls.length - 1]![1]).toEqual(
     expected(volumeDisplacement, coreFI).values,
+  )
+
+  result.wallStressUsage = new Float32Array([0.1, 0.2, 0.3, 0.4])
+  result.coreStressUsage = new Float32Array([0.5, 0.6, 0.7, 0.8])
+  viewer['field'] = 'stress'
+  result.mesh.rawTets[0] = 1
+  viewer['updateCap']()
+  expect(gl.bufferData.mock.calls[gl.bufferData.mock.calls.length - 1]![1]).toEqual(
+    expected(volumeDisplacement, result.wallStressUsage).values,
+  )
+  result.mesh.rawTets[0] = 0
+  viewer['updateCap']()
+  expect(gl.bufferData.mock.calls[gl.bufferData.mock.calls.length - 1]![1]).toEqual(
+    expected(volumeDisplacement, result.coreStressUsage).values,
   )
 })
 
