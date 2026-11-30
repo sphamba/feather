@@ -181,45 +181,33 @@ onBeforeUnmount(() => {
   <main class="shell">
     <ViewPort class="view" :inert="mobile && open && !picking ? true : undefined" />
     <div class="brand" :inert="mobile && open && !picking ? true : undefined">
-      <svg viewBox="-1 1 24 24" aria-hidden="true">
+      <svg viewBox="-3.5 5 104 104" aria-hidden="true">
         <defs>
-          <mask
-            id="feather-logo-cutouts"
-            x="-1"
-            y="1"
-            width="24"
-            height="24"
-            maskUnits="userSpaceOnUse"
-          >
-            <rect x="-1" y="1" width="24" height="24" fill="#fff" />
+          <clipPath id="feather-logo-clip">
             <path
-              d="M5 19L18.125 5.875"
-              fill="none"
-              stroke="#000"
-              stroke-width="1.5"
-              stroke-linecap="round"
+              d="M86.5 8C76 19 79 36 63 52.5L57.5 55.5L43.5 61.5L58.5 61.8C50 72 38 79.5 25.4 81.4L21.2 89.5L16.5 97L9.5 106C12.5 97 17 86 17.6 78.7C18 66 19 56 20.5 46L27.6 57L26.8 42.5C32 32 38.5 25.5 45.5 18.5L48.2 31L54.5 16C64 11 75 9 86.5 8Z"
             />
-            <path
-              d="M10 14L8.191 10.383M15 9L18.038 10.519"
-              fill="none"
-              stroke="#000"
-              stroke-width="1.5"
-              stroke-linecap="butt"
-            />
-          </mask>
+          </clipPath>
         </defs>
+        <g clip-path="url(#feather-logo-clip)">
+          <path
+            d="M39 43.2L50.2 31.8M58.5 61.8L43 75M50.2 31.8L56.9 41.5M78.9 21.9L73.9 36.1M17.6 86.4L25.4 81.4M63 52.5L58.5 61.8M29.6 56.5L43.5 61.5M63 52.5L56.9 41.5M43 75L25.4 81.4M76.5 13.3L78.9 21.9M50.2 31.8L62.9 21.8M62.9 21.8L76.5 13.3M62.9 21.8L73.9 36.1M39 43.2L56.9 41.5M73.9 36.1L63 52.5M62.9 21.8L56.9 41.5M17.6 86.4L22.5 70.9M22.5 70.9L29.6 56.5M63 52.5L43.5 61.5M22.5 70.9L43.5 61.5M43.5 61.5L43 75M22.5 70.9L25.4 81.4M76.5 13.3L86.5 8M39 43.2L43.5 61.5M62.9 21.8L78.9 21.9M73.9 36.1L58.5 61.8M73.9 36.1L56.9 41.5M29.6 56.5L39 43.2M43.5 61.5L58.5 61.8M22.5 70.9L43 75M43.5 61.5L56.9 41.5M86.5 8L78.9 21.9"
+            fill="none"
+            stroke="#2747d8"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          />
+          <path
+            d="M17.6 86.5C24.3 59.1 39.7 31.2 86.5 8L100 -10H-10V120H30L24.5 83.5Z"
+            fill="#2747d8"
+          />
+        </g>
         <path
-          d="M4 20C6 11 11 5 20 4C19 12 14 18 4 20Z"
-          fill="#2747d8"
-          stroke="none"
-          mask="url(#feather-logo-cutouts)"
-        />
-        <path
-          d="M2 22L5 19"
+          d="M86.5 8C76 19 79 36 63 52.5L57.5 55.5L43.5 61.5L58.5 61.8C50 72 38 79.5 25.4 81.4L21.2 89.5L16.5 97L9.5 106C12.5 97 17 86 17.6 78.7C18 66 19 56 20.5 46L27.6 57L26.8 42.5C32 32 38.5 25.5 45.5 18.5L48.2 31L54.5 16C64 11 75 9 86.5 8Z"
           fill="none"
           stroke="#2747d8"
-          stroke-width="1.5"
-          stroke-linecap="butt"
+          stroke-width="3"
+          stroke-linejoin="round"
         />
       </svg>
       <h1>Feather</h1>
