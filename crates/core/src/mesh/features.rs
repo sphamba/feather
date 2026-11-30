@@ -20,6 +20,10 @@ pub struct FeatureSegment {
 pub enum FeatureError {
     OpenEdge(u32),
     NonManifoldEdge(u32),
+    UnrecoveredInner {
+        missing_edges: usize,
+        missing_faces: usize,
+    },
     NoElements {
         boundary_recovered: bool,
         missing_edges: usize,
@@ -37,6 +41,13 @@ impl fmt::Display for FeatureError {
             FeatureError::NonManifoldEdge(e) => write!(
                 f,
                 "edge {e} has three or more faces, the part is not manifold. Repair the STL file"
+            ),
+            FeatureError::UnrecoveredInner {
+                missing_edges,
+                missing_faces,
+            } => write!(
+                f,
+                "Frozen inner boundary recovery left {missing_edges} edges and {missing_faces} faces missing. The frozen boundary cannot be split. Check its connectivity and self-intersections",
             ),
             FeatureError::NoElements {
                 boundary_recovered: true,

@@ -6,7 +6,7 @@ use std::hash::Hash;
 
 use super::delaunay::Delaunay;
 use super::recover::{
-    Recovered, feature_edge, project_face, project_feature, split_recovered_face,
+    Recovered, feature_edge, inner_triangle, project_face, project_feature, split_recovered_face,
 };
 use super::stuff::volume;
 use super::{Lock, Point};
@@ -501,7 +501,7 @@ pub fn refine(
         let locked = |node: u32| {
             matches!(
                 recovered.locks[node as usize],
-                Lock::Corner(_) | Lock::Edge(_)
+                Lock::Corner(_) | Lock::Edge(_) | Lock::Inner
             )
         };
         if locked(a)
@@ -536,6 +536,10 @@ pub fn refine(
                 skipped.insert(key);
                 continue;
             };
+            if inner_triangle(&recovered.locks, recovered.boundary[t]) {
+                skipped.insert(key);
+                continue;
+            }
             let remaining = max_points - interior_inserted - surface_inserted;
             let Some(inserted) = split_recovered_face(&mut recovered, t, geometry, remaining)
             else {
@@ -903,6 +907,7 @@ impl<'a> FeatureChecker<'a> {
 
     fn features(&self, lock: Lock) -> Option<NodeFeatures> {
         match lock {
+            Lock::Inner => None,
             Lock::Free => Some(NodeFeatures::default()),
             Lock::Corner(c) => Some(NodeFeatures {
                 edges: self.corner_edges.get(c as usize)?.clone(),
@@ -1195,6 +1200,12 @@ fn bisect_feature_edge(
         .filter(|(_, tri)| tri.contains(&a) && tri.contains(&b))
         .map(|(i, _)| i)
         .collect();
+    if tri_ids
+        .iter()
+        .any(|&t| inner_triangle(&refined.locks, refined.boundary[t]))
+    {
+        return None;
+    }
     if tet_ids.is_empty() && tri_ids.is_empty() {
         return None;
     }

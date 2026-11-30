@@ -65,6 +65,13 @@ pub(crate) fn middle_lock(
     b: u32,
 ) -> Lock {
     let (la, lb) = (locks[a as usize], locks[b as usize]);
+    if la == Lock::Inner || lb == Lock::Inner {
+        return if la == Lock::Inner && lb == Lock::Inner {
+            Lock::Inner
+        } else {
+            Lock::Free
+        };
+    }
     if let (Lock::Face(f), Lock::Face(g)) = (la, lb)
         && f == g
     {
@@ -164,7 +171,7 @@ pub fn tet10(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh) -> Tet10Mesh {
                         .map(|(point, _)| point),
                     Lock::Edge(id) => project_edge(geometry, id, middle_nodes[node as usize])
                         .map(|(point, _)| point),
-                    Lock::Free | Lock::Corner(_) => None,
+                    Lock::Free | Lock::Inner | Lock::Corner(_) => None,
                 })
                 .collect::<Vec<_>>()
         },

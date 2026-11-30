@@ -37,6 +37,8 @@ pub enum Mesher {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lock {
     Free,
+    /// Frozen internal boundary with no STL projection target.
+    Inner,
     Corner(u32),
     Edge(u32),
     Face(u32),

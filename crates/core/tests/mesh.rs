@@ -86,6 +86,7 @@ fn run(name: &str, bytes: &[u8], params: &Params) -> (Geometry, TetMesh, f64) {
     for (i, lock) in m.locks.iter().enumerate() {
         match *lock {
             Lock::Free => assert!(!boundary_nodes.contains(&(i as u32))),
+            Lock::Inner => unreachable!("internal locks must not reach mesh output"),
             Lock::Corner(id) => assert!((id as usize) < g.vertices.len()),
             Lock::Edge(id) => assert!((id as usize) < g.edges.len()),
             Lock::Face(id) => assert!((id as usize) < g.faces.len()),
@@ -174,7 +175,7 @@ fn check_delaunay_features(name: &str, g: &Geometry, m: &TetMesh, boundary: &[[u
         let mut feature_faces = BTreeSet::new();
         for &node in nodes {
             match m.locks[node as usize] {
-                Lock::Free => {}
+                Lock::Free | Lock::Inner => {}
                 Lock::Corner(corner) => {
                     feature_edges.extend(corner_edges[corner as usize].iter().copied());
                     feature_faces.extend(corner_faces[corner as usize].iter().copied());
@@ -482,7 +483,7 @@ fn mesh_fingerprint(mesh: &TetMesh) -> u64 {
     write(mesh.locks.len() as u64);
     for lock in &mesh.locks {
         let (tag, id) = match *lock {
-            Lock::Free => (0, None),
+            Lock::Free | Lock::Inner => (0, None),
             Lock::Corner(id) => (1, Some(id)),
             Lock::Edge(id) => (2, Some(id)),
             Lock::Face(id) => (3, Some(id)),

@@ -122,6 +122,7 @@ fn incident_normals(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh, node: u32) -
                 .collect()
         }
         Lock::Free => vec![geometry.triangle_face[closest as usize]],
+        Lock::Inner => vec![],
     };
     face_ids.sort_unstable();
     face_ids.dedup();
@@ -599,7 +600,7 @@ pub fn layer(
                     Lock::Edge(id) => {
                         project_edge(geometry, id, straight[node as usize]).map(|(point, _)| point)
                     }
-                    Lock::Free | Lock::Corner(_) => None,
+                    Lock::Free | Lock::Inner | Lock::Corner(_) => None,
                 })
                 .collect::<Vec<_>>()
         },

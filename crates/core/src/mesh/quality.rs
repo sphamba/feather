@@ -538,7 +538,7 @@ fn smooth_node(
     bvh: &Bvh,
     volumes: &mut SmoothingVolume,
 ) -> bool {
-    if matches!(locks[node as usize], Lock::Corner(_)) || cavity.is_empty() {
+    if matches!(locks[node as usize], Lock::Corner(_) | Lock::Inner) || cavity.is_empty() {
         return false;
     }
     let index = node as usize;
@@ -625,7 +625,7 @@ fn smooth_node(
             let d = dot(objective, tangent);
             tangent.map(|v| v * d)
         }
-        Lock::Corner(_) => return false,
+        Lock::Corner(_) | Lock::Inner => return false,
     };
     if dot(direction, direction) <= 1e-24 {
         return false;
@@ -639,7 +639,7 @@ fn smooth_node(
             Lock::Free => Some(moved),
             Lock::Face(id) => project_face(geometry, bvh, id, moved).map(|x| x.0),
             Lock::Edge(id) => project_edge(geometry, id, moved).map(|x| x.0),
-            Lock::Corner(_) => None,
+            Lock::Corner(_) | Lock::Inner => None,
         };
         if let Some(q) = q
             && let Some(m) = at(q)
@@ -719,7 +719,7 @@ pub fn improve_with_smoothing_hook(
             smooth.extend(t);
         }
         for node in smooth {
-            if matches!(locks[node as usize], Lock::Corner(_)) {
+            if matches!(locks[node as usize], Lock::Corner(_) | Lock::Inner) {
                 continue;
             }
             let mut ids = topology.node_tets[node as usize].clone();
@@ -748,7 +748,10 @@ pub fn improve_with_smoothing_hook(
     for _ in 0..params.quality_rounds {
         let mut corrected = false;
         for node in 0..nodes.len() as u32 {
-            if matches!(locks[node as usize], Lock::Free | Lock::Corner(_)) {
+            if matches!(
+                locks[node as usize],
+                Lock::Free | Lock::Corner(_) | Lock::Inner
+            ) {
                 continue;
             }
             let mut ids = topology.node_tets[node as usize].clone();

@@ -107,6 +107,50 @@ pub fn mesh(
         params.remesh_rounds,
     );
     progress("surface remeshing", 1);
+    core_impl(
+        surface,
+        geometry,
+        &bvh,
+        &|p| size.at(p),
+        params,
+        results,
+        true,
+        progress,
+    )
+}
+
+/// Runs the Delaunay core on an existing surface without an alternate mesher.
+pub fn core(
+    surface: surface::SurfaceMesh,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    h: impl Fn(Point) -> f64,
+    params: &Params,
+) -> Result<TetMesh, FeatureError> {
+    core_impl(
+        surface,
+        geometry,
+        bvh,
+        &h,
+        params,
+        None,
+        false,
+        &mut |_, _| {},
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn core_impl(
+    surface: surface::SurfaceMesh,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    h: &dyn Fn(Point) -> f64,
+    params: &Params,
+    results: Option<&dyn Fn(Point) -> f64>,
+    octree_fallback: bool,
+    progress: &mut dyn FnMut(&str, u32),
+) -> Result<TetMesh, FeatureError> {
+    let has_inner = surface.locks.contains(&super::Lock::Inner);
     let max_steiner = params
         .max_steiner_factor
         .saturating_mul(surface.nodes.len());
@@ -116,15 +160,21 @@ pub fn mesh(
         triangles: surface.triangles.clone(),
         face_ids: surface.face_ids.clone(),
     };
-    let recovered = recover::recover(surface, geometry, &bvh, max_steiner);
+    let recovered = recover::recover(surface, geometry, bvh, max_steiner);
     // Retry a clean flat-hull failure. Do not repeat a divergent split sequence.
     let recovered = if recovered.tets.is_empty() && recovered.warnings.len() == 2 {
-        recover::recover_with_enclosure(retry_surface, geometry, &bvh, max_steiner, 16.0)
+        recover::recover_with_enclosure(retry_surface, geometry, bvh, max_steiner, 16.0)
     } else {
         recovered
     };
     progress("boundary recovery", 1);
-    if recovered.tets.is_empty() {
+    if has_inner && (recovered.missing_edges > 0 || recovered.missing_faces > 0) {
+        return Err(FeatureError::UnrecoveredInner {
+            missing_edges: recovered.missing_edges,
+            missing_faces: recovered.missing_faces,
+        });
+    }
+    if recovered.tets.is_empty() && octree_fallback && !has_inner {
         let mesh = super::octree_mesh(geometry, params, results, progress)?;
         if mesh.tets.is_empty() {
             return Err(FeatureError::NoElements {
@@ -135,11 +185,18 @@ pub fn mesh(
         }
         return Ok(mesh);
     }
+    if recovered.tets.is_empty() {
+        return Err(FeatureError::NoElements {
+            boundary_recovered: false,
+            missing_edges: recovered.missing_edges,
+            missing_faces: recovered.missing_faces,
+        });
+    }
     let mut refined = refine::refine(
         recovered,
-        |p| size.at(p),
+        h,
         geometry,
-        &bvh,
+        bvh,
         params.b,
         params.max_refine_points,
     );
@@ -150,7 +207,7 @@ pub fn mesh(
         &mut refined.locks,
         &mut refined.tets,
         geometry,
-        &bvh,
+        bvh,
         params,
     );
     progress("quality", 1);
@@ -213,8 +270,10 @@ pub fn mesh(
             graded_surface: true,
             ..params.clone()
         };
-        if let Ok(retry) = super::octree_mesh(geometry, &retry_params, results, progress)
-            && usable_retry(&retry, geometry, &bvh, params.theta_reject)
+        if octree_fallback
+            && !has_inner
+            && let Ok(retry) = super::octree_mesh(geometry, &retry_params, results, progress)
+            && usable_retry(&retry, geometry, bvh, params.theta_reject)
         {
             return Ok(retry);
         }
@@ -238,17 +297,18 @@ pub fn mesh(
         );
     }
 
-    let v_stl: f64 = stl
+    let v_stl: f64 = geometry
+        .mesh
         .triangles
         .iter()
         .map(|triangle| {
-            let [a, b, c] = triangle.map(|i| stl.vertices[i as usize]);
+            let [a, b, c] = triangle.map(|i| geometry.mesh.vertices[i as usize]);
             volume([[0.0; 3], a, b, c]) / 6.0
         })
         .sum();
     let v_mesh = quality::report(&refined.nodes, &refined.tets).volume;
     let error = (v_mesh - v_stl).abs() / v_stl.abs().max(f64::MIN_POSITIVE);
-    if error > 0.01 {
+    if !has_inner && error > 0.01 {
         warnings.push(format!(
             "The mesh volume is different from the part volume by {:.1} %.",
             100.0 * error

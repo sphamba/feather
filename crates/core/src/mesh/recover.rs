@@ -39,7 +39,7 @@ pub fn split_recovered_face(
     geometry: &Geometry,
     max_points: usize,
 ) -> Option<usize> {
-    if max_points == 0 {
+    if max_points == 0 || inner_triangle(&recovered.locks, recovered.boundary[t]) {
         return None;
     }
     let tri = recovered.boundary[t];
@@ -149,6 +149,18 @@ fn distance2(a: Point, b: Point) -> f64 {
 fn face_key(mut face: [u32; 3]) -> [u32; 3] {
     face.sort_unstable();
     face
+}
+
+pub(super) fn inner_triangle(locks: &[Lock], triangle: [u32; 3]) -> bool {
+    triangle
+        .into_iter()
+        .all(|node| locks.get(node as usize) == Some(&Lock::Inner))
+}
+
+fn inner_edge(locks: &[Lock], a: u32, b: u32) -> bool {
+    [a, b]
+        .into_iter()
+        .all(|node| locks.get(node as usize) == Some(&Lock::Inner))
 }
 
 fn decrement_count<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) {
@@ -352,6 +364,16 @@ impl Work<'_> {
             ));
             return None;
         }
+        if inner_edge(&self.locks, a, b)
+            || incident
+                .iter()
+                .any(|&t| inner_triangle(&self.locks, self.triangles[t as usize]))
+        {
+            self.warnings.push(format!(
+                "Ignored frozen inner surface edge ({a}, {b}); it cannot be split."
+            ));
+            return None;
+        }
         let feature = feature_edge(self.geometry, &self.locks, a, b);
         let face = self.face_ids[incident[0] as usize];
         let pa = self.delaunay.nodes[a as usize];
@@ -415,6 +437,12 @@ impl Work<'_> {
 
     fn split_face_center(&mut self, t: usize) -> Option<u32> {
         let tri = self.triangles[t];
+        if inner_triangle(&self.locks, tri) {
+            self.warnings.push(format!(
+                "Ignored frozen inner surface triangle {tri:?}; it cannot be split."
+            ));
+            return None;
+        }
         let face = self.face_ids[t];
         let points = tri.map(|v| self.delaunay.nodes[v as usize]);
         let center = circumcenter(points)?;
@@ -484,7 +512,9 @@ fn recover_edges(work: &mut Work, max_steiner: usize) -> usize {
         }
         let missing: Vec<_> = edge_triangles(&work.triangles)
             .into_keys()
-            .filter(|edge| !work.tet_edges.contains_key(edge))
+            .filter(|edge| {
+                !work.tet_edges.contains_key(edge) && !inner_edge(&work.locks, edge.0, edge.1)
+            })
             .collect();
         if missing.is_empty() {
             break;
@@ -517,7 +547,10 @@ fn recover_faces(work: &mut Work, max_steiner: usize) -> usize {
             .triangles
             .iter()
             .enumerate()
-            .filter(|(_, tri)| !work.tet_faces.contains_key(&face_key(**tri)))
+            .filter(|(_, tri)| {
+                !work.tet_faces.contains_key(&face_key(**tri))
+                    && !inner_triangle(&work.locks, **tri)
+            })
             .map(|(t, &tri)| (t, tri))
             .collect();
         if missing.is_empty() {

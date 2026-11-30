@@ -265,7 +265,7 @@ impl VolumeMesh {
                 .locks
                 .iter()
                 .flat_map(|lock| match *lock {
-                    Lock::Free => [0, u32::MAX],
+                    Lock::Free | Lock::Inner => [0, u32::MAX],
                     Lock::Corner(id) => [1, id],
                     Lock::Edge(id) => [2, id],
                     Lock::Face(id) => [3, id],
