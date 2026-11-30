@@ -67,8 +67,8 @@ fn prism_det_j_samples(points: &[Point; 15]) -> [f64; 24] {
     })
 }
 
-fn prism_points(nodes: &[Point], prism: &[u32; 15]) -> [Point; 15] {
-    prism.map(|node| nodes[node as usize])
+fn cell_points<const N: usize>(nodes: &[Point], cell: &[u32; N]) -> [Point; N] {
+    cell.map(|node| nodes[node as usize])
 }
 
 fn valid_prism(points: &[Point; 15], reference: Option<&[f64; 24]>) -> bool {
@@ -88,12 +88,9 @@ fn valid_tet(points: &[Point; 10], reference: Option<&[f64; 14]>) -> bool {
 
 fn surface_neighbours(surface: &SurfaceMesh) -> Vec<Vec<u32>> {
     let mut sets = vec![BTreeSet::new(); surface.nodes.len()];
-    for triangle in &surface.triangles {
-        for i in 0..3 {
-            let (a, b) = (triangle[i], triangle[(i + 1) % 3]);
-            sets[a as usize].insert(b);
-            sets[b as usize].insert(a);
-        }
+    for &(a, b) in edge_triangles(&surface.triangles).keys() {
+        sets[a as usize].insert(b);
+        sets[b as usize].insert(a);
     }
     sets.into_iter()
         .map(|nodes| nodes.into_iter().collect())
@@ -203,35 +200,10 @@ fn reduce_smooth(heights: &mut [f64], neighbours: &[Vec<u32>]) {
     }
 }
 
-fn initial_heights(
-    surface: &SurfaceMesh,
-    neighbours: &[Vec<u32>],
-    directions: &[Point],
-    thickness: f64,
-) -> Vec<f64> {
-    let mesh = Mesh {
-        vertices: surface.nodes.clone(),
-        triangles: surface.triangles.clone(),
-    };
-    let clearance = crate::geometry::bvh::local_thickness(&mesh, &Bvh::new(&mesh));
-    let mut heights: Vec<_> = clearance
-        .into_iter()
-        .enumerate()
-        .map(|(node, clearance)| {
-            if dot(directions[node], directions[node]) == 0.0 {
-                0.0
-            } else {
-                thickness.min(0.45 * clearance)
-            }
-        })
-        .collect();
-    reduce_smooth(&mut heights, neighbours);
-    heights
-}
-
 struct OffsetField {
     mesh: Mesh,
     bvh: Bvh,
+    neighbours: Vec<Vec<u32>>,
     directions: Vec<Point>,
     heights: Vec<f64>,
 }
@@ -240,15 +212,28 @@ impl OffsetField {
     fn new(surface: &SurfaceMesh, thickness: f64) -> Self {
         let adjacent = surface_neighbours(surface);
         let directions = surface_directions(surface, &adjacent);
-        let heights = initial_heights(surface, &adjacent, &directions, thickness);
         let mesh = Mesh {
             vertices: surface.nodes.clone(),
             triangles: surface.triangles.clone(),
         };
         let bvh = Bvh::new(&mesh);
+        let clearance = crate::geometry::bvh::local_thickness(&mesh, &bvh);
+        let mut heights: Vec<_> = clearance
+            .into_iter()
+            .enumerate()
+            .map(|(node, clearance)| {
+                if dot(directions[node], directions[node]) == 0.0 {
+                    0.0
+                } else {
+                    thickness.min(0.45 * clearance)
+                }
+            })
+            .collect();
+        reduce_smooth(&mut heights, &adjacent);
         Self {
             mesh,
             bvh,
+            neighbours: adjacent,
             directions,
             heights,
         }
@@ -307,9 +292,7 @@ fn edge_node(
 
 fn linear_prism_points(nodes: &[Point], prism: &[u32; 6]) -> [Point; 15] {
     let mut points = [[0.0; 3]; 15];
-    for i in 0..6 {
-        points[i] = nodes[prism[i] as usize];
-    }
+    points[..6].copy_from_slice(&cell_points(nodes, prism));
     for (i, &[a, b]) in PRISM_EDGES.iter().enumerate() {
         points[6 + i] = midpoint(points[a], points[b]);
     }
@@ -338,7 +321,7 @@ fn split_prism(nodes: &[Point], prism: &[u32; 6]) -> Vec<[u32; 4]> {
             for c in b + 1..5 {
                 for d in c + 1..6 {
                     let local = [a, b, c, d];
-                    if ![[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]
+                    if !TET_EDGES
                         .into_iter()
                         .all(|[i, j]| allowed[local[i]][local[j]])
                     {
@@ -422,10 +405,8 @@ fn triangles_intersect(a: [Point; 3], b: [Point; 3], epsilon: f64) -> bool {
         let axis = (0..3)
             .max_by(|&i, &j| na[i].abs().total_cmp(&na[j].abs()))
             .unwrap();
-        let project = |point: Point| {
-            let axes: Vec<_> = (0..3).filter(|&other| other != axis).collect();
-            [point[axes[0]], point[axes[1]]]
-        };
+        let axes = [if axis == 0 { 1 } else { 0 }, if axis == 2 { 1 } else { 2 }];
+        let project = |point: Point| [point[axes[0]], point[axes[1]]];
         let aa = a.map(project);
         let bb = b.map(project);
         for i in 0..3 {
@@ -509,7 +490,8 @@ fn envelope_failures(
     for prism in prisms {
         for i in 0..3 {
             let (outer, inner_node) = (prism[i], prism[3 + i]);
-            if heights_are_equal(nodes[outer as usize], nodes[inner_node as usize], epsilon) {
+            let offset = sub(nodes[outer as usize], nodes[inner_node as usize]);
+            if dot(offset, offset) <= epsilon {
                 continue;
             }
             let outer_point = nodes[outer as usize];
@@ -549,28 +531,28 @@ fn envelope_failures(
     reduce
 }
 
-fn heights_are_equal(a: Point, b: Point, epsilon: f64) -> bool {
-    dot(sub(a, b), sub(a, b)) <= epsilon
-}
-
-fn face_components(prisms: &[[u32; 6]], outer_count: usize) -> (Vec<usize>, usize, Vec<Vec<u32>>) {
-    let mut vertex_faces = vec![Vec::new(); outer_count];
-    for (face, prism) in prisms.iter().enumerate() {
-        for &node in &prism[..3] {
-            vertex_faces[node as usize].push(face as u32);
+fn cell_components<const N: usize>(
+    cells: &[[u32; N]],
+    node_count: usize,
+    corners: usize,
+) -> (Vec<usize>, usize, Vec<Vec<u32>>) {
+    let mut vertex_cells = vec![Vec::new(); node_count];
+    for (cell, nodes) in cells.iter().enumerate() {
+        for &node in &nodes[..corners] {
+            vertex_cells[node as usize].push(cell as u32);
         }
     }
-    let mut components = vec![usize::MAX; prisms.len()];
+    let mut components = vec![usize::MAX; cells.len()];
     let mut component = 0;
-    for start in 0..prisms.len() {
+    for start in 0..cells.len() {
         if components[start] != usize::MAX {
             continue;
         }
         let mut stack = vec![start];
         components[start] = component;
-        while let Some(face) = stack.pop() {
-            for &node in &prisms[face][..3] {
-                for &next in &vertex_faces[node as usize] {
+        while let Some(cell) = stack.pop() {
+            for &node in &cells[cell][..corners] {
+                for &next in &vertex_cells[node as usize] {
                     if components[next as usize] == usize::MAX {
                         components[next as usize] = component;
                         stack.push(next as usize);
@@ -580,7 +562,13 @@ fn face_components(prisms: &[[u32; 6]], outer_count: usize) -> (Vec<usize>, usiz
         }
         component += 1;
     }
-    (components, component, vertex_faces)
+    (components, component, vertex_cells)
+}
+
+fn prism_outer_key(prism: &[u32; 6]) -> [u32; 3] {
+    let mut key = [prism[0], prism[1], prism[2]];
+    key.sort_unstable();
+    key
 }
 
 fn residual_boundary(
@@ -591,9 +579,7 @@ fn residual_boundary(
 ) -> (SurfaceMesh, Vec<u32>, BTreeSet<[u32; 3]>) {
     let mut outer_triangles = BTreeMap::new();
     for prism in prisms {
-        let mut key = [prism[0], prism[1], prism[2]];
-        key.sort_unstable();
-        outer_triangles.insert(key, [prism[0], prism[1], prism[2]]);
+        outer_triangles.insert(prism_outer_key(prism), [prism[0], prism[1], prism[2]]);
     }
     let mut triangles = Vec::new();
     let mut covered_outer = BTreeSet::new();
@@ -652,6 +638,17 @@ fn residual_boundary(
     )
 }
 
+fn bounds(points: &[Point]) -> (Point, Point) {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for point in points {
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(point[axis]);
+            hi[axis] = hi[axis].max(point[axis]);
+        }
+    }
+    (lo, hi)
+}
+
 /// Builds a layer directly from the feature-preserving Delaunay surface remesh.
 pub fn layered_mesh(
     geometry: &Geometry,
@@ -662,14 +659,8 @@ pub fn layered_mesh(
 ) -> Result<LayerMesh, FeatureError> {
     check(geometry)?;
     let bvh = Bvh::new(&geometry.mesh);
-    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for point in &geometry.mesh.vertices {
-        for axis in 0..3 {
-            lo[axis] = lo[axis].min(point[axis]);
-            hi[axis] = hi[axis].max(point[axis]);
-        }
-    }
-    let extent = [0, 1, 2].map(|axis| hi[axis] - lo[axis]);
+    let (lo, hi) = bounds(&geometry.mesh.vertices);
+    let extent = sub(hi, lo);
     let h_global = if params.h_global > 0.0 {
         params.h_global
     } else {
@@ -702,7 +693,8 @@ pub fn layered_mesh(
             params.remesh_rounds,
         );
         progress("surface remeshing", remesh_retry + 1);
-        match build_layer(
+        let reductions = vec![1.0; outer.nodes.len()];
+        match build_layer_retry(
             outer,
             geometry,
             &bvh,
@@ -710,6 +702,9 @@ pub fn layered_mesh(
             params,
             thickness,
             Vec::new(),
+            reductions,
+            0,
+            None,
         ) {
             Ok(mesh) => {
                 progress("wall layer and frozen core", remesh_retry + 1);
@@ -727,59 +722,42 @@ pub fn layered_mesh(
 }
 
 fn split_surface_components(surface: &SurfaceMesh) -> Vec<SurfaceMesh> {
-    let mut vertex_triangles = vec![Vec::new(); surface.nodes.len()];
-    for (index, triangle) in surface.triangles.iter().enumerate() {
-        for &node in triangle {
-            vertex_triangles[node as usize].push(index as u32);
-        }
-    }
-    let mut visited = vec![false; surface.triangles.len()];
-    let mut result = Vec::new();
-    for start in 0..surface.triangles.len() {
-        if visited[start] {
-            continue;
-        }
-        let mut triangles = Vec::new();
-        let mut stack = vec![start as u32];
-        visited[start] = true;
-        while let Some(index) = stack.pop() {
-            triangles.push(index);
-            for &node in &surface.triangles[index as usize] {
-                for &next in &vertex_triangles[node as usize] {
-                    if !visited[next as usize] {
-                        visited[next as usize] = true;
-                        stack.push(next);
-                    }
-                }
+    let (components, component_count, _) =
+        cell_components(&surface.triangles, surface.nodes.len(), 3);
+    (0..component_count)
+        .map(|component| {
+            let triangles: Vec<u32> = components
+                .iter()
+                .enumerate()
+                .filter(|&(_, &other)| other == component)
+                .map(|(index, _)| index as u32)
+                .collect();
+            let used: BTreeSet<u32> = triangles
+                .iter()
+                .flat_map(|&index| surface.triangles[index as usize])
+                .collect();
+            let mut remap = BTreeMap::new();
+            let mut nodes = Vec::new();
+            let mut locks = Vec::new();
+            for old in used {
+                remap.insert(old, nodes.len() as u32);
+                nodes.push(surface.nodes[old as usize]);
+                locks.push(surface.locks[old as usize]);
             }
-        }
-        triangles.sort_unstable();
-        let used: BTreeSet<u32> = triangles
-            .iter()
-            .flat_map(|&index| surface.triangles[index as usize])
-            .collect();
-        let mut remap = BTreeMap::new();
-        let mut nodes = Vec::new();
-        let mut locks = Vec::new();
-        for old in used {
-            remap.insert(old, nodes.len() as u32);
-            nodes.push(surface.nodes[old as usize]);
-            locks.push(surface.locks[old as usize]);
-        }
-        result.push(SurfaceMesh {
-            nodes,
-            locks,
-            triangles: triangles
-                .iter()
-                .map(|&index| surface.triangles[index as usize].map(|node| remap[&node]))
-                .collect(),
-            face_ids: triangles
-                .iter()
-                .map(|&index| surface.face_ids[index as usize])
-                .collect(),
-        });
-    }
-    result
+            SurfaceMesh {
+                nodes,
+                locks,
+                triangles: triangles
+                    .iter()
+                    .map(|&index| surface.triangles[index as usize].map(|node| remap[&node]))
+                    .collect(),
+                face_ids: triangles
+                    .iter()
+                    .map(|&index| surface.face_ids[index as usize])
+                    .collect(),
+            }
+        })
+        .collect()
 }
 
 fn missing_frozen_nodes(
@@ -870,11 +848,12 @@ fn flip_outer_triangle(
                 .unwrap()
         };
         let first_triangle = surface.triangles[first];
-        let other_triangle = if first == source_face {
-            surface.triangles[other]
+        let second = if first == source_face {
+            other
         } else {
-            surface.triangles[source_face]
+            source_face
         };
+        let other_triangle = surface.triangles[second];
         let c = third(first_triangle, a, b);
         let d = third(other_triangle, a, b);
         if edges.contains_key(&(c.min(d), c.max(d))) {
@@ -903,29 +882,10 @@ fn flip_outer_triangle(
             continue;
         }
         surface.triangles[first] = replacement[0];
-        if first == source_face {
-            surface.triangles[other] = replacement[1];
-        } else {
-            surface.triangles[source_face] = replacement[1];
-        }
+        surface.triangles[second] = replacement[1];
         return true;
     }
     false
-}
-
-fn build_layer(
-    surface: SurfaceMesh,
-    geometry: &Geometry,
-    bvh: &Bvh,
-    h: &dyn Fn(Point) -> f64,
-    params: &Params,
-    thickness: f64,
-    warnings: Vec<String>,
-) -> Result<LayerMesh, FeatureError> {
-    let reductions = vec![1.0; surface.nodes.len()];
-    build_layer_retry(
-        surface, geometry, bvh, h, params, thickness, warnings, reductions, 0, None,
-    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -946,9 +906,12 @@ fn build_layer_retry(
         "the layer step requires a positive thickness"
     );
     let outer_count = surface.nodes.len();
-    let adjacent = surface_neighbours(&surface);
-    let directions = surface_directions(&surface, &adjacent);
-    let mut heights = initial_heights(&surface, &adjacent, &directions, thickness);
+    let OffsetField {
+        neighbours: adjacent,
+        directions,
+        mut heights,
+        ..
+    } = OffsetField::new(&surface, thickness);
     for (node, height) in heights.iter_mut().enumerate() {
         *height *= recovery_reductions[node];
     }
@@ -971,7 +934,7 @@ fn build_layer_retry(
         })
         .collect();
     let (face_components, component_count, vertex_faces) =
-        face_components(&linear_prisms, outer_count);
+        cell_components(&linear_prisms, outer_count, 3);
     let mut fallback_components = vec![false; component_count];
     let minimum = thickness / 20.0;
     let update_offsets = |nodes: &mut [Point], heights: &[f64]| {
@@ -1032,16 +995,12 @@ fn build_layer_retry(
     let topology_tets: Vec<_> = split.iter().flatten().copied().collect();
     let fully_collapsed = recovery_reductions.iter().all(|&value| value == 0.0);
     let (residual, residual_combined, residual_outer) = if fully_collapsed {
-        let residual = surface.clone();
-        let residual_outer = linear_prisms
-            .iter()
-            .map(|prism| {
-                let mut key = [prism[0], prism[1], prism[2]];
-                key.sort_unstable();
-                key
-            })
-            .collect();
-        (residual, (0..outer_count as u32).collect(), residual_outer)
+        let residual_outer = linear_prisms.iter().map(prism_outer_key).collect();
+        (
+            surface.clone(),
+            (0..outer_count as u32).collect(),
+            residual_outer,
+        )
     } else {
         residual_boundary(&nodes, &locks, &linear_prisms, &topology_tets)
     };
@@ -1055,7 +1014,6 @@ fn build_layer_retry(
         for (&combined, &point) in residual_combined.iter().zip(&residual.nodes) {
             inner_position.insert(point.map(f64::to_bits), combined);
         }
-        let recovery_surface = residual.clone();
         let mut outer_core_faces = Vec::new();
         for component in split_surface_components(&residual) {
             let component_params = Params {
@@ -1068,13 +1026,7 @@ fn build_layer_retry(
                 match delaunay_mesher::core(component.clone(), geometry, bvh, h, &component_params)
                 {
                     Err(FeatureError::UnrecoveredInner { .. }) => {
-                        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-                        for point in &component.nodes {
-                            for axis in 0..3 {
-                                lo[axis] = lo[axis].min(point[axis]);
-                                hi[axis] = hi[axis].max(point[axis]);
-                            }
-                        }
+                        let (lo, hi) = bounds(&component.nodes);
                         let mut seeded = component;
                         let mesh = Mesh {
                             vertices: seeded.nodes.clone(),
@@ -1105,7 +1057,7 @@ fn build_layer_retry(
                 Ok(core) => core,
                 Err(FeatureError::UnrecoveredInner { .. }) if recovery_retry < 20 => {
                     let (missing, error) = missing_frozen_nodes(
-                        recovery_surface.clone(),
+                        residual.clone(),
                         geometry,
                         bvh,
                         params.max_steiner_factor.saturating_mul(outer_count),
@@ -1129,17 +1081,10 @@ fn build_layer_retry(
                             Some(surface.triangles.clone()),
                         );
                     }
-                    let residual_ids: BTreeMap<_, _> = residual_combined
-                        .iter()
-                        .enumerate()
-                        .map(|(index, &combined)| {
-                            (recovery_surface.nodes[index].map(f64::to_bits), combined)
-                        })
-                        .collect();
                     let mut reductions = recovery_reductions;
                     let mut changed = false;
                     for point in missing.into_iter().flatten() {
-                        if let Some(&combined) = residual_ids.get(&point) {
+                        if let Some(&combined) = inner_position.get(&point) {
                             reductions[combined as usize % outer_count] *= 0.9;
                             changed = true;
                         }
@@ -1189,13 +1134,11 @@ fn build_layer_retry(
             let old_prisms = std::mem::take(&mut linear_prisms);
             let old_ids = std::mem::take(&mut output_face_ids);
             let old_fallback = std::mem::take(&mut prism_fallback);
-            for (face, prism) in old_prisms.into_iter().enumerate() {
-                let mut key = [prism[0], prism[1], prism[2]];
-                key.sort_unstable();
-                if !residual_outer.contains(&key) {
+            for ((prism, id), fallback) in old_prisms.into_iter().zip(old_ids).zip(old_fallback) {
+                if !residual_outer.contains(&prism_outer_key(&prism)) {
                     linear_prisms.push(prism);
-                    output_face_ids.push(old_ids[face]);
-                    prism_fallback.push(old_fallback[face]);
+                    output_face_ids.push(id);
+                    prism_fallback.push(fallback);
                 }
             }
             for ([a, b, c], id) in outer_core_faces {
@@ -1313,11 +1256,11 @@ fn build_layer_retry(
 
     let tet_references: Vec<[f64; 14]> = tets
         .iter()
-        .map(|tet| det_j_samples(&tet.map(|node| nodes[node as usize])))
+        .map(|tet| det_j_samples(&cell_points(&nodes, tet)))
         .collect();
     let prism_references: Vec<[f64; 24]> = prisms
         .iter()
-        .map(|prism| prism_det_j_samples(&prism_points(&nodes, prism)))
+        .map(|prism| prism_det_j_samples(&cell_points(&nodes, prism)))
         .collect();
     let mut incident_tets = vec![Vec::new(); nodes.len()];
     let mut incident_prisms = vec![Vec::new(); nodes.len()];
@@ -1359,24 +1302,26 @@ fn build_layer_retry(
         },
     )
     .unwrap_or_default();
+    let valid_node = |nodes: &[Point], node: usize| {
+        incident_tets[node].iter().all(|&cell| {
+            valid_tet(
+                &cell_points(nodes, &tets[cell]),
+                Some(&tet_references[cell]),
+            )
+        }) && incident_prisms[node].iter().all(|&cell| {
+            valid_prism(
+                &cell_points(nodes, &prisms[cell]),
+                Some(&prism_references[cell]),
+            )
+        })
+    };
     let mut rejected = 0;
     for (node, candidate) in outer_middle.into_iter().zip(candidates) {
         let Some(candidate) = candidate else {
             continue;
         };
         nodes[node as usize] = candidate;
-        let valid = incident_tets[node as usize].iter().all(|&i| {
-            valid_tet(
-                &tets[i].map(|node| nodes[node as usize]),
-                Some(&tet_references[i]),
-            )
-        }) && incident_prisms[node as usize].iter().all(|&i| {
-            valid_prism(
-                &prism_points(&nodes, &prisms[i]),
-                Some(&prism_references[i]),
-            )
-        });
-        if !valid {
+        if !valid_node(&nodes, node as usize) {
             nodes[node as usize] = straight[node as usize];
             rejected += 1;
         }
@@ -1399,18 +1344,7 @@ fn build_layer_retry(
                 [0, 1, 2].map(|k| nodes[outer_middle][k] + 0.5 * (offset_a[k] + offset_b[k]));
             let old = nodes[inner];
             nodes[inner] = candidate;
-            let valid = incident_tets[inner].iter().all(|&cell| {
-                valid_tet(
-                    &tets[cell].map(|node| nodes[node as usize]),
-                    Some(&tet_references[cell]),
-                )
-            }) && incident_prisms[inner].iter().all(|&cell| {
-                valid_prism(
-                    &prism_points(&nodes, &prisms[cell]),
-                    Some(&prism_references[cell]),
-                )
-            });
-            if !valid {
+            if !valid_node(&nodes, inner) {
                 nodes[inner] = old;
                 rejected += 1;
             }
@@ -1420,7 +1354,7 @@ fn build_layer_retry(
     for _ in 0..24 {
         let mut changed = false;
         for tet in &tets {
-            if valid_tet(&tet.map(|node| nodes[node as usize]), None) {
+            if valid_tet(&cell_points(&nodes, tet), None) {
                 continue;
             }
             for &node in &tet[4..] {
@@ -1434,7 +1368,7 @@ fn build_layer_retry(
     }
     if tets
         .iter()
-        .any(|tet| !valid_tet(&tet.map(|node| nodes[node as usize]), None))
+        .any(|tet| !valid_tet(&cell_points(&nodes, tet), None))
     {
         return Err(FeatureError::UnrecoveredInner {
             missing_edges: 0,
@@ -1443,7 +1377,7 @@ fn build_layer_retry(
     }
     for prism in &prisms {
         assert!(
-            valid_prism(&prism_points(&nodes, prism), None),
+            valid_prism(&cell_points(&nodes, prism), None),
             "the layered mesh has a non-positive quadratic prism"
         );
     }
@@ -1464,7 +1398,7 @@ fn build_layer_retry(
     let mut wall_volume = 0.0;
     let mut core_volume = 0.0;
     for prism in &prisms {
-        let points = prism_points(&nodes, prism);
+        let points = cell_points(&nodes, prism);
         wall_volume += PENTA15_POINTS
             .iter()
             .zip(PENTA15_WEIGHTS)
@@ -1472,7 +1406,7 @@ fn build_layer_retry(
             .sum::<f64>();
     }
     for (tet, &raw) in tets.iter().zip(&raw_tets) {
-        let points = tet.map(|node| nodes[node as usize]);
+        let points = cell_points(&nodes, tet);
         let cell_volume = TET10_POINTS
             .iter()
             .zip(TET10_WEIGHTS)
@@ -1498,25 +1432,13 @@ fn build_layer_retry(
         })
         .collect();
     let mut used = vec![false; nodes.len()];
-    for tet in &tets {
-        for &node in tet {
-            used[node as usize] = true;
-        }
-    }
-    for prism in &prisms {
-        for &node in prism {
-            used[node as usize] = true;
-        }
-    }
-    for face in &faces {
-        for &node in face {
-            used[node as usize] = true;
-        }
-    }
-    for lock in &mut locks {
-        if *lock == Lock::Inner {
-            *lock = Lock::Free;
-        }
+    for &node in tets
+        .iter()
+        .flatten()
+        .chain(prisms.iter().flatten())
+        .chain(faces.iter().flatten())
+    {
+        used[node as usize] = true;
     }
     let mut remap = vec![u32::MAX; nodes.len()];
     let mut compact_nodes = Vec::with_capacity(nodes.len());
@@ -1525,7 +1447,11 @@ fn build_layer_retry(
         if used[old] {
             remap[old] = compact_nodes.len() as u32;
             compact_nodes.push(point);
-            compact_locks.push(lock);
+            compact_locks.push(if lock == Lock::Inner {
+                Lock::Free
+            } else {
+                lock
+            });
         }
     }
     let tets: Vec<[u32; 10]> = tets
@@ -1556,7 +1482,7 @@ fn build_layer_retry(
 
 #[cfg(test)]
 mod tests {
-    use super::{face_components, split_prism, volume};
+    use super::{cell_components, split_prism, volume};
 
     #[test]
     fn prism_split_preserves_volume_and_drops_collapsed_tets() {
@@ -1604,7 +1530,7 @@ mod tests {
                 .map(|point| [point[0] + 3.0, point[1], point[2]]),
         );
         let prisms = [[5, 4, 3, 2, 1, 0], [11, 10, 9, 8, 7, 6]];
-        let (components, count, vertex_faces) = face_components(&prisms, nodes.len());
+        let (components, count, vertex_faces) = cell_components(&prisms, nodes.len(), 3);
         assert_eq!(count, 2);
         let mut fallback = vec![false; count];
         let heights = [0.135; 6].into_iter().chain([0.9; 6]).collect::<Vec<_>>();
