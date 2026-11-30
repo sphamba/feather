@@ -7,13 +7,14 @@ import { useProjectStore, type MaterialKey } from '@/stores/project'
 import MaterialStep from './MaterialStep.vue'
 
 const viewer = vi.hoisted(() => ({
+  setPlate: vi.fn<(size: number, sizeMm: number) => void>(),
   setMesh: vi.fn<(mesh: PartMesh, preserveCamera?: boolean) => void>(),
   setLayers: vi.fn<(step: number, direction: Vector3, lineWidth: number) => void>(),
 }))
 
 vi.mock('@/viewer/viewer', () => ({
   Viewer: class {
-    setPlate() {}
+    setPlate = viewer.setPlate
     setPicking() {}
     setMesh = viewer.setMesh
     setLayers = viewer.setLayers
@@ -228,6 +229,16 @@ it('shows the angle next to the print direction turn buttons', async () => {
   expect(p.printDirection[0]).toBeCloseTo(0)
   expect(p.printDirection[1]).toBeCloseTo(Math.SQRT1_2)
   expect(p.printDirection[2]).toBeCloseTo(Math.SQRT1_2)
+})
+
+it('scales the plate to file units and updates it when the unit changes', async () => {
+  const { p } = render()
+  expect(viewer.setPlate).toHaveBeenLastCalledWith(200, 200)
+
+  p.unit = 'cm'
+  await nextTick()
+
+  expect(viewer.setPlate).toHaveBeenLastCalledWith(20, 200)
 })
 
 it('spins the displayed part around plate Z without changing the layer direction', async () => {

@@ -120,6 +120,11 @@ function updateLayers() {
   viewer?.setLayers(1, p.printDirection, p.lineWidth / UNITS[p.unit])
 }
 
+function updatePlate() {
+  const sizeMm = plateCm.value * 10
+  viewer?.setPlate(sizeMm / UNITS[p.unit], sizeMm)
+}
+
 onMounted(() => {
   viewer = new Viewer(
     canvas.value!,
@@ -132,7 +137,7 @@ onMounted(() => {
       onHover: (target) => (hover.value = target?.type === 'face' ? target.id : null),
     },
   )
-  viewer.setPlate(plateCm.value * 10)
+  updatePlate()
   viewer.setPicking(true)
   show(current, false)
   updateLayers()
@@ -149,7 +154,7 @@ watch(
     show(current, false)
   },
 )
-watch(plateCm, (size) => viewer?.setPlate(size * 10))
+watch(() => [plateCm.value, p.unit] as const, updatePlate)
 watch(() => [p.lineWidth, p.unit] as const, updateLayers)
 watch(
   () => p.printRotation,

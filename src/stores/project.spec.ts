@@ -293,6 +293,24 @@ it('remeshes after wall count and line width changes', async () => {
   expect(core.meshPart.mock.calls[2]!.slice(1)).toEqual([2, 0.2])
 })
 
+it('scales wall thickness to file units for meshing and refinement', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+
+  p.unit = 'cm'
+  await nextTick()
+  expect(p.volumeMesh).toBeNull()
+  await p.runSolve()
+
+  expect(core.meshPart.mock.calls[1]![1]).toBeCloseTo(0.12)
+  expect(core.meshPart.mock.calls[1]![2]).toBe(0.2)
+  expect(core.solvePart.mock.calls[0]![0].wallThickness).toBeCloseTo(1.2)
+  core.refinePart.mockResolvedValue(generatedMesh())
+  await p.refine()
+  expect(core.refinePart.mock.calls[0]![1]).toBeCloseTo(0.12)
+  expect(core.refinePart.mock.calls[0]![2]).toBe(0.2)
+})
+
 it('reuses the mesh below 100 percent infill and remeshes across 100 percent', async () => {
   const p = await readyForSolve()
   const layered = p.volumeMesh

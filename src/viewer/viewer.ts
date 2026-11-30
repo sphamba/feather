@@ -507,7 +507,7 @@ export class Viewer {
     this.request()
   }
 
-  setPlate(sizeMm: number) {
+  setPlate(size: number, sizeMm: number) {
     const gl = this.gl
     if (this.plate) {
       gl.deleteVertexArray(this.plate.vao)
@@ -515,7 +515,7 @@ export class Viewer {
       this.plate.buffers.forEach((buffer) => gl.deleteBuffer(buffer))
     }
     gl.deleteTexture(this.plateLabel ?? null)
-    const data = plateGeometry(sizeMm)
+    const data = plateGeometry(size)
     const buffers: WebGLBuffer[] = []
     const buffer = (target: number, values: Float32Array | Uint32Array) => {
       const handle = gl.createBuffer()
@@ -537,8 +537,8 @@ export class Viewer {
     attribute(2, new Uint32Array(data.positions.length / 3), 1)
     buffer(GL.ELEMENT_ARRAY_BUFFER, data.indices)
 
-    const a = sizeMm * 0.46
-    const z = sizeMm * 0.0002
+    const a = size * 0.46
+    const z = size * 0.0002
     const lines: number[] = []
     const segment = (x0: number, y0: number, x1: number, y1: number) =>
       lines.push(x0, y0, z, x1, y1, z)
@@ -552,7 +552,7 @@ export class Viewer {
       segment(-a, at, a, at)
     }
     const gridCount = lines.length / 3
-    const cross = sizeMm * 0.05
+    const cross = size * 0.05
     segment(-cross, 0, cross, 0)
     segment(0, -cross, 0, cross)
     const linesVao = gl.createVertexArray()
@@ -565,11 +565,11 @@ export class Viewer {
       indexCount: data.indices.length,
       linesVao,
       gridCount,
-      size: sizeMm,
+      size,
     }
     this.plateBox = [
-      [-sizeMm / 2, -sizeMm / 2, -sizeMm * 0.01],
-      [sizeMm / 2, sizeMm / 2, 0],
+      [-size / 2, -size / 2, -size * 0.01],
+      [size / 2, size / 2, 0],
     ]
 
     const label = document.createElement('canvas')

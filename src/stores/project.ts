@@ -862,6 +862,7 @@ export const useProjectStore = defineStore('project', () => {
     return lo.map((value, axis) => (hi[axis]! - value) * UNITS[unit.value])
   })
   const wallThickness = computed(() => walls.value * lineWidth.value)
+  const fileWallThickness = computed(() => wallThickness.value / UNITS[unit.value])
   const verdict = computed(() => (result.value ? safetyVerdict(result.value.minSafetyFactor) : ''))
   const failureText = computed(() => {
     if (!result.value) return ''
@@ -1074,7 +1075,7 @@ export const useProjectStore = defineStore('project', () => {
           meshProgress.value = Math.max(meshProgress.value, meshFraction(stage, pass))
           reportProgress?.(stage, pass)
         },
-        wallThickness.value,
+        fileWallThickness.value,
         infill.value / 100,
       )
       if (id !== meshId) return
@@ -1438,7 +1439,7 @@ export const useProjectStore = defineStore('project', () => {
           meshPass.value = pass
           meshProgress.value = Math.max(meshProgress.value, meshFraction(stage, pass))
         },
-        wallThickness.value,
+        fileWallThickness.value,
         infill.value / 100,
       )
       if (id !== meshId) return
@@ -1538,7 +1539,7 @@ export const useProjectStore = defineStore('project', () => {
   )
 
   watch(
-    wallThickness,
+    fileWallThickness,
     () => {
       if (infill.value < 100) clearVolumeMesh()
     },

@@ -25,4 +25,15 @@ The viewer and the mesher use the file units of the part. Each length that the u
 
 ## 5. Results
 
-No results yet.
+| Length                          | Unit path                                                                                                                    | Status                                                 |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Plate size                      | `MaterialStep.vue` divides the mm size by `UNITS[unit]`. The viewer uses file units. The label uses the mm size in cm.       | Fixed. The plate updates when the unit changes.        |
+| Print layer pitch               | The components divide the mm line width by `UNITS[unit]`. The viewer gets file units.                                        | Correct.                                               |
+| Wall thickness, mesh and refine | One computed value in `project.ts` divides the mm thickness by `UNITS[unit]` before the worker and WASM calls.               | Fixed. A unit change clears the layered mesh.          |
+| Wall thickness, solve           | `makeSolveInput` keeps mm. Rust divides by `scale` before it makes a mesh. The mesher and its material rule use file units.  | Correct. The solver uses mm for its mesh and geometry. |
+| Load radius                     | The store and viewer use file units. `makeSolveInput` multiplies the radius by `UNITS[unit]` for the solver in mm.           | Correct.                                               |
+| Simplification size             | The store sends file units to WASM. `PartStep.vue` shows the size in mm.                                                     | Correct.                                               |
+| Part dimensions                 | `sizeMm` multiplies the file-frame bounds by `UNITS[unit]`.                                                                  | Correct.                                               |
+| Slice plane offset              | The store and viewer use file units. `ResultsStep.vue` multiplies the offset by `UNITS[unit]` for the mm output.             | Correct.                                               |
+| Displacement and result points  | Rust returns mm. The store divides vectors and points by `scale` for the viewer. Maximum deformation stays in mm for the UI. | Correct.                                               |
+| Support and load graphics       | Glyph, arrow, camera, and highlighted-region lengths use file units.                                                         | Correct.                                               |
