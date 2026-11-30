@@ -113,9 +113,12 @@ pub fn assemble_geometric(
     tet_stresses: &[[[f64; 6]; 4]],
     prisms: &[[u32; 15]],
     prism_stresses: &[[[f64; 6]; 9]],
+    pyramids: &[[u32; 13]],
+    pyramid_stresses: &[[[f64; 6]; 36]],
 ) -> BsrMatrix {
     assert_eq!(tet_stresses.len(), tets.len());
     assert_eq!(prism_stresses.len(), prisms.len());
+    assert_eq!(pyramid_stresses.len(), pyramids.len());
     let mut tet_stiffness = vec![[[0.0; 30]; 30]; tets.len()];
     for_chunks_mut(&mut tet_stiffness, 4096, |start, output| {
         for (local, output) in output.iter_mut().enumerate() {
@@ -132,12 +135,23 @@ pub fn assemble_geometric(
             *output = penta15_geometric_stiffness(&positions, &prism_stresses[index]);
         }
     });
-    let mut matrix = BsrMatrix::mixed_pattern(nodes.len(), tets, prisms);
+    let mut pyramid_stiffness = vec![[[0.0; 39]; 39]; pyramids.len()];
+    for_chunks_mut(&mut pyramid_stiffness, 4096, |start, output| {
+        for (local, output) in output.iter_mut().enumerate() {
+            let index = start + local;
+            let positions = pyramids[index].map(|node| nodes[node as usize]);
+            *output = pyra13_geometric_stiffness(&positions, &pyramid_stresses[index]);
+        }
+    });
+    let mut matrix = BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids);
     add_elements(&mut matrix, tets, |index, row, column| {
         tet_stiffness[index][row][column]
     });
     add_elements(&mut matrix, prisms, |index, row, column| {
         prism_stiffness[index][row][column]
+    });
+    add_elements(&mut matrix, pyramids, |index, row, column| {
+        pyramid_stiffness[index][row][column]
     });
     matrix
 }

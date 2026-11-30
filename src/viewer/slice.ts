@@ -1,6 +1,8 @@
 const TET10_TETS = [
   0, 4, 6, 7, 4, 1, 5, 8, 6, 5, 2, 9, 7, 8, 9, 3, 4, 5, 6, 9, 4, 6, 7, 9, 4, 7, 8, 9, 4, 8, 5, 9,
 ]
+const PYRAMID_TETS = [0, 1, 2, 4, 5, 6, 13, 9, 10, 11, 0, 2, 3, 4, 13, 7, 8, 9, 11, 12]
+const PYRAMID_BASE_CENTRE = [-0.25, -0.25, -0.25, -0.25, 0, 0.5, 0.5, 0.5, 0.5, 0, 0, 0, 0]
 const PRISM_TETS = [0, 1, 2, 5, 0, 1, 5, 4, 0, 4, 5, 3]
 const PRISM_REFINEMENT = [
   0, 6, 8, 12, 15, 17, 6, 1, 7, 15, 13, 16, 8, 7, 2, 17, 16, 14, 6, 7, 8, 15, 16, 17, 12, 15, 17, 3,
@@ -47,6 +49,7 @@ export function sliceCap(
   prisms: ArrayLike<number> = [],
   rawTets: ArrayLike<number> = [],
   coreValues: ArrayLike<number> = values,
+  pyramids: ArrayLike<number> = [],
 ): { positions: Float32Array; values: Float32Array } {
   const length = Math.hypot(normal[0]!, normal[1]!, normal[2]!)
   let sign = 1
@@ -158,6 +161,30 @@ export function sliceCap(
       for (let tet = 0; tet < PRISM_TETS.length; tet += 4) {
         for (let corner = 0; corner < 4; corner++)
           corners[corner] = PRISM_REFINEMENT[subPrism + PRISM_TETS[tet + corner]!]!
+        cutTet()
+      }
+    }
+  }
+
+  for (let pyramid = 0; pyramid + 12 < pyramids.length; pyramid += 13) {
+    for (let local = 0; local < 13; local++) {
+      const node = pyramids[pyramid + local]!
+      for (let axis = 0; axis < 3; axis++)
+        points[local]![axis] = positions[node * 3 + axis]! + scale * displacement[node * 3 + axis]!
+      cellValues[local] = values[node]!
+    }
+    const centre = points[13]!
+    centre.fill(0)
+    cellValues[13] = 0
+    for (let local = 0; local < 13; local++) {
+      for (let axis = 0; axis < 3; axis++)
+        centre[axis] = centre[axis]! + PYRAMID_BASE_CENTRE[local]! * points[local]![axis]!
+      cellValues[13] = cellValues[13]! + PYRAMID_BASE_CENTRE[local]! * cellValues[local]!
+    }
+    for (let quadraticTet = 0; quadraticTet < PYRAMID_TETS.length; quadraticTet += 10) {
+      for (let subTet = 0; subTet < TET10_TETS.length; subTet += 4) {
+        for (let corner = 0; corner < 4; corner++)
+          corners[corner] = PYRAMID_TETS[quadraticTet + TET10_TETS[subTet + corner]!]!
         cutTet()
       }
     }

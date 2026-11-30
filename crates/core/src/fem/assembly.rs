@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use crate::fem::elastic::{core_material, isotropic_d};
 use crate::fem::element::tet10_stiffness;
 use crate::fem::prism::penta15_stiffness;
+use crate::fem::pyramid::pyra13_stiffness;
 use crate::mesh::Point;
 use crate::par::{
     ColoredPtr, SERIAL_LIMIT, color_elements, for_chunks_mut, scatter_colored,
@@ -24,19 +25,21 @@ impl BsrMatrix {
     }
 
     pub fn pattern<const N: usize>(n: usize, cells: &[[u32; N]]) -> Self {
-        Self::mixed_pattern(n, cells, &[] as &[[u32; 0]])
+        Self::mixed_pattern(n, cells, &[] as &[[u32; 0]], &[] as &[[u32; 0]])
     }
 
-    pub fn mixed_pattern<const A: usize, const B: usize>(
+    pub fn mixed_pattern<const A: usize, const B: usize, const C: usize>(
         n: usize,
         first: &[[u32; A]],
         second: &[[u32; B]],
+        third: &[[u32; C]],
     ) -> Self {
         let mut adjacency = vec![BTreeSet::new(); n];
         for cell in first
             .iter()
             .map(|cell| cell.as_slice())
             .chain(second.iter().map(|cell| cell.as_slice()))
+            .chain(third.iter().map(|cell| cell.as_slice()))
         {
             for &row in cell {
                 adjacency[row as usize].extend(cell.iter().map(|&column| column as usize));
@@ -234,6 +237,7 @@ pub fn assemble_mixed(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     infill: f64,
     material: [f64; 2],
@@ -241,7 +245,7 @@ pub fn assemble_mixed(
     assert_eq!(raw_tets.len(), tets.len());
     let raw = isotropic_d(material[0], material[1]);
     let core = core_material(material[0], material[1], infill);
-    let mut matrix = BsrMatrix::mixed_pattern(nodes.len(), tets, prisms);
+    let mut matrix = BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids);
     add_computed_elements(&mut matrix, tets, |index| {
         let positions = tets[index].map(|node| nodes[node as usize]);
         tet10_stiffness(&positions, if raw_tets[index] { &raw } else { &core })
@@ -249,6 +253,10 @@ pub fn assemble_mixed(
     add_computed_elements(&mut matrix, prisms, |index| {
         let positions = prisms[index].map(|node| nodes[node as usize]);
         penta15_stiffness(&positions, &raw)
+    });
+    add_computed_elements(&mut matrix, pyramids, |index| {
+        let positions = pyramids[index].map(|node| nodes[node as usize]);
+        pyra13_stiffness(&positions, &raw)
     });
     matrix
 }

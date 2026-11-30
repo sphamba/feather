@@ -14,6 +14,12 @@ const prismPositions = new Float32Array([
   1, 0.5, 0.5, 1, 0, 0.5, 1, 0, 0, 0.5, 1, 0, 0.5, 0, 1, 0.5,
 ])
 const prismValues = Float32Array.from({ length: 15 }, (_, node) => node * 2)
+const pyramid = Uint32Array.from({ length: 13 }, (_, node) => node)
+const pyramidPositions = new Float32Array([
+  -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0, 0, 0, 1, 0, -1, 0, 1, 0, 0, 0, 1, 0, -1, 0, 0, -0.5, -0.5,
+  0.5, 0.5, -0.5, 0.5, 0.5, 0.5, 0.5, -0.5, 0.5, 0.5,
+])
+const pyramidValues = Float32Array.from({ length: 13 }, (_, node) => node * 2)
 
 function triangleArea(data: ArrayLike<number>, triangle: number): number {
   const at = (vertex: number, axis: number) => data[triangle * 9 + vertex * 3 + axis]!
@@ -150,6 +156,57 @@ describe('sliceCap', () => {
     )
     expect(vertex).not.toBe(-1)
     expect(cap.values[vertex]).toBe(prismValues[6])
+  })
+
+  it('cuts a pyramid into sub-tets without changing the cap area', () => {
+    const cap = sliceCap(
+      pyramidPositions,
+      new Uint32Array(),
+      pyramidValues,
+      new Float32Array(39),
+      [0, 0, 0.5],
+      [0, 0, 1],
+      0,
+      [],
+      [],
+      pyramidValues,
+      pyramid,
+    )
+
+    expect(cap.values.length).toBeGreaterThan(0)
+    expect(
+      Array.from({ length: cap.values.length / 3 }, (_, triangle) =>
+        triangleArea(cap.positions, triangle),
+      ).reduce((sum, area) => sum + area, 0),
+    ).toBeCloseTo(1)
+    for (let vertex = 0; vertex < cap.values.length; vertex++)
+      expect(cap.positions[vertex * 3 + 2]).toBeCloseTo(0.5)
+  })
+
+  it('moves a cap point with a displaced pyramid mid node', () => {
+    const displacement = new Float32Array(39)
+    displacement[5 * 3 + 2] = 0.25
+    const cap = sliceCap(
+      pyramidPositions,
+      new Uint32Array(),
+      pyramidValues,
+      displacement,
+      [0, 0, 0.25],
+      [0, 0, 1],
+      1,
+      [],
+      [],
+      pyramidValues,
+      pyramid,
+    )
+    const vertex = cap.values.findIndex(
+      (_, index) =>
+        cap.positions[index * 3] === 0 &&
+        cap.positions[index * 3 + 1] === -1 &&
+        cap.positions[index * 3 + 2] === 0.25,
+    )
+    expect(vertex).not.toBe(-1)
+    expect(cap.values[vertex]).toBe(pyramidValues[5])
   })
 
   it('uses reduced-cell values at a raw and reduced interface', () => {

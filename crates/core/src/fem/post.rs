@@ -3,7 +3,10 @@ use std::sync::OnceLock;
 use crate::fem::elastic::{core_material, isotropic_d};
 use crate::fem::nonlinear::NonlinearQuadratureState;
 use crate::fem::prism::{PENTA15_RECOVERY, penta15_det_j, penta15_stresses, penta15_values};
-use crate::fem::quadrature::{PENTA15_POINTS, PENTA15_WEIGHTS, TET10_POINTS, TET10_WEIGHTS};
+use crate::fem::pyramid::{pyra13_det_j, pyra13_stresses, pyra13_values};
+use crate::fem::quadrature::{
+    PENTA15_POINTS, PENTA15_WEIGHTS, PYRA13_POINTS, PYRA13_WEIGHTS, TET10_POINTS, TET10_WEIGHTS,
+};
 use crate::fem::{
     element::{tet10_det_j, tet10_stresses},
     shape::tet10_values,
@@ -24,15 +27,18 @@ struct TetPost {
     max_von_mises_at: Point,
 }
 
-struct PrismPost {
-    values: [f64; 15],
-    plastic_values: [f64; 15],
-    component_values: [[f64; 15]; 6],
-    gradient_values: Option<[[[f64; 15]; 3]; 3]>,
+struct SolidPost<const N: usize> {
+    values: [f64; N],
+    plastic_values: [f64; N],
+    component_values: [[f64; N]; 6],
+    gradient_values: Option<[[[f64; N]; 3]; 3]>,
     volume: f64,
     max_von_mises: f64,
     max_von_mises_at: Point,
 }
+
+type PrismPost = SolidPost<15>;
+type PyramidPost = SolidPost<13>;
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 
@@ -46,6 +52,7 @@ pub enum Region {
 type NonlinearStates<'a> = (
     &'a [[NonlinearQuadratureState; 4]],
     &'a [[NonlinearQuadratureState; 9]],
+    &'a [[NonlinearQuadratureState; 36]],
 );
 
 pub struct Post {
@@ -98,6 +105,142 @@ fn prism_values(quadrature: [f64; 9]) -> [f64; 15] {
     })
 }
 
+const PYRAMID_NODES: [[f64; 3]; 13] = [
+    [-1.0, -1.0, 0.0],
+    [1.0, -1.0, 0.0],
+    [1.0, 1.0, 0.0],
+    [-1.0, 1.0, 0.0],
+    [0.0, 0.0, 1.0],
+    [0.0, -1.0, 0.0],
+    [1.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0],
+    [-1.0, 0.0, 0.0],
+    [-0.5, -0.5, 0.5],
+    [0.5, -0.5, 0.5],
+    [0.5, 0.5, 0.5],
+    [-0.5, 0.5, 0.5],
+];
+
+fn lagrange<const N: usize>(x: f64, nodes: [f64; N]) -> [f64; N] {
+    std::array::from_fn(|i| {
+        (0..N)
+            .filter(|&j| j != i)
+            .map(|j| (x - nodes[j]) / (nodes[i] - nodes[j]))
+            .product()
+    })
+}
+
+fn pyramid_values(quadrature: [f64; 36]) -> [f64; 13] {
+    const U: [f64; 3] = [-0.7745966692414834, 0.0, 0.7745966692414834];
+    const Z: [f64; 4] = [
+        0.06943184420297371,
+        0.33000947820757187,
+        0.6699905217924281,
+        0.9305681557970263,
+    ];
+    std::array::from_fn(|node| {
+        let [x, y, z] = PYRAMID_NODES[node];
+        let q = 1.0 - z;
+        let u = lagrange(if q == 0.0 { 0.0 } else { x / q }, U);
+        let v = lagrange(if q == 0.0 { 0.0 } else { y / q }, U);
+        let w = lagrange(z, Z);
+        let mut value = 0.0;
+        for k in 0..4 {
+            for j in 0..3 {
+                for i in 0..3 {
+                    value += u[i] * v[j] * w[k] * quadrature[9 * k + 3 * j + i];
+                }
+            }
+        }
+        value
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solid_post<const N: usize, const Q: usize>(
+    cell: &[u32; N],
+    nodes: &[Point],
+    tensors: [[f64; 6]; Q],
+    plastic: [f64; Q],
+    gradients: Option<[[[f64; 3]; 3]; Q]>,
+    points: &[[f64; 3]; Q],
+    weights: &[f64; Q],
+    det_j: fn(&[Point; N], [f64; 3]) -> f64,
+    shape: fn(f64, f64, f64) -> [f64; N],
+    recover: fn([f64; Q]) -> [f64; N],
+) -> SolidPost<N> {
+    let positions = cell.map(|node| nodes[node as usize]);
+    let quadrature = tensors.map(von_mises);
+    let plastic_values = recover(plastic);
+    let component_values: [[f64; N]; 6] =
+        std::array::from_fn(|component| recover(tensors.map(|stress| stress[component])));
+    let gradient_values = gradients.map(|values| {
+        std::array::from_fn(|row| {
+            std::array::from_fn(|column| recover(values.map(|gradient| gradient[row][column])))
+        })
+    });
+    let mut volume = 0.0;
+    let mut maximum = (0.0_f64, [0.0; 3]);
+    for (point, (&natural, weight)) in points.iter().zip(weights).enumerate() {
+        volume += det_j(&positions, natural) * weight;
+        if quadrature[point] > maximum.0 {
+            let shape = shape(natural[0], natural[1], natural[2]);
+            maximum = (
+                quadrature[point],
+                std::array::from_fn(|component| {
+                    positions
+                        .iter()
+                        .zip(shape)
+                        .map(|(position, value)| value * position[component])
+                        .sum()
+                }),
+            );
+        }
+    }
+    SolidPost {
+        values: recover(quadrature),
+        plastic_values,
+        component_values,
+        gradient_values,
+        volume,
+        max_von_mises: maximum.0,
+        max_von_mises_at: maximum.1,
+    }
+}
+
+fn scatter_solid_post<const N: usize>(
+    cells: &[[u32; N]],
+    posts: &[SolidPost<N>],
+    sum_ptrs: &[ColoredPtr<f64>; 2],
+    component_ptrs: &[ColoredPtr<[f64; 6]>; 2],
+    gradient_ptrs: &[ColoredPtr<[[f64; 3]; 3]>; 2],
+    weight_ptrs: &[ColoredPtr<f64>; 2],
+) {
+    // SAFETY: Cells in one color have no shared nodes and colors run serially.
+    scatter_colored(&color_elements(cells), |index| {
+        let cell = &cells[index as usize];
+        let post = &posts[index as usize];
+        for (local, &node) in cell.iter().enumerate() {
+            let node = node as usize;
+            unsafe {
+                *sum_ptrs[1].add(node) += post.volume * post.values[local];
+                for (component, values) in post.component_values.iter().enumerate() {
+                    (*component_ptrs[1].add(node))[component] += post.volume * values[local];
+                }
+                if let Some(values) = &post.gradient_values {
+                    for (row, values) in values.iter().enumerate() {
+                        for (column, values) in values.iter().enumerate() {
+                            (*gradient_ptrs[1].add(node))[row][column] +=
+                                post.volume * values[local];
+                        }
+                    }
+                }
+                *weight_ptrs[1].add(node) += post.volume;
+            }
+        }
+    });
+}
+
 pub fn post_process(
     nodes: &[Point],
     tets: &[[u32; 10]],
@@ -108,6 +251,7 @@ pub fn post_process(
         nodes,
         tets,
         &[],
+        &[],
         &vec![true; tets.len()],
         displacement,
         material,
@@ -115,10 +259,12 @@ pub fn post_process(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn post_process_mixed(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     displacement: &[f64],
     material: [f64; 3],
@@ -128,6 +274,7 @@ pub fn post_process_mixed(
         nodes,
         tets,
         prisms,
+        pyramids,
         raw_tets,
         displacement,
         material,
@@ -141,22 +288,25 @@ pub fn post_process_nonlinear(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     displacement: &[f64],
     material: [f64; 3],
     infill: f64,
     tet_quadrature: &[[NonlinearQuadratureState; 4]],
     prism_quadrature: &[[NonlinearQuadratureState; 9]],
+    pyramid_quadrature: &[[NonlinearQuadratureState; 36]],
 ) -> Post {
     post_process_impl(
         nodes,
         tets,
         prisms,
+        pyramids,
         raw_tets,
         displacement,
         material,
         infill,
-        Some((tet_quadrature, prism_quadrature)),
+        Some((tet_quadrature, prism_quadrature, pyramid_quadrature)),
     )
 }
 
@@ -165,6 +315,7 @@ fn post_process_impl(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     displacement: &[f64],
     material: [f64; 3],
@@ -173,9 +324,10 @@ fn post_process_impl(
 ) -> Post {
     assert_eq!(displacement.len(), 3 * nodes.len());
     assert_eq!(raw_tets.len(), tets.len());
-    if let Some((tet_quadrature, prism_quadrature)) = nonlinear {
+    if let Some((tet_quadrature, prism_quadrature, pyramid_quadrature)) = nonlinear {
         assert_eq!(tet_quadrature.len(), tets.len());
         assert_eq!(prism_quadrature.len(), prisms.len());
+        assert_eq!(pyramid_quadrature.len(), pyramids.len());
     }
     let core_d = core_material(material[0], material[1], infill);
     let raw_d = isotropic_d(material[0], material[1]);
@@ -220,7 +372,7 @@ fn post_process_impl(
             let positions = tet.map(|node| nodes[node as usize]);
             let local_displacement: [f64; 30] =
                 std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
-            let tensors = if let Some((tet_quadrature, _)) = nonlinear {
+            let tensors = if let Some((tet_quadrature, ..)) = nonlinear {
                 tet_quadrature[index].map(|state| tensor_voigt(state.cauchy))
             } else {
                 tet10_stresses(
@@ -229,12 +381,12 @@ fn post_process_impl(
                     &local_displacement,
                 )
             };
-            let gradients = nonlinear.map(|(tet_quadrature, _)| {
+            let gradients = nonlinear.map(|(tet_quadrature, ..)| {
                 tet_quadrature[index].map(|state| state.deformation_gradient)
             });
             let quadrature = tensors.map(von_mises);
             let values = corner_values(quadrature);
-            let plastic_values = corner_values(nonlinear.map_or([0.0; 4], |(states, _)| {
+            let plastic_values = corner_values(nonlinear.map_or([0.0; 4], |(states, ..)| {
                 states[index].map(|state| state.equivalent_plastic_strain)
             }));
             let component_values: [[f64; 4]; 6] = std::array::from_fn(|component| {
@@ -373,65 +525,36 @@ fn post_process_impl(
             let positions = prism.map(|node| nodes[node as usize]);
             let local_displacement: [f64; 45] =
                 std::array::from_fn(|i| displacement[3 * prism[i / 3] as usize + i % 3]);
-            let tensors = if let Some((_, prism_quadrature)) = nonlinear {
+            let tensors = if let Some((_, prism_quadrature, _)) = nonlinear {
                 prism_quadrature[index].map(|state| tensor_voigt(state.cauchy))
             } else {
                 penta15_stresses(&positions, &raw_d, &local_displacement)
             };
-            let gradients = nonlinear.map(|(_, prism_quadrature)| {
+            let gradients = nonlinear.map(|(_, prism_quadrature, _)| {
                 prism_quadrature[index].map(|state| state.deformation_gradient)
             });
-            let quadrature = tensors.map(von_mises);
-            let values = prism_values(quadrature);
-            let plastic_values = prism_values(nonlinear.map_or([0.0; 9], |(_, states)| {
+            let plastic = nonlinear.map_or([0.0; 9], |(_, states, _)| {
                 states[index].map(|state| state.equivalent_plastic_strain)
-            }));
-            let component_values: [[f64; 15]; 6] = std::array::from_fn(|component| {
-                prism_values(tensors.map(|stress| stress[component]))
             });
-            let gradient_values = gradients.map(|values| {
-                std::array::from_fn(|row| {
-                    std::array::from_fn(|column| {
-                        prism_values(values.map(|gradient| gradient[row][column]))
-                    })
-                })
-            });
-            let mut volume = 0.0;
-            let mut maximum = (0.0_f64, [0.0; 3]);
-            for (point, (&natural, weight)) in
-                PENTA15_POINTS.iter().zip(PENTA15_WEIGHTS).enumerate()
-            {
-                volume += penta15_det_j(&positions, natural) * weight;
-                if quadrature[point] > maximum.0 {
-                    let shape = penta15_values(natural[0], natural[1], natural[2]);
-                    maximum = (
-                        quadrature[point],
-                        std::array::from_fn(|component| {
-                            positions
-                                .iter()
-                                .zip(shape)
-                                .map(|(position, value)| value * position[component])
-                                .sum()
-                        }),
-                    );
-                }
-            }
             assert!(
                 prism_posts[index]
-                    .set(PrismPost {
-                        values,
-                        plastic_values,
-                        component_values,
-                        gradient_values,
-                        volume,
-                        max_von_mises: maximum.0,
-                        max_von_mises_at: maximum.1,
-                    })
+                    .set(solid_post(
+                        prism,
+                        nodes,
+                        tensors,
+                        plastic,
+                        gradients,
+                        &PENTA15_POINTS,
+                        &PENTA15_WEIGHTS,
+                        penta15_det_j,
+                        penta15_values,
+                        prism_values,
+                    ))
                     .is_ok()
             );
         }
     });
-    let prism_posts: Vec<_> = prism_posts
+    let prism_posts: Vec<PrismPost> = prism_posts
         .into_iter()
         .map(|post| post.into_inner().unwrap())
         .collect();
@@ -441,29 +564,68 @@ fn post_process_impl(
             max_von_mises_at = post.max_von_mises_at;
         }
     }
-    // SAFETY: Prisms in one color have no shared nodes and colors run serially.
-    scatter_colored(&color_elements(prisms), |index| {
-        let prism = &prisms[index as usize];
-        let post = &prism_posts[index as usize];
-        for (local, &node) in prism.iter().enumerate() {
-            let node = node as usize;
-            unsafe {
-                *sum_ptrs[1].add(node) += post.volume * post.values[local];
-                for (component, values) in post.component_values.iter().enumerate() {
-                    (*component_ptrs[1].add(node))[component] += post.volume * values[local];
-                }
-                if let Some(values) = &post.gradient_values {
-                    for (row, values) in values.iter().enumerate() {
-                        for (column, values) in values.iter().enumerate() {
-                            (*gradient_ptrs[1].add(node))[row][column] +=
-                                post.volume * values[local];
-                        }
-                    }
-                }
-                *weight_ptrs[1].add(node) += post.volume;
-            }
+    let pyramid_posts: Vec<_> = (0..pyramids.len()).map(|_| OnceLock::new()).collect();
+    for_chunks(pyramids.len(), 4096, |range| {
+        for index in range {
+            let pyramid = &pyramids[index];
+            let positions = pyramid.map(|node| nodes[node as usize]);
+            let local_displacement: [f64; 39] =
+                std::array::from_fn(|i| displacement[3 * pyramid[i / 3] as usize + i % 3]);
+            let tensors = if let Some((_, _, pyramid_quadrature)) = nonlinear {
+                pyramid_quadrature[index].map(|state| tensor_voigt(state.cauchy))
+            } else {
+                pyra13_stresses(&positions, &raw_d, &local_displacement)
+            };
+            let plastic = nonlinear.map_or([0.0; 36], |(_, _, states)| {
+                states[index].map(|state| state.equivalent_plastic_strain)
+            });
+            let gradients = nonlinear.map(|(_, _, pyramid_quadrature)| {
+                pyramid_quadrature[index].map(|state| state.deformation_gradient)
+            });
+            assert!(
+                pyramid_posts[index]
+                    .set(solid_post(
+                        pyramid,
+                        nodes,
+                        tensors,
+                        plastic,
+                        gradients,
+                        &PYRA13_POINTS,
+                        &PYRA13_WEIGHTS,
+                        pyra13_det_j,
+                        pyra13_values,
+                        pyramid_values,
+                    ))
+                    .is_ok()
+            );
         }
     });
+    let pyramid_posts: Vec<PyramidPost> = pyramid_posts
+        .into_iter()
+        .map(|post| post.into_inner().unwrap())
+        .collect();
+    for post in &pyramid_posts {
+        if post.max_von_mises > max_von_mises {
+            max_von_mises = post.max_von_mises;
+            max_von_mises_at = post.max_von_mises_at;
+        }
+    }
+    scatter_solid_post(
+        prisms,
+        &prism_posts,
+        &sum_ptrs,
+        &component_ptrs,
+        &gradient_ptrs,
+        &weight_ptrs,
+    );
+    scatter_solid_post(
+        pyramids,
+        &pyramid_posts,
+        &sum_ptrs,
+        &component_ptrs,
+        &gradient_ptrs,
+        &weight_ptrs,
+    );
 
     let mut regions_at_nodes = vec![Region::Core; nodes.len()];
     let mut nodal_stress = vec![([0.0; 6], [0.0; 6], 0.0); nodes.len()];
@@ -483,6 +645,11 @@ fn post_process_impl(
     }
     for (prism, post) in prisms.iter().zip(&prism_posts) {
         for (local, &node) in prism.iter().enumerate() {
+            plastic_sums[1][node as usize] += post.volume * post.plastic_values[local];
+        }
+    }
+    for (pyramid, post) in pyramids.iter().zip(&pyramid_posts) {
+        for (local, &node) in pyramid.iter().enumerate() {
             plastic_sums[1][node as usize] += post.volume * post.plastic_values[local];
         }
     }
@@ -637,6 +804,7 @@ mod tests {
             post_process_mixed(
                 &nodes,
                 &tets,
+                &[],
                 &[],
                 &vec![false; tets.len()],
                 &displacement,

@@ -1261,6 +1261,7 @@ export class Viewer {
       result.mesh.prisms,
       result.mesh.rawTets,
       coreValues,
+      result.mesh.pyramids,
     )
     const normals = new Float32Array(cap.positions.length)
     for (let i = 0; i < normals.length; i += 3) normals.set(partNormal, i)

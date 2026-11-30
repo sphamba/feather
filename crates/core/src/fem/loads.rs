@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::fem::element::tet10_det_j;
 use crate::fem::prism::penta15_self_weight;
+use crate::fem::pyramid::pyra13_self_weight;
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS, TRI6_POINTS, TRI6_WEIGHTS};
 use crate::fem::shape::{tet10_values, tri6_derivatives, tri6_values};
 use crate::geometry::{Geometry, cross, dot, sub, unit};
@@ -754,6 +755,7 @@ pub fn mixed_dead_load_vector(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     faces: &[[u32; 6]],
     face_ids: &[u32],
@@ -792,6 +794,15 @@ pub fn mixed_dead_load_vector(
             }
         }
     }
+    for pyramid in pyramids {
+        let positions = pyramid.map(|node| nodes[node as usize]);
+        let force = pyra13_self_weight(&positions, density, gravity);
+        for (local, &node) in pyramid.iter().enumerate() {
+            for component in 0..3 {
+                result[3 * node as usize + component] += force[3 * local + component];
+            }
+        }
+    }
     result
 }
 
@@ -800,6 +811,7 @@ pub fn mixed_load_vector(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     faces: &[[u32; 6]],
     face_ids: &[u32],
@@ -812,8 +824,8 @@ pub fn mixed_load_vector(
     loads: &[Load],
 ) -> Vec<f64> {
     let mut result = mixed_dead_load_vector(
-        nodes, tets, prisms, raw_tets, faces, face_ids, locks, geometry, scale, density, infill,
-        gravity, loads,
+        nodes, tets, prisms, pyramids, raw_tets, faces, face_ids, locks, geometry, scale, density,
+        infill, gravity, loads,
     );
     for ((value, pressure), moment) in result
         .iter_mut()

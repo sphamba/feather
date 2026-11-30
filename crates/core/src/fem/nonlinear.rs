@@ -471,8 +471,10 @@ pub struct NonlinearSolution {
     pub permanent_displacement: Option<Vec<f64>>,
     pub tet_quadrature: Vec<[NonlinearQuadratureState; 4]>,
     pub prism_quadrature: Vec<[NonlinearQuadratureState; 9]>,
+    pub pyramid_quadrature: Vec<[NonlinearQuadratureState; 36]>,
     pub tet_history: Vec<[MaterialHistory; 4]>,
     pub prism_history: Vec<[MaterialHistory; 9]>,
+    pub pyramid_history: Vec<[MaterialHistory; 36]>,
     pub load_fraction: f64,
     pub max_strain: f64,
     pub note: Option<String>,
@@ -485,8 +487,10 @@ struct NonlinearAssembly {
     internal_force: Vec<f64>,
     tet_quadrature: Vec<[NonlinearQuadratureState; 4]>,
     prism_quadrature: Vec<[NonlinearQuadratureState; 9]>,
+    pyramid_quadrature: Vec<[NonlinearQuadratureState; 36]>,
     tet_history: Vec<[MaterialHistory; 4]>,
     prism_history: Vec<[MaterialHistory; 9]>,
+    pyramid_history: Vec<[MaterialHistory; 36]>,
     max_strain: f64,
 }
 
@@ -565,6 +569,7 @@ fn assemble_nonlinear(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     faces: &[[u32; 6]],
     face_ids: &[u32],
@@ -575,6 +580,7 @@ fn assemble_nonlinear(
     plasticity: bool,
     committed_tet: &[[MaterialHistory; 4]],
     committed_prism: &[[MaterialHistory; 9]],
+    committed_pyramid: &[[MaterialHistory; 36]],
     loads: &[Load],
     load_fraction: f64,
     displacement: &[f64],
@@ -600,13 +606,15 @@ fn assemble_nonlinear(
         PlasticKinematics::SmallStrain
     };
     let mut assembly = NonlinearAssembly {
-        matrix: BsrMatrix::mixed_pattern(nodes.len(), tets, prisms),
+        matrix: BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids),
         preconditioner_matrix: None,
         internal_force: vec![0.0; displacement.len()],
         tet_quadrature: Vec::new(),
         prism_quadrature: Vec::new(),
+        pyramid_quadrature: Vec::new(),
         tet_history: Vec::new(),
         prism_history: Vec::new(),
+        pyramid_history: Vec::new(),
         max_strain: 0.0,
     };
     let tet_elements: Vec<_> = (0..tets.len()).map(|_| OnceLock::new()).collect();
@@ -677,6 +685,34 @@ fn assemble_nonlinear(
         .into_iter()
         .map(|element| element.into_inner().unwrap())
         .collect::<Result<Vec<Penta15Nonlinear>, String>>()?;
+    let pyramid_elements: Vec<_> = (0..pyramids.len()).map(|_| OnceLock::new()).collect();
+    for_chunks(pyramids.len(), 4096, |range| {
+        for index in range {
+            let pyramid = &pyramids[index];
+            let reference = pyramid.map(|node| nodes[node as usize]);
+            let local: [f64; 39] =
+                std::array::from_fn(|i| displacement[3 * pyramid[i / 3] as usize + i % 3]);
+            let element = if plasticity {
+                pyra13_plastic(
+                    &reference,
+                    &local,
+                    raw_plastic,
+                    kinematics,
+                    committed_pyramid[index],
+                )
+            } else if large_strain {
+                pyra13_large_strain(&reference, &local, raw_law)
+            } else {
+                pyra13_nonlinear(&reference, &local, &raw)
+            }
+            .map_err(|error| error.to_string());
+            assert!(pyramid_elements[index].set(element).is_ok());
+        }
+    });
+    let pyramid_elements = pyramid_elements
+        .into_iter()
+        .map(|element| element.into_inner().unwrap())
+        .collect::<Result<Vec<Pyra13Nonlinear>, String>>()?;
 
     let row_offsets = &assembly.matrix.row_offsets;
     let columns = &assembly.matrix.columns;
@@ -698,10 +734,21 @@ fn assemble_nonlinear(
         matrix_values,
         internal_force,
     );
+    scatter_solid(
+        pyramids,
+        &pyramid_elements,
+        row_offsets,
+        columns,
+        matrix_values,
+        internal_force,
+    );
     for element in &tet_elements {
         assembly.max_strain = assembly.max_strain.max(element.max_principal_strain.abs());
     }
     for element in &prism_elements {
+        assembly.max_strain = assembly.max_strain.max(element.max_principal_strain.abs());
+    }
+    for element in &pyramid_elements {
         assembly.max_strain = assembly.max_strain.max(element.max_principal_strain.abs());
     }
     assembly.tet_quadrature = tet_elements
@@ -712,8 +759,16 @@ fn assemble_nonlinear(
         .iter()
         .map(|element| element.quadrature)
         .collect();
+    assembly.pyramid_quadrature = pyramid_elements
+        .iter()
+        .map(|element| element.quadrature)
+        .collect();
     assembly.tet_history = tet_elements.iter().map(|element| element.history).collect();
     assembly.prism_history = prism_elements
+        .iter()
+        .map(|element| element.history)
+        .collect();
+    assembly.pyramid_history = pyramid_elements
         .iter()
         .map(|element| element.history)
         .collect();
@@ -835,6 +890,7 @@ pub fn solve_nonlinear(
         nodes,
         tets,
         &[],
+        &[],
         &vec![false; tets.len()],
         faces,
         face_ids,
@@ -857,6 +913,7 @@ pub fn solve_nonlinear_mixed(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     faces: &[[u32; 6]],
     face_ids: &[u32],
@@ -876,6 +933,7 @@ pub fn solve_nonlinear_mixed(
         nodes,
         tets,
         prisms,
+        pyramids,
         raw_tets,
         faces,
         face_ids,
@@ -1000,6 +1058,7 @@ pub fn solve_nonlinear_mixed(
                     nodes,
                     tets,
                     prisms,
+                    pyramids,
                     raw_tets,
                     infill,
                     [material[0], material[1]],
@@ -1012,6 +1071,7 @@ pub fn solve_nonlinear_mixed(
                     nodes,
                     tets,
                     prisms,
+                    pyramids,
                     faces,
                     face_ids,
                     locks,
@@ -1078,6 +1138,14 @@ pub fn solve_nonlinear_mixed(
                     |solution| solution.prism_history.clone(),
                 )
             };
+            let committed_pyramid = if permanent {
+                loaded.as_ref().unwrap().pyramid_history.clone()
+            } else {
+                cached.as_ref().map_or_else(
+                    || vec![[MaterialHistory::default(); 36]; pyramids.len()],
+                    |solution| solution.pyramid_history.clone(),
+                )
+            };
             let active = cached
                 .as_ref()
                 .map(|solution| solution.contact.active.clone())
@@ -1133,6 +1201,7 @@ pub fn solve_nonlinear_mixed(
                                 nodes,
                                 tets,
                                 prisms,
+                                pyramids,
                                 raw_tets,
                                 faces,
                                 face_ids,
@@ -1143,6 +1212,7 @@ pub fn solve_nonlinear_mixed(
                                 plasticity,
                                 &committed_tet,
                                 &committed_prism,
+                                &committed_pyramid,
                                 loads,
                                 target,
                                 &displacement,
@@ -1250,8 +1320,13 @@ pub fn solve_nonlinear_mixed(
                                 .preconditioner_matrix
                                 .as_ref()
                                 .unwrap_or(&assembly.matrix);
-                            let mut preconditioner =
-                                Multigrid::new_mixed(solver_matrix, tets, prisms, &projectors)?;
+                            let mut preconditioner = Multigrid::new_mixed(
+                                solver_matrix,
+                                tets,
+                                prisms,
+                                pyramids,
+                                &projectors,
+                            )?;
                             let tolerance = tolerance.max(1e-8);
                             let mut correction_progress = |iteration, residual, p| {
                                 let newton_p =
@@ -1366,8 +1441,10 @@ pub fn solve_nonlinear_mixed(
                         permanent_displacement: None,
                         tet_quadrature: assembly.tet_quadrature,
                         prism_quadrature: assembly.prism_quadrature,
+                        pyramid_quadrature: assembly.pyramid_quadrature,
                         tet_history: assembly.tet_history,
                         prism_history: assembly.prism_history,
+                        pyramid_history: assembly.pyramid_history,
                         load_fraction,
                         max_strain: assembly.max_strain,
                         note: None,

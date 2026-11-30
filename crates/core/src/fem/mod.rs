@@ -59,6 +59,7 @@ pub fn solve_linear_contact_mixed(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     locks: &[Lock],
@@ -75,6 +76,7 @@ pub fn solve_linear_contact_mixed(
         nodes,
         tets,
         prisms,
+        pyramids,
         raw_tets,
         infill,
         [material[0], material[1]],
@@ -83,6 +85,7 @@ pub fn solve_linear_contact_mixed(
         nodes,
         tets,
         prisms,
+        pyramids,
         raw_tets,
         faces,
         face_ids,
@@ -95,7 +98,8 @@ pub fn solve_linear_contact_mixed(
         loads,
     );
     contact::solve_mixed(
-        nodes, tets, prisms, faces, face_ids, locks, geometry, matrix, &f, supports, progress,
+        nodes, tets, prisms, pyramids, faces, face_ids, locks, geometry, matrix, &f, supports,
+        progress,
     )
 }
 
@@ -104,6 +108,7 @@ pub fn solve_linear_mixed(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     locks: &[Lock],
@@ -120,6 +125,7 @@ pub fn solve_linear_mixed(
         nodes,
         tets,
         prisms,
+        pyramids,
         faces,
         face_ids,
         locks,

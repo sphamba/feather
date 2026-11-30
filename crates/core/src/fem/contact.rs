@@ -249,6 +249,7 @@ pub fn solve(
         nodes,
         tets,
         &[],
+        &[],
         faces,
         face_ids,
         locks,
@@ -265,6 +266,7 @@ pub fn solve_mixed(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     locks: &[Lock],
@@ -286,7 +288,8 @@ pub fn solve_mixed(
         let directions = active_set.directions(nodes, faces, face_ids, locks, geometry, supports);
         let projectors = project_constraints(&directions);
         pcg::project_in_place(&mut displacement, &projectors);
-        let mut preconditioner = Multigrid::new_mixed(&matrix, tets, prisms, &projectors)?;
+        let mut preconditioner =
+            Multigrid::new_mixed(&matrix, tets, prisms, pyramids, &projectors)?;
         let stage = if contact {
             format!("Contact {step}")
         } else {

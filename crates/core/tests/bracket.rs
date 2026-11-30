@@ -332,6 +332,7 @@ fn buckling_time() {
         &case.fe.nodes,
         &case.fe.tets,
         &[],
+        &[],
         &vec![true; case.fe.tets.len()],
         1.0,
         [2000.0, 0.3, 0.0],

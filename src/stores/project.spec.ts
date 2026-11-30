@@ -117,6 +117,8 @@ const generatedMesh = () => ({
   tets: new Uint32Array(10),
   prismCount: 0,
   prisms: new Uint32Array(),
+  pyramidCount: 0,
+  pyramids: new Uint32Array(),
   rawTets: new Uint8Array([1]),
   wallVolume: 1,
   coreVolume: 0,

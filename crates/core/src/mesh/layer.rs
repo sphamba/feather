@@ -48,6 +48,7 @@ pub struct LayerMesh {
     pub locks: Vec<Lock>,
     pub tets: Vec<[u32; 10]>,
     pub prisms: Vec<[u32; 15]>,
+    pub pyramids: Vec<[u32; 13]>,
     pub raw_tets: Vec<bool>,
     pub faces: Vec<[u32; 6]>,
     /// STL face ids, aligned with `faces`.
@@ -1453,6 +1454,7 @@ fn build_layer_retry(
         locks: compact_locks,
         tets,
         prisms,
+        pyramids: vec![],
         raw_tets,
         faces,
         face_ids: output_face_ids,

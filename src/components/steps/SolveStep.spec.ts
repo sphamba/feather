@@ -107,17 +107,18 @@ it('includes large rotations in large strain and disables the rotation switch', 
   )
 })
 
-it('labels both tetrahedra and prisms in the volume mesh', async () => {
+it('labels tetrahedra, prisms and pyramids in the volume mesh', async () => {
   const { p, host } = mountSolveStep()
   p.volumeMesh = {
     nodeCount: 20,
     tetCount: 2,
     prismCount: 3,
+    pyramidCount: 2,
     passes: 1,
   } as GeneratedMesh
   await nextTick()
 
-  expect(host.textContent).toContain('20 nodes, 2 tetrahedra, 3 prisms, 1 passes.')
+  expect(host.textContent).toContain('20 nodes, 2 tetrahedra, 3 prisms, 2 pyramids, 1 passes.')
 })
 
 it('leaves run controls and active progress to StepActions but keeps error alerts', async () => {

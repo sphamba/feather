@@ -1067,7 +1067,7 @@ export const useProjectStore = defineStore('project', () => {
       Math.hypot(...solved.minSafetyFactorAt.map((value, axis) => value - previous.at[axis]!)) >
         diagonal * 0.1
     return {
-      elements: solved.mesh.tetCount + solved.mesh.prismCount,
+      elements: solved.mesh.tetCount + solved.mesh.prismCount + solved.mesh.pyramidCount,
       nodes: solved.mesh.nodeCount,
       stress: solved.minSafetyStress,
       safetyFactor: solved.minSafetyFactor,

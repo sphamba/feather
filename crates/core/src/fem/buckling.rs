@@ -3,6 +3,7 @@ use crate::fem::elastic::{core_material, isotropic_d};
 use crate::fem::element::tet10_stresses;
 use crate::fem::geometric::assemble_geometric;
 use crate::fem::prism::penta15_stresses;
+use crate::fem::pyramid::pyra13_stresses;
 use crate::mesh::Point;
 use crate::solver::lobpcg;
 use crate::solver::pmg::Multigrid;
@@ -68,6 +69,7 @@ pub fn check(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     infill: f64,
     material: [f64; 3],
@@ -104,10 +106,20 @@ pub fn check(
             penta15_stresses(&positions, &raw, &local_displacement)
         })
         .collect();
+    let pyramid_stresses: Vec<_> = pyramids
+        .iter()
+        .map(|pyramid| {
+            let positions = pyramid.map(|node| nodes[node as usize]);
+            let local_displacement: [f64; 39] =
+                std::array::from_fn(|i| displacement[3 * pyramid[i / 3] as usize + i % 3]);
+            pyra13_stresses(&positions, &raw, &local_displacement)
+        })
+        .collect();
     if tet_stresses
         .iter()
         .flatten()
         .chain(prism_stresses.iter().flatten())
+        .chain(pyramid_stresses.iter().flatten())
         .all(|&stress| positive_semidefinite(stress))
     {
         return Ok(Buckling {
@@ -115,7 +127,15 @@ pub fn check(
             modes: Vec::new(),
         });
     }
-    let mut a = assemble_geometric(nodes, tets, &tet_stresses, prisms, &prism_stresses);
+    let mut a = assemble_geometric(
+        nodes,
+        tets,
+        &tet_stresses,
+        prisms,
+        &prism_stresses,
+        pyramids,
+        &pyramid_stresses,
+    );
     for block in &mut a.values {
         for row in block {
             for value in row {
@@ -123,7 +143,7 @@ pub fn check(
             }
         }
     }
-    let mut preconditioner = Multigrid::new_mixed(stiffness, tets, prisms, projectors)?;
+    let mut preconditioner = Multigrid::new_mixed(stiffness, tets, prisms, pyramids, projectors)?;
     let stage = format!("Mode {mode_count} of {mode_count}");
     let result = lobpcg::solve(
         &a,

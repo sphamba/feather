@@ -178,6 +178,7 @@ fn check(
         &mesh.nodes,
         &mesh.tets,
         &[],
+        &[],
         &vec![true; mesh.tets.len()],
         1.0,
         MATERIAL,

@@ -18,6 +18,16 @@ const PRISM_EDGES: [[usize; 2]; 9] = [
     [1, 4],
     [2, 5],
 ];
+const PYRAMID_EDGES: [[usize; 2]; 8] = [
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 0],
+    [0, 4],
+    [1, 4],
+    [2, 4],
+    [3, 4],
+];
 const COARSE_LIMIT: usize = 150;
 const COARSE_TOLERANCE: f64 = 1e-2;
 const CHEBYSHEV_DEGREE: usize = 2;
@@ -35,6 +45,7 @@ pub struct Transfer {
     mid_nodes: Vec<u32>,
     coarse_tets: Vec<[u32; 4]>,
     coarse_prisms: Vec<[u32; 6]>,
+    coarse_pyramids: Vec<[u32; 5]>,
 }
 
 fn apply_block(block: &Block, x: [f64; 3]) -> [f64; 3] {
@@ -70,13 +81,14 @@ fn multiply(a: &Block, b: &Block) -> Block {
 
 impl Transfer {
     pub fn new(n_nodes: usize, tets: &[[u32; 10]], projectors: &[Block]) -> Self {
-        Self::new_mixed(n_nodes, tets, &[], projectors)
+        Self::new_mixed(n_nodes, tets, &[], &[], projectors)
     }
 
     pub fn new_mixed(
         n_nodes: usize,
         tets: &[[u32; 10]],
         prisms: &[[u32; 15]],
+        pyramids: &[[u32; 13]],
         projectors: &[Block],
     ) -> Self {
         assert!(n_nodes <= projectors.len());
@@ -102,6 +114,14 @@ impl Transfer {
             }
             for (local, &[a, b]) in PRISM_EDGES.iter().enumerate() {
                 set_edge(&prism[..6], prism[local + 6], a, b);
+            }
+        }
+        for pyramid in pyramids {
+            for &corner in &pyramid[..5] {
+                assert!((corner as usize) < n_nodes);
+            }
+            for (local, &[a, b]) in PYRAMID_EDGES.iter().enumerate() {
+                set_edge(&pyramid[..5], pyramid[local + 5], a, b);
             }
         }
         assert!(edges.iter().all(|edge| *edge != [u32::MAX; 2]));
@@ -132,6 +152,10 @@ impl Transfer {
             .iter()
             .map(|prism| prism[..6].try_into().unwrap())
             .collect();
+        let coarse_pyramids = pyramids
+            .iter()
+            .map(|pyramid| pyramid[..5].try_into().unwrap())
+            .collect();
         Self {
             n_corners: n_nodes,
             projectors: projectors.to_vec(),
@@ -140,6 +164,7 @@ impl Transfer {
             mid_nodes,
             coarse_tets,
             coarse_prisms,
+            coarse_pyramids,
         }
     }
 
@@ -204,8 +229,12 @@ impl Transfer {
 
     pub fn coarse_matrix(&self, fine: &BsrMatrix) -> BsrMatrix {
         assert_eq!(fine.n_nodes(), self.projectors.len());
-        let mut coarse =
-            BsrMatrix::mixed_pattern(self.n_corners, &self.coarse_tets, &self.coarse_prisms);
+        let mut coarse = BsrMatrix::mixed_pattern(
+            self.n_corners,
+            &self.coarse_tets,
+            &self.coarse_prisms,
+            &self.coarse_pyramids,
+        );
         coarse.values = map_reduce(
             self.n_corners,
             VECTOR_CHUNK,
@@ -327,42 +356,47 @@ impl<'a> Multigrid<'a> {
         tets: &[[u32; 10]],
         projectors: &[Block],
     ) -> Result<Self, String> {
-        Self::new_mixed(matrix, tets, &[], projectors)
+        Self::new_mixed(matrix, tets, &[], &[], projectors)
     }
 
     pub fn new_mixed(
         matrix: &'a BsrMatrix,
         tets: &[[u32; 10]],
         prisms: &[[u32; 15]],
+        pyramids: &[[u32; 13]],
         projectors: &[Block],
     ) -> Result<Self, String> {
         let n_corners = tets
             .iter()
             .flat_map(|tet| &tet[..4])
             .chain(prisms.iter().flat_map(|prism| &prism[..6]))
+            .chain(pyramids.iter().flat_map(|pyramid| &pyramid[..5]))
             .max()
             .map(|&node| node as usize + 1)
             .unwrap_or(0);
-        let transfer = Transfer::new_mixed(n_corners, tets, prisms, projectors);
+        let transfer = Transfer::new_mixed(n_corners, tets, prisms, pyramids, projectors);
         #[cfg(not(target_arch = "wasm32"))]
         let coarse_matrix_started = std::time::Instant::now();
         let coarse = transfer.coarse_matrix(matrix);
         #[cfg(not(target_arch = "wasm32"))]
         let coarse_matrix_time = coarse_matrix_started.elapsed();
-        let coarse_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() {
+        let coarse_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() && pyramids.is_empty() {
             Box::new(BlockJacobi::new(&coarse, &projectors[..n_corners])?)
         } else {
             Box::new(ColumnJacobi::new(
                 &coarse,
                 &projectors[..n_corners],
                 prisms,
+                pyramids,
                 false,
             )?)
         };
-        let mut fine_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() {
+        let mut fine_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() && pyramids.is_empty() {
             Box::new(BlockJacobi::new(matrix, projectors)?)
         } else {
-            Box::new(ColumnJacobi::new(matrix, projectors, prisms, true)?)
+            Box::new(ColumnJacobi::new(
+                matrix, projectors, prisms, pyramids, true,
+            )?)
         };
         let lambda = lambda_max(matrix, fine_jacobi.as_mut(), projectors);
         if lambda <= 0.0 || !lambda.is_finite() {

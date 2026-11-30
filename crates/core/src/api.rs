@@ -43,6 +43,7 @@ type RefineBackup = (MixedMesh, Vec<f64>, Vec<f64>, Option<LastSolve>);
 struct MixedMesh {
     solid: Tet10Mesh,
     prisms: Vec<[u32; 15]>,
+    pyramids: Vec<[u32; 13]>,
     raw_tets: Vec<bool>,
     wall_volume: f64,
     core_volume: f64,
@@ -75,6 +76,7 @@ impl MixedMesh {
         Self {
             raw_tets: vec![raw; solid.tets.len()],
             prisms: vec![],
+            pyramids: vec![],
             wall_volume: if raw { volume } else { 0.0 },
             core_volume: if raw { 0.0 } else { volume },
             solid,
@@ -92,6 +94,7 @@ impl MixedMesh {
                 warnings: mesh.warnings,
             },
             prisms: mesh.prisms,
+            pyramids: mesh.pyramids,
             raw_tets: mesh.raw_tets,
             wall_volume: mesh.wall_volume,
             core_volume: mesh.core_volume,
@@ -153,6 +156,7 @@ pub struct VolumeMesh {
     surface_nodes: Vec<u32>,
     tets: Vec<u32>,
     prisms: Vec<u32>,
+    pyramids: Vec<u32>,
     raw_tets: Vec<u8>,
     wall_volume: f64,
     core_volume: f64,
@@ -182,13 +186,14 @@ impl VolumeMesh {
                     .sum::<f64>()
             })
             .sum();
-        Self::from_cells(mesh, &[], &[], volume, 0.0, passes)
+        Self::from_cells(mesh, &[], &[], &[], volume, 0.0, passes)
     }
 
     fn from_mixed(mesh: &MixedMesh, passes: u32) -> Self {
         Self::from_cells(
             &mesh.solid,
             &mesh.prisms,
+            &mesh.pyramids,
             &mesh.raw_tets,
             mesh.wall_volume,
             mesh.core_volume,
@@ -199,6 +204,7 @@ impl VolumeMesh {
     fn from_cells(
         mesh: &Tet10Mesh,
         prisms: &[[u32; 15]],
+        pyramids: &[[u32; 13]],
         raw_tets: &[bool],
         wall_volume: f64,
         core_volume: f64,
@@ -243,6 +249,7 @@ impl VolumeMesh {
             surface_nodes,
             tets: mesh.tets.iter().flatten().copied().collect(),
             prisms: prisms.iter().flatten().copied().collect(),
+            pyramids: pyramids.iter().flatten().copied().collect(),
             raw_tets: if raw_tets.is_empty() {
                 vec![1; mesh.tets.len()]
             } else {
@@ -306,6 +313,11 @@ impl VolumeMesh {
         self.prisms.clone()
     }
 
+    #[wasm_bindgen(getter)]
+    pub fn pyramids(&self) -> Vec<u32> {
+        self.pyramids.clone()
+    }
+
     #[wasm_bindgen(getter, js_name = rawTets)]
     pub fn raw_tets(&self) -> Vec<u8> {
         self.raw_tets.clone()
@@ -364,6 +376,11 @@ impl VolumeMesh {
     #[wasm_bindgen(getter, js_name = prismCount)]
     pub fn prism_count(&self) -> u32 {
         (self.prisms.len() / 15) as u32
+    }
+
+    #[wasm_bindgen(getter, js_name = pyramidCount)]
+    pub fn pyramid_count(&self) -> u32 {
+        (self.pyramids.len() / 13) as u32
     }
 }
 
@@ -857,13 +874,14 @@ impl Part {
         let solve_geometry = scaled_geometry.as_ref().unwrap_or(&self.geometry);
         enum CompletedSolve {
             Linear(crate::fem::contact::ContactSolution),
-            Nonlinear(crate::fem::nonlinear::NonlinearSolution),
+            Nonlinear(Box<crate::fem::nonlinear::NonlinearSolution>),
         }
         let solution = if large_rotation || large_strain || plasticity {
             crate::fem::nonlinear::solve_nonlinear_mixed(
                 &nodes,
                 &fe.tets,
                 &fe.prisms,
+                &fe.pyramids,
                 &fe.raw_tets,
                 &fe.faces,
                 &fe.face_ids,
@@ -885,12 +903,13 @@ impl Part {
                 plasticity,
                 &mut progress,
             )
-            .map(CompletedSolve::Nonlinear)
-        } else if !fe.prisms.is_empty() || infill < 1.0 {
+            .map(|result| CompletedSolve::Nonlinear(Box::new(result)))
+        } else if !fe.prisms.is_empty() || !fe.pyramids.is_empty() || infill < 1.0 {
             solve_linear_contact_mixed(
                 &nodes,
                 &fe.tets,
                 &fe.prisms,
+                &fe.pyramids,
                 &fe.faces,
                 &fe.face_ids,
                 &fe.locks,
@@ -945,6 +964,7 @@ impl Part {
                         &nodes,
                         &fe.tets,
                         &fe.prisms,
+                        &fe.pyramids,
                         &fe.raw_tets,
                         &solution.displacement,
                         [material[0], material[1], material[2]],
@@ -958,24 +978,28 @@ impl Part {
                         permanent_displacement: permanent,
                         tet_quadrature,
                         prism_quadrature,
+                        pyramid_quadrature,
                         tet_history: _,
                         prism_history: _,
+                        pyramid_history: _,
                         load_fraction,
                         max_strain,
                         note,
                         iterations,
-                    } = solution;
+                    } = *solution;
                     permanent_displacement = permanent;
                     let post = post_process_nonlinear(
                         &nodes,
                         &fe.tets,
                         &fe.prisms,
+                        &fe.pyramids,
                         &fe.raw_tets,
                         &contact.displacement,
                         [material[0], material[1], material[2]],
                         infill,
                         &tet_quadrature,
                         &prism_quadrature,
+                        &pyramid_quadrature,
                     );
                     (
                         contact,
@@ -1163,6 +1187,7 @@ impl Part {
             &nodes,
             &fe.tets,
             &fe.prisms,
+            &fe.pyramids,
             &fe.raw_tets,
             state.infill,
             state.material,

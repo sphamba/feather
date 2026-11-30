@@ -326,6 +326,7 @@ impl ColumnJacobi {
         matrix: &BsrMatrix,
         projectors: &[[[f64; 3]; 3]],
         prisms: &[[u32; 15]],
+        pyramids: &[[u32; 13]],
         quadratic: bool,
     ) -> Result<Self, String> {
         if projectors.len() != matrix.n_nodes() {
@@ -347,7 +348,26 @@ impl ColumnJacobi {
                 }
             }
         }
-        let blocks: Vec<Vec<u32>> = unique.into_iter().collect();
+        let mut blocks: Vec<Vec<u32>> = unique.into_iter().collect();
+        for pyramid in pyramids {
+            for i in 0..4 {
+                let mut corner = vec![pyramid[i], pyramid[4]];
+                if quadratic {
+                    corner.push(pyramid[i + 9]);
+                }
+                let mut block_index = 0;
+                while block_index < blocks.len() {
+                    if blocks[block_index].iter().any(|node| corner.contains(node)) {
+                        corner.extend(blocks.remove(block_index));
+                    } else {
+                        block_index += 1;
+                    }
+                }
+                corner.sort_unstable();
+                corner.dedup();
+                blocks.push(corner);
+            }
+        }
         let mut grouped = vec![false; matrix.n_nodes()];
         for node in blocks.iter().flatten() {
             assert!(!grouped[*node as usize]);
@@ -870,7 +890,7 @@ mod tests {
 
     fn one_prism_matrix() -> (BsrMatrix, [u32; 15]) {
         let prism = std::array::from_fn(|node| node as u32);
-        let mut matrix = BsrMatrix::mixed_pattern(16, &[prism], &[[15]]);
+        let mut matrix = BsrMatrix::mixed_pattern(16, &[prism], &[[15]], &[] as &[[u32; 13]]);
         make_diagonally_dominant(&mut matrix);
         (matrix, prism)
     }
@@ -928,7 +948,8 @@ mod tests {
     #[test]
     fn column_blocks_cover_one_penta15() {
         let (matrix, prisms) = one_prism_matrix();
-        let preconditioner = ColumnJacobi::new(&matrix, &[IDENTITY; 16], &[prisms], true).unwrap();
+        let preconditioner =
+            ColumnJacobi::new(&matrix, &[IDENTITY; 16], &[prisms], &[], true).unwrap();
         let mut coverage = [0; 16];
         for &node in &preconditioner.block_nodes {
             coverage[node as usize] += 1;
@@ -969,7 +990,7 @@ mod tests {
                 _ => {}
             }
             let mut preconditioner =
-                ColumnJacobi::new(&matrix, &projectors, &[prism], true).unwrap();
+                ColumnJacobi::new(&matrix, &projectors, &[prism], &[], true).unwrap();
             let mut owner = [0; 16];
             for (block, nodes) in preconditioner.block_offsets.windows(2).enumerate() {
                 for &node in &preconditioner.block_nodes[nodes[0]..nodes[1]] {
@@ -1023,7 +1044,7 @@ mod tests {
                 .unwrap()
                 .install(|| {
                     let mut preconditioner =
-                        ColumnJacobi::new(&matrix, &projectors, &prisms, false).unwrap();
+                        ColumnJacobi::new(&matrix, &projectors, &prisms, &[], false).unwrap();
                     let mut output = vec![0.0; input.len()];
                     preconditioner.apply(&input, &mut output);
                     (preconditioner.inverse_values, output)

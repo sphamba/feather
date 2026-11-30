@@ -488,7 +488,8 @@ mod tests {
     fn column_lambda_max_matches_dense_scaled_spectrum() {
         let (matrix, prism) = column_matrix();
         let projectors = [IDENTITY; 6];
-        let mut preconditioner = ColumnJacobi::new(&matrix, &projectors, &[prism], false).unwrap();
+        let mut preconditioner =
+            ColumnJacobi::new(&matrix, &projectors, &[prism], &[], false).unwrap();
         let actual = lambda_max(&matrix, &mut preconditioner, &projectors);
         let expected = column_dense_largest_eigenvalue(&matrix, &mut preconditioner);
         assert!(actual <= expected + 1e-10, "{actual} > {expected}");
@@ -504,7 +505,8 @@ mod tests {
         let y: Vec<f64> = (0..n)
             .map(|i| ((7 * i + 3) % 11) as f64 / 5.0 - 1.0)
             .collect();
-        let mut preconditioner = ColumnJacobi::new(&matrix, &projectors, &[prism], false).unwrap();
+        let mut preconditioner =
+            ColumnJacobi::new(&matrix, &projectors, &[prism], &[], false).unwrap();
         let lambda = lambda_max(&matrix, &mut preconditioner, &projectors);
         let mut smoother = Chebyshev::new(
             &matrix,

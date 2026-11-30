@@ -235,6 +235,7 @@ fn solve(mesh: &LayerMesh, infill: f64, load: [f64; 3]) -> Vec<f64> {
         &mesh.nodes,
         &mesh.tets,
         &mesh.prisms,
+        &mesh.pyramids,
         &mesh.faces,
         &mesh.face_ids,
         &mesh.locks,
@@ -262,6 +263,7 @@ fn solve_nonlinear_wall(
         &mesh.nodes,
         &mesh.tets,
         &mesh.prisms,
+        &mesh.pyramids,
         &mesh.raw_tets,
         &mesh.faces,
         &mesh.face_ids,
@@ -304,6 +306,235 @@ fn tip_average(
         / nodes.len() as f64
 }
 
+fn pyramid_patch() -> LayerMesh {
+    let nodes = vec![
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 1.0],
+        [0.0, 1.0, 1.0],
+        [0.5, -1.0, 0.5],
+        [0.5, -1.0, 0.0],
+        [0.5, 0.0, 0.0],
+        [0.5, 0.5, 0.0],
+        [0.0, 0.5, 0.0],
+        [0.5, 0.0, 1.0],
+        [0.5, 0.5, 1.0],
+        [0.0, 0.5, 1.0],
+        [0.0, 0.0, 0.5],
+        [1.0, 0.0, 0.5],
+        [0.0, 1.0, 0.5],
+        [0.25, -0.5, 0.25],
+        [0.75, -0.5, 0.25],
+        [0.75, -0.5, 0.75],
+        [0.25, -0.5, 0.75],
+        [0.25, -0.5, 0.0],
+        [0.75, -0.5, 0.0],
+        [0.5, -1.0, 0.25],
+    ];
+    let prisms = vec![[0, 2, 1, 3, 5, 4, 10, 9, 8, 13, 12, 11, 14, 16, 15]];
+    let pyramids = vec![[0, 1, 4, 3, 6, 8, 15, 11, 14, 17, 18, 19, 20]];
+    let tets = vec![[0, 1, 6, 7, 8, 18, 17, 21, 22, 23]];
+    let shared_base = [0, 1, 4, 3, 8, 15, 11, 14];
+    assert_eq!(
+        [
+            prisms[0][0],
+            prisms[0][2],
+            prisms[0][5],
+            prisms[0][3],
+            prisms[0][8],
+            prisms[0][14],
+            prisms[0][11],
+            prisms[0][12]
+        ],
+        shared_base
+    );
+    assert_eq!(
+        [
+            pyramids[0][0],
+            pyramids[0][1],
+            pyramids[0][2],
+            pyramids[0][3],
+            pyramids[0][5],
+            pyramids[0][6],
+            pyramids[0][7],
+            pyramids[0][8]
+        ],
+        shared_base
+    );
+    let shared_triangle = [
+        pyramids[0][0],
+        pyramids[0][1],
+        pyramids[0][4],
+        pyramids[0][5],
+        pyramids[0][10],
+        pyramids[0][9],
+    ];
+    assert_eq!(
+        [
+            tets[0][0], tets[0][1], tets[0][2], tets[0][4], tets[0][5], tets[0][6]
+        ],
+        shared_triangle
+    );
+    LayerMesh {
+        locks: vec![Lock::Free; nodes.len()],
+        nodes,
+        tets,
+        prisms,
+        pyramids,
+        raw_tets: vec![true],
+        faces: vec![[0, 2, 1, 10, 9, 8], [1, 6, 7, 18, 23, 22]],
+        face_ids: vec![0, 1],
+        wall_volume: 0.0,
+        core_volume: 0.0,
+        warnings: vec![],
+    }
+}
+
+fn pyramid_patch_supports() -> Supports {
+    Supports {
+        fixed_faces: vec![0],
+        ..Supports::default()
+    }
+}
+
+fn pyramid_patch_load() -> [Load; 1] {
+    [Load::Force {
+        faces: vec![1],
+        f: [0.0, 0.0, 0.1],
+    }]
+}
+
+#[test]
+fn hand_built_mixed_patch_has_exact_constant_strain() {
+    let mesh = pyramid_patch();
+    let displacement: Vec<_> = mesh
+        .nodes
+        .iter()
+        .flat_map(|p| {
+            [
+                0.002 * p[0] + 0.00125 * p[1] - 0.0006 * p[2],
+                0.00125 * p[0] - 0.001 * p[1] + 0.00105 * p[2],
+                -0.0006 * p[0] + 0.00105 * p[1] + 0.0015 * p[2],
+            ]
+        })
+        .collect();
+    let result = post_process_mixed(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.pyramids,
+        &mesh.raw_tets,
+        &displacement,
+        [2000.0, 0.3, 0.0],
+        1.0,
+    );
+    let prism = mesh.prisms[0].map(|node| mesh.nodes[node as usize]);
+    let prism_volume: f64 = feather_core::fem::quadrature::PENTA15_POINTS
+        .iter()
+        .zip(feather_core::fem::quadrature::PENTA15_WEIGHTS)
+        .map(|(&point, weight)| weight * feather_core::fem::prism::penta15_det_j(&prism, point))
+        .sum();
+    let pyramid = mesh.pyramids[0].map(|node| mesh.nodes[node as usize]);
+    let pyramid_volume: f64 = feather_core::fem::quadrature::PYRA13_POINTS
+        .iter()
+        .zip(feather_core::fem::quadrature::PYRA13_WEIGHTS)
+        .map(|(&point, weight)| weight * feather_core::fem::pyramid::pyra13_det_j(&pyramid, point))
+        .sum();
+    assert!(prism_volume > 0.0, "prism volume {prism_volume}");
+    assert!(pyramid_volume > 0.0, "pyramid volume {pyramid_volume}");
+    let d = isotropic_d(2000.0, 0.3);
+    let strain = [0.002, -0.001, 0.0015, 0.0021, -0.0012, 0.0025];
+    let expected: [f64; 6] =
+        std::array::from_fn(|row| (0..6).map(|column| d[row][column] * strain[column]).sum());
+    for node in 0..mesh.nodes.len() {
+        assert_eq!(result.regions[node], Region::Wall, "node {node}");
+        for component in 0..6 {
+            assert!(
+                (result.stress_components[node][component] - expected[component]).abs() < 2e-11,
+                "node {node}, component {component}: {} != {}",
+                result.stress_components[node][component],
+                expected[component]
+            );
+        }
+    }
+}
+
+#[test]
+fn pyramid_nonlinear_solve_and_post_use_the_mixed_patch() {
+    let mesh = pyramid_patch();
+    let linear = solve_linear_contact_mixed(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.pyramids,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        None,
+        &mesh.raw_tets,
+        1.0,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &pyramid_patch_supports(),
+        &pyramid_patch_load(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    let nonlinear = solve_nonlinear_mixed(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.pyramids,
+        &mesh.raw_tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        None,
+        1.0,
+        [2000.0, 0.3, 0.0, 1.0, 0.0],
+        [0.0; 3],
+        &pyramid_patch_supports(),
+        &pyramid_patch_load(),
+        false,
+        false,
+        false,
+        &mut |_, _, _, _| false,
+    )
+    .unwrap();
+    assert_eq!(nonlinear.pyramid_quadrature.len(), 1);
+    assert_eq!(nonlinear.pyramid_history.len(), 1);
+    let difference = nonlinear
+        .contact
+        .displacement
+        .iter()
+        .zip(linear.displacement)
+        .map(|(actual, expected)| (actual - expected).abs())
+        .fold(0.0_f64, f64::max);
+    assert!(difference < 1e-6, "displacement difference {difference}");
+    let post = post_process_nonlinear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.pyramids,
+        &mesh.raw_tets,
+        &nonlinear.contact.displacement,
+        [2000.0, 0.3, 0.0],
+        1.0,
+        &nonlinear.tet_quadrature,
+        &nonlinear.prism_quadrature,
+        &nonlinear.pyramid_quadrature,
+    );
+    assert!(
+        post.stress_components
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite())
+    );
+    assert!(post.regions.iter().all(|&region| region == Region::Wall));
+}
+
 #[test]
 fn mixed_constant_strain_patch_uses_each_material_without_a_scale() {
     const INFILL: f64 = 0.3;
@@ -318,6 +549,7 @@ fn mixed_constant_strain_patch_uses_each_material_without_a_scale() {
         &mesh.nodes,
         &mesh.tets,
         &mesh.prisms,
+        &mesh.pyramids,
         &mesh.raw_tets,
         &displacement,
         [2000.0, 0.0, 0.0],
@@ -403,6 +635,7 @@ fn validate_wall_bending(aspect: f64, contrast: f64) -> BendingValidation {
         &reference.nodes,
         &reference.tets,
         &[],
+        &[],
         &reference.faces,
         &reference.face_ids,
         &locks,
@@ -486,6 +719,7 @@ fn mixed_self_weight_uses_the_cell_volumes_and_densities() {
         &mesh.nodes,
         &mesh.tets,
         &mesh.prisms,
+        &mesh.pyramids,
         &mesh.raw_tets,
         &mesh.faces,
         &mesh.face_ids,
@@ -539,6 +773,7 @@ fn full_infill_is_bit_for_bit_identical_to_the_solid_solve() {
     let mixed = solve_linear_mixed(
         &mesh.nodes,
         &mesh.tets,
+        &[],
         &[],
         &mesh.faces,
         &mesh.face_ids,
@@ -695,6 +930,7 @@ fn cylinder_result() -> CylinderResult {
         &fe.nodes,
         &fe.tets,
         &fe.prisms,
+        &fe.pyramids,
         &fe.faces,
         &fe.face_ids,
         &fe.locks,
@@ -712,6 +948,7 @@ fn cylinder_result() -> CylinderResult {
         &fe.nodes,
         &fe.tets,
         &fe.prisms,
+        &fe.pyramids,
         &fe.raw_tets,
         &displacement,
         [2000.0, 0.3, 0.0],
@@ -756,6 +993,7 @@ fn cylinder_result() -> CylinderResult {
     let solid_result = post_process_mixed(
         &solid.nodes,
         &solid.tets,
+        &[],
         &[],
         &vec![true; solid.tets.len()],
         &displacement,
@@ -885,12 +1123,14 @@ fn mixed_mesh_ninety_degree_rigid_rotation_has_zero_stress() {
         &mesh.nodes,
         &mesh.tets,
         &mesh.prisms,
+        &mesh.pyramids,
         &mesh.raw_tets,
         &displacement,
         [2000.0, 0.3, 0.0],
         0.4,
         &tet_quadrature,
         &prism_quadrature,
+        &[],
     );
     assert!(post.max_von_mises < 1e-8, "stress {}", post.max_von_mises);
 }
@@ -921,6 +1161,7 @@ fn small_load_nonlinear_wall_matches_linear_wall_and_post_materials() {
         &mesh.nodes,
         &mesh.tets,
         &mesh.prisms,
+        &mesh.pyramids,
         &mesh.raw_tets,
         &linear,
         [2000.0, 0.3, 0.0],
@@ -930,12 +1171,14 @@ fn small_load_nonlinear_wall_matches_linear_wall_and_post_materials() {
         &mesh.nodes,
         &mesh.tets,
         &mesh.prisms,
+        &mesh.pyramids,
         &mesh.raw_tets,
         &nonlinear.contact.displacement,
         [2000.0, 0.3, 0.0],
         INFILL,
         &nonlinear.tet_quadrature,
         &nonlinear.prism_quadrature,
+        &nonlinear.pyramid_quadrature,
     );
     let stress_scale = linear_post
         .stress_components
@@ -1005,6 +1248,7 @@ fn wall_euler_column_buckling_matches_composite_theory() {
         &mesh.nodes,
         &mesh.tets,
         &mesh.prisms,
+        &mesh.pyramids,
         &mesh.faces,
         &mesh.face_ids,
         &mesh.locks,
@@ -1028,6 +1272,7 @@ fn wall_euler_column_buckling_matches_composite_theory() {
         &mesh.nodes,
         &mesh.tets,
         &mesh.prisms,
+        &mesh.pyramids,
         &mesh.raw_tets,
         INFILL,
         [E, 0.3, 0.0],
@@ -1054,6 +1299,61 @@ fn wall_euler_column_buckling_matches_composite_theory() {
 
 #[cfg(feature = "threads")]
 #[test]
+fn pyramid_solve_and_post_are_identical_across_thread_counts() {
+    let mesh = pyramid_patch();
+    let run = || {
+        let solution = solve_linear_contact_mixed(
+            &mesh.nodes,
+            &mesh.tets,
+            &mesh.prisms,
+            &mesh.pyramids,
+            &mesh.faces,
+            &mesh.face_ids,
+            &mesh.locks,
+            None,
+            &mesh.raw_tets,
+            1.0,
+            [2000.0, 0.3, 0.0],
+            [0.0; 3],
+            &pyramid_patch_supports(),
+            &pyramid_patch_load(),
+            &mut |_, _, _, _| {},
+        )
+        .unwrap();
+        let post = post_process_mixed(
+            &mesh.nodes,
+            &mesh.tets,
+            &mesh.prisms,
+            &mesh.pyramids,
+            &mesh.raw_tets,
+            &solution.displacement,
+            [2000.0, 0.3, 0.0],
+            1.0,
+        );
+        (solution, post)
+    };
+    let serial = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap()
+        .install(run);
+    assert!(serial.0.displacement.iter().all(|value| value.is_finite()));
+    for threads in [2, 4, 8] {
+        let actual = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(run);
+        assert_eq!(actual.0.displacement, serial.0.displacement);
+        assert_eq!(actual.0.matrix.values, serial.0.matrix.values);
+        assert_eq!(actual.1.stress_components, serial.1.stress_components);
+        assert_eq!(actual.1.regions, serial.1.regions);
+        assert_eq!(actual.1.max_von_mises, serial.1.max_von_mises);
+    }
+}
+
+#[cfg(feature = "threads")]
+#[test]
 fn mixed_solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
     let mesh = wall_box([12.0, 3.0, 3.0], [2, 1, 1], 0.2);
     let infill = 0.4;
@@ -1064,6 +1364,7 @@ fn mixed_solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
             &mesh.nodes,
             &mesh.tets,
             &mesh.prisms,
+            &mesh.pyramids,
             &mesh.raw_tets,
             &displacement,
             material,
@@ -1113,17 +1414,20 @@ fn mixed_nonlinear_buckling_and_post_are_identical_with_one_two_four_and_eight_t
             &mesh.nodes,
             &mesh.tets,
             &mesh.prisms,
+            &mesh.pyramids,
             &mesh.raw_tets,
             &nonlinear.contact.displacement,
             [2000.0, 0.3, 0.0],
             infill,
             &nonlinear.tet_quadrature,
             &nonlinear.prism_quadrature,
+            &nonlinear.pyramid_quadrature,
         );
         let linear = solve_linear_contact_mixed(
             &column.nodes,
             &column.tets,
             &column.prisms,
+            &column.pyramids,
             &column.faces,
             &column.face_ids,
             &column.locks,
@@ -1147,6 +1451,7 @@ fn mixed_nonlinear_buckling_and_post_are_identical_with_one_two_four_and_eight_t
             &column.nodes,
             &column.tets,
             &column.prisms,
+            &column.pyramids,
             &column.raw_tets,
             infill,
             [2000.0, 0.3, 0.0],
@@ -1278,6 +1583,7 @@ fn bracket_result() -> (usize, usize, usize, f64, f64) {
         &wall_mesh.nodes,
         &wall_mesh.tets,
         &wall_mesh.prisms,
+        &wall_mesh.pyramids,
         &wall_mesh.faces,
         &wall_mesh.face_ids,
         &wall_mesh.locks,
@@ -1303,6 +1609,7 @@ fn bracket_result() -> (usize, usize, usize, f64, f64) {
         &wall_mesh.nodes,
         &wall_mesh.tets,
         &wall_mesh.prisms,
+        &wall_mesh.pyramids,
         &wall_mesh.raw_tets,
         &wall_solution.displacement,
         [2000.0, 0.3, 0.0],
@@ -1375,6 +1682,7 @@ fn prism_conditioning_sweep() {
                     &mesh.nodes,
                     &mesh.tets,
                     &mesh.prisms,
+                    &mesh.pyramids,
                     &mesh.faces,
                     &mesh.face_ids,
                     &mesh.locks,
