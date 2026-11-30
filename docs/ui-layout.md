@@ -385,7 +385,7 @@ const HELP = [
   'Import an STL file, check the size, and set the orientation in use.',
   'Filament and slicer settings. Layers are weaker than lines.',
   'Select faces on the part to add supports and loads.',
-  'Feather checks the setup, then runs the analysis.',
+  'FEAther checks the setup, then runs the analysis.',
   'Colors show the failure index. Click the part to see values.',
 ]
 const status = computed(() => {
@@ -578,7 +578,7 @@ In `ResultsStep.vue`, remove the old paragraph that starts with `Outdated:`. `St
 
 ### 7.1 Template
 
-Use the existing Feather SVG and `h1` without changing their markup. The single `.brand` is a sibling of the drawer. On desktop it appears over the top of the sidebar. On mobile it floats over the 3D view. It has no background or border in either layout.
+Use the existing FEAther SVG and `h1` without changing their markup. The single `.brand` is a sibling of the drawer. On desktop it appears over the top of the sidebar. On mobile it floats over the 3D view. It has no background or border in either layout.
 
 ```vue
 <template>
@@ -589,7 +589,7 @@ Use the existing Feather SVG and `h1` without changing their markup. The single 
         <path d="M4 20 C8 12 13 6 21 3 C19 11 13 17 6 19 Z" fill="#2747d8" />
         <path d="M4 20 L15 9" stroke="#fff" stroke-width="1.4" />
       </svg>
-      <h1>Feather</h1>
+      <h1>FEAther</h1>
     </div>
     <div
       v-if="mobile && open && !picking"
@@ -1072,7 +1072,7 @@ this.observer = new ResizeObserver(([entry]) => {
 | Area           | Required behavior                                                                                                                                                                                                      |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Landmarks      | Keep one `main`. Use `aside` for desktop steps, `nav` with `aria-label="Steps"` for the timeline, and `section aria-label="3D view"` for the viewer                                                                    |
-| Heading order  | Keep one `h1` for Feather. Use the current numbered `h2`. Step controls keep their current heading structure                                                                                                           |
+| Heading order  | Keep one `h1` for FEAther. Use the current numbered `h2`. Step controls keep their current heading structure                                                                                                           |
 | Timeline       | Each step is a native button. Only the current reachable button has `aria-current="step"`. Unreachable steps are disabled and include a reason in the accessible name                                                  |
 | Icon state     | SVG icons are decorative. The button name includes done, failed, not done, or in progress. The visible badge is `aria-hidden`                                                                                          |
 | Drawer handle  | Keep it a button with a 44 px high target, `aria-expanded`, `aria-controls`, and a changing accessible name                                                                                                            |

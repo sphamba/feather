@@ -1,6 +1,6 @@
-# Feather plan
+# FEAther plan
 
-Feather is a finite element analysis (FEA) web application for 3D printed parts. The users are enthusiasts, not engineers. The application runs fully in the browser. The user interface uses Vue. The core (mesher, solver, materials) uses Rust, compiled to WebAssembly.
+FEAther is a finite element analysis (FEA) web application for 3D printed parts. The users are enthusiasts, not engineers. The application runs fully in the browser. The user interface uses Vue. The core (mesher, solver, materials) uses Rust, compiled to WebAssembly.
 
 ## 1. Goals
 

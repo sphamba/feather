@@ -110,6 +110,7 @@ it('renders one logo, one timeline, and one current panel without an app header'
   expect(host.querySelector(':scope > header')).toBeNull()
   expect(host.querySelectorAll('.brand')).toHaveLength(1)
   expect(host.querySelectorAll('.brand h1')).toHaveLength(1)
+  expect(host.querySelector('.brand h1')!.textContent).toBe('FEAther')
   expect(host.querySelector('main.shell')).not.toBeNull()
   expect(host.querySelectorAll('.timeline')).toHaveLength(1)
   expect(host.querySelectorAll('[data-panel]')).toHaveLength(1)

@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Feather</title>
+    <title>FEAther</title>
     <script>
       window.coi = {
         coepCredentialless: () => false,
@@ -77,7 +77,7 @@
   <body>
     <div id="app-loading" class="app-loading" role="status" aria-live="polite" aria-atomic="true">
       <div class="app-loading__content">
-        <p class="app-loading__title">Loading Feather</p>
+        <p class="app-loading__title">Loading FEAther</p>
         <div class="app-loading__bar" aria-hidden="true"><span></span></div>
         <p class="app-loading__description">Loading the app</p>
       </div>
@@ -93,7 +93,7 @@
           loader.dataset.error = 'true'
           const title = loader.querySelector('.app-loading__title')
           const description = loader.querySelector('.app-loading__description')
-          if (title) title.textContent = 'Feather could not start'
+          if (title) title.textContent = 'FEAther could not start'
           if (description) {
             const reason = event?.detail ?? event?.reason ?? event?.error
             const message = reason?.message ?? reason

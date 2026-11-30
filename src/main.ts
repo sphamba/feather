@@ -7,7 +7,7 @@ let startupFailed = false
 
 const reportStartupError = (error: unknown) => {
   startupFailed = true
-  console.error('Feather startup failed', error)
+  console.error('FEAther startup failed', error)
   const message = error instanceof Error ? error.message : String(error)
   window.dispatchEvent(new CustomEvent('feather-startup-error', { detail: message }))
 }

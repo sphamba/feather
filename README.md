@@ -1,8 +1,21 @@
-# Feather
+<p align="center"><img src="public/favicon.svg" alt="FEAther logo" width="128"></p>
 
-Feather is a web application that runs fully in the browser. The user interface uses Vue. The core logic uses Rust, compiled to WebAssembly.
+# FEAther
 
-**Live demo:** <https://sphamba.github.io/feather/>
+Finite element analysis in the browser, to test 3D printed parts.
+
+FEAther is a web application that runs fully in the browser. The user interface uses Vue. The core logic uses Rust, compiled to WebAssembly.
+
+Try the [live demo](https://sphamba.github.io/feather/).
+
+## Features
+
+- Load an STL part.
+- Select the print orientation, the material, the walls and the infill.
+- Add supports and loads.
+- Make the mesh with wall prisms.
+- Solve the analysis.
+- Show the stress, the displacement and the safety factor.
 
 ## Use
 

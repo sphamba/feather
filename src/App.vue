@@ -210,7 +210,7 @@ onBeforeUnmount(() => {
           stroke-linejoin="round"
         />
       </svg>
-      <h1>Feather</h1>
+      <h1>FEAther</h1>
     </div>
     <div
       v-if="mobile && open && !picking"

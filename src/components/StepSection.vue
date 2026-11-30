@@ -32,7 +32,7 @@ const HELP = [
   'Import an STL file, check the size, and set the orientation in use.',
   'Filament and slicer settings. Layers are weaker than lines.',
   'Select faces on the part to add supports and loads.',
-  'Feather checks the setup, then runs the analysis.',
+  'FEAther checks the setup, then runs the analysis.',
   'Colors show the failure index. Click the part to see values.',
 ]
 const status = computed(() => {

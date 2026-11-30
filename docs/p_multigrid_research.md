@@ -1,4 +1,4 @@
-# p-multigrid for TET10 linear elasticity in Feather
+# p-multigrid for TET10 linear elasticity in FEAther
 
 ## Decision summary
 
@@ -285,7 +285,7 @@ Run the Lanczos/CG recurrence to estimate eigenvalues. Do not interpret an ordin
 | AMGCL                   | Degree 5, lower ratio \(1/30\), and Gershgorin estimation by default. These are not TET10 recommendations. [Source](https://amgcl.readthedocs.io/en/latest/components/relaxation.html).                                                                                                                                                  |
 | MueLu through Ifpack2   | Eigenvalue ratio 30, upper factor 1.1, and 10 power iterations in the underlying defaults. [Source](https://github.com/trilinos/Trilinos/blob/master/packages/ifpack2/src/Ifpack2_Details_Chebyshev_def.hpp#L263-L320).                                                                                                                  |
 
-For Feather, start with
+For FEAther, start with
 
 \[
 [\lambda_{\rm lo},\lambda_{\rm hi}]
@@ -309,7 +309,7 @@ Compare degree 1, 2, and 3 with 1/1 and 2/2 smoothing. Select by total solve tim
 
 The search found no source that directly compares static TET10 linear elasticity, Galerkin \(p\)-multigrid PCG, and block-Jacobi PCG at a common tolerance.
 
-| Source and problem                                                                                                                                                                         | Measurement                                                                                                                   | Why it is not a Feather prediction                                                                                |
+| Source and problem                                                                                                                                                                         | Measurement                                                                                                                   | Why it is not a FEAther prediction                                                                                |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Brown et al., \(Q_2\rightarrow Q_1\) Neo-Hookean hexahedra, degree-2 Chebyshev/Jacobi, relative natural-norm tolerance \(10^{-3}\). [Table III](https://arxiv.org/html/2204.01722v3#S5.T3) | For thicknesses 0.2 and 0.05: Cholesky coarse solve gave 8 and 52 PCG iterations; hypre gave 19 and 74; GAMG gave 12 and 105. | Finite strain and hexahedral elements. Strong geometry dependence. No matching Jacobi-PCG baseline.               |
 | Weber et al., quadratic tetrahedra in dynamic co-rotational elasticity. [Paper](https://doi.org/10.2312/vriphys.20141223)                                                                  | Gargoyle: 7 multigrid cycles versus 135 comparison CG iterations to \(10^{-3}\).                                              | Dynamic \(M+\Delta t^2K\), rediscretized levels, standalone multigrid, and unspecified comparison preconditioner. |
@@ -399,7 +399,7 @@ A lower bound for persistent factor storage is approximately
 
 for `f64` values and 32-bit indices. Add symbolic data, frontal workspace, original matrices, and solver vectors. For scale, 50 million factor entries need about 600 MB before workspace. Two hundred million entries need about 2.4 GB before workspace.
 
-These are formulas, not predictions of the fill of Feather meshes. Run symbolic factorization first. Reject the direct path if its predicted peak is unsafe. Standard 32-bit WebAssembly linear memory has a 4 GiB address limit, and browsers can impose lower allocation limits. See [MDN `WebAssembly.Memory`](https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/Memory/Memory).
+These are formulas, not predictions of the fill of FEAther meshes. Run symbolic factorization first. Reject the direct path if its predicted peak is unsafe. Standard 32-bit WebAssembly linear memory has a 4 GiB address limit, and browsers can impose lower allocation limits. See [MDN `WebAssembly.Memory`](https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/Memory/Memory).
 
 CHOLMOD and MUMPS show why efficient large direct solvers use ordering, symbolic analysis, supernodes or fronts, and parallel dense kernels: [CHOLMOD guide](https://github.com/DrTimothyAldenDavis/SuiteSparse/blob/dev/CHOLMOD/Doc/CHOLMOD_UserGuide.pdf), [MUMPS guide](https://mumps-solver.org/doc/userguide_5.9.2.pdf). These are not small pure-Rust browser dependencies.
 
@@ -407,7 +407,7 @@ CHOLMOD and MUMPS show why efficient large direct solvers use ordering, symbolic
 
 Crate status changes quickly. The following are candidates for evaluation, not unconditional recommendations.
 
-| Crate                                                                                 | Relevant capability                                                                                                                                               | Assessment for Feather                                                                                                              |
+| Crate                                                                                 | Relevant capability                                                                                                                                               | Assessment for FEAther                                                                                                              |
 | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | [`faer`](https://docs.rs/faer/latest/faer/)                                           | Rust sparse Cholesky with simplicial and supernodal methods and AMD ordering. [Cholesky API](https://docs.rs/faer/latest/faer/sparse/linalg/cholesky/index.html). | Best candidate for a small, memory-gated direct experiment. Verify browser-WASM build, peak memory, and speed on real meshes first. |
 | [`kryst`](https://github.com/tmathis720/kryst)                                        | Emerging Rust Krylov and AMG implementation, including aggregation options and near-null-space support.                                                           | Timebox an evaluation behind the coarse-solver interface. No documented browser-WASM or target TET4 validation was found.           |
@@ -449,7 +449,7 @@ A research prototype can be smaller. It can omit MPI, adaptive null-space discov
 
 ### 4.1 Cycle choice
 
-| Cycle                                               | Work pattern                                                                       | Use in Feather                                                                        |
+| Cycle                                               | Work pattern                                                                       | Use in FEAther                                                                        |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | V-cycle                                             | Visits each coarser level once. Usually the cheapest apply.                        | Use for the first version. It is also the default in common AMG libraries.            |
 | W-cycle                                             | Visits each coarser level twice. More work, sometimes better coarse-error removal. | Test only after an AMG hierarchy exists and measurements show weak coarse correction. |
@@ -563,7 +563,7 @@ The fine smoother, transfer workspaces, coarse operators, and coarse preconditio
 
 Binary32 unit roundoff is approximately \(5.96\times10^{-8}\); see the precision table in [Oo and Vogel](https://arxiv.org/html/2007.07539#S1.T1). This does not say that an `f32` preconditioner limits the final residual to that value.
 
-A mixed-precision block-Jacobi PCG study on large diffusion systems reports about 1.3x to 1.5x speedups and, in some tests, approximately 11% to 14% more iterations. See [this performance section](https://arxiv.org/html/2407.15973v3#S4.SS3). The problem and platform differ from Feather. Use this only as evidence that bandwidth gains and iteration losses must be measured together.
+A mixed-precision block-Jacobi PCG study on large diffusion systems reports about 1.3x to 1.5x speedups and, in some tests, approximately 11% to 14% more iterations. See [this performance section](https://arxiv.org/html/2407.15973v3#S4.SS3). The problem and platform differ from FEAther. Use this only as evidence that bandwidth gains and iteration losses must be measured together.
 
 **Recommendation:** postpone `f32` until the `f64` two-level solver is correct. Benchmark three forms: full `f64`, `f32` storage with `f64` arithmetic, and a primarily `f32` preconditioner with `f64` outer operations. Prefer an `f32` variant only if total time or peak memory improves without loss of robustness.
 
@@ -579,7 +579,7 @@ A mixed-precision block-Jacobi PCG study on large diffusion systems reports abou
 | Brown et al., \(Q_2\) hyperelasticity                    | 8 to 105 outer iterations in Table III, depending on coarse solver and element stretching.                                                                                    | Shows the value and sensitivity of the coarse solve. It is not a Jacobi baseline comparison. [Source](https://arxiv.org/html/2204.01722v3#S5.T3).                                                                                        |
 | AMGCL 3D elasticity tutorial                             | 197 iterations with nodal aggregation and 63 with six rigid modes. Solve time changed from 3.180 s to 1.196 s.                                                                | Supports the SA-AMG upgrade, not the first two-level speedup. [Source](https://amgcl.readthedocs.io/en/latest/tutorial/Nullspace.html).                                                                                                  |
 
-These studies do not give a defensible direct speedup forecast for Feather. The elements, supports, baselines, tolerances, and platforms differ.
+These studies do not give a defensible direct speedup forecast for FEAther. The elements, supports, baselines, tolerances, and platforms differ.
 
 ### 6.2 Cost model for local measurements
 
