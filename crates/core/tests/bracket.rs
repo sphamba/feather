@@ -348,8 +348,8 @@ fn buckling_time() {
     let result = feather_core::fem::buckling::check(
         &case.fe.nodes,
         &case.fe.tets,
-        &case.fe.faces,
-        None,
+        &[],
+        &vec![true; case.fe.tets.len()],
         1.0,
         [2000.0, 0.3, 0.0],
         &solution.matrix,

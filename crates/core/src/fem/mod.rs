@@ -6,7 +6,6 @@ pub mod element;
 pub mod geometric;
 pub mod loads;
 pub mod material;
-pub mod membrane;
 pub mod nonlinear;
 pub mod post;
 pub mod prism;
@@ -21,20 +20,6 @@ use assembly::{assemble, assemble_mixed};
 use elastic::isotropic_d;
 use loads::{Load, load_vector, mixed_load_vector};
 use supports::Supports;
-
-pub struct SkinRegions {
-    pub faces: Vec<usize>,
-    pub thickness: Vec<f64>,
-}
-
-impl SkinRegions {
-    pub fn solid() -> Self {
-        Self {
-            faces: vec![],
-            thickness: vec![],
-        }
-    }
-}
 
 #[allow(clippy::too_many_arguments)]
 pub fn solve_linear_contact(

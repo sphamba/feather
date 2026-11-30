@@ -1,10 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::PI;
 
-use feather_core::fem::elastic::core_modulus;
+use feather_core::fem::elastic::{core_material, core_modulus, isotropic_d};
 use feather_core::fem::loads::{Load, mixed_load_vector};
-use feather_core::fem::post::{Region, post_process_mixed};
+use feather_core::fem::nonlinear::{
+    NonlinearSolution, penta15_nonlinear, solve_nonlinear_mixed, tet10_nonlinear,
+};
+use feather_core::fem::post::{Region, post_process_mixed, post_process_nonlinear};
 use feather_core::fem::supports::Supports;
-use feather_core::fem::{solve_linear, solve_linear_contact_mixed, solve_linear_mixed};
+use feather_core::fem::{buckling, solve_linear, solve_linear_contact_mixed, solve_linear_mixed};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::layer::{LayerMesh, layer};
@@ -214,6 +218,41 @@ fn solve(mesh: &LayerMesh, infill: f64, load: [f64; 3]) -> Vec<f64> {
         &mut |_, _, _| {},
     )
     .unwrap()
+}
+
+fn solve_nonlinear_wall(
+    mesh: &LayerMesh,
+    infill: f64,
+    load: [f64; 3],
+    large_strain: bool,
+    plasticity: bool,
+    progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
+) -> Result<NonlinearSolution, String> {
+    solve_nonlinear_mixed(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.raw_tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        None,
+        infill,
+        [2000.0, 0.3, 0.0, 0.005, 100.0],
+        [0.0; 3],
+        &Supports {
+            fixed_faces: vec![0],
+            ..Supports::default()
+        },
+        &[Load::Force {
+            faces: vec![1],
+            f: load,
+        }],
+        true,
+        large_strain,
+        plasticity,
+        progress,
+    )
 }
 
 fn tip_average(mesh: &LayerMesh, displacement: &[f64], component: usize) -> f64 {
@@ -673,6 +712,222 @@ fn delaunay_cylinder_stress_is_measured() {
     assert!(result.ratio.is_finite());
 }
 
+#[test]
+fn mixed_mesh_ninety_degree_rigid_rotation_has_zero_stress() {
+    let mesh = wall_box([4.0, 3.0, 2.0], [1, 1, 1], 0.2);
+    let rotation = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    let displacement: Vec<_> = mesh
+        .nodes
+        .iter()
+        .flat_map(|point| {
+            (0..3).map(|i| (0..3).map(|j| rotation[i][j] * point[j]).sum::<f64>() - point[i])
+        })
+        .collect();
+    let core = core_material(2000.0, 0.3, 0.4);
+    let raw = isotropic_d(2000.0, 0.3);
+    let mut maximum_force = 0.0_f64;
+    let tet_quadrature: Vec<_> = mesh
+        .tets
+        .iter()
+        .zip(&mesh.raw_tets)
+        .map(|(tet, &raw_tet)| {
+            let positions = tet.map(|node| mesh.nodes[node as usize]);
+            let local: [f64; 30] =
+                std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
+            let element =
+                tet10_nonlinear(&positions, &local, if raw_tet { &raw } else { &core }).unwrap();
+            for &force in &element.internal_force {
+                maximum_force = maximum_force.max(force.abs());
+            }
+            element.quadrature
+        })
+        .collect();
+    let prism_quadrature: Vec<_> = mesh
+        .prisms
+        .iter()
+        .map(|prism| {
+            let positions = prism.map(|node| mesh.nodes[node as usize]);
+            let local: [f64; 45] =
+                std::array::from_fn(|i| displacement[3 * prism[i / 3] as usize + i % 3]);
+            let element = penta15_nonlinear(&positions, &local, &raw).unwrap();
+            for &force in &element.internal_force {
+                maximum_force = maximum_force.max(force.abs());
+            }
+            element.quadrature
+        })
+        .collect();
+    assert!(maximum_force < 1e-8, "force {maximum_force}");
+    let post = post_process_nonlinear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.raw_tets,
+        &displacement,
+        [2000.0, 0.3, 0.0],
+        0.4,
+        &tet_quadrature,
+        &prism_quadrature,
+    );
+    assert!(post.max_von_mises < 1e-8, "stress {}", post.max_von_mises);
+}
+
+#[test]
+fn small_load_nonlinear_wall_matches_linear_wall_and_post_materials() {
+    const INFILL: f64 = 0.4;
+    let mesh = wall_box([12.0, 3.0, 3.0], [2, 1, 1], 0.2);
+    let load = [2.0e-3, 0.0, -1.0e-3];
+    let linear = solve(&mesh, INFILL, load);
+    let nonlinear =
+        solve_nonlinear_wall(&mesh, INFILL, load, false, false, &mut |_, _, _, _| false).unwrap();
+    assert_eq!(nonlinear.load_fraction, 1.0);
+    let scale = linear
+        .iter()
+        .fold(0.0_f64, |scale, value| scale.max(value.abs()));
+    let difference = linear
+        .iter()
+        .zip(&nonlinear.contact.displacement)
+        .fold(0.0_f64, |maximum, (a, b)| maximum.max((a - b).abs()))
+        / scale;
+    assert!(
+        difference < 0.005,
+        "relative displacement error {difference}"
+    );
+
+    let linear_post = post_process_mixed(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.raw_tets,
+        &linear,
+        [2000.0, 0.3, 0.0],
+        INFILL,
+    );
+    let nonlinear_post = post_process_nonlinear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.raw_tets,
+        &nonlinear.contact.displacement,
+        [2000.0, 0.3, 0.0],
+        INFILL,
+        &nonlinear.tet_quadrature,
+        &nonlinear.prism_quadrature,
+    );
+    let stress_scale = linear_post
+        .stress_components
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |scale, value| scale.max(value.abs()));
+    for (actual, expected) in nonlinear_post
+        .stress_components
+        .iter()
+        .zip(&linear_post.stress_components)
+    {
+        for (actual, expected) in actual.iter().zip(expected) {
+            assert!((actual - expected).abs() < 0.005 * stress_scale);
+        }
+    }
+    assert!(nonlinear_post.regions.contains(&Region::Wall));
+    assert!(nonlinear_post.regions.contains(&Region::Core));
+    assert!(
+        linear_post
+            .core_stress_components
+            .iter()
+            .flatten()
+            .any(|value| value.abs() > 0.0)
+    );
+}
+
+#[test]
+fn mixed_plastic_failed_and_stopped_steps_restore_committed_history() {
+    let mesh = wall_box([12.0, 3.0, 3.0], [1, 1, 1], 0.2);
+    let run = |stop_fraction: f64| {
+        solve_nonlinear_wall(
+            &mesh,
+            0.5,
+            [1_000.0, 0.0, -400.0],
+            true,
+            true,
+            &mut |stage, _, _, p| {
+                stage.starts_with("Load step") && stop_fraction > 0.0 && p == stop_fraction
+            },
+        )
+        .unwrap()
+    };
+    let cut = run(-1.0);
+    assert!(cut.load_fraction > 0.0 && cut.load_fraction < 1.0);
+    assert!(
+        cut.prism_history
+            .iter()
+            .flatten()
+            .any(|history| history.equivalent_plastic_strain > 0.0)
+    );
+    let restored = run(cut.load_fraction);
+    assert_eq!(restored.load_fraction, cut.load_fraction);
+    assert_eq!(restored.contact.displacement, cut.contact.displacement);
+    assert_eq!(restored.tet_history, cut.tet_history);
+    assert_eq!(restored.prism_history, cut.prism_history);
+}
+
+#[test]
+fn wall_euler_column_buckling_matches_composite_theory() {
+    const L: f64 = 40.0;
+    const B: f64 = 1.0;
+    const T: f64 = 0.2;
+    const INFILL: f64 = 0.5;
+    const E: f64 = 2000.0;
+    let mesh = wall_box([L, B, B], [12, 2, 2], T);
+    let solution = solve_linear_contact_mixed(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        None,
+        &mesh.raw_tets,
+        INFILL,
+        [E, 0.3, 0.0],
+        [0.0; 3],
+        &Supports {
+            fixed_faces: vec![0],
+            ..Supports::default()
+        },
+        &[Load::Force {
+            faces: vec![1],
+            f: [-1.0, 0.0, 0.0],
+        }],
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    let result = buckling::check(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.prisms,
+        &mesh.raw_tets,
+        INFILL,
+        [E, 0.3, 0.0],
+        &solution.matrix,
+        &solution.displacement,
+        &solution.projectors,
+        1,
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    assert!(!result.factors.is_empty());
+    let core_e = core_modulus(E, INFILL);
+    let inner = B - 2.0 * T;
+    let stiffness = E * (B.powi(4) - inner.powi(4)) / 12.0 + core_e * inner.powi(4) / 12.0;
+    let theoretical = PI.powi(2) * stiffness / (4.0 * L.powi(2));
+    let actual = result.factors[0];
+    let error = (actual - theoretical).abs() / theoretical;
+    eprintln!("mixed Euler column: actual {actual:.9}, theory {theoretical:.9}, error {error:.6}");
+    assert!(
+        error < 0.05,
+        "critical load {actual} != {theoretical}, error {error}"
+    );
+}
+
 #[cfg(feature = "threads")]
 #[test]
 fn mixed_solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
@@ -711,6 +966,128 @@ fn mixed_solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
         );
         assert_eq!(parallel.1.regions, serial.1.regions);
         assert_eq!(parallel.1.max_von_mises, serial.1.max_von_mises);
+    }
+}
+
+#[cfg(feature = "threads")]
+#[test]
+fn mixed_nonlinear_buckling_and_post_are_identical_with_one_two_four_and_eight_threads() {
+    let mesh = wall_box([12.0, 3.0, 3.0], [2, 1, 1], 0.2);
+    let column = wall_box([40.0, 1.0, 1.0], [12, 2, 2], 0.2);
+    let infill = 0.4;
+    let run = || {
+        let nonlinear = solve_nonlinear_wall(
+            &mesh,
+            infill,
+            [0.02, 0.0, -0.01],
+            true,
+            false,
+            &mut |_, _, _, _| false,
+        )
+        .unwrap();
+        let post = post_process_nonlinear(
+            &mesh.nodes,
+            &mesh.tets,
+            &mesh.prisms,
+            &mesh.raw_tets,
+            &nonlinear.contact.displacement,
+            [2000.0, 0.3, 0.0],
+            infill,
+            &nonlinear.tet_quadrature,
+            &nonlinear.prism_quadrature,
+        );
+        let linear = solve_linear_contact_mixed(
+            &column.nodes,
+            &column.tets,
+            &column.prisms,
+            &column.faces,
+            &column.face_ids,
+            &column.locks,
+            None,
+            &column.raw_tets,
+            infill,
+            [2000.0, 0.3, 0.0],
+            [0.0; 3],
+            &Supports {
+                fixed_faces: vec![0],
+                ..Supports::default()
+            },
+            &[Load::Force {
+                faces: vec![1],
+                f: [-1.0, 0.0, 0.0],
+            }],
+            &mut |_, _, _, _| {},
+        )
+        .unwrap();
+        let modes = buckling::check(
+            &column.nodes,
+            &column.tets,
+            &column.prisms,
+            &column.raw_tets,
+            infill,
+            [2000.0, 0.3, 0.0],
+            &linear.matrix,
+            &linear.displacement,
+            &linear.projectors,
+            1,
+            &mut |_, _, _, _| {},
+        )
+        .unwrap();
+        (nonlinear, post, modes)
+    };
+    fn assert_solution(actual: &NonlinearSolution, expected: &NonlinearSolution) {
+        assert_eq!(actual.contact.displacement, expected.contact.displacement);
+        assert_eq!(actual.contact.matrix.values, expected.contact.matrix.values);
+        assert_eq!(actual.tet_history, expected.tet_history);
+        assert_eq!(actual.prism_history, expected.prism_history);
+        assert_eq!(actual.max_strain, expected.max_strain);
+        for (actual, expected) in actual
+            .tet_quadrature
+            .iter()
+            .flatten()
+            .chain(actual.prism_quadrature.iter().flatten())
+            .zip(
+                expected
+                    .tet_quadrature
+                    .iter()
+                    .flatten()
+                    .chain(expected.prism_quadrature.iter().flatten()),
+            )
+        {
+            assert_eq!(actual.deformation_gradient, expected.deformation_gradient);
+            assert_eq!(actual.second_piola, expected.second_piola);
+            assert_eq!(actual.cauchy, expected.cauchy);
+            assert_eq!(actual.max_principal_strain, expected.max_principal_strain);
+            assert_eq!(
+                actual.equivalent_plastic_strain,
+                expected.equivalent_plastic_strain
+            );
+        }
+    }
+    let serial = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap()
+        .install(run);
+    for threads in [2, 4, 8] {
+        let actual = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(run);
+        assert_solution(&actual.0, &serial.0);
+        assert_eq!(actual.1.stress_components, serial.1.stress_components);
+        assert_eq!(
+            actual.1.core_stress_components,
+            serial.1.core_stress_components
+        );
+        assert_eq!(
+            actual.1.deformation_gradients,
+            serial.1.deformation_gradients
+        );
+        assert_eq!(actual.1.plastic_strain, serial.1.plastic_strain);
+        assert_eq!(actual.2.factors, serial.2.factors);
+        assert_eq!(actual.2.modes, serial.2.modes);
     }
 }
 

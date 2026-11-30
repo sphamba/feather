@@ -177,8 +177,8 @@ fn check(
     let result = buckling::check(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
-        None,
+        &[],
+        &vec![true; mesh.tets.len()],
         1.0,
         MATERIAL,
         matrix,

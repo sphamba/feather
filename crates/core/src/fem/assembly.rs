@@ -253,24 +253,6 @@ pub fn assemble_mixed(
     matrix
 }
 
-pub(crate) fn assemble_membrane_tangent(
-    nodes: &[Point],
-    tets: &[[u32; 10]],
-    faces: &[[u32; 6]],
-    membrane_faces: &[usize],
-    thickness: &[f64],
-    core: &D,
-    plane_stress: &[[f64; 3]; 3],
-) -> BsrMatrix {
-    let mut matrix = assemble(nodes, tets, core);
-    let cells: Vec<_> = membrane_faces.iter().map(|&index| faces[index]).collect();
-    add_computed_elements(&mut matrix, &cells, |index| {
-        let positions = cells[index].map(|node| nodes[node as usize]);
-        crate::fem::membrane::tri6_membrane_stiffness(&positions, plane_stress, thickness[index])
-    });
-    matrix
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

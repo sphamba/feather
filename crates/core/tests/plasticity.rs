@@ -297,9 +297,9 @@ fn pl_4_large_strain_uniaxial_log_hardening_matches_curve() {
 use std::collections::BTreeMap;
 
 use feather_core::fem::loads::Load;
-use feather_core::fem::nonlinear::{NonlinearSolution, solve_nonlinear, tri6_membrane_plastic};
+use feather_core::fem::nonlinear::{NonlinearSolution, solve_nonlinear};
+use feather_core::fem::solve_linear;
 use feather_core::fem::supports::Supports;
-use feather_core::fem::{SkinRegions, solve_linear};
 use feather_core::mesh::{Lock, boundary_triangles};
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
@@ -428,7 +428,6 @@ fn solve_force_with_progress(
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,
-        &SkinRegions::solid(),
         1.0,
         [2000.0, 0.3, 0.0, yield_stress, 100.0],
         [0.0; 3],
@@ -545,7 +544,6 @@ fn sw_4_follower_load_has_one_bounded_permanent_deformation_solve_and_keeps_load
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,
-        &SkinRegions::solid(),
         1.0,
         [2000.0, 0.3, 0.0, 0.005, 100.0],
         [0.0; 3],
@@ -634,18 +632,18 @@ fn sw_4_permanent_deformation_failure_keeps_loaded_results_and_progress_never_de
     assert_eq!(completed.load_fraction, 1.0);
     assert_eq!(completed.contact.displacement, loaded.contact.displacement);
     assert_eq!(completed.tet_history, loaded.tet_history);
-    assert_eq!(completed.skin_history, loaded.skin_history);
+    assert_eq!(completed.prism_history, loaded.prism_history);
     for (actual, expected) in completed
         .tet_quadrature
         .iter()
         .flatten()
-        .chain(completed.skin_quadrature.iter().flatten())
+        .chain(completed.prism_quadrature.iter().flatten())
         .zip(
             loaded
                 .tet_quadrature
                 .iter()
                 .flatten()
-                .chain(loaded.skin_quadrature.iter().flatten()),
+                .chain(loaded.prism_quadrature.iter().flatten()),
         )
     {
         assert_eq!(actual.deformation_gradient, expected.deformation_gradient);
@@ -854,7 +852,6 @@ fn solve_with_stop_at(mesh: &TestMesh, stop_fraction: f64) -> Result<NonlinearSo
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,
-        &SkinRegions::solid(),
         1.0,
         [2000.0, 0.3, 0.0, 5.0, 100.0],
         [0.0; 3],
@@ -901,23 +898,13 @@ fn pl_7_failed_and_halved_steps_restore_committed_history() {
     assert_eq!(restored.load_fraction, cut.load_fraction);
     assert_eq!(restored.contact.displacement, cut.contact.displacement);
     assert_eq!(restored.tet_history, cut.tet_history);
-    assert_eq!(restored.skin_history, cut.skin_history);
+    assert_eq!(restored.prism_history, cut.prism_history);
 }
 
 #[cfg(feature = "threads")]
 #[test]
 fn pl_8_plastic_solve_is_identical_with_one_two_four_and_eight_threads() {
     let mesh = box_mesh();
-    let faces = mesh
-        .face_ids
-        .iter()
-        .enumerate()
-        .filter_map(|(index, &id)| (id >= 2).then_some(index))
-        .collect::<Vec<_>>();
-    let regions = SkinRegions {
-        thickness: vec![0.2; faces.len()],
-        faces,
-    };
     let run = || {
         solve_nonlinear(
             &mesh.nodes,
@@ -926,7 +913,6 @@ fn pl_8_plastic_solve_is_identical_with_one_two_four_and_eight_threads() {
             &mesh.face_ids,
             &vec![Lock::Free; mesh.nodes.len()],
             None,
-            &regions,
             0.5,
             [2000.0, 0.3, 0.0, 0.005, 100.0],
             [0.0; 3],
@@ -951,7 +937,7 @@ fn pl_8_plastic_solve_is_identical_with_one_two_four_and_eight_threads() {
             .tet_history
             .iter()
             .flatten()
-            .chain(solution.skin_history.iter().flatten())
+            .chain(solution.prism_history.iter().flatten())
         {
             values.extend(history.plastic_strain.concat());
             values.extend(history.plastic_inverse_c.concat());
@@ -961,7 +947,7 @@ fn pl_8_plastic_solve_is_identical_with_one_two_four_and_eight_threads() {
             .tet_quadrature
             .iter()
             .flatten()
-            .chain(solution.skin_quadrature.iter().flatten())
+            .chain(solution.prism_quadrature.iter().flatten())
         {
             values.extend(state.cauchy.concat());
             values.push(state.equivalent_plastic_strain);
@@ -980,7 +966,7 @@ fn pl_8_plastic_solve_is_identical_with_one_two_four_and_eight_threads() {
         .tet_history
         .iter()
         .flatten()
-        .chain(serial.skin_history.iter().flatten())
+        .chain(serial.prism_history.iter().flatten())
         .map(|history| history.equivalent_plastic_strain)
         .fold(0.0_f64, f64::max);
     eprintln!(
@@ -997,7 +983,7 @@ fn pl_8_plastic_solve_is_identical_with_one_two_four_and_eight_threads() {
         eprintln!("PL 8: {threads} threads fingerprint {hash:016x}");
         assert_eq!(actual.contact.displacement, serial.contact.displacement);
         assert_eq!(actual.tet_history, serial.tet_history);
-        assert_eq!(actual.skin_history, serial.skin_history);
+        assert_eq!(actual.prism_history, serial.prism_history);
         assert_eq!(hash, expected);
     }
 }
@@ -1149,148 +1135,4 @@ fn elastic_nonunit_jacobian_preserves_nonidentity_plastic_history() {
     assert!(j > 1.0);
     assert_eq!(response.history, history);
     assert!(response.tangent.iter().flatten().all(|v| v.is_finite()));
-}
-
-fn oriented_wall() -> [[f64; 3]; 6] {
-    let corners = [[0.1, -0.2, 0.3], [1.4, 0.3, 0.5], [-0.2, 1.1, 0.9]];
-    std::array::from_fn(|node| {
-        if node < 3 {
-            corners[node]
-        } else {
-            let a = corners[node - 3];
-            let b = corners[(node - 2) % 3];
-            std::array::from_fn(|component| 0.5 * (a[component] + b[component]))
-        }
-    })
-}
-
-fn maximum_tensor_component(values: &[[[f64; 3]; 3]]) -> f64 {
-    values
-        .iter()
-        .flatten()
-        .flatten()
-        .fold(0.0_f64, |maximum, value| maximum.max(value.abs()))
-}
-
-#[test]
-fn small_strain_plastic_oriented_wall_has_no_reference_prestress() {
-    let result = tri6_membrane_plastic(
-        &oriented_wall(),
-        &[0.0; 18],
-        law(),
-        PlasticKinematics::SmallStrain,
-        0.3,
-        [MaterialHistory::default(); 6],
-    )
-    .unwrap();
-    let force = result
-        .internal_force
-        .iter()
-        .fold(0.0_f64, |maximum, value| maximum.max(value.abs()));
-    let stress = maximum_tensor_component(
-        &result
-            .quadrature
-            .iter()
-            .map(|state| state.cauchy)
-            .collect::<Vec<_>>(),
-    );
-    eprintln!(
-        "oriented wall: maximum internal force {force:.6e}, maximum Cauchy component {stress:.6e}, max strain {:.6e}",
-        result.max_principal_strain
-    );
-    assert!(force < 1e-10, "maximum internal force {force}");
-    assert!(stress < 1e-10, "maximum Cauchy component {stress}");
-    assert!(result.max_principal_strain < 1e-12);
-}
-
-#[test]
-fn small_strain_plastic_out_of_plane_rigid_motion_has_no_linear_prestress() {
-    let wall = oriented_wall();
-    let angle = 1e-8_f64;
-    let edge: [f64; 3] = std::array::from_fn(|component| wall[1][component] - wall[0][component]);
-    let norm = edge.iter().map(|value| value * value).sum::<f64>().sqrt();
-    let axis = edge.map(|value| value / norm);
-    let (sine, cosine) = angle.sin_cos();
-    let outer: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| axis[i] * axis[j]));
-    let cross = [
-        [0.0, -axis[2], axis[1]],
-        [axis[2], 0.0, -axis[0]],
-        [-axis[1], axis[0], 0.0],
-    ];
-    let rotation: [[f64; 3]; 3] = std::array::from_fn(|i| {
-        std::array::from_fn(|j| {
-            (1.0 - cosine) * outer[i][j] + sine * cross[i][j] + if i == j { cosine } else { 0.0 }
-        })
-    });
-    let translation = [0.2, -0.1, 0.3];
-    let displacement: [f64; 18] = std::array::from_fn(|index| {
-        let node = index / 3;
-        let component = index % 3;
-        translation[component] - wall[node][component]
-            + (0..3)
-                .map(|j| rotation[component][j] * wall[node][j])
-                .sum::<f64>()
-    });
-    let result = tri6_membrane_plastic(
-        &wall,
-        &displacement,
-        law(),
-        PlasticKinematics::SmallStrain,
-        0.3,
-        [MaterialHistory::default(); 6],
-    )
-    .unwrap();
-    let force = result
-        .internal_force
-        .iter()
-        .fold(0.0_f64, |maximum, value| maximum.max(value.abs()));
-    let second_edge: [f64; 3] =
-        std::array::from_fn(|component| wall[2][component] - wall[0][component]);
-    let reference_normal = [
-        edge[1] * second_edge[2] - edge[2] * second_edge[1],
-        edge[2] * second_edge[0] - edge[0] * second_edge[2],
-        edge[0] * second_edge[1] - edge[1] * second_edge[0],
-    ];
-    let normal_norm = reference_normal
-        .iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
-    let normal = reference_normal.map(|value| value / normal_norm);
-    let e2 = [
-        normal[1] * axis[2] - normal[2] * axis[1],
-        normal[2] * axis[0] - normal[0] * axis[2],
-        normal[0] * axis[1] - normal[1] * axis[0],
-    ];
-    let frame = [axis, e2, normal];
-    let mut maximum_in_plane = 0.0_f64;
-    let mut maximum_transverse_shear = 0.0_f64;
-    for state in result.quadrature {
-        let local: [[f64; 3]; 3] = std::array::from_fn(|i| {
-            std::array::from_fn(|j| {
-                (0..3)
-                    .flat_map(|a| (0..3).map(move |b| (a, b)))
-                    .map(|(a, b)| frame[a][i] * state.cauchy[a][b] * frame[b][j])
-                    .sum()
-            })
-        });
-        for (i, j) in [(0, 0), (1, 1), (0, 1), (1, 0)] {
-            maximum_in_plane = maximum_in_plane.max(local[i][j].abs());
-        }
-        maximum_transverse_shear = maximum_transverse_shear
-            .max(local[1][2].abs())
-            .max(local[2][1].abs());
-    }
-    eprintln!(
-        "out-of-plane rigid motion: angle {angle:.1e}, maximum internal force {force:.6e}, maximum in-plane Cauchy component {maximum_in_plane:.6e}, transverse shear {maximum_transverse_shear:.6e}"
-    );
-    assert!(force < 1e-8, "maximum internal force {force}");
-    assert!(
-        maximum_in_plane < 1e-8,
-        "in-plane stress {maximum_in_plane}"
-    );
-    assert!(
-        maximum_transverse_shear < 1e-8,
-        "transverse shear must vanish to first order, got {maximum_transverse_shear}"
-    );
 }

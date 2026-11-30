@@ -750,7 +750,7 @@ pub fn load_vector(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn mixed_load_vector(
+pub fn mixed_dead_load_vector(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
@@ -766,7 +766,7 @@ pub fn mixed_load_vector(
     loads: &[Load],
 ) -> Vec<f64> {
     assert_eq!(raw_tets.len(), tets.len());
-    let mut result = load_vector(
+    let mut result = dead_load_vector(
         nodes, tets, faces, face_ids, locks, geometry, scale, 0.0, gravity, loads,
     );
     for (tet, &raw) in tets.iter().zip(raw_tets) {
@@ -791,6 +791,36 @@ pub fn mixed_load_vector(
                 result[3 * node as usize + component] += force[3 * local + component];
             }
         }
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn mixed_load_vector(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    prisms: &[[u32; 15]],
+    raw_tets: &[bool],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    scale: f64,
+    density: f64,
+    infill: f64,
+    gravity: [f64; 3],
+    loads: &[Load],
+) -> Vec<f64> {
+    let mut result = mixed_dead_load_vector(
+        nodes, tets, prisms, raw_tets, faces, face_ids, locks, geometry, scale, density, infill,
+        gravity, loads,
+    );
+    for ((value, pressure), moment) in result
+        .iter_mut()
+        .zip(follower_pressure_vector(nodes, faces, face_ids, loads, 1.0))
+        .zip(moment_vector(nodes, faces, face_ids, loads, 1.0))
+    {
+        *value += pressure + moment;
     }
     result
 }

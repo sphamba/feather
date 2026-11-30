@@ -1,29 +1,22 @@
 use std::fmt;
 use std::sync::OnceLock;
 
-use crate::fem::SkinRegions;
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::contact::{ActiveSet, ActiveSetUpdate, ContactSolution, MAX_ACTIVE_SET_STEPS};
-use crate::fem::elastic::{core_material, core_modulus, core_strength_scale, wall_material};
+use crate::fem::elastic::{core_material, core_modulus, core_strength_scale};
 use crate::fem::element::{det3, tet10_gradients};
-use crate::fem::geometric::{
-    add_element, tet10_geometric_stiffness, tri6_membrane_geometric_stiffness,
-};
+use crate::fem::geometric::{add_element, penta15_geometric_stiffness, tet10_geometric_stiffness};
 use crate::fem::loads::{
-    Load, dead_load_vector, follower_moment_vector, follower_pressure_face_tangent,
-    follower_pressure_vector, moment_face_tangent,
+    Load, follower_moment_vector, follower_pressure_face_tangent, follower_pressure_vector,
+    mixed_dead_load_vector, moment_face_tangent,
 };
 use crate::fem::material::{
-    ElastoPlastic, MaterialHistory, NeoHookean, PlasticKinematics, neo_hookean_plane_stress,
-    neo_hookean_point, plastic_plane_stress, plastic_point,
+    ElastoPlastic, MaterialHistory, NeoHookean, PlasticKinematics, neo_hookean_point, plastic_point,
 };
-use crate::fem::membrane::{
-    TRI6_MEMBRANE_POINTS, TRI6_MEMBRANE_WEIGHTS, tri6_membrane_self_weight,
-};
-use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
-use crate::fem::shape::tri6_derivatives;
+use crate::fem::prism::penta15_gradients;
+use crate::fem::quadrature::{PENTA15_POINTS, PENTA15_WEIGHTS, TET10_POINTS, TET10_WEIGHTS};
 use crate::fem::supports::{Supports, project_constraints};
-use crate::geometry::{Geometry, cross, dot, sub, unit};
+use crate::geometry::{Geometry, cross, dot, sub};
 use crate::mesh::{Lock, Point};
 use crate::par::{ColoredPtr, color_elements, for_chunks, for_chunks_mut, scatter_colored};
 use crate::solver::{log_progress, pcg, pmg::Multigrid};
@@ -32,7 +25,6 @@ use crate::solver::{log_progress, pcg, pmg::Multigrid};
 pub enum NonlinearError {
     InvalidReference { point: usize },
     InvalidDeformation { point: usize, determinant: f64 },
-    PlaneStress { point: usize },
 }
 
 impl fmt::Display for NonlinearError {
@@ -48,10 +40,6 @@ impl fmt::Display for NonlinearError {
                 f,
                 "The deformation gradient determinant is {determinant} at quadrature point {point}. It must be positive."
             ),
-            Self::PlaneStress { point } => write!(
-                f,
-                "The membrane plane-stress solve did not converge at quadrature point {point}."
-            ),
         }
     }
 }
@@ -60,7 +48,6 @@ impl std::error::Error for NonlinearError {}
 
 #[derive(Clone, Copy, Debug)]
 pub struct NonlinearQuadratureState {
-    /// For TRI6, the columns are the two in-plane tangents and the current unit normal.
     pub deformation_gradient: [[f64; 3]; 3],
     /// Second Piola-Kirchhoff stress in the global reference frame.
     pub second_piola: [[f64; 3]; 3],
@@ -70,21 +57,16 @@ pub struct NonlinearQuadratureState {
     pub equivalent_plastic_strain: f64,
 }
 
-pub struct Tet10Nonlinear {
-    pub internal_force: [f64; 30],
-    pub tangent: [[f64; 30]; 30],
-    pub quadrature: [NonlinearQuadratureState; 4],
-    pub history: [MaterialHistory; 4],
+pub struct SolidNonlinear<const Q: usize, const D: usize> {
+    pub internal_force: [f64; D],
+    pub tangent: [[f64; D]; D],
+    pub quadrature: [NonlinearQuadratureState; Q],
+    pub history: [MaterialHistory; Q],
     pub max_principal_strain: f64,
 }
 
-pub struct Tri6MembraneNonlinear {
-    pub internal_force: [f64; 18],
-    pub tangent: [[f64; 18]; 18],
-    pub quadrature: [NonlinearQuadratureState; 6],
-    pub history: [MaterialHistory; 6],
-    pub max_principal_strain: f64,
-}
+pub type Tet10Nonlinear = SolidNonlinear<4, 30>;
+pub type Penta15Nonlinear = SolidNonlinear<9, 45>;
 
 fn stress_tensor(stress: [f64; 6]) -> [[f64; 3]; 3] {
     [
@@ -124,8 +106,11 @@ fn cauchy_stress(
     cauchy
 }
 
-fn tet10_nonlinear_b(deformation: [[f64; 3]; 3], gradients: [[f64; 3]; 10]) -> [[f64; 30]; 6] {
-    let mut b = [[0.0; 30]; 6];
+fn nonlinear_b<const D: usize>(
+    deformation: [[f64; 3]; 3],
+    gradients: &[[f64; 3]],
+) -> [[f64; D]; 6] {
+    let mut b = [[0.0; D]; 6];
     for (node, gradient) in gradients.iter().enumerate() {
         for (component, deformation_row) in deformation.iter().enumerate() {
             let column = 3 * node + component;
@@ -180,197 +165,52 @@ fn green_strain(deformation: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
     })
 }
 
-pub fn tet10_nonlinear(
-    reference: &[Point; 10],
-    displacement: &[f64; 30],
-    d: &[[f64; 6]; 6],
-) -> Result<Tet10Nonlinear, NonlinearError> {
-    let mut internal_force = [0.0; 30];
-    let mut tangent = [[0.0; 30]; 30];
-    let mut quadrature = [NonlinearQuadratureState {
-        deformation_gradient: [[0.0; 3]; 3],
-        second_piola: [[0.0; 3]; 3],
-        cauchy: [[0.0; 3]; 3],
-        max_principal_strain: 0.0,
-        equivalent_plastic_strain: 0.0,
-    }; 4];
-    let mut second_piola = [[0.0; 6]; 4];
-    let mut max_principal_strain = f64::NEG_INFINITY;
+const IDENTITY_3: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-    for (point, (&natural, weight)) in TET10_POINTS.iter().zip(TET10_WEIGHTS).enumerate() {
-        let (gradients, det_j) = tet10_gradients(reference, natural);
-        if !det_j.is_finite() || det_j <= 0.0 {
-            return Err(NonlinearError::InvalidReference { point });
-        }
-        let mut deformation = [[0.0; 3]; 3];
-        for (i, row) in deformation.iter_mut().enumerate() {
-            for (j, value) in row.iter_mut().enumerate() {
-                *value = if i == j { 1.0 } else { 0.0 };
-                for node in 0..10 {
-                    *value += displacement[3 * node + i] * gradients[node][j];
-                }
-            }
-        }
-        let determinant = det3(deformation);
-        if !determinant.is_finite() || determinant <= 0.0 {
-            return Err(NonlinearError::InvalidDeformation { point, determinant });
-        }
-
-        let strain = green_strain(deformation);
-        let point_max_strain = maximum_absolute_eigenvalue(strain);
-        max_principal_strain = max_principal_strain.max(point_max_strain);
-        let mut strain = tensor_voigt(strain);
-        for value in &mut strain[3..] {
-            *value *= 2.0;
-        }
-        let stress: [f64; 6] = std::array::from_fn(|i| (0..6).map(|j| d[i][j] * strain[j]).sum());
-        let b = tet10_nonlinear_b(deformation, gradients);
-        let factor = det_j * weight;
-        for row in 0..30 {
-            internal_force[row] += factor * (0..6).map(|i| b[i][row] * stress[i]).sum::<f64>();
-            for column in 0..30 {
-                tangent[row][column] += factor
-                    * (0..6)
-                        .flat_map(|i| (0..6).map(move |j| (i, j)))
-                        .map(|(i, j)| b[i][row] * d[i][j] * b[j][column])
-                        .sum::<f64>();
-            }
-        }
-        second_piola[point] = stress;
-        let stress_tensor = stress_tensor(stress);
-        quadrature[point] = NonlinearQuadratureState {
-            deformation_gradient: deformation,
-            second_piola: stress_tensor,
-            cauchy: cauchy_stress(deformation, stress_tensor, determinant),
-            max_principal_strain: point_max_strain,
-            equivalent_plastic_strain: 0.0,
-        };
-    }
-
-    let geometric = tet10_geometric_stiffness(reference, &second_piola);
-    for row in 0..30 {
-        for column in 0..30 {
-            tangent[row][column] += geometric[row][column];
-        }
-    }
-    Ok(Tet10Nonlinear {
-        internal_force,
-        tangent,
-        quadrature,
-        history: [MaterialHistory::default(); 4],
-        max_principal_strain,
-    })
+#[derive(Clone, Copy)]
+enum SolidLaw<'a> {
+    Elastic(&'a [[f64; 6]; 6]),
+    NeoHookean(NeoHookean),
+    Plastic(ElastoPlastic, PlasticKinematics, &'a [MaterialHistory]),
 }
 
-pub fn tet10_large_strain(
-    reference: &[Point; 10],
-    displacement: &[f64; 30],
-    law: NeoHookean,
-) -> Result<Tet10Nonlinear, NonlinearError> {
-    let mut internal_force = [0.0; 30];
-    let mut tangent = [[0.0; 30]; 30];
+type Gradients<const N: usize> = fn(&[Point; N], [f64; 3]) -> ([[f64; 3]; N], f64);
+type Geometric<const N: usize, const Q: usize, const D: usize> =
+    fn(&[Point; N], &[[f64; 6]; Q]) -> [[f64; D]; D];
+
+#[allow(clippy::too_many_arguments)]
+fn solid_nonlinear<const N: usize, const Q: usize, const D: usize>(
+    reference: &[Point; N],
+    displacement: &[f64; D],
+    law: SolidLaw<'_>,
+    points: &[[f64; 3]; Q],
+    weights: &[f64; Q],
+    gradients: Gradients<N>,
+    geometric: Geometric<N, Q, D>,
+) -> Result<SolidNonlinear<Q, D>, NonlinearError> {
+    let mut internal_force = [0.0; D];
+    let mut tangent = [[0.0; D]; D];
     let mut quadrature = [NonlinearQuadratureState {
         deformation_gradient: [[0.0; 3]; 3],
         second_piola: [[0.0; 3]; 3],
         cauchy: [[0.0; 3]; 3],
         max_principal_strain: 0.0,
         equivalent_plastic_strain: 0.0,
-    }; 4];
-    let mut second_piola = [[0.0; 6]; 4];
+    }; Q];
+    let mut history = [MaterialHistory::default(); Q];
+    let mut second_piola = [[0.0; 6]; Q];
     let mut max_principal_strain = f64::NEG_INFINITY;
+    let small = matches!(law, SolidLaw::Plastic(_, PlasticKinematics::SmallStrain, _));
 
-    for (point, (&natural, weight)) in TET10_POINTS.iter().zip(TET10_WEIGHTS).enumerate() {
-        let (gradients, det_j) = tet10_gradients(reference, natural);
+    for (point, (&natural, weight)) in points.iter().zip(weights).enumerate() {
+        let (gradients, det_j) = gradients(reference, natural);
         if !det_j.is_finite() || det_j <= 0.0 {
             return Err(NonlinearError::InvalidReference { point });
         }
-        let mut deformation = [[0.0; 3]; 3];
+        let mut deformation = IDENTITY_3;
         for (i, row) in deformation.iter_mut().enumerate() {
             for (j, value) in row.iter_mut().enumerate() {
-                *value = if i == j { 1.0 } else { 0.0 };
-                for node in 0..10 {
-                    *value += displacement[3 * node + i] * gradients[node][j];
-                }
-            }
-        }
-        let determinant = det3(deformation);
-        if !determinant.is_finite() || determinant <= 0.0 {
-            return Err(NonlinearError::InvalidDeformation { point, determinant });
-        }
-
-        let strain = green_strain(deformation);
-        let point_max_strain = maximum_absolute_eigenvalue(strain);
-        max_principal_strain = max_principal_strain.max(point_max_strain);
-        let response = neo_hookean_point(deformation, law, MaterialHistory::default());
-        let stress = tensor_voigt(response.second_piola);
-        let b = tet10_nonlinear_b(deformation, gradients);
-        let factor = det_j * weight;
-        for row in 0..30 {
-            internal_force[row] += factor * (0..6).map(|i| b[i][row] * stress[i]).sum::<f64>();
-            for column in 0..30 {
-                tangent[row][column] += factor
-                    * (0..6)
-                        .flat_map(|i| (0..6).map(move |j| (i, j)))
-                        .map(|(i, j)| b[i][row] * response.tangent[i][j] * b[j][column])
-                        .sum::<f64>();
-            }
-        }
-        second_piola[point] = stress;
-        quadrature[point] = NonlinearQuadratureState {
-            deformation_gradient: deformation,
-            second_piola: response.second_piola,
-            cauchy: cauchy_stress(deformation, response.second_piola, determinant),
-            max_principal_strain: point_max_strain,
-            equivalent_plastic_strain: 0.0,
-        };
-    }
-
-    let geometric = tet10_geometric_stiffness(reference, &second_piola);
-    for row in 0..30 {
-        for column in 0..30 {
-            tangent[row][column] += geometric[row][column];
-        }
-    }
-    Ok(Tet10Nonlinear {
-        internal_force,
-        tangent,
-        quadrature,
-        history: [MaterialHistory::default(); 4],
-        max_principal_strain,
-    })
-}
-
-pub fn tet10_plastic(
-    reference: &[Point; 10],
-    displacement: &[f64; 30],
-    law: ElastoPlastic,
-    kinematics: PlasticKinematics,
-    committed: [MaterialHistory; 4],
-) -> Result<Tet10Nonlinear, NonlinearError> {
-    let mut internal_force = [0.0; 30];
-    let mut tangent = [[0.0; 30]; 30];
-    let mut quadrature = [NonlinearQuadratureState {
-        deformation_gradient: [[0.0; 3]; 3],
-        second_piola: [[0.0; 3]; 3],
-        cauchy: [[0.0; 3]; 3],
-        max_principal_strain: 0.0,
-        equivalent_plastic_strain: 0.0,
-    }; 4];
-    let mut history = committed;
-    let mut second_piola = [[0.0; 6]; 4];
-    let mut max_principal_strain = f64::NEG_INFINITY;
-    let small = kinematics == PlasticKinematics::SmallStrain;
-
-    for (point, (&natural, weight)) in TET10_POINTS.iter().zip(TET10_WEIGHTS).enumerate() {
-        let (gradients, det_j) = tet10_gradients(reference, natural);
-        if !det_j.is_finite() || det_j <= 0.0 {
-            return Err(NonlinearError::InvalidReference { point });
-        }
-        let mut deformation = [[0.0; 3]; 3];
-        for (i, row) in deformation.iter_mut().enumerate() {
-            for (j, value) in row.iter_mut().enumerate() {
-                *value = if i == j { 1.0 } else { 0.0 };
-                for node in 0..10 {
+                for node in 0..N {
                     *value += displacement[3 * node + i] * gradients[node][j];
                 }
             }
@@ -390,43 +230,78 @@ pub fn tet10_plastic(
         };
         let point_max_strain = maximum_absolute_eigenvalue(strain);
         max_principal_strain = max_principal_strain.max(point_max_strain);
-        let response = plastic_point(deformation, kinematics, law, committed[point]);
-        history[point] = response.history;
-        let stress = tensor_voigt(response.second_piola);
-        let b_deformation = if small { IDENTITY_3 } else { deformation };
-        let b = tet10_nonlinear_b(b_deformation, gradients);
+        let (stress_tensor, response_tangent, cauchy, equivalent_plastic_strain) = match law {
+            SolidLaw::Elastic(d) => {
+                let mut strain = tensor_voigt(strain);
+                for value in &mut strain[3..] {
+                    *value *= 2.0;
+                }
+                let stress: [f64; 6] =
+                    std::array::from_fn(|i| (0..6).map(|j| d[i][j] * strain[j]).sum());
+                let stress_tensor = stress_tensor(stress);
+                (
+                    stress_tensor,
+                    *d,
+                    cauchy_stress(deformation, stress_tensor, determinant),
+                    0.0,
+                )
+            }
+            SolidLaw::NeoHookean(law) => {
+                let response = neo_hookean_point(deformation, law, MaterialHistory::default());
+                (
+                    response.second_piola,
+                    response.tangent,
+                    response
+                        .kirchhoff
+                        .map(|row| row.map(|value| value / determinant)),
+                    0.0,
+                )
+            }
+            SolidLaw::Plastic(law, kinematics, committed) => {
+                let response = plastic_point(deformation, kinematics, law, committed[point]);
+                history[point] = response.history;
+                (
+                    response.second_piola,
+                    response.tangent,
+                    response
+                        .kirchhoff
+                        .map(|row| row.map(|value| value / if small { 1.0 } else { determinant })),
+                    response.history.equivalent_plastic_strain,
+                )
+            }
+        };
+        let stress = tensor_voigt(stress_tensor);
+        let b = nonlinear_b::<D>(if small { IDENTITY_3 } else { deformation }, &gradients);
         let factor = det_j * weight;
-        for row in 0..30 {
+        for row in 0..D {
             internal_force[row] += factor * (0..6).map(|i| b[i][row] * stress[i]).sum::<f64>();
-            for column in 0..30 {
+            for column in 0..D {
                 tangent[row][column] += factor
                     * (0..6)
                         .flat_map(|i| (0..6).map(move |j| (i, j)))
-                        .map(|(i, j)| b[i][row] * response.tangent[i][j] * b[j][column])
+                        .map(|(i, j)| b[i][row] * response_tangent[i][j] * b[j][column])
                         .sum::<f64>();
             }
         }
         second_piola[point] = stress;
         quadrature[point] = NonlinearQuadratureState {
             deformation_gradient: deformation,
-            second_piola: response.second_piola,
-            cauchy: response
-                .kirchhoff
-                .map(|row| row.map(|value| value / if small { 1.0 } else { determinant })),
+            second_piola: stress_tensor,
+            cauchy,
             max_principal_strain: point_max_strain,
-            equivalent_plastic_strain: response.history.equivalent_plastic_strain,
+            equivalent_plastic_strain,
         };
     }
 
     if !small {
-        let geometric = tet10_geometric_stiffness(reference, &second_piola);
-        for row in 0..30 {
-            for column in 0..30 {
+        let geometric = geometric(reference, &second_piola);
+        for row in 0..D {
+            for column in 0..D {
                 tangent[row][column] += geometric[row][column];
             }
         }
     }
-    Ok(Tet10Nonlinear {
+    Ok(SolidNonlinear {
         internal_force,
         tangent,
         quadrature,
@@ -435,540 +310,113 @@ pub fn tet10_plastic(
     })
 }
 
-const IDENTITY_3: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-
-struct Tri6Reference {
-    gradients: [[f64; 2]; 6],
-    tangents: [[f64; 3]; 2],
-    frame: [[f64; 3]; 3],
-    area: f64,
+pub fn tet10_nonlinear(
+    reference: &[Point; 10],
+    displacement: &[f64; 30],
+    d: &[[f64; 6]; 6],
+) -> Result<Tet10Nonlinear, NonlinearError> {
+    solid_nonlinear(
+        reference,
+        displacement,
+        SolidLaw::Elastic(d),
+        &TET10_POINTS,
+        &TET10_WEIGHTS,
+        tet10_gradients,
+        tet10_geometric_stiffness,
+    )
 }
 
-fn tri6_reference(positions: &[Point; 6], natural: [f64; 2]) -> Tri6Reference {
-    let derivatives = tri6_derivatives(natural[0], natural[1]);
-    let mut tangents = [[0.0; 3]; 2];
-    for (position, derivative) in positions.iter().zip(derivatives) {
-        for axis in 0..2 {
-            for component in 0..3 {
-                tangents[axis][component] += position[component] * derivative[axis];
-            }
-        }
-    }
-    let normal_vector = cross(tangents[0], tangents[1]);
-    let area = dot(normal_vector, normal_vector).sqrt();
-    if !area.is_finite() || area <= 0.0 {
-        return Tri6Reference {
-            gradients: [[0.0; 2]; 6],
-            tangents,
-            frame: [[0.0; 3]; 3],
-            area,
-        };
-    }
-    let e1 = unit(tangents[0]);
-    let normal = unit(normal_vector);
-    let e2 = cross(normal, e1);
-    let frame = [e1, e2, normal];
-    let j = [
-        [dot(tangents[0], e1), dot(tangents[1], e1)],
-        [dot(tangents[0], e2), dot(tangents[1], e2)],
-    ];
-    let determinant = j[0][0] * j[1][1] - j[0][1] * j[1][0];
-    let inverse = [
-        [j[1][1] / determinant, -j[0][1] / determinant],
-        [-j[1][0] / determinant, j[0][0] / determinant],
-    ];
-    let gradients = derivatives.map(|derivative| {
-        std::array::from_fn(|axis| {
-            inverse[0][axis] * derivative[0] + inverse[1][axis] * derivative[1]
-        })
-    });
-    Tri6Reference {
-        gradients,
-        tangents,
-        frame,
-        area,
-    }
-}
-
-fn membrane_stress_tensor(stress: [f64; 3], frame: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    let local = [
-        [stress[0], stress[2], 0.0],
-        [stress[2], stress[1], 0.0],
-        [0.0, 0.0, 0.0],
-    ];
-    std::array::from_fn(|i| {
-        std::array::from_fn(|j| {
-            (0..3)
-                .flat_map(|a| (0..3).map(move |b| (a, b)))
-                .map(|(a, b)| frame[a][i] * local[a][b] * frame[b][j])
-                .sum()
-        })
-    })
-}
-
-pub fn tri6_membrane_nonlinear(
-    reference: &[Point; 6],
-    displacement: &[f64; 18],
-    c: &[[f64; 3]; 3],
-    thickness: f64,
-) -> Result<Tri6MembraneNonlinear, NonlinearError> {
-    let mut internal_force = [0.0; 18];
-    let mut tangent = [[0.0; 18]; 18];
-    let mut quadrature = [NonlinearQuadratureState {
-        deformation_gradient: [[0.0; 3]; 3],
-        second_piola: [[0.0; 3]; 3],
-        cauchy: [[0.0; 3]; 3],
-        max_principal_strain: 0.0,
-        equivalent_plastic_strain: 0.0,
-    }; 6];
-    let mut geometric_stresses = [[0.0; 6]; 6];
-    let mut max_principal_strain = f64::NEG_INFINITY;
-
-    for (point, (&natural, weight)) in TRI6_MEMBRANE_POINTS
-        .iter()
-        .zip(TRI6_MEMBRANE_WEIGHTS)
-        .enumerate()
-    {
-        let reference_point = tri6_reference(reference, natural);
-        if !reference_point.area.is_finite() || reference_point.area <= 0.0 {
-            return Err(NonlinearError::InvalidReference { point });
-        }
-        let derivatives = tri6_derivatives(natural[0], natural[1]);
-        let mut current_tangents = reference_point.tangents;
-        for node in 0..6 {
-            for axis in 0..2 {
-                for component in 0..3 {
-                    current_tangents[axis][component] +=
-                        displacement[3 * node + component] * derivatives[node][axis];
-                }
-            }
-        }
-        let current_area = dot(
-            cross(current_tangents[0], current_tangents[1]),
-            cross(current_tangents[0], current_tangents[1]),
-        )
-        .sqrt();
-        if !current_area.is_finite() || current_area <= 0.0 {
-            return Err(NonlinearError::InvalidDeformation {
-                point,
-                determinant: current_area / reference_point.area,
-            });
-        }
-        let current_normal = unit(cross(current_tangents[0], current_tangents[1]));
-        let [e1, e2, _] = reference_point.frame;
-        let mut deformation = [
-            [e1[0], e2[0], current_normal[0]],
-            [e1[1], e2[1], current_normal[1]],
-            [e1[2], e2[2], current_normal[2]],
-        ];
-        for component in 0..3 {
-            for axis in 0..2 {
-                for node in 0..6 {
-                    deformation[component][axis] +=
-                        displacement[3 * node + component] * reference_point.gradients[node][axis];
-                }
-            }
-        }
-        let determinant = det3(deformation);
-        if !determinant.is_finite() || determinant <= 0.0 {
-            return Err(NonlinearError::InvalidDeformation { point, determinant });
-        }
-
-        let e00 = 0.5 * ((0..3).map(|i| deformation[i][0].powi(2)).sum::<f64>() - 1.0);
-        let e11 = 0.5 * ((0..3).map(|i| deformation[i][1].powi(2)).sum::<f64>() - 1.0);
-        let e01 = 0.5
-            * (0..3)
-                .map(|i| deformation[i][0] * deformation[i][1])
-                .sum::<f64>();
-        let radius = 0.5 * ((e00 - e11).powi(2) + 4.0 * e01.powi(2)).sqrt();
-        let center = 0.5 * (e00 + e11);
-        let point_max_strain = (center + radius).abs().max((center - radius).abs());
-        max_principal_strain = max_principal_strain.max(point_max_strain);
-        let strain = [e00, e11, 2.0 * e01];
-        let stress: [f64; 3] = std::array::from_fn(|i| (0..3).map(|j| c[i][j] * strain[j]).sum());
-        let mut b = [[0.0; 18]; 3];
-        for (node, &[g0, g1]) in reference_point.gradients.iter().enumerate() {
-            for (component, deformation_row) in deformation.iter().enumerate() {
-                let column = 3 * node + component;
-                b[0][column] = deformation_row[0] * g0;
-                b[1][column] = deformation_row[1] * g1;
-                b[2][column] = deformation_row[0] * g1 + deformation_row[1] * g0;
-            }
-        }
-        let factor = thickness * reference_point.area * weight;
-        for row in 0..18 {
-            internal_force[row] += factor * (0..3).map(|i| b[i][row] * stress[i]).sum::<f64>();
-            for column in 0..18 {
-                tangent[row][column] += factor
-                    * (0..3)
-                        .flat_map(|i| (0..3).map(move |j| (i, j)))
-                        .map(|(i, j)| b[i][row] * c[i][j] * b[j][column])
-                        .sum::<f64>();
-            }
-        }
-        let global_stress = membrane_stress_tensor(stress, reference_point.frame);
-        geometric_stresses[point] = tensor_voigt(global_stress);
-        let local_stress = [
-            [stress[0], stress[2], 0.0],
-            [stress[2], stress[1], 0.0],
-            [0.0, 0.0, 0.0],
-        ];
-        quadrature[point] = NonlinearQuadratureState {
-            deformation_gradient: deformation,
-            second_piola: global_stress,
-            cauchy: cauchy_stress(deformation, local_stress, determinant),
-            max_principal_strain: point_max_strain,
-            equivalent_plastic_strain: 0.0,
-        };
-    }
-
-    let geometric = tri6_membrane_geometric_stiffness(reference, &geometric_stresses, thickness);
-    for row in 0..18 {
-        for column in 0..18 {
-            tangent[row][column] += geometric[row][column];
-        }
-    }
-    Ok(Tri6MembraneNonlinear {
-        internal_force,
-        tangent,
-        quadrature,
-        history: [MaterialHistory::default(); 6],
-        max_principal_strain,
-    })
-}
-
-pub fn tri6_membrane_large_strain(
-    reference: &[Point; 6],
-    displacement: &[f64; 18],
+pub fn tet10_large_strain(
+    reference: &[Point; 10],
+    displacement: &[f64; 30],
     law: NeoHookean,
-    thickness: f64,
-) -> Result<Tri6MembraneNonlinear, NonlinearError> {
-    let mut internal_force = [0.0; 18];
-    let mut tangent = [[0.0; 18]; 18];
-    let mut quadrature = [NonlinearQuadratureState {
-        deformation_gradient: [[0.0; 3]; 3],
-        second_piola: [[0.0; 3]; 3],
-        cauchy: [[0.0; 3]; 3],
-        max_principal_strain: 0.0,
-        equivalent_plastic_strain: 0.0,
-    }; 6];
-    let mut geometric_stresses = [[0.0; 6]; 6];
-    let mut max_principal_strain = f64::NEG_INFINITY;
-
-    for (point, (&natural, weight)) in TRI6_MEMBRANE_POINTS
-        .iter()
-        .zip(TRI6_MEMBRANE_WEIGHTS)
-        .enumerate()
-    {
-        let reference_point = tri6_reference(reference, natural);
-        if !reference_point.area.is_finite() || reference_point.area <= 0.0 {
-            return Err(NonlinearError::InvalidReference { point });
-        }
-        let derivatives = tri6_derivatives(natural[0], natural[1]);
-        let mut current_tangents = reference_point.tangents;
-        for node in 0..6 {
-            for axis in 0..2 {
-                for component in 0..3 {
-                    current_tangents[axis][component] +=
-                        displacement[3 * node + component] * derivatives[node][axis];
-                }
-            }
-        }
-        let current_normal_vector = cross(current_tangents[0], current_tangents[1]);
-        let current_area = dot(current_normal_vector, current_normal_vector).sqrt();
-        if !current_area.is_finite() || current_area <= 0.0 {
-            return Err(NonlinearError::InvalidDeformation {
-                point,
-                determinant: current_area / reference_point.area,
-            });
-        }
-        let current_normal = unit(current_normal_vector);
-        let [e1, e2, _] = reference_point.frame;
-        let mut deformation = [
-            [e1[0], e2[0], current_normal[0]],
-            [e1[1], e2[1], current_normal[1]],
-            [e1[2], e2[2], current_normal[2]],
-        ];
-        for component in 0..3 {
-            for axis in 0..2 {
-                for node in 0..6 {
-                    deformation[component][axis] +=
-                        displacement[3 * node + component] * reference_point.gradients[node][axis];
-                }
-            }
-        }
-        let determinant = det3(deformation);
-        if !determinant.is_finite() || determinant <= 0.0 {
-            return Err(NonlinearError::InvalidDeformation { point, determinant });
-        }
-        let response = neo_hookean_plane_stress(deformation, law, MaterialHistory::default())
-            .map_err(|_| NonlinearError::PlaneStress { point })?;
-        deformation = std::array::from_fn(|row| {
-            std::array::from_fn(|column| {
-                deformation[row][column]
-                    * if column == 2 {
-                        response.thickness_stretch
-                    } else {
-                        1.0
-                    }
-            })
-        });
-        let determinant = det3(deformation);
-
-        let strain = green_strain(deformation);
-        let point_max_strain = maximum_absolute_eigenvalue(strain);
-        max_principal_strain = max_principal_strain.max(point_max_strain);
-        let local_stress = response.point.second_piola;
-        let stress = [local_stress[0][0], local_stress[1][1], local_stress[0][1]];
-        let mut b = [[0.0; 18]; 3];
-        for (node, &[g0, g1]) in reference_point.gradients.iter().enumerate() {
-            for (component, deformation_row) in deformation.iter().enumerate() {
-                let column = 3 * node + component;
-                b[0][column] = deformation_row[0] * g0;
-                b[1][column] = deformation_row[1] * g1;
-                b[2][column] = deformation_row[0] * g1 + deformation_row[1] * g0;
-            }
-        }
-        let factor = thickness * reference_point.area * weight;
-        for row in 0..18 {
-            internal_force[row] += factor * (0..3).map(|i| b[i][row] * stress[i]).sum::<f64>();
-            for column in 0..18 {
-                tangent[row][column] += factor
-                    * (0..3)
-                        .flat_map(|i| (0..3).map(move |j| (i, j)))
-                        .map(|(i, j)| b[i][row] * response.in_plane_tangent[i][j] * b[j][column])
-                        .sum::<f64>();
-            }
-        }
-        let global_stress = membrane_stress_tensor(stress, reference_point.frame);
-        geometric_stresses[point] = tensor_voigt(global_stress);
-        quadrature[point] = NonlinearQuadratureState {
-            deformation_gradient: deformation,
-            second_piola: global_stress,
-            cauchy: response
-                .point
-                .kirchhoff
-                .map(|row| row.map(|value| value / determinant)),
-            max_principal_strain: point_max_strain,
-            equivalent_plastic_strain: 0.0,
-        };
-    }
-
-    let geometric = tri6_membrane_geometric_stiffness(reference, &geometric_stresses, thickness);
-    for row in 0..18 {
-        for column in 0..18 {
-            tangent[row][column] += geometric[row][column];
-        }
-    }
-    Ok(Tri6MembraneNonlinear {
-        internal_force,
-        tangent,
-        quadrature,
-        history: [MaterialHistory::default(); 6],
-        max_principal_strain,
-    })
+) -> Result<Tet10Nonlinear, NonlinearError> {
+    solid_nonlinear(
+        reference,
+        displacement,
+        SolidLaw::NeoHookean(law),
+        &TET10_POINTS,
+        &TET10_WEIGHTS,
+        tet10_gradients,
+        tet10_geometric_stiffness,
+    )
 }
 
-pub fn tri6_membrane_plastic(
-    reference: &[Point; 6],
-    displacement: &[f64; 18],
+pub fn tet10_plastic(
+    reference: &[Point; 10],
+    displacement: &[f64; 30],
     law: ElastoPlastic,
     kinematics: PlasticKinematics,
-    thickness: f64,
-    committed: [MaterialHistory; 6],
-) -> Result<Tri6MembraneNonlinear, NonlinearError> {
-    let mut internal_force = [0.0; 18];
-    let mut tangent = [[0.0; 18]; 18];
-    let mut quadrature = [NonlinearQuadratureState {
-        deformation_gradient: [[0.0; 3]; 3],
-        second_piola: [[0.0; 3]; 3],
-        cauchy: [[0.0; 3]; 3],
-        max_principal_strain: 0.0,
-        equivalent_plastic_strain: 0.0,
-    }; 6];
-    let mut history = committed;
-    let mut geometric_stresses = [[0.0; 6]; 6];
-    let mut max_principal_strain = f64::NEG_INFINITY;
-    let small = kinematics == PlasticKinematics::SmallStrain;
+    committed: [MaterialHistory; 4],
+) -> Result<Tet10Nonlinear, NonlinearError> {
+    solid_nonlinear(
+        reference,
+        displacement,
+        SolidLaw::Plastic(law, kinematics, &committed),
+        &TET10_POINTS,
+        &TET10_WEIGHTS,
+        tet10_gradients,
+        tet10_geometric_stiffness,
+    )
+}
 
-    for (point, (&natural, weight)) in TRI6_MEMBRANE_POINTS
-        .iter()
-        .zip(TRI6_MEMBRANE_WEIGHTS)
-        .enumerate()
-    {
-        let reference_point = tri6_reference(reference, natural);
-        if !reference_point.area.is_finite() || reference_point.area <= 0.0 {
-            return Err(NonlinearError::InvalidReference { point });
-        }
-        let derivatives = tri6_derivatives(natural[0], natural[1]);
-        let mut current_tangents = reference_point.tangents;
-        for node in 0..6 {
-            for axis in 0..2 {
-                for component in 0..3 {
-                    current_tangents[axis][component] +=
-                        displacement[3 * node + component] * derivatives[node][axis];
-                }
-            }
-        }
-        let current_normal_vector = cross(current_tangents[0], current_tangents[1]);
-        let current_area = dot(current_normal_vector, current_normal_vector).sqrt();
-        if !current_area.is_finite() || current_area <= 0.0 {
-            return Err(NonlinearError::InvalidDeformation {
-                point,
-                determinant: current_area / reference_point.area,
-            });
-        }
-        let current_normal = unit(current_normal_vector);
-        let [e1, e2, reference_normal] = reference_point.frame;
-        let reference_orientation = [
-            [e1[0], e2[0], reference_normal[0]],
-            [e1[1], e2[1], reference_normal[1]],
-            [e1[2], e2[2], reference_normal[2]],
-        ];
-        let current_orientation = [
-            [e1[0], e2[0], current_normal[0]],
-            [e1[1], e2[1], current_normal[1]],
-            [e1[2], e2[2], current_normal[2]],
-        ];
-        let orientation = if small {
-            reference_orientation
-        } else {
-            current_orientation
-        };
-        let mut deformation = current_orientation;
-        for component in 0..3 {
-            for axis in 0..2 {
-                for node in 0..6 {
-                    deformation[component][axis] +=
-                        displacement[3 * node + component] * reference_point.gradients[node][axis];
-                }
-            }
-        }
-        let determinant = det3(deformation);
-        if !determinant.is_finite() || determinant <= 0.0 {
-            return Err(NonlinearError::InvalidDeformation { point, determinant });
-        }
-        let mut material_deformation = if small {
-            std::array::from_fn(|i| {
-                std::array::from_fn(|j| (0..3).map(|k| orientation[k][i] * deformation[k][j]).sum())
-            })
-        } else {
-            deformation
-        };
-        let response =
-            plastic_plane_stress(material_deformation, kinematics, law, committed[point])
-                .map_err(|_| NonlinearError::PlaneStress { point })?;
-        history[point] = response.point.history;
-        if small {
-            material_deformation = std::array::from_fn(|row| {
-                std::array::from_fn(|column| {
-                    material_deformation[row][column]
-                        * if column == 2 {
-                            response.thickness_stretch
-                        } else {
-                            1.0
-                        }
-                })
-            });
-        }
-        deformation = std::array::from_fn(|row| {
-            std::array::from_fn(|column| {
-                deformation[row][column]
-                    * if column == 2 {
-                        response.thickness_stretch
-                    } else {
-                        1.0
-                    }
-            })
-        });
-        let determinant = det3(deformation);
-        let strain = if small {
-            std::array::from_fn(|i| {
-                std::array::from_fn(|j| {
-                    0.5 * (material_deformation[i][j] + material_deformation[j][i])
-                        - if i == j { 1.0 } else { 0.0 }
-                })
-            })
-        } else {
-            green_strain(deformation)
-        };
-        let point_max_strain = maximum_absolute_eigenvalue(strain);
-        max_principal_strain = max_principal_strain.max(point_max_strain);
-        let local_stress = response.point.second_piola;
-        let stress = [local_stress[0][0], local_stress[1][1], local_stress[0][1]];
-        let mut b = [[0.0; 18]; 3];
-        let b_deformation = if small { orientation } else { deformation };
-        for (node, &[g0, g1]) in reference_point.gradients.iter().enumerate() {
-            for (component, deformation_row) in b_deformation.iter().enumerate() {
-                let column = 3 * node + component;
-                b[0][column] = deformation_row[0] * g0;
-                b[1][column] = deformation_row[1] * g1;
-                b[2][column] = deformation_row[0] * g1 + deformation_row[1] * g0;
-            }
-        }
-        let factor = thickness * reference_point.area * weight;
-        for row in 0..18 {
-            internal_force[row] += factor * (0..3).map(|i| b[i][row] * stress[i]).sum::<f64>();
-            for column in 0..18 {
-                tangent[row][column] += factor
-                    * (0..3)
-                        .flat_map(|i| (0..3).map(move |j| (i, j)))
-                        .map(|(i, j)| b[i][row] * response.in_plane_tangent[i][j] * b[j][column])
-                        .sum::<f64>();
-            }
-        }
-        let output_frame = orientation;
-        let global_stress = membrane_stress_tensor(stress, output_frame);
-        geometric_stresses[point] = tensor_voigt(global_stress);
-        let global_kirchhoff = if small {
-            std::array::from_fn(|i| {
-                std::array::from_fn(|j| {
-                    (0..3)
-                        .flat_map(|a| (0..3).map(move |b| (a, b)))
-                        .map(|(a, b)| {
-                            orientation[a][i] * response.point.kirchhoff[a][b] * orientation[b][j]
-                        })
-                        .sum()
-                })
-            })
-        } else {
-            response.point.kirchhoff
-        };
-        quadrature[point] = NonlinearQuadratureState {
-            deformation_gradient: deformation,
-            second_piola: global_stress,
-            cauchy: global_kirchhoff
-                .map(|row| row.map(|value| value / if small { 1.0 } else { determinant })),
-            max_principal_strain: point_max_strain,
-            equivalent_plastic_strain: response.point.history.equivalent_plastic_strain,
-        };
-    }
+pub fn penta15_nonlinear(
+    reference: &[Point; 15],
+    displacement: &[f64; 45],
+    d: &[[f64; 6]; 6],
+) -> Result<Penta15Nonlinear, NonlinearError> {
+    solid_nonlinear(
+        reference,
+        displacement,
+        SolidLaw::Elastic(d),
+        &PENTA15_POINTS,
+        &PENTA15_WEIGHTS,
+        penta15_gradients,
+        penta15_geometric_stiffness,
+    )
+}
 
-    if !small {
-        let geometric =
-            tri6_membrane_geometric_stiffness(reference, &geometric_stresses, thickness);
-        for row in 0..18 {
-            for column in 0..18 {
-                tangent[row][column] += geometric[row][column];
-            }
-        }
-    }
-    Ok(Tri6MembraneNonlinear {
-        internal_force,
-        tangent,
-        quadrature,
-        history,
-        max_principal_strain,
-    })
+pub fn penta15_large_strain(
+    reference: &[Point; 15],
+    displacement: &[f64; 45],
+    law: NeoHookean,
+) -> Result<Penta15Nonlinear, NonlinearError> {
+    solid_nonlinear(
+        reference,
+        displacement,
+        SolidLaw::NeoHookean(law),
+        &PENTA15_POINTS,
+        &PENTA15_WEIGHTS,
+        penta15_gradients,
+        penta15_geometric_stiffness,
+    )
+}
+
+pub fn penta15_plastic(
+    reference: &[Point; 15],
+    displacement: &[f64; 45],
+    law: ElastoPlastic,
+    kinematics: PlasticKinematics,
+    committed: [MaterialHistory; 9],
+) -> Result<Penta15Nonlinear, NonlinearError> {
+    solid_nonlinear(
+        reference,
+        displacement,
+        SolidLaw::Plastic(law, kinematics, &committed),
+        &PENTA15_POINTS,
+        &PENTA15_WEIGHTS,
+        penta15_gradients,
+        penta15_geometric_stiffness,
+    )
 }
 
 pub struct NonlinearSolution {
     pub contact: ContactSolution,
     pub permanent_displacement: Option<Vec<f64>>,
     pub tet_quadrature: Vec<[NonlinearQuadratureState; 4]>,
-    pub skin_quadrature: Vec<[NonlinearQuadratureState; 6]>,
+    pub prism_quadrature: Vec<[NonlinearQuadratureState; 9]>,
     pub tet_history: Vec<[MaterialHistory; 4]>,
-    pub skin_history: Vec<[MaterialHistory; 6]>,
+    pub prism_history: Vec<[MaterialHistory; 9]>,
     pub load_fraction: f64,
     pub max_strain: f64,
     pub note: Option<String>,
@@ -980,9 +428,9 @@ struct NonlinearAssembly {
     preconditioner_matrix: Option<BsrMatrix>,
     internal_force: Vec<f64>,
     tet_quadrature: Vec<[NonlinearQuadratureState; 4]>,
-    skin_quadrature: Vec<[NonlinearQuadratureState; 6]>,
+    prism_quadrature: Vec<[NonlinearQuadratureState; 9]>,
     tet_history: Vec<[MaterialHistory; 4]>,
-    skin_history: Vec<[MaterialHistory; 6]>,
+    prism_history: Vec<[MaterialHistory; 9]>,
     max_strain: f64,
 }
 
@@ -1000,55 +448,94 @@ fn deformed_nodes(nodes: &[Point], displacement: &[f64]) -> Vec<Point> {
 }
 
 fn plastic_laws(material: [f64; 5], infill: f64) -> (ElastoPlastic, ElastoPlastic) {
-    let core_modulus = core_modulus(material[0], infill);
-    let wall_scale = 1.0 - core_modulus / material[0];
     (
         ElastoPlastic {
-            young: core_modulus,
+            young: core_modulus(material[0], infill),
             poisson: material[1],
             yield_stress: material[3] * core_strength_scale(infill),
             hardening: material[4],
         },
         ElastoPlastic {
-            young: material[0] - core_modulus,
+            young: material[0],
             poisson: material[1],
-            yield_stress: material[3] * wall_scale,
-            hardening: material[4] * wall_scale,
+            yield_stress: material[3],
+            hardening: material[4],
         },
     )
+}
+
+fn scatter_solid<const N: usize, const Q: usize, const D: usize>(
+    cells: &[[u32; N]],
+    elements: &[SolidNonlinear<Q, D>],
+    row_offsets: &[usize],
+    columns: &[usize],
+    matrix_values: ColoredPtr<[[f64; 3]; 3]>,
+    internal_force: ColoredPtr<f64>,
+) {
+    // SAFETY: A color has no shared nodes and colors run serially. Concurrent
+    // elements therefore write disjoint force entries and matrix blocks.
+    scatter_colored(&color_elements(cells), |index| {
+        let index = index as usize;
+        let cell = &cells[index];
+        let element = &elements[index];
+        for (local_node, &node) in cell.iter().enumerate() {
+            for component in 0..3 {
+                unsafe {
+                    *internal_force.add(3 * node as usize + component) +=
+                        element.internal_force[3 * local_node + component];
+                }
+            }
+        }
+        for (local_row, &row) in cell.iter().enumerate() {
+            let row = row as usize;
+            let start = row_offsets[row];
+            let end = row_offsets[row + 1];
+            for (local_column, &column) in cell.iter().enumerate() {
+                let column = column as usize;
+                let offset = start + columns[start..end].binary_search(&column).unwrap();
+                let block = unsafe { &mut *matrix_values.add(offset) };
+                for i in 0..3 {
+                    for j in 0..3 {
+                        block[i][j] += element.tangent[3 * local_row + i][3 * local_column + j];
+                    }
+                }
+            }
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
 fn assemble_nonlinear(
     nodes: &[Point],
     tets: &[[u32; 10]],
+    prisms: &[[u32; 15]],
+    raw_tets: &[bool],
     faces: &[[u32; 6]],
     face_ids: &[u32],
-    regions: &SkinRegions,
     infill: f64,
     material: [f64; 5],
     large_rotation: bool,
     large_strain: bool,
     plasticity: bool,
     committed_tet: &[[MaterialHistory; 4]],
-    committed_skin: &[[MaterialHistory; 6]],
+    committed_prism: &[[MaterialHistory; 9]],
     loads: &[Load],
     load_fraction: f64,
     displacement: &[f64],
 ) -> Result<NonlinearAssembly, String> {
+    assert_eq!(raw_tets.len(), tets.len());
     let current = deformed_nodes(nodes, displacement);
     let core = core_material(material[0], material[1], infill);
-    let skin = wall_material(material[0], material[1], infill);
-    let core_modulus = core_modulus(material[0], infill);
+    let raw = crate::fem::elastic::isotropic_d(material[0], material[1]);
     let core_law = NeoHookean {
-        young: core_modulus,
+        young: core_modulus(material[0], infill),
         poisson: material[1],
     };
-    let skin_law = NeoHookean {
-        young: material[0] - core_modulus,
+    let raw_law = NeoHookean {
+        young: material[0],
         poisson: material[1],
     };
-    let (core_plastic, skin_plastic) = plastic_laws(material, infill);
+    let (core_plastic, raw_plastic) = plastic_laws(material, infill);
     let kinematics = if large_strain {
         PlasticKinematics::Multiplicative
     } else if large_rotation {
@@ -1057,34 +544,46 @@ fn assemble_nonlinear(
         PlasticKinematics::SmallStrain
     };
     let mut assembly = NonlinearAssembly {
-        matrix: BsrMatrix::pattern(nodes.len(), tets),
+        matrix: BsrMatrix::mixed_pattern(nodes.len(), tets, prisms),
         preconditioner_matrix: None,
         internal_force: vec![0.0; displacement.len()],
         tet_quadrature: Vec::new(),
-        skin_quadrature: Vec::new(),
+        prism_quadrature: Vec::new(),
         tet_history: Vec::new(),
-        skin_history: Vec::new(),
+        prism_history: Vec::new(),
         max_strain: 0.0,
     };
     let tet_elements: Vec<_> = (0..tets.len()).map(|_| OnceLock::new()).collect();
     for_chunks(tets.len(), 4096, |range| {
         for index in range {
             let tet = &tets[index];
-            let reference: [Point; 10] = std::array::from_fn(|i| nodes[tet[i] as usize]);
+            let reference = tet.map(|node| nodes[node as usize]);
             let local: [f64; 30] =
                 std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
             let element = if plasticity {
                 tet10_plastic(
                     &reference,
                     &local,
-                    core_plastic,
+                    if raw_tets[index] {
+                        raw_plastic
+                    } else {
+                        core_plastic
+                    },
                     kinematics,
                     committed_tet[index],
                 )
             } else if large_strain {
-                tet10_large_strain(&reference, &local, core_law)
+                tet10_large_strain(
+                    &reference,
+                    &local,
+                    if raw_tets[index] { raw_law } else { core_law },
+                )
             } else {
-                tet10_nonlinear(&reference, &local, &core)
+                tet10_nonlinear(
+                    &reference,
+                    &local,
+                    if raw_tets[index] { &raw } else { &core },
+                )
             }
             .map_err(|error| error.to_string());
             assert!(tet_elements[index].set(element).is_ok());
@@ -1094,125 +593,71 @@ fn assemble_nonlinear(
         .into_iter()
         .map(|element| element.into_inner().unwrap())
         .collect::<Result<Vec<Tet10Nonlinear>, String>>()?;
-
-    let skin_elements: Vec<_> = (0..regions.faces.len()).map(|_| OnceLock::new()).collect();
-    for_chunks(regions.faces.len(), 4096, |range| {
-        for skin_index in range {
-            let face = &faces[regions.faces[skin_index]];
-            let reference: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-            let local: [f64; 18] =
-                std::array::from_fn(|i| displacement[3 * face[i / 3] as usize + i % 3]);
+    let prism_elements: Vec<_> = (0..prisms.len()).map(|_| OnceLock::new()).collect();
+    for_chunks(prisms.len(), 4096, |range| {
+        for index in range {
+            let prism = &prisms[index];
+            let reference = prism.map(|node| nodes[node as usize]);
+            let local: [f64; 45] =
+                std::array::from_fn(|i| displacement[3 * prism[i / 3] as usize + i % 3]);
             let element = if plasticity {
-                tri6_membrane_plastic(
+                penta15_plastic(
                     &reference,
                     &local,
-                    skin_plastic,
+                    raw_plastic,
                     kinematics,
-                    regions.thickness[skin_index],
-                    committed_skin[skin_index],
+                    committed_prism[index],
                 )
             } else if large_strain {
-                tri6_membrane_large_strain(
-                    &reference,
-                    &local,
-                    skin_law,
-                    regions.thickness[skin_index],
-                )
+                penta15_large_strain(&reference, &local, raw_law)
             } else {
-                tri6_membrane_nonlinear(&reference, &local, &skin, regions.thickness[skin_index])
+                penta15_nonlinear(&reference, &local, &raw)
             }
             .map_err(|error| error.to_string());
-            assert!(skin_elements[skin_index].set(element).is_ok());
+            assert!(prism_elements[index].set(element).is_ok());
         }
     });
-    let skin_elements = skin_elements
+    let prism_elements = prism_elements
         .into_iter()
         .map(|element| element.into_inner().unwrap())
-        .collect::<Result<Vec<Tri6MembraneNonlinear>, String>>()?;
+        .collect::<Result<Vec<Penta15Nonlinear>, String>>()?;
 
     let row_offsets = &assembly.matrix.row_offsets;
     let columns = &assembly.matrix.columns;
     let matrix_values = ColoredPtr::from_slice(&mut assembly.matrix.values);
     let internal_force = ColoredPtr::from_slice(&mut assembly.internal_force);
-    let tet_colors = color_elements(tets);
-    // SAFETY: A color has no shared tet nodes. Colors run serially, so force
-    // entries and matrix blocks written by concurrent tets are disjoint.
-    scatter_colored(&tet_colors, |index| {
-        let index = index as usize;
-        let tet = &tets[index];
-        let element = &tet_elements[index];
-        for (local_node, &node) in tet.iter().enumerate() {
-            for component in 0..3 {
-                unsafe {
-                    *internal_force.add(3 * node as usize + component) +=
-                        element.internal_force[3 * local_node + component];
-                }
-            }
-        }
-        for (local_row, &row) in tet.iter().enumerate() {
-            let row = row as usize;
-            let start = row_offsets[row];
-            let end = row_offsets[row + 1];
-            for (local_column, &column) in tet.iter().enumerate() {
-                let column = column as usize;
-                let offset = start + columns[start..end].binary_search(&column).unwrap();
-                let block = unsafe { &mut *matrix_values.add(offset) };
-                for i in 0..3 {
-                    for j in 0..3 {
-                        block[i][j] += element.tangent[3 * local_row + i][3 * local_column + j];
-                    }
-                }
-            }
-        }
-    });
-    let skin_cells: Vec<_> = regions.faces.iter().map(|&index| faces[index]).collect();
-    let skin_colors = color_elements(&skin_cells);
-    // SAFETY: A color has no shared face nodes. Colors run serially and follow
-    // the tet colors, so all concurrent force and matrix writes are disjoint.
-    scatter_colored(&skin_colors, |skin_index| {
-        let skin_index = skin_index as usize;
-        let face = &skin_cells[skin_index];
-        let element = &skin_elements[skin_index];
-        for (local_node, &node) in face.iter().enumerate() {
-            for component in 0..3 {
-                unsafe {
-                    *internal_force.add(3 * node as usize + component) +=
-                        element.internal_force[3 * local_node + component];
-                }
-            }
-        }
-        for (local_row, &row) in face.iter().enumerate() {
-            let row = row as usize;
-            let start = row_offsets[row];
-            let end = row_offsets[row + 1];
-            for (local_column, &column) in face.iter().enumerate() {
-                let column = column as usize;
-                let offset = start + columns[start..end].binary_search(&column).unwrap();
-                let block = unsafe { &mut *matrix_values.add(offset) };
-                for i in 0..3 {
-                    for j in 0..3 {
-                        block[i][j] += element.tangent[3 * local_row + i][3 * local_column + j];
-                    }
-                }
-            }
-        }
-    });
+    scatter_solid(
+        tets,
+        &tet_elements,
+        row_offsets,
+        columns,
+        matrix_values,
+        internal_force,
+    );
+    scatter_solid(
+        prisms,
+        &prism_elements,
+        row_offsets,
+        columns,
+        matrix_values,
+        internal_force,
+    );
     for element in &tet_elements {
         assembly.max_strain = assembly.max_strain.max(element.max_principal_strain.abs());
     }
-    for element in &skin_elements {
+    for element in &prism_elements {
         assembly.max_strain = assembly.max_strain.max(element.max_principal_strain.abs());
     }
     assembly.tet_quadrature = tet_elements
         .iter()
         .map(|element| element.quadrature)
         .collect();
-    assembly.skin_quadrature = skin_elements
+    assembly.prism_quadrature = prism_elements
         .iter()
         .map(|element| element.quadrature)
         .collect();
     assembly.tet_history = tet_elements.iter().map(|element| element.history).collect();
-    assembly.skin_history = skin_elements
+    assembly.prism_history = prism_elements
         .iter()
         .map(|element| element.history)
         .collect();
@@ -1320,7 +765,6 @@ pub fn solve_nonlinear(
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
-    regions: &SkinRegions,
     infill: f64,
     material: [f64; 5],
     gravity: [f64; 3],
@@ -1331,27 +775,61 @@ pub fn solve_nonlinear(
     plasticity: bool,
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
 ) -> Result<NonlinearSolution, String> {
-    assert_eq!(regions.thickness.len(), regions.faces.len());
-    let mut dead = dead_load_vector(
+    solve_nonlinear_mixed(
         nodes,
         tets,
+        &[],
+        &vec![false; tets.len()],
+        faces,
+        face_ids,
+        locks,
+        geometry,
+        infill,
+        material,
+        gravity,
+        supports,
+        loads,
+        large_rotation,
+        large_strain,
+        plasticity,
+        progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn solve_nonlinear_mixed(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    prisms: &[[u32; 15]],
+    raw_tets: &[bool],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    infill: f64,
+    material: [f64; 5],
+    gravity: [f64; 3],
+    supports: &Supports,
+    loads: &[Load],
+    large_rotation: bool,
+    large_strain: bool,
+    plasticity: bool,
+    progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
+) -> Result<NonlinearSolution, String> {
+    let dead = mixed_dead_load_vector(
+        nodes,
+        tets,
+        prisms,
+        raw_tets,
         faces,
         face_ids,
         locks,
         geometry,
         1.0,
-        material[2] * infill,
+        material[2],
+        infill,
         gravity,
         loads,
-    );
-    tri6_membrane_self_weight(
-        nodes,
-        faces,
-        &regions.faces,
-        &regions.thickness,
-        material[2] * (1.0 - infill),
-        gravity,
-        &mut dead,
     );
     let diagonal = {
         let mut low = [f64::INFINITY; 3];
@@ -1462,30 +940,22 @@ pub fn solve_nonlinear(
             }
             if permanent && !large_rotation && !large_strain && supports.lift_faces.is_empty() {
                 let mut loaded = loaded.take().unwrap();
-                let matrix = if regions.faces.is_empty() {
-                    BsrMatrix::assemble(
-                        nodes,
-                        tets,
-                        &core_material(material[0], material[1], infill),
-                    )
-                } else {
-                    crate::fem::assembly::assemble_membrane_tangent(
-                        nodes,
-                        tets,
-                        faces,
-                        &regions.faces,
-                        &regions.thickness,
-                        &core_material(material[0], material[1], infill),
-                        &wall_material(material[0], material[1], infill),
-                    )
-                };
+                let matrix = crate::fem::assembly::assemble_mixed(
+                    nodes,
+                    tets,
+                    prisms,
+                    raw_tets,
+                    infill,
+                    [material[0], material[1]],
+                );
                 let external = dead
                     .iter()
                     .map(|value| loaded.load_fraction * value)
                     .collect::<Vec<_>>();
-                let linear = crate::fem::contact::solve(
+                let linear = crate::fem::contact::solve_mixed(
                     nodes,
                     tets,
+                    prisms,
                     faces,
                     face_ids,
                     locks,
@@ -1544,12 +1014,12 @@ pub fn solve_nonlinear(
                     |solution| solution.tet_history.clone(),
                 )
             };
-            let committed_skin = if permanent {
-                loaded.as_ref().unwrap().skin_history.clone()
+            let committed_prism = if permanent {
+                loaded.as_ref().unwrap().prism_history.clone()
             } else {
                 cached.as_ref().map_or_else(
-                    || vec![[MaterialHistory::default(); 6]; regions.faces.len()],
-                    |solution| solution.skin_history.clone(),
+                    || vec![[MaterialHistory::default(); 9]; prisms.len()],
+                    |solution| solution.prism_history.clone(),
                 )
             };
             let active = cached
@@ -1606,16 +1076,17 @@ pub fn solve_nonlinear(
                             let assembly = assemble_nonlinear(
                                 nodes,
                                 tets,
+                                prisms,
+                                raw_tets,
                                 faces,
                                 face_ids,
-                                regions,
                                 infill,
                                 material,
                                 large_rotation,
                                 large_strain,
                                 plasticity,
                                 &committed_tet,
-                                &committed_skin,
+                                &committed_prism,
                                 loads,
                                 target,
                                 &displacement,
@@ -1724,7 +1195,7 @@ pub fn solve_nonlinear(
                                 .as_ref()
                                 .unwrap_or(&assembly.matrix);
                             let mut preconditioner =
-                                Multigrid::new(solver_matrix, tets, &projectors)?;
+                                Multigrid::new_mixed(solver_matrix, tets, prisms, &projectors)?;
                             let tolerance = tolerance.max(1e-8);
                             let mut correction_progress = |iteration, residual, p| {
                                 let newton_p =
@@ -1838,9 +1309,9 @@ pub fn solve_nonlinear(
                         },
                         permanent_displacement: None,
                         tet_quadrature: assembly.tet_quadrature,
-                        skin_quadrature: assembly.skin_quadrature,
+                        prism_quadrature: assembly.prism_quadrature,
                         tet_history: assembly.tet_history,
-                        skin_history: assembly.skin_history,
+                        prism_history: assembly.prism_history,
                         load_fraction,
                         max_strain: assembly.max_strain,
                         note: None,
@@ -1975,426 +1446,218 @@ pub fn solve_nonlinear(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fem::elastic::{isotropic_d, plane_stress};
+    use crate::fem::elastic::isotropic_d;
 
-    const TET_EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
     const ROTATION: [[f64; 3]; 3] = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
 
-    #[test]
-    fn wall_yield_and_hardening_share_the_membrane_scale() {
-        use crate::fem::material::radial_return;
-
-        let material = [2000.0, 0.3, 0.0, 20.0, 400.0];
-        let infill = 0.5;
-        let wall_scale = 1.0 - core_modulus(material[0], infill) / material[0];
-        let (core, wall) = plastic_laws(material, infill);
-        assert_eq!(core.hardening, material[4]);
-        assert!((wall.hardening - material[4] * wall_scale).abs() < 1e-12);
-        assert!((wall.yield_stress - material[3] * wall_scale).abs() < 1e-12);
-        assert!((wall.young - material[0] * wall_scale).abs() < 1e-12);
-        let trial = [[30.0, 0.0, 0.0], [0.0, -15.0, 0.0], [0.0, 0.0, -15.0]];
-        let shear = wall.young / (2.0 * (1.0 + wall.poisson));
-        let equivalent = 0.02;
-        let returned = radial_return(trial, shear, wall.yield_stress, wall.hardening, equivalent);
-        let updated_q = (1.5
-            * returned
-                .deviatoric
-                .iter()
-                .flatten()
-                .map(|v| v * v)
-                .sum::<f64>())
-        .sqrt();
-        let expected = wall.yield_stress + wall.hardening * (equivalent + returned.increment);
-        eprintln!(
-            "wall/core scaling: wall scale {wall_scale:.12}, core H {}, wall H {}, wall return q {updated_q:.12}, hardening curve {expected:.12}",
-            core.hardening, wall.hardening
-        );
-        assert!(returned.increment > 0.0);
-        assert!((updated_q - expected).abs() < 1e-10);
-    }
-
-    fn tet10() -> [Point; 10] {
-        let corners = [
-            [0.1, -0.2, 0.3],
-            [1.4, -0.1, 0.2],
-            [0.0, 1.3, 0.4],
-            [0.2, 0.0, 1.5],
-        ];
-        std::array::from_fn(|node| {
-            if node < 4 {
-                corners[node]
-            } else {
-                let [a, b] = TET_EDGES[node - 4];
-                std::array::from_fn(|i| {
-                    0.5 * (corners[a][i] + corners[b][i])
-                        + if node == 5 && i == 2 { 0.04 } else { 0.0 }
-                })
+    fn prism() -> [Point; 15] {
+        let outer = [[0.1, -0.2, 0.3], [0.0, 1.4, 0.5], [1.7, 0.1, 0.0]];
+        let inner = outer.map(|point| [point[0] + 0.08, point[1] - 0.04, point[2] + 0.35]);
+        let mut positions = [[0.0; 3]; 15];
+        for face in 0..2 {
+            let corners = if face == 0 { outer } else { inner };
+            for i in 0..3 {
+                positions[i + 3 * face] = corners[i];
+                positions[i + 6 + 3 * face] = std::array::from_fn(|component| {
+                    0.5 * (corners[i][component] + corners[(i + 1) % 3][component])
+                });
             }
-        })
+        }
+        for i in 0..3 {
+            positions[i + 12] =
+                std::array::from_fn(|component| 0.5 * (outer[i][component] + inner[i][component]));
+        }
+        positions
     }
 
-    fn cube_tets() -> [[Point; 10]; 6] {
-        let nodes: [Point; 8] = std::array::from_fn(|node| {
-            [
-                (node & 1) as f64,
-                ((node >> 1) & 1) as f64,
-                ((node >> 2) & 1) as f64,
-            ]
-        });
-        let tets = [
-            [0, 1, 3, 7],
-            [0, 3, 2, 7],
-            [0, 2, 6, 7],
-            [0, 6, 4, 7],
-            [0, 4, 5, 7],
-            [0, 5, 1, 7],
-        ];
-        tets.map(|tet| {
-            std::array::from_fn(|node| {
-                if node < 4 {
-                    nodes[tet[node]]
-                } else {
-                    let [a, b] = TET_EDGES[node - 4];
-                    std::array::from_fn(|i| 0.5 * (nodes[tet[a]][i] + nodes[tet[b]][i]))
-                }
-            })
-        })
-    }
-
-    fn tri6() -> [Point; 6] {
-        let corners = [[0.1, -0.2, 0.3], [1.7, 0.1, 0.0], [0.0, 1.4, 0.5]];
-        std::array::from_fn(|node| {
-            if node < 3 {
-                corners[node]
-            } else {
-                let a = corners[node - 3];
-                let b = corners[(node - 2) % 3];
-                std::array::from_fn(|i| {
-                    0.5 * (a[i] + b[i]) + if node == 4 && i == 2 { -0.03 } else { 0.0 }
-                })
-            }
-        })
-    }
-
-    fn rigid_displacement<const N: usize>(positions: &[Point]) -> [f64; N] {
-        let translation = [0.3, -0.7, 0.2];
+    fn displacement<const D: usize>(positions: &[Point], deformation: [[f64; 3]; 3]) -> [f64; D] {
         std::array::from_fn(|index| {
             let node = index / 3;
             let component = index % 3;
-            translation[component] - positions[node][component]
-                + (0..3)
-                    .map(|j| ROTATION[component][j] * positions[node][j])
-                    .sum::<f64>()
+            (0..3)
+                .map(|j| deformation[component][j] * positions[node][j])
+                .sum::<f64>()
+                - positions[node][component]
         })
     }
 
-    fn assert_small(values: &[f64], tolerance: f64) {
-        assert!(
-            values.iter().all(|value| value.abs() < tolerance),
-            "maximum = {}",
-            values.iter().fold(0.0_f64, |a, b| a.max(b.abs()))
-        );
-    }
-
     #[test]
-    fn tet10_ninety_degree_rotation_has_no_stress_or_internal_force() {
-        let d = isotropic_d(2100.0, 0.28);
-        for positions in cube_tets() {
-            let displacement = rigid_displacement(&positions);
-            let result = tet10_nonlinear(&positions, &displacement, &d).unwrap();
-            assert_small(&result.internal_force, 1e-9);
+    fn penta15_ninety_degree_rotation_has_no_stress_or_internal_force() {
+        let positions = prism();
+        let displacement = displacement::<45>(&positions, ROTATION);
+        for result in [
+            penta15_nonlinear(&positions, &displacement, &isotropic_d(2100.0, 0.28)).unwrap(),
+            penta15_large_strain(
+                &positions,
+                &displacement,
+                NeoHookean {
+                    young: 2100.0,
+                    poisson: 0.28,
+                },
+            )
+            .unwrap(),
+        ] {
+            assert!(result.internal_force.iter().all(|value| value.abs() < 1e-9));
             assert!(result.max_principal_strain.abs() < 1e-12);
             for state in result.quadrature {
-                assert_small(&state.second_piola.concat(), 1e-9);
-                assert_small(&state.cauchy.concat(), 1e-9);
-                assert!((det3(state.deformation_gradient) - 1.0).abs() < 1e-12);
+                assert!(
+                    state
+                        .second_piola
+                        .concat()
+                        .iter()
+                        .all(|value| value.abs() < 1e-9)
+                );
+                assert!(state.cauchy.concat().iter().all(|value| value.abs() < 1e-9));
             }
         }
     }
 
-    #[test]
-    fn tri6_ninety_degree_rotation_has_no_stress_or_internal_force() {
-        let positions = tri6();
-        let displacement = rigid_displacement(&positions);
-        let result =
-            tri6_membrane_nonlinear(&positions, &displacement, &plane_stress(2100.0, 0.28), 0.4)
-                .unwrap();
-        assert_small(&result.internal_force, 1e-9);
-        assert!(result.max_principal_strain.abs() < 1e-12);
-        for state in result.quadrature {
-            assert_small(&state.second_piola.concat(), 1e-9);
-            assert_small(&state.cauchy.concat(), 1e-9);
-            assert!((det3(state.deformation_gradient) - 1.0).abs() < 1e-12);
-            let normal_norm = (0..3)
-                .map(|i| state.deformation_gradient[i][2].powi(2))
-                .sum::<f64>();
-            assert!((normal_norm - 1.0).abs() < 1e-12);
-        }
-    }
-
-    fn deformed_tet10(positions: &[Point; 10]) -> [f64; 30] {
-        std::array::from_fn(|index| {
-            let node = index / 3;
-            let component = index % 3;
-            let p = positions[node];
-            let stretch = [
-                [0.08, -0.025, 0.015],
-                [0.035, 0.06, -0.02],
-                [-0.01, 0.04, 0.07],
-            ];
-            let perturbation = 0.002 * ((17 * index + 3) % 11) as f64;
-            (0..3).map(|j| ROTATION[component][j] * p[j]).sum::<f64>() - p[component]
-                + (0..3).map(|j| stretch[component][j] * p[j]).sum::<f64>()
-                + perturbation
-        })
-    }
-
-    fn deformed_tri6(positions: &[Point; 6]) -> [f64; 18] {
-        std::array::from_fn(|index| {
-            let node = index / 3;
-            let component = index % 3;
-            let p = positions[node];
-            let stretch = [
-                [0.07, -0.02, 0.012],
-                [0.03, 0.05, -0.015],
-                [-0.008, 0.025, 0.06],
-            ];
-            let perturbation = 0.001 * ((13 * index + 5) % 9) as f64;
-            (0..3).map(|j| ROTATION[component][j] * p[j]).sum::<f64>() - p[component]
-                + (0..3).map(|j| stretch[component][j] * p[j]).sum::<f64>()
-                + perturbation
-        })
-    }
-
-    #[test]
-    fn tet10_full_tangent_matches_central_finite_difference() {
-        let positions = tet10();
-        let d = isotropic_d(2100.0, 0.28);
-        let displacement = deformed_tet10(&positions);
-        let result = tet10_nonlinear(&positions, &displacement, &d).unwrap();
+    fn check_tangent<const Q: usize, const D: usize>(
+        initial: [f64; D],
+        evaluate: impl Fn(&[f64; D]) -> SolidNonlinear<Q, D>,
+    ) {
+        let result = evaluate(&initial);
         let scale = result
             .tangent
             .iter()
             .flatten()
-            .fold(0.0_f64, |a, b| a.max(b.abs()));
+            .fold(0.0_f64, |maximum, value| maximum.max(value.abs()));
         let step = 1e-6;
         let mut worst = 0.0_f64;
-        for column in 0..30 {
-            let mut plus = displacement;
-            let mut minus = displacement;
+        for column in 0..D {
+            let mut plus = initial;
+            let mut minus = initial;
             plus[column] += step;
             minus[column] -= step;
-            let f_plus = tet10_nonlinear(&positions, &plus, &d)
-                .unwrap()
-                .internal_force;
-            let f_minus = tet10_nonlinear(&positions, &minus, &d)
-                .unwrap()
-                .internal_force;
-            for row in 0..30 {
+            let f_plus = evaluate(&plus).internal_force;
+            let f_minus = evaluate(&minus).internal_force;
+            for row in 0..D {
                 let numerical = (f_plus[row] - f_minus[row]) / (2.0 * step);
                 worst = worst.max((result.tangent[row][column] - numerical).abs() / scale);
             }
         }
-        eprintln!("TET10 relative tangent error {worst:.6e}");
-        assert!(worst < 1e-5, "relative tangent error = {worst}");
+        assert!(worst < 2e-5, "relative tangent error = {worst}");
     }
 
     #[test]
-    fn tri6_full_tangent_matches_central_finite_difference() {
-        let positions = tri6();
-        let c = plane_stress(2100.0, 0.28);
-        let displacement = deformed_tri6(&positions);
-        let result = tri6_membrane_nonlinear(&positions, &displacement, &c, 0.4).unwrap();
-        let scale = result
-            .tangent
-            .iter()
-            .flatten()
-            .fold(0.0_f64, |a, b| a.max(b.abs()));
-        let step = 1e-6;
-        let mut worst = 0.0_f64;
-        for column in 0..18 {
-            let mut plus = displacement;
-            let mut minus = displacement;
-            plus[column] += step;
-            minus[column] -= step;
-            let f_plus = tri6_membrane_nonlinear(&positions, &plus, &c, 0.4)
-                .unwrap()
-                .internal_force;
-            let f_minus = tri6_membrane_nonlinear(&positions, &minus, &c, 0.4)
-                .unwrap()
-                .internal_force;
-            for row in 0..18 {
-                let numerical = (f_plus[row] - f_minus[row]) / (2.0 * step);
-                worst = worst.max((result.tangent[row][column] - numerical).abs() / scale);
-            }
+    fn penta15_tangents_match_finite_differences_for_each_material_law() {
+        let positions = prism();
+        let deformation = [
+            [1.025, -0.018, 0.012],
+            [0.025, 0.985, -0.014],
+            [-0.009, 0.022, 1.03],
+        ];
+        let mut displacement = displacement::<45>(&positions, deformation);
+        for (index, value) in displacement.iter_mut().enumerate() {
+            *value += 0.0002 * ((17 * index + 3) % 11) as f64;
         }
-        eprintln!("TRI6 relative tangent error {worst:.6e}");
-        assert!(worst < 1e-5, "relative tangent error = {worst}");
+        check_tangent(displacement, |u| {
+            penta15_nonlinear(&positions, u, &isotropic_d(2100.0, 0.28)).unwrap()
+        });
+        check_tangent(displacement, |u| {
+            penta15_large_strain(
+                &positions,
+                u,
+                NeoHookean {
+                    young: 2100.0,
+                    poisson: 0.28,
+                },
+            )
+            .unwrap()
+        });
+        for kinematics in [
+            PlasticKinematics::SmallStrain,
+            PlasticKinematics::GreenLagrange,
+            PlasticKinematics::Multiplicative,
+        ] {
+            check_tangent(displacement, |u| {
+                penta15_plastic(
+                    &positions,
+                    u,
+                    ElastoPlastic {
+                        young: 2100.0,
+                        poisson: 0.28,
+                        yield_stress: 2.0,
+                        hardening: 80.0,
+                    },
+                    kinematics,
+                    [MaterialHistory::default(); 9],
+                )
+                .unwrap()
+            });
+        }
     }
 
-    #[cfg(feature = "threads")]
-    fn assembly_fingerprint(assembly: &NonlinearAssembly) -> u64 {
-        let mut hash = 0xcbf29ce484222325_u64;
-        let mut add = |value: f64| {
-            hash = (hash ^ value.to_bits()).wrapping_mul(0x100000001b3);
-        };
-        for &value in &assembly.internal_force {
-            add(value);
-        }
-        for block in &assembly.matrix.values {
-            for row in block {
-                for &value in row {
-                    add(value);
-                }
-            }
-        }
-        for state in assembly
-            .tet_quadrature
-            .iter()
-            .flatten()
-            .chain(assembly.skin_quadrature.iter().flatten())
-        {
-            for tensor in [
-                &state.deformation_gradient,
-                &state.second_piola,
-                &state.cauchy,
-            ] {
-                for row in tensor {
-                    for &value in row {
-                        add(value);
-                    }
-                }
-            }
-            add(state.max_principal_strain);
-        }
-        add(assembly.max_strain);
-        hash
-    }
-
-    #[cfg(feature = "threads")]
     #[test]
-    fn large_strain_assembly_is_deterministic_above_the_parallel_threshold() {
-        use crate::par::{SERIAL_LIMIT, color_elements};
-        use std::time::Instant;
-
-        let count = SERIAL_LIMIT + 17;
-        let reference = tet10();
-        let local_displacement = deformed_tet10(&reference);
-        let mut nodes = Vec::with_capacity(10 * count);
-        let mut tets = Vec::with_capacity(count);
-        let mut faces = Vec::with_capacity(count);
-        let mut displacement = Vec::with_capacity(30 * count);
-        for element in 0..count as u32 {
-            let base = 10 * element;
-            nodes.extend(reference);
-            tets.push(std::array::from_fn(|local| base + local as u32));
-            faces.push(std::array::from_fn(|local| {
-                base + [0_u32, 1, 2, 4, 5, 6][local]
-            }));
-            displacement.extend(local_displacement);
-        }
-        let regions = SkinRegions {
-            faces: (0..count).collect(),
-            thickness: vec![0.2; count],
-        };
-        let tet_colors = color_elements(&tets);
-        let skin_colors = color_elements(&faces);
-        assert_eq!(tet_colors.len(), 1);
-        assert_eq!(skin_colors.len(), 1);
-        assert!(tet_colors[0].len() >= SERIAL_LIMIT);
-        assert!(skin_colors[0].len() >= SERIAL_LIMIT);
-        assert!(3 * nodes.len() >= SERIAL_LIMIT);
-        let face_ids = vec![0; faces.len()];
-        let run = |threads| {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
-            let start = Instant::now();
-            let assembly = pool
-                .install(|| {
-                    assemble_nonlinear(
-                        &nodes,
-                        &tets,
-                        &faces,
-                        &face_ids,
-                        &regions,
-                        0.5,
-                        [2000.0, 0.3, 0.0, 1.0e300, 0.0],
-                        true,
-                        true,
-                        false,
-                        &vec![[MaterialHistory::default(); 4]; tets.len()],
-                        &vec![[MaterialHistory::default(); 6]; regions.faces.len()],
-                        &[],
-                        1.0,
-                        &displacement,
-                    )
-                })
-                .unwrap();
-            (assembly, start.elapsed())
-        };
-        let (baseline, elapsed) = run(1);
-        let expected = assembly_fingerprint(&baseline);
-        eprintln!(
-            "parallel LS7: 1 thread, {count} TET10 + {count} TRI6, threshold {SERIAL_LIMIT}, fingerprint {expected:016x}, {:.3} ms",
-            elapsed.as_secs_f64() * 1000.0
+    fn penta15_committed_history_is_restored_without_a_new_plastic_increment() {
+        let positions = prism();
+        let displacement = displacement::<45>(
+            &positions,
+            [
+                [1.04, 0.01, -0.005],
+                [0.005, 0.98, 0.005],
+                [0.002, -0.003, 1.01],
+            ],
         );
-        for threads in [2, 4, 8] {
-            let (actual, elapsed) = run(threads);
-            let force_difference = actual
-                .internal_force
-                .iter()
-                .zip(&baseline.internal_force)
-                .fold(0.0_f64, |maximum, (a, b)| maximum.max((a - b).abs()));
-            let tangent_difference = actual
-                .matrix
-                .values
-                .iter()
-                .flatten()
-                .flatten()
-                .zip(baseline.matrix.values.iter().flatten().flatten())
-                .fold(0.0_f64, |maximum, (a, b)| maximum.max((a - b).abs()));
-            assert_eq!(actual.tet_quadrature.len(), baseline.tet_quadrature.len());
-            assert_eq!(actual.skin_quadrature.len(), baseline.skin_quadrature.len());
-            let mut quadrature_difference = 0.0_f64;
-            let actual_states = actual
-                .tet_quadrature
-                .iter()
-                .flatten()
-                .chain(actual.skin_quadrature.iter().flatten());
-            let baseline_states = baseline
-                .tet_quadrature
-                .iter()
-                .flatten()
-                .chain(baseline.skin_quadrature.iter().flatten());
-            for (actual, baseline) in actual_states.zip(baseline_states) {
-                for (actual_tensor, baseline_tensor) in [
-                    (&actual.deformation_gradient, &baseline.deformation_gradient),
-                    (&actual.second_piola, &baseline.second_piola),
-                    (&actual.cauchy, &baseline.cauchy),
-                ] {
-                    for (actual_row, baseline_row) in actual_tensor.iter().zip(baseline_tensor) {
-                        for (a, b) in actual_row.iter().zip(baseline_row) {
-                            quadrature_difference = quadrature_difference.max((a - b).abs());
-                        }
-                    }
-                }
-                quadrature_difference = quadrature_difference
-                    .max((actual.max_principal_strain - baseline.max_principal_strain).abs());
-            }
-            let fingerprint = assembly_fingerprint(&actual);
-            eprintln!(
-                "parallel LS7: {threads} threads, fingerprint {fingerprint:016x}, force diff {force_difference}, tangent diff {tangent_difference}, quadrature diff {quadrature_difference}, {:.3} ms",
-                elapsed.as_secs_f64() * 1000.0
+        let law = ElastoPlastic {
+            young: 2100.0,
+            poisson: 0.28,
+            yield_stress: 2.0,
+            hardening: 80.0,
+        };
+        for kinematics in [
+            PlasticKinematics::GreenLagrange,
+            PlasticKinematics::Multiplicative,
+        ] {
+            let loaded = penta15_plastic(
+                &positions,
+                &displacement,
+                law,
+                kinematics,
+                [MaterialHistory::default(); 9],
+            )
+            .unwrap();
+            assert!(
+                loaded
+                    .history
+                    .iter()
+                    .any(|history| history.equivalent_plastic_strain > 0.0)
             );
-            assert_eq!(actual.internal_force, baseline.internal_force);
-            assert_eq!(actual.matrix.row_offsets, baseline.matrix.row_offsets);
-            assert_eq!(actual.matrix.columns, baseline.matrix.columns);
-            assert_eq!(actual.matrix.values, baseline.matrix.values);
-            assert_eq!(quadrature_difference, 0.0);
-            assert_eq!(actual.max_strain, baseline.max_strain);
-            assert_eq!(fingerprint, expected);
+            let restored =
+                penta15_plastic(&positions, &displacement, law, kinematics, loaded.history)
+                    .unwrap();
+            for (actual, expected) in restored.history.iter().zip(loaded.history) {
+                for (actual, expected) in actual
+                    .plastic_strain
+                    .concat()
+                    .iter()
+                    .zip(expected.plastic_strain.concat())
+                {
+                    assert!((actual - expected).abs() < 1e-12);
+                }
+                for (actual, expected) in actual
+                    .plastic_inverse_c
+                    .concat()
+                    .iter()
+                    .zip(expected.plastic_inverse_c.concat())
+                {
+                    assert!((actual - expected).abs() < 1e-12);
+                }
+                assert!(
+                    (actual.equivalent_plastic_strain - expected.equivalent_plastic_strain).abs()
+                        < 1e-12
+                );
+            }
+            for (actual, expected) in restored.quadrature.iter().zip(loaded.quadrature) {
+                for (actual, expected) in actual
+                    .second_piola
+                    .concat()
+                    .iter()
+                    .zip(expected.second_piola.concat())
+                {
+                    assert!((actual - expected).abs() < 1e-9);
+                }
+            }
         }
     }
 }

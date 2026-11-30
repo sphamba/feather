@@ -7,7 +7,7 @@ use crate::fem::loads::Load;
 use crate::fem::post::{post_process_mixed, post_process_nonlinear};
 use crate::fem::refine::{indicator, refine_mesh};
 use crate::fem::supports::Supports;
-use crate::fem::{SkinRegions, solve_linear_contact, solve_linear_contact_mixed};
+use crate::fem::{solve_linear_contact, solve_linear_contact_mixed};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, RenderMesh, render_surface};
 use crate::mesh::layer::{LayerMesh, layer};
@@ -837,22 +837,16 @@ impl Part {
             Linear(crate::fem::contact::ContactSolution),
             Nonlinear(crate::fem::nonlinear::NonlinearSolution),
         }
-        let solid_regions = SkinRegions::solid();
-        let active_regions = &solid_regions;
         let solution = if large_rotation || large_strain || plasticity {
-            if !fe.prisms.is_empty() || fe.raw_tets.iter().any(|&raw| raw != (infill >= 1.0)) {
-                return Err(JsError::new(
-                    "Nonlinear and buckling solves with walls are not available yet.",
-                ));
-            }
-            crate::fem::nonlinear::solve_nonlinear(
+            crate::fem::nonlinear::solve_nonlinear_mixed(
                 &nodes,
                 &fe.tets,
+                &fe.prisms,
+                &fe.raw_tets,
                 &fe.faces,
                 &fe.face_ids,
                 &fe.locks,
                 Some(solve_geometry),
-                active_regions,
                 infill,
                 [
                     material[0],
@@ -941,9 +935,9 @@ impl Part {
                         contact,
                         permanent_displacement: permanent,
                         tet_quadrature,
-                        skin_quadrature,
+                        prism_quadrature,
                         tet_history: _,
-                        skin_history: _,
+                        prism_history: _,
                         load_fraction,
                         max_strain,
                         note,
@@ -953,13 +947,13 @@ impl Part {
                     let post = post_process_nonlinear(
                         &nodes,
                         &fe.tets,
-                        &fe.faces,
-                        active_regions,
+                        &fe.prisms,
+                        &fe.raw_tets,
                         &contact.displacement,
                         [material[0], material[1], material[2]],
                         infill,
                         &tet_quadrature,
-                        &skin_quadrature,
+                        &prism_quadrature,
                     );
                     (
                         contact,
@@ -1128,11 +1122,6 @@ impl Part {
             .last_solve
             .as_ref()
             .ok_or_else(|| JsError::new("Solve before checking buckling."))?;
-        if !fe.prisms.is_empty() || fe.raw_tets.iter().any(|&raw| raw != (state.infill >= 1.0)) {
-            return Err(JsError::new(
-                "Nonlinear and buckling solves with walls are not available yet.",
-            ));
-        }
         if state.large_rotation {
             return Err(JsError::new(
                 "The linear buckling check is not available for a large-rotation result.",
@@ -1151,8 +1140,8 @@ impl Part {
         let result = crate::fem::buckling::check(
             &nodes,
             &fe.tets,
-            &fe.faces,
-            None,
+            &fe.prisms,
+            &fe.raw_tets,
             state.infill,
             state.material,
             &state.matrix,

@@ -6,10 +6,9 @@ use feather_core::fem::loads::Load;
 use feather_core::fem::material::NeoHookean;
 use feather_core::fem::nonlinear::{
     NonlinearSolution, solve_nonlinear, tet10_large_strain, tet10_nonlinear,
-    tri6_membrane_large_strain,
 };
+use feather_core::fem::solve_linear;
 use feather_core::fem::supports::Supports;
-use feather_core::fem::{SkinRegions, solve_linear};
 use feather_core::mesh::{Lock, boundary_triangles};
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
@@ -208,12 +207,11 @@ fn supports() -> Supports {
 
 fn solve_with_supports(
     mesh: &Mesh,
-    regions: &SkinRegions,
     loads: &[Load],
     supports: &Supports,
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
 ) -> Result<NonlinearSolution, String> {
-    let infill = if regions.faces.is_empty() { 1.0 } else { 0.5 };
+    let infill = 1.0;
     solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
@@ -221,7 +219,6 @@ fn solve_with_supports(
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,
-        regions,
         infill,
         [2000.0, 0.3, 0.0, 1.0e300, 0.0],
         [0.0; 3],
@@ -235,8 +232,8 @@ fn solve_with_supports(
 }
 
 #[cfg(feature = "threads")]
-fn solve_large_strain(mesh: &Mesh, regions: &SkinRegions, loads: &[Load]) -> NonlinearSolution {
-    let infill = if regions.faces.is_empty() { 1.0 } else { 0.5 };
+fn solve_large_strain(mesh: &Mesh, loads: &[Load]) -> NonlinearSolution {
+    let infill = 1.0;
     solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
@@ -244,7 +241,6 @@ fn solve_large_strain(mesh: &Mesh, regions: &SkinRegions, loads: &[Load]) -> Non
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,
-        regions,
         infill,
         [2000.0, 0.3, 0.0, 1.0e300, 0.0],
         [0.0; 3],
@@ -258,8 +254,8 @@ fn solve_large_strain(mesh: &Mesh, regions: &SkinRegions, loads: &[Load]) -> Non
     .unwrap()
 }
 
-fn solve(mesh: &Mesh, regions: &SkinRegions, loads: &[Load]) -> NonlinearSolution {
-    solve_with_supports(mesh, regions, loads, &supports(), &mut |_, _, _, _| false).unwrap()
+fn solve(mesh: &Mesh, loads: &[Load]) -> NonlinearSolution {
+    solve_with_supports(mesh, loads, &supports(), &mut |_, _, _, _| false).unwrap()
 }
 
 fn tip_nodes(mesh: &Mesh) -> BTreeSet<u32> {
@@ -302,20 +298,6 @@ fn relative_difference(actual: &[f64], reference: &[f64]) -> f64 {
         / scale
 }
 
-#[cfg(feature = "threads")]
-fn long_side_regions(mesh: &Mesh) -> SkinRegions {
-    let faces: Vec<_> = mesh
-        .face_ids
-        .iter()
-        .enumerate()
-        .filter_map(|(index, &id)| (id >= 2).then_some(index))
-        .collect();
-    SkinRegions {
-        thickness: vec![0.2; faces.len()],
-        faces,
-    }
-}
-
 #[test]
 fn small_load_matches_linear_solid() {
     let mesh = structured_box([12.0, 3.0, 3.0], [2, 1, 1]);
@@ -324,7 +306,6 @@ fn small_load_matches_linear_solid() {
         f: [2.0e-3, 0.0, -1.0e-3],
     }];
     let locks = vec![Lock::Free; mesh.nodes.len()];
-    let solid_regions = SkinRegions::solid();
     let linear = solve_linear(
         &mesh.nodes,
         &mesh.tets,
@@ -339,7 +320,7 @@ fn small_load_matches_linear_solid() {
         &mut |_, _, _| {},
     )
     .unwrap();
-    let nonlinear = solve(&mesh, &solid_regions, &loads);
+    let nonlinear = solve(&mesh, &loads);
     let solid_error = relative_difference(&nonlinear.contact.displacement, &linear);
     assert_eq!(nonlinear.load_fraction, 1.0);
     assert_eq!(nonlinear.note, None);
@@ -369,7 +350,7 @@ fn tip_moment_bends_cantilever_to_half_circle() {
         faces: vec![1],
         m: [0.0, 0.0, moment],
     }];
-    let result = solve(&mesh, &SkinRegions::solid(), &loads);
+    let result = solve(&mesh, &loads);
     let actual = tip_displacement(&mesh, &result.contact.displacement, 1);
     let expected = 2.0 * L / PI;
     let axial = tip_position(&mesh, &result.contact.displacement, 0);
@@ -399,7 +380,7 @@ fn large_tip_force_matches_elastica_deflection() {
         faces: vec![1],
         f: [0.0, force, 0.0],
     }];
-    let result = solve(&mesh, &SkinRegions::solid(), &loads);
+    let result = solve(&mesh, &loads);
     let actual = tip_displacement(&mesh, &result.contact.displacement, 1);
     let expected = 0.493 * L;
     assert_eq!(result.load_fraction, 1.0);
@@ -428,14 +409,7 @@ fn nonlinear_beam_contacts_lift_face_without_penetration() {
         faces: vec![1],
         f: [0.0, 0.0, -0.01],
     }];
-    let result = solve_with_supports(
-        &mesh,
-        &SkinRegions::solid(),
-        &loads,
-        &supports,
-        &mut |_, _, _, _| false,
-    )
-    .unwrap();
+    let result = solve_with_supports(&mesh, &loads, &supports, &mut |_, _, _, _| false).unwrap();
     assert_eq!(result.load_fraction, 1.0);
     let contact_nodes = mesh
         .faces
@@ -474,19 +448,13 @@ fn progress_stop_returns_cached_complete_load_step() {
         f: [2.0e-3, 0.0, -1.0e-3],
     }];
     let mut load_step_calls = 0;
-    let result = solve_with_supports(
-        &mesh,
-        &SkinRegions::solid(),
-        &loads,
-        &supports(),
-        &mut |stage, iteration, _, _| {
-            if stage.starts_with("Load step") && iteration == 0 {
-                load_step_calls += 1;
-                return load_step_calls > 1;
-            }
-            false
-        },
-    )
+    let result = solve_with_supports(&mesh, &loads, &supports(), &mut |stage, iteration, _, _| {
+        if stage.starts_with("Load step") && iteration == 0 {
+            load_step_calls += 1;
+            return load_step_calls > 1;
+        }
+        false
+    })
     .unwrap();
     assert_eq!(load_step_calls, 2);
     assert_eq!(result.load_fraction, 0.2);
@@ -527,21 +495,15 @@ fn nonlinear_progress_is_monotone_and_reaches_one() {
     let mut maximum = 0.0_f64;
     let mut adjusted = Vec::new();
     let mut load_step_calls = 0;
-    solve_with_supports(
-        &mesh,
-        &SkinRegions::solid(),
-        &loads,
-        &supports(),
-        &mut |stage, iteration, _, p| {
-            assert!(p.is_finite() && (0.0..=1.0).contains(&p), "invalid p {p}");
-            maximum = maximum.max(p);
-            adjusted.push(maximum);
-            if stage.starts_with("Load step") && iteration == 0 {
-                load_step_calls += 1;
-            }
-            false
-        },
-    )
+    solve_with_supports(&mesh, &loads, &supports(), &mut |stage, iteration, _, p| {
+        assert!(p.is_finite() && (0.0..=1.0).contains(&p), "invalid p {p}");
+        maximum = maximum.max(p);
+        adjusted.push(maximum);
+        if stage.starts_with("Load step") && iteration == 0 {
+            load_step_calls += 1;
+        }
+        false
+    })
     .unwrap();
     assert!(load_step_calls > 1);
     assert!(adjusted.windows(2).all(|pair| pair[0] <= pair[1]));
@@ -574,14 +536,7 @@ fn unstable_shallow_arch_returns_partial_step_with_note() {
         faces: vec![6],
         f: [0.0, -10000.0, 0.0],
     }];
-    let result = solve_with_supports(
-        &mesh,
-        &SkinRegions::solid(),
-        &loads,
-        &supports,
-        &mut |_, _, _, _| false,
-    )
-    .unwrap();
+    let result = solve_with_supports(&mesh, &loads, &supports, &mut |_, _, _, _| false).unwrap();
     assert!(result.load_fraction > 0.0);
     assert!(result.load_fraction < 1.0);
     let expected = format!(
@@ -604,26 +559,6 @@ fn unit_tet_positions() -> [[f64; 3]; 10] {
         } else {
             let [a, b] = EDGES[node - 4];
             std::array::from_fn(|component| 0.5 * (corners[a][component] + corners[b][component]))
-        }
-    })
-}
-
-fn curved_tri_positions() -> [[f64; 3]; 6] {
-    let corners = [[0.1, -0.2, 0.3], [1.7, 0.1, 0.0], [0.0, 1.4, 0.5]];
-    std::array::from_fn(|node| {
-        if node < 3 {
-            corners[node]
-        } else {
-            let a = corners[node - 3];
-            let b = corners[(node - 2) % 3];
-            std::array::from_fn(|component| {
-                0.5 * (a[component] + b[component])
-                    + if node == 4 && component == 2 {
-                        -0.03
-                    } else {
-                        0.0
-                    }
-            })
         }
     })
 }
@@ -699,20 +634,10 @@ fn ls_2_ninety_degree_rigid_rotation_has_zero_stress() {
     let tet = unit_tet_positions();
     let displacement = affine_displacement(&tet, rotation);
     let tet_result = tet10_large_strain(&tet, &displacement, law).unwrap();
-    let tri = curved_tri_positions();
-    let displacement = affine_displacement(&tri, rotation);
-    let tri_result = tri6_membrane_large_strain(&tri, &displacement, law, 0.4).unwrap();
     let maximum = [
         largest_absolute(tet_result.internal_force),
         largest_absolute(
             tet_result
-                .quadrature
-                .iter()
-                .flat_map(|state| state.cauchy.concat()),
-        ),
-        largest_absolute(tri_result.internal_force),
-        largest_absolute(
-            tri_result
                 .quadrature
                 .iter()
                 .flat_map(|state| state.cauchy.concat()),
@@ -773,7 +698,7 @@ fn ls_3_uniaxial_stretch_to_100_percent_matches_analytic_force() {
 }
 
 #[test]
-fn ls_4_large_strain_tet10_and_tri6_tangents_match_finite_differences() {
+fn ls_4_large_strain_tet10_tangent_matches_finite_differences() {
     let law = NeoHookean {
         young: 2000.0,
         poisson: 0.3,
@@ -803,38 +728,8 @@ fn ls_4_large_strain_tet10_and_tri6_tangents_match_finite_differences() {
         }
     }
 
-    let tri = curved_tri_positions();
-    let deformation = [
-        [1.07, -0.08, 0.04],
-        [0.05, 0.96, -0.03],
-        [-0.02, 0.06, 1.03],
-    ];
-    let mut displacement = affine_displacement(&tri, deformation);
-    for (index, value) in displacement.iter_mut().enumerate() {
-        *value += 0.0004 * ((13 * index + 5) % 9) as f64;
-    }
-    let result = tri6_membrane_large_strain(&tri, &displacement, law, 0.4).unwrap();
-    let scale = largest_absolute(result.tangent.concat());
-    let mut tri_error = 0.0_f64;
-    for column in 0..18 {
-        let mut plus = displacement;
-        let mut minus = displacement;
-        plus[column] += step;
-        minus[column] -= step;
-        let f_plus = tri6_membrane_large_strain(&tri, &plus, law, 0.4)
-            .unwrap()
-            .internal_force;
-        let f_minus = tri6_membrane_large_strain(&tri, &minus, law, 0.4)
-            .unwrap()
-            .internal_force;
-        for row in 0..18 {
-            let numerical = (f_plus[row] - f_minus[row]) / (2.0 * step);
-            tri_error = tri_error.max((result.tangent[row][column] - numerical).abs() / scale);
-        }
-    }
     assert!(tet_error < 1e-5, "TET10 tangent error {tet_error}");
-    assert!(tri_error < 1e-5, "TRI6 tangent error {tri_error}");
-    eprintln!("LS 4: TET10 error {tet_error:.6e}, TRI6 error {tri_error:.6e}");
+    eprintln!("LS 4: TET10 error {tet_error:.6e}");
 }
 
 fn displacement_fingerprint(displacement: &[f64]) -> u64 {
@@ -865,7 +760,7 @@ fn ls_6_legacy_displacements_match_fixed_bitwise_fingerprints() {
         &mut |_, _, _| {},
     )
     .unwrap();
-    let nonlinear = solve(&mesh, &SkinRegions::solid(), &loads);
+    let nonlinear = solve(&mesh, &loads);
     let linear_hash = displacement_fingerprint(&linear);
     let nonlinear_hash = displacement_fingerprint(&nonlinear.contact.displacement);
     eprintln!(
@@ -881,12 +776,11 @@ fn ls_6_legacy_displacements_match_fixed_bitwise_fingerprints() {
 #[test]
 fn ls_7_large_strain_is_identical_with_one_two_four_and_eight_threads() {
     let mesh = structured_box([12.0, 3.0, 3.0], [1, 1, 1]);
-    let regions = long_side_regions(&mesh);
     let loads = [Load::Force {
         faces: vec![1],
         f: [0.02, 0.0, -0.01],
     }];
-    let run = || solve_large_strain(&mesh, &regions, &loads);
+    let run = || solve_large_strain(&mesh, &loads);
     let serial = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build()
@@ -897,7 +791,7 @@ fn ls_7_large_strain_is_identical_with_one_two_four_and_eight_threads() {
         for state in solution.tet_quadrature.iter().flatten() {
             values.extend(state.cauchy.concat());
         }
-        for state in solution.skin_quadrature.iter().flatten() {
+        for state in solution.prism_quadrature.iter().flatten() {
             values.extend(state.cauchy.concat());
         }
         displacement_fingerprint(&values)
