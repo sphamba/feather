@@ -1514,7 +1514,7 @@ export class Viewer {
         gl.uniformMatrix4fv(u.uProj!, false, proj)
         gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
         gl.uniform2f(u.uViewport!, w, h)
-        gl.uniform1f(u.uWidth!, 8 * devicePixelRatio)
+        gl.uniform1f(u.uWidth!, 24 * devicePixelRatio)
         gl.uniform1i(u.uSizeByState!, 0)
         gl.uniform1i(u.uXray!, hidden ? 1 : 0)
         gl.uniform1i(u.uMarker!, 1)

@@ -236,7 +236,7 @@ it('uses analytic capsule and sphere coverage with exact depth and preserves arr
   expect(edgeFragment).toContain('capsuleHit(origin, direction, vA, vB, vRadius)')
   expect(vertexFragment).toContain('sphereHit(origin, direction, vA, vRadius)')
   expect(edgeFragment).toContain('float opacity = (uXray ? 0.35 : 1.0) * alpha;')
-  expect(vertexFragment).toContain('float opacity = (uXray ? 0.35 : 1.0) * alpha;')
+  expect(vertexFragment).toContain('float opacity = (uXray && !uMarker ? 0.35 : 1.0) * alpha;')
   expect(edgeFragment).toContain('color = vec4(rgb * opacity, opacity);')
   expect(vertexFragment).toContain('color = vec4(rgb * opacity, opacity);')
   expect(pickFragment).toContain('writeHitDepth(surface)')
