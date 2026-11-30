@@ -1,5 +1,9 @@
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
 use crate::fem::shape::tet10_derivatives;
+use crate::mesh::Point;
+
+type Values<const N: usize> = fn(f64, f64, f64) -> [f64; N];
+type Gradients<const N: usize> = fn(&[Point; N], [f64; 3]) -> ([[f64; 3]; N], f64);
 
 pub fn det3(m: [[f64; 3]; 3]) -> f64 {
     m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
@@ -28,8 +32,10 @@ pub fn inv3(m: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
     ]
 }
 
-fn jacobian(positions: &[[f64; 3]; 10], natural: [f64; 3]) -> [[f64; 3]; 3] {
-    let derivatives = tet10_derivatives(natural[0], natural[1], natural[2]);
+pub(crate) fn jacobian<const N: usize>(
+    positions: &[Point; N],
+    derivatives: [[f64; 3]; N],
+) -> [[f64; 3]; 3] {
     let mut j = [[0.0; 3]; 3];
     for (position, derivative) in positions.iter().zip(derivatives) {
         for physical in 0..3 {
@@ -41,16 +47,14 @@ fn jacobian(positions: &[[f64; 3]; 10], natural: [f64; 3]) -> [[f64; 3]; 3] {
     j
 }
 
-pub fn tet10_det_j(positions: &[[f64; 3]; 10], natural: [f64; 3]) -> f64 {
-    det3(jacobian(positions, natural))
-}
-
-pub fn tet10_gradients(positions: &[[f64; 3]; 10], natural: [f64; 3]) -> ([[f64; 3]; 10], f64) {
-    let derivatives = tet10_derivatives(natural[0], natural[1], natural[2]);
-    let j = jacobian(positions, natural);
+pub(crate) fn shape_gradients<const N: usize>(
+    positions: &[Point; N],
+    derivatives: [[f64; 3]; N],
+) -> ([[f64; 3]; N], f64) {
+    let j = jacobian(positions, derivatives);
     let det_j = det3(j);
     let inv_j = inv3(j);
-    let mut gradients = [[0.0; 3]; 10];
+    let mut gradients = [[0.0; 3]; N];
     for (gradient, derivative) in gradients.iter_mut().zip(derivatives) {
         for physical in 0..3 {
             for coordinate in 0..3 {
@@ -59,6 +63,20 @@ pub fn tet10_gradients(positions: &[[f64; 3]; 10], natural: [f64; 3]) -> ([[f64;
         }
     }
     (gradients, det_j)
+}
+
+pub fn tet10_det_j(positions: &[[f64; 3]; 10], natural: [f64; 3]) -> f64 {
+    det3(jacobian(
+        positions,
+        tet10_derivatives(natural[0], natural[1], natural[2]),
+    ))
+}
+
+pub fn tet10_gradients(positions: &[[f64; 3]; 10], natural: [f64; 3]) -> ([[f64; 3]; 10], f64) {
+    shape_gradients(
+        positions,
+        tet10_derivatives(natural[0], natural[1], natural[2]),
+    )
 }
 
 pub fn strain_displacement<const DOF: usize>(gradients: &[[f64; 3]]) -> [[f64; DOF]; 6] {
@@ -83,14 +101,20 @@ pub fn tet10_b(gradients: &[[f64; 3]; 10]) -> [[f64; 30]; 6] {
     strain_displacement::<30>(gradients)
 }
 
-pub fn tet10_stiffness(positions: &[[f64; 3]; 10], d: &[[f64; 6]; 6]) -> [[f64; 30]; 30] {
-    let mut stiffness = [[0.0; 30]; 30];
-    for (&natural, weight) in TET10_POINTS.iter().zip(TET10_WEIGHTS) {
-        let (gradients, det_j) = tet10_gradients(positions, natural);
-        let b = tet10_b(&gradients);
+pub(crate) fn solid_stiffness<const N: usize, const Q: usize, const D: usize>(
+    positions: &[Point; N],
+    d: &[[f64; 6]; 6],
+    points: &[[f64; 3]; Q],
+    weights: &[f64; Q],
+    gradients: Gradients<N>,
+) -> [[f64; D]; D] {
+    let mut stiffness = [[0.0; D]; D];
+    for (&natural, weight) in points.iter().zip(weights) {
+        let (gradients, det_j) = gradients(positions, natural);
+        let b = strain_displacement::<D>(&gradients);
         let factor = det_j * weight;
-        for row in 0..30 {
-            for column in 0..30 {
+        for row in 0..D {
+            for column in 0..D {
                 let mut value = 0.0;
                 for i in 0..6 {
                     for j in 0..6 {
@@ -104,24 +128,61 @@ pub fn tet10_stiffness(positions: &[[f64; 3]; 10], d: &[[f64; 6]; 6]) -> [[f64; 
     stiffness
 }
 
-pub fn tet10_stresses(
-    positions: &[[f64; 3]; 10],
+pub fn tet10_stiffness(positions: &[[f64; 3]; 10], d: &[[f64; 6]; 6]) -> [[f64; 30]; 30] {
+    solid_stiffness(positions, d, &TET10_POINTS, &TET10_WEIGHTS, tet10_gradients)
+}
+
+pub(crate) fn solid_self_weight<const N: usize, const Q: usize, const D: usize>(
+    positions: &[Point; N],
+    density: f64,
+    gravity: [f64; 3],
+    points: &[[f64; 3]; Q],
+    weights: &[f64; Q],
+    values: Values<N>,
+    gradients: Gradients<N>,
+) -> [f64; D] {
+    let mut force = [0.0; D];
+    for (&natural, weight) in points.iter().zip(weights) {
+        let values = values(natural[0], natural[1], natural[2]);
+        let (_, det_j) = gradients(positions, natural);
+        let factor = density * det_j * weight;
+        for node in 0..N {
+            for component in 0..3 {
+                force[3 * node + component] += values[node] * factor * gravity[component];
+            }
+        }
+    }
+    force
+}
+
+pub(crate) fn solid_stresses<const N: usize, const Q: usize, const D: usize>(
+    positions: &[Point; N],
     d: &[[f64; 6]; 6],
-    displacement: &[f64; 30],
-) -> [[f64; 6]; 4] {
-    let mut stresses = [[0.0; 6]; 4];
-    for (&natural, stress) in TET10_POINTS.iter().zip(&mut stresses) {
-        let (gradients, _) = tet10_gradients(positions, natural);
-        let b = tet10_b(&gradients);
+    displacement: &[f64; D],
+    points: &[[f64; 3]; Q],
+    gradients: Gradients<N>,
+) -> [[f64; 6]; Q] {
+    let mut stresses = [[0.0; 6]; Q];
+    for (&natural, stress) in points.iter().zip(&mut stresses) {
+        let (gradients, _) = gradients(positions, natural);
+        let b = strain_displacement::<D>(&gradients);
         for i in 0..6 {
             for j in 0..6 {
-                for column in 0..30 {
+                for column in 0..D {
                     stress[i] += d[i][j] * b[j][column] * displacement[column];
                 }
             }
         }
     }
     stresses
+}
+
+pub fn tet10_stresses(
+    positions: &[[f64; 3]; 10],
+    d: &[[f64; 6]; 6],
+    displacement: &[f64; 30],
+) -> [[f64; 6]; 4] {
+    solid_stresses(positions, d, displacement, &TET10_POINTS, tet10_gradients)
 }
 
 #[cfg(test)]

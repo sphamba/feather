@@ -9,6 +9,7 @@ pub mod material;
 pub mod nonlinear;
 pub mod post;
 pub mod prism;
+pub mod pyramid;
 pub mod quadrature;
 pub mod refine;
 pub mod shape;

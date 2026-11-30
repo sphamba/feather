@@ -12,6 +12,17 @@ pub const TRI6_POINTS: [[f64; 2]; 3] = [
 pub const TRI6_WEIGHTS: [f64; 3] = [1.0 / 6.0; 3];
 
 const GAUSS: f64 = 0.774596669241483377035853079956;
+const GAUSS_3: [f64; 3] = [-GAUSS, 0.0, GAUSS];
+const GAUSS_3_WEIGHTS: [f64; 3] = [5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0];
+const GAUSS_4_A: f64 = 0.339981043584856264802665759103;
+const GAUSS_4_B: f64 = 0.861136311594052575223946488893;
+const GAUSS_4: [f64; 4] = [-GAUSS_4_B, -GAUSS_4_A, GAUSS_4_A, GAUSS_4_B];
+const GAUSS_4_WEIGHTS: [f64; 4] = [
+    0.347_854_845_137_453_85,
+    0.652_145_154_862_546_1,
+    0.652_145_154_862_546_1,
+    0.347_854_845_137_453_85,
+];
 pub const PENTA15_POINTS: [[f64; 3]; 9] = [
     [1.0 / 6.0, 1.0 / 6.0, -GAUSS],
     [2.0 / 3.0, 1.0 / 6.0, -GAUSS],
@@ -34,6 +45,61 @@ pub const PENTA15_WEIGHTS: [f64; 9] = [
     5.0 / 54.0,
     5.0 / 54.0,
 ];
+
+const fn pyra13_quadrature() -> ([[f64; 3]; 36], [f64; 36]) {
+    let mut points = [[0.0; 3]; 36];
+    let mut weights = [0.0; 36];
+    let mut k = 0;
+    while k < 4 {
+        let z = (1.0 + GAUSS_4[k]) / 2.0;
+        let h = 1.0 - z;
+        let mut j = 0;
+        while j < 3 {
+            let mut i = 0;
+            while i < 3 {
+                let point = 9 * k + 3 * j + i;
+                points[point] = [h * GAUSS_3[i], h * GAUSS_3[j], z];
+                weights[point] =
+                    0.5 * GAUSS_3_WEIGHTS[i] * GAUSS_3_WEIGHTS[j] * GAUSS_4_WEIGHTS[k] * h * h;
+                i += 1;
+            }
+            j += 1;
+        }
+        k += 1;
+    }
+    (points, weights)
+}
+
+const fn pyra5_quadrature() -> ([[f64; 3]; 27], [f64; 27]) {
+    let mut points = [[0.0; 3]; 27];
+    let mut weights = [0.0; 27];
+    let mut k = 0;
+    while k < 3 {
+        let z = (1.0 + GAUSS_3[k]) / 2.0;
+        let h = 1.0 - z;
+        let mut j = 0;
+        while j < 3 {
+            let mut i = 0;
+            while i < 3 {
+                let point = 9 * k + 3 * j + i;
+                points[point] = [h * GAUSS_3[i], h * GAUSS_3[j], z];
+                weights[point] =
+                    0.5 * GAUSS_3_WEIGHTS[i] * GAUSS_3_WEIGHTS[j] * GAUSS_3_WEIGHTS[k] * h * h;
+                i += 1;
+            }
+            j += 1;
+        }
+        k += 1;
+    }
+    (points, weights)
+}
+
+const PYRA13_QUADRATURE: ([[f64; 3]; 36], [f64; 36]) = pyra13_quadrature();
+pub const PYRA13_POINTS: [[f64; 3]; 36] = PYRA13_QUADRATURE.0;
+pub const PYRA13_WEIGHTS: [f64; 36] = PYRA13_QUADRATURE.1;
+const PYRA5_QUADRATURE: ([[f64; 3]; 27], [f64; 27]) = pyra5_quadrature();
+pub const PYRA5_POINTS: [[f64; 3]; 27] = PYRA5_QUADRATURE.0;
+pub const PYRA5_WEIGHTS: [f64; 27] = PYRA5_QUADRATURE.1;
 
 #[cfg(test)]
 mod tests {

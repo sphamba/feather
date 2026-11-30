@@ -1,7 +1,10 @@
 use crate::fem::assembly::{BsrMatrix, add_element_serial, add_elements};
 use crate::fem::element::tet10_gradients;
 use crate::fem::prism::penta15_gradients;
-use crate::fem::quadrature::{PENTA15_POINTS, PENTA15_WEIGHTS, TET10_POINTS, TET10_WEIGHTS};
+use crate::fem::pyramid::pyra13_gradients;
+use crate::fem::quadrature::{
+    PENTA15_POINTS, PENTA15_WEIGHTS, PYRA13_POINTS, PYRA13_WEIGHTS, TET10_POINTS, TET10_WEIGHTS,
+};
 use crate::mesh::Point;
 use crate::par::for_chunks_mut;
 
@@ -80,6 +83,19 @@ pub fn penta15_geometric_stiffness(
         &PENTA15_POINTS,
         &PENTA15_WEIGHTS,
         penta15_gradients,
+    )
+}
+
+pub fn pyra13_geometric_stiffness(
+    positions: &[Point; 13],
+    stresses: &[[f64; 6]; 36],
+) -> [[f64; 39]; 39] {
+    solid_geometric_stiffness(
+        positions,
+        stresses,
+        &PYRA13_POINTS,
+        &PYRA13_WEIGHTS,
+        pyra13_gradients,
     )
 }
 

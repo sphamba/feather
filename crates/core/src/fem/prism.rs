@@ -1,4 +1,6 @@
-use crate::fem::element::{det3, inv3, strain_displacement};
+use crate::fem::element::{
+    jacobian, shape_gradients, solid_self_weight, solid_stiffness, solid_stresses,
+};
 use crate::fem::quadrature::{PENTA15_POINTS, PENTA15_WEIGHTS};
 use crate::fem::shape::{tri6_derivatives, tri6_values};
 use crate::mesh::Point;
@@ -102,73 +104,42 @@ pub fn penta15_derivatives(xi: f64, eta: f64, z: f64) -> [[f64; 3]; 15] {
     derivatives
 }
 
-fn jacobian(positions: &[Point; 15], natural: [f64; 3]) -> [[f64; 3]; 3] {
-    let derivatives = penta15_derivatives(natural[0], natural[1], natural[2]);
-    let mut j = [[0.0; 3]; 3];
-    for (position, derivative) in positions.iter().zip(derivatives) {
-        for physical in 0..3 {
-            for coordinate in 0..3 {
-                j[physical][coordinate] += position[physical] * derivative[coordinate];
-            }
-        }
-    }
-    j
-}
-
 pub fn penta15_det_j(positions: &[Point; 15], natural: [f64; 3]) -> f64 {
     // The outer wall normal is opposite to the reference through-thickness axis.
-    -det3(jacobian(positions, natural))
+    -crate::fem::element::det3(jacobian(
+        positions,
+        penta15_derivatives(natural[0], natural[1], natural[2]),
+    ))
 }
 
 pub fn penta15_gradients(positions: &[Point; 15], natural: [f64; 3]) -> ([[f64; 3]; 15], f64) {
-    let derivatives = penta15_derivatives(natural[0], natural[1], natural[2]);
-    let j = jacobian(positions, natural);
-    let det_j = -det3(j);
-    let inv_j = inv3(j);
-    let mut gradients = [[0.0; 3]; 15];
-    for (gradient, derivative) in gradients.iter_mut().zip(derivatives) {
-        for physical in 0..3 {
-            for coordinate in 0..3 {
-                gradient[physical] += inv_j[coordinate][physical] * derivative[coordinate];
-            }
-        }
-    }
-    (gradients, det_j)
+    let (gradients, det_j) = shape_gradients(
+        positions,
+        penta15_derivatives(natural[0], natural[1], natural[2]),
+    );
+    (gradients, -det_j)
 }
 
 pub fn penta15_stiffness(positions: &[Point; 15], d: &[[f64; 6]; 6]) -> [[f64; 45]; 45] {
-    let mut stiffness = [[0.0; 45]; 45];
-    for (&natural, weight) in PENTA15_POINTS.iter().zip(PENTA15_WEIGHTS) {
-        let (gradients, det_j) = penta15_gradients(positions, natural);
-        let b = strain_displacement::<45>(&gradients);
-        let factor = det_j * weight;
-        for row in 0..45 {
-            for column in 0..45 {
-                let mut value = 0.0;
-                for i in 0..6 {
-                    for j in 0..6 {
-                        value += b[i][row] * d[i][j] * b[j][column];
-                    }
-                }
-                stiffness[row][column] += factor * value;
-            }
-        }
-    }
-    stiffness
+    solid_stiffness(
+        positions,
+        d,
+        &PENTA15_POINTS,
+        &PENTA15_WEIGHTS,
+        penta15_gradients,
+    )
 }
 
 pub fn penta15_self_weight(positions: &[Point; 15], density: f64, gravity: [f64; 3]) -> [f64; 45] {
-    let mut force = [0.0; 45];
-    for (&natural, weight) in PENTA15_POINTS.iter().zip(PENTA15_WEIGHTS) {
-        let values = penta15_values(natural[0], natural[1], natural[2]);
-        let factor = density * penta15_det_j(positions, natural) * weight;
-        for node in 0..15 {
-            for component in 0..3 {
-                force[3 * node + component] += values[node] * factor * gravity[component];
-            }
-        }
-    }
-    force
+    solid_self_weight(
+        positions,
+        density,
+        gravity,
+        &PENTA15_POINTS,
+        &PENTA15_WEIGHTS,
+        penta15_values,
+        penta15_gradients,
+    )
 }
 
 pub fn penta15_stresses(
@@ -176,19 +147,13 @@ pub fn penta15_stresses(
     d: &[[f64; 6]; 6],
     displacement: &[f64; 45],
 ) -> [[f64; 6]; 9] {
-    let mut stresses = [[0.0; 6]; 9];
-    for (&natural, stress) in PENTA15_POINTS.iter().zip(&mut stresses) {
-        let (gradients, _) = penta15_gradients(positions, natural);
-        let b = strain_displacement::<45>(&gradients);
-        for i in 0..6 {
-            for j in 0..6 {
-                for column in 0..45 {
-                    stress[i] += d[i][j] * b[j][column] * displacement[column];
-                }
-            }
-        }
-    }
-    stresses
+    solid_stresses(
+        positions,
+        d,
+        displacement,
+        &PENTA15_POINTS,
+        penta15_gradients,
+    )
 }
 
 #[cfg(test)]

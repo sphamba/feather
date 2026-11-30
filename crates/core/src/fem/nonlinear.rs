@@ -5,7 +5,9 @@ use crate::fem::assembly::BsrMatrix;
 use crate::fem::contact::{ActiveSet, ActiveSetUpdate, ContactSolution, MAX_ACTIVE_SET_STEPS};
 use crate::fem::elastic::{core_material, core_modulus, core_strength_scale};
 use crate::fem::element::{det3, tet10_gradients};
-use crate::fem::geometric::{add_element, penta15_geometric_stiffness, tet10_geometric_stiffness};
+use crate::fem::geometric::{
+    add_element, penta15_geometric_stiffness, pyra13_geometric_stiffness, tet10_geometric_stiffness,
+};
 use crate::fem::loads::{
     Load, follower_moment_vector, follower_pressure_face_tangent, follower_pressure_vector,
     mixed_dead_load_vector, moment_face_tangent,
@@ -14,7 +16,10 @@ use crate::fem::material::{
     ElastoPlastic, MaterialHistory, NeoHookean, PlasticKinematics, neo_hookean_point, plastic_point,
 };
 use crate::fem::prism::penta15_gradients;
-use crate::fem::quadrature::{PENTA15_POINTS, PENTA15_WEIGHTS, TET10_POINTS, TET10_WEIGHTS};
+use crate::fem::pyramid::pyra13_gradients;
+use crate::fem::quadrature::{
+    PENTA15_POINTS, PENTA15_WEIGHTS, PYRA13_POINTS, PYRA13_WEIGHTS, TET10_POINTS, TET10_WEIGHTS,
+};
 use crate::fem::supports::{Supports, project_constraints};
 use crate::geometry::{Geometry, cross, dot, sub};
 use crate::mesh::{Lock, Point};
@@ -67,6 +72,7 @@ pub struct SolidNonlinear<const Q: usize, const D: usize> {
 
 pub type Tet10Nonlinear = SolidNonlinear<4, 30>;
 pub type Penta15Nonlinear = SolidNonlinear<9, 45>;
+pub type Pyra13Nonlinear = SolidNonlinear<36, 39>;
 
 fn stress_tensor(stress: [f64; 6]) -> [[f64; 3]; 3] {
     [
@@ -407,6 +413,56 @@ pub fn penta15_plastic(
         &PENTA15_WEIGHTS,
         penta15_gradients,
         penta15_geometric_stiffness,
+    )
+}
+
+pub fn pyra13_nonlinear(
+    reference: &[Point; 13],
+    displacement: &[f64; 39],
+    d: &[[f64; 6]; 6],
+) -> Result<Pyra13Nonlinear, NonlinearError> {
+    solid_nonlinear(
+        reference,
+        displacement,
+        SolidLaw::Elastic(d),
+        &PYRA13_POINTS,
+        &PYRA13_WEIGHTS,
+        pyra13_gradients,
+        pyra13_geometric_stiffness,
+    )
+}
+
+pub fn pyra13_large_strain(
+    reference: &[Point; 13],
+    displacement: &[f64; 39],
+    law: NeoHookean,
+) -> Result<Pyra13Nonlinear, NonlinearError> {
+    solid_nonlinear(
+        reference,
+        displacement,
+        SolidLaw::NeoHookean(law),
+        &PYRA13_POINTS,
+        &PYRA13_WEIGHTS,
+        pyra13_gradients,
+        pyra13_geometric_stiffness,
+    )
+}
+
+pub fn pyra13_plastic(
+    reference: &[Point; 13],
+    displacement: &[f64; 39],
+    law: ElastoPlastic,
+    kinematics: PlasticKinematics,
+    committed: [MaterialHistory; 36],
+) -> Result<Pyra13Nonlinear, NonlinearError> {
+    solid_nonlinear(
+        reference,
+        displacement,
+        SolidLaw::Plastic(law, kinematics, &committed),
+        &PYRA13_POINTS,
+        &PYRA13_WEIGHTS,
+        pyra13_gradients,
+        pyra13_geometric_stiffness,
     )
 }
 
