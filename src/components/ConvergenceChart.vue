@@ -90,7 +90,7 @@ const chart = computed(() => ({
     <table class="sr-only" aria-label="Convergence study">
       <thead>
         <tr>
-          <th>Nodes</th>
+          <th>Elements</th>
           <th>Nodes</th>
           <th>Stress (MPa)</th>
           <th>Safety factor</th>
@@ -99,7 +99,7 @@ const chart = computed(() => ({
       </thead>
       <tbody>
         <tr v-for="(entry, index) in entries" :key="index">
-          <td>{{ entry.nodes }}</td>
+          <td>{{ entry.elements }}</td>
           <td>{{ entry.nodes }}</td>
           <td>{{ fmt(entry.stress) }}</td>
           <td>{{ fmt(entry.safetyFactor) }}</td>

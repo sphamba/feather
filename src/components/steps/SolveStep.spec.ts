@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
+import type { GeneratedMesh } from '@/mesh'
 import { useProjectStore } from '@/stores/project'
 import SolveStep from './SolveStep.vue'
 
@@ -69,13 +70,13 @@ it.each(switches)(
 it.each(switches)('applies $label without asking when a study exists', async ({ label, state }) => {
   const { p, host } = mountSolveStep()
   const entry = {
-    tets: 1,
+    elements: 1,
     nodes: 10,
     stress: 1,
     safetyFactor: 2,
     at: [0, 0, 0] as [number, number, number],
   }
-  p.study = [entry, { ...entry, tets: 2 }]
+  p.study = [entry, { ...entry, elements: 2 }]
   p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(9) }
   const study = p.study
   const buckling = p.buckling
@@ -104,6 +105,19 @@ it('includes large rotations in large strain and disables the rotation switch', 
   expect(rotations.parentElement!.nextElementSibling!.textContent).toBe(
     'Large strain includes large rotations.',
   )
+})
+
+it('labels both tetrahedra and prisms in the volume mesh', async () => {
+  const { p, host } = mountSolveStep()
+  p.volumeMesh = {
+    nodeCount: 20,
+    tetCount: 2,
+    prismCount: 3,
+    passes: 1,
+  } as GeneratedMesh
+  await nextTick()
+
+  expect(host.textContent).toContain('20 nodes, 2 tetrahedra, 3 prisms, 1 passes.')
 })
 
 it('leaves run controls and active progress to StepActions but keeps error alerts', async () => {

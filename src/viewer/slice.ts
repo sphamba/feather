@@ -6,6 +6,9 @@ export function sliceCap(
   origin: ArrayLike<number>,
   normal: ArrayLike<number>,
   scale: number,
+  prisms: ArrayLike<number> = [],
+  rawTets: ArrayLike<number> = [],
+  coreValues: ArrayLike<number> = values,
 ): { positions: Float32Array; values: Float32Array } {
   const length = Math.hypot(normal[0]!, normal[1]!, normal[2]!)
   let sign = 1
@@ -18,8 +21,7 @@ export function sliceCap(
   const n = [0, 1, 2].map((axis) => (sign * normal[axis]!) / (length || 1))
   const result = { positions: [] as number[], values: [] as number[] }
 
-  for (let tet = 0; tet + 9 < tets.length; tet += 10) {
-    const corners = [0, 1, 2, 3].map((corner) => tets[tet + corner]!)
+  function cutTet(corners: number[], cellValues: ArrayLike<number>) {
     const points = corners.map((node) =>
       [0, 1, 2].map((axis) => positions[node * 3 + axis]! + scale * displacement[node * 3 + axis]!),
     )
@@ -31,7 +33,7 @@ export function sliceCap(
     for (let corner = 0; corner < 4; corner++) {
       if (distances[corner] !== 0) continue
       polygon.push(...points[corner]!)
-      polygonValues.push(values[corners[corner]!]!)
+      polygonValues.push(cellValues[corners[corner]!]!)
     }
     for (let a = 0; a < 4; a++) {
       for (let b = a + 1; b < 4; b++) {
@@ -43,11 +45,13 @@ export function sliceCap(
         const t = da / (da - db)
         for (let axis = 0; axis < 3; axis++)
           polygon.push(from[axis]! + t * (to[axis]! - from[axis]!))
-        polygonValues.push(values[corners[a]!]! + t * (values[corners[b]!]! - values[corners[a]!]!))
+        polygonValues.push(
+          cellValues[corners[a]!]! + t * (cellValues[corners[b]!]! - cellValues[corners[a]!]!),
+        )
       }
     }
     const cuts = polygonValues.length
-    if (cuts !== 3 && cuts !== 4) continue
+    if (cuts !== 3 && cuts !== 4) return
     const order = cuts === 3 ? [0, 1, 2] : [0, 1, 3, 2]
     const ux = polygon[3]! - polygon[0]!
     const uy = polygon[4]! - polygon[1]!
@@ -65,6 +69,20 @@ export function sliceCap(
         result.values.push(polygonValues[vertex]!)
       }
     }
+  }
+
+  for (let tet = 0; tet + 9 < tets.length; tet += 10) {
+    const corners = [0, 1, 2, 3].map((corner) => tets[tet + corner]!)
+    cutTet(corners, rawTets[tet / 10] === 0 ? coreValues : values)
+  }
+
+  const prismTets = [0, 1, 2, 5, 0, 1, 5, 4, 0, 4, 5, 3]
+  for (let prism = 0; prism + 14 < prisms.length; prism += 15) {
+    for (let tet = 0; tet < prismTets.length; tet += 4)
+      cutTet(
+        [0, 1, 2, 3].map((corner) => prisms[prism + prismTets[tet + corner]!]!),
+        values,
+      )
   }
 
   return {

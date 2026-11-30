@@ -13,8 +13,8 @@ afterEach(() => {
   hosts.length = 0
 })
 
-function entry(tets: number, stress: number, moved = false, nodes = tets * 2): StudyEntry {
-  return { tets, nodes, stress, safetyFactor: 100 / stress, at: [0, 0, 0], moved }
+function entry(elements: number, stress: number, moved = false, nodes = elements * 2): StudyEntry {
+  return { elements, nodes, stress, safetyFactor: 100 / stress, at: [0, 0, 0], moved }
 }
 
 function render(entries: StudyEntry[]) {
@@ -66,6 +66,8 @@ it('shows moved markers, titles, a summary and an accessible table', () => {
   expect(host.textContent).toContain('Stress at the weak point (MPa)')
   expect(host.querySelector('table')!.classList).toContain('sr-only')
   expect(host.querySelectorAll('tbody tr')).toHaveLength(2)
+  expect(host.querySelector('thead')!.textContent).toContain('Elements')
+  expect(host.querySelector('tbody tr')!.children[0]!.textContent).toBe('3000')
   expect(host.querySelector('tbody')!.textContent).toContain('240000')
   expect(host.querySelector('.verdict')!.textContent).toBe(
     'The weak point moved. Refine again to check the new point.',

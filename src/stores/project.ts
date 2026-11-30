@@ -200,7 +200,7 @@ export interface ResultFields {
   permanentDisplacement?: Float32Array
 }
 export interface StudyEntry {
-  tets: number
+  elements: number
   nodes: number
   stress: number
   safetyFactor: number
@@ -872,11 +872,14 @@ export const useProjectStore = defineStore('project', () => {
   )
   const partWeight = computed(() => {
     const fraction = infill.value / 100
+    const mesh = volumeMesh.value ?? result.value?.mesh
     const area = part.value
       ? faceAreas(part.value.mesh).reduce((sum, face) => sum + face.area, 0) *
         UNITS[unit.value] ** 2
       : 0
-    const volume = fraction * partVolume.value + (1 - fraction) * wallThickness.value * area
+    const volume = mesh
+      ? (mesh.wallVolume + fraction * mesh.coreVolume) * UNITS[unit.value] ** 3
+      : fraction * partVolume.value + (1 - fraction) * wallThickness.value * area
     return active.density * volume * 1e-9 * 9.81
   })
   const resultant = (load: Load) =>
@@ -1032,7 +1035,7 @@ export const useProjectStore = defineStore('project', () => {
       Math.hypot(...solved.minSafetyFactorAt.map((value, axis) => value - previous.at[axis]!)) >
         diagonal * 0.1
     return {
-      tets: solved.mesh.tetCount,
+      elements: solved.mesh.tetCount + solved.mesh.prismCount,
       nodes: solved.mesh.nodeCount,
       stress: solved.minSafetyStress,
       safetyFactor: solved.minSafetyFactor,
@@ -1519,6 +1522,22 @@ export const useProjectStore = defineStore('project', () => {
     (id) => {
       const preset = FILAMENTS.find((item) => item.id === id) ?? FILAMENTS[0]!
       Object.assign(active, id === 'Custom' ? custom : valuesOf(preset))
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
+    wallThickness,
+    () => {
+      if (infill.value < 100) clearVolumeMesh()
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
+    infill,
+    (value, previous) => {
+      if (value >= 100 !== previous >= 100) clearVolumeMesh()
     },
     { flush: 'sync' },
   )

@@ -10,7 +10,6 @@ import {
   faceAreas,
   faceSamples,
   meanNormal,
-  surfaceVolume,
   toMesh,
   type GeneratedMesh,
   type PartMesh,
@@ -165,6 +164,7 @@ async function startedStudy() {
     ...generatedMesh(),
     nodeCount: 8,
     tetCount: 2,
+    prismCount: 3,
     linePositions: new Float32Array([2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
   })
   await p.refine()
@@ -255,19 +255,16 @@ it('uses the shortest face correction and retains an existing plate spin', async
   placedNormal.forEach((value, axis) => expect(value).toBeCloseTo([0, 0, -1][axis]!))
 })
 
-it('computes the skin and core weight, then adds self-weight in usage -Z', async () => {
+it('computes weight from cell volumes, then adds self-weight in usage -Z', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
-  p.walls = 1
-  p.lineWidth = 0.5
-  expect(surfaceVolume(p.part!.mesh)).toBeCloseTo(8)
-  expect(p.partWeight).toBeCloseTo(1240 * (0.2 * 8 + 0.8 * 0.5 * 24) * 1e-9 * 9.81)
+  core.meshPart.mockResolvedValue({ ...generatedMesh(), wallVolume: 2, coreVolume: 6 })
+  await p.generateMesh()
+  expect(p.partWeight).toBeCloseTo(1240 * (2 + 0.2 * 6) * 1e-9 * 9.81)
 
-  p.infill = 100
-  expect(p.partWeight).toBeCloseTo(1240 * 8 * 1e-9 * 9.81)
-  p.infill = 20
-  p.unit = 'cm'
-  const weight = 1240 * (0.2 * 8000 + 0.8 * 0.5 * 2400) * 1e-9 * 9.81
+  p.infill = 40
+  await nextTick()
+  const weight = 1240 * (2 + 0.4 * 6) * 1e-9 * 9.81
   expect(p.partWeight).toBeCloseTo(weight)
   p.selfWeight = true
   expect(p.totalLoad[0]).toBe(0)
@@ -275,6 +272,59 @@ it('computes the skin and core weight, then adds self-weight in usage -Z', async
   expect(p.totalLoad[2]).toBeCloseTo(-weight)
   p.turn(0, 90)
   expect(p.totalLoad[2]).toBeCloseTo(-weight)
+})
+
+it('remeshes after wall count and line width changes', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+
+  p.walls++
+  await nextTick()
+  expect(p.volumeMesh).toBeNull()
+  await p.runSolve()
+  expect(core.meshPart).toHaveBeenCalledTimes(2)
+  expect(core.meshPart.mock.calls[1]!.slice(1)).toEqual([1.6, 0.2])
+
+  p.lineWidth = 0.5
+  await nextTick()
+  expect(p.volumeMesh).toBeNull()
+  await p.runSolve()
+  expect(core.meshPart).toHaveBeenCalledTimes(3)
+  expect(core.meshPart.mock.calls[2]!.slice(1)).toEqual([2, 0.2])
+})
+
+it('reuses the mesh below 100 percent infill and remeshes across 100 percent', async () => {
+  const p = await readyForSolve()
+  const layered = p.volumeMesh
+  core.solvePart.mockResolvedValue(solution())
+
+  p.infill = 40
+  await nextTick()
+  expect(p.volumeMesh).toBe(layered)
+  await p.runSolve()
+  expect(core.meshPart).toHaveBeenCalledTimes(1)
+  expect(core.solvePart.mock.calls[0]![0].infill).toBe(0.4)
+  expect(p.result?.mesh).toBe(layered)
+  expect(p.study).toHaveLength(1)
+
+  p.infill = 100
+  await nextTick()
+  expect(p.volumeMesh).toBeNull()
+  await p.runSolve()
+  expect(core.meshPart).toHaveBeenCalledTimes(2)
+  expect(core.meshPart.mock.calls[1]![1]).toBeCloseTo(1.2)
+  expect(core.meshPart.mock.calls[1]![2]).toBe(1)
+  expect(core.solvePart.mock.calls[1]![0].infill).toBe(1)
+  expect(p.study).toHaveLength(1)
+
+  p.infill = 80
+  await nextTick()
+  expect(p.volumeMesh).toBeNull()
+  await p.runSolve()
+  expect(core.meshPart).toHaveBeenCalledTimes(3)
+  expect(core.meshPart.mock.calls[2]![1]).toBeCloseTo(1.2)
+  expect(core.meshPart.mock.calls[2]![2]).toBe(0.8)
+  expect(core.solvePart.mock.calls[2]![0].infill).toBe(0.8)
 })
 
 it('resets all active values from each picked preset', () => {
@@ -1765,7 +1815,7 @@ it('keeps the old result and clears outdated after refinement failures', async (
 it('records initial and refined results and detects a moved weak point', async () => {
   const p = await startedStudy()
   expect(p.studyStarted).toBe(true)
-  expect(p.study.map((entry) => entry.tets)).toEqual([1, 2])
+  expect(p.study.map((entry) => entry.elements)).toEqual([1, 5])
   expect(p.study.map((entry) => entry.nodes)).toEqual([4, 8])
   expect(p.study[0]).toMatchObject({
     stress: p.result!.minSafetyStress,
@@ -1778,7 +1828,7 @@ it('records initial and refined results and detects a moved weak point', async (
   core.refinePart.mockResolvedValueOnce({ ...generatedMesh(), nodeCount: 16, tetCount: 4 })
   await p.refine()
   expect(p.study).toHaveLength(3)
-  expect(p.study.map((entry) => entry.tets)).toEqual([1, 2, 4])
+  expect(p.study.map((entry) => entry.elements)).toEqual([1, 5, 4])
   expect(p.study[2]).toMatchObject({
     stress: p.result!.minSafetyStress,
     moved: true,
@@ -1819,7 +1869,7 @@ it('starts a new one-entry study when a solve generates a mesh', async () => {
   expect(core.askConfirm).not.toHaveBeenCalled()
   expect(p.studyStarted).toBe(false)
   expect(p.study).toHaveLength(1)
-  expect(p.study[0]).toMatchObject({ tets: 7, nodes: 28 })
+  expect(p.study[0]).toMatchObject({ elements: 7, nodes: 28 })
 })
 
 it('keeps the result and study when a parameter changes in Solve', async () => {

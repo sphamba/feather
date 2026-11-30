@@ -1221,6 +1221,7 @@ export class Viewer {
     }
     const { settings, result, rotation } = this.slice
     const values = new Float32Array(result.volumeDisplacement.length / 3)
+    let coreValues = values
     if (this.field === 'deformation') {
       for (let node = 0; node < values.length; node++)
         values[node] =
@@ -1230,13 +1231,20 @@ export class Viewer {
       if (result.volumePlasticStrain)
         values.set(result.volumePlasticStrain.subarray(0, values.length))
     } else {
-      for (let node = 0; node < values.length; node++) {
-        const [xx, yy, zz, yz, zx, xy] = result.stressComponents.subarray(node * 6, node * 6 + 6)
-        values[node] = Math.sqrt(
-          0.5 * ((xx! - yy!) ** 2 + (yy! - zz!) ** 2 + (zz! - xx!) ** 2) +
-            3 * (yz! ** 2 + zx! ** 2 + xy! ** 2),
-        )
+      const stressValues = (components: Float32Array) => {
+        const scalars = new Float32Array(values.length)
+        for (let node = 0; node < scalars.length; node++) {
+          const [xx, yy, zz, yz, zx, xy] = components.subarray(node * 6, node * 6 + 6)
+          scalars[node] = Math.sqrt(
+            0.5 * ((xx! - yy!) ** 2 + (yy! - zz!) ** 2 + (zz! - xx!) ** 2) +
+              3 * (yz! ** 2 + zx! ** 2 + xy! ** 2),
+          )
+        }
+        return scalars
       }
+      values.set(stressValues(result.stressComponents))
+      if (result.coreStressComponents?.length === result.stressComponents.length)
+        coreValues = stressValues(result.coreStressComponents)
     }
     const box = this.sliceBox!
     const axis = axisIndex(settings.axis)
@@ -1257,6 +1265,9 @@ export class Viewer {
       usageToPart(origin, rotation),
       partNormal,
       this.displayDeformation(),
+      result.mesh.prisms,
+      result.mesh.rawTets,
+      coreValues,
     )
     const normals = new Float32Array(cap.positions.length)
     for (let i = 0; i < normals.length; i += 3) normals.set(partNormal, i)

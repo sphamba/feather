@@ -43,7 +43,7 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
     </div>
     <p v-if="p.volumeMesh" class="help" aria-live="polite">
       {{ fmt(p.volumeMesh.nodeCount) }} nodes, {{ fmt(p.volumeMesh.tetCount) }} tetrahedra,
-      {{ p.volumeMesh.passes }} passes.
+      {{ fmt(p.volumeMesh.prismCount) }} prisms, {{ p.volumeMesh.passes }} passes.
     </p>
     <label v-if="p.volumeMesh" class="mesh-lines">
       <input v-model="p.showMeshLines" type="checkbox" />

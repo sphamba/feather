@@ -76,4 +76,80 @@ describe('sliceCap', () => {
     expect(Array.from(cap.positions)).toEqual([0, 0, 0, 0, 0.5, 0, 0, 0, 0.5])
     expect(Array.from(cap.values)).toEqual([0, 3, 4])
   })
+
+  it('cuts a prism into tetrahedra without changing the cap area', () => {
+    const prismPositions = new Float32Array([
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      1,
+      0,
+      1,
+      1,
+      ...Array.from({ length: 27 }, () => 0),
+    ])
+    const prism = new Uint32Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
+    const prismValues = Float32Array.from({ length: 15 }, (_, node) => node * 2)
+    const cap = sliceCap(
+      prismPositions,
+      new Uint32Array(),
+      prismValues,
+      new Float32Array(45),
+      [0, 0, 0.5],
+      [0, 0, 1],
+      0,
+      prism,
+    )
+
+    expect(cap.values).toHaveLength(12)
+    expect(
+      Array.from({ length: cap.values.length / 3 }, (_, triangle) =>
+        triangleArea(cap.positions, triangle),
+      ).reduce((sum, area) => sum + area, 0),
+    ).toBeCloseTo(0.5)
+    for (let vertex = 0; vertex < cap.values.length; vertex++) {
+      expect(cap.positions[vertex * 3 + 2]).toBeCloseTo(0.5)
+      expect(cap.values[vertex]).toBeGreaterThanOrEqual(3)
+      expect(cap.values[vertex]).toBeLessThanOrEqual(7)
+    }
+  })
+
+  it('uses reduced-cell values at a raw and reduced interface', () => {
+    const interfacePositions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 0])
+    const interfaceTets = new Uint32Array([
+      0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 1, 4, 2, 3, 0, 0, 0, 0, 0, 0,
+    ])
+    const rawValues = new Float32Array([0, 100, 100, 100, 100])
+    const reducedValues = new Float32Array([0, 2, 4, 6, 8])
+    const cap = sliceCap(
+      interfacePositions,
+      interfaceTets,
+      rawValues,
+      new Float32Array(15),
+      [0.5, 0, 0],
+      [1, 0, 0],
+      0,
+      [],
+      new Uint8Array([1, 0]),
+      reducedValues,
+    )
+
+    expect(Array.from(cap.values.slice(0, 3))).toEqual([50, 100, 100])
+    expect(cap.values.length).toBeGreaterThan(3)
+    for (const value of cap.values.slice(3)) {
+      expect(value).toBeGreaterThanOrEqual(2)
+      expect(value).toBeLessThanOrEqual(8)
+    }
+  })
 })
