@@ -79,6 +79,7 @@ pub fn classify_skin(
             let face = &faces[index];
             let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
             let (center, normal) = face_frame(&positions);
+            let center = bvh.closest(&geometry.mesh, center).1;
             bvh.ray(&geometry.mesh, center, normal.map(|value| -value))
                 .map_or(wall_thickness, |(distance, _)| {
                     wall_thickness.min(distance / 2.0)

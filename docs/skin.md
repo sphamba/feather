@@ -107,3 +107,9 @@ Ceiling: the membrane has no bending stiffness and sits on the surface, but the 
 | Wave | Content                                      | Files                                                                                                                                                               |
 | ---- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | K3   | Section 6, sections 1 and 2 updated to match | `crates/core/src/fem/{mod,elastic,assembly,nonlinear,buckling,post}.rs`, `crates/core/src/api.rs`, `crates/core/tests/{skin,nonlinear}.rs`, `src/stores/project.ts` |
+
+## 7. Thickness rays on curved faces
+
+Compute the face center and the inward normal with the TRI6 geometry map. Project the center to the closest point on the STL before the inward ray. Use this projected point as the ray origin. The origin and the intersection then use the same surface geometry.
+
+- [x] Curved cylinder at 20 % infill: every face gets the requested thickness, or `d / 2` in a thin region. The ratio of p95 to median axial surface stress in the middle half of the side is less than 1.35.

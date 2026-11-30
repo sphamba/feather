@@ -502,6 +502,137 @@ fn self_weight_resultant_matches_wall_and_infill_mass() {
     eprintln!("self weight: actual {actual:.12} N, reference {expected:.12} N");
 }
 
+#[test]
+fn curved_skin_has_requested_thickness_and_smooth_axial_stress() {
+    const THICKNESS: f64 = 0.2;
+    const INFILL: f64 = 0.2;
+    let geometry = Geometry::from_mesh(
+        parse(include_bytes!("../../../assets/cylinder.stl")).expect("valid cylinder STL"),
+    );
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for position in &geometry.mesh.vertices {
+        for component in 0..3 {
+            lo[component] = lo[component].min(position[component]);
+            hi[component] = hi[component].max(position[component]);
+        }
+    }
+    let diagonal = (0..3)
+        .map(|component| (hi[component] - lo[component]).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    let linear = mesh(
+        &geometry,
+        &Params {
+            h_global: diagonal,
+            max_depth: 3,
+            max_passes: 1,
+            mesher: Mesher::Octree,
+            ..Params::default()
+        },
+        None,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    let bvh = Bvh::new(&geometry.mesh);
+    let fe = feather_core::mesh::tet10::tet10(&linear, &geometry, &bvh);
+    let regions = classify_skin(
+        &fe.nodes,
+        &fe.faces,
+        Some((&geometry, &bvh)),
+        THICKNESS,
+        INFILL,
+    );
+    let centers: Vec<_> = geometry
+        .faces
+        .iter()
+        .map(|face| {
+            let mut center = [0.0; 3];
+            let mut count = 0;
+            for &triangle in &face.triangles {
+                for node in geometry.mesh.triangles[triangle as usize] {
+                    let position = geometry.mesh.vertices[node as usize];
+                    for component in 0..3 {
+                        center[component] += position[component];
+                    }
+                    count += 1;
+                }
+            }
+            center.map(|value| value / count as f64)
+        })
+        .collect();
+    let fixed = (0..centers.len())
+        .min_by(|&a, &b| centers[a][2].total_cmp(&centers[b][2]))
+        .unwrap() as u32;
+    let loaded = (0..centers.len())
+        .max_by(|&a, &b| centers[a][2].total_cmp(&centers[b][2]))
+        .unwrap() as u32;
+    let supports = Supports {
+        fixed_faces: vec![fixed],
+        ..Supports::default()
+    };
+    let loads = [Load::Force {
+        faces: vec![loaded],
+        f: [0.0, 0.0, -1.0],
+    }];
+    let displacement = solve_linear_skin(
+        &fe.nodes,
+        &fe.tets,
+        &fe.faces,
+        &fe.face_ids,
+        &fe.locks,
+        Some(&geometry),
+        &regions,
+        INFILL,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports,
+        &loads,
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    let result = post_process_skin(
+        &fe.nodes,
+        &fe.tets,
+        &fe.faces,
+        &regions,
+        &displacement,
+        [2000.0, 0.3, 0.0],
+        INFILL,
+    );
+    let surface: BTreeSet<_> = fe.faces.iter().flatten().copied().collect();
+    let lower = lo[2] + 0.25 * (hi[2] - lo[2]);
+    let upper = hi[2] - 0.25 * (hi[2] - lo[2]);
+    let mut stress: Vec<_> = fe
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(node, position)| {
+            surface.contains(&(*node as u32)) && position[2] > lower && position[2] < upper
+        })
+        .map(|(node, _)| result.stress_components[node][2].abs())
+        .collect();
+    stress.sort_by(f64::total_cmp);
+    let median = stress[stress.len() / 2];
+    let p95 = stress[stress.len() * 19 / 20];
+    let ratio = p95 / median;
+    let minimum = regions
+        .thickness
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min);
+    eprintln!(
+        "curved skin: minimum thickness {minimum:.9} mm, side stress p95 {p95:.9} MPa, median {median:.9} MPa, ratio {ratio:.6}"
+    );
+    assert!(
+        regions
+            .thickness
+            .iter()
+            .all(|&value| (value - THICKNESS).abs() < 1e-12),
+        "minimum classified thickness {minimum} mm"
+    );
+    assert!(ratio < 1.35, "side stress p95 / median {ratio}");
+}
+
 #[cfg(feature = "threads")]
 #[test]
 fn solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
