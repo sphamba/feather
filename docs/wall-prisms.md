@@ -233,16 +233,16 @@ The conditioning sweep used the layer-first axial bar with one fixed cap. Each v
 | 20                 | 3             | 8       | 14      |
 | 20                 | 20            | 10      | 18      |
 
-The layer tests give 126 prisms for the cube, 190 for the cylinder, 758 for the thin plate and 6722 for the bracket. Their linear and quadratic cells pass the mesh checks, and the prism and tet interfaces are conforming.
+The layer tests give 126 prisms for the cube, 190 for the cylinder, 758 for the thin plate and 6742 for the bracket. Their linear and quadratic cells pass the mesh checks, and the prism and tet interfaces are conforming.
 
 The Delaunay layer-first cases use one pass. The stress band is 25 to 75 percent of the axis length. Prism aspect is the longest in-plane edge divided by the mean through-thickness edge length. Fallback warnings count only the tet layer fallback.
 
 | Case     | Prisms          | Solid iterations | Wall iterations | Stress p95 | Stress median | Aspect median | Aspect p95 | Aspect max | Fallback warnings |
 | -------- | --------------- | ---------------- | --------------- | ---------- | ------------- | ------------- | ---------- | ---------- | ----------------- |
 | Cylinder | 190, 56 in band | 7                | 8               | 0.620612   | 0.240589      | 2.219         | 3.956      | 5.154      | 0                 |
-| Bracket  | 6722            | 97               | 108             | 0.662534   | 0.093027      | 6.645         | 40.905     | 85.184     | 0                 |
+| Bracket  | 6742            | 97               | 128             | 0.667080   | 0.099351      | 6.713         | 41.270     | 85.184     | 0                 |
 
-The cylinder full-band stress ratio is 2.579554. Its 40 to 60 percent band ratio is 1.425589. The solid reference full-band ratio is 1.109862. The mixed bracket solve uses 1.113 times the solid iterations and stays finite. Neither case uses the tet layer fallback. The bracket keeps all 6722 prisms.
+The cylinder full-band stress ratio is 2.579554. Its 40 to 60 percent band ratio is 1.425589. The solid reference full-band ratio is 1.109862. The mixed bracket solve uses 1.320 times the solid iterations and stays finite. Neither case uses the tet layer fallback. The bracket keeps all 6742 prisms.
 
 ### 7.3 P6 bending validation
 
@@ -276,7 +276,7 @@ The layer is complete before Delaunay core generation. The core steps cannot inv
 
 #### 7.4.2 Preconditioner
 
-On the layer-first Delaunay bracket, the coarse PCG uses tolerance `1e-2` and limit 150. The solid solve takes 97 outer iterations. The column-block wall solve takes 108.
+On the layer-first Delaunay bracket, the coarse PCG uses tolerance `1e-2` and limit 150. The solid solve takes 97 outer iterations. The column-block wall solve takes 128.
 
 With column blocks, the 18-case layer-first axial bar sweep of section 7.2 needs 6 to 18 outer iterations. A separate structured axial bar timing sweep compares nodal Jacobi with column blocks. In each four-cell case of that structured sweep, column blocks are 1.21 to 2.48 times as fast as nodal Jacobi. The iteration range and the speed-up range come from these different meshes. Line relaxation ([Helenbrook and Atkins](https://doi.org/10.2514/1.15497)) and separate vertex and midside blocks ([Xiao, Zhou and Shu](https://doi.org/10.1002/nla.1966)) support this choice. Aggregation AMG with the six rigid-body modes is the upgrade if a later mesh still has a poor coarse correction.
 

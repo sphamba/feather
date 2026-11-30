@@ -132,7 +132,7 @@ pub fn check(
         projectors,
         &mut preconditioner,
         1e-4,
-        200,
+        400,
         &mut |iteration, residual, p| progress(&stage, iteration, residual, p),
     )?;
     if !result.converged {

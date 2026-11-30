@@ -201,8 +201,6 @@ fn reduce_smooth(heights: &mut [f64], neighbours: &[Vec<u32>]) {
 }
 
 struct OffsetField {
-    mesh: Mesh,
-    bvh: Bvh,
     neighbours: Vec<Vec<u32>>,
     directions: Vec<Point>,
     heights: Vec<f64>,
@@ -231,46 +229,10 @@ impl OffsetField {
             .collect();
         reduce_smooth(&mut heights, &adjacent);
         Self {
-            mesh,
-            bvh,
             neighbours: adjacent,
             directions,
             heights,
         }
-    }
-
-    fn inner(&self, point: Point) -> Point {
-        let (_, closest, triangle) = self.bvh.closest(&self.mesh, point);
-        if triangle == u32::MAX {
-            return point;
-        }
-        let nodes = self.mesh.triangles[triangle as usize];
-        let [a, b, c] = nodes.map(|node| self.mesh.vertices[node as usize]);
-        let normal = cross(sub(b, a), sub(c, a));
-        let denominator = dot(normal, normal);
-        if denominator == 0.0 {
-            return point;
-        }
-        let weight_b = dot(normal, cross(sub(closest, a), sub(c, a))) / denominator;
-        let weight_c = dot(normal, cross(sub(b, a), sub(closest, a))) / denominator;
-        let weights = [
-            (1.0 - weight_b - weight_c).max(0.0),
-            weight_b.max(0.0),
-            weight_c.max(0.0),
-        ];
-        let sum = weights.iter().sum::<f64>();
-        [0, 1, 2].map(|axis| {
-            point[axis]
-                + nodes
-                    .iter()
-                    .zip(weights)
-                    .map(|(&node, weight)| {
-                        weight / sum
-                            * self.heights[node as usize]
-                            * self.directions[node as usize][axis]
-                    })
-                    .sum::<f64>()
-        })
     }
 }
 
@@ -675,19 +637,21 @@ pub fn layered_mesh(
         let (feature_nodes, feature_segments) =
             delaunay_feature_nodes(geometry, target, params.delaunay_theta_max.to_radians());
         progress("feature nodes", remesh_retry);
-        let first = surface::remesh(
-            geometry,
-            &bvh,
-            target,
-            &feature_nodes,
-            &feature_segments,
-            params.remesh_rounds,
-        );
-        let offset = OffsetField::new(&first, thickness);
         let outer = surface::remesh(
             geometry,
             &bvh,
-            |point| target(point).min(target(offset.inner(point))),
+            |point| {
+                let (_, _, triangle) = bvh.closest(&geometry.mesh, point);
+                let [a, b, c] = geometry.mesh.triangles[triangle as usize]
+                    .map(|node| geometry.mesh.vertices[node as usize]);
+                let normal = cross(sub(b, a), sub(c, a));
+                if dot(normal, normal) == 0.0 {
+                    target(point)
+                } else {
+                    let offset = unit(normal).map(|value| thickness * value);
+                    target(point).min(target(sub(point, offset)))
+                }
+            },
             &feature_nodes,
             &feature_segments,
             params.remesh_rounds,

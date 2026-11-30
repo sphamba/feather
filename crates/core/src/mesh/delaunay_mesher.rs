@@ -56,7 +56,16 @@ fn improve_and_separate(
         params,
     );
     progress("quality", 1);
-    let separation = refine::separate_features(refined, geometry, params.max_refine_points);
+    let separation = if refined
+        .boundary
+        .iter()
+        .flatten()
+        .all(|&node| refined.locks[node as usize] == super::Lock::Inner)
+    {
+        Default::default()
+    } else {
+        refine::separate_features(refined, geometry, params.max_refine_points)
+    };
     progress("feature separation", 1);
     separation
 }

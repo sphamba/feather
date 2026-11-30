@@ -47,6 +47,7 @@ fn bracket_at_ui_defaults_finishes() {
     );
     let started = Instant::now();
     mesh_at_ui_defaults(&geometry);
+    eprintln!("UI-default bracket meshing: {:?}", started.elapsed());
     assert!(started.elapsed() < Duration::from_secs(120));
 }
 

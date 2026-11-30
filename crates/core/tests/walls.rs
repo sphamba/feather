@@ -577,7 +577,7 @@ fn face_centers(geometry: &Geometry) -> Vec<Point> {
         .collect()
 }
 
-fn prism_aspect(nodes: &[Point], prism: &[u32; 15]) -> f64 {
+fn prism_measure(nodes: &[Point], prism: &[u32; 15]) -> (f64, f64) {
     let distance = |a: usize, b: usize| {
         let pa = nodes[prism[a] as usize];
         let pb = nodes[prism[b] as usize];
@@ -586,24 +586,27 @@ fn prism_aspect(nodes: &[Point], prism: &[u32; 15]) -> f64 {
             .sum::<f64>()
             .sqrt()
     };
-    let thickness = (distance(0, 3) + distance(1, 4) + distance(2, 5)) / 3.0;
+    let height = (distance(0, 3) + distance(1, 4) + distance(2, 5)) / 3.0;
     let longest = [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)]
         .map(|(a, b)| distance(a, b))
         .into_iter()
         .fold(0.0_f64, f64::max);
-    longest / thickness.max(f64::MIN_POSITIVE)
+    (height, longest / height.max(f64::MIN_POSITIVE))
 }
 
 fn print_prism_aspects(mesh: &LayerMesh) {
-    let mut aspects: Vec<_> = mesh
+    let (mut heights, mut aspects): (Vec<_>, Vec<_>) = mesh
         .prisms
         .iter()
-        .map(|prism| prism_aspect(&mesh.nodes, prism))
-        .collect();
+        .map(|prism| prism_measure(&mesh.nodes, prism))
+        .unzip();
+    heights.sort_by(f64::total_cmp);
     aspects.sort_by(f64::total_cmp);
     if !aspects.is_empty() {
         eprintln!(
-            "prism aspect median {:.3}, p95 {:.3}, max {:.3}",
+            "prism height min {:.9}, median {:.9}, aspect median {:.3}, p95 {:.3}, max {:.3}",
+            heights[0],
+            heights[heights.len() / 2],
             aspects[aspects.len() / 2],
             aspects[aspects.len() * 19 / 20],
             aspects[aspects.len() - 1]

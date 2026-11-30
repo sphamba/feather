@@ -182,7 +182,8 @@ fn run_asset(name: &str, bytes: &[u8], thickness: f64) -> (Geometry, LayerMesh) 
     )
     .unwrap_or_else(|error| panic!("{name}: {error}"));
     eprintln!(
-        "{name}: {} tets, {} prisms, layering {:?}, total {:?}",
+        "{name}: {} nodes, {} tets, {} prisms, layering {:?}, total {:?}",
+        mixed.nodes.len(),
         mixed.tets.len(),
         mixed.prisms.len(),
         start.elapsed(),
