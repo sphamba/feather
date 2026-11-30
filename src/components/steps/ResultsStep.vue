@@ -98,6 +98,7 @@ const axes = [
 const fields = [
   ['stress', 'Stress'],
   ['deformation', 'Deformation'],
+  ['safetyFactor', 'Safety factor'],
 ] as const
 const showFields = computed(() => [
   ...fields,
@@ -108,7 +109,7 @@ const showFields = computed(() => [
 ])
 const showField = computed({
   get: () => (p.bucklingMode === null ? p.field : 'buckling'),
-  set: (value: 'stress' | 'deformation' | 'plasticStrain' | 'buckling') => {
+  set: (value: 'stress' | 'deformation' | 'safetyFactor' | 'plasticStrain' | 'buckling') => {
     if (value === 'buckling') {
       const selected = bucklingModes.value.find(([mode]) => Number(mode) - 1 === p.bucklingMode)
       const first = selected ?? bucklingModes.value[0]
@@ -126,7 +127,7 @@ const colorModes = [
 const colorMode = computed<'continuous' | 'bands'>({
   get: () => (p.bands ? 'bands' : 'continuous'),
   set: (value) => {
-    p.bands = value === 'bands' ? 10 : 0
+    p.bands = value === 'bands' ? (showField.value === 'safetyFactor' ? 3 : 10) : 0
   },
 })
 const refineLimited = computed(() => p.meshWarnings.includes('The mesh is at the size limit.'))

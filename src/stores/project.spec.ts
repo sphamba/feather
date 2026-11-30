@@ -881,6 +881,8 @@ it('gates later steps on support checks', async () => {
     volumeDisplacement: new Float32Array(),
     surfaceNodes: new Uint32Array([0]),
     fi: new Float32Array([0]),
+    wallFI: new Float32Array([0]),
+    coreFI: new Float32Array([0]),
     cause: new Uint8Array([0]),
     minSafetyFactor: 1,
     minSafetyFactorAt: [0, 0, 0],
@@ -901,6 +903,7 @@ it('gates later steps on support checks', async () => {
       displacement: new Float32Array(),
       deformation: new Float32Array(),
       stress: new Float32Array(),
+      safetyFactor: new Float32Array(),
     },
   }
   expect(p.canGo(4)).toBe(true)
@@ -1531,6 +1534,8 @@ it('computes layer and material failure from axial tension', () => {
 
   const along = updateSafety(stress, [0, 0, 1], 50, 20)
   expect(along.fi[0]).toBeCloseTo(2)
+  expect(along.fields.safetyFactor[0]).toBeCloseTo(2)
+  expect(along.fi[along.minSafetyFactorNode]).toBeCloseTo(1 / along.minSafetyFactor)
   expect(along.cause[0]).toBe(1)
   expect(along.minSafetyFactor).toBeCloseTo(0.5)
   expect(along.weakestCause).toBe('layers')
@@ -1630,16 +1635,24 @@ it.each([
 
 it('recomputes safety after a direction change without a solve', async () => {
   const p = await readyForSolve()
-  core.solvePart.mockResolvedValue(solution())
+  core.solvePart.mockResolvedValue({
+    ...solution(),
+    stressComponents: new Float32Array([0, 0, 40, 0, 0, 0, ...new Float32Array(18)]),
+  })
   await p.runSolve()
   const previous = p.result
   const components = p.result!.stressComponents
+  const previousField = p.result!.fields.safetyFactor
 
+  expect(previousField[0]).toBeCloseTo(40 / 17)
   p.turnPrint(1, 90)
 
   expect(p.result).not.toBe(previous)
-  expect(p.result!.minSafetyFactor).toBeCloseTo((0.64 * 17) / 40)
-  expect(p.result!.weakestCause).toBe('layers')
+  expect(p.result!.minSafetyFactor).toBeCloseTo(51 / 40)
+  expect(p.result!.weakestCause).toBe('material')
+  expect(p.result!.fields.safetyFactor[0]).toBeCloseTo(40 / 51)
+  expect(p.result!.fields.safetyFactor).not.toEqual(previousField)
+  expect(p.result!.fi[p.result!.minSafetyFactorNode]).toBeCloseTo(1 / p.result!.minSafetyFactor)
   expect(p.result!.stressComponents).toBe(components)
   expect(core.solvePart).toHaveBeenCalledTimes(1)
 })
@@ -1669,8 +1682,6 @@ it.each([
   ['density', 2000],
   ['yield', 60],
   ['hardening', 0],
-  ['strengthXY', 60],
-  ['strengthZ', 20],
 ] as const)('keeps results without asking after a %s edit', async (key, value) => {
   const p = await startedStudy()
   const result = p.result
@@ -1688,6 +1699,25 @@ it.each([
   expect(p.buckling).toBe(buckling)
   expect(p.volumeMesh).toBe(mesh)
   expect(core.askConfirm).not.toHaveBeenCalled()
+})
+
+it('updates the safety factor field after a strength change without a solve', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue({
+    ...solution(),
+    stressComponents: new Float32Array([0, 0, 0, 0, 40, 0, ...new Float32Array(18)]),
+  })
+  await p.runSolve()
+  const previous = p.result
+  const previousField = p.result!.fields.safetyFactor
+
+  p.strengthZ = 34
+
+  expect(p.result).not.toBe(previous)
+  expect(p.result!.minSafetyFactor).toBeCloseTo((0.64 * 34) / 40)
+  expect(p.result!.fields.safetyFactor[0]).toBeCloseTo(40 / (0.64 * 34))
+  expect(p.result!.fields.safetyFactor).not.toEqual(previousField)
+  expect(core.solvePart).toHaveBeenCalledTimes(1)
 })
 
 it('cancels a solve and ignores a late result from the cancelled request', async () => {

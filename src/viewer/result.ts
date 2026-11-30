@@ -5,7 +5,7 @@ export type { Result } from '@/stores/project'
 export interface ResultFields extends StoreResultFields {
   permanentDisplacement?: Float32Array
 }
-export type ResultField = 'stress' | 'deformation' | 'plasticStrain'
+export type ResultField = 'stress' | 'deformation' | 'safetyFactor' | 'plasticStrain'
 
 export const safetyMarkerLabel = (result: Pick<Result, 'minSafetyFactor' | 'minSafetyStress'>) =>
   `SF ${fmt(result.minSafetyFactor)}, ${fmt(result.minSafetyStress)} MPa`
@@ -46,13 +46,35 @@ const PLASMA = [
   [0.940015, 0.975158, 0.131326],
 ] as const
 
-const STOPS = { stress: PLASMA, deformation: PLASMA, plasticStrain: PLASMA }
+const SAFETY_COLORS = [
+  '#006837',
+  '#1a9850',
+  '#66bd63',
+  '#a6d96a',
+  '#d9ef8b',
+  '#ffffbf',
+  '#fee08b',
+  '#fdae61',
+  '#f46d43',
+  '#d73027',
+  '#a50026',
+].map((color) => [1, 3, 5].map((offset) => parseInt(color.slice(offset, offset + 2), 16) / 255))
+
+const STOPS = {
+  stress: PLASMA,
+  deformation: PLASMA,
+  safetyFactor: SAFETY_COLORS,
+  plasticStrain: PLASMA,
+}
 
 export function resultColorMap(field: ResultField): Uint8Array {
   const stops = STOPS[field]
   const data = new Uint8Array(256 * 3)
   for (let i = 0; i < 256; i++) {
-    const position = (i / 255) * (stops.length - 1)
+    const position =
+      field === 'safetyFactor'
+        ? ((i === 255 ? 256 : i) / 256) * (stops.length - 1)
+        : (i / 255) * (stops.length - 1)
     const a = stops[Math.floor(position)]!
     const b = stops[Math.ceil(position)]!
     const f = position % 1

@@ -3,6 +3,7 @@ import {
   deformedResultPoint,
   deformationScale,
   resultColorMap,
+  resultGradient,
   safetyMarkerLabel,
   warpDisplacement,
   type ResultField,
@@ -16,6 +17,7 @@ describe('resultColorMap', () => {
   it.each([
     ['stress', [13, 8, 135], [240, 249, 33]],
     ['deformation', [13, 8, 135], [240, 249, 33]],
+    ['safetyFactor', [0, 104, 55], [165, 0, 38]],
     ['plasticStrain', [13, 8, 135], [240, 249, 33]],
   ] as [ResultField, number[], number[]][])(
     'uses the legend colors for %s',
@@ -31,6 +33,22 @@ describe('resultColorMap', () => {
     const map = resultColorMap('deformation')
     expect(Array.from(map.slice(128 * 3, 129 * 3))).toEqual([204, 72, 119])
   })
+
+  it('uses yellow at the middle of the safety factor range', () => {
+    const map = resultColorMap('safetyFactor')
+    expect(Array.from(map.slice(128 * 3, 129 * 3))).toEqual([255, 255, 191])
+  })
+
+  it('puts the three safety band limits at SF 2 and SF 1', () => {
+    const boundaries = Array.from(
+      resultGradient('safetyFactor', 3).matchAll(/([\d.]+)%/g),
+      (match) => Number(match[1]),
+    )
+    expect(boundaries).toEqual([0, 100 / 3, 100 / 3, 200 / 3, 200 / 3, 100])
+    const maximumFI = 1.5
+    expect(1 / ((boundaries[1]! / 100) * maximumFI)).toBeCloseTo(2)
+    expect(1 / ((boundaries[3]! / 100) * maximumFI)).toBeCloseTo(1)
+  })
 })
 
 it('uses permanent displacement for plastic warp and loaded displacement when it is missing', () => {
@@ -38,14 +56,15 @@ it('uses permanent displacement for plastic warp and loaded displacement when it
   const permanentDisplacement = new Float32Array([4, 5, 6])
   const stress = new Float32Array()
   const deformation = new Float32Array()
-  const fields = { displacement, permanentDisplacement, stress, deformation }
+  const safetyFactor = new Float32Array()
+  const fields = { displacement, permanentDisplacement, stress, safetyFactor, deformation }
 
   expect(warpDisplacement(fields, 'plasticStrain')).toBe(permanentDisplacement)
   expect(warpDisplacement(fields, 'stress')).toBe(displacement)
   expect(warpDisplacement(fields, 'deformation')).toBe(displacement)
-  expect(warpDisplacement({ displacement, stress, deformation }, 'plasticStrain')).toBe(
-    displacement,
-  )
+  expect(
+    warpDisplacement({ displacement, stress, safetyFactor, deformation }, 'plasticStrain'),
+  ).toBe(displacement)
 })
 
 it('moves surface and interior result points by scaled volume displacement', () => {

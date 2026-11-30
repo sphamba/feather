@@ -75,9 +75,13 @@ function stressResult(maxVonMises: number): Result {
       displacement: new Float32Array(3),
       deformation: new Float32Array(1),
       stress: new Float32Array([maxVonMises]),
+      safetyFactor: new Float32Array([2]),
     },
     nodePositions: new Float32Array(3),
     volumeDisplacement: new Float32Array(3),
+    stressComponents: new Float32Array(6),
+    nodeRegions: new Uint8Array([0]),
+    surfaceNodes: new Uint32Array([0]),
     minSafetyFactor: 0.5,
     minSafetyFactorAt: [0, 0, 0],
     minSafetyFactorNode: 0,
@@ -112,7 +116,7 @@ it('caps the stress colour range and legend without changing the maximum marker'
 
   expect(viewerMocks.setField).toHaveBeenLastCalledWith('stress', 45)
   expect(host.querySelector('.ends')!.textContent).toBe('0≥ 45')
-  expect(host.querySelector('.marker-label')!.textContent).toBe('SF 0.5, 90 MPa')
+  expect(host.querySelector('.marker-label')!.textContent).toBe('SF ∞, 0 MPa')
 
   p.bands = 0
   await nextTick()
@@ -122,6 +126,29 @@ it('caps the stress colour range and legend without changing the maximum marker'
   await nextTick()
   expect(viewerMocks.setField).toHaveBeenLastCalledWith('stress', 90)
   expect(host.querySelector('.ends')!.textContent).toBe('04590')
+  expect(host.querySelector('.marker-label')!.textContent).toBe('SF ∞, 0 MPa')
+})
+
+it('shows safety factor with a fixed range, SF labels and the weak-point label', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.result = stressResult(90)
+  p.step = 4
+  p.field = 'safetyFactor'
+  p.bands = 3
+  viewerMocks.onMarker.mockImplementation((marker) => marker({ x: 10, y: 20, visible: true }))
+
+  const host = document.createElement('div')
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(host)
+  await nextTick()
+
+  expect(viewerMocks.setField).toHaveBeenLastCalledWith('safetyFactor', 1.5)
+  expect(host.querySelector('.legend b')!.textContent).toBe('Safety factor')
+  expect(host.querySelector('.ends')!.textContent).toBe('∞210.67')
   expect(host.querySelector('.marker-label')!.textContent).toBe('SF 0.5, 90 MPa')
 })
 

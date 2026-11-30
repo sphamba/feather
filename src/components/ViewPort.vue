@@ -27,6 +27,7 @@ const displayedMesh = computed(() =>
 )
 const field = computed(() => p.field as ResultField)
 const maximum = computed(() => {
+  if (field.value === 'safetyFactor') return 1.5
   if (field.value === 'stress') return Math.min(result.value?.maxVonMises ?? 0, p.strengthXY)
   if (field.value === 'deformation') return result.value?.maxDeformation ?? 0
   return result.value?.maxPlasticStrain ?? 0
@@ -56,9 +57,11 @@ const legendLabel = computed(() =>
     ? 'Buckling mode |φ|'
     : field.value === 'stress'
       ? 'Von Mises stress (MPa)'
-      : field.value === 'deformation'
-        ? 'Deformation (mm)'
-        : 'Plastic deformation (%)',
+      : field.value === 'safetyFactor'
+        ? 'Safety factor'
+        : field.value === 'deformation'
+          ? 'Deformation (mm)'
+          : 'Plastic deformation (%)',
 )
 const ramp = computed(() => resultGradient(field.value, p.bands))
 const markerText = computed(() => (result.value ? safetyMarkerLabel(result.value) : ''))
@@ -94,9 +97,9 @@ function updateResults() {
   viewer?.setResultMarker(
     field.value === 'plasticStrain'
       ? null
-      : field.value === 'stress'
-        ? resultPoint(value, value.minSafetyFactorAt, value.minSafetyFactorNode)
-        : resultPoint(value, value.maxDeformationAt, value.maxDeformationNode),
+      : field.value === 'deformation'
+        ? resultPoint(value, value.maxDeformationAt, value.maxDeformationNode)
+        : resultPoint(value, value.minSafetyFactorAt, value.minSafetyFactorNode),
   )
 }
 
@@ -273,7 +276,12 @@ function drop(e: DragEvent) {
       </g>
     </svg>
     <div
-      v-if="p.step === 4 && field === 'stress' && result && marker?.visible"
+      v-if="
+        p.step === 4 &&
+        (field === 'stress' || field === 'safetyFactor') &&
+        result &&
+        marker?.visible
+      "
       class="marker-label"
       :style="{ left: `${marker.x}px`, top: `${marker.y}px` }"
     >
@@ -291,8 +299,13 @@ function drop(e: DragEvent) {
       <b>{{ legendLabel }}</b>
       <div class="ramp" :style="{ background: ramp }" />
       <div class="ends">
-        <span>0</span><span v-if="!p.bands">{{ fmt(legendMaximum / 2) }}</span
-        ><span>{{ stressCapped ? '≥ ' : '' }}{{ fmt(legendMaximum) }}</span>
+        <template v-if="field === 'safetyFactor'">
+          <span>∞</span><span>2</span><span>1</span><span>0.67</span>
+        </template>
+        <template v-else>
+          <span>0</span><span v-if="!p.bands">{{ fmt(legendMaximum / 2) }}</span
+          ><span>{{ stressCapped ? '≥ ' : '' }}{{ fmt(legendMaximum) }}</span>
+        </template>
       </div>
     </div>
   </section>

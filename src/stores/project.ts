@@ -196,6 +196,7 @@ export interface ResultFields {
   displacement: Float32Array
   deformation: Float32Array
   stress: Float32Array
+  safetyFactor: Float32Array
   plasticStrain?: Float32Array
   permanentDisplacement?: Float32Array
 }
@@ -218,6 +219,8 @@ export interface Result {
   volumePermanentDisplacement?: Float32Array
   surfaceNodes: Uint32Array
   fi: Float32Array
+  wallFI: Float32Array
+  coreFI: Float32Array
   cause: Uint8Array
   minSafetyFactor: number
   minSafetyFactorAt: [number, number, number]
@@ -244,13 +247,16 @@ export interface Result {
 type StressResult = Omit<
   Result,
   | 'fi'
+  | 'wallFI'
+  | 'coreFI'
   | 'cause'
   | 'minSafetyFactor'
   | 'minSafetyFactorAt'
   | 'minSafetyFactorNode'
   | 'minSafetyStress'
   | 'weakestCause'
->
+  | 'fields'
+> & { fields: Omit<ResultFields, 'safetyFactor'> }
 
 export function loadResultant(
   load: Load,
@@ -333,6 +339,8 @@ export function updateSafety(
   const coreStrength = Math.min(1, 1.32 * infill ** 1.89)
   const count = result.stressComponents.length / 6
   const allFI = new Float32Array(count)
+  const allWallFI = new Float32Array(count)
+  const allCoreFI = new Float32Array(count)
   const allCause = new Uint8Array(count)
   let maxFI = 0
   let weakest = 0
@@ -383,6 +391,8 @@ export function updateSafety(
     const fi = core ? coreFI : wall ? Math.max(solidFI, coreFI) : solidFI
     const cause = infillFails || core ? 2 : solidCause
     allFI[node] = fi
+    allWallFI[node] = solidFI
+    allCoreFI[node] = coreFI
     allCause[node] = cause
     if (fi > maxFI) {
       maxFI = fi
@@ -390,16 +400,17 @@ export function updateSafety(
       weakestStress = infillFails ? coreVm : vm
     }
   }
-  const fi = new Float32Array(result.surfaceNodes.length)
-  const cause = new Uint8Array(result.surfaceNodes.length)
+  const safetyFactor = new Float32Array(result.surfaceNodes.length)
   result.surfaceNodes.forEach((node, index) => {
-    fi[index] = allFI[node]!
-    cause[index] = allCause[node]!
+    safetyFactor[index] = allFI[node]!
   })
   return {
     ...result,
-    fi,
-    cause,
+    fi: allFI,
+    wallFI: allWallFI,
+    coreFI: allCoreFI,
+    cause: allCause,
+    fields: { ...result.fields, safetyFactor },
     minSafetyFactor: 1 / maxFI,
     minSafetyFactorAt: Array.from(result.nodePositions.subarray(weakest * 3, weakest * 3 + 3)) as [
       number,
@@ -1543,7 +1554,7 @@ export const useProjectStore = defineStore('project', () => {
   )
 
   watch(
-    printDirection,
+    [printDirection, strengthXY, strengthZ],
     () => {
       if (result.value)
         result.value = markRaw(

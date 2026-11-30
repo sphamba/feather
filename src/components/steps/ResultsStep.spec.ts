@@ -195,6 +195,7 @@ it.each([
         displacement: new Float32Array([0, 0, 0, 0, 0, 0, 0, Math.cos(angle) - 1, Math.sin(angle)]),
         deformation: new Float32Array(3),
         stress: new Float32Array(3),
+        safetyFactor: new Float32Array(3),
       },
     },
     modes.largeRotation,
@@ -241,6 +242,7 @@ it('shows the plastic deformation field and notes only when they are available',
     displacement: new Float32Array(3),
     deformation: new Float32Array(1),
     stress: new Float32Array(1),
+    safetyFactor: new Float32Array(1),
     plasticStrain: new Float32Array([0.01234]),
   }
   const host = render(
@@ -258,7 +260,7 @@ it('shows the plastic deformation field and notes only when they are available',
     Array.from(host.querySelectorAll('[aria-label="Show"] button'), (button) =>
       button.textContent?.trim(),
     )
-  expect(fieldButtons()).toEqual(['Stress', 'Deformation', 'Plastic deformation'])
+  expect(fieldButtons()).toEqual(['Stress', 'Deformation', 'Safety factor', 'Plastic deformation'])
   expect(host.textContent).toContain('The part yields. The permanent strain is up to 1.2 %.')
   expect(host.textContent).toContain('The permanent deformation is not available.')
 
@@ -278,7 +280,7 @@ it('shows the plastic deformation field and notes only when they are available',
   p.result = { ...p.result!, maxPlasticStrain: 0 }
   await nextTick()
   expect(host.textContent).not.toContain('The part yields.')
-  expect(fieldButtons()).toEqual(['Stress', 'Deformation'])
+  expect(fieldButtons()).toEqual(['Stress', 'Deformation', 'Safety factor'])
   expect(p.field).toBe('stress')
 })
 
@@ -289,11 +291,34 @@ it('offers Buckling only when a buckling result was computed', async () => {
     Array.from(host.querySelectorAll('[aria-label="Show"] button'), (button) =>
       button.textContent?.trim(),
     )
-  expect(fieldButtons()).toEqual(['Stress', 'Deformation'])
+  expect(fieldButtons()).toEqual(['Stress', 'Deformation', 'Safety factor'])
 
   p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(3) }
   await nextTick()
-  expect(fieldButtons()).toEqual(['Stress', 'Deformation', 'Buckling'])
+  expect(fieldButtons()).toEqual(['Stress', 'Deformation', 'Safety factor', 'Buckling'])
+})
+
+it('defaults to three bands for safety factor and ten for other fields', async () => {
+  const host = render(2.5, 'material')
+  const p = useProjectStore()
+  const click = (group: string, label: string) => {
+    Array.from(host.querySelectorAll(`[aria-label="${group}"] button`))
+      .find((button) => button.textContent?.trim() === label)!
+      .dispatchEvent(new Event('click'))
+  }
+
+  click('Show', 'Safety factor')
+  await nextTick()
+  click('Color scale', 'Bands')
+  await nextTick()
+  expect(p.field).toBe('safetyFactor')
+  expect(p.bands).toBe(3)
+
+  click('Show', 'Stress')
+  click('Color scale', 'Continuous')
+  click('Color scale', 'Bands')
+  await nextTick()
+  expect(p.bands).toBe(10)
 })
 
 it('shows the load fraction of a partial result', () => {

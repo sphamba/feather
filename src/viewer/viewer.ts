@@ -1221,7 +1221,7 @@ export class Viewer {
     }
     const { settings, result, rotation } = this.slice
     const values = new Float32Array(result.volumeDisplacement.length / 3)
-    let coreValues = values
+    let coreValues: ArrayLike<number> = values
     if (this.field === 'deformation') {
       for (let node = 0; node < values.length; node++)
         values[node] =
@@ -1230,6 +1230,9 @@ export class Viewer {
     } else if (this.field === 'plasticStrain') {
       if (result.volumePlasticStrain)
         values.set(result.volumePlasticStrain.subarray(0, values.length))
+    } else if (this.field === 'safetyFactor') {
+      values.set(result.wallFI)
+      coreValues = result.coreFI
     } else {
       const stressValues = (components: Float32Array) => {
         const scalars = new Float32Array(values.length)
