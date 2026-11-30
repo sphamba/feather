@@ -11,7 +11,7 @@ A part with compression in thin walls or slender columns can buckle at a load be
 | Form        | Solve `(−K_σ) φ = θ K φ` for the largest `θ`, then `λ = 1 / θ`. `K` is symmetric positive definite after the constraints, so it is the mass-like matrix. A `θ` of zero or less means no buckling under this load                                                                  |
 | Eigensolver | LOBPCG for 3 modes, with the existing p-multigrid preconditioner of `K`. Converged when the residual of each mode is less than 1e-4. At most 200 iterations. Ceiling: 3 modes. Upgrade: more modes on request                                                                     |
 | Constraints | The fixed and resting constraints of the solve (`project_constraints`). Contact: the active set of the result is frozen, so a contact face acts as a bilateral resting face. Ceiling: a face that lifts during buckling is not modeled. Upgrade: the nonlinear solve of section 3 |
-| Elements    | `K_σ` for the TET10 (with the Cauchy stress at the quadrature points) and for the TRI6 skin membrane (with the membrane stress). The same function serves the large rotation solve (`docs/large-rotation.md`, the geometric part of the tangent)                                  |
+| Elements    | `K_σ` for TET10 and PENTA15, with the Cauchy stress of each cell at its quadrature points. The same function serves the large rotation solve (`docs/large-rotation.md`, the geometric part of the tangent)                                                                        |
 | Self weight | The gravity is part of the load, so it is scaled by `λ` too. Ceiling: no split into a fixed and a variable load. Upgrade: a "Scale self weight" switch                                                                                                                            |
 | Progress    | "Check buckling" shows a progress bar with "Assembly" and "Mode k of 3", and a "Stop" button                                                                                                                                                                                      |
 
@@ -41,7 +41,7 @@ A part with compression in thin walls or slender columns can buckle at a load be
 
 ## 5. Tasks
 
-- [x] `crates/core/src/fem/geometric.rs`: `K_σ` for the TET10 and the TRI6 membrane, assembled in the existing BSR pattern.
+- [x] `crates/core/src/fem/geometric.rs`: `K_σ` for TET10 and PENTA15, assembled in the existing BSR pattern.
 - [x] `crates/core/src/solver/lobpcg.rs`: LOBPCG for the largest eigenvalues of `(A, B)` with a preconditioner, with the constraint projection.
 - [x] `crates/core/src/fem/buckling.rs`: the frozen constraints, the call of LOBPCG, `λ = 1 / θ`, the mode normalization.
 - [x] `src/stores/project.ts`: `buckling: { factors, modes } | null`, `checkBuckling()`, the clear.

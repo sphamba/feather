@@ -2,14 +2,7 @@
 
 ## 1. Background
 
-The current model puts TRI6 membranes with the reduced modulus `E - E_core` on the outer faces of a TET10 core. It has these limits:
-
-- The wall stiffness is on the outer surface, not at the true wall position. The sandwich beam test has a 5.089 % displacement error for this reason.
-- A membrane has no bending stiffness of its own.
-- The wall and the core overlap. The model removes the overlap with `E - E_core`, and then shows the wall stress with the factor `E / (E - E_core)`. Nonlinear laws also scale yield and hardening with `1 - E_core / E`. These are corrections, not material laws.
-- The wall thickness comes from one inward ray per face. On a curved surface, the centre of a TRI6 face can be outside the STL. On the cylinder, 156 of 736 faces got less than 5 % of the requested thickness, and the axial surface stress had `p95 / median = 3.265`. With the ray origin projected to the STL, the ratio became 1.197.
-
-The new model has two materials and no corrections. The walls are one layer of PENTA15 prisms extruded inward from the outer surface by `t`. The prisms use the raw filament material. The remaining volume is TET10 with the reduced infill material. The prisms and the tets share their TRI6 interface faces, so the displacements are conforming. The displayed stress is the stress of the element, with no scale factor.
+The model has two materials and no corrections. The walls are one layer of PENTA15 prisms extruded inward from the outer surface by `t`. The prisms use the raw filament material. The remaining volume is TET10 with the reduced infill material. The prisms and the tets share their TRI6 interface faces, so the displacements are conforming. The displayed stress is the stress of the element, with no scale factor.
 
 ### 1.1 Sources
 
@@ -52,30 +45,6 @@ The tet rule completes the wall in these areas. A tet whose centroid is nearer t
 
 This rule defines the wall as the volume nearer than `t` to the surface. At the boundary of this volume, the material steps from one tet to the next. In ordinary areas, this boundary is the prism inner face, so the step has no error.
 
-### 2.3 Items to remove
-
-Remove each item in the wave that replaces it. Do not keep the old model behind a flag.
-
-| File                                                                                   | Remove                                                                                                                            | Replacement                                                               |
-| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `fem/membrane.rs`                                                                      | The whole module                                                                                                                  | `fem/prism.rs` (PENTA15 kernel). Keep the TRI6 shape functions for faces. |
-| `fem/mod.rs`                                                                           | `SkinRegions`, `face_frame`, `classify_skin`, `add_skin_weight`, `solve_linear_skin`, `solve_linear_contact_skin` and their tests | Mixed-cell solve. Material and density come from each cell.               |
-| `fem/elastic.rs`                                                                       | `INFILL_MODULUS_C`, `plane_stress`, `wall_material`                                                                               | `core_modulus = E * r^1.37`                                               |
-| `fem/assembly.rs`                                                                      | `assemble_skin`, the membrane branch and its tests                                                                                | Mixed TET10 and PENTA15 assembly                                          |
-| `fem/material.rs`                                                                      | `PlaneStressPoint`, `PlaneStressError`, `neo_hookean_plane_stress`, `plastic_plane_stress` and their tests                        | The current 3D material points                                            |
-| `fem/nonlinear.rs`                                                                     | All `Tri6Membrane*` and `tri6_*` items, `NonlinearError::PlaneStress`, `wall_scale`, all `skin_*` fields and branches             | Nine states and histories per prism, a law per cell                       |
-| `fem/geometric.rs`                                                                     | `tri6_global_gradients`, `tri6_membrane_geometric_stiffness` and their tests                                                      | PENTA15 geometric stiffness through `stress_gradient_product`             |
-| `fem/buckling.rs`                                                                      | `SkinRegions`, the membrane stresses and the `plane_stress` path                                                                  | Per-cell stresses                                                         |
-| `fem/post.rs`                                                                          | `SkinPost`, `Region::Skin`, `triangle_extrapolation`, `post_process_skin`, `skin_stress_scale` and all other `skin_*` items       | Per-cell recovery. Rename the region to `Wall`.                           |
-| `api.rs`                                                                               | `classify_skin`, `LastSolve.regions`, the per-face thickness and all skin branches                                                | The mixed mesh with its cell materials                                    |
-| `tests/skin.rs`                                                                        | The whole file                                                                                                                    | `tests/walls.rs` (section 5)                                              |
-| `tests/nonlinear.rs`, `tests/plasticity.rs`                                            | The `SkinRegions` helpers and all TRI6 membrane cases                                                                             | The same cases on PENTA15                                                 |
-| `docs/skin.md`                                                                         | The whole document                                                                                                                | One line that points to this document                                     |
-| `docs/{nonlinear-material,buckling,large-rotation,parallel,mesh_octree}.md`, `PLAN.md` | All text about membranes, plane stress and the wall scale                                                                         | The prism layer and the two materials                                     |
-| `src/` specs                                                                           | Tests that use the membrane dual stress, the weight from `t * area`, or tet-only labels                                           | Interface values, cell volumes and mixed cell counts                      |
-
-`coreStressComponents` and `coreDeformationGradients` stay. They now hold the reduced-material value at a node that also touches a raw cell.
-
 ## 3. Mesh
 
 ### 3.1 Steps
@@ -86,7 +55,7 @@ The layer step runs after the current TET4 mesher (octree or Delaunay) and befor
 2. **Split the boundary nodes.** For each TET4 boundary vertex, add a new outer node at the same position, with the same lock. The old node stays in its tets, becomes the inner node and loses its lock. Each boundary triangle `(a, b, c)` gives a PENTA6 with outer `(a', b', c')` and inner `(a, b, c)`.
 3. **Directions.** For each boundary vertex, find the shortest vector `d` with `n_i . d >= 1` for each inward normal `n_i` of the incident STL faces. Use a few projection passes. On a smooth surface, `d` is the mean normal with a length near 1. At a sharp edge or corner, `d` is the miter vector, so the wall is `t` thick on each face. Limit `|d|` to 2. Where the limit applies, the tet rule completes the wall.
 4. **Move and relax.** The target position of an inner node is `p + t * d`. Move the interior TET4 nodes with a few passes of Laplacian smoothing of the displacement, so the tets near the surface do not collapse. Then check each tet and each prism (positive volume, and a quality limit near the current one). Multiply `h` by 0.7 at each vertex of a cell that fails the check, and repeat. The mesh is conforming, so two fronts that cross always make a cell inverted. No front-to-front intersection test is necessary. The size field already limits the element size to the local part thickness, so a thin area has tets across it.
-5. **Minimum thickness.** If a vertex cannot reach `h >= t / 20`, the mesh step stops with an error that gives the position. Wave P7 replaces this error with the tet layer in section 3.3.
+5. **Minimum thickness.** If a vertex cannot reach `h >= t / 20`, use the tet layer fallback of section 3.3 for its surface component.
 6. **Materials.** Prisms are raw. Each tet gets its material from the rule in section 2.2.
 7. **Quadratic conversion.** Use one global mid-edge map for the tets and the prisms. Project each outer mid-edge node to the STL with the current `project_face` and `project_edge`. Put each inner mid-edge node at `outer mid + (offset_a + offset_b) / 2`, where `offset` is the vector from the outer corner to the inner corner. Put each through-thickness mid node at the middle of its edge. Then check `det J` at the 15 nodes and the 9 integration points of each prism, and use the current TET10 check for the tets. If a check fails, use the straight position for that node.
 8. **Output.** `nodes`, `locks`, `tets: Vec<[u32; 10]>`, `prisms: Vec<[u32; 15]>`, `raw_tets: Vec<bool>`, outer `faces` with `face_ids`, `wall_volume`, `core_volume` and `warnings`. Keep the corner nodes before the mid-edge nodes, as the multigrid needs. The outer faces are the outer triangles of the prisms.
@@ -155,23 +124,15 @@ Every wave leaves the checks in `docs/development.md` green.
 | S1   | Search, with no repository code. (1) Accuracy of one PENTA15 layer in thin-wall bending at an aspect ratio of 5 to 20. (2) Robustness of the shrink and relax layer insertion. (3) Multigrid behaviour with flat prisms and a 1 to 10 modulus contrast. Write the results into section 7 of this document. | Each question has an answer with a source, or a scratch calculation                                                                                                                                                       | none   |
 | P1   | PENTA15 kernel in `fem/prism.rs`: shapes, integration, `B`, stiffness, self-weight, recovery                                                                                                                                                                                                               | Partition of unity, finite-difference derivatives, exact monomial integration, symmetry, rank 39, constant-strain patch, uniaxial response, recovery of a field in the fitted basis                                       | none   |
 | P2   | Layer step in `mesh/layer.rs`: boundary split, directions, move and relax, materials, quadratic conversion                                                                                                                                                                                                 | On a slab, a cylinder, a cube and an L-bracket: all `det J` are positive, the interfaces are conforming, `V_wall + V_core = V_part`, and `V_wall` is within 5 % of the exact value. A rib thinner than `2t` is fully raw. | none   |
-| P3   | Linear solve: mixed BSR pattern, mixed multigrid (coarse TET4 and PENTA6), materials per cell, loads, supports, contact, post-processing per material, API. Remove the linear membrane code.                                                                                                               | Mixed patch test, axial bar `K = (E A_wall + E_core A_core) / L` within 2 %, cylinder `p95 / median < 1.35`, bracket multigrid iterations near the solid solve, thread-count identity, `r = 1` bit for bit                | P1, P2 |
-| P4   | Nonlinear and buckling on PENTA15. Remove the remaining membrane code.                                                                                                                                                                                                                                     | 90-degree rigid rotation gives zero stress, tangents match finite differences for each law, history restore, Euler columns, small-load match with the linear wall solve                                                   | P3     |
+| P3   | Linear solve: mixed BSR pattern, mixed multigrid (coarse TET4 and PENTA6), materials per cell, loads, supports, contact, post-processing per material, API.                                                                                                                                                | Mixed patch test, axial bar `K = (E A_wall + E_core A_core) / L` within 2 %, cylinder `p95 / median < 1.35`, bracket multigrid iterations near the solid solve, thread-count identity, `r = 1` bit for bit                | P1, P2 |
+| P4   | Nonlinear and buckling on PENTA15.                                                                                                                                                                                                                                                                         | 90-degree rigid rotation gives zero stress, tangents match finite differences for each law, history restore, Euler columns, small-load match with the linear wall solve                                                   | P3     |
 | P5   | TypeScript: transfer, store remesh rules, weight, slice of prisms, element labels                                                                                                                                                                                                                          | Slice tests on prisms, no value mixing at an interface, weight and study tests                                                                                                                                            | P3     |
 | P6   | Validation and cleanup: thin-plate bending against a resolved TET10 reference (tip displacement within 5 %), remaining docs                                                                                                                                                                                | No live `SkinRegions`, `classify_skin`, `wall_scale`, `skin_stress_scale`, `wall_material` or `tri6_membrane`                                                                                                             | P4, P5 |
 | P7   | Tet layer fallback (section 3.3) in `mesh/layer.rs`                                                                                                                                                                                                                                                        | A part with a feature thinner than `t / 10` meshes with no error. The interfaces are conforming, there are no zero-volume cells, and `V_wall + V_core = V_part`. The other components keep their prisms.                  | P2     |
 
-P1, P2 and S1 can run at the same time.
+S1 and P1 to P7 are done.
 
-## 7. Open questions
-
-| Question                                                            | Treatment until S1 answers it                                                                                              |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Is one PENTA15 layer accurate enough in bending?                    | P6 measures it. If the error is more than 5 %, P2 adds a second layer (two prisms through `t`).                            |
-| Do flat prisms slow the solver too much?                            | P3 measures the bracket iterations. Keep the aspect ratio of the prisms below about 10 with the size field near the walls. |
-| How often does step 5 stop the mesh?                                | P2 reports it on the test assets. P7 removes the error.                                                                    |
-| The material step at the boundary of the wall volume, in thin areas | Accept it. It converges with refinement.                                                                                   |
-| The layer uses a nominal wall thickness, not the slicer toolpath    | Accept it. Seams and overlaps are out of scope.                                                                            |
+## 7. Results
 
 ### 7.1 Search results
 
@@ -263,3 +224,20 @@ The Delaunay cylinder keeps its side-wall prisms and has no fallback warning. Al
 The raw-material layered control isolates the geometry, recovery and prism assembly from the material contrast. Its ratio stays near the TET10 baseline. The high mixed ratio occurs when the soft core is added. A small independent change to the miter directions or recovery is therefore not justified. The 40 to 60 percent band reduces the contrast-driven variation, but it remains above 1.35. Both mixed ratios remain measurements.
 
 The Delaunay bracket has 5108 prisms. Its prism aspect ratio has median 7.879, p95 49.593 and maximum 96.743. Many cells therefore exceed the aspect-ratio target of about 10. The mixed solve uses 5.103 times the solid iteration count. The Delaunay cases remain acceptance measurements for prisms and fallback warnings, with the stress ratio and iteration growth recorded. Their targets need finer cells near the wall and a stronger preconditioner for the material interfaces and flat cells. The section 3.1 miter directions are unchanged.
+
+### 7.3 P6 bending validation
+
+The test uses a cantilever with `L = 100t`, width `5t` and thickness `10t`. One PENTA15 layer forms each wall. The raw wall region and reduced core of the TET10 reference have the same dimensions. The coarse and reference meshes use the same structured in-plane grid. The reference uses 30 uniform layers through the thickness, with 3 cell layers in the upper and lower walls and 6 in the central core. A reference tet is raw when its centroid is nearer than `t` to the box surface. Both models use `nu = 0.3` and the same transverse end load. The infill fraction gives `E / E_core = 3` or 20.
+
+The signed error is `(wall tip - reference tip) / reference tip`. Positive error means that the wall model has a larger tip-displacement magnitude. The test asserts a 5 % bound for each case. The ignored `one_prism_layer_bending_sweep` test reproduces the full table.
+
+| Nominal in-plane prism aspect ratio | Modulus ratio | Wall tip (mm) | TET10 tip (mm) | Signed error |
+| ----------------------------------: | ------------: | ------------: | -------------: | -----------: |
+|                                   5 |             3 |  -0.025638372 |   -0.025194965 |  +1.759902 % |
+|                                   5 |            20 |  -0.029222871 |   -0.028362191 |  +3.034602 % |
+|                                  10 |             3 |  -0.025517878 |   -0.025034911 |  +1.929174 % |
+|                                  10 |            20 |  -0.029097431 |   -0.028180517 |  +3.253715 % |
+|                                  20 |             3 |  -0.025208501 |   -0.024639556 |  +2.309072 % |
+|                                  20 |            20 |  -0.028769380 |   -0.027746511 |  +3.686479 % |
+
+All cases pass the 5 % target. One prism layer is sufficient for this displacement measure. This result does not set a stress accuracy target.

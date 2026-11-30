@@ -255,11 +255,15 @@ fn solve_nonlinear_wall(
     )
 }
 
-fn tip_average(mesh: &LayerMesh, displacement: &[f64], component: usize) -> f64 {
-    let nodes: BTreeSet<_> = mesh
-        .faces
+fn tip_average(
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    displacement: &[f64],
+    component: usize,
+) -> f64 {
+    let nodes: BTreeSet<_> = faces
         .iter()
-        .zip(&mesh.face_ids)
+        .zip(face_ids)
         .filter(|(_, id)| **id == 1)
         .flat_map(|(face, _)| face.iter().copied())
         .collect();
@@ -316,7 +320,7 @@ fn wall_and_core_bar_matches_axial_stiffness() {
     const FORCE: f64 = 2.0;
     let mesh = wall_box([L, A, A], [6, 1, 1], T);
     let displacement = solve(&mesh, INFILL, [FORCE, 0.0, 0.0]);
-    let actual = FORCE / tip_average(&mesh, &displacement, 0);
+    let actual = FORCE / tip_average(&mesh.faces, &mesh.face_ids, &displacement, 0);
     let core_e = core_modulus(2000.0, INFILL);
     let wall_area = A * A - (A - 2.0 * T).powi(2);
     let expected = (2000.0 * wall_area + core_e * (A - 2.0 * T).powi(2)) / L;
@@ -325,6 +329,121 @@ fn wall_and_core_bar_matches_axial_stiffness() {
         "axial stiffness {actual} != {expected}"
     );
     eprintln!("wall and core bar: actual {actual:.9} N/mm, reference {expected:.9} N/mm");
+}
+
+#[derive(Debug)]
+struct BendingValidation {
+    aspect: f64,
+    contrast: f64,
+    wall_tip: f64,
+    reference_tip: f64,
+    error: f64,
+}
+
+fn validate_wall_bending(aspect: f64, contrast: f64) -> BendingValidation {
+    const T: f64 = 0.2;
+    const INFILL_MODULUS_EXPONENT: f64 = 1.37;
+    let dimensions = [100.0 * T, 5.0 * T, 10.0 * T];
+    let nx = (100.0 / aspect) as usize;
+    let wall = wall_box(dimensions, [nx, 5, 1], T);
+    let infill = (1.0 / contrast).powf(1.0 / INFILL_MODULUS_EXPONENT);
+    let wall_displacement = solve(&wall, infill, [0.0, 0.0, -0.01]);
+    let wall_tip = tip_average(&wall.faces, &wall.face_ids, &wall_displacement, 2);
+
+    let reference = solid_box(dimensions, [nx, 5, 30]);
+    let raw_tets: Vec<_> = reference
+        .tets
+        .iter()
+        .map(|tet| {
+            let centroid: Point = std::array::from_fn(|component| {
+                tet[..4]
+                    .iter()
+                    .map(|&node| reference.nodes[node as usize][component])
+                    .sum::<f64>()
+                    / 4.0
+            });
+            (0..3)
+                .map(|axis| centroid[axis].min(dimensions[axis] - centroid[axis]))
+                .fold(f64::INFINITY, f64::min)
+                < T
+        })
+        .collect();
+    let locks = vec![Lock::Free; reference.nodes.len()];
+    let reference_displacement = solve_linear_mixed(
+        &reference.nodes,
+        &reference.tets,
+        &[],
+        &reference.faces,
+        &reference.face_ids,
+        &locks,
+        None,
+        &raw_tets,
+        infill,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &Supports {
+            fixed_faces: vec![0],
+            ..Supports::default()
+        },
+        &[Load::Force {
+            faces: vec![1],
+            f: [0.0, 0.0, -0.01],
+        }],
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    let reference_tip = tip_average(
+        &reference.faces,
+        &reference.face_ids,
+        &reference_displacement,
+        2,
+    );
+    let error = (wall_tip - reference_tip) / reference_tip;
+    BendingValidation {
+        aspect,
+        contrast,
+        wall_tip,
+        reference_tip,
+        error,
+    }
+}
+
+fn print_bending_validation(result: &BendingValidation) {
+    eprintln!(
+        "wall bending: aspect {:.0}, modulus ratio {:.0}, wall {:.9}, TET10 {:.9}, error {:.6} %",
+        result.aspect,
+        result.contrast,
+        result.wall_tip,
+        result.reference_tip,
+        100.0 * result.error
+    );
+}
+
+#[test]
+fn thin_plate_wall_bending_matches_resolved_tet10() {
+    let result = validate_wall_bending(10.0, 3.0);
+    print_bending_validation(&result);
+    assert!(
+        result.error.abs() < 0.05,
+        "tip displacement error {:.6} %",
+        100.0 * result.error
+    );
+}
+
+#[test]
+#[ignore = "six resolved TET10 reference solves"]
+fn one_prism_layer_bending_sweep() {
+    for aspect in [5.0, 10.0, 20.0] {
+        for contrast in [3.0, 20.0] {
+            let result = validate_wall_bending(aspect, contrast);
+            print_bending_validation(&result);
+            assert!(
+                result.error.abs() < 0.05,
+                "aspect {aspect}, modulus ratio {contrast}: tip displacement error {:.6} %",
+                100.0 * result.error
+            );
+        }
+    }
 }
 
 #[test]

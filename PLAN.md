@@ -109,19 +109,19 @@ Core crate modules (`crates/core/src/`):
 - [ ] Use the same wall thickness for all outer surfaces, including the top and bottom layers.
 - [ ] Show a cut view of the part with walls and infill in different colors.
 
-### 6.4 Skin and core model
+### 6.4 Wall and core model
 
-The wall-prism replacement plan is in `docs/wall-prisms.md`.
+The wall model is in `docs/wall-prisms.md`.
 
-- [x] Model the walls as a skin of membrane elements (6-node triangles) on the outer surface. The skin uses the TET10 boundary face nodes, so it does not add DOFs. The plan for the linear solve is in `docs/skin.md`.
-- [ ] Give the skin the wall thickness and the solid printed material, transversely isotropic about the print direction.
+- [x] Model the walls as one inward PENTA15 layer with the raw printed material. The prisms share their inner TRI6 faces with the TET10 core.
+- [ ] Give the raw wall material transversely isotropic properties about the print direction.
 - [ ] Model the infill as a core of TET10 elements with a homogenized material, transversely isotropic about the print direction.
-- [x] Let the core fill the full volume, also below the skin. The overlap adds infill stiffness in the wall volume only, which is small.
+- [x] Give each raw wall cell and reduced core cell its own material and volume. Do not overlap the regions or scale the result stress.
 - [ ] Get the infill stiffness and strength from the solid values with Gibson-Ashby scaling: `E* = C · E · ρ^n`. Store `C` and `n` for each direction.
 - [x] Get `C` and `n` from published test data. Write the source of each value.
-- [x] Where the local thickness is less than 2 × wall thickness, the slicer prints solid walls. There, give the tetrahedra the solid material and do not add skin elements.
-- [x] If the infill is 100 %, use solid tetrahedra only, with no skin.
-- [x] Limit the infill to 5 % or more. A skin with no core needs shell elements with bending stiffness (later upgrade).
+- [x] Where the local thickness is less than 2 × wall thickness, use raw tetrahedra to complete the wall volume.
+- [x] If the infill is 100 %, use solid tetrahedra only.
+- [x] Limit the infill to 5 % or more.
 
 ## 7. Phase 3: Supports & loads
 
@@ -259,7 +259,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 
 - [ ] Do not use flat (sliver) tetrahedra. They make the stiffness matrix ill-conditioned and give incorrect stresses.
 - [ ] Make thin regions with well-shaped TET10 elements, sized from the local thickness.
-- [ ] Do not mesh the walls with tetrahedra. The skin membrane elements (section 6.4) model them.
+- [x] Use PENTA15 wall layers where they fit. Use a conforming raw tet layer where a prism layer cannot fit.
 
 ### 10.5 TET10
 
@@ -267,7 +267,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 - [ ] Move the boundary mid-edge nodes to the STL surface.
 - [ ] After each move, check that the Jacobian is positive at all quadrature points. If not, move the node back.
 - [ ] Tag each boundary face with its STL patch (nearest triangle), for supports and loads.
-- [ ] Make one skin element on each boundary face, except in the solid regions (section 6.4).
+- [x] Make the wall prisms and tets share their quadratic interface faces (section 6.4).
 
 ### 10.6 Node order
 
@@ -281,7 +281,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 - [ ] Compute the deformation gradient `F` at each quadrature point.
 - [ ] Compute the internal force vector from the first Piola-Kirchhoff stress.
 - [ ] Compute the tangent stiffness: material part and geometric part.
-- [ ] Implement the 6-node triangle membrane element: Total Lagrangian, plane stress, constant thickness, internal force and tangent (material part and geometric part).
+- [x] Implement the PENTA15 wall element with 3D materials, internal force and tangent (material part and geometric part).
 - [ ] Assemble a symmetric sparse matrix (CSR). Make the sparsity pattern once from the connectivity.
 - [ ] Apply the supports by elimination of the constrained DOFs.
 - [ ] Apply the "Resting" support with a local rotation of the DOFs to the face normal. For each "Resting" support at a node, block one direction: the average normal of its face at that node. If more than one "Resting" support is at a node, block one direction for each support.
@@ -294,7 +294,7 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 - [ ] Use one trait for all materials: input `F` and history, output stress, tangent and new history.
 - [ ] Store the history (plastic strain, hardening variable) at each quadrature point.
 - [ ] Rotate the material frame so that its axis 3 is the print direction.
-- [ ] Give each material a plane-stress version for the skin. Iterate on the thickness strain so that the normal stress is zero.
+- [x] Use the same 3D material laws in the raw wall cells and reduced core cells, with the material values of each region.
 - [ ] Test each material tangent against a finite-difference tangent.
 - [ ] Test objectivity: a rigid rotation gives zero stress.
 
@@ -341,8 +341,8 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 
 - [ ] Compute the failure index at each quadrature point, in the material frame.
 - [ ] Use the Tsai-Hill criterion with the tensile strengths in XY and Z and the shear strength.
-- [ ] Use the wall strengths in the skin and in the solid regions. Use the infill strengths in the core.
-- [ ] Show the worse value of the skin and the core at each surface point.
+- [ ] Use the raw wall strengths in raw cells and the infill strengths in reduced cells.
+- [ ] At a node that touches both materials, check the raw and reduced values with their own strengths.
 - [ ] Compute the von Mises stress from the Cauchy stress.
 - [ ] Extrapolate the quadrature point values to the nodes for display.
 - [ ] Return the maximum value and its position.
@@ -376,8 +376,8 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 - [ ] Cantilever beam: compare the tip displacement with Euler-Bernoulli theory. Show convergence when the mesh is refined.
 - [ ] Thin plate (1 mm): compare 1 and 2 TET10 elements through the thickness with plate theory.
 - [ ] Orthotropic bar: tension in XY and in Z gives the correct stiffness.
-- [ ] Sandwich beam: compare skin and core with sandwich beam theory.
-- [ ] Skin and core against fully meshed walls: on a small part, mesh the walls with tetrahedra and compare stiffness and failure index.
+- [x] Sandwich beam: compare one PENTA15 wall layer and its reduced core with a resolved two-material TET10 reference.
+- [x] Wall and core against fully meshed walls: on a thin plate, mesh the same two-material layout with TET10 and compare tip displacement.
 - [ ] Cook's membrane: large-strain neo-Hookean reference values.
 - [ ] Uniaxial bar with plasticity: compare the force-displacement curve with the analytical curve.
 
@@ -414,7 +414,7 @@ The plan for the TET10 mesh, the linear solve and the results is in `docs/fem_li
 
 - [ ] Material presets
 - [ ] Print direction and transversely isotropic elasticity
-- [ ] Infill and walls (skin and core model)
+- [ ] Infill and walls (PENTA15 wall and TET10 core model)
 - [ ] Failure index colors and summary
 
 ### M3: Large strain
