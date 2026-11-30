@@ -11,7 +11,7 @@ use feather_core::fem::supports::Supports;
 use feather_core::fem::{buckling, solve_linear, solve_linear_contact_mixed, solve_linear_mixed};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
-use feather_core::mesh::layer::{LayerMesh, layer};
+use feather_core::mesh::layer::{LayerMesh, layered_mesh};
 use feather_core::mesh::{Lock, Params, Point, TetMesh, boundary_triangles, mesh};
 use feather_core::stl::{Mesh as StlMesh, parse};
 
@@ -174,10 +174,40 @@ fn box_locks(geometry: &Geometry, nodes: &[Point], dimensions: [f64; 3]) -> Vec<
         .collect()
 }
 
-fn wall_box(dimensions: [f64; 3], counts: [usize; 3], thickness: f64) -> LayerMesh {
-    let linear = linear_box(dimensions, counts);
+fn wall_box(dimensions: [f64; 3], _counts: [usize; 3], thickness: f64) -> LayerMesh {
     let geometry = box_geometry(dimensions);
-    layer(&linear, &geometry, &Bvh::new(&geometry.mesh), thickness).expect("box wall layer")
+    let mut mesh = layered_mesh(
+        &geometry,
+        &Params::default(),
+        None,
+        thickness,
+        &mut |_, _| {},
+    )
+    .expect("box wall layer");
+    for (face, id) in mesh.faces.iter().zip(&mut mesh.face_ids) {
+        let center: Point = std::array::from_fn(|axis| {
+            face[..3]
+                .iter()
+                .map(|&node| mesh.nodes[node as usize][axis])
+                .sum::<f64>()
+                / 3.0
+        });
+        *id = if center[0].abs() < 1e-10 {
+            0
+        } else if (center[0] - dimensions[0]).abs() < 1e-10 {
+            1
+        } else if center[1].abs() < 1e-10 {
+            2
+        } else if (center[1] - dimensions[1]).abs() < 1e-10 {
+            3
+        } else if center[2].abs() < 1e-10 {
+            4
+        } else {
+            assert!((center[2] - dimensions[2]).abs() < 1e-10);
+            5
+        };
+    }
+    mesh
 }
 
 fn solid_box(dimensions: [f64; 3], counts: [usize; 3]) -> Tet10 {
@@ -589,6 +619,8 @@ struct CylinderResult {
     solid_ratio: f64,
     mixed_narrow: f64,
     solid_narrow: f64,
+    solid_iterations: usize,
+    wall_iterations: usize,
 }
 
 fn surface_stress_ratio(
@@ -632,7 +664,14 @@ fn cylinder_result() -> CylinderResult {
     }
     let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
     let bvh = Bvh::new(&geometry.mesh);
-    let fe = layer(&linear, &geometry, &bvh, THICKNESS).expect("cylinder wall layer");
+    let fe = layered_mesh(
+        &geometry,
+        &Params::default(),
+        None,
+        THICKNESS,
+        &mut |_, _| {},
+    )
+    .expect("cylinder wall layer");
     let centers = face_centers(&geometry);
     let fixed = (0..centers.len())
         .min_by(|&a, &b| centers[a][2].total_cmp(&centers[b][2]))
@@ -648,6 +687,7 @@ fn cylinder_result() -> CylinderResult {
         faces: vec![loaded],
         f: [0.0, 0.0, -1.0],
     }];
+    let mut wall_iterations = 0;
     let displacement = solve_linear_mixed(
         &fe.nodes,
         &fe.tets,
@@ -662,7 +702,7 @@ fn cylinder_result() -> CylinderResult {
         [0.0; 3],
         &supports,
         &loads,
-        &mut |_, _, _| {},
+        &mut |iteration, _, _| wall_iterations = iteration,
     )
     .unwrap();
     let result = post_process_mixed(
@@ -695,6 +735,7 @@ fn cylinder_result() -> CylinderResult {
     .0;
     print_prism_aspects(&fe);
     let solid = feather_core::mesh::tet10::tet10(&linear, &geometry, &bvh);
+    let mut solid_iterations = 0;
     let displacement = solve_linear(
         &solid.nodes,
         &solid.tets,
@@ -706,7 +747,7 @@ fn cylinder_result() -> CylinderResult {
         [0.0; 3],
         &supports,
         &loads,
-        &mut |_, _, _| {},
+        &mut |iteration, _, _| solid_iterations = iteration,
     )
     .unwrap();
     let solid_result = post_process_mixed(
@@ -746,6 +787,8 @@ fn cylinder_result() -> CylinderResult {
         solid_ratio,
         mixed_narrow,
         solid_narrow,
+        solid_iterations,
+        wall_iterations,
     }
 }
 
@@ -777,7 +820,9 @@ fn delaunay_cylinder_stress_is_measured() {
         .count();
     assert!(side_prisms > 0);
     eprintln!(
-        "Delaunay cylinder: {side_prisms} side prisms, p95 {:.9}, median {:.9}, mixed {:.9}, solid {:.9}, narrow mixed {:.9}, narrow solid {:.9}",
+        "Delaunay cylinder: {side_prisms} side prisms, solid iterations {}, wall iterations {}, p95 {:.9}, median {:.9}, mixed {:.9}, solid {:.9}, narrow mixed {:.9}, narrow solid {:.9}",
+        result.solid_iterations,
+        result.wall_iterations,
         result.p95,
         result.median,
         result.ratio,
@@ -1167,7 +1212,7 @@ fn mixed_nonlinear_buckling_and_post_are_identical_with_one_two_four_and_eight_t
     }
 }
 
-fn bracket_result() -> (usize, usize, usize) {
+fn bracket_result() -> (usize, usize, usize, f64, f64) {
     let geometry = Geometry::from_mesh(
         parse(include_bytes!("../../../assets/bracket.stl")).expect("valid bracket STL"),
     );
@@ -1198,7 +1243,8 @@ fn bracket_result() -> (usize, usize, usize) {
     let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
     let bvh = Bvh::new(&geometry.mesh);
     let solid = feather_core::mesh::tet10::tet10(&linear, &geometry, &bvh);
-    let wall_mesh = layer(&linear, &geometry, &bvh, 0.2).expect("bracket wall layer");
+    let wall_mesh = layered_mesh(&geometry, &Params::default(), None, 0.2, &mut |_, _| {})
+        .expect("bracket wall layer");
     let supports = Supports {
         fixed_faces: vec![fixed],
         ..Supports::default()
@@ -1250,13 +1296,56 @@ fn bracket_result() -> (usize, usize, usize) {
             .all(|value| value.is_finite())
     );
     print_prism_aspects(&wall_mesh);
-    (wall_mesh.prisms.len(), solid_iterations, wall_iterations)
+    let post = post_process_mixed(
+        &wall_mesh.nodes,
+        &wall_mesh.tets,
+        &wall_mesh.prisms,
+        &wall_mesh.raw_tets,
+        &wall_solution.displacement,
+        [2000.0, 0.3, 0.0],
+        0.3,
+    );
+    let lo = geometry
+        .mesh
+        .vertices
+        .iter()
+        .map(|point| point[axis])
+        .fold(f64::INFINITY, f64::min);
+    let hi = geometry
+        .mesh
+        .vertices
+        .iter()
+        .map(|point| point[axis])
+        .fold(f64::NEG_INFINITY, f64::max);
+    let components: Vec<_> = post
+        .stress_components
+        .iter()
+        .map(|values| [0.0, 0.0, values[axis], 0.0, 0.0, 0.0])
+        .collect();
+    let (_, p95, median) = surface_stress_ratio(
+        &wall_mesh.nodes,
+        &wall_mesh.faces,
+        &components,
+        lo,
+        hi,
+        0.25,
+        0.75,
+    );
+    (
+        wall_mesh.prisms.len(),
+        solid_iterations,
+        wall_iterations,
+        p95,
+        median,
+    )
 }
 
 #[test]
 fn delaunay_bracket_multigrid_is_measured() {
-    let (prisms, solid, wall) = bracket_result();
-    eprintln!("Delaunay bracket: {prisms} prisms, solid {solid}, wall {wall}");
+    let (prisms, solid, wall, p95, median) = bracket_result();
+    eprintln!(
+        "Delaunay bracket: {prisms} prisms, solid {solid}, wall {wall}, p95 {p95:.9}, median {median:.9}"
+    );
     assert!(prisms > 0);
     assert!(solid > 0 && wall > 0);
     assert!(
@@ -1268,9 +1357,9 @@ fn delaunay_bracket_multigrid_is_measured() {
 #[test]
 fn prism_conditioning_sweep() {
     let expected = [
-        [[14, 16], [18, 19], [22, 23]],
-        [[16, 18], [20, 20], [24, 25]],
-        [[23, 28], [32, 32], [35, 45]],
+        [[6, 6], [6, 7], [8, 9]],
+        [[6, 7], [7, 8], [9, 10]],
+        [[7, 12], [8, 14], [10, 18]],
     ];
     for (aspect_index, aspect) in [5.0, 10.0, 20.0].into_iter().enumerate() {
         for (contrast_index, contrast) in [1.0_f64, 3.0, 20.0].into_iter().enumerate() {

@@ -5,6 +5,7 @@ use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
 use crate::fem::shape::tet10_values;
 use crate::geometry::Geometry;
 use crate::mesh::features::FeatureError;
+use crate::mesh::layer::{LayerMesh, layered_mesh};
 use crate::mesh::tet10::Tet10Mesh;
 use crate::mesh::{Params, Point, TetMesh, mesh};
 
@@ -256,15 +257,17 @@ pub fn size_results(geometry: &Geometry, mesh: &Tet10Mesh, h_new: &[f64]) -> imp
     }
 }
 
-/// Runs result-driven meshing and at most one node-count correction.
-pub fn refine_mesh(
+#[allow(clippy::too_many_arguments)]
+fn refine_with<T>(
     geometry: &Geometry,
     fe_mesh: &Tet10Mesh,
     h_e: &[f64],
     epsilon_e: &[f64],
     params: &Params,
+    mesh: impl Fn(Option<&dyn Fn(Point) -> f64>, &mut dyn FnMut(&str, u32)) -> Result<T, FeatureError>,
+    node_count: impl Fn(&T) -> usize,
     progress: &mut dyn FnMut(&str, u32),
-) -> Result<(TetMesh, bool), FeatureError> {
+) -> Result<(T, bool), FeatureError> {
     let n_nodes = fe_mesh
         .tets
         .iter()
@@ -282,9 +285,9 @@ pub fn refine_mesh(
     let node_target = predicted_nodes(h_e, &h_new, n_nodes);
     let mut linear = {
         let results = size_results(geometry, fe_mesh, &h_new);
-        mesh(geometry, params, Some(&results), progress)?
+        mesh(Some(&results), progress)?
     };
-    let actual = linear.nodes.len() as f64;
+    let actual = node_count(&linear) as f64;
     if actual < 1.5 * n_nodes as f64 || actual > 2.6 * n_nodes as f64 {
         let uniform = epsilon_ref == 0.0
             || epsilon_e
@@ -300,9 +303,52 @@ pub fn refine_mesh(
             h_new = sizes_at_reference(h_e, epsilon_e, epsilon_ref);
         }
         let results = size_results(geometry, fe_mesh, &h_new);
-        linear = mesh(geometry, params, Some(&results), progress)?;
+        linear = mesh(Some(&results), progress)?;
     }
     Ok((linear, limited))
+}
+
+/// Runs result-driven solid meshing and at most one node-count correction.
+pub fn refine_mesh(
+    geometry: &Geometry,
+    fe_mesh: &Tet10Mesh,
+    h_e: &[f64],
+    epsilon_e: &[f64],
+    params: &Params,
+    progress: &mut dyn FnMut(&str, u32),
+) -> Result<(TetMesh, bool), FeatureError> {
+    refine_with(
+        geometry,
+        fe_mesh,
+        h_e,
+        epsilon_e,
+        params,
+        |results, progress| mesh(geometry, params, results, progress),
+        |mesh| mesh.nodes.len(),
+        progress,
+    )
+}
+
+/// Runs result-driven layer-first meshing and at most one node-count correction.
+pub fn refine_layer_mesh(
+    geometry: &Geometry,
+    fe_mesh: &Tet10Mesh,
+    h_e: &[f64],
+    epsilon_e: &[f64],
+    thickness: f64,
+    params: &Params,
+    progress: &mut dyn FnMut(&str, u32),
+) -> Result<(LayerMesh, bool), FeatureError> {
+    refine_with(
+        geometry,
+        fe_mesh,
+        h_e,
+        epsilon_e,
+        params,
+        |results, progress| layered_mesh(geometry, params, results, thickness, progress),
+        |mesh| mesh.nodes.len(),
+        progress,
+    )
 }
 
 #[cfg(test)]

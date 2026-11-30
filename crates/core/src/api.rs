@@ -5,12 +5,12 @@ use wasm_bindgen::prelude::*;
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::loads::Load;
 use crate::fem::post::{post_process_mixed, post_process_nonlinear};
-use crate::fem::refine::{indicator, refine_mesh};
+use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
 use crate::fem::supports::Supports;
 use crate::fem::{solve_linear_contact, solve_linear_contact_mixed};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, RenderMesh, render_surface};
-use crate::mesh::layer::{LayerMesh, layer};
+use crate::mesh::layer::{LayerMesh, layered_mesh};
 use crate::mesh::tet10::{Tet10Mesh, tet10};
 use crate::mesh::{self, Lock};
 use crate::stl::parse;
@@ -103,18 +103,9 @@ fn quadratic_mesh(
     linear: &crate::mesh::TetMesh,
     geometry: &Geometry,
     bvh: &Bvh,
-    wall_thickness: f64,
     infill: f64,
-) -> Result<MixedMesh, String> {
-    if infill >= 1.0 || wall_thickness <= 0.0 {
-        return Ok(MixedMesh::from_solid(
-            tet10(linear, geometry, bvh),
-            infill >= 1.0,
-        ));
-    }
-    layer(linear, geometry, bvh, wall_thickness)
-        .map(MixedMesh::from_layer)
-        .map_err(|error| error.to_string())
+) -> MixedMesh {
+    MixedMesh::from_solid(tet10(linear, geometry, bvh), infill >= 1.0)
 }
 
 fn solve_material(material: &[f64], plasticity: bool) -> Result<[f64; 5], &'static str> {
@@ -612,19 +603,33 @@ impl Part {
                 callback.call(&JsValue::UNDEFINED, stage, pass);
             }
         };
-        let linear = mesh::mesh(
-            &self.geometry,
-            &mesh::Params::default(),
-            None,
-            &mut progress,
-        )
-        .map_err(|error| JsError::new(&error.to_string()))?;
-        let bvh = self
-            .bvh
-            .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
-        let fe = quadratic_mesh(&linear, &self.geometry, bvh, wall_thickness, infill)
-            .map_err(|error| JsError::new(&error))?;
-        let result = VolumeMesh::from_mixed(&fe, linear.passes);
+        let (fe, passes) = if wall_thickness > 0.0 && infill < 1.0 {
+            let mesh = layered_mesh(
+                &self.geometry,
+                &mesh::Params::default(),
+                None,
+                wall_thickness,
+                &mut progress,
+            )
+            .map_err(|error| JsError::new(&error.to_string()))?;
+            (MixedMesh::from_layer(mesh), 1)
+        } else {
+            let linear = mesh::mesh(
+                &self.geometry,
+                &mesh::Params::default(),
+                None,
+                &mut progress,
+            )
+            .map_err(|error| JsError::new(&error.to_string()))?;
+            let bvh = self
+                .bvh
+                .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
+            (
+                quadratic_mesh(&linear, &self.geometry, bvh, infill),
+                linear.passes,
+            )
+        };
+        let result = VolumeMesh::from_mixed(&fe, passes);
         self.fe = Some(fe);
         self.h_e = None;
         self.epsilon_e = None;
@@ -662,21 +667,38 @@ impl Part {
                 callback.call(&JsValue::UNDEFINED, stage, pass);
             }
         };
-        let (linear, limited) = refine_mesh(
-            &self.geometry,
-            fe,
-            h_e,
-            epsilon_e,
-            &mesh::Params::default(),
-            &mut progress,
-        )
-        .map_err(|error| JsError::new(&error.to_string()))?;
-        let bvh = self
-            .bvh
-            .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
-        let refined = quadratic_mesh(&linear, &self.geometry, bvh, wall_thickness, infill)
-            .map_err(|error| JsError::new(&error))?;
-        let mut result = VolumeMesh::from_mixed(&refined, linear.passes);
+        let (refined, limited, passes) = if wall_thickness > 0.0 && infill < 1.0 {
+            let (refined, limited) = refine_layer_mesh(
+                &self.geometry,
+                fe,
+                h_e,
+                epsilon_e,
+                wall_thickness,
+                &mesh::Params::default(),
+                &mut progress,
+            )
+            .map_err(|error| JsError::new(&error.to_string()))?;
+            (MixedMesh::from_layer(refined), limited, 1)
+        } else {
+            let (linear, limited) = refine_mesh(
+                &self.geometry,
+                fe,
+                h_e,
+                epsilon_e,
+                &mesh::Params::default(),
+                &mut progress,
+            )
+            .map_err(|error| JsError::new(&error.to_string()))?;
+            let bvh = self
+                .bvh
+                .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
+            (
+                quadratic_mesh(&linear, &self.geometry, bvh, infill),
+                limited,
+                linear.passes,
+            )
+        };
+        let mut result = VolumeMesh::from_mixed(&refined, passes);
         if limited {
             result
                 .warnings

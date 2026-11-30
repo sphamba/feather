@@ -13,6 +13,7 @@ struct FeatureInfo {
 }
 
 /// Closed surface triangles with their geometric locks and STL face ids.
+#[derive(Clone)]
 pub struct SurfaceMesh {
     pub nodes: Vec<Point>,
     pub locks: Vec<Lock>,

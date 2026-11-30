@@ -7,9 +7,9 @@ use feather_core::fem::quadrature::{PENTA15_POINTS, TET10_POINTS, TET10_WEIGHTS}
 use feather_core::fem::shape::tet10_derivatives;
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
-use feather_core::mesh::layer::{LayerMesh, layer};
+use feather_core::mesh::layer::{LayerMesh, layered_mesh};
 use feather_core::mesh::tet10::tet10;
-use feather_core::mesh::{Params, TetMesh, boundary_triangles, mesh};
+use feather_core::mesh::{Lock, Params, TetMesh, mesh, volume};
 use feather_core::stl::{Mesh, parse};
 
 const TET_NATURAL_NODES: [[f64; 3]; 10] = [
@@ -23,6 +23,17 @@ const TET_NATURAL_NODES: [[f64; 3]; 10] = [
     [0.0, 0.0, 0.5],
     [0.5, 0.0, 0.5],
     [0.0, 0.5, 0.5],
+];
+const PRISM_EDGES: [[usize; 2]; 9] = [
+    [0, 1],
+    [1, 2],
+    [2, 0],
+    [3, 4],
+    [4, 5],
+    [5, 3],
+    [0, 3],
+    [1, 4],
+    [2, 5],
 ];
 const PRISM_NATURAL_NODES: [[f64; 3]; 15] = [
     [0.0, 0.0, -1.0],
@@ -43,7 +54,9 @@ const PRISM_NATURAL_NODES: [[f64; 3]; 15] = [
 ];
 
 fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMesh) {
-    let unlayered = tet10(linear, geometry, &Bvh::new(&geometry.mesh));
+    assert!(!mixed.locks.contains(&Lock::Inner));
+    let bvh = Bvh::new(&geometry.mesh);
+    let unlayered = tet10(linear, geometry, &bvh);
     let part_volume: f64 = unlayered
         .tets
         .iter()
@@ -58,14 +71,33 @@ fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMe
         .sum();
     let total = mixed.wall_volume + mixed.core_volume;
     assert!(
-        (total - part_volume).abs() < 1e-6 * part_volume,
+        (total - part_volume).abs() < 1e-4 * part_volume,
         "{name}: {total} + 0 != {part_volume}"
     );
     assert!(mixed.core_volume >= 0.0 && mixed.wall_volume >= 0.0);
-    assert!(mixed.prisms.len() <= linear.boundary_face_ids.len());
-    assert_eq!(mixed.faces.len(), linear.boundary_face_ids.len());
-    assert_eq!(mixed.face_ids, linear.boundary_face_ids);
+    assert!(mixed.prisms.len() <= mixed.faces.len());
+    assert_eq!(mixed.face_ids.len(), mixed.faces.len());
     assert_eq!(mixed.raw_tets.len(), mixed.tets.len());
+    for (face, &id) in mixed.faces.iter().zip(&mixed.face_ids) {
+        let center = [0, 1, 2].map(|axis| {
+            face[..3]
+                .iter()
+                .map(|&node| mixed.nodes[node as usize][axis])
+                .sum::<f64>()
+                / 3.0
+        });
+        assert_eq!(
+            id,
+            geometry.triangle_face[bvh.closest(&geometry.mesh, center).2 as usize]
+        );
+    }
+    for (index, tet) in mixed.tets.iter().enumerate() {
+        let linear_tet = [0, 1, 2, 3].map(|node| mixed.nodes[tet[node] as usize]);
+        assert!(
+            volume(linear_tet) > 0.0,
+            "{name}: tet {index} has non-positive linear volume"
+        );
+    }
 
     for (cell, tet) in mixed.tets.iter().enumerate() {
         let points = tet.map(|node| mixed.nodes[node as usize]);
@@ -86,6 +118,16 @@ fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMe
     }
     for (cell, prism) in mixed.prisms.iter().enumerate() {
         let points = prism.map(|node| mixed.nodes[node as usize]);
+        let mut linear = points;
+        for (index, &[a, b]) in PRISM_EDGES.iter().enumerate() {
+            linear[6 + index] = [0, 1, 2].map(|axis| 0.5 * (points[a][axis] + points[b][axis]));
+        }
+        for natural in PRISM_NATURAL_NODES.into_iter().chain(PENTA15_POINTS) {
+            assert!(
+                penta15_det_j(&linear, natural) > 0.0,
+                "{name}: prism {cell} has non-positive linear det J"
+            );
+        }
         for natural in PRISM_NATURAL_NODES.into_iter().chain(PENTA15_POINTS) {
             assert!(
                 penta15_det_j(&points, natural) > 0.0,
@@ -127,13 +169,18 @@ fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMe
 
 fn run_asset(name: &str, bytes: &[u8], thickness: f64) -> (Geometry, LayerMesh) {
     let geometry = Geometry::from_mesh(parse(bytes).unwrap());
-    let bvh = Bvh::new(&geometry.mesh);
     let start = Instant::now();
     let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
     let meshing = start.elapsed();
     let start = Instant::now();
-    let mixed = layer(&linear, &geometry, &bvh, thickness)
-        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    let mixed = layered_mesh(
+        &geometry,
+        &Params::default(),
+        None,
+        thickness,
+        &mut |_, _| {},
+    )
+    .unwrap_or_else(|error| panic!("{name}: {error}"));
     eprintln!(
         "{name}: {} tets, {} prisms, layering {:?}, total {:?}",
         mixed.tets.len(),
@@ -155,6 +202,7 @@ fn cube_wall_volume_and_interfaces() {
     let exact = 8.0 - 1.6_f64.powi(3);
     eprintln!("cube wall: {}, exact {exact}", mixed.wall_volume);
     assert!((mixed.wall_volume - exact).abs() <= 0.05 * exact);
+    assert!((mixed.core_volume - 1.6_f64.powi(3)).abs() <= 0.05 * 1.6_f64.powi(3));
 }
 
 #[test]
@@ -167,6 +215,29 @@ fn cylinder_wall_volume_and_interfaces() {
     let exact = std::f64::consts::PI * (1.0 - 0.9_f64.powi(2) * 0.8);
     eprintln!("cylinder wall: {}, exact {exact}", mixed.wall_volume);
     assert!((mixed.wall_volume - exact).abs() <= 0.05 * exact);
+    let mut side_prisms = 0;
+    for prism in &mixed.prisms {
+        if !prism[..6].iter().all(|&node| {
+            let z = mixed.nodes[node as usize][2];
+            z > 0.01 && z < 0.99
+        }) {
+            continue;
+        }
+        for i in 0..3 {
+            let outer = mixed.nodes[prism[i] as usize];
+            let inner = mixed.nodes[prism[i + 3] as usize];
+            let radial = (0..2)
+                .map(|axis| (outer[axis] - inner[axis]).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            assert!(
+                (radial - 0.1).abs() < 0.05 * 0.1,
+                "radial wall height {radial}"
+            );
+            side_prisms += 1;
+        }
+    }
+    assert!(side_prisms > 0);
 }
 
 #[test]
@@ -188,69 +259,87 @@ fn thin_plate_layer_is_conforming() {
 }
 
 #[test]
-fn thin_component_uses_tets_and_other_component_keeps_prisms() {
+fn narrow_slot_has_no_inner_triangle_intersections() {
+    let xs = [0.0, 1.0, 1.3, 2.3];
+    let ys = [0.0, 0.4, 2.0];
+    let zs = [0.0, 2.0];
+    let node = |x, y, z| (x + 4 * (y + 3 * z)) as u32;
     let mut vertices = Vec::new();
-    let mut triangles = Vec::new();
-    for (x, width, thickness) in [(0.0, 0.5, 0.02), (4.0, 2.0, 2.0)] {
-        let first = vertices.len() as u32;
-        vertices.extend([
-            [x, 0.0, 0.0],
-            [x + width, 0.0, 0.0],
-            [x + width, width, 0.0],
-            [x, width, 0.0],
-            [x, 0.0, thickness],
-            [x + width, 0.0, thickness],
-            [x + width, width, thickness],
-            [x, width, thickness],
-        ]);
-        triangles.extend(
-            [
-                [0, 2, 1],
-                [0, 3, 2],
-                [4, 5, 6],
-                [4, 6, 7],
-                [0, 1, 5],
-                [0, 5, 4],
-                [1, 2, 6],
-                [1, 6, 5],
-                [2, 3, 7],
-                [2, 7, 6],
-                [3, 0, 4],
-                [3, 4, 7],
-            ]
-            .map(|face| face.map(|node| first + node)),
-        );
+    for &z in &zs {
+        for &y in &ys {
+            for &x in &xs {
+                vertices.push([x, y, z]);
+            }
+        }
     }
+    let hex_tets = [
+        [0, 1, 3, 7],
+        [0, 3, 2, 7],
+        [0, 2, 6, 7],
+        [0, 6, 4, 7],
+        [0, 4, 5, 7],
+        [0, 5, 1, 7],
+    ];
+    let mut tets = Vec::new();
+    for y in 0..2 {
+        for x in 0..3 {
+            if y == 1 && x == 1 {
+                continue;
+            }
+            let hex = [
+                node(x, y, 0),
+                node(x + 1, y, 0),
+                node(x, y + 1, 0),
+                node(x + 1, y + 1, 0),
+                node(x, y, 1),
+                node(x + 1, y, 1),
+                node(x, y + 1, 1),
+                node(x + 1, y + 1, 1),
+            ];
+            tets.extend(hex_tets.iter().map(|tet| tet.map(|local| hex[local])));
+        }
+    }
+    let triangles = feather_core::mesh::boundary_triangles(&tets);
+    let linear = TetMesh {
+        nodes: vertices.clone(),
+        locks: vec![Lock::Free; vertices.len()],
+        tets,
+        boundary_face_ids: vec![0; triangles.len()],
+        warnings: Vec::new(),
+        passes: 1,
+        conflict_counts: Default::default(),
+    };
     let geometry = Geometry::from_mesh(Mesh {
         vertices,
         triangles,
     });
-    let bvh = Bvh::new(&geometry.mesh);
-    let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
-    let mixed = layer(&linear, &geometry, &bvh, 0.4).expect("tet layer fallback");
-    check_mesh("thin component", &geometry, &linear, &mixed);
-    let thick_prisms = boundary_triangles(&linear.tets)
-        .iter()
-        .filter(|face| {
-            face.iter()
-                .map(|&node| linear.nodes[node as usize][0])
-                .sum::<f64>()
-                > 9.0
-        })
-        .count();
-    assert_eq!(mixed.prisms.len(), thick_prisms);
-    assert!(thick_prisms > 0);
-    assert_eq!(
-        mixed
-            .warnings
+    let mixed = layered_mesh(&geometry, &Params::default(), None, 0.4, &mut |_, _| {})
+        .expect("narrow slot wall");
+    check_mesh("narrow slot", &geometry, &linear, &mixed);
+    let inner = Mesh {
+        vertices: mixed.nodes.clone(),
+        triangles: mixed
+            .prisms
             .iter()
-            .filter(|warning| warning.contains("tet layer fallback"))
-            .count(),
-        1
-    );
-    assert!(mixed.warnings.iter().any(|warning| {
-        warning.contains("Surface component") && warning.contains("tet layer fallback")
-    }));
+            .map(|prism| [prism[3], prism[4], prism[5]])
+            .collect(),
+    };
+    let bvh = Bvh::new(&inner);
+    for (index, triangle) in inner.triangles.iter().enumerate() {
+        for i in 0..3 {
+            for (_, other) in bvh.segment_hits(
+                &inner,
+                inner.vertices[triangle[i] as usize],
+                inner.vertices[triangle[(i + 1) % 3] as usize],
+            ) {
+                let other = inner.triangles[other as usize];
+                assert!(
+                    other.iter().any(|node| triangle.contains(node)),
+                    "inner triangles {index} and {other:?} intersect"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -283,10 +372,10 @@ fn thin_rib_is_fully_raw() {
         vertices: nodes.into(),
         triangles,
     });
-    let bvh = Bvh::new(&geometry.mesh);
     let start = Instant::now();
     let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
-    let mixed = layer(&linear, &geometry, &bvh, 0.4).expect("thin rib layer");
+    let mixed = layered_mesh(&geometry, &Params::default(), None, 0.4, &mut |_, _| {})
+        .expect("thin rib layer");
     eprintln!(
         "thin rib: {} raw tets, {} prisms, {:?}",
         mixed.raw_tets.iter().filter(|&&raw| raw).count(),

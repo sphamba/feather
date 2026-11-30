@@ -136,7 +136,9 @@ fn core_impl(
     };
     let recovered = recover::recover(surface, geometry, bvh, max_steiner);
     // Retry a clean flat-hull failure. Do not repeat a divergent split sequence.
-    let recovered = if recovered.tets.is_empty() && recovered.warnings.len() == 2 {
+    let recovered = if (recovered.tets.is_empty() && recovered.warnings.len() == 2)
+        || (has_inner && (recovered.missing_edges > 0 || recovered.missing_faces > 0))
+    {
         recover::recover_with_enclosure(retry_surface, geometry, bvh, max_steiner, 16.0)
     } else {
         recovered

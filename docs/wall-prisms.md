@@ -58,17 +58,17 @@ There is one mesher. It makes the outer surface, then the prism layer, then the 
 5. **Envelope repair.** The inner node of vertex `i` is at `p_i + h_i d_i`. Check each PENTA6 with `valid_prism`. Put the inner triangles in a BVH and test each pair that does not share a vertex for intersection. Also test each extrusion segment against the triangles that are not incident to it. Multiply the height of each vertex of a failed check by 0.9, apply the smoothing of step 4, and repeat. Stop after 20 passes. A clearance ray cannot find each collision, so this check is necessary.
 6. **Minimum thickness.** If a vertex cannot reach `h >= t / 20`, use the tet layer fallback of section 3.3 for its surface component. This is not an error.
 7. **Residual boundary.** The core boundary is the set of exposed faces of the accepted layer cells. Where no layer cell has a positive volume, the outer triangle is on the core boundary. Each node of this boundary gets the lock `Inner`.
-8. **Core.** Run the Delaunay insertion, recovery, refinement, feature separation and quality steps on the residual boundary. An `Inner` node does not move, and an `Inner` edge or triangle does not split. These steps add only `Free` interior nodes. Flips stay, because they do not change a boundary face. If the recovery of the frozen boundary fails, return a clear error. Do not use a partial core or a different mesher.
+8. **Core.** Run the Delaunay insertion, recovery, refinement, feature separation and quality steps on each connected component of the residual boundary. A zero-height outer face has no accepted layer cell and keeps its original STL locks, so recovery can split it and output the split outer faces with their STL ids. Every other residual node is `Inner`: it does not move, and its edge or triangle does not split. Other new nodes are only `Free` interior nodes. Flips stay, because they do not change a boundary face. Recovery first retries a wider enclosure and free interior seed points. It can also flip a coplanar outer and inner diagonal without moving a node, or reduce each missing-face vertex height by 0.9 and regenerate the envelope. At most 20 of these local repairs run. If they do not recover the boundary, a new outer remesh uses 0.875 times the size field. At most four remesh retries run. If recovery still fails, return a clear error. Do not use a partial core or a different mesher.
 9. **Materials.** Prisms and fallback layer tets are raw. Each core tet gets its material from the rule in section 2.2.
-10. **Quadratic conversion.** Use one global mid-edge map for the tets and the prisms. Project each outer mid-edge node to the STL with the current `project_face` and `project_edge`. Never project an `Inner` node. Put each inner mid-edge node at `outer mid + (offset_a + offset_b) / 2`, where `offset` is the vector from the outer corner to the inner corner. Put each through-thickness mid node at the middle of its edge. Then check `det J` at the 15 nodes and the 9 integration points of each prism, and use the current TET10 check for the tets. If a check fails, use the straight position for that node.
+10. **Quadratic conversion.** Use one global mid-edge map for the tets and the prisms. Project each outer mid-edge node to the STL with the current `project_face` and `project_edge`. Never project an `Inner` node. Put each inner mid-edge node at `outer mid + (offset_a + offset_b) / 2`, where `offset` is the vector from the outer corner to the inner corner. Put each through-thickness mid node at the middle of its edge. Then check `det J` at the 15 nodes and the 9 integration points of each prism, and use the current TET10 check for the tets. If a check fails, use the straight position for that node. After all shared mid-edge edits, run the checks again and straighten any remaining invalid tet mid-edges.
 11. **Output.** `nodes`, `locks`, `tets: Vec<[u32; 10]>`, `prisms: Vec<[u32; 15]>`, `raw_tets: Vec<bool>`, outer `faces` with `face_ids`, `wall_volume`, `core_volume` and `warnings`. Keep the corner nodes before the mid-edge nodes, as the multigrid needs. The outer faces are the outer triangles of the prisms. Before output, the locks `Inner` become `Free`.
-12. **Acceptance.** The core boundary is closed, the prism and tet interfaces are conforming, each linear cell has a positive volume, each sampled quadratic `det J` is positive, no two inner triangles that do not share a vertex intersect, and `V_wall + V_core = V_part`.
+12. **Acceptance.** The core boundary is closed, the prism and tet interfaces are conforming, each linear cell has a positive volume, each sampled quadratic `det J` is positive, no two inner triangles that do not share a vertex intersect, and `V_wall + V_core = V_part`. Discard a tet with `abs(volume) <= 1e-12 * longest_edge^3` as numerical zero volume before quadratic conversion.
 
 Prism node order: 0 to 2 outer corners, 3 to 5 inner corners, 6 to 8 outer mid-edges `(01, 12, 20)`, 9 to 11 inner mid-edges, 12 to 14 through-thickness mid-edges. The outer triangle normal points out of the part.
 
 ### 3.2 Refinement
 
-Refinement regenerates the full mesh with the refined size field, as now. The layer runs again with the same `t`. The STL face ids keep the supports and the loads. The error indicator stays per cell and per material. Convergence entries and labels count elements (tets plus prisms) instead of tets.
+Refinement regenerates the full mesh with the refined size field, as now. It uses the same double surface remesh and layer-first core with the result-driven size callback. The layer runs again with the same `t`. The STL face ids keep the supports and the loads. The error indicator stays per cell and per material. Convergence entries and labels count elements (tets plus prisms) instead of tets.
 
 ### 3.3 Tet layer where a prism layer cannot fit
 
@@ -216,46 +216,30 @@ Expect the planned two-level CG preconditioner to grow modestly at aspect ratio 
 
 **Plan effect:** P3 must sweep aspect ratios 5, 10 and 20 at contrasts 1, 3 and 20, with several mesh sizes. Keep the aspect-ratio target near 10 until these measurements exist. If growth exceeds the budget, use the same materials on the Galerkin coarse level, preserve material interfaces in aggregates, and add anisotropy-aware aggregation or semi-coarsening before tuning only the smoother.
 
-### 7.2 P3 solver measurements
+### 7.2 P3 and L2 solver measurements
 
-The conditioning sweep used an axial bar with 2 or 4 cells along its length. Each value is an outer CG iteration count with the mixed p-multigrid preconditioner.
+The conditioning sweep used the layer-first axial bar with one fixed cap. Each value is an outer CG iteration count under the mixed p-multigrid preconditioner.
 
 | Prism aspect ratio | Modulus ratio | 2 cells | 4 cells |
 | ------------------ | ------------- | ------- | ------- |
-| 5                  | 1             | 14      | 16      |
-| 5                  | 3             | 18      | 19      |
-| 5                  | 20            | 22      | 23      |
-| 10                 | 1             | 16      | 18      |
-| 10                 | 3             | 20      | 20      |
-| 10                 | 20            | 24      | 25      |
-| 20                 | 1             | 23      | 28      |
-| 20                 | 3             | 32      | 32      |
-| 20                 | 20            | 35      | 45      |
+| 5                  | 1             | 6       | 6       |
+| 5                  | 3             | 6       | 7       |
+| 5                  | 20            | 8       | 9       |
+| 10                 | 1             | 6       | 7       |
+| 10                 | 3             | 7       | 8       |
+| 10                 | 20            | 9       | 10      |
+| 20                 | 1             | 7       | 12      |
+| 20                 | 3             | 8       | 14      |
+| 20                 | 20            | 10      | 18      |
 
-The counts grow with aspect ratio and modulus ratio, but remain small in this regular mesh. The bracket is a less favourable case. Its coarse octree mesh uses the tet layer fallback and has no prisms. The solid solve used 47 iterations and the two-material fallback solve used 815.
+The Delaunay layer-first cases use one pass. The stress band is 25 to 75 percent of the axis length. Prism aspect is the longest in-plane edge divided by the mean through-thickness edge length. Fallback warnings count only the tet layer fallback.
 
-The cylinder also uses the tet layer fallback at depth 3. The measured mid-side axial stress `p95 / median` is 1.987267. Rim vertices at `z = 0` fail the prism checks. Their prism determinants become negative. Two incident tets also lose dihedral quality, while their volumes remain positive. The original tets pass the quality checks. The exact-surface miter direction crosses the coarse chamfered rim faces. Graded surface meshing did not change this case. The solve succeeds with the fallback and reports its warning. The stress ratio is a measurement for this fallback case, not an acceptance threshold.
+| Case     | Prisms          | Solid iterations | Wall iterations | Stress p95 | Stress median | Aspect median | Aspect p95 | Aspect max | Fallback warnings |
+| -------- | --------------- | ---------------- | --------------- | ---------- | ------------- | ------------- | ---------- | ---------- | ----------------- |
+| Cylinder | 190, 56 in band | 7                | 8               | 0.620612   | 0.240589      | 2.219         | 3.956      | 5.154      | 0                 |
+| Bracket  | 6722            | 97               | 108             | 0.662534   | 0.093027      | 6.645         | 40.905     | 85.184     | 0                 |
 
-The default Delaunay mesher gives these results with one pass. The octree values use depth 3.
-
-| Case     | Mesher   | Side-wall prisms | Solid iterations | Wall iterations | Stress p95 | Stress median | `p95 / median` |
-| -------- | -------- | ---------------- | ---------------- | --------------- | ---------- | ------------- | -------------- |
-| Cylinder | Octree   | 0                |                  |                 | 0.570206   | 0.286930      | 1.987267       |
-| Cylinder | Delaunay | 57               |                  |                 | 0.615937   | 0.236371      | 2.605801       |
-| Bracket  | Octree   | 0                | 47               | 815             |            |               |                |
-| Bracket  | Delaunay | 5108             | 97               | 495             |            |               |                |
-
-The Delaunay cylinder keeps its side-wall prisms and has no fallback warning. All 233 tets are reduced, so this is a clean prism and core test with no raw-tet completion cells. Its largest stresses occur in the first mid-side row above the fixed cap, near `z = 0.25`. Its prism aspect ratio has median 2.167 and p95 3.335, so flat elements and an irregular material map do not explain the end effect.
-
-| Delaunay cylinder solve | Material in all layer cells | Wide-band ratio | 40 to 60 percent band ratio |
-| ----------------------- | --------------------------- | --------------- | --------------------------- |
-| TET10 bypass            | Raw                         | 1.109862        | 1.036595                    |
-| Layered control         | Raw                         | 1.153829        | 1.073522                    |
-| Mixed                   | Raw prisms, reduced tets    | 2.605801        | 1.411860                    |
-
-The raw-material layered control isolates the geometry, recovery and prism assembly from the material contrast. Its ratio stays near the TET10 baseline. The high mixed ratio occurs when the soft core is added. A small independent change to the miter directions or recovery is therefore not justified. The 40 to 60 percent band reduces the contrast-driven variation, but it remains above 1.35. Both mixed ratios remain measurements.
-
-The Delaunay bracket has 5108 prisms. Its prism aspect ratio has median 7.879, p95 49.593 and maximum 96.743. Many cells therefore exceed the aspect-ratio target of about 10. The mixed solve uses 5.103 times the solid iteration count. The Delaunay cases remain acceptance measurements for prisms and fallback warnings, with the stress ratio and iteration growth recorded. Their targets need finer cells near the wall and a stronger preconditioner for the material interfaces and flat cells. The section 3.1 miter directions are unchanged.
+The cylinder full-band stress ratio is 2.579554. Its 40 to 60 percent band ratio is 1.425589. The solid reference full-band ratio is 1.109862. The mixed bracket solve uses 1.113 times the solid iterations and stays finite. Neither case uses the tet layer fallback. Recovery reduced 101 bracket vertices and made 3 local repairs plus one remesh retry. It kept all 6722 prisms, so the bracket retains its prism layer.
 
 ### 7.3 P6 bending validation
 
@@ -300,7 +284,7 @@ On the Delaunay bracket, the coarse PCG reaches its limit of 150 in all 495 V-cy
 | Column blocks, degree 2          |             105 |        22.862 |
 | Column blocks, degree 4          |              94 |        35.777 |
 
-With column blocks, the 18-case bar sweep of section 7.2 needs 7 to 14 outer iterations, and each four-cell case is 1.21 to 2.48 times faster. Line relaxation ([Helenbrook and Atkins](https://doi.org/10.2514/1.15497)) and separate vertex and midside blocks ([Xiao, Zhou and Shu](https://doi.org/10.1002/nla.1966)) support this choice. Aggregation AMG with the six rigid-body modes is the upgrade if a later mesh still has a poor coarse correction.
+With column blocks, the 18-case bar sweep of section 7.2 needs 6 to 18 outer iterations, and each four-cell case is 1.21 to 2.48 times faster. Line relaxation ([Helenbrook and Atkins](https://doi.org/10.2514/1.15497)) and separate vertex and midside blocks ([Xiao, Zhou and Shu](https://doi.org/10.1002/nla.1966)) support this choice. Aggregation AMG with the six rigid-body modes is the upgrade if a later mesh still has a poor coarse correction.
 
 #### 7.4.3 One mesher
 

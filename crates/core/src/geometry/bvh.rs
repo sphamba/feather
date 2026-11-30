@@ -269,6 +269,30 @@ impl Bvh {
         (best.0.sqrt(), best.1, best.2)
     }
 
+    pub(crate) fn overlap_candidates(&self, mesh: &Mesh, triangle: u32) -> Vec<u32> {
+        let points = corners(mesh, triangle);
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for point in points {
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(point[axis]);
+                hi[axis] = hi[axis].max(point[axis]);
+            }
+        }
+        let pad = 1e-12 * self.diag.max(1.0);
+        let mut result = Vec::new();
+        self.traverse(|node, triangles| {
+            if (0..3).any(|axis| node.hi[axis] < lo[axis] - pad || node.lo[axis] > hi[axis] + pad) {
+                return false;
+            }
+            result.extend_from_slice(triangles);
+            true
+        });
+        result.sort_unstable();
+        result.dedup();
+        result
+    }
+
     /// All intersections of the segment `a -> b`: (t in [0, 1], triangle), sorted by t,
     /// with the duplicates at shared edges and vertices merged.
     pub fn segment_hits(&self, mesh: &Mesh, a: Point, b: Point) -> Vec<(f64, u32)> {
