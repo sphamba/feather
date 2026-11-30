@@ -269,7 +269,7 @@ impl Bvh {
         (best.0.sqrt(), best.1, best.2)
     }
 
-    pub(crate) fn overlap_candidates(&self, mesh: &Mesh, triangle: u32) -> Vec<u32> {
+    fn candidates_nearby(&self, mesh: &Mesh, triangle: u32, padding: f64) -> Vec<u32> {
         let points = corners(mesh, triangle);
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
@@ -279,7 +279,7 @@ impl Bvh {
                 hi[axis] = hi[axis].max(point[axis]);
             }
         }
-        let pad = 1e-12 * self.diag.max(1.0);
+        let pad = padding + 1e-12 * self.diag.max(1.0);
         let mut result = Vec::new();
         self.traverse(|node, triangles| {
             if (0..3).any(|axis| node.hi[axis] < lo[axis] - pad || node.lo[axis] > hi[axis] + pad) {
@@ -291,6 +291,10 @@ impl Bvh {
         result.sort_unstable();
         result.dedup();
         result
+    }
+
+    pub(crate) fn nearby_candidates(&self, mesh: &Mesh, triangle: u32, padding: f64) -> Vec<u32> {
+        self.candidates_nearby(mesh, triangle, padding)
     }
 
     /// All intersections of the segment `a -> b`: (t in [0, 1], triangle), sorted by t,

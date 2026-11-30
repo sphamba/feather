@@ -175,62 +175,41 @@ fn surface_directions(surface: &SurfaceMesh, neighbours: &[Vec<u32>]) -> Vec<Poi
             if normals.iter().any(|normal| dot(*normal, d) <= 0.0) {
                 return [0.0; 3];
             }
-            let length = dot(d, d).sqrt();
-            if length > 2.0 {
-                d = d.map(|value| 2.0 * value / length);
+            if dot(d, d) > 4.0 {
+                return [0.0; 3];
             }
             d
         })
         .collect()
 }
 
-fn reduce_smooth(heights: &mut [f64], neighbours: &[Vec<u32>]) {
-    for _ in 0..3 {
-        let old = heights.to_vec();
-        for (node, adjacent) in neighbours.iter().enumerate() {
-            if adjacent.is_empty() {
-                continue;
-            }
-            let mean = adjacent
-                .iter()
-                .map(|&other| old[other as usize])
-                .sum::<f64>()
-                / adjacent.len() as f64;
-            heights[node] = heights[node].min(mean);
-        }
-    }
-}
-
 struct OffsetField {
-    neighbours: Vec<Vec<u32>>,
     directions: Vec<Point>,
     heights: Vec<f64>,
 }
 
 impl OffsetField {
-    fn new(surface: &SurfaceMesh, thickness: f64) -> Self {
-        let adjacent = surface_neighbours(surface);
-        let directions = surface_directions(surface, &adjacent);
+    fn new(surface: &SurfaceMesh, thickness: f64, h: &dyn Fn(Point) -> f64) -> Self {
+        let directions = surface_directions(surface, &surface_neighbours(surface));
         let mesh = Mesh {
             vertices: surface.nodes.clone(),
             triangles: surface.triangles.clone(),
         };
         let bvh = Bvh::new(&mesh);
-        let clearance = crate::geometry::bvh::local_thickness(&mesh, &bvh);
-        let mut heights: Vec<_> = clearance
+        let heights = crate::geometry::bvh::local_thickness(&mesh, &bvh)
             .into_iter()
             .enumerate()
             .map(|(node, clearance)| {
-                if dot(directions[node], directions[node]) == 0.0 {
+                if dot(directions[node], directions[node]) == 0.0
+                    || clearance < 2.0 * thickness + 0.5 * h(surface.nodes[node]).min(clearance)
+                {
                     0.0
                 } else {
-                    thickness.min(0.45 * clearance)
+                    thickness
                 }
             })
             .collect();
-        reduce_smooth(&mut heights, &adjacent);
         Self {
-            neighbours: adjacent,
             directions,
             heights,
         }
@@ -262,7 +241,59 @@ fn linear_prism_points(nodes: &[Point], prism: &[u32; 6]) -> [Point; 15] {
     points
 }
 
-/// Splits a prism with the matching face diagonals of docs/wall-prisms.md section 3.3.
+fn collapsed_count(prism: &[u32; 6]) -> usize {
+    (0..3).filter(|&i| prism[i] == prism[i + 3]).count()
+}
+
+fn pyramid_tets(nodes: &[Point], pyramid: &[u32; 5]) -> [[u32; 4]; 2] {
+    let smallest = (0..4).min_by_key(|&i| pyramid[i]).unwrap();
+    let diagonal = [pyramid[smallest], pyramid[(smallest + 2) % 4]];
+    let mut tets = if diagonal == [pyramid[0], pyramid[2]] {
+        [
+            [pyramid[0], pyramid[1], pyramid[2], pyramid[4]],
+            [pyramid[0], pyramid[2], pyramid[3], pyramid[4]],
+        ]
+    } else {
+        [
+            [pyramid[0], pyramid[1], pyramid[3], pyramid[4]],
+            [pyramid[1], pyramid[2], pyramid[3], pyramid[4]],
+        ]
+    };
+    for tet in &mut tets {
+        if volume(tet.map(|node| nodes[node as usize])) < 0.0 {
+            tet.swap(1, 2);
+        }
+    }
+    tets
+}
+
+fn linear_pyramid(nodes: &[Point], prism: &[u32; 6]) -> Option<[u32; 5]> {
+    let collapsed = (0..3).find(|&i| prism[i] == prism[i + 3])?;
+    if collapsed_count(prism) != 1 {
+        return None;
+    }
+    let a = (collapsed + 1) % 3;
+    let b = (collapsed + 2) % 3;
+    let mut pyramid = [
+        prism[a],
+        prism[b],
+        prism[b + 3],
+        prism[a + 3],
+        prism[collapsed],
+    ];
+    let mut tets = pyramid_tets(nodes, &pyramid);
+    if tets
+        .iter()
+        .any(|tet| volume(tet.map(|node| nodes[node as usize])) <= 0.0)
+    {
+        pyramid.swap(1, 3);
+        tets = pyramid_tets(nodes, &pyramid);
+    }
+    tets.iter()
+        .all(|tet| volume(tet.map(|node| nodes[node as usize])) > 0.0)
+        .then_some(pyramid)
+}
+
 fn split_prism(nodes: &[Point], prism: &[u32; 6]) -> Vec<[u32; 4]> {
     let mut allowed = [[false; 6]; 6];
     for &[a, b] in &PRISM_EDGES {
@@ -390,22 +421,83 @@ fn triangles_intersect(a: [Point; 3], b: [Point; 3], epsilon: f64) -> bool {
     })
 }
 
+fn segment_distance2(a: Point, b: Point, c: Point, d: Point) -> f64 {
+    let (u, v, w) = (sub(b, a), sub(d, c), sub(a, c));
+    let (aa, bb, cc) = (dot(u, u), dot(u, v), dot(v, v));
+    let (dd, ee) = (dot(u, w), dot(v, w));
+    let denominator = aa * cc - bb * bb;
+    let mut s = if denominator > 1e-30 * aa * cc {
+        ((bb * ee - cc * dd) / denominator).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let mut t = if cc > 0.0 {
+        ((ee + bb * s) / cc).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    s = if aa > 0.0 {
+        ((bb * t - dd) / aa).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    t = if cc > 0.0 {
+        ((ee + bb * s) / cc).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let difference = [
+        w[0] + s * u[0] - t * v[0],
+        w[1] + s * u[1] - t * v[1],
+        w[2] + s * u[2] - t * v[2],
+    ];
+    dot(difference, difference)
+}
+
+fn triangle_distance2(a: [Point; 3], b: [Point; 3]) -> f64 {
+    let mut distance = a
+        .iter()
+        .flat_map(|&point| {
+            let nearest = crate::geometry::bvh::closest_on_triangle(point, b[0], b[1], b[2]);
+            [dot(sub(point, nearest), sub(point, nearest))]
+        })
+        .chain(b.iter().map(|&point| {
+            let nearest = crate::geometry::bvh::closest_on_triangle(point, a[0], a[1], a[2]);
+            dot(sub(point, nearest), sub(point, nearest))
+        }))
+        .fold(f64::INFINITY, f64::min);
+    for i in 0..3 {
+        for j in 0..3 {
+            distance = distance.min(segment_distance2(
+                a[i],
+                a[(i + 1) % 3],
+                b[j],
+                b[(j + 1) % 3],
+            ));
+        }
+    }
+    distance
+}
+
 fn envelope_failures(
     nodes: &[Point],
     outer_count: usize,
     prisms: &[[u32; 6]],
-    face_components: &[usize],
-    fallback_components: &[bool],
     geometry: &Geometry,
     bvh: &Bvh,
+    h: &dyn Fn(Point) -> f64,
 ) -> Vec<bool> {
     let mut reduce = vec![false; outer_count];
-    for (face, prism) in prisms.iter().enumerate() {
-        if !fallback_components[face_components[face]]
-            && !valid_prism(&linear_prism_points(nodes, prism), None)
-        {
-            for &node in &prism[3..] {
-                reduce[(node as usize) % outer_count] = true;
+    for prism in prisms {
+        let collapsed = collapsed_count(prism);
+        let valid = collapsed == 3
+            || (collapsed == 0 && valid_prism(&linear_prism_points(nodes, prism), None))
+            || (collapsed > 0 && split_prism(nodes, prism).len() == [3, 2, 1, 0][collapsed]);
+        if !valid {
+            for i in 0..3 {
+                if prism[i] != prism[i + 3] {
+                    reduce[prism[i] as usize] = true;
+                }
             }
         }
     }
@@ -432,7 +524,9 @@ fn envelope_failures(
         {
             continue;
         }
-        for other in inner_bvh.overlap_candidates(&inner, index as u32) {
+        let center = [0, 1, 2].map(|axis| points.iter().map(|p| p[axis]).sum::<f64>() / 3.0);
+        let clearance = 0.25 * h(center);
+        for other in inner_bvh.nearby_candidates(&inner, index as u32, clearance) {
             if other as usize <= index {
                 continue;
             }
@@ -441,10 +535,18 @@ fn envelope_failures(
                 continue;
             }
             let other_points = other_triangle.map(|node| inner.vertices[node as usize]);
-            if triangles_intersect(points, other_points, epsilon) {
+            let intersects = triangles_intersect(points, other_points, epsilon);
+            let normal_a = unit(cross(sub(points[1], points[0]), sub(points[2], points[0])));
+            let normal_b = unit(cross(
+                sub(other_points[1], other_points[0]),
+                sub(other_points[2], other_points[0]),
+            ));
+            let too_near = dot(normal_a, normal_b) < -0.5
+                && triangle_distance2(points, other_points) < clearance * clearance;
+            if intersects || too_near {
                 for triangle in [triangle, &other_triangle] {
                     for &node in triangle {
-                        reduce[node as usize - outer_count] = true;
+                        reduce[node as usize % outer_count] = true;
                     }
                 }
             }
@@ -538,13 +640,15 @@ fn residual_boundary(
     nodes: &[Point],
     locks: &[Lock],
     prisms: &[[u32; 6]],
+    face_ids: &[u32],
     topology_tets: &[[u32; 4]],
-) -> (SurfaceMesh, Vec<u32>, BTreeSet<[u32; 3]>) {
+) -> (SurfaceMesh, Vec<u32>) {
     let mut outer_triangles = BTreeMap::new();
-    for prism in prisms {
-        outer_triangles.insert(prism_outer_key(prism), [prism[0], prism[1], prism[2]]);
+    for (prism, &id) in prisms.iter().zip(face_ids) {
+        outer_triangles.insert(prism_outer_key(prism), ([prism[0], prism[1], prism[2]], id));
     }
     let mut triangles = Vec::new();
+    let mut triangle_ids = Vec::new();
     let mut covered_outer = BTreeSet::new();
     for mut triangle in boundary_triangles(topology_tets) {
         let mut key = triangle;
@@ -555,17 +659,12 @@ fn residual_boundary(
         }
         triangle.swap(1, 2);
         triangles.push(triangle);
+        triangle_ids.push(u32::MAX);
     }
-    let residual_outer: BTreeSet<_> = outer_triangles
-        .keys()
-        .filter(|key| !covered_outer.contains(*key))
-        .copied()
-        .collect();
-    let outer_only: BTreeSet<u32> = residual_outer.iter().flatten().copied().collect();
-    let inner_nodes: BTreeSet<u32> = triangles.iter().flatten().copied().collect();
-    for (key, triangle) in outer_triangles {
-        if residual_outer.contains(&key) {
+    for (key, (triangle, id)) in outer_triangles {
+        if !covered_outer.contains(&key) {
             triangles.push(triangle);
+            triangle_ids.push(id);
         }
     }
     let used: BTreeSet<u32> = triangles.iter().flatten().copied().collect();
@@ -576,28 +675,21 @@ fn residual_boundary(
     for old in used {
         remap.insert(old, surface_nodes.len() as u32);
         surface_nodes.push(nodes[old as usize]);
-        surface_locks.push(
-            if outer_only.contains(&old) && !inner_nodes.contains(&old) {
-                locks[old as usize]
-            } else {
-                Lock::Inner
-            },
-        );
+        surface_locks.push(locks[old as usize]);
         combined_ids.push(old);
     }
     let triangles = triangles
         .into_iter()
         .map(|triangle| triangle.map(|node| remap[&node]))
-        .collect::<Vec<_>>();
+        .collect();
     (
         SurfaceMesh {
             locks: surface_locks,
             nodes: surface_nodes,
-            face_ids: vec![u32::MAX; triangles.len()],
+            face_ids: triangle_ids,
             triangles,
         },
         combined_ids,
-        residual_outer,
     )
 }
 
@@ -631,60 +723,47 @@ pub fn layered_mesh(
     };
     let size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
     progress("size field", 0);
-    let mut remesh_retry = 0;
-    let mut scale = 1.0;
-    loop {
-        let target = |point| scale * size.at(point);
-        let (feature_nodes, feature_segments) =
-            delaunay_feature_nodes(geometry, target, params.delaunay_theta_max.to_radians());
-        progress("feature nodes", remesh_retry);
-        let outer = surface::remesh(
-            geometry,
-            &bvh,
-            |point| {
-                let (_, _, triangle) = bvh.closest(&geometry.mesh, point);
-                let [a, b, c] = geometry.mesh.triangles[triangle as usize]
-                    .map(|node| geometry.mesh.vertices[node as usize]);
-                let normal = cross(sub(b, a), sub(c, a));
-                if dot(normal, normal) == 0.0 {
-                    target(point)
-                } else {
-                    let offset = unit(normal).map(|value| thickness * value);
-                    target(point).min(target(sub(point, offset)))
-                }
-            },
-            &feature_nodes,
-            &feature_segments,
-            params.remesh_rounds,
-        );
-        progress("surface remeshing", remesh_retry + 1);
-        let reductions = vec![1.0; outer.nodes.len()];
-        match build_layer_retry(
-            outer,
-            geometry,
-            &bvh,
-            &target,
-            params,
-            thickness,
-            Vec::new(),
-            progress,
-            reductions,
-            0,
-            None,
-        ) {
-            Ok(mesh) => {
-                progress("wall layer and frozen core", remesh_retry + 1);
-                return Ok(mesh);
+    let target = |point| size.at(point);
+    let (feature_nodes, feature_segments) =
+        delaunay_feature_nodes(geometry, target, params.delaunay_theta_max.to_radians());
+    progress("feature nodes", 0);
+    let outer = surface::remesh(
+        geometry,
+        &bvh,
+        |point| {
+            let (_, _, triangle) = bvh.closest(&geometry.mesh, point);
+            let [a, b, c] = geometry.mesh.triangles[triangle as usize]
+                .map(|node| geometry.mesh.vertices[node as usize]);
+            let normal = cross(sub(b, a), sub(c, a));
+            if dot(normal, normal) == 0.0 {
+                target(point)
+            } else {
+                let offset = unit(normal).map(|value| thickness * value);
+                target(point).min(target(sub(point, offset)))
             }
-            Err(FeatureError::UnrecoveredInner { .. } | FeatureError::NoElements { .. })
-                if remesh_retry < 4 =>
-            {
-                remesh_retry += 1;
-                scale *= 0.875;
-            }
-            Err(error) => return Err(error),
-        }
-    }
+        },
+        &feature_nodes,
+        &feature_segments,
+        params.remesh_rounds,
+    );
+    progress("surface remeshing", 1);
+    let mut seen = BTreeSet::new();
+    seen.insert(outer.triangles.clone());
+    let mesh = build_layer_retry(
+        outer,
+        geometry,
+        &bvh,
+        &target,
+        params,
+        thickness,
+        Vec::new(),
+        progress,
+        &mut BTreeSet::new(),
+        &mut seen,
+        &mut BTreeMap::new(),
+    )?;
+    progress("wall layer and frozen core", 1);
+    Ok(mesh)
 }
 
 fn split_surface_components(surface: &SurfaceMesh) -> Vec<SurfaceMesh> {
@@ -726,15 +805,75 @@ fn split_surface_components(surface: &SurfaceMesh) -> Vec<SurfaceMesh> {
         .collect()
 }
 
+fn frozen_with_interior_seeds(mut surface: SurfaceMesh, h: &dyn Fn(Point) -> f64) -> SurfaceMesh {
+    surface.locks.fill(Lock::Inner);
+    let (lo, hi) = bounds(&surface.nodes);
+    let mesh = Mesh {
+        vertices: surface.nodes.clone(),
+        triangles: surface.triangles.clone(),
+    };
+    let seed_bvh = Bvh::new(&mesh);
+    for i in 1..4 {
+        for j in 1..4 {
+            for k in 1..4 {
+                let fractions = [i, j, k].map(|value| value as f64 / 4.0);
+                let point =
+                    [0, 1, 2].map(|axis| lo[axis] + fractions[axis] * (hi[axis] - lo[axis]));
+                if seed_bvh.winding_number(&mesh, point) > 0.5
+                    && seed_bvh.closest(&mesh, point).0 > 0.25 * h(point)
+                    && !surface.nodes.contains(&point)
+                {
+                    surface.nodes.push(point);
+                    surface.locks.push(Lock::Free);
+                }
+            }
+        }
+    }
+    surface
+}
+
+type RecoveryFailure = (
+    BTreeSet<[[u64; 3]; 3]>,
+    BTreeSet<[[u64; 3]; 2]>,
+    BTreeSet<[[u64; 3]; 2]>,
+);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RepairKind {
+    Surface,
+    Collapse,
+}
+
+struct LayerRetry {
+    surface: Option<SurfaceMesh>,
+    missing_constraints: usize,
+    kind: RepairKind,
+    error: FeatureError,
+}
+
+type AcceptedLayer = (SurfaceMesh, usize, BTreeSet<[u64; 3]>, Vec<String>);
+
 fn missing_frozen_nodes(
     surface: SurfaceMesh,
     geometry: &Geometry,
     bvh: &Bvh,
-    max_steiner: usize,
-) -> (BTreeSet<[[u64; 3]; 3]>, FeatureError) {
-    let recovered = recover::recover(surface, geometry, bvh, max_steiner);
+    h: &dyn Fn(Point) -> f64,
+    max_steiner_factor: usize,
+) -> RecoveryFailure {
+    let surface = frozen_with_interior_seeds(surface, h);
+    let max_steiner = max_steiner_factor.saturating_mul(surface.nodes.len());
+    let recovered = recover::recover_with_enclosure(surface, geometry, bvh, max_steiner, 16.0);
     let mut present = BTreeSet::new();
+    let mut present_edges = BTreeSet::new();
     for (_, tet) in recovered.delaunay.live_tets() {
+        for i in 0..4 {
+            for j in i + 1..4 {
+                present_edges.insert((
+                    tet.nodes[i].min(tet.nodes[j]),
+                    tet.nodes[i].max(tet.nodes[j]),
+                ));
+            }
+        }
         for face in [[1, 3, 2], [0, 2, 3], [0, 3, 1], [0, 1, 2]] {
             let mut key = face.map(|index| tet.nodes[index]);
             key.sort_unstable();
@@ -742,6 +881,7 @@ fn missing_frozen_nodes(
         }
     }
     let mut missing = BTreeSet::new();
+    let mut missing_triangles = BTreeSet::new();
     for triangle in &recovered.boundary {
         let mut key = *triangle;
         key.sort_unstable();
@@ -750,15 +890,58 @@ fn missing_frozen_nodes(
                 triangle.map(|node| recovered.delaunay.nodes[node as usize].map(f64::to_bits));
             points.sort_unstable();
             missing.insert(points);
+            missing_triangles.insert(key);
         }
     }
-    (
-        missing,
-        FeatureError::UnrecoveredInner {
-            missing_edges: recovered.missing_edges,
-            missing_faces: recovered.missing_faces,
-        },
-    )
+    let mut incident_faces = BTreeMap::new();
+    for (triangle, &id) in recovered.boundary.iter().zip(&recovered.face_ids) {
+        let mut key = *triangle;
+        key.sort_unstable();
+        let missing = missing_triangles.contains(&key);
+        for i in 0..3 {
+            let a = triangle[i];
+            let b = triangle[(i + 1) % 3];
+            incident_faces
+                .entry((a.min(b), a.max(b)))
+                .or_insert_with(Vec::new)
+                .push((id, missing));
+        }
+    }
+    let mut encroached = BTreeSet::new();
+    let mut face_encroached = BTreeSet::new();
+    for ((a, b), incidents) in incident_faces {
+        let missing_face = incidents.iter().any(|&(_, missing)| missing);
+        if incidents.iter().any(|&(id, _)| id == u32::MAX) {
+            continue;
+        }
+        let pa = recovered.delaunay.nodes[a as usize];
+        let pb = recovered.delaunay.nodes[b as usize];
+        let center = midpoint(pa, pb);
+        let radius2 = dot(sub(pa, center), sub(pa, center));
+        let strongly_delaunay =
+            recovered
+                .delaunay
+                .nodes
+                .iter()
+                .enumerate()
+                .all(|(node, &point)| {
+                    node == a as usize
+                        || node == b as usize
+                        || dot(sub(point, center), sub(point, center)) + 1e-12 * radius2 >= radius2
+                });
+        if !strongly_delaunay {
+            let mut key = [pa.map(f64::to_bits), pb.map(f64::to_bits)];
+            key.sort_unstable();
+            if present_edges.contains(&(a, b)) {
+                if missing_face {
+                    face_encroached.insert(key);
+                }
+            } else {
+                encroached.insert(key);
+            }
+        }
+    }
+    (missing, encroached, face_encroached)
 }
 
 fn geometric_triangle_key(surface: &SurfaceMesh, triangle: [u32; 3]) -> [[u64; 3]; 3] {
@@ -769,13 +952,32 @@ fn geometric_triangle_key(surface: &SurfaceMesh, triangle: [u32; 3]) -> [[u64; 3
 
 fn flip_outer_triangle(
     surface: &mut SurfaceMesh,
-    nodes: &[Point],
     missing: &[[u64; 3]; 3],
+    seen: &mut BTreeSet<Vec<[u32; 3]>>,
+    nearest_fallback: bool,
 ) -> bool {
+    let points = missing.map(|point| point.map(f64::from_bits));
+    let position = [0, 1, 2].map(|axis| points.iter().map(|point| point[axis]).sum::<f64>() / 3.0);
     let Some(source_face) = surface
         .triangles
         .iter()
         .position(|&triangle| geometric_triangle_key(surface, triangle) == *missing)
+        .or_else(|| {
+            if !nearest_fallback {
+                return None;
+            }
+            surface
+                .triangles
+                .iter()
+                .enumerate()
+                .map(|(index, triangle)| {
+                    let [a, b, c] = triangle.map(|node| surface.nodes[node as usize]);
+                    let nearest = crate::geometry::bvh::closest_on_triangle(position, a, b, c);
+                    (index, dot(sub(position, nearest), sub(position, nearest)))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(index, _)| index)
+        })
     else {
         return false;
     };
@@ -837,21 +1039,100 @@ fn flip_outer_triangle(
         }) {
             continue;
         }
-        if replacement.iter().any(|triangle| {
-            let [a, b, c] = *triangle;
-            let count = surface.nodes.len() as u32;
-            !valid_prism(
-                &linear_prism_points(nodes, &[a, b, c, a + count, b + count, c + count]),
-                None,
-            )
-        }) {
-            continue;
-        }
+        let old_triangles = surface.triangles.clone();
         surface.triangles[first] = replacement[0];
         surface.triangles[second] = replacement[1];
-        return true;
+        if seen.insert(surface.triangles.clone()) {
+            return true;
+        }
+        surface.triangles = old_triangles;
     }
     false
+}
+
+fn split_outer_edge(
+    surface: &mut SurfaceMesh,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    missing: &[[u64; 3]; 2],
+    split_counts: &mut BTreeMap<[u64; 3], u32>,
+) -> bool {
+    let Some(((a, b), incident)) =
+        edge_triangles(&surface.triangles)
+            .into_iter()
+            .find(|((a, b), _)| {
+                let mut key = [
+                    surface.nodes[*a as usize].map(f64::to_bits),
+                    surface.nodes[*b as usize].map(f64::to_bits),
+                ];
+                key.sort_unstable();
+                key == *missing
+            })
+    else {
+        return false;
+    };
+    let pa = surface.nodes[a as usize];
+    let pb = surface.nodes[b as usize];
+    let center = midpoint(pa, pb);
+    let key = center.map(f64::to_bits);
+    if split_counts.get(&key).copied().unwrap_or(0) >= 2 {
+        return false;
+    }
+    let feature = recover::feature_edge(geometry, &surface.locks, a, b);
+    let face = surface.face_ids[incident[0] as usize];
+    let point = if let Some(edge) = feature {
+        recover::project_feature(geometry, center, edge)
+    } else {
+        project_face(geometry, bvh, face, center).map(|(point, _)| point)
+    };
+    let Some(point) = point else {
+        return false;
+    };
+    if point == pa || point == pb || surface.nodes.contains(&point) {
+        return false;
+    }
+    let valid = |points: [Point; 3]| {
+        let normal = cross(sub(points[1], points[0]), sub(points[2], points[0]));
+        dot(normal, normal) > 0.0
+    };
+    let mut replacements = Vec::new();
+    for &index in &incident {
+        let triangle = surface.triangles[index as usize];
+        let c = *triangle
+            .iter()
+            .find(|&&node| node != a && node != b)
+            .unwrap();
+        let forward = (0..3).any(|i| triangle[i] == a && triangle[(i + 1) % 3] == b);
+        let new = surface.nodes.len() as u32;
+        let pair = if forward {
+            [[a, new, c], [new, b, c]]
+        } else {
+            [[b, new, c], [new, a, c]]
+        };
+        if pair.into_iter().any(|triangle| {
+            !valid(triangle.map(|node| {
+                if node == new {
+                    point
+                } else {
+                    surface.nodes[node as usize]
+                }
+            }))
+        }) {
+            return false;
+        }
+        replacements.push((index, pair));
+    }
+    surface.nodes.push(point);
+    surface
+        .locks
+        .push(feature.map_or(Lock::Face(face), Lock::Edge));
+    for (index, pair) in replacements.into_iter().rev() {
+        surface.triangles[index as usize] = pair[0];
+        surface.triangles.push(pair[1]);
+        surface.face_ids.push(surface.face_ids[index as usize]);
+    }
+    *split_counts.entry(key).or_default() += 1;
+    true
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -862,26 +1143,115 @@ fn build_layer_retry(
     h: &dyn Fn(Point) -> f64,
     params: &Params,
     thickness: f64,
-    mut warnings: Vec<String>,
+    warnings: Vec<String>,
     progress: &mut dyn FnMut(&str, u32),
-    recovery_reductions: Vec<f64>,
-    recovery_retry: u32,
-    previous_triangles: Option<Vec<[u32; 3]>>,
+    collapsed: &mut BTreeSet<[u64; 3]>,
+    seen: &mut BTreeSet<Vec<[u32; 3]>>,
+    split_counts: &mut BTreeMap<[u64; 3], u32>,
 ) -> Result<LayerMesh, FeatureError> {
+    let mut surface = surface;
+    let mut warnings = warnings;
+    let initial_surface = surface.clone();
+    let initial_warnings = warnings.clone();
+    let initial_collapsed = collapsed.clone();
+    let initial_seen = seen.clone();
+    let initial_split_counts = split_counts.clone();
+    let mut accepted: Option<AcceptedLayer> = None;
+    let mut current_kind = None;
+    let mut evaluating = true;
+    let mut retries = 0;
+    loop {
+        let input = surface.clone();
+        let input_collapsed = collapsed.clone();
+        let input_warnings = warnings.clone();
+        match build_layer_attempt(
+            surface,
+            geometry,
+            bvh,
+            h,
+            params,
+            thickness,
+            &mut warnings,
+            progress,
+            collapsed,
+            seen,
+            split_counts,
+        )? {
+            Ok(mesh) => return Ok(mesh),
+            Err(retry) => {
+                retries += 1;
+                let regressed = evaluating
+                    && current_kind.is_some()
+                    && accepted
+                        .as_ref()
+                        .is_some_and(|(_, count, _, _)| retry.missing_constraints > *count);
+                let retry_limit = if evaluating { 128 } else { 4096 };
+                let terminal = retries > retry_limit
+                    || ((regressed || retry.surface.is_none())
+                        && (current_kind.is_none() || current_kind == Some(RepairKind::Collapse)));
+                if terminal {
+                    if !evaluating {
+                        return Err(retry.error);
+                    }
+                    surface = initial_surface.clone();
+                    warnings = initial_warnings.clone();
+                    *collapsed = initial_collapsed.clone();
+                    *seen = initial_seen.clone();
+                    *split_counts = initial_split_counts.clone();
+                    accepted = None;
+                    current_kind = None;
+                    evaluating = false;
+                    retries = 0;
+                    continue;
+                }
+                if regressed || retry.surface.is_none() {
+                    let (base, _, base_collapsed, base_warnings) = accepted.as_ref().unwrap();
+                    surface = base.clone();
+                    *collapsed = base_collapsed.clone();
+                    warnings = base_warnings.clone();
+                    current_kind = None;
+                    continue;
+                }
+                accepted = Some((
+                    input,
+                    retry.missing_constraints,
+                    input_collapsed,
+                    input_warnings,
+                ));
+                surface = retry.surface.unwrap();
+                current_kind = Some(retry.kind);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_layer_attempt(
+    surface: SurfaceMesh,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    h: &dyn Fn(Point) -> f64,
+    params: &Params,
+    thickness: f64,
+    warnings: &mut Vec<String>,
+    progress: &mut dyn FnMut(&str, u32),
+    collapsed: &mut BTreeSet<[u64; 3]>,
+    seen: &mut BTreeSet<Vec<[u32; 3]>>,
+    split_counts: &mut BTreeMap<[u64; 3], u32>,
+) -> Result<Result<LayerMesh, LayerRetry>, FeatureError> {
     assert!(
         thickness > 0.0,
         "the layer step requires a positive thickness"
     );
     let outer_count = surface.nodes.len();
     let OffsetField {
-        neighbours: adjacent,
         directions,
-        heights: initial_heights,
-        ..
-    } = OffsetField::new(&surface, thickness);
-    let mut heights = initial_heights.clone();
+        mut heights,
+    } = OffsetField::new(&surface, thickness, h);
     for (node, height) in heights.iter_mut().enumerate() {
-        *height *= recovery_reductions[node];
+        if collapsed.contains(&surface.nodes[node].map(f64::to_bits)) {
+            *height = 0.0;
+        }
     }
     let mut nodes = surface.nodes.clone();
     nodes.extend_from_slice(&surface.nodes);
@@ -901,89 +1271,55 @@ fn build_layer_retry(
             ]
         })
         .collect();
-    let (face_components, component_count, vertex_faces) =
-        cell_components(&linear_prisms, outer_count, 3);
-    let mut fallback_components = vec![false; component_count];
-    let minimum = thickness / 20.0;
     let update_offsets = |nodes: &mut [Point], heights: &[f64]| {
         for node in 0..outer_count {
             nodes[node + outer_count] =
                 [0, 1, 2].map(|axis| nodes[node][axis] + heights[node] * directions[node][axis]);
         }
     };
-    let mark_fallback = |heights: &mut [f64], fallback: &mut [bool]| {
-        for node in 0..outer_count {
-            if heights[node] < minimum {
-                heights[node] = 0.0;
-                for &face in &vertex_faces[node] {
-                    fallback[face_components[face as usize]] = true;
-                }
-            }
-        }
-    };
-    mark_fallback(&mut heights, &mut fallback_components);
-    for pass in 0..=20 {
+    loop {
         progress("quality", 1);
         update_offsets(&mut nodes, &heights);
-        let reduce = envelope_failures(
-            &nodes,
-            outer_count,
-            &linear_prisms,
-            &face_components,
-            &fallback_components,
-            geometry,
-            bvh,
-        );
-        if !reduce.iter().any(|&value| value) {
-            break;
-        }
-        for node in 0..outer_count {
-            if reduce[node] {
-                heights[node] = if pass == 20 { 0.0 } else { 0.9 * heights[node] };
-            }
-        }
-        reduce_smooth(&mut heights, &adjacent);
-        mark_fallback(&mut heights, &mut fallback_components);
-    }
-    update_offsets(&mut nodes, &heights);
-    for (face, prism) in linear_prisms.iter_mut().enumerate() {
-        if fallback_components[face_components[face]] {
-            for corner in 0..3 {
-                if heights[prism[corner] as usize] == 0.0 {
-                    prism[3 + corner] = prism[corner];
+        for prism in &mut linear_prisms {
+            for i in 0..3 {
+                if heights[prism[i] as usize] == 0.0 {
+                    prism[i + 3] = prism[i];
                 }
             }
         }
+        let reduce = envelope_failures(&nodes, outer_count, &linear_prisms, geometry, bvh, h);
+        let mut changed = false;
+        for node in 0..outer_count {
+            if reduce[node] && heights[node] > 0.0 {
+                heights[node] = 0.0;
+                collapsed.insert(surface.nodes[node].map(f64::to_bits));
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
     }
-    let mut output_face_ids = surface.face_ids.clone();
-
+    update_offsets(&mut nodes, &heights);
+    let output_face_ids = surface.face_ids.clone();
     let split: Vec<Vec<[u32; 4]>> = linear_prisms
         .iter()
         .map(|prism| split_prism(&nodes, prism))
         .collect();
     let topology_tets: Vec<_> = split.iter().flatten().copied().collect();
-    let fully_collapsed = recovery_reductions.iter().all(|&value| value == 0.0);
-    let (residual, residual_combined, residual_outer) = if fully_collapsed {
-        let residual_outer = linear_prisms.iter().map(prism_outer_key).collect();
-        (
-            surface.clone(),
-            (0..outer_count as u32).collect(),
-            residual_outer,
-        )
-    } else {
-        residual_boundary(&nodes, &locks, &linear_prisms, &topology_tets)
-    };
-    let mut prism_fallback: Vec<bool> = face_components
-        .iter()
-        .map(|&component| fallback_components[component])
-        .collect();
+    let (residual, residual_combined) = residual_boundary(
+        &nodes,
+        &locks,
+        &linear_prisms,
+        &output_face_ids,
+        &topology_tets,
+    );
     let mut linear_tets = Vec::new();
     if !residual.triangles.is_empty() {
         let mut inner_position = BTreeMap::new();
         for (&combined, &point) in residual_combined.iter().zip(&residual.nodes) {
             inner_position.insert(point.map(f64::to_bits), combined);
         }
-        let mut outer_core_faces = Vec::new();
         for component in split_surface_components(&residual) {
             let component_params = Params {
                 max_steiner_factor: params
@@ -992,105 +1328,136 @@ fn build_layer_retry(
                 ..params.clone()
             };
             progress("boundary recovery", 1);
+            let mut frozen = component.clone();
+            frozen.locks.fill(Lock::Inner);
             let core_result =
-                match delaunay_mesher::core(component.clone(), geometry, bvh, h, &component_params)
-                {
+                match delaunay_mesher::core(frozen, geometry, bvh, h, &component_params) {
                     Err(FeatureError::UnrecoveredInner { .. }) => {
-                        let (lo, hi) = bounds(&component.nodes);
-                        let mut seeded = component;
-                        let mesh = Mesh {
-                            vertices: seeded.nodes.clone(),
-                            triangles: seeded.triangles.clone(),
-                        };
-                        let seed_bvh = Bvh::new(&mesh);
-                        for i in 1..4 {
-                            for j in 1..4 {
-                                for k in 1..4 {
-                                    let fractions = [i, j, k].map(|value| value as f64 / 4.0);
-                                    let point = [0, 1, 2].map(|axis| {
-                                        lo[axis] + fractions[axis] * (hi[axis] - lo[axis])
-                                    });
-                                    if seed_bvh.winding_number(&mesh, point) > 0.5
-                                        && !seeded.nodes.contains(&point)
-                                    {
-                                        seeded.nodes.push(point);
-                                        seeded.locks.push(Lock::Free);
-                                    }
-                                }
-                            }
-                        }
+                        let seeded = frozen_with_interior_seeds(component.clone(), h);
                         delaunay_mesher::core(seeded, geometry, bvh, h, &component_params)
                     }
                     result => result,
                 };
-            let current_reductions = || {
-                heights
-                    .iter()
-                    .zip(&initial_heights)
-                    .map(
-                        |(&height, &initial)| {
-                            if initial > 0.0 { height / initial } else { 0.0 }
-                        },
-                    )
-                    .collect::<Vec<_>>()
-            };
-            let core = match core_result {
-                Ok(core) => core,
-                Err(FeatureError::UnrecoveredInner { .. }) if recovery_retry < 20 => {
-                    let (missing, error) = missing_frozen_nodes(
-                        residual.clone(),
-                        geometry,
-                        bvh,
-                        params.max_steiner_factor.saturating_mul(outer_count),
-                    );
-                    let mut repair_surface = surface.clone();
-                    let mut flipped = false;
-                    for triangle in &missing {
-                        flipped |= flip_outer_triangle(&mut repair_surface, &nodes, triangle);
-                    }
-                    if flipped && previous_triangles.as_ref() != Some(&repair_surface.triangles) {
-                        return build_layer_retry(
-                            repair_surface,
-                            geometry,
-                            bvh,
-                            h,
-                            params,
-                            thickness,
-                            warnings,
-                            progress,
-                            current_reductions(),
-                            recovery_retry + 1,
-                            Some(surface.triangles.clone()),
-                        );
-                    }
-                    let mut reductions = current_reductions();
-                    let mut changed = false;
-                    for point in missing.into_iter().flatten() {
-                        if let Some(&combined) = inner_position.get(&point) {
-                            reductions[combined as usize % outer_count] *= 0.9;
-                            changed = true;
-                        }
-                    }
-                    if !changed {
-                        return Err(error);
-                    }
-                    return build_layer_retry(
-                        surface,
+            let (missing, encroached, face_encroached) =
+                if matches!(&core_result, Err(FeatureError::UnrecoveredInner { .. })) {
+                    missing_frozen_nodes(
+                        component.clone(),
                         geometry,
                         bvh,
                         h,
-                        params,
-                        thickness,
-                        warnings,
-                        progress,
-                        reductions,
-                        recovery_retry + 1,
-                        previous_triangles,
-                    );
+                        component_params.max_steiner_factor,
+                    )
+                } else {
+                    Default::default()
+                };
+            let core = match core_result {
+                Ok(core) => core,
+                Err(error) => {
+                    let missing_constraints = match &error {
+                        FeatureError::UnrecoveredInner {
+                            missing_edges,
+                            missing_faces,
+                        } => missing_edges + missing_faces,
+                        _ => missing.len(),
+                    };
+                    let position = if let Some(triangle) = missing.first() {
+                        let points = triangle.map(|point| point.map(f64::from_bits));
+                        [0, 1, 2]
+                            .map(|axis| points.iter().map(|point| point[axis]).sum::<f64>() / 3.0)
+                    } else {
+                        [0, 1, 2].map(|axis| {
+                            component.nodes.iter().map(|point| point[axis]).sum::<f64>()
+                                / component.nodes.len().max(1) as f64
+                        })
+                    };
+                    let mut repair_surface = surface.clone();
+                    let can_flip =
+                        (collapsed.is_empty() && seen.len() <= 64) || split_counts.len() >= 8;
+                    let mut retry = can_flip
+                        && missing.first().is_some_and(|triangle| {
+                            flip_outer_triangle(
+                                &mut repair_surface,
+                                triangle,
+                                seen,
+                                collapsed.is_empty(),
+                            )
+                        });
+                    if !retry {
+                        retry = encroached.iter().any(|edge| {
+                            split_outer_edge(&mut repair_surface, geometry, bvh, edge, split_counts)
+                        });
+                    }
+                    if !retry && let Some(edge) = face_encroached.first() {
+                        retry = split_outer_edge(
+                            &mut repair_surface,
+                            geometry,
+                            bvh,
+                            edge,
+                            split_counts,
+                        );
+                    }
+                    if !retry && collapsed.is_empty() {
+                        let nearest = repair_surface.triangles.iter().min_by(|a, b| {
+                            let distance = |triangle: &[u32; 3]| {
+                                let [a, b, c] =
+                                    triangle.map(|node| repair_surface.nodes[node as usize]);
+                                let point =
+                                    crate::geometry::bvh::closest_on_triangle(position, a, b, c);
+                                dot(sub(position, point), sub(position, point))
+                            };
+                            distance(a).total_cmp(&distance(b))
+                        });
+                        if let Some(triangle) = nearest {
+                            let [a, b] = [[0, 1], [1, 2], [2, 0]]
+                                .into_iter()
+                                .map(|edge| edge.map(|index| triangle[index]))
+                                .max_by(|a, b| {
+                                    let length = |edge: &[u32; 2]| {
+                                        let [a, b] =
+                                            edge.map(|node| repair_surface.nodes[node as usize]);
+                                        dot(sub(a, b), sub(a, b))
+                                    };
+                                    length(a).total_cmp(&length(b))
+                                })
+                                .unwrap();
+                            let mut key = [
+                                repair_surface.nodes[a as usize].map(f64::to_bits),
+                                repair_surface.nodes[b as usize].map(f64::to_bits),
+                            ];
+                            key.sort_unstable();
+                            retry = split_outer_edge(
+                                &mut repair_surface,
+                                geometry,
+                                bvh,
+                                &key,
+                                split_counts,
+                            );
+                        }
+                    }
+                    let mut kind = RepairKind::Surface;
+                    if !retry {
+                        kind = RepairKind::Collapse;
+                        for point in missing.into_iter().flatten() {
+                            if let Some(&combined) = inner_position.get(&point) {
+                                let node = combined as usize % outer_count;
+                                if heights[node] > 0.0 {
+                                    retry |=
+                                        collapsed.insert(surface.nodes[node].map(f64::to_bits));
+                                }
+                            }
+                        }
+                    }
+                    return Ok(Err(LayerRetry {
+                        surface: retry.then_some(repair_surface),
+                        missing_constraints,
+                        kind,
+                        error: FeatureError::LayerRecovery {
+                            cause: error.to_string(),
+                            position,
+                        },
+                    }));
                 }
-                Err(error) => return Err(error),
             };
-            let core_boundary = boundary_triangles(&core.tets);
             warnings.extend(core.warnings);
             let mut core_map = vec![u32::MAX; core.nodes.len()];
             for (node, (&point, &lock)) in core.nodes.iter().zip(&core.locks).enumerate() {
@@ -1102,44 +1469,49 @@ fn build_layer_retry(
                     locks.push(lock);
                 }
             }
-            for (triangle, &id) in core_boundary.iter().zip(&core.boundary_face_ids) {
-                if id != u32::MAX {
-                    outer_core_faces.push((triangle.map(|node| core_map[node as usize]), id));
-                }
-            }
             linear_tets.extend(
                 core.tets
                     .into_iter()
                     .map(|tet| tet.map(|node| core_map[node as usize])),
             );
         }
-        if !residual_outer.is_empty() {
-            let old_prisms = std::mem::take(&mut linear_prisms);
-            let old_ids = std::mem::take(&mut output_face_ids);
-            let old_fallback = std::mem::take(&mut prism_fallback);
-            for ((prism, id), fallback) in old_prisms.into_iter().zip(old_ids).zip(old_fallback) {
-                if !residual_outer.contains(&prism_outer_key(&prism)) {
-                    linear_prisms.push(prism);
-                    output_face_ids.push(id);
-                    prism_fallback.push(fallback);
-                }
-            }
-            for ([a, b, c], id) in outer_core_faces {
-                linear_prisms.push([a, b, c, a, b, c]);
-                output_face_ids.push(id);
-                prism_fallback.push(true);
-            }
-        }
     }
-    for (face, prism) in linear_prisms.iter().enumerate() {
+    for prism in &linear_prisms {
         assert!(
-            prism_fallback[face] || valid_prism(&linear_prism_points(&nodes, prism), None),
+            collapsed_count(prism) != 0 || valid_prism(&linear_prism_points(&nodes, prism), None),
             "the layered mesh has a non-positive linear prism"
         );
     }
-    let split: Vec<Vec<[u32; 4]>> = linear_prisms
+    let mut refined_core = Vec::new();
+    for tet in linear_tets {
+        let touches_outer = tet.iter().any(|&node| node < outer_count as u32);
+        let centroid = [0, 1, 2].map(|axis| {
+            tet.iter()
+                .map(|&node| nodes[node as usize][axis])
+                .sum::<f64>()
+                / 4.0
+        });
+        if touches_outer && bvh.closest(&geometry.mesh, centroid).0 >= thickness {
+            let center = nodes.len() as u32;
+            nodes.push(centroid);
+            locks.push(Lock::Free);
+            refined_core.extend([
+                [tet[0], tet[1], tet[2], center],
+                [tet[0], tet[1], center, tet[3]],
+                [tet[0], center, tet[2], tet[3]],
+                [center, tet[1], tet[2], tet[3]],
+            ]);
+        } else {
+            refined_core.push(tet);
+        }
+    }
+    let mut linear_tets = refined_core;
+    let linear_pyramids: Vec<[u32; 5]> = linear_prisms
         .iter()
-        .map(|prism| split_prism(&nodes, prism))
+        .filter(|prism| collapsed_count(prism) == 1)
+        .map(|prism| {
+            linear_pyramid(&nodes, prism).expect("the envelope check accepted an invalid pyramid")
+        })
         .collect();
     let mut raw_tets: Vec<bool> = linear_tets
         .iter()
@@ -1153,10 +1525,10 @@ fn build_layer_retry(
             bvh.closest(&geometry.mesh, centroid).0 < thickness
         })
         .collect();
-    for face in 0..linear_prisms.len() {
-        if prism_fallback[face] {
-            raw_tets.extend(split[face].iter().map(|_| true));
-            linear_tets.extend(split[face].iter().copied());
+    for (prism, split) in linear_prisms.iter().zip(&split) {
+        if collapsed_count(prism) == 2 {
+            raw_tets.extend(split.iter().map(|_| true));
+            linear_tets.extend(split.iter().copied());
         }
     }
     assert!(raw_tets.len() == linear_tets.len());
@@ -1205,7 +1577,7 @@ fn build_layer_retry(
     let prisms: Vec<[u32; 15]> = linear_prisms
         .iter()
         .enumerate()
-        .filter(|(face, _)| !prism_fallback[*face])
+        .filter(|(_, prism)| collapsed_count(prism) == 0)
         .map(|(_, source)| {
             let mut prism = [0; 15];
             prism[..6].copy_from_slice(source);
@@ -1219,6 +1591,52 @@ fn build_layer_retry(
                 );
             }
             prism
+        })
+        .collect();
+    const PYRAMID_EDGES: [[usize; 2]; 8] = [
+        [0, 1],
+        [1, 2],
+        [2, 3],
+        [3, 0],
+        [0, 4],
+        [1, 4],
+        [2, 4],
+        [3, 4],
+    ];
+    let pyramids: Vec<[u32; 13]> = linear_pyramids
+        .iter()
+        .map(|source| {
+            let mut pyramid = [0; 13];
+            pyramid[..5].copy_from_slice(source);
+            for (local, &[a, b]) in PYRAMID_EDGES.iter().enumerate() {
+                pyramid[5 + local] = edge_node(
+                    source[a],
+                    source[b],
+                    &mut nodes,
+                    &mut locks,
+                    &mut edge_nodes,
+                );
+            }
+            pyramid
+        })
+        .collect();
+    let pyramid_tets: Vec<[[u32; 10]; 2]> = linear_pyramids
+        .iter()
+        .map(|source| {
+            pyramid_tets(&nodes, source).map(|source_tet| {
+                let mut tet = [0; 10];
+                tet[..4].copy_from_slice(&source_tet);
+                for (local, &[a, b]) in TET_EDGES.iter().enumerate() {
+                    tet[4 + local] = edge_node(
+                        source_tet[a],
+                        source_tet[b],
+                        &mut nodes,
+                        &mut locks,
+                        &mut edge_nodes,
+                    );
+                }
+                tet
+            })
         })
         .collect();
     let mut boundary_faces: BTreeMap<(u32, u32), BTreeSet<u32>> = BTreeMap::new();
@@ -1245,8 +1663,13 @@ fn build_layer_retry(
         .iter()
         .map(|prism| prism_det_j_samples(&cell_points(&nodes, prism)))
         .collect();
+    let pyramid_references: Vec<[[f64; 14]; 2]> = pyramid_tets
+        .iter()
+        .map(|tets| tets.map(|tet| det_j_samples(&cell_points(&nodes, &tet))))
+        .collect();
     let mut incident_tets = vec![Vec::new(); nodes.len()];
     let mut incident_prisms = vec![Vec::new(); nodes.len()];
+    let mut incident_pyramids = vec![Vec::new(); nodes.len()];
     for (i, tet) in tets.iter().enumerate() {
         for &node in tet {
             incident_tets[node as usize].push(i);
@@ -1255,6 +1678,13 @@ fn build_layer_retry(
     for (i, prism) in prisms.iter().enumerate() {
         for &node in prism {
             incident_prisms[node as usize].push(i);
+        }
+    }
+    for (i, tets) in pyramid_tets.iter().enumerate() {
+        for (j, tet) in tets.iter().enumerate() {
+            for &node in tet {
+                incident_pyramids[node as usize].push((i, j));
+            }
         }
     }
     let straight = nodes.clone();
@@ -1296,6 +1726,11 @@ fn build_layer_retry(
                 &cell_points(nodes, &prisms[cell]),
                 Some(&prism_references[cell]),
             )
+        }) && incident_pyramids[node].iter().all(|&(i, j)| {
+            valid_tet(
+                &cell_points(nodes, &pyramid_tets[i][j]),
+                Some(&pyramid_references[i][j]),
+            )
         })
     };
     let mut rejected = 0;
@@ -1310,8 +1745,8 @@ fn build_layer_retry(
         }
     }
     let mut converted_inner = BTreeSet::new();
-    for (face, prism) in linear_prisms.iter().enumerate() {
-        if prism_fallback[face] {
+    for prism in &linear_prisms {
+        if collapsed_count(prism) != 0 {
             continue;
         }
         for i in 0..3 {
@@ -1364,14 +1799,13 @@ fn build_layer_retry(
             "the layered mesh has a non-positive quadratic prism"
         );
     }
-    for (component, &fallback) in fallback_components.iter().enumerate() {
-        if fallback {
-            warnings.push(format!(
-                "Surface component {} uses the tet layer fallback because the prism layer cannot reach the minimum thickness.",
-                component + 1
-            ));
-        }
-    }
+    assert!(
+        pyramid_tets.iter().flatten().all(|tet| {
+            volume([tet[0], tet[1], tet[2], tet[3]].map(|node| nodes[node as usize])) > 0.0
+                && valid_tet(&cell_points(&nodes, tet), None)
+        }),
+        "the layered mesh has a non-positive pyramid split"
+    );
     if rejected * 100 > edge_nodes.len() {
         warnings.push(format!(
             "{rejected} of {} mid-edge nodes stayed straight. The wall surface can be inaccurate.",
@@ -1386,6 +1820,14 @@ fn build_layer_retry(
             .iter()
             .zip(PENTA15_WEIGHTS)
             .map(|(&natural, weight)| weight * penta15_det_j(&points, natural))
+            .sum::<f64>();
+    }
+    for tet in pyramid_tets.iter().flatten() {
+        let points = cell_points(&nodes, tet);
+        wall_volume += TET10_POINTS
+            .iter()
+            .zip(TET10_WEIGHTS)
+            .map(|(&natural, weight)| weight * tet10_det_j(&points, natural))
             .sum::<f64>();
     }
     for (tet, &raw) in tets.iter().zip(&raw_tets) {
@@ -1419,6 +1861,7 @@ fn build_layer_retry(
         .iter()
         .flatten()
         .chain(prisms.iter().flatten())
+        .chain(pyramids.iter().flatten())
         .chain(faces.iter().flatten())
     {
         used[node as usize] = true;
@@ -1445,28 +1888,47 @@ fn build_layer_retry(
         .into_iter()
         .map(|prism| prism.map(|node| remap[node as usize]))
         .collect();
+    let pyramids: Vec<[u32; 13]> = pyramids
+        .into_iter()
+        .map(|pyramid| pyramid.map(|node| remap[node as usize]))
+        .collect();
     let faces: Vec<[u32; 6]> = faces
         .into_iter()
         .map(|face| face.map(|node| remap[node as usize]))
         .collect();
-    Ok(LayerMesh {
+    Ok(Ok(LayerMesh {
         nodes: compact_nodes,
         locks: compact_locks,
         tets,
         prisms,
-        pyramids: vec![],
+        pyramids,
         raw_tets,
         faces,
         face_ids: output_face_ids,
         wall_volume,
         core_volume,
-        warnings,
-    })
+        warnings: std::mem::take(warnings),
+    }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{cell_components, split_prism, volume};
+    use super::{OffsetField, linear_pyramid, pyramid_tets, split_prism, volume};
+    use crate::mesh::{Lock, surface::SurfaceMesh};
+
+    #[test]
+    fn uncollapsed_height_is_exact_and_a_rebuild_cannot_reduce_it() {
+        let surface = SurfaceMesh {
+            nodes: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            locks: vec![Lock::Face(0); 3],
+            triangles: vec![[0, 1, 2]],
+            face_ids: vec![0],
+        };
+        let first = OffsetField::new(&surface, 0.2, &|_| 0.1);
+        let rebuilt = OffsetField::new(&surface, 0.2, &|_| 0.1);
+        assert_eq!(first.heights, [0.2; 3]);
+        assert_eq!(rebuilt.heights, first.heights);
+    }
 
     #[test]
     fn prism_split_preserves_volume_and_drops_collapsed_tets() {
@@ -1498,34 +1960,21 @@ mod tests {
     }
 
     #[test]
-    fn fallback_uses_only_the_connected_surface_component() {
-        let mut nodes = vec![
+    fn one_collapsed_vertex_is_a_positive_pyramid() {
+        let nodes = vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
-            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 0.0],
             [1.0, 0.0, -1.0],
             [0.0, 1.0, -1.0],
         ];
-        nodes.extend(
-            nodes
-                .clone()
-                .into_iter()
-                .map(|point| [point[0] + 3.0, point[1], point[2]]),
-        );
-        let prisms = [[5, 4, 3, 2, 1, 0], [11, 10, 9, 8, 7, 6]];
-        let (components, count, vertex_faces) = cell_components(&prisms, nodes.len(), 3);
-        assert_eq!(count, 2);
-        let mut fallback = vec![false; count];
-        let heights = [0.135; 6].into_iter().chain([0.9; 6]).collect::<Vec<_>>();
-        for (node, &height) in heights.iter().enumerate() {
-            if height < 4.0 / 20.0 {
-                for &face in &vertex_faces[node] {
-                    fallback[components[face as usize]] = true;
-                }
-            }
+        let prism = [0, 1, 2, 0, 4, 5];
+        let pyramid = linear_pyramid(&nodes, &prism).unwrap();
+        assert_eq!({ pyramid[4] }, 0);
+        assert_eq!(&pyramid[..4], &[1, 2, 5, 4]);
+        for tet in pyramid_tets(&nodes, &pyramid) {
+            assert!(volume(tet.map(|node| nodes[node as usize])) > 0.0);
         }
-        assert_eq!(fallback, [true, false]);
-        assert_eq!(split_prism(&nodes, &prisms[1]).len(), 3);
     }
 }

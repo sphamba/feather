@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use feather_core::fem::element::{det3, tet10_det_j};
@@ -75,7 +75,7 @@ fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMe
         "{name}: {total} + 0 != {part_volume}"
     );
     assert!(mixed.core_volume >= 0.0 && mixed.wall_volume >= 0.0);
-    assert!(mixed.prisms.len() <= mixed.faces.len());
+    assert!(mixed.prisms.len() + mixed.pyramids.len() <= mixed.faces.len());
     assert_eq!(mixed.face_ids.len(), mixed.faces.len());
     assert_eq!(mixed.raw_tets.len(), mixed.tets.len());
     for (face, &id) in mixed.faces.iter().zip(&mixed.face_ids) {
@@ -136,6 +136,60 @@ fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMe
         }
     }
 
+    let mut prism_sides = BTreeSet::new();
+    for prism in &mixed.prisms {
+        for i in 0..3 {
+            let next = (i + 1) % 3;
+            let mut side = [
+                prism[i],
+                prism[next],
+                prism[next + 3],
+                prism[i + 3],
+                prism[6 + i],
+                prism[12 + next],
+                prism[9 + i],
+                prism[12 + i],
+            ];
+            side.sort_unstable();
+            prism_sides.insert(side);
+        }
+    }
+    let mut pyramid_bases = BTreeSet::new();
+    for pyramid in &mixed.pyramids {
+        let mut base = [
+            pyramid[0], pyramid[1], pyramid[2], pyramid[3], pyramid[5], pyramid[6], pyramid[7],
+            pyramid[8],
+        ];
+        base.sort_unstable();
+        pyramid_bases.insert(base);
+    }
+    for pyramid in &mixed.pyramids {
+        let mut base = [
+            pyramid[0], pyramid[1], pyramid[2], pyramid[3], pyramid[5], pyramid[6], pyramid[7],
+            pyramid[8],
+        ];
+        base.sort_unstable();
+        assert!(
+            prism_sides.contains(&base) || pyramid_bases.contains(&base),
+            "{name}: unmatched pyramid base"
+        );
+        let smallest = (0..4).min_by_key(|&i| pyramid[i]).unwrap();
+        let tets = if smallest % 2 == 0 {
+            [
+                [pyramid[0], pyramid[1], pyramid[2], pyramid[4]],
+                [pyramid[0], pyramid[2], pyramid[3], pyramid[4]],
+            ]
+        } else {
+            [
+                [pyramid[0], pyramid[1], pyramid[3], pyramid[4]],
+                [pyramid[1], pyramid[2], pyramid[3], pyramid[4]],
+            ]
+        };
+        for tet in tets {
+            assert!(volume(tet.map(|node| mixed.nodes[node as usize])) > 0.0);
+        }
+    }
+
     let mut faces: BTreeMap<[u32; 6], usize> = BTreeMap::new();
     let mut add = |face: [u32; 6]| {
         let mut key = face;
@@ -155,6 +209,44 @@ fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMe
     for prism in &mixed.prisms {
         add([prism[0], prism[1], prism[2], prism[6], prism[7], prism[8]]);
         add([prism[3], prism[4], prism[5], prism[9], prism[10], prism[11]]);
+    }
+    for pyramid in &mixed.pyramids {
+        for face in [
+            [
+                pyramid[0],
+                pyramid[1],
+                pyramid[4],
+                pyramid[5],
+                pyramid[10],
+                pyramid[9],
+            ],
+            [
+                pyramid[1],
+                pyramid[2],
+                pyramid[4],
+                pyramid[6],
+                pyramid[11],
+                pyramid[10],
+            ],
+            [
+                pyramid[2],
+                pyramid[3],
+                pyramid[4],
+                pyramid[7],
+                pyramid[12],
+                pyramid[11],
+            ],
+            [
+                pyramid[3],
+                pyramid[0],
+                pyramid[4],
+                pyramid[8],
+                pyramid[9],
+                pyramid[12],
+            ],
+        ] {
+            add(face);
+        }
     }
     for (face, count) in faces {
         if !mixed.faces.iter().any(|outer| {
@@ -204,6 +296,7 @@ fn cube_wall_volume_and_interfaces() {
     eprintln!("cube wall: {}, exact {exact}", mixed.wall_volume);
     assert!((mixed.wall_volume - exact).abs() <= 0.05 * exact);
     assert!((mixed.core_volume - 1.6_f64.powi(3)).abs() <= 0.05 * 1.6_f64.powi(3));
+    assert!(mixed.pyramids.is_empty());
 }
 
 #[test]

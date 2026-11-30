@@ -24,6 +24,10 @@ pub enum FeatureError {
         missing_edges: usize,
         missing_faces: usize,
     },
+    LayerRecovery {
+        cause: String,
+        position: Point,
+    },
     NoElements {
         boundary_recovered: bool,
         missing_edges: usize,
@@ -48,6 +52,11 @@ impl fmt::Display for FeatureError {
             } => write!(
                 f,
                 "Frozen inner boundary recovery left {missing_edges} edges and {missing_faces} faces missing. The frozen boundary cannot be split. Check its connectivity and self-intersections",
+            ),
+            FeatureError::LayerRecovery { cause, position } => write!(
+                f,
+                "The core boundary near ({:.6}, {:.6}, {:.6}) cannot be recovered: {cause}. Change the mesh size, the wall count or the simplification",
+                position[0], position[1], position[2]
             ),
             FeatureError::NoElements {
                 boundary_recovered: true,

@@ -403,9 +403,8 @@ impl ColumnJacobi {
                         for (local_column, &column_node) in block.iter().enumerate() {
                             let column_node = column_node as usize;
                             let q = &projectors[column_node];
-                            let k = matrix.block(row_node, column_node).ok_or_else(|| {
-                                "The column block is not in the stiffness pattern.".to_string()
-                            })?;
+                            let zero = [[0.0; 3]; 3];
+                            let k = matrix.block(row_node, column_node).unwrap_or(&zero);
                             for i in 0..3 {
                                 for j in 0..3 {
                                     let mut value = 0.0;
