@@ -172,3 +172,53 @@ P1, P2 and S1 can run at the same time.
 | How often does step 5 stop the mesh?                                | P2 reports it on the test assets. P7 removes the error.                                                                    |
 | The material step at the boundary of the wall volume, in thin areas | Accept it. It converges with refinement.                                                                                   |
 | The layer uses a nominal wall thickness, not the slicer toolpath    | Accept it. Seams and overlaps are out of scope.                                                                            |
+
+### 7.1 Search results
+
+#### 7.1.1 One PENTA15 layer in bending
+
+[Abaqus solid-element guidance](https://docs.software.vt.edu/abaqusv2026/English/SIMACAETHERefMap/simathe-c-solids.htm) states that one second-order element through the thickness represents thin-component bending accurately. Its [cantilever benchmark](https://docs.software.vt.edu/abaqusv2026/English/SIMACAEBMKRefMap/simabmk-c-linbending.htm) gives good results with one fully integrated quadratic layer and four elements along the beam. Distortion and a gradient in bending stress can still cause locking.
+
+[Manet's sandwich comparison](https://arxiv.org/abs/1201.5561) uses quadratic Plane 82 elements and a resolved solid reference. Longitudinal refinement controls displacement convergence more than the number of skin layers. Interface stresses need more refinement than displacement, and their errors increase with modulus contrast.
+
+A scratch NumPy calculation used straight, fully integrated PENTA15 cantilevers with `nu = 0.3` and the same total transverse end load on the coarse and reference meshes. The reference used four layers for a homogeneous wall, or three layers per skin and six core layers for a sandwich. Both meshes had the same in-plane grid. The homogeneous wall had `L = 20t`, width `t`, and thickness `t`. The sandwich had `L = 100t`, width `t`, two skins of thickness `t`, and an `8t` core. Negative error means that the coarse model was too stiff.
+
+| Mean tip-displacement error against the refined solid | Aspect ratio 5 | Aspect ratio 10 | Aspect ratio 20 |
+| ----------------------------------------------------- | -------------- | --------------- | --------------- |
+| Homogeneous, one layer                                | -2.26 %        | -4.49 %         | -4.71 %         |
+| Sandwich, `E / E_core = 3`, one layer per skin        | -0.08 %        | -0.20 %         | -0.46 %         |
+| Sandwich, `E / E_core = 20`, one layer per skin       | -0.03 %        | -0.08 %         | -0.16 %         |
+
+One layer is therefore enough for the 5 % tip-displacement target in these straight-mesh tests. This is not a stress or nonlinear result. At homogeneous aspect ratios 10 and 20, very few elements along the length also caused large errors against beam theory, although the through-thickness comparison stayed within 5 %.
+
+**Plan effect:** do not add a second wall layer now. Extend P6 to cover aspect ratios 5, 10 and 20 and modulus ratios 3 and 20, including a curved or distorted wall. If a test fails, check in-plane refinement before adding a layer.
+
+#### 7.1.2 Shrink, relaxation and back-off
+
+[Ito and Nakahashi](https://doi.org/10.1002/fld.669) validate the basic approach on complex aircraft meshes. They shift the tetrahedra inward, fill the gap with prisms, smooth the tetrahedra, and stop local growth after negative volume or insufficient space. They use special direction treatment at sharp corners. Later results still report skewed prisms at sharp trailing edges.
+
+The [snappyHexMesh layer procedure](https://www.openfoam.com/documentation/user-guide/4-mesh-generation-and-conversion/4.4-mesh-generation-with-the-snappyhexmesh-utility) explicitly projects, relaxes, validates, reduces thickness at errors, and retries. Its `errorReduction = 0.75` is close to the planned factor 0.7. OpenFOAM also identifies local distortion from medial-axis shrinking, poor layer coverage on coarse curved meshes, collapsed layers, and warped cells. [Ansys prism guidance](https://ansyshelp.ansys.com/public/Views/Secured/corp/v261/en/flu_ug/tgd_user_prism.html) gives the same usual failures and remedies.
+
+| Failure                                                | Simple remedy                                                                                        |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| Opposing fronts meet in a narrow gap                   | Limit thickness by opposite-surface or medial-axis distance. Reduce thickness locally, then use P7.  |
+| Directions cross at concave corners or high curvature  | Smooth directions and offsets. Reduce local thickness, or use the tet fallback.                      |
+| Miter directions become too long at ridges             | Keep the direction projection and the planned length limit. Complete the wall with raw tets.         |
+| The background tets collapse or become too skewed      | Start with valid, sufficiently fine tets. Relax the interior and apply quality checks with back-off. |
+| Thickness changes or curved mid-edge nodes warp a cell | Smooth neighbour thicknesses. Check `det J` after quadratic conversion and straighten failed nodes.  |
+
+Smoothing alone does not guarantee validity. Thin gaps and sharp features can still force zero local coverage.
+
+**Plan effect:** keep the validate-and-back-off loop and P7. Add an explicit opposite-surface clearance limit to section 3, step 4. Do not rely only on element failure to detect a narrow gap.
+
+#### 7.1.3 CG and multigrid with flat prisms and material jumps
+
+Flat elements create strong through-thickness coupling and weak in-plane coupling. With ordinary Jacobi-scaled CG, spectral bounds give iteration growth of order the aspect-ratio increase and of order the square root of the modulus contrast. These are trends, not fixed iteration predictions.
+
+[Sundar, Stadler and Biros](https://arxiv.org/abs/1402.5938) find that `p`-multigrid and `h`-multigrid can give mesh-independent counts, but not order-independent counts. Variable coefficients and deformed geometry are harder. CG acceleration reduces the cycle count, and Chebyshev or SSOR smoothing works better than plain Jacobi in their variable-coefficient tests. Reducing PENTA15 to PENTA6 removes the polynomial-order cost, but it does not remove the thin-element anisotropy.
+
+Standard smoothed aggregation can degrade on elements stretched by an order of magnitude. [Tuminaro et al.](https://www.sandia.gov/app/uploads/sites/127/2021/10/sisc_amg_ice.pdf) use semi-coarsening in the strong thin direction, followed by ordinary AMG. [Xiao et al.](https://doi.org/10.1002/cnm.1140) also obtain robust elasticity convergence on thin elements by changing coarse-grid selection. For modulus jumps, [interface-preserving AMG](https://www.sciencedirect.com/science/article/abs/pii/S0378475406002758) recovers fast convergence where usual multigrid becomes slow.
+
+Expect the planned two-level CG preconditioner to grow modestly at aspect ratio 5 to 10, with more risk near 20. Use a planning allowance of two times the solid-model outer iterations at aspect ratio 10 and contrast 20, and three times at aspect ratio 20. This is a test budget, not a convergence guarantee.
+
+**Plan effect:** P3 must sweep aspect ratios 5, 10 and 20 at contrasts 1, 3 and 20, with several mesh sizes. Keep the aspect-ratio target near 10 until these measurements exist. If growth exceeds the budget, use the same materials on the Galerkin coarse level, preserve material interfaces in aggregates, and add anisotropy-aware aggregation or semi-coarsening before tuning only the smoother.
