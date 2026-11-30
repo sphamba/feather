@@ -248,9 +248,9 @@ These checks use the geometry, not the mesh. The "Next" button stays disabled wh
 
 ### 10.3 Volume mesh
 
-- [ ] Use isosurface stuffing (Labelle and Shewchuk, 2007) on a graded octree or BCC lattice. This method gives tetrahedra with guaranteed dihedral angle limits.
-- [ ] Use the signed distance as the implicit surface.
-- [ ] Capture the corners and the sharp edges before the stuffing: feature nodes, octree refinement at conflicts, feature warp and edge paths. See `docs/mesh_octree.md`.
+- [ ] Capture the corners and sharp edges, then remesh the STL surface with the size field. See `docs/mesh_delaunay.md`.
+- [ ] Insert the surface nodes with Delaunay tetrahedralization. Recover the surface edges and triangles, then keep the tets inside the part.
+- [ ] Refine the radius-edge ratio and target size. Separate contacts between non-adjacent features.
 - [ ] Improve the quality with smoothing and edge/face flips. Do not let any element invert.
 - [ ] Measure the quality: minimum and maximum dihedral angle, radius ratio. Reject elements below a threshold.
 - [ ] Compare the mesh volume with the STL volume. Show a warning if the difference is more than 1 %.

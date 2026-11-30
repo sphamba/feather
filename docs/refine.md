@@ -27,7 +27,7 @@ The indicator is the Zienkiewicz-Zhu (ZZ) estimate. The FE stress `σ_h` is not 
 
 The mesher already accepts `results: Option<&dyn Fn(Point) -> f64>`, which `SizeField::new` takes into the minimum.
 
-- [x] Put the `h_new` values on a uniform grid with a cell of half the size-field cell. Each cell keeps the minimum `h_new` of the tets whose bounding box touches it. Empty cells give `f64::INFINITY`. The `results` function returns the value of the cell of the point. Ceiling: the size field has at most 64 cells for each axis, so a refinement smaller than about `bbox / 64` is spread. Upgrade: store `h` on the octree leaves (the comment in `size.rs`).
+- [x] Put the `h_new` values on a uniform grid with a cell of half the size-field cell. Each cell keeps the minimum `h_new` of the tets whose bounding box touches it. Empty cells give `f64::INFINITY`. The `results` function returns the value of the cell of the point. Ceiling: the size field has at most 64 cells for each axis, so a refinement smaller than about `bbox / 64` is spread. Upgrade: store `h` on an adaptive grid (the comment in `size.rs`).
 - [x] `SizeField::new` uses the same thickness term as the first mesh when `results` is given. The indicator gives the refinement.
 - [x] Measure the corner node count after the meshing. If it is outside `[1.5 N, 2.6 N]`, multiply `ε_ref` by `(N_actual / N_new)^(2/3)` and make the mesh one more time. Do not do more than one correction.
 

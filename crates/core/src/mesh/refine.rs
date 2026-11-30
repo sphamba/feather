@@ -8,14 +8,14 @@ use super::delaunay::Delaunay;
 use super::recover::{
     Recovered, feature_edge, inner_triangle, project_face, project_feature, split_recovered_face,
 };
-use super::stuff::volume;
-use super::{Lock, Point};
+use super::{Lock, Point, volume};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot, sub};
 
 const FACES: [[usize; 3]; 4] = [[1, 3, 2], [0, 2, 3], [0, 3, 1], [0, 1, 2]];
 
 /// A positively oriented inside mesh with compact node ids.
+#[derive(Clone)]
 pub struct Refined {
     pub nodes: Vec<Point>,
     pub locks: Vec<Lock>,

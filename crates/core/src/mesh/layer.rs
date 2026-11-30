@@ -2,9 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::quality::{dihedral_angles, project_edge, project_face};
-use super::stuff::volume;
 use super::tet10::{det_j_samples, edge_key, middle_lock, midpoint};
-use super::{Lock, Point, TetMesh, boundary_triangles};
+use super::{Lock, Point, TetMesh, boundary_triangles, volume};
 use crate::fem::element::tet10_det_j;
 use crate::fem::prism::penta15_det_j;
 use crate::fem::quadrature::{PENTA15_POINTS, PENTA15_WEIGHTS, TET10_POINTS, TET10_WEIGHTS};

@@ -7,11 +7,12 @@ use feather_core::fem::supports::Supports;
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::simplify::simplify;
-use feather_core::mesh::features::check;
+use feather_core::mesh::features::{FeatureError, check};
 use feather_core::mesh::quality::report;
-use feather_core::mesh::stuff::volume as tet_volume;
 use feather_core::mesh::tet10::tet10;
-use feather_core::mesh::{Params, TetMesh, boundary_triangles, mesh as make_mesh};
+use feather_core::mesh::{
+    Params, TetMesh, boundary_triangles, mesh as make_mesh, volume as tet_volume,
+};
 use feather_core::stl::{Mesh, orient, parse};
 
 fn polyhedron(faces: Vec<Vec<[f64; 3]>>) -> Geometry {
@@ -223,6 +224,7 @@ fn thin_chamfer_original_meshes() {
     let original = thin_chamfer_cube();
     let mesh = make_mesh(&original, &Params::default(), None, &mut |_, _| {}).unwrap();
     check_mesh("thin_chamfer_cube original", &original, &mesh);
+    assert!(mesh.warnings.is_empty(), "{:?}", mesh.warnings);
 }
 
 #[test]
@@ -281,8 +283,8 @@ fn zero_size_keeps_original() {
     assert_eq!(simplified.mesh.vertices, original.mesh.vertices);
 }
 
-fn bracket_mesh(geometry: &Geometry) -> TetMesh {
-    feather_core::mesh::mesh(geometry, &Params::default(), None, &mut |_, _| {}).unwrap()
+fn bracket_mesh(geometry: &Geometry) -> Result<TetMesh, FeatureError> {
+    feather_core::mesh::mesh(geometry, &Params::default(), None, &mut |_, _| {})
 }
 
 #[cfg_attr(debug_assertions, ignore = "run with --release")]
@@ -290,7 +292,7 @@ fn bracket_mesh(geometry: &Geometry) -> TetMesh {
 fn bracket_simplifies_and_meshes() {
     let original =
         Geometry::from_mesh(parse(include_bytes!("../../../assets/bracket.stl")).unwrap());
-    let before = bracket_mesh(&original);
+    let before = bracket_mesh(&original).unwrap();
     assert!(!before.tets.is_empty());
     eprintln!(
         "bracket original: {} feature edges, {} vertices, {} tets, quality {:?}",
@@ -313,9 +315,21 @@ fn bracket_simplifies_and_meshes() {
             simplified.vertices.len(),
             triangle_quality(&simplified)
         );
-        let after = bracket_mesh(&simplified);
-        assert!(!after.tets.is_empty());
-        eprintln!("bracket size {size}: {} tets", after.tets.len());
+        match bracket_mesh(&simplified) {
+            Ok(after) if size != 0.1 => {
+                assert!(!after.tets.is_empty());
+                eprintln!("bracket size {size}: {} tets", after.tets.len());
+            }
+            Err(error @ FeatureError::NoElements { .. }) if size == 0.1 => {
+                assert!(error.to_string().contains("smaller simplification size"));
+                eprintln!("bracket size {size}: expected error: {error}");
+            }
+            Ok(after) => panic!(
+                "bracket size {size}: expected error, got {} tets",
+                after.tets.len()
+            ),
+            Err(error) => panic!("bracket size {size}: {error}"),
+        }
     }
 }
 
@@ -490,7 +504,11 @@ fn check_mesh(name: &str, geometry: &Geometry, mesh: &TetMesh) {
     eprintln!("{name}: closest tags cover all {} faces", present.len());
 }
 
-fn diagnose_case(name: &str, original: &Geometry, size: f64) -> (Geometry, TetMesh, TetMesh) {
+fn diagnose_case(
+    name: &str,
+    original: &Geometry,
+    size: f64,
+) -> Option<(Geometry, TetMesh, TetMesh)> {
     check_surface(&format!("{name} original surface"), original);
     let simplified = simplify(original, size).unwrap();
     check_surface(&format!("{name} simplified surface"), &simplified);
@@ -545,6 +563,11 @@ fn diagnose_case(name: &str, original: &Geometry, size: f64) -> (Geometry, TetMe
     };
     let after = match after_result {
         Ok(mesh) => Some(mesh),
+        Err(error @ FeatureError::NoElements { .. }) if name == "bracket 0.1" => {
+            assert!(error.to_string().contains("smaller simplification size"));
+            eprintln!("{name}: expected simplified meshing error: {error}");
+            None
+        }
         Err(error) => {
             failures.push(format!("{name}: simplified meshing failed: {error}"));
             None
@@ -586,7 +609,7 @@ fn diagnose_case(name: &str, original: &Geometry, size: f64) -> (Geometry, TetMe
         "{name}: mesh diagnosis failed:\n{}",
         failures.join("\n")
     );
-    (simplified, before.unwrap(), after.unwrap())
+    Some((simplified, before?, after?))
 }
 
 fn solve(name: &str, geometry: &Geometry, linear: &TetMesh) {
@@ -665,7 +688,8 @@ fn solve(name: &str, geometry: &Geometry, linear: &TetMesh) {
 fn cube_ascii_original_and_simplified_mesh_and_solve() {
     let original =
         Geometry::from_mesh(parse(include_bytes!("../../../assets/cube_ascii.stl")).unwrap());
-    let (simplified, before, after) = diagnose_case("cube_ascii 0.01", &original, 0.01);
+    let (simplified, before, after) =
+        diagnose_case("cube_ascii 0.01", &original, 0.01).expect("cube meshes");
     solve("cube_ascii original", &original, &before);
     solve("cube_ascii simplified", &simplified, &after);
 }

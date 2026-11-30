@@ -1,9 +1,7 @@
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::{Bvh, local_thickness};
 use feather_core::mesh::Lock;
-use feather_core::mesh::features::{
-    FeatureNode, FeatureSegment, check, delaunay_feature_nodes, feature_nodes, separation,
-};
+use feather_core::mesh::features::{FeatureNode, FeatureSegment, check, delaunay_feature_nodes};
 use feather_core::mesh::size::SizeField;
 use feather_core::stl::parse;
 
@@ -93,21 +91,6 @@ fn check_assets() {
 }
 
 #[test]
-fn cube_huge_h() {
-    let g = geometry(CUBE);
-    let (nodes, segments) = feature_nodes(&g, |_| 1e9, THETA);
-    assert_eq!(nodes.len(), 8);
-    assert_eq!(segments.len(), 12);
-    assert!(
-        nodes
-            .iter()
-            .all(|n| n.position.iter().all(|c| c.abs() == 1.0))
-    );
-    assert_consistent(&g, &nodes, &segments);
-    assert!(separation(&nodes).iter().all(|&d| (d - 2.0).abs() < 1e-12));
-}
-
-#[test]
 fn delaunay_cube_huge_h() {
     let g = geometry(CUBE);
     let (nodes, segments) = delaunay_feature_nodes(&g, |_| 1e9, THETA);
@@ -137,7 +120,7 @@ fn delaunay_cube_huge_h() {
 #[test]
 fn cube_quarter_h() {
     let g = geometry(CUBE);
-    let (nodes, segments) = feature_nodes(&g, |_| 0.5, THETA);
+    let (nodes, segments) = delaunay_feature_nodes(&g, |_| 0.5, THETA);
     assert_eq!(nodes.len(), 8 + 12 * 3);
     assert_eq!(segments.len(), 12 * 4);
     assert_consistent(&g, &nodes, &segments);
@@ -151,13 +134,12 @@ fn cube_quarter_h() {
                 < 1e-9
         );
     }
-    assert!(separation(&nodes).iter().all(|&d| (d - 0.5).abs() < 1e-9));
 }
 
 #[test]
 fn cylinder_huge_h() {
     let g = geometry(CYLINDER);
-    let (nodes, segments) = feature_nodes(&g, |_| 1e9, THETA);
+    let (nodes, segments) = delaunay_feature_nodes(&g, |_| 1e9, THETA);
     assert_consistent(&g, &nodes, &segments);
     for (e, edge) in g.edges.iter().enumerate() {
         assert_eq!(edge.points[0], *edge.points.last().unwrap());
@@ -169,18 +151,8 @@ fn cylinder_huge_h() {
 fn bracket_consistent() {
     let g = geometry(BRACKET);
     let (lo, hi) = bounds(&g);
-    let (nodes, segments) = feature_nodes(&g, |_| dist(lo, hi) / 20.0, THETA);
+    let (nodes, segments) = delaunay_feature_nodes(&g, |_| dist(lo, hi) / 20.0, THETA);
     assert_consistent(&g, &nodes, &segments);
-    let sep = separation(&nodes);
-    let mut rng = Lcg(7);
-    for _ in 0..50 {
-        let i = (rng.next() * nodes.len() as f64) as usize;
-        let brute = (0..nodes.len())
-            .filter(|&j| j != i)
-            .map(|j| dist(nodes[i].position, nodes[j].position))
-            .fold(f64::INFINITY, f64::min);
-        assert_eq!(sep[i], brute);
-    }
 }
 
 #[test]

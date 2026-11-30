@@ -1,11 +1,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::stuff::{Stuffed, volume};
 use super::surface::triangle_angle;
-use super::{Lock, Params, Point, boundary_triangles};
+use super::{Lock, Params, Point, boundary_triangles, volume};
 use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, sub, unit};
-use crate::stl::Mesh;
 
 /// Interior dihedral angles in degrees, at the edges 01, 02, 03, 12, 13, 23.
 pub fn dihedral_angles(p: [Point; 4]) -> [f64; 6] {
@@ -664,7 +662,7 @@ fn smooth_node(
     true
 }
 
-/// Stage 8 (docs/mesh_octree.md section 10.2): topology improvement followed by constrained smoothing.
+/// Stage 8 (docs/mesh_delaunay.md section 8): topology improvement followed by constrained smoothing.
 pub fn improve(
     nodes: &mut [Point],
     locks: &mut [Lock],
@@ -776,93 +774,11 @@ pub fn improve_with_smoothing_hook(
     }
 }
 
-fn mean<const N: usize>(p: [Point; N]) -> Point {
-    [0, 1, 2].map(|k| p.iter().map(|q| q[k]).sum::<f64>() / N as f64)
-}
-
-#[derive(Default)]
-pub struct Verification {
-    pub conflicts: Vec<Point>,
-    pub feature_chains: usize,
-    pub dihedral: usize,
-    pub boundary: usize,
-}
-
-/// Stage 7 (docs/mesh_octree.md section 10.1). `paths`: the lattice paths of the feature segments,
-/// from `Warp::paths`. `width(p)`: local lattice width. Returns the conflict positions.
-pub fn verify(
-    s: &Stuffed,
-    paths: &[Vec<(u32, Point)>],
-    mesh: &Mesh,
-    bvh: &Bvh,
-    params: &Params,
-    width: impl Fn(Point) -> f64 + Sync,
-) -> Verification {
-    let mut out = Verification::default();
-    let mut edges = HashSet::new();
-    let mut faces: HashMap<[u32; 3], u32> = HashMap::new();
-    for t in &s.tets {
-        for i in 0..4 {
-            for j in i + 1..4 {
-                edges.insert((t[i].min(t[j]), t[i].max(t[j])));
-            }
-            let mut f: [u32; 3] = std::array::from_fn(|k| t[(i + 1 + k) % 4]);
-            f.sort_unstable();
-            *faces.entry(f).or_default() += 1;
-        }
-    }
-    for path in paths {
-        for w in path.windows(2) {
-            let [a, b] = [w[0].0, w[1].0].map(|i| s.lattice_node[i as usize]);
-            if a == u32::MAX || b == u32::MAX || !edges.contains(&(a.min(b), a.max(b))) {
-                out.conflicts.push(mean([w[0].1, w[1].1]));
-                out.feature_chains += 1;
-            }
-        }
-    }
-    let checks = crate::par::map_reduce(
-        s.tets.len(),
-        4096,
-        |range| {
-            let mut check = Verification::default();
-            for &t in &s.tets[range] {
-                let p = t.map(|i| s.nodes[i as usize]);
-                let min = dihedral_angles(p).into_iter().fold(f64::INFINITY, f64::min);
-                if volume(p) <= 0.0 || min < params.theta_reject {
-                    check.conflicts.push(mean(p));
-                    check.dihedral += 1;
-                }
-                for i in 0..4 {
-                    let mut f: [u32; 3] = std::array::from_fn(|k| t[(i + 1 + k) % 4]);
-                    f.sort_unstable();
-                    let c = mean(f.map(|i| s.nodes[i as usize]));
-                    if faces[&f] == 1 && bvh.closest(mesh, c).0 > params.d_max * width(c) {
-                        check.conflicts.push(c);
-                        check.boundary += 1;
-                    }
-                }
-            }
-            check
-        },
-        |mut a, mut b| {
-            a.conflicts.append(&mut b.conflicts);
-            a.dihedral += b.dihedral;
-            a.boundary += b.boundary;
-            a
-        },
-    );
-    if let Some(mut checks) = checks {
-        out.conflicts.append(&mut checks.conflicts);
-        out.dihedral = checks.dihedral;
-        out.boundary = checks.boundary;
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::geometry::{Edge, Face};
+    use crate::stl::Mesh;
 
     fn check_flip(nodes: &[Point], old: &[[u32; 4]], new: &[[u32; 4]], count: usize) {
         assert_eq!(new.len(), count);

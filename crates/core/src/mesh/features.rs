@@ -61,7 +61,7 @@ impl fmt::Display for FeatureError {
                 missing_faces,
             } => write!(
                 f,
-                "Boundary recovery left {missing_edges} surface edges and {missing_faces} surface faces missing, so interior classification produced no elements. The alternate mesher also returned no elements. Repair self-intersections or retry with a smaller simplification size",
+                "Boundary recovery left {missing_edges} surface edges and {missing_faces} surface faces missing, so interior classification produced no elements. Repair self-intersections or retry with a smaller simplification size",
             ),
         }
     }
@@ -100,14 +100,6 @@ fn turn(a: Point, b: Point, c: Point) -> f64 {
 
 /// Corner nodes first (index = corner id), then edge nodes placed at equal steps of
 /// m(s) = ∫ds/h + τ(s)/θ_max along each edge.
-pub fn feature_nodes(
-    geometry: &Geometry,
-    h: impl Fn(Point) -> f64,
-    theta_max: f64,
-) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
-    feature_nodes_impl(geometry, h, theta_max, 1)
-}
-
 pub fn delaunay_feature_nodes(
     geometry: &Geometry,
     h: impl Fn(Point) -> f64,
@@ -239,65 +231,4 @@ fn feature_nodes_impl(
         }
     }
     (nodes, segments)
-}
-
-/// For each node, distance to the nearest other node (INFINITY if only one).
-pub fn separation(nodes: &[FeatureNode]) -> Vec<f64> {
-    let n = nodes.len();
-    if n < 2 {
-        return vec![f64::INFINITY; n];
-    }
-    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for p in nodes {
-        for k in 0..3 {
-            lo[k] = lo[k].min(p.position[k]);
-            hi[k] = hi[k].max(p.position[k]);
-        }
-    }
-    let ext = (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f64::max);
-    let c = if ext > 0.0 {
-        ext / (n as f64).cbrt()
-    } else {
-        1.0
-    };
-    let key = |p: Point| [0, 1, 2].map(|k| ((p[k] - lo[k]) / c).floor() as i64);
-    let mut grid: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
-    for (i, p) in nodes.iter().enumerate() {
-        grid.entry(key(p.position)).or_default().push(i);
-    }
-    let r_max = (ext / c).ceil() as i64 + 1;
-    nodes
-        .iter()
-        .enumerate()
-        .map(|(i, a)| {
-            let ka = key(a.position);
-            let mut best = f64::INFINITY;
-            for r in 0..=r_max {
-                for d in 0..(2 * r + 1).pow(3) {
-                    let o = [
-                        d % (2 * r + 1),
-                        d / (2 * r + 1) % (2 * r + 1),
-                        d / (2 * r + 1).pow(2),
-                    ]
-                    .map(|x| x - r);
-                    if o.iter().all(|x| x.abs() < r) {
-                        continue;
-                    }
-                    for &j in grid
-                        .get(&[0, 1, 2].map(|k| ka[k] + o[k]))
-                        .into_iter()
-                        .flatten()
-                    {
-                        if j != i {
-                            best = best.min(dist(a.position, nodes[j].position));
-                        }
-                    }
-                }
-                if best <= r as f64 * c {
-                    break;
-                }
-            }
-            best
-        })
-        .collect()
 }

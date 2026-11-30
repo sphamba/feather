@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use feather_core::mesh::{Point, delaunay::Delaunay, stuff::volume};
+use feather_core::mesh::{Point, delaunay::Delaunay, volume};
 use robust::{Coord3D, insphere};
 
 struct Lcg(u64);

@@ -5,8 +5,7 @@ use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::quality::{self, report};
 use feather_core::mesh::size::SizeField;
-use feather_core::mesh::stuff::volume;
-use feather_core::mesh::{Lock, Mesher, Params, Point, TetMesh, boundary_triangles, mesh};
+use feather_core::mesh::{Lock, Params, Point, TetMesh, boundary_triangles, mesh, volume};
 use feather_core::stl::parse;
 
 const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
@@ -57,16 +56,12 @@ fn run(name: &str, bytes: &[u8], params: &Params) -> (Geometry, TetMesh, f64) {
         m.warnings,
         t0.elapsed()
     );
-    if params.graded_surface {
-        assert!(r.min_dihedral > 0.0, "{name}: degenerate dihedral angle");
-    } else {
-        assert!(
-            r.min_dihedral >= params.theta_reject,
-            "{name}: minimum dihedral {} is below {}",
-            r.min_dihedral,
-            params.theta_reject
-        );
-    }
+    assert!(
+        r.min_dihedral >= params.theta_reject,
+        "{name}: minimum dihedral {} is below {}",
+        r.min_dihedral,
+        params.theta_reject
+    );
     assert!(r.max_dihedral <= 180.0, "{name}: invalid dihedral range");
     let boundary = boundary_triangles(&m.tets);
     assert_eq!(m.boundary_face_ids.len(), boundary.len());
@@ -95,9 +90,7 @@ fn run(name: &str, bytes: &[u8], params: &Params) -> (Geometry, TetMesh, f64) {
     for t in &m.tets {
         assert!(volume(t.map(|i| m.nodes[i as usize])) > 0.0, "{t:?}");
     }
-    if params.mesher == Mesher::Delaunay {
-        check_delaunay_features(name, &g, &m, &boundary);
-    }
+    check_delaunay_features(name, &g, &m, &boundary);
     (g, m, error)
 }
 
@@ -358,85 +351,6 @@ fn check_cube_geometry(g: &Geometry, m: &TetMesh) {
     }
 }
 
-#[test]
-fn cube() {
-    for graded in [false, true] {
-        let name = if graded {
-            "cube graded"
-        } else {
-            "cube uniform"
-        };
-        let params = Params {
-            graded_surface: graded,
-            mesher: Mesher::Octree,
-            ..Params::default()
-        };
-        let (g, m, error) = run(name, CUBE, &params);
-        check_cube_geometry(&g, &m);
-        assert!(chains(&g, &m).iter().all(|&n| n >= 2));
-        assert!(error < 0.001);
-        assert!(m.warnings.is_empty(), "{:?}", m.warnings);
-    }
-}
-
-#[test]
-fn cylinder() {
-    for graded in [false, true] {
-        let params = Params {
-            graded_surface: graded,
-            mesher: Mesher::Octree,
-            ..Params::default()
-        };
-        let name = if graded {
-            "cylinder graded"
-        } else {
-            "cylinder uniform"
-        };
-        let (g, m, error) = run(name, CYLINDER, &params);
-        let n = chains(&g, &m);
-        eprintln!("cylinder graded={graded}: locked nodes per edge {n:?}");
-        assert!(n.iter().all(|&n| n >= 8));
-        assert!(error < 0.01);
-    }
-}
-
-#[cfg_attr(debug_assertions, ignore = "run with --release")]
-#[test]
-fn bracket() {
-    for graded in [false, true] {
-        let params = Params {
-            graded_surface: graded,
-            mesher: Mesher::Octree,
-            ..Params::default()
-        };
-        let name = if graded {
-            "bracket graded"
-        } else {
-            "bracket uniform"
-        };
-        let (_, m, error) = run(name, BRACKET, &params);
-        assert!(error < 0.02);
-        assert!(report(&m.nodes, &m.tets).min_dihedral > 0.0);
-    }
-}
-
-#[test]
-fn deterministic() {
-    for graded in [false, true] {
-        let params = Params {
-            graded_surface: graded,
-            mesher: Mesher::Octree,
-            ..Params::default()
-        };
-        let (_, a, _) = run("cube", CUBE, &params);
-        let (_, b, _) = run("cube", CUBE, &params);
-        assert_eq!(a.nodes, b.nodes);
-        assert_eq!(a.tets, b.tets);
-        assert_eq!(a.locks, b.locks);
-        assert_eq!(a.boundary_face_ids, b.boundary_face_ids);
-    }
-}
-
 fn run_delaunay_with_params(name: &str, bytes: &[u8], params: Params) -> (Geometry, TetMesh) {
     let (g, m, error) = run(name, bytes, &params);
     assert!(
@@ -450,14 +364,7 @@ fn run_delaunay_with_params(name: &str, bytes: &[u8], params: Params) -> (Geomet
 }
 
 fn run_delaunay(name: &str, bytes: &[u8]) -> (Geometry, TetMesh) {
-    run_delaunay_with_params(
-        name,
-        bytes,
-        Params {
-            mesher: Mesher::Delaunay,
-            ..Params::default()
-        },
-    )
+    run_delaunay_with_params(name, bytes, Params::default())
 }
 
 fn mesh_fingerprint(mesh: &TetMesh) -> u64 {
@@ -522,7 +429,6 @@ fn delaunay_coarse_cube() {
         "delaunay coarse cube",
         CUBE,
         Params {
-            mesher: Mesher::Delaunay,
             h_global: 4.0,
             ..Params::default()
         },
@@ -538,7 +444,6 @@ fn delaunay_best_effort_feature_warning() {
     let m = mesh(
         &g,
         &Params {
-            mesher: Mesher::Delaunay,
             h_global: 4.0,
             max_refine_points: 0,
             ..Params::default()
@@ -624,10 +529,7 @@ fn delaunay_wedge() {
 
 #[test]
 fn delaunay_deterministic() {
-    let params = Params {
-        mesher: Mesher::Delaunay,
-        ..Params::default()
-    };
+    let params = Params::default();
     let (_, a, _) = run("delaunay cube", CUBE, &params);
     let (_, b, _) = run("delaunay cube", CUBE, &params);
     assert_eq!(a.nodes, b.nodes);
@@ -641,10 +543,7 @@ fn delaunay_deterministic() {
 #[test]
 fn release_bracket_delaunay_mesh_has_identical_bits_with_one_four_and_eight_threads() {
     let geometry = Geometry::from_mesh(parse(BRACKET).unwrap());
-    let params = Params {
-        mesher: Mesher::Delaunay,
-        ..Params::default()
-    };
+    let params = Params::default();
     let make_mesh = |threads| {
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
@@ -689,10 +588,7 @@ fn release_mesh_stage_benchmark() {
         }
         let ext = [0, 1, 2].map(|k| hi[k] - lo[k]);
         let diagonal = ext.iter().map(|x| x * x).sum::<f64>().sqrt();
-        let mut params = Params {
-            mesher: Mesher::Delaunay,
-            ..Params::default()
-        };
+        let mut params = Params::default();
         if let Some(divisor) = h_divisor {
             params.h_global = diagonal / divisor;
         }
@@ -755,30 +651,61 @@ fn release_mesh_stage_benchmark() {
         );
         stages.push(("refinement", stage_start.elapsed(), refined.tets.len()));
 
-        let stage_start = Instant::now();
-        let mut smoothing_start = None;
-        let mut smoothing_elapsed = Duration::ZERO;
-        quality::improve_with_smoothing_hook(
-            &mut refined.nodes,
-            &mut refined.locks,
-            &mut refined.tets,
-            &geometry,
-            &bvh,
-            &params,
-            |active| {
-                if active {
-                    smoothing_start = Some(Instant::now());
-                } else {
-                    smoothing_elapsed += smoothing_start.take().unwrap().elapsed();
-                }
-            },
-        );
-        let quality_elapsed = stage_start.elapsed() - smoothing_elapsed;
-        stages.push(("quality", quality_elapsed, refined.tets.len()));
-        stages.push(("smoothing", smoothing_elapsed, refined.tets.len()));
+        let retry_refined = refined.clone();
+        let measure_quality =
+            |refined: &mut feather_core::mesh::refine::Refined,
+             params: &Params,
+             stages: &mut Vec<(&'static str, Duration, usize)>| {
+                let stage_start = Instant::now();
+                let mut smoothing_start = None;
+                let mut smoothing_elapsed = Duration::ZERO;
+                quality::improve_with_smoothing_hook(
+                    &mut refined.nodes,
+                    &mut refined.locks,
+                    &mut refined.tets,
+                    &geometry,
+                    &bvh,
+                    params,
+                    |active| {
+                        if active {
+                            smoothing_start = Some(Instant::now());
+                        } else {
+                            smoothing_elapsed += smoothing_start.take().unwrap().elapsed();
+                        }
+                    },
+                );
+                let quality_elapsed = stage_start.elapsed() - smoothing_elapsed;
+                stages.push(("quality", quality_elapsed, refined.tets.len()));
+                stages.push(("smoothing", smoothing_elapsed, refined.tets.len()));
+            };
+        let count_bad = |mesh: &feather_core::mesh::refine::Refined| {
+            feather_core::par::map_reduce(
+                mesh.tets.len(),
+                4096,
+                |range| {
+                    mesh.tets[range]
+                        .iter()
+                        .filter(|&&tet| {
+                            let points = tet.map(|node| mesh.nodes[node as usize]);
+                            let angles = quality::dihedral_angles(points);
+                            let min = angles.iter().copied().fold(f64::INFINITY, f64::min);
+                            let max = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                            volume(points) <= 0.0
+                                || !min.is_finite()
+                                || !max.is_finite()
+                                || min <= params.theta_reject
+                                || max >= 180.0 - params.theta_reject
+                        })
+                        .count()
+                },
+                |a, b| a + b,
+            )
+            .unwrap_or(0)
+        };
+        measure_quality(&mut refined, &params, &mut stages);
 
         let stage_start = Instant::now();
-        let separation = feather_core::mesh::refine::separate_features(
+        let mut separation = feather_core::mesh::refine::separate_features(
             &mut refined,
             &geometry,
             params.max_refine_points,
@@ -788,6 +715,29 @@ fn release_mesh_stage_benchmark() {
             stage_start.elapsed(),
             refined.tets.len(),
         ));
+        let mut bad_dihedral = count_bad(&refined);
+        if bad_dihedral > 0 {
+            refined = retry_refined;
+            let retry_params = Params {
+                quality_rounds: 20,
+                theta_quality: 20.0,
+                ..params.clone()
+            };
+            measure_quality(&mut refined, &retry_params, &mut stages);
+            let stage_start = Instant::now();
+            separation = feather_core::mesh::refine::separate_features(
+                &mut refined,
+                &geometry,
+                params.max_refine_points,
+            );
+            stages.push((
+                "feature_separation",
+                stage_start.elapsed(),
+                refined.tets.len(),
+            ));
+            measure_quality(&mut refined, &retry_params, &mut stages);
+            bad_dihedral = count_bad(&refined);
+        }
 
         let stage_start = Instant::now();
         assert!(!refined.tets.is_empty());
@@ -808,28 +758,6 @@ fn release_mesh_stage_benchmark() {
             })
             .collect::<Vec<_>>();
         let mut warnings = std::mem::take(&mut refined.warnings);
-        let bad_dihedral = feather_core::par::map_reduce(
-            refined.tets.len(),
-            4096,
-            |range| {
-                refined.tets[range]
-                    .iter()
-                    .filter(|&&tet| {
-                        let points = tet.map(|node| refined.nodes[node as usize]);
-                        let angles = quality::dihedral_angles(points);
-                        let min = angles.iter().copied().fold(f64::INFINITY, f64::min);
-                        let max = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                        volume(points) <= 0.0
-                            || !min.is_finite()
-                            || !max.is_finite()
-                            || min <= params.theta_reject
-                            || max >= 180.0 - params.theta_reject
-                    })
-                    .count()
-            },
-            |a, b| a + b,
-        )
-        .unwrap_or(0);
         if bad_dihedral > 0 {
             warnings.push(format!(
                 "{bad_dihedral} tetrahedra remain outside the dihedral-angle target of {:.1} degrees.",

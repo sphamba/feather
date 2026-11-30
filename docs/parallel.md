@@ -54,7 +54,7 @@ The Delaunay mesher of `docs/mesh_delaunay.md` has stages with independent work 
 | Size field and BVH                       | The size at the points and the BVH of each face: `for_chunks`                                                                                                                                                                                                |
 | Quality and checks                       | The dihedral angles, the volume check and the warnings: `map_reduce`                                                                                                                                                                                         |
 | TET10 midside nodes                      | The edge list is made serially, the projection of each midside node to the surface uses `for_chunks`                                                                                                                                                         |
-| Smoothing and warp                       | Jacobi form (the new position from the old positions), so `for_chunks` gives the same result. Ceiling: if the current smoothing is Gauss-Seidel, the result changes once when it becomes Jacobi; the mesh tests set the new reference                        |
+| Smoothing                                | Jacobi form (the new position from the old positions), so `for_chunks` gives the same result. Ceiling: if the current smoothing is Gauss-Seidel, the result changes once when it becomes Jacobi; the mesh tests set the new reference                        |
 | Feature separation                       | Build the first scan with `map_reduce` over fixed tet chunks. After each bisection, update only the changed element and edge contributions. Keep the candidate sort deterministic                                                                            | Fewer full scans, parallel first scan |
 | Delaunay insertion, recovery, refinement | Serial. Ceiling: one shared cavity structure. Upgrade: divide the box into octants with a layer of locked points, mesh each octant in parallel and join them. Do this only if the serial stages take more than half of the mesh time after the other changes |
 
@@ -96,7 +96,7 @@ PCG mat-vec includes only the outer PCG product. Chebyshev and coarse solve excl
 
 The ignored `release_mesh_stage_benchmark` test measures the Delaunay mesher and TET10 conversion. Run it with `cargo test --release --features threads --test mesh release_mesh_stage_benchmark -- --ignored --nocapture --test-threads=1`.
 
-The large cube uses `h_global = diagonal / 67` and has 304,851 tets. Times are from one native release run, in milliseconds. Quality excludes smoothing. The total includes feature sampling and TET10. The octree warp does not run in this Delaunay pipeline. Before parallelization, the serial surface stage took 454.7 ms on the bracket and 2,987.5 ms on the large cube.
+The large cube uses `h_global = diagonal / 67` and has 304,851 tets. Times are from one native release run, in milliseconds. Quality excludes smoothing. The total includes feature sampling and TET10. Before parallelization, the serial surface stage took 454.7 ms on the bracket and 2,987.5 ms on the large cube.
 
 | Case       | Threads | Size/BVH | Surface | Insert | Recover |  Refine | Quality | Smooth | Separate | Checks | TET10 |    Total | Speedup |
 | ---------- | ------: | -------: | ------: | -----: | ------: | ------: | ------: | -----: | -------: | -----: | ----: | -------: | ------: |
@@ -129,7 +129,7 @@ The 1.5× mesh target is not reached. Delaunay insertion, recovery and refinemen
 - [x] `package.json` and `.github/workflows/pages.yml` and `ci.yml`: the `pkg-threads` build with the pinned nightly. `vite.config.ts`: the COOP and COEP headers for the dev server and the preview. `public/coi-serviceworker.js` and its registration in `index.html`.
 - [x] `src/core.worker.ts`: the choice of the build, the memory fallback, the pool start, the core count in the progress.
 - [x] `crates/core/src/fem/assembly.rs`, `fem/post.rs`, `solver/pcg.rs`, `solver/chebyshev.rs`, `solver/pmg.rs`: section 3.
-- [x] `crates/core/src/mesh/surface.rs`, `size.rs`, `quality.rs`, `tet10.rs`, `warp.rs`: section 4.
+- [x] `crates/core/src/mesh/surface.rs`, `size.rs`, `quality.rs`, `tet10.rs`: section 4.
 
 ## 7. Tests
 

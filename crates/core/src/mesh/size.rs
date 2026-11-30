@@ -42,7 +42,7 @@ impl SizeField {
             ext.iter().copied().fold(f64::INFINITY, f64::min),
             ext.iter().copied().fold(0.0, f64::max),
         );
-        // Ceiling: at most 64 cells per axis, so grading finer than bbox/64 is smeared. Upgrade: store h on the octree leaves.
+        // Ceiling: at most 64 cells per axis, so grading finer than bbox/64 is smeared. Upgrade: use an adaptive grid.
         let cell = (min_ext / 32.0).max(max_ext / 64.0);
         let cell = if cell > 0.0 { cell } else { 1.0 };
         let n = ext.map(|e| ((e / cell - 1e-9).ceil().max(1.0)) as usize + 1);

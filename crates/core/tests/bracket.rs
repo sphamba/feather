@@ -9,7 +9,7 @@ use feather_core::fem::{solve_linear, solve_linear_contact};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::tet10::{Tet10Mesh, tet10};
-use feather_core::mesh::{Mesher, Params, mesh};
+use feather_core::mesh::{Params, mesh};
 use feather_core::solver::pcg::{self, BlockJacobi, Preconditioner};
 use feather_core::solver::pmg::Multigrid;
 use feather_core::stl::parse;
@@ -36,11 +36,6 @@ fn bracket_case() -> BracketCase {
         }
     }
     let extents = [0, 1, 2].map(|component| hi[component] - lo[component]);
-    let diagonal = extents
-        .iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
     let axis = (0..3)
         .max_by(|&a, &b| extents[a].total_cmp(&extents[b]))
         .unwrap();
@@ -73,19 +68,7 @@ fn bracket_case() -> BracketCase {
     let mut force = [0.0; 3];
     force[axis] = 10.0;
 
-    let linear = mesh(
-        &geometry,
-        &Params {
-            h_global: diagonal,
-            max_depth: 3,
-            max_passes: 1,
-            mesher: Mesher::Octree,
-            ..Params::default()
-        },
-        None,
-        &mut |_, _| {},
-    )
-    .unwrap();
+    let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
     let bvh = Bvh::new(&geometry.mesh);
     let fe = tet10(&linear, &geometry, &bvh);
     BracketCase {
@@ -630,22 +613,25 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
     )
     .unwrap();
     const BLOCK_JACOBI_ITERATIONS: usize = 1002;
-    const EXPECTED_ITERATIONS: usize = 47;
+    const EXPECTED_ITERATIONS: usize = 97;
     assert!(5 * iterations < BLOCK_JACOBI_ITERATIONS);
     assert!(
         50 * iterations.abs_diff(EXPECTED_ITERATIONS) <= EXPECTED_ITERATIONS,
         "bracket iterations {iterations} differ from {EXPECTED_ITERATIONS} by more than 2%"
     );
     let result = post_process(&fe.nodes, &fe.tets, &displacement, material);
-    const BLOCK_JACOBI_MAX_DEFORMATION: f64 = 2.8217684842218262;
-    const BLOCK_JACOBI_MAX_VON_MISES: f64 = 2.8633498752508393;
+    const DELAUNAY_MAX_DEFORMATION: f64 = 0.5978082152022259;
+    const DELAUNAY_MAX_VON_MISES: f64 = 2.010751269222753;
     assert!(
-        (result.max_deformation - BLOCK_JACOBI_MAX_DEFORMATION).abs()
-            <= 0.005 * BLOCK_JACOBI_MAX_DEFORMATION
+        (result.max_deformation - DELAUNAY_MAX_DEFORMATION).abs()
+            <= 0.005 * DELAUNAY_MAX_DEFORMATION,
+        "maximum deformation {}",
+        result.max_deformation
     );
     assert!(
-        (result.max_von_mises - BLOCK_JACOBI_MAX_VON_MISES).abs()
-            <= 0.005 * BLOCK_JACOBI_MAX_VON_MISES
+        (result.max_von_mises - DELAUNAY_MAX_VON_MISES).abs() <= 0.005 * DELAUNAY_MAX_VON_MISES,
+        "maximum von Mises {}",
+        result.max_von_mises
     );
     assert!(displacement.iter().all(|value| value.is_finite()));
     assert!(result.deformation.iter().all(|value| value.is_finite()));

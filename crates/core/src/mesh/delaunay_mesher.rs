@@ -1,11 +1,12 @@
 //! Bottom-up Delaunay volume mesh generation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::features::{FeatureError, check, delaunay_feature_nodes};
 use super::size::SizeField;
-use super::stuff::volume;
-use super::{Params, Point, TetMesh, boundary_triangles, quality, recover, refine, surface};
+use super::{
+    Params, Point, TetMesh, boundary_triangles, quality, recover, refine, surface, volume,
+};
 use crate::geometry::Geometry;
 use crate::geometry::bvh::Bvh;
 
@@ -14,56 +15,50 @@ fn triangle_key(mut triangle: [u32; 3]) -> [u32; 3] {
     triangle
 }
 
-fn usable_retry(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh, theta: f64) -> bool {
-    if mesh.tets.is_empty()
-        || mesh
-            .tets
-            .iter()
-            .any(|tet| volume(tet.map(|node| mesh.nodes[node as usize])) <= 0.0)
-    {
-        return false;
-    }
-    let report = quality::report(&mesh.nodes, &mesh.tets);
-    if report.min_dihedral <= theta
-        || report.max_dihedral >= 180.0 - theta
-        || !report.min_dihedral.is_finite()
-        || !report.max_dihedral.is_finite()
-    {
-        return false;
-    }
-    let stl_volume: f64 = geometry
-        .mesh
-        .triangles
-        .iter()
-        .map(|triangle| {
-            let [a, b, c] = triangle.map(|node| geometry.mesh.vertices[node as usize]);
-            volume([[0.0; 3], a, b, c]) / 6.0
-        })
-        .sum();
-    if (report.volume - stl_volume).abs() > 0.01 * stl_volume.abs() {
-        return false;
-    }
-    let boundary = boundary_triangles(&mesh.tets);
-    if boundary.len() != mesh.boundary_face_ids.len() {
-        return false;
-    }
-    let present: BTreeSet<_> = mesh.boundary_face_ids.iter().copied().collect();
-    if (0..geometry.faces.len() as u32).any(|face| !present.contains(&face)) {
-        return false;
-    }
-    boundary
-        .iter()
-        .zip(&mesh.boundary_face_ids)
-        .all(|(tri, id)| {
-            let center = [0, 1, 2].map(|axis| {
-                tri.iter()
-                    .map(|&node| mesh.nodes[node as usize][axis])
-                    .sum::<f64>()
-                    / 3.0
-            });
-            let closest = bvh.closest(&geometry.mesh, center);
-            geometry.triangle_face.get(closest.2 as usize) == Some(id)
-        })
+fn count_bad_dihedral(mesh: &refine::Refined, theta: f64) -> usize {
+    crate::par::map_reduce(
+        mesh.tets.len(),
+        4096,
+        |range| {
+            mesh.tets[range]
+                .iter()
+                .filter(|&&tet| {
+                    let points = tet.map(|node| mesh.nodes[node as usize]);
+                    let angles = quality::dihedral_angles(points);
+                    let min = angles.iter().copied().fold(f64::INFINITY, f64::min);
+                    let max = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    volume(points) <= 0.0
+                        || !min.is_finite()
+                        || !max.is_finite()
+                        || min <= theta
+                        || max >= 180.0 - theta
+                })
+                .count()
+        },
+        |a, b| a + b,
+    )
+    .unwrap_or(0)
+}
+
+fn improve_and_separate(
+    refined: &mut refine::Refined,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    params: &Params,
+    progress: &mut dyn FnMut(&str, u32),
+) -> refine::FeatureSeparationReport {
+    quality::improve(
+        &mut refined.nodes,
+        &mut refined.locks,
+        &mut refined.tets,
+        geometry,
+        bvh,
+        params,
+    );
+    progress("quality", 1);
+    let separation = refine::separate_features(refined, geometry, params.max_refine_points);
+    progress("feature separation", 1);
+    separation
 }
 
 /// Runs the single-pass Delaunay pipeline from docs/mesh_delaunay.md.
@@ -107,19 +102,10 @@ pub fn mesh(
         params.remesh_rounds,
     );
     progress("surface remeshing", 1);
-    core_impl(
-        surface,
-        geometry,
-        &bvh,
-        &|p| size.at(p),
-        params,
-        results,
-        true,
-        progress,
-    )
+    core_impl(surface, geometry, &bvh, &|p| size.at(p), params, progress)
 }
 
-/// Runs the Delaunay core on an existing surface without an alternate mesher.
+/// Runs the Delaunay core on an existing surface.
 pub fn core(
     surface: surface::SurfaceMesh,
     geometry: &Geometry,
@@ -127,27 +113,15 @@ pub fn core(
     h: impl Fn(Point) -> f64,
     params: &Params,
 ) -> Result<TetMesh, FeatureError> {
-    core_impl(
-        surface,
-        geometry,
-        bvh,
-        &h,
-        params,
-        None,
-        false,
-        &mut |_, _| {},
-    )
+    core_impl(surface, geometry, bvh, &h, params, &mut |_, _| {})
 }
 
-#[allow(clippy::too_many_arguments)]
 fn core_impl(
     surface: surface::SurfaceMesh,
     geometry: &Geometry,
     bvh: &Bvh,
     h: &dyn Fn(Point) -> f64,
     params: &Params,
-    results: Option<&dyn Fn(Point) -> f64>,
-    octree_fallback: bool,
     progress: &mut dyn FnMut(&str, u32),
 ) -> Result<TetMesh, FeatureError> {
     let has_inner = surface.locks.contains(&super::Lock::Inner);
@@ -174,17 +148,6 @@ fn core_impl(
             missing_faces: recovered.missing_faces,
         });
     }
-    if recovered.tets.is_empty() && octree_fallback && !has_inner {
-        let mesh = super::octree_mesh(geometry, params, results, progress)?;
-        if mesh.tets.is_empty() {
-            return Err(FeatureError::NoElements {
-                boundary_recovered: false,
-                missing_edges: recovered.missing_edges,
-                missing_faces: recovered.missing_faces,
-            });
-        }
-        return Ok(mesh);
-    }
     if recovered.tets.is_empty() {
         return Err(FeatureError::NoElements {
             boundary_recovered: false,
@@ -202,18 +165,28 @@ fn core_impl(
     );
     progress("refinement", 1);
 
-    quality::improve(
-        &mut refined.nodes,
-        &mut refined.locks,
-        &mut refined.tets,
-        geometry,
-        bvh,
-        params,
-    );
-    progress("quality", 1);
-
-    let separation = refine::separate_features(&mut refined, geometry, params.max_refine_points);
-    progress("feature separation", 1);
+    let retry_refined = refined.clone();
+    let mut separation = improve_and_separate(&mut refined, geometry, bvh, params, progress);
+    let mut bad_dihedral = count_bad_dihedral(&refined, params.theta_reject);
+    if bad_dihedral > 0 {
+        refined = retry_refined;
+        let retry_params = Params {
+            quality_rounds: 20,
+            theta_quality: 20.0,
+            ..params.clone()
+        };
+        separation = improve_and_separate(&mut refined, geometry, bvh, &retry_params, progress);
+        quality::improve(
+            &mut refined.nodes,
+            &mut refined.locks,
+            &mut refined.tets,
+            geometry,
+            bvh,
+            &retry_params,
+        );
+        progress("quality", 1);
+        bad_dihedral = count_bad_dihedral(&refined, params.theta_reject);
+    }
 
     if refined.tets.is_empty() {
         return Err(FeatureError::NoElements {
@@ -243,40 +216,7 @@ fn core_impl(
 
     let mut warnings = std::mem::take(&mut refined.warnings);
 
-    let bad_dihedral = crate::par::map_reduce(
-        refined.tets.len(),
-        4096,
-        |range| {
-            refined.tets[range]
-                .iter()
-                .filter(|&&tet| {
-                    let points = tet.map(|node| refined.nodes[node as usize]);
-                    let angles = quality::dihedral_angles(points);
-                    let min = angles.iter().copied().fold(f64::INFINITY, f64::min);
-                    let max = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                    volume(points) <= 0.0
-                        || !min.is_finite()
-                        || !max.is_finite()
-                        || min <= params.theta_reject
-                        || max >= 180.0 - params.theta_reject
-                })
-                .count()
-        },
-        |a, b| a + b,
-    )
-    .unwrap_or(0);
     if bad_dihedral > 0 {
-        let retry_params = Params {
-            graded_surface: true,
-            ..params.clone()
-        };
-        if octree_fallback
-            && !has_inner
-            && let Ok(retry) = super::octree_mesh(geometry, &retry_params, results, progress)
-            && usable_retry(&retry, geometry, bvh, params.theta_reject)
-        {
-            return Ok(retry);
-        }
         warnings.push(format!(
             "{bad_dihedral} tetrahedra remain outside the dihedral-angle target of {:.1} degrees.",
             params.theta_reject

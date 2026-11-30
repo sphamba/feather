@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::features::FeatureError;
-use feather_core::mesh::stuff::volume;
 use feather_core::mesh::surface::SurfaceMesh;
+use feather_core::mesh::volume;
 use feather_core::mesh::{Lock, Params, Point, boundary_triangles, delaunay_mesher};
 use feather_core::stl::{Mesh, parse};
 

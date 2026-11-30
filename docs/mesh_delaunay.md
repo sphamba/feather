@@ -1,6 +1,6 @@
 # Volume mesh generation: bottom-up Delaunay
 
-This document gives the plan for a second volume mesher in `crates/core/src/mesh/`. The mesher works bottom-up: it divides the sharp edges (1D), then remeshes the faces (2D), then fills the volume with a Delaunay tetrahedralization (3D). The output is the same `TetMesh` as the octree mesher of `docs/mesh_octree.md`. Thus the API and the viewer do not change.
+This document describes the volume mesher in `crates/core/src/mesh/`. The mesher works bottom-up: it divides the sharp edges (1D), then remeshes the faces (2D), then fills the volume with a Delaunay tetrahedralization (3D). It returns a `TetMesh`, so the API and the viewer do not depend on the mesh stages.
 
 ## 1. Overview
 
@@ -19,11 +19,11 @@ This document gives the plan for a second volume mesher in `crates/core/src/mesh
 
 There is no outer pass loop. Each stage runs one time. The surface mesh from stage 3 is the boundary of the final mesh, except for the Steiner points that stages 5, 7 and 9 add on it.
 
-## 2. Switch
+## 2. Single pipeline
 
-- [x] `pub const MESHER: Mesher` in `mesh/mod.rs`, with `enum Mesher { Octree, Delaunay }`. `Params::default()` copies it into `Params::mesher`, so that the tests can run both meshers in one process.
-- [x] `mesh()` calls the octree mesher or the Delaunay mesher. Both return `TetMesh`.
-- [x] The default was `Octree` until stage 9 passed on the cube, the cylinder and the bracket. It is now `Delaunay`.
+- [x] `mesh()` in `mesh/mod.rs` calls the Delaunay mesher directly.
+- [x] There is one `Params` structure, with no mesher selection field.
+- [x] If boundary recovery and its enclosure retry produce no tets, return `FeatureError::NoElements`. The error recommends a smaller simplification size.
 
 ## 3. Predicates
 
@@ -35,7 +35,7 @@ There is no outer pass loop. Each stage runs one time. The surface mesh from sta
 ### Stage 2: feature sampling
 
 - [x] For Delaunay feature sampling, divide every open `Geometry::edges` feature polyline into at least two segments, independently of `h`. Every open feature edge therefore gains a strict interior node; this does not require every STL segment to split.
-- [x] Closed-loop feature sampling and octree feature sampling are unchanged.
+- [x] Sample closed feature loops with the same angle and size rules.
 
 ### Stage 3: surface remeshing
 
@@ -109,7 +109,7 @@ Delaunay refinement (Shewchuk, 1998) with the size field.
 - [x] For each bad tet, compute its circumcenter. If the circumcenter is in the diametral sphere of a surface triangle (it encroaches the triangle), do not insert it. Split the surface triangle as in stage 5 step 2 instead. Else insert the circumcenter.
 - [x] Keep the surface triangles as constraints: the cavity of a new point must not go across a surface triangle.
 - [x] Stop at `max_refine_points` (default 1,000,000 / 5 nodes) and show a warning.
-- [x] The first mesh must be coarse: use the same size field rules as the octree mesher (`docs/mesh_octree.md` section 4).
+- [x] The first mesh must be coarse. `h_global` is the bounding-box diagonal divided by 4 when it is not positive. `SizeField` uses the minimum of the global size, twice the local thickness, the curvature radius times `k_curv`, and the result-driven size when present. It limits the size gradient with ratio `g`.
 
 Measured (release build, default parameters):
 
@@ -137,6 +137,7 @@ Feature contacts come from node locks and boundary ownership. A `Corner` lock ex
 - [x] Feature edges are adjacent when their closures share an endpoint. Faces are adjacent when they share any STL vertex, including only a corner.
 - [x] Every tet and boundary triangle must not touch two disjoint feature edges or two disjoint faces. Every open feature edge must also retain a strict interior node.
 - [x] Run quality before this final separation pass, so quality flips cannot reintroduce uncorrected violations. Run the existing dihedral-angle and volume checks after separation.
+- [x] If bad dihedrals remain, retry one time from the refined mesh with `quality_rounds = 20` and `theta_quality = 20`. Run quality and feature separation again, followed by a post-separation quality pass. Keep the explicit best-effort warning if bad tets remain. The normal path does not run these extra stages.
 - [x] Deterministically bisect the longest offending connectors in `refine.rs`. Update all incident tets and boundary triangles, preserve feature chains and boundary owner face ids, and reject splits that cause degeneracy or inversion.
 - [x] Use `Free` for an interior midpoint, project a feature-edge midpoint to its polyline and use `Edge(id)`, or project a midpoint with a common incident face onto that face and use `Face(id)`.
 - [x] Track failed candidates and use `Params::max_refine_points` as the insertion budget. Stop on success, budget exhaustion, or no valid progress.
@@ -153,22 +154,26 @@ Limit: budget exhaustion or lack of valid progress can leave violations. When a 
 
 ## 11. Parameters
 
-| Name                 | Default              | Function                                                            |
-| -------------------- | -------------------- | ------------------------------------------------------------------- |
-| `MESHER`             | `Delaunay`           | Global constant used by `Params::default()`                         |
-| `delaunay_theta_max` | 24°                  | Maximum turning angle for Delaunay feature sampling                 |
-| `remesh_rounds`      | 5                    | Rounds of split, collapse, flip and smoothing                       |
-| `b`                  | 2                    | Maximum radius-edge ratio in stage 7                                |
-| `max_steiner_factor` | 4                    | Surface-node multiplier for the recovery Steiner-point limit        |
-| `max_refine_points`  | 200,000              | Insertion budget for refinement and post-quality feature separation |
-| Other parameters     | As the octree mesher | `θ_max`, `k_curv`, `g`, `θ_quality`, `quality_rounds`, `θ_reject`   |
+| Name                 | Default | Function                                                            |
+| -------------------- | ------- | ------------------------------------------------------------------- |
+| `k_curv`             | 0.5     | Curvature-radius factor in the size field                           |
+| `g`                  | 1.5     | Size-gradient limit                                                 |
+| `theta_quality`      | 15°     | Quality target for flips and constrained smoothing                  |
+| `quality_rounds`     | 10      | Rounds of each quality phase                                        |
+| `theta_reject`       | 2°      | Dihedral-angle warning threshold                                    |
+| `h_global`           | 0       | Global size, with bounding-box diagonal / 4 when not positive       |
+| `delaunay_theta_max` | 24°     | Maximum turning angle for Delaunay feature sampling                 |
+| `remesh_rounds`      | 5       | Rounds of split, collapse, flip and smoothing                       |
+| `b`                  | 2       | Maximum radius-edge ratio in stage 7                                |
+| `max_steiner_factor` | 4       | Surface-node multiplier for the recovery Steiner-point limit        |
+| `max_refine_points`  | 200,000 | Insertion budget for refinement and post-quality feature separation |
 
 ## 12. Tests
 
 Each debug test must run in a few seconds. The bracket runs only in release builds.
 
 - [x] **Delaunay** (random points, points on a grid, the 8 corners of a cube): positive volumes, empty circumspheres (brute force on small sets), convex hull volume.
-- [x] **Feature sampling** (open and closed polylines): every open `Geometry::edges` polyline has at least two segments and a strict interior node independently of `h`; closed-loop and octree sampling are unchanged.
+- [x] **Feature sampling** (open and closed polylines): every open `Geometry::edges` polyline has at least two segments and a strict interior node independently of `h`. Closed loops follow the angle and size rules.
 - [x] **Surface** (cube, cylinder, bracket): closed and manifold, feature chains, face ids, minimum angle.
 - [x] **Recovery** (cube, cylinder, bracket in release): each surface triangle is the face of exactly one inside tet, interior faces have two incidents, volumes are positive, and tet volume equals the surface volume.
 - [x] **Refinement** (cube, cylinder, bracket in release): radius-edge ratio at most `B` away from the boundary, sizes at most `1.5 h` for most tets.
@@ -177,30 +182,27 @@ Each debug test must run in a few seconds. The bracket runs only in release buil
 
 Release build, default parameters:
 
-| Part     | Mesher   |  Nodes |   Tets | Minimum dihedral | Maximum dihedral | Volume error | Warnings                   |       Time |
-| -------- | -------- | -----: | -----: | ---------------: | ---------------: | -----------: | -------------------------- | ---------: |
-| Cube     | Octree   |    145 |    432 |           45.00° |          101.31° |      0.0000% | None                       |   30.10 ms |
-| Cube     | Delaunay |     57 |    125 |           19.15° |          152.16° |      0.0000% | None                       |   23.65 ms |
-| Cylinder | Octree   |    525 |  1,951 |           15.06° |          161.67° |      0.6357% | None                       |  147.27 ms |
-| Cylinder | Delaunay |     95 |    200 |            5.28° |          169.95° |      0.9500% | None                       |  125.94 ms |
-| Bracket  | Octree   | 14,196 | 59,330 |            5.13° |          164.88° |      0.0674% | 473 conflicts              | 2347.79 ms |
-| Bracket  | Delaunay |  2,614 |  9,612 |           11.51° |          168.36° |      0.0694% | One winding-number warning |  932.92 ms |
+| Part     | Nodes |  Tets | Minimum dihedral | Maximum dihedral | Volume error | Warnings                   |      Time |
+| -------- | ----: | ----: | ---------------: | ---------------: | -----------: | -------------------------- | --------: |
+| Cube     |    57 |   125 |           19.15° |          152.16° |      0.0000% | None                       |  23.65 ms |
+| Cylinder |    95 |   200 |            5.28° |          169.95° |      0.9500% | None                       | 125.94 ms |
+| Bracket  | 2,614 | 9,612 |           11.51° |          168.36° |      0.0694% | One winding-number warning | 932.92 ms |
 
-Delaunay bracket stage times: size field 33.333 ms; feature nodes 0.208 ms; surface remeshing 569.904 ms; boundary recovery 31.655 ms; refinement 95.928 ms; quality 190.375 ms; tags and checks 9.281 ms.
+Bracket stage times: size field 33.333 ms, feature nodes 0.208 ms, surface remeshing 569.904 ms, boundary recovery 31.655 ms, refinement 95.928 ms, quality 190.375 ms, tags and checks 9.281 ms.
 
-Delaunay is the default because it meets the angle, volume and topology targets with fewer nodes, fewer tets and less time on all three parts. The common 45° feature rule gave a cylinder volume error of 1.3603%. The explicit `delaunay_theta_max = 24°` setting gives 0.9500%, which meets the 1 % limit.
+The explicit `delaunay_theta_max = 24°` setting gives a cylinder volume error of 0.9500%, which meets the 1 % limit.
 
 ## 13. Waves
 
 Each wave is small enough for one agent. Run the waves in this order. The waves in one row can run in parallel, in separate worktrees.
 
-| Wave | Content                                                                                                                          | Depends on |
-| ---- | -------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| D1a  | Section 3 and section 5 (`robust`, `mesh/delaunay.rs`), Delaunay tests                                                           | -          |
-| D1b  | Section 4 (`mesh/surface.rs`), surface tests                                                                                     | -          |
-| D2   | Section 6 (`mesh/recover.rs`), recovery tests                                                                                    | D1a, D1b   |
-| D3   | Section 7 (`mesh/refine.rs`), refinement tests                                                                                   | D2         |
-| D4   | Sections 2, 8, 9 and 10: switch, quality, feature separation, tags, mesher tests, comparison with the octree mesher, screenshots | D3         |
+| Wave | Content                                                                                                   | Depends on |
+| ---- | --------------------------------------------------------------------------------------------------------- | ---------- |
+| D1a  | Section 3 and section 5 (`robust`, `mesh/delaunay.rs`), Delaunay tests                                    | -          |
+| D1b  | Section 4 (`mesh/surface.rs`), surface tests                                                              | -          |
+| D2   | Section 6 (`mesh/recover.rs`), recovery tests                                                             | D1a, D1b   |
+| D3   | Section 7 (`mesh/refine.rs`), refinement tests                                                            | D2         |
+| D4   | Sections 2, 8, 9 and 10: single pipeline, quality, feature separation, tags, mesher tests and screenshots | D3         |
 
 ## 14. References
 

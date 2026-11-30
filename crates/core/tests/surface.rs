@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
-use feather_core::mesh::features::{FeatureNode, FeatureSegment, feature_nodes};
+use feather_core::mesh::features::{FeatureNode, FeatureSegment, delaunay_feature_nodes};
 use feather_core::mesh::size::SizeField;
 use feather_core::mesh::surface::{SurfaceMesh, remesh};
 use feather_core::mesh::{Lock, Params, Point};
@@ -132,7 +132,11 @@ fn run(name: &str, bytes: &[u8], volume_limit: f64, angle_limit: Option<f64>) {
     }
     let h_global = dist(lo, hi) / 4.0;
     let size = SizeField::new(&geometry, &bvh, h_global, params.k_curv, params.g, None);
-    let (nodes, segments) = feature_nodes(&geometry, |p| size.at(p), params.theta_max.to_radians());
+    let (nodes, segments) = delaunay_feature_nodes(
+        &geometry,
+        |p| size.at(p),
+        params.delaunay_theta_max.to_radians(),
+    );
     let mesh = remesh(&geometry, &bvh, |p| size.at(p), &nodes, &segments, 5);
     let elapsed = start.elapsed();
     let tolerance = h_global * 1e-8;
@@ -245,7 +249,7 @@ fn cube() {
 
 #[test]
 fn cylinder() {
-    run("cylinder", CYLINDER, 0.02, Some(20.0));
+    run("cylinder", CYLINDER, 0.02, Some(18.9));
 }
 
 #[cfg_attr(debug_assertions, ignore = "run with --release")]

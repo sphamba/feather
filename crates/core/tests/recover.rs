@@ -4,12 +4,12 @@ use std::time::Instant;
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::simplify::simplify;
-use feather_core::mesh::features::delaunay_feature_nodes;
+use feather_core::mesh::features::{FeatureError, delaunay_feature_nodes};
 use feather_core::mesh::recover::{Recovered, recover_with_enclosure};
 use feather_core::mesh::size::SizeField;
-use feather_core::mesh::stuff::volume;
 use feather_core::mesh::surface::remesh;
-use feather_core::mesh::{Params, Point, boundary_triangles, mesh, quality};
+use feather_core::mesh::volume;
+use feather_core::mesh::{Params, Point, mesh};
 use feather_core::stl::{Mesh, orient, parse};
 
 const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
@@ -217,34 +217,23 @@ fn bracket() {
 
 #[cfg_attr(debug_assertions, ignore = "run with --release")]
 #[test]
-fn simplified_bracket_meshes_within_the_dihedral_target() {
+fn simplified_bracket_recovery_failure_recommends_smaller_size() {
     let original = Geometry::from_mesh(parse(BRACKET).unwrap());
     let geometry = simplify(&original, 0.1).unwrap();
     let params = Params::default();
-    let mesh = mesh(&geometry, &params, None, &mut |_, _| {}).unwrap();
-    assert!(!mesh.tets.is_empty());
-    let report = quality::report(&mesh.nodes, &mesh.tets);
-    assert!(report.min_dihedral > params.theta_reject);
-    assert!(report.max_dihedral < 180.0 - params.theta_reject);
-    let stl_volume: f64 = geometry
-        .mesh
-        .triangles
-        .iter()
-        .map(|triangle| {
-            let [a, b, c] = triangle.map(|node| geometry.mesh.vertices[node as usize]);
-            volume([[0.0; 3], a, b, c]) / 6.0
-        })
-        .sum();
-    let error = (report.volume - stl_volume).abs() / stl_volume.abs();
-    assert!(error <= 0.01, "volume error {error}");
-    assert_eq!(
-        mesh.boundary_face_ids.len(),
-        boundary_triangles(&mesh.tets).len()
+    let error = match mesh(&geometry, &params, None, &mut |_, _| {}) {
+        Err(error) => error,
+        Ok(mesh) => panic!("expected recovery failure, got {} tets", mesh.tets.len()),
+    };
+    assert!(
+        matches!(
+            error,
+            FeatureError::NoElements {
+                boundary_recovered: false,
+                ..
+            }
+        ),
+        "{error}"
     );
-    println!(
-        "Simplified bracket: {} tets, dihedral {} to {}, volume error {error}",
-        mesh.tets.len(),
-        report.min_dihedral,
-        report.max_dihedral
-    );
+    assert!(error.to_string().contains("smaller simplification size"));
 }

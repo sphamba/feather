@@ -5,9 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use robust::{Coord, orient2d};
 
 use super::delaunay::Delaunay;
-use super::stuff::volume;
 use super::surface::SurfaceMesh;
-use super::{Lock, Point};
+use super::{Lock, Point, volume};
 use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, edge_triangles, sub};
 

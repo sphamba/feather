@@ -8,20 +8,22 @@ use feather_core::fem::solve_linear;
 use feather_core::fem::supports::Supports;
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
-use feather_core::mesh::features::feature_nodes;
+use feather_core::mesh::features::delaunay_feature_nodes;
 use feather_core::mesh::quality;
 use feather_core::mesh::recover::recover;
 use feather_core::mesh::refine::{Refined, refine};
 use feather_core::mesh::size::SizeField;
-use feather_core::mesh::stuff::volume;
 use feather_core::mesh::surface::remesh;
 use feather_core::mesh::tet10::{Tet10Mesh, tet10};
-use feather_core::mesh::{Lock, Params, Point, mesh};
+use feather_core::mesh::{Lock, Params, Point, mesh, volume};
 use feather_core::stl::{Mesh as StlMesh, orient, parse};
 
 const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
 const CYLINDER: &[u8] = include_bytes!("../../../assets/cylinder.stl");
 const BRACKET: &[u8] = include_bytes!("../../../assets/bracket.stl");
+const TEARDROP: &[u8] = include_bytes!("../../../assets/teardrop.stl");
+const THIN_PLATE: &[u8] = include_bytes!("../../../assets/thin_plate.stl");
+const WEDGE: &[u8] = include_bytes!("../../../assets/wedge.stl");
 const B: f64 = 2.0;
 
 fn dot(a: Point, b: Point) -> f64 {
@@ -191,7 +193,11 @@ fn run(name: &str, bytes: &[u8]) {
     .sqrt()
         / 4.0;
     let size = SizeField::new(&geometry, &bvh, h_global, params.k_curv, params.g, None);
-    let (nodes, segments) = feature_nodes(&geometry, |p| size.at(p), params.theta_max.to_radians());
+    let (nodes, segments) = delaunay_feature_nodes(
+        &geometry,
+        |p| size.at(p),
+        params.delaunay_theta_max.to_radians(),
+    );
     let surface = remesh(&geometry, &bvh, |p| size.at(p), &nodes, &segments, 5);
     let max_steiner = 4 * surface.nodes.len();
     let recovered = recover(surface, &geometry, &bvh, max_steiner);
@@ -539,4 +545,101 @@ fn zz_bracket_refinement_is_local_and_converges() {
         "bracket refinement: nodes {corner_counts:?}, ratios {node_ratios:?}, near h {local_before:.6} -> {local_after:.6}, mean h {global_before:.6} -> {global_after:.6} -> {:.6}, max Mises {maximum_stress:?}, changes {first_change:.6} -> {second_change:.6}",
         mean(&sizes[2])
     );
+}
+
+#[test]
+#[ignore = "run with --release"]
+fn asset_meshes_stay_unchanged_through_two_refinements() {
+    let cases = [
+        (
+            "bracket",
+            BRACKET,
+            [
+                (15416, 9.540, 164.977),
+                (36027, 15.015, 159.736),
+                (88248, 12.238, 166.934),
+            ],
+        ),
+        (
+            "cube_ascii",
+            CUBE,
+            [
+                (149, 15.709, 142.792),
+                (370, 15.064, 153.931),
+                (810, 16.147, 155.583),
+            ],
+        ),
+        (
+            "cylinder",
+            CYLINDER,
+            [
+                (233, 15.993, 151.370),
+                (458, 15.239, 155.421),
+                (1033, 15.107, 156.580),
+            ],
+        ),
+        (
+            "teardrop",
+            TEARDROP,
+            [
+                (725, 11.001, 155.862),
+                (1591, 14.151, 155.039),
+                (2799, 15.005, 156.642),
+            ],
+        ),
+        (
+            "thin_plate",
+            THIN_PLATE,
+            [
+                (3952, 11.984, 155.486),
+                (19714, 15.018, 163.228),
+                (42844, 15.002, 157.596),
+            ],
+        ),
+        (
+            "wedge",
+            WEDGE,
+            [
+                (96, 10.000, 161.155),
+                (298, 10.000, 160.844),
+                (738, 10.000, 159.450),
+            ],
+        ),
+    ];
+    for (name, bytes, expected) in cases {
+        let geometry = Geometry::from_mesh(parse(bytes).unwrap());
+        let bvh = Bvh::new(&geometry.mesh);
+        let params = Params::default();
+        let mut linear = mesh(&geometry, &params, None, &mut |_, _| {}).unwrap();
+        for (level, (tets, min_dihedral, max_dihedral)) in expected.into_iter().enumerate() {
+            let report = quality::report(&linear.nodes, &linear.tets);
+            eprintln!(
+                "{name} level {level}: {} nodes, {} tets, dihedral {:.6}..{:.6}, warnings {:?}",
+                linear.nodes.len(),
+                linear.tets.len(),
+                report.min_dihedral,
+                report.max_dihedral,
+                linear.warnings
+            );
+            assert_eq!(linear.tets.len(), tets, "{name} level {level}");
+            assert!(
+                (report.min_dihedral - min_dihedral).abs() < 0.0005,
+                "{name} level {level}: minimum {}",
+                report.min_dihedral
+            );
+            assert!(
+                (report.max_dihedral - max_dihedral).abs() < 0.0005,
+                "{name} level {level}: maximum {}",
+                report.max_dihedral
+            );
+            assert!(linear.warnings.is_empty(), "{name} level {level}");
+            if level < 2 {
+                let fe = tet10(&linear, &geometry, &bvh);
+                let displacement = vec![0.0; 3 * fe.nodes.len()];
+                let (h, error) = indicator(&fe, &displacement, [2000.0, 0.3, 0.0], None);
+                (linear, _) =
+                    refine_mesh(&geometry, &fe, &h, &error, &params, &mut |_, _| {}).unwrap();
+            }
+        }
+    }
 }

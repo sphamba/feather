@@ -12,7 +12,7 @@ use feather_core::fem::{buckling, solve_linear, solve_linear_contact_mixed, solv
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::layer::{LayerMesh, layer};
-use feather_core::mesh::{Lock, Mesher, Params, Point, TetMesh, boundary_triangles, mesh};
+use feather_core::mesh::{Lock, Params, Point, TetMesh, boundary_triangles, mesh};
 use feather_core::stl::{Mesh as StlMesh, parse};
 
 const HEX_TETS: [[usize; 4]; 6] = [
@@ -617,7 +617,7 @@ fn surface_stress_ratio(
     (p95 / median, p95, median)
 }
 
-fn cylinder_result(mesher: Mesher) -> CylinderResult {
+fn cylinder_result() -> CylinderResult {
     const THICKNESS: f64 = 0.2;
     const INFILL: f64 = 0.2;
     let geometry = Geometry::from_mesh(
@@ -630,29 +630,7 @@ fn cylinder_result(mesher: Mesher) -> CylinderResult {
             hi[component] = hi[component].max(position[component]);
         }
     }
-    let diagonal = (0..3)
-        .map(|component| (hi[component] - lo[component]).powi(2))
-        .sum::<f64>()
-        .sqrt();
-    let params = Params {
-        max_passes: 1,
-        mesher,
-        ..Params::default()
-    };
-    let linear = mesh(
-        &geometry,
-        &match mesher {
-            Mesher::Octree => Params {
-                h_global: diagonal,
-                max_depth: 3,
-                ..params
-            },
-            Mesher::Delaunay => params,
-        },
-        None,
-        &mut |_, _| {},
-    )
-    .unwrap();
+    let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
     let bvh = Bvh::new(&geometry.mesh);
     let fe = layer(&linear, &geometry, &bvh, THICKNESS).expect("cylinder wall layer");
     let centers = face_centers(&geometry);
@@ -715,55 +693,51 @@ fn cylinder_result(mesher: Mesher) -> CylinderResult {
         0.6,
     )
     .0;
-    let mut solid_ratio = f64::NAN;
-    let mut solid_narrow = f64::NAN;
-    if mesher == Mesher::Delaunay {
-        print_prism_aspects(&fe);
-        let solid = feather_core::mesh::tet10::tet10(&linear, &geometry, &bvh);
-        let displacement = solve_linear(
-            &solid.nodes,
-            &solid.tets,
-            &solid.faces,
-            &solid.face_ids,
-            &solid.locks,
-            Some(&geometry),
-            [2000.0, 0.3, 0.0],
-            [0.0; 3],
-            &supports,
-            &loads,
-            &mut |_, _, _| {},
-        )
-        .unwrap();
-        let solid_result = post_process_mixed(
-            &solid.nodes,
-            &solid.tets,
-            &[],
-            &vec![true; solid.tets.len()],
-            &displacement,
-            [2000.0, 0.3, 0.0],
-            1.0,
-        );
-        solid_ratio = surface_stress_ratio(
-            &solid.nodes,
-            &solid.faces,
-            &solid_result.stress_components,
-            lo[2],
-            hi[2],
-            0.25,
-            0.75,
-        )
-        .0;
-        solid_narrow = surface_stress_ratio(
-            &solid.nodes,
-            &solid.faces,
-            &solid_result.stress_components,
-            lo[2],
-            hi[2],
-            0.4,
-            0.6,
-        )
-        .0;
-    }
+    print_prism_aspects(&fe);
+    let solid = feather_core::mesh::tet10::tet10(&linear, &geometry, &bvh);
+    let displacement = solve_linear(
+        &solid.nodes,
+        &solid.tets,
+        &solid.faces,
+        &solid.face_ids,
+        &solid.locks,
+        Some(&geometry),
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &supports,
+        &loads,
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    let solid_result = post_process_mixed(
+        &solid.nodes,
+        &solid.tets,
+        &[],
+        &vec![true; solid.tets.len()],
+        &displacement,
+        [2000.0, 0.3, 0.0],
+        1.0,
+    );
+    let solid_ratio = surface_stress_ratio(
+        &solid.nodes,
+        &solid.faces,
+        &solid_result.stress_components,
+        lo[2],
+        hi[2],
+        0.25,
+        0.75,
+    )
+    .0;
+    let solid_narrow = surface_stress_ratio(
+        &solid.nodes,
+        &solid.faces,
+        &solid_result.stress_components,
+        lo[2],
+        hi[2],
+        0.4,
+        0.6,
+    )
+    .0;
     CylinderResult {
         mesh: fe,
         ratio,
@@ -776,25 +750,8 @@ fn cylinder_result(mesher: Mesher) -> CylinderResult {
 }
 
 #[test]
-fn octree_cylinder_fallback_is_measured() {
-    let result = cylinder_result(Mesher::Octree);
-    assert!(
-        result
-            .mesh
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("tet layer fallback"))
-    );
-    eprintln!(
-        "octree cylinder: p95 {:.9}, median {:.9}, ratio {:.9}",
-        result.p95, result.median, result.ratio
-    );
-    assert!(result.ratio.is_finite());
-}
-
-#[test]
 fn delaunay_cylinder_stress_is_measured() {
-    let result = cylinder_result(Mesher::Delaunay);
+    let result = cylinder_result();
     let fe = &result.mesh;
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     assert!(
@@ -1210,7 +1167,7 @@ fn mixed_nonlinear_buckling_and_post_are_identical_with_one_two_four_and_eight_t
     }
 }
 
-fn bracket_result(mesher: Mesher) -> (usize, usize, usize) {
+fn bracket_result() -> (usize, usize, usize) {
     let geometry = Geometry::from_mesh(
         parse(include_bytes!("../../../assets/bracket.stl")).expect("valid bracket STL"),
     );
@@ -1238,30 +1195,7 @@ fn bracket_result(mesher: Mesher) -> (usize, usize, usize) {
     let loaded = (0..centers.len())
         .max_by(|&a, &b| centers[a][axis].total_cmp(&centers[b][axis]))
         .unwrap() as u32;
-    let diagonal = extents
-        .iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
-    let params = Params {
-        max_passes: 1,
-        mesher,
-        ..Params::default()
-    };
-    let linear = mesh(
-        &geometry,
-        &match mesher {
-            Mesher::Octree => Params {
-                h_global: diagonal,
-                max_depth: 3,
-                ..params
-            },
-            Mesher::Delaunay => params,
-        },
-        None,
-        &mut |_, _| {},
-    )
-    .unwrap();
+    let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
     let bvh = Bvh::new(&geometry.mesh);
     let solid = feather_core::mesh::tet10::tet10(&linear, &geometry, &bvh);
     let wall_mesh = layer(&linear, &geometry, &bvh, 0.2).expect("bracket wall layer");
@@ -1315,22 +1249,13 @@ fn bracket_result(mesher: Mesher) -> (usize, usize, usize) {
             .iter()
             .all(|value| value.is_finite())
     );
-    if mesher == Mesher::Delaunay {
-        print_prism_aspects(&wall_mesh);
-    }
+    print_prism_aspects(&wall_mesh);
     (wall_mesh.prisms.len(), solid_iterations, wall_iterations)
 }
 
 #[test]
-fn octree_bracket_iterations_are_measured() {
-    let (prisms, solid, wall) = bracket_result(Mesher::Octree);
-    eprintln!("octree bracket: {prisms} prisms, solid {solid}, wall {wall}");
-    assert!(solid > 0 && wall > 0);
-}
-
-#[test]
 fn delaunay_bracket_multigrid_is_measured() {
-    let (prisms, solid, wall) = bracket_result(Mesher::Delaunay);
+    let (prisms, solid, wall) = bracket_result();
     eprintln!("Delaunay bracket: {prisms} prisms, solid {solid}, wall {wall}");
     assert!(prisms > 0);
     assert!(solid > 0 && wall > 0);
