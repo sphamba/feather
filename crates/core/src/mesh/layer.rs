@@ -296,6 +296,56 @@ fn linear_tet_valid(points: [Point; 4], angle_limit: f64) -> bool {
         .all(|angle| angle >= angle_limit && angle <= 180.0 - angle_limit)
 }
 
+/// Splits a prism with the matching face diagonals of docs/wall-prisms.md section 3.3.
+fn split_prism(nodes: &[Point], prism: &[u32; 6]) -> Vec<[u32; 4]> {
+    let mut allowed = [[false; 6]; 6];
+    for &[a, b] in &PRISM_EDGES {
+        allowed[a][b] = true;
+        allowed[b][a] = true;
+    }
+    for i in 0..3 {
+        let next = (i + 1) % 3;
+        let quad = [i, next, 3 + next, 3 + i];
+        let smallest = (0..4).min_by_key(|&corner| prism[quad[corner]]).unwrap();
+        let (a, b) = (quad[smallest], quad[(smallest + 2) % 4]);
+        allowed[a][b] = true;
+        allowed[b][a] = true;
+    }
+    let points = |tet: [usize; 4]| tet.map(|i| nodes[prism[i] as usize]);
+    let mut candidates = Vec::new();
+    for a in 0..3 {
+        for b in a + 1..4 {
+            for c in b + 1..5 {
+                for d in c + 1..6 {
+                    let local = [a, b, c, d];
+                    if ![[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]
+                        .into_iter()
+                        .all(|[i, j]| allowed[local[i]][local[j]])
+                    {
+                        continue;
+                    }
+                    let mut tet = local.map(|i| prism[i]);
+                    let mut tet_volume = volume(points(local));
+                    if (0..4).any(|i| (i + 1..4).any(|j| tet[i] == tet[j])) {
+                        tet_volume = 0.0;
+                    }
+                    if tet_volume < 0.0 {
+                        tet.swap(1, 2);
+                        tet_volume = -tet_volume;
+                    }
+                    candidates.push((tet, tet_volume));
+                }
+            }
+        }
+    }
+    assert_eq!(candidates.len(), 3, "a valid prism has a three-tet split");
+    candidates
+        .into_iter()
+        .filter(|(_, volume)| *volume > 0.0)
+        .map(|(tet, _)| tet)
+        .collect()
+}
+
 fn relaxed_nodes(
     base: &[Point],
     original_count: usize,
@@ -332,7 +382,7 @@ fn relaxed_nodes(
     nodes
 }
 
-/// Inserts one inward prism layer using docs/wall-prisms.md sections 2.2 and 3.1.
+/// Inserts one inward wall layer using docs/wall-prisms.md sections 2.2, 3.1 and 3.3.
 pub fn layer(
     mesh: &TetMesh,
     geometry: &Geometry,
@@ -359,7 +409,7 @@ pub fn layer(
             }
         }
     }
-    let linear_prisms: Vec<[u32; 6]> = source_faces
+    let mut linear_prisms: Vec<[u32; 6]> = source_faces
         .iter()
         .map(|face| {
             let [a, b, c] = *face;
@@ -373,14 +423,34 @@ pub fn layer(
             ]
         })
         .collect();
-    let directions = directions(mesh, geometry, bvh, &outer);
-    if let Some(i) = (0..original_count)
-        .find(|&i| outer[i] != u32::MAX && dot(directions[i], directions[i]) == 0.0)
-    {
-        return Err(LayerError {
-            position: mesh.nodes[i],
-        });
+    let mut vertex_faces = vec![Vec::new(); original_count];
+    for (face, prism) in linear_prisms.iter().enumerate() {
+        for &node in &prism[3..] {
+            vertex_faces[node as usize].push(face);
+        }
     }
+    let mut face_components = vec![usize::MAX; linear_prisms.len()];
+    let mut component = 0;
+    for start in 0..linear_prisms.len() {
+        if face_components[start] != usize::MAX {
+            continue;
+        }
+        let mut stack = vec![start];
+        face_components[start] = component;
+        while let Some(face) = stack.pop() {
+            for &node in &linear_prisms[face][3..] {
+                for &next in &vertex_faces[node as usize] {
+                    if face_components[next] == usize::MAX {
+                        face_components[next] = component;
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+        component += 1;
+    }
+    let mut fallback_components = vec![false; component];
+    let directions = directions(mesh, geometry, bvh, &outer);
     let mut neighbour_sets = vec![BTreeSet::new(); original_count];
     for tet in &mesh.tets {
         for &[a, b] in &TET_EDGES {
@@ -430,8 +500,10 @@ pub fn layer(
                 }
             }
         }
-        for prism in &linear_prisms {
-            if valid_prism(&linear_prism_points(&nodes, prism), None) {
+        for (face, prism) in linear_prisms.iter().enumerate() {
+            if fallback_components[face_components[face]]
+                || valid_prism(&linear_prism_points(&nodes, prism), None)
+            {
                 continue;
             }
             failure_position.get_or_insert(nodes[prism[0] as usize]);
@@ -452,15 +524,28 @@ pub fn layer(
                 *height *= 0.7;
             }
         }
-        if let Some(i) = (0..original_count).find(|&i| outer[i] != u32::MAX && heights[i] < minimum)
-        {
-            return Err(LayerError {
-                position: mesh.nodes[i],
-            });
+        for i in 0..original_count {
+            if outer[i] != u32::MAX && heights[i] < minimum {
+                for &face in &vertex_faces[i] {
+                    fallback_components[face_components[face]] = true;
+                }
+                heights[i] = 0.0;
+                locks[i] = mesh.locks[i];
+            }
         }
     };
 
-    let raw_tets: Vec<bool> = mesh
+    for (face, prism) in linear_prisms.iter_mut().enumerate() {
+        if fallback_components[face_components[face]] {
+            for i in 0..3 {
+                if heights[prism[3 + i] as usize] == 0.0 {
+                    prism[i] = prism[3 + i];
+                }
+            }
+        }
+    }
+
+    let mut raw_tets: Vec<bool> = mesh
         .tets
         .iter()
         .map(|tet| {
@@ -469,11 +554,18 @@ pub fn layer(
             bvh.closest(&geometry.mesh, centroid).0 < thickness
         })
         .collect();
+    let mut linear_tets = mesh.tets.clone();
+    for (face, prism) in linear_prisms.iter().enumerate() {
+        if fallback_components[face_components[face]] {
+            let layer_tets = split_prism(&nodes, prism);
+            raw_tets.extend(layer_tets.iter().map(|_| true));
+            linear_tets.extend(layer_tets);
+        }
+    }
 
     let mut nodes = nodes;
     let mut edge_nodes = BTreeMap::new();
-    let tets: Vec<[u32; 10]> = mesh
-        .tets
+    let tets: Vec<[u32; 10]> = linear_tets
         .iter()
         .map(|source| {
             let mut tet = [0; 10];
@@ -492,7 +584,9 @@ pub fn layer(
         .collect();
     let prisms: Vec<[u32; 15]> = linear_prisms
         .iter()
-        .map(|source| {
+        .enumerate()
+        .filter(|(face, _)| !fallback_components[face_components[*face]])
+        .map(|(_, source)| {
             let mut prism = [0; 15];
             prism[..6].copy_from_slice(source);
             for (local, &[a, b]) in PRISM_EDGES.iter().enumerate() {
@@ -518,7 +612,7 @@ pub fn layer(
         }
     }
     for (&(a, b), &node) in &edge_nodes {
-        if a as usize >= original_count && b as usize >= original_count {
+        if boundary_faces.contains_key(&(a, b)) {
             locks[node as usize] = middle_lock(&locks, geometry, &boundary_faces, a, b);
         }
     }
@@ -546,7 +640,7 @@ pub fn layer(
     let straight = nodes.clone();
     let outer_middle: Vec<u32> = edge_nodes
         .iter()
-        .filter(|((a, b), _)| *a as usize >= original_count && *b as usize >= original_count)
+        .filter(|(edge, _)| boundary_faces.contains_key(*edge))
         .map(|(_, &node)| node)
         .collect();
     let candidates = crate::par::map_reduce(
@@ -577,7 +671,12 @@ pub fn layer(
             continue;
         };
         nodes[node as usize] = candidate;
-        let valid = incident_prisms[node as usize].iter().all(|&i| {
+        let valid = incident_tets[node as usize].iter().all(|&i| {
+            valid_tet(
+                &tets[i].map(|node| nodes[node as usize]),
+                Some(&tet_references[i]),
+            )
+        }) && incident_prisms[node as usize].iter().all(|&i| {
             valid_prism(
                 &prism_points(&nodes, &prisms[i]),
                 Some(&prism_references[i]),
@@ -589,14 +688,14 @@ pub fn layer(
         }
     }
     let mut converted_inner = BTreeSet::new();
-    for prism in &prisms {
+    for prism in &linear_prisms {
         for i in 0..3 {
-            let inner = prism[9 + i] as usize;
+            let next = (i + 1) % 3;
+            let inner = edge_nodes[&edge_key(prism[3 + i], prism[3 + next])] as usize;
             if !converted_inner.insert(inner) {
                 continue;
             }
-            let outer_middle = prism[6 + i] as usize;
-            let next = (i + 1) % 3;
+            let outer_middle = edge_nodes[&edge_key(prism[i], prism[next])] as usize;
             let offset_a = sub(nodes[prism[3 + i] as usize], nodes[prism[i] as usize]);
             let offset_b = sub(nodes[prism[3 + next] as usize], nodes[prism[next] as usize]);
             let candidate =
@@ -622,6 +721,14 @@ pub fn layer(
     }
 
     let mut warnings = mesh.warnings.clone();
+    for (component, &fallback) in fallback_components.iter().enumerate() {
+        if fallback {
+            warnings.push(format!(
+                "Surface component {} uses the tet layer fallback because the prism layer cannot reach the minimum thickness.",
+                component + 1
+            ));
+        }
+    }
     if rejected * 100 > edge_nodes.len() {
         warnings.push(format!(
             "{rejected} of {} mid-edge nodes stayed straight. The wall surface can be inaccurate.",
@@ -650,18 +757,60 @@ pub fn layer(
             core_volume += cell_volume;
         }
     }
-    let faces = linear_prisms
+    let faces: Vec<[u32; 6]> = linear_prisms
         .iter()
-        .zip(&prisms)
-        .map(|(source, prism)| {
+        .map(|source| {
             [
-                source[0], source[1], source[2], prism[6], prism[7], prism[8],
+                source[0],
+                source[1],
+                source[2],
+                edge_nodes[&edge_key(source[0], source[1])],
+                edge_nodes[&edge_key(source[1], source[2])],
+                edge_nodes[&edge_key(source[2], source[0])],
             ]
         })
         .collect();
+    let mut used = vec![false; nodes.len()];
+    for tet in &tets {
+        for &node in tet {
+            used[node as usize] = true;
+        }
+    }
+    for prism in &prisms {
+        for &node in prism {
+            used[node as usize] = true;
+        }
+    }
+    for face in &faces {
+        for &node in face {
+            used[node as usize] = true;
+        }
+    }
+    let mut remap = vec![u32::MAX; nodes.len()];
+    let mut compact_nodes = Vec::with_capacity(nodes.len());
+    let mut compact_locks = Vec::with_capacity(locks.len());
+    for (old, (&point, &lock)) in nodes.iter().zip(&locks).enumerate() {
+        if used[old] {
+            remap[old] = compact_nodes.len() as u32;
+            compact_nodes.push(point);
+            compact_locks.push(lock);
+        }
+    }
+    let tets: Vec<[u32; 10]> = tets
+        .into_iter()
+        .map(|tet| tet.map(|node| remap[node as usize]))
+        .collect();
+    let prisms: Vec<[u32; 15]> = prisms
+        .into_iter()
+        .map(|prism| prism.map(|node| remap[node as usize]))
+        .collect();
+    let faces: Vec<[u32; 6]> = faces
+        .into_iter()
+        .map(|face| face.map(|node| remap[node as usize]))
+        .collect();
     Ok(LayerMesh {
-        nodes,
-        locks,
+        nodes: compact_nodes,
+        locks: compact_locks,
         tets,
         prisms,
         raw_tets,
@@ -671,4 +820,36 @@ pub fn layer(
         core_volume,
         warnings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{split_prism, volume};
+
+    #[test]
+    fn prism_split_preserves_volume_and_drops_collapsed_tets() {
+        let nodes = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [1.0, 0.0, -1.0],
+            [0.0, 1.0, -1.0],
+        ];
+        let tets = split_prism(&nodes, &[5, 4, 3, 2, 1, 0]);
+        assert_eq!(tets.len(), 3, "{tets:?}");
+        let split_volume = tets
+            .into_iter()
+            .map(|tet| volume(tet.map(|node| nodes[node as usize])))
+            .sum::<f64>();
+        assert!((split_volume - 3.0).abs() < 1e-12);
+
+        let collapsed = split_prism(&nodes, &[2, 4, 3, 2, 1, 0]);
+        assert_eq!(collapsed.len(), 2);
+        for tet in collapsed {
+            for i in 0..4 {
+                assert!((i + 1..4).all(|j| tet[i] != tet[j]));
+            }
+        }
+    }
 }

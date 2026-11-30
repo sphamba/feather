@@ -8,7 +8,7 @@ use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::layer::{LayerMesh, layer};
 use feather_core::mesh::tet10::tet10;
-use feather_core::mesh::{Params, Point, TetMesh, mesh};
+use feather_core::mesh::{Params, Point, TetMesh, boundary_triangles, mesh};
 use feather_core::stl::{Mesh, parse};
 
 const TET_NATURAL_NODES: [[f64; 3]; 10] = [
@@ -110,8 +110,8 @@ fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMe
         "{name}: {total} + 0 != {part_volume}"
     );
     assert!(mixed.core_volume >= 0.0 && mixed.wall_volume >= 0.0);
-    assert_eq!(mixed.prisms.len(), linear.boundary_face_ids.len());
-    assert_eq!(mixed.faces.len(), mixed.prisms.len());
+    assert!(mixed.prisms.len() <= linear.boundary_face_ids.len());
+    assert_eq!(mixed.faces.len(), linear.boundary_face_ids.len());
     assert_eq!(mixed.face_ids, linear.boundary_face_ids);
     assert_eq!(mixed.raw_tets.len(), mixed.tets.len());
 
@@ -240,6 +240,72 @@ fn thin_plate_layer_is_conforming() {
         include_bytes!("../../../assets/thin_plate.stl"),
         0.1,
     );
+}
+
+#[test]
+fn thin_component_uses_tets_and_other_component_keeps_prisms() {
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    for (x, width, thickness) in [(0.0, 0.5, 0.02), (4.0, 2.0, 2.0)] {
+        let first = vertices.len() as u32;
+        vertices.extend([
+            [x, 0.0, 0.0],
+            [x + width, 0.0, 0.0],
+            [x + width, width, 0.0],
+            [x, width, 0.0],
+            [x, 0.0, thickness],
+            [x + width, 0.0, thickness],
+            [x + width, width, thickness],
+            [x, width, thickness],
+        ]);
+        triangles.extend(
+            [
+                [0, 2, 1],
+                [0, 3, 2],
+                [4, 5, 6],
+                [4, 6, 7],
+                [0, 1, 5],
+                [0, 5, 4],
+                [1, 2, 6],
+                [1, 6, 5],
+                [2, 3, 7],
+                [2, 7, 6],
+                [3, 0, 4],
+                [3, 4, 7],
+            ]
+            .map(|face| face.map(|node| first + node)),
+        );
+    }
+    let geometry = Geometry::from_mesh(Mesh {
+        vertices,
+        triangles,
+    });
+    let bvh = Bvh::new(&geometry.mesh);
+    let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
+    let mixed = layer(&linear, &geometry, &bvh, 0.4).expect("tet layer fallback");
+    check_mesh("thin component", &geometry, &linear, &mixed);
+    let thick_prisms = boundary_triangles(&linear.tets)
+        .iter()
+        .filter(|face| {
+            face.iter()
+                .map(|&node| linear.nodes[node as usize][0])
+                .sum::<f64>()
+                > 9.0
+        })
+        .count();
+    assert_eq!(mixed.prisms.len(), thick_prisms);
+    assert!(thick_prisms > 0);
+    assert_eq!(
+        mixed
+            .warnings
+            .iter()
+            .filter(|warning| warning.contains("tet layer fallback"))
+            .count(),
+        1
+    );
+    assert!(mixed.warnings.iter().any(|warning| {
+        warning.contains("Surface component") && warning.contains("tet layer fallback")
+    }));
 }
 
 #[test]
