@@ -61,8 +61,9 @@ pub fn tet10_gradients(positions: &[[f64; 3]; 10], natural: [f64; 3]) -> ([[f64;
     (gradients, det_j)
 }
 
-pub fn tet10_b(gradients: &[[f64; 3]; 10]) -> [[f64; 30]; 6] {
-    let mut b = [[0.0; 30]; 6];
+pub fn strain_displacement<const DOF: usize>(gradients: &[[f64; 3]]) -> [[f64; DOF]; 6] {
+    assert_eq!(gradients.len() * 3, DOF);
+    let mut b = [[0.0; DOF]; 6];
     for (node, &[x, y, z]) in gradients.iter().enumerate() {
         let column = 3 * node;
         b[0][column] = x;
@@ -76,6 +77,10 @@ pub fn tet10_b(gradients: &[[f64; 3]; 10]) -> [[f64; 30]; 6] {
         b[5][column + 1] = x;
     }
     b
+}
+
+pub fn tet10_b(gradients: &[[f64; 3]; 10]) -> [[f64; 30]; 6] {
+    strain_displacement::<30>(gradients)
 }
 
 pub fn tet10_stiffness(positions: &[[f64; 3]; 10], d: &[[f64; 6]; 6]) -> [[f64; 30]; 30] {
