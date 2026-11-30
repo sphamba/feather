@@ -31,11 +31,11 @@ pub struct Tet10Mesh {
     pub warnings: Vec<String>,
 }
 
-fn midpoint(a: Point, b: Point) -> Point {
+pub(crate) fn midpoint(a: Point, b: Point) -> Point {
     [0, 1, 2].map(|k| 0.5 * (a[k] + b[k]))
 }
 
-fn edge_key(a: u32, b: u32) -> (u32, u32) {
+pub(crate) fn edge_key(a: u32, b: u32) -> (u32, u32) {
     (a.min(b), a.max(b))
 }
 
@@ -57,14 +57,14 @@ fn on_edge(geometry: &Geometry, lock: Lock, edge: u32) -> bool {
     points.first() == Some(&point) || points.last() == Some(&point)
 }
 
-fn middle_lock(
-    mesh: &TetMesh,
+pub(crate) fn middle_lock(
+    locks: &[Lock],
     geometry: &Geometry,
     boundary_faces: &BTreeMap<(u32, u32), BTreeSet<u32>>,
     a: u32,
     b: u32,
 ) -> Lock {
-    let (la, lb) = (mesh.locks[a as usize], mesh.locks[b as usize]);
+    let (la, lb) = (locks[a as usize], locks[b as usize]);
     if let (Lock::Face(f), Lock::Face(g)) = (la, lb)
         && f == g
     {
@@ -83,7 +83,7 @@ fn middle_lock(
     Lock::Free
 }
 
-fn det_j_samples(points: &[Point; 10]) -> [f64; 14] {
+pub(crate) fn det_j_samples(points: &[Point; 10]) -> [f64; 14] {
     let mut values = [0.0; 14];
     for (value, &natural) in values[..4].iter_mut().zip(&TET10_POINTS) {
         *value = tet10_det_j(points, natural);
@@ -138,7 +138,7 @@ pub fn tet10(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh) -> Tet10Mesh {
         }
     }
     for (&(a, b), &node) in &edge_nodes {
-        locks[node as usize] = middle_lock(mesh, geometry, &boundary_faces, a, b);
+        locks[node as usize] = middle_lock(&mesh.locks, geometry, &boundary_faces, a, b);
     }
 
     let mut incident = vec![Vec::new(); nodes.len()];

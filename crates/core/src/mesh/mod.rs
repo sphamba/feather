@@ -2,6 +2,7 @@ pub mod delaunay;
 pub mod delaunay_mesher;
 pub mod features;
 pub mod lattice;
+pub mod layer;
 pub mod octree;
 pub mod quality;
 pub mod recover;
