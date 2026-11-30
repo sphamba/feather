@@ -1,8 +1,9 @@
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::element::inv3;
-use crate::par::map_reduce;
+use crate::par::{ColoredPtr, map_reduce};
 
 use super::log_progress;
 
@@ -167,6 +168,12 @@ pub trait Preconditioner {
     fn apply(&mut self, r: &[f64], z: &mut [f64]);
 }
 
+impl<T: Preconditioner + ?Sized> Preconditioner for Box<T> {
+    fn apply(&mut self, r: &[f64], z: &mut [f64]) {
+        self.as_mut().apply(r, z);
+    }
+}
+
 pub struct BlockJacobi {
     projectors: Vec<[[f64; 3]; 3]>,
     inverses: Vec<[[f64; 3]; 3]>,
@@ -253,6 +260,209 @@ impl Preconditioner for BlockJacobi {
                     }
                 }
             }
+        });
+    }
+}
+
+pub struct ColumnJacobi {
+    projectors: Vec<[[f64; 3]; 3]>,
+    block_offsets: Vec<usize>,
+    block_nodes: Vec<u32>,
+    inverse_offsets: Vec<usize>,
+    inverse_values: Vec<f64>,
+}
+
+fn invert_dense(mut a: Vec<f64>, n: usize) -> Result<Vec<f64>, String> {
+    let mut inverse = vec![0.0; n * n];
+    for (i, row) in inverse.chunks_mut(n).enumerate() {
+        row[i] = 1.0;
+    }
+    for column in 0..n {
+        let pivot = (column..n)
+            .max_by(|&row, &other| {
+                a[n * row + column]
+                    .abs()
+                    .total_cmp(&a[n * other + column].abs())
+            })
+            .unwrap();
+        if a[n * pivot + column] == 0.0 {
+            return Err(MOVEMENT_ERROR.to_string());
+        }
+        if pivot != column {
+            for j in 0..n {
+                a.swap(n * column + j, n * pivot + j);
+                inverse.swap(n * column + j, n * pivot + j);
+            }
+        }
+        let diagonal = a[n * column + column];
+        for row in column + 1..n {
+            a[n * row + column] /= diagonal;
+            let factor = a[n * row + column];
+            for j in column + 1..n {
+                a[n * row + j] -= factor * a[n * column + j];
+            }
+            for j in 0..n {
+                inverse[n * row + j] -= factor * inverse[n * column + j];
+            }
+        }
+    }
+    for row in (0..n).rev() {
+        for column in 0..n {
+            let mut value = inverse[n * row + column];
+            for k in row + 1..n {
+                value -= a[n * row + k] * inverse[n * k + column];
+            }
+            inverse[n * row + column] = value / a[n * row + row];
+        }
+    }
+    if !inverse.iter().all(|value| value.is_finite()) {
+        return Err(MOVEMENT_ERROR.to_string());
+    }
+    Ok(inverse)
+}
+
+impl ColumnJacobi {
+    pub fn new(
+        matrix: &BsrMatrix,
+        projectors: &[[[f64; 3]; 3]],
+        prisms: &[[u32; 15]],
+        quadratic: bool,
+    ) -> Result<Self, String> {
+        if projectors.len() != matrix.n_nodes() {
+            return Err("Invalid solver input dimensions.".to_string());
+        }
+        let mut unique = BTreeSet::new();
+        for prism in prisms {
+            for i in 0..3 {
+                let mut corner = vec![prism[i], prism[i + 3]];
+                if quadratic {
+                    corner.push(prism[i + 12]);
+                }
+                corner.sort_unstable();
+                unique.insert(corner);
+                if quadratic {
+                    let mut middle = vec![prism[i + 6], prism[i + 9]];
+                    middle.sort_unstable();
+                    unique.insert(middle);
+                }
+            }
+        }
+        let blocks: Vec<Vec<u32>> = unique.into_iter().collect();
+        let mut grouped = vec![false; matrix.n_nodes()];
+        for node in blocks.iter().flatten() {
+            assert!(!grouped[*node as usize]);
+            grouped[*node as usize] = true;
+        }
+        let mut block_offsets = vec![0];
+        let mut block_nodes = Vec::new();
+        let mut inverse_offsets = vec![0];
+        for block in blocks {
+            inverse_offsets.push(inverse_offsets.last().unwrap() + (3 * block.len()).pow(2));
+            block_nodes.extend(block);
+            block_offsets.push(block_nodes.len());
+        }
+        for node in (0..matrix.n_nodes() as u32).filter(|node| !grouped[*node as usize]) {
+            inverse_offsets.push(inverse_offsets.last().unwrap() + 9);
+            block_nodes.push(node);
+            block_offsets.push(block_nodes.len());
+        }
+        let inverse_values = map_reduce(
+            block_offsets.len() - 1,
+            VECTOR_CHUNK,
+            |range| {
+                let mut values =
+                    Vec::with_capacity(inverse_offsets[range.end] - inverse_offsets[range.start]);
+                for block_index in range {
+                    let block =
+                        &block_nodes[block_offsets[block_index]..block_offsets[block_index + 1]];
+                    let n = 3 * block.len();
+                    let mut dense = vec![0.0; n * n];
+                    for (local_row, &row_node) in block.iter().enumerate() {
+                        let row_node = row_node as usize;
+                        let p = &projectors[row_node];
+                        for (local_column, &column_node) in block.iter().enumerate() {
+                            let column_node = column_node as usize;
+                            let q = &projectors[column_node];
+                            let k = matrix.block(row_node, column_node).ok_or_else(|| {
+                                "The column block is not in the stiffness pattern.".to_string()
+                            })?;
+                            for i in 0..3 {
+                                for j in 0..3 {
+                                    let mut value = 0.0;
+                                    for a in 0..3 {
+                                        for b in 0..3 {
+                                            value += p[i][a] * k[a][b] * q[b][j];
+                                        }
+                                    }
+                                    if local_row == local_column {
+                                        value += f64::from(i == j) - p[i][j];
+                                    }
+                                    dense[n * (3 * local_row + i) + 3 * local_column + j] = value;
+                                }
+                            }
+                        }
+                    }
+                    values.extend(invert_dense(dense, n)?);
+                }
+                Ok::<Vec<f64>, String>(values)
+            },
+            |a, b| match (a, b) {
+                (Ok(mut a), Ok(mut b)) => {
+                    a.append(&mut b);
+                    Ok(a)
+                }
+                (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+            },
+        )
+        .unwrap_or_else(|| Ok(Vec::new()))?;
+        Ok(Self {
+            projectors: projectors.to_vec(),
+            block_offsets,
+            block_nodes,
+            inverse_offsets,
+            inverse_values,
+        })
+    }
+}
+
+impl Preconditioner for ColumnJacobi {
+    fn apply(&mut self, r: &[f64], z: &mut [f64]) {
+        let output = ColoredPtr::from_slice(z);
+        timed(TimingKernel::VectorOps, || {
+            crate::par::for_chunks(self.block_offsets.len() - 1, VECTOR_CHUNK, |range| {
+                for block_index in range {
+                    let block = &self.block_nodes
+                        [self.block_offsets[block_index]..self.block_offsets[block_index + 1]];
+                    let inverse = &self.inverse_values
+                        [self.inverse_offsets[block_index]..self.inverse_offsets[block_index + 1]];
+                    let n = 3 * block.len();
+                    for (local_row, &node) in block.iter().enumerate() {
+                        let mut local = [0.0; 3];
+                        for i in 0..3 {
+                            for local_column in 0..block.len() {
+                                for j in 0..3 {
+                                    local[i] += inverse
+                                        [n * (3 * local_row + i) + 3 * local_column + j]
+                                        * r[3 * block[local_column] as usize + j];
+                                }
+                            }
+                        }
+                        let node = node as usize;
+                        for i in 0..3 {
+                            let mut value = local[i];
+                            if self.projectors[node] != IDENTITY_BLOCK {
+                                value =
+                                    (0..3).map(|j| self.projectors[node][i][j] * local[j]).sum();
+                            }
+                            // SAFETY: Groups are disjoint and cover the output. Each
+                            // worker writes only nodes in its contiguous group range.
+                            unsafe {
+                                *output.add(3 * node + i) = value;
+                            }
+                        }
+                    }
+                }
+            });
         });
     }
 }
@@ -641,6 +851,30 @@ mod tests {
         }
     }
 
+    fn make_diagonally_dominant(matrix: &mut BsrMatrix) {
+        for row in 0..matrix.n_nodes() {
+            for block in matrix.row_offsets[row]..matrix.row_offsets[row + 1] {
+                let column = matrix.columns[block];
+                matrix.values[block] = std::array::from_fn(|i| {
+                    std::array::from_fn(|j| {
+                        if row == column && i == j {
+                            (3 * matrix.n_nodes()) as f64
+                        } else {
+                            0.01
+                        }
+                    })
+                });
+            }
+        }
+    }
+
+    fn one_prism_matrix() -> (BsrMatrix, [u32; 15]) {
+        let prism = std::array::from_fn(|node| node as u32);
+        let mut matrix = BsrMatrix::mixed_pattern(16, &[prism], &[[15]]);
+        make_diagonally_dominant(&mut matrix);
+        (matrix, prism)
+    }
+
     fn dense_cholesky(a: [[f64; 6]; 6], b: [f64; 6]) -> [f64; 6] {
         let mut l = [[0.0; 6]; 6];
         for i in 0..6 {
@@ -674,6 +908,131 @@ mod tests {
             x[i] = value / l[i][i];
         }
         x
+    }
+
+    #[test]
+    fn dense_inverse_uses_pivoting() {
+        let n = 3;
+        let a = vec![0.0, 2.0, 1.0, 1.0, -2.0, -3.0, 2.0, 3.0, 1.0];
+        let inverse = invert_dense(a.clone(), n).unwrap();
+        for row in 0..n {
+            for column in 0..n {
+                let value: f64 = (0..n)
+                    .map(|k| a[n * row + k] * inverse[n * k + column])
+                    .sum();
+                assert!((value - f64::from(row == column)).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn column_blocks_cover_one_penta15() {
+        let (matrix, prisms) = one_prism_matrix();
+        let preconditioner = ColumnJacobi::new(&matrix, &[IDENTITY; 16], &[prisms], true).unwrap();
+        let mut coverage = [0; 16];
+        for &node in &preconditioner.block_nodes {
+            coverage[node as usize] += 1;
+        }
+        assert_eq!(coverage, [1; 16]);
+        let dimensions: Vec<_> = preconditioner
+            .block_offsets
+            .windows(2)
+            .map(|offsets| 3 * (offsets[1] - offsets[0]))
+            .collect();
+        assert_eq!(dimensions, [9, 9, 9, 6, 6, 6, 3]);
+        let inverse_dimensions: Vec<_> = preconditioner
+            .inverse_offsets
+            .windows(2)
+            .map(|offsets| offsets[1] - offsets[0])
+            .collect();
+        assert_eq!(inverse_dimensions, [81, 81, 81, 36, 36, 36, 9]);
+    }
+
+    #[test]
+    fn column_block_apply_matches_a_dense_projected_solve() {
+        for mode in 0..3 {
+            let (matrix, prism) = one_prism_matrix();
+            let mut projectors = [IDENTITY; 16];
+            let mut rhs: Vec<f64> = (0..48)
+                .map(|i| ((13 * i + 7) % 19) as f64 / 7.0 - 1.0)
+                .collect();
+            match mode {
+                1 => {
+                    projectors[0] = [[0.0; 3]; 3];
+                    rhs[..3].fill(0.0);
+                }
+                2 => {
+                    projectors[4] = IDENTITY;
+                    projectors[4][1].fill(0.0);
+                    rhs[13] = 0.0;
+                }
+                _ => {}
+            }
+            let mut preconditioner =
+                ColumnJacobi::new(&matrix, &projectors, &[prism], true).unwrap();
+            let mut owner = [0; 16];
+            for (block, nodes) in preconditioner.block_offsets.windows(2).enumerate() {
+                for &node in &preconditioner.block_nodes[nodes[0]..nodes[1]] {
+                    owner[node as usize] = block;
+                }
+            }
+            let (mut block_matrix, _) = one_prism_matrix();
+            for row in 0..16 {
+                for entry in block_matrix.row_offsets[row]..block_matrix.row_offsets[row + 1] {
+                    if owner[row] != owner[block_matrix.columns[entry]] {
+                        block_matrix.values[entry] = [[0.0; 3]; 3];
+                    }
+                }
+            }
+            let expected = dense_solve(&block_matrix, &rhs, &projectors).unwrap();
+            let mut actual = vec![0.0; 48];
+            preconditioner.apply(&rhs, &mut actual);
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert!((actual - expected).abs() < 1e-9, "{actual} != {expected}");
+            }
+        }
+    }
+
+    #[cfg(feature = "threads")]
+    #[test]
+    fn column_jacobi_is_identical_with_one_two_four_and_eight_threads() {
+        const PRISM_COUNT: usize = 6667;
+        let prisms: Vec<[u32; 15]> = (0..PRISM_COUNT)
+            .map(|index| {
+                let mut prism = [0; 15];
+                for (local, node) in prism[..6].iter_mut().enumerate() {
+                    *node = (6 * index + local) as u32;
+                }
+                prism
+            })
+            .collect();
+        let pairs: Vec<_> = prisms
+            .iter()
+            .flat_map(|prism| (0..3).map(|i| [prism[i], prism[i + 3]]))
+            .collect();
+        let mut matrix = BsrMatrix::pattern(6 * PRISM_COUNT, &pairs);
+        make_diagonally_dominant(&mut matrix);
+        let projectors = vec![IDENTITY; 6 * PRISM_COUNT];
+        let input: Vec<_> = (0..3 * matrix.n_nodes())
+            .map(|i| (i % 101) as f64 / 17.0 - 2.0)
+            .collect();
+        let run = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| {
+                    let mut preconditioner =
+                        ColumnJacobi::new(&matrix, &projectors, &prisms, false).unwrap();
+                    let mut output = vec![0.0; input.len()];
+                    preconditioner.apply(&input, &mut output);
+                    (preconditioner.inverse_values, output)
+                })
+        };
+        let serial = run(1);
+        for threads in [2, 4, 8] {
+            assert_eq!(run(threads), serial);
+        }
     }
 
     #[test]

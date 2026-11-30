@@ -2,8 +2,8 @@ use crate::fem::assembly::BsrMatrix;
 use crate::par::map_reduce;
 use crate::solver::chebyshev::{Chebyshev, lambda_max};
 use crate::solver::pcg::{
-    BlockJacobi, DOF_CHUNK, IDENTITY_BLOCK, MOVEMENT_ERROR, Preconditioner, VECTOR_CHUNK, dot,
-    for_chunks_mut, for_chunks_mut2, project_in_place, timed_duration,
+    BlockJacobi, ColumnJacobi, DOF_CHUNK, IDENTITY_BLOCK, MOVEMENT_ERROR, Preconditioner,
+    VECTOR_CHUNK, dot, for_chunks_mut, for_chunks_mut2, project_in_place, timed_duration,
 };
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
@@ -305,7 +305,7 @@ pub struct Multigrid<'a> {
     matrix: &'a BsrMatrix,
     transfer: Transfer,
     coarse: BsrMatrix,
-    coarse_jacobi: BlockJacobi,
+    coarse_jacobi: Box<dyn Preconditioner>,
     smoother: Chebyshev,
     projectors: Vec<Block>,
     fine_residual: Vec<f64>,
@@ -349,9 +349,22 @@ impl<'a> Multigrid<'a> {
         let coarse = transfer.coarse_matrix(matrix);
         #[cfg(not(target_arch = "wasm32"))]
         let coarse_matrix_time = coarse_matrix_started.elapsed();
-        let coarse_jacobi = BlockJacobi::new(&coarse, &projectors[..n_corners])?;
-        let mut fine_jacobi = BlockJacobi::new(matrix, projectors)?;
-        let lambda = lambda_max(matrix, &mut fine_jacobi, projectors);
+        let coarse_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() {
+            Box::new(BlockJacobi::new(&coarse, &projectors[..n_corners])?)
+        } else {
+            Box::new(ColumnJacobi::new(
+                &coarse,
+                &projectors[..n_corners],
+                prisms,
+                false,
+            )?)
+        };
+        let mut fine_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() {
+            Box::new(BlockJacobi::new(matrix, projectors)?)
+        } else {
+            Box::new(ColumnJacobi::new(matrix, projectors, prisms, true)?)
+        };
+        let lambda = lambda_max(matrix, fine_jacobi.as_mut(), projectors);
         if lambda <= 0.0 || !lambda.is_finite() {
             return Err(MOVEMENT_ERROR.to_string());
         }

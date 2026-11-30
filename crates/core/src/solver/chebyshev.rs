@@ -1,6 +1,8 @@
 use crate::fem::assembly::BsrMatrix;
+#[cfg(test)]
+use crate::solver::pcg::{BlockJacobi, ColumnJacobi};
 use crate::solver::pcg::{
-    BlockJacobi, Preconditioner, TimingKernel, VECTOR_CHUNK, dot, for_chunks_mut, for_chunks_mut2,
+    Preconditioner, TimingKernel, VECTOR_CHUNK, dot, for_chunks_mut, for_chunks_mut2,
     project_in_place, timed,
 };
 
@@ -132,7 +134,7 @@ pub struct Chebyshev {
     pub degree: usize,
     pub low: f64,
     pub high: f64,
-    preconditioner: BlockJacobi,
+    preconditioner: Box<dyn Preconditioner>,
     projectors: Vec<[[f64; 3]; 3]>,
     residual: Vec<f64>,
     scaled_residual: Vec<f64>,
@@ -144,7 +146,7 @@ impl Chebyshev {
     pub fn new(
         matrix: &BsrMatrix,
         projectors: &[[[f64; 3]; 3]],
-        preconditioner: BlockJacobi,
+        preconditioner: impl Preconditioner + 'static,
         degree: usize,
         low: f64,
         high: f64,
@@ -156,7 +158,7 @@ impl Chebyshev {
             degree,
             low,
             high,
-            preconditioner,
+            preconditioner: Box::new(preconditioner),
             projectors: projectors.to_vec(),
             residual: vec![0.0; n_dof],
             scaled_residual: vec![0.0; n_dof],
@@ -250,6 +252,110 @@ mod tests {
                 [[3.5, 0.3, 0.1], [0.3, 3.2, -0.6], [0.1, -0.6, 2.8]],
             ],
         }
+    }
+
+    fn column_matrix() -> (BsrMatrix, [u32; 15]) {
+        let prism = [0, 1, 2, 3, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut matrix = BsrMatrix::pattern(6, &[[0, 1, 2, 3, 4, 5]]);
+        for row in 0..6 {
+            for block in matrix.row_offsets[row]..matrix.row_offsets[row + 1] {
+                let column = matrix.columns[block];
+                matrix.values[block] = std::array::from_fn(|i| {
+                    std::array::from_fn(|j| if row == column && i == j { 6.0 } else { 0.01 })
+                });
+            }
+        }
+        (matrix, prism)
+    }
+
+    fn column_dense_largest_eigenvalue(
+        matrix: &BsrMatrix,
+        preconditioner: &mut ColumnJacobi,
+    ) -> f64 {
+        let n = 3 * matrix.n_nodes();
+        let mut inverse = vec![0.0; n * n];
+        for column in 0..n {
+            let mut rhs = vec![0.0; n];
+            rhs[column] = 1.0;
+            let mut scaled = vec![0.0; n];
+            preconditioner.apply(&rhs, &mut scaled);
+            for row in 0..n {
+                inverse[n * row + column] = scaled[row];
+            }
+        }
+        let mut l = vec![0.0; n * n];
+        for row in 0..n {
+            for column in 0..=row {
+                let mut value = 0.5 * (inverse[n * row + column] + inverse[n * column + row]);
+                for k in 0..column {
+                    value -= l[n * row + k] * l[n * column + k];
+                }
+                l[n * row + column] = if row == column {
+                    value.sqrt()
+                } else {
+                    value / l[n * column + column]
+                };
+            }
+        }
+        let mut dense = vec![0.0; n * n];
+        for row in 0..matrix.n_nodes() {
+            for block in matrix.row_offsets[row]..matrix.row_offsets[row + 1] {
+                let column = matrix.columns[block];
+                for i in 0..3 {
+                    for j in 0..3 {
+                        dense[n * (3 * row + i) + 3 * column + j] = matrix.values[block][i][j];
+                    }
+                }
+            }
+        }
+        let mut scaled = vec![0.0; n * n];
+        for row in 0..n {
+            for column in 0..n {
+                for k in row..n {
+                    for m in column..n {
+                        scaled[n * row + column] +=
+                            l[n * k + row] * dense[n * k + m] * l[n * m + column];
+                    }
+                }
+            }
+        }
+        for _ in 0..500 {
+            let mut p = 0;
+            let mut q = 1;
+            let mut largest = 0.0;
+            for (i, row) in scaled.chunks(n).enumerate() {
+                for (j, &value) in row.iter().enumerate().skip(i + 1) {
+                    if value.abs() > largest {
+                        largest = value.abs();
+                        p = i;
+                        q = j;
+                    }
+                }
+            }
+            if largest < 1e-13 {
+                break;
+            }
+            let apq = scaled[n * p + q];
+            let tau = (scaled[n * q + q] - scaled[n * p + p]) / (2.0 * apq);
+            let t = if tau >= 0.0 { 1.0 } else { -1.0 } / (tau.abs() + (1.0 + tau * tau).sqrt());
+            let c = 1.0 / (1.0 + t * t).sqrt();
+            let s = t * c;
+            for k in 0..n {
+                if k != p && k != q {
+                    let akp = scaled[n * k + p];
+                    let akq = scaled[n * k + q];
+                    scaled[n * k + p] = c * akp - s * akq;
+                    scaled[n * p + k] = scaled[n * k + p];
+                    scaled[n * k + q] = s * akp + c * akq;
+                    scaled[n * q + k] = scaled[n * k + q];
+                }
+            }
+            scaled[n * p + p] -= t * apq;
+            scaled[n * q + q] += t * apq;
+            scaled[n * p + q] = 0.0;
+            scaled[n * q + p] = 0.0;
+        }
+        (0..n).map(|i| scaled[n * i + i]).fold(0.0, f64::max)
     }
 
     fn inverse_lower(l: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
@@ -376,6 +482,65 @@ mod tests {
         let expected = dense_largest_eigenvalue(&matrix);
         assert!(actual <= expected + 1e-10, "{actual} > {expected}");
         assert!(actual >= 0.9 * expected, "{actual} < {}", 0.9 * expected);
+    }
+
+    #[test]
+    fn column_lambda_max_matches_dense_scaled_spectrum() {
+        let (matrix, prism) = column_matrix();
+        let projectors = [IDENTITY; 6];
+        let mut preconditioner = ColumnJacobi::new(&matrix, &projectors, &[prism], false).unwrap();
+        let actual = lambda_max(&matrix, &mut preconditioner, &projectors);
+        let expected = column_dense_largest_eigenvalue(&matrix, &mut preconditioner);
+        assert!(actual <= expected + 1e-10, "{actual} > {expected}");
+        assert!(actual >= 0.9 * expected, "{actual} < {}", 0.9 * expected);
+    }
+
+    #[test]
+    fn column_smoother_is_symmetric_and_decreases_energy() {
+        let (matrix, prism) = column_matrix();
+        let projectors = [IDENTITY; 6];
+        let n = 18;
+        let x: Vec<f64> = (0..n).map(|i| (i as f64 - 8.0) / 3.0).collect();
+        let y: Vec<f64> = (0..n)
+            .map(|i| ((7 * i + 3) % 11) as f64 / 5.0 - 1.0)
+            .collect();
+        let mut preconditioner = ColumnJacobi::new(&matrix, &projectors, &[prism], false).unwrap();
+        let lambda = lambda_max(&matrix, &mut preconditioner, &projectors);
+        let mut smoother = Chebyshev::new(
+            &matrix,
+            &projectors,
+            preconditioner,
+            2,
+            0.1 * lambda,
+            1.1 * lambda,
+        );
+        let mut sx = vec![0.0; n];
+        let mut sy = vec![0.0; n];
+        smoother.smooth(&matrix, &x, &mut sx);
+        smoother.smooth(&matrix, &y, &mut sy);
+        let left = dot(&y, &sx);
+        let right = dot(&x, &sy);
+        assert!((left - right).abs() < 1e-11, "{left} != {right}");
+
+        let solution: Vec<f64> = (0..n).map(|i| 0.2 + 0.1 * i as f64).collect();
+        let b = matrix.mat_vec(&solution);
+        let mut approximation: Vec<f64> = (0..n)
+            .map(|i| solution[i] - ((13 * i + 7) % 17) as f64 / 8.0 + 1.0)
+            .collect();
+        let error: Vec<f64> = solution
+            .iter()
+            .zip(&approximation)
+            .map(|(s, x)| s - x)
+            .collect();
+        let before = dot(&error, &matrix.mat_vec(&error));
+        smoother.smooth(&matrix, &b, &mut approximation);
+        let error: Vec<f64> = solution
+            .iter()
+            .zip(&approximation)
+            .map(|(s, x)| s - x)
+            .collect();
+        let after = dot(&error, &matrix.mat_vec(&error));
+        assert!(after < before, "{after} !< {before}");
     }
 
     #[test]

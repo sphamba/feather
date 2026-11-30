@@ -1334,15 +1334,23 @@ fn delaunay_bracket_multigrid_is_measured() {
     eprintln!("Delaunay bracket: {prisms} prisms, solid {solid}, wall {wall}");
     assert!(prisms > 0);
     assert!(solid > 0 && wall > 0);
+    assert!(
+        wall <= 3 * solid,
+        "Delaunay wall iterations {wall} exceed three times the solid count {solid}"
+    );
 }
 
 #[test]
-#[ignore = "conditioning measurement"]
 fn prism_conditioning_sweep() {
-    for aspect in [5.0, 10.0, 20.0] {
-        for contrast in [1.0_f64, 3.0, 20.0] {
+    let expected = [
+        [[14, 16], [18, 19], [22, 23]],
+        [[16, 18], [20, 20], [24, 25]],
+        [[23, 28], [32, 32], [35, 45]],
+    ];
+    for (aspect_index, aspect) in [5.0, 10.0, 20.0].into_iter().enumerate() {
+        for (contrast_index, contrast) in [1.0_f64, 3.0, 20.0].into_iter().enumerate() {
             let infill = (1.0 / contrast).powf(1.0 / 1.37);
-            for divisions in [2, 4] {
+            for (division_index, divisions) in [2, 4].into_iter().enumerate() {
                 let length = divisions as f64 * aspect * 0.2;
                 let mesh = wall_box([length, 2.0, 2.0], [divisions, 1, 1], 0.2);
                 let mut iterations = 0;
@@ -1370,6 +1378,10 @@ fn prism_conditioning_sweep() {
                 )
                 .unwrap();
                 assert!(displacement.iter().all(|value| value.is_finite()));
+                assert!(
+                    iterations <= expected[aspect_index][contrast_index][division_index],
+                    "aspect {aspect}, contrast {contrast}, divisions {divisions}: {iterations} iterations"
+                );
                 println!("{aspect:.0} | {contrast:.0} | {divisions} | {iterations}");
             }
         }
