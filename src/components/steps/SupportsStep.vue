@@ -56,7 +56,12 @@ function addLoad(kind: LoadKind) {
 }
 
 function targetText(target: SupportTarget) {
-  return plural(target.ids.length, target.type)
+  if (target.type !== 'vertex' || !p.points.length) return plural(target.ids.length, target.type)
+  const base = p.part!.mesh.vertexPositions.length / 3
+  const points = target.ids.filter((id) => id >= base).length
+  const own = target.ids.length - points
+  if (!points) return plural(own, 'vertex')
+  return own ? `${plural(own, 'vertex')}, ${plural(points, 'point')}` : plural(points, 'point')
 }
 
 function shortValue(load: Load) {
@@ -157,6 +162,7 @@ watch(() => p.openId, restoreHighlight, { flush: 'sync' })
 function escape(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
   p.openId = null
+  p.pickingPoint = false
 }
 
 onMounted(() => {
@@ -202,6 +208,14 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
 </script>
 
 <template>
+  <button
+    type="button"
+    class="btn ghost small"
+    :aria-pressed="p.pickingPoint"
+    @click="p.pickingPoint = !p.pickingPoint"
+  >
+    Select arbitrary point
+  </button>
   <div class="field">
     <span class="label">Supports</span>
     <ul class="items">

@@ -757,6 +757,28 @@ fn box_vertex_sphere_loads_only_corner_connected_faces() {
 }
 
 #[test]
+fn point_force_matches_vertex_force_at_the_same_position() {
+    let mesh = structured_box(1);
+    let vertex = mesh_load_vector(
+        &mesh,
+        &[Load::VertexForce {
+            vertices: vec![0],
+            f: FORCE,
+            radius: 4.0,
+        }],
+    );
+    let point = mesh_load_vector(
+        &mesh,
+        &[Load::PointForce {
+            point: [0.0; 3],
+            f: FORCE,
+            radius: 4.0,
+        }],
+    );
+    assert_nodal_close(&point, &vertex);
+}
+
+#[test]
 fn straight_box_edge_loads_radius_strip_on_both_adjacent_faces() {
     let mesh = structured_box(1);
     let loads = [Load::EdgeForce {

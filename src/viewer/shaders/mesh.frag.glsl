@@ -63,7 +63,6 @@ bool insideLoadRegion() {
   ivec2 coord = ivec2(int(vTriangleId) % size.x, int(vTriangleId) / size.x);
   uint mask = texelFetch(uLoadMask, coord, 0).r;
   if (mask == 0u) return false;
-  if (mask == 2u) return true;
   ivec2 segmentSize = textureSize(uLoadSegments, 0);
   float radiusSquared = uLoadRadius * uLoadRadius;
   for (int i = 0; i < uLoadSegmentCount; i++) {

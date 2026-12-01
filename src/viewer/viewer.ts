@@ -44,7 +44,7 @@ import pickImpostorFrag from './shaders/pick-impostor.frag.glsl?raw'
 import vertexFrag from './shaders/vertex.frag.glsl?raw'
 import vertexVert from './shaders/vertex.vert.glsl?raw'
 import { boxDimensions, gizmoAxes, type ViewerOverlay } from './overlay'
-import { localizedLoadRegion } from './load-region'
+import { localizedLoadRegion, rayHit } from './load-region'
 
 const GL = WebGL2RenderingContext
 const stacked = window.matchMedia('(max-width: 960px)')
@@ -321,6 +321,10 @@ export class Viewer {
   private symbolBuildDistance = 0
   private showMeshLines = true
   private picking = false
+  private pointPicking = false
+  private points: number[] = []
+  private sourceMesh?: PartMesh
+  private vertexBuffer?: WebGLBuffer
   private hover: EntityTarget | null = null
   private highlight: EntityHighlight[] = []
   private highlightText = ''
@@ -355,6 +359,7 @@ export class Viewer {
       onHover?: (target: EntityTarget | null) => void
       onHighlightMove?: (position: HighlightPosition | null) => void
       onOverlay?: (overlay: ViewerOverlay | null) => void
+      onPoint?: (position: number[], toggle: boolean) => void
     } = {},
   ) {
     const gl = canvas.getContext('webgl2', {
@@ -416,7 +421,7 @@ export class Viewer {
     const gl = this.gl
     this.freeVolumeMesh()
     this.freeMesh()
-    this.partMesh = mesh
+    this.sourceMesh = mesh
     const buffers: WebGLBuffer[] = []
     const buffer = (target: number, data: Float32Array | Uint32Array) => {
       const b = gl.createBuffer()
@@ -464,6 +469,7 @@ export class Viewer {
     gl.vertexAttribDivisor(2, 1)
     gl.bindVertexArray(vaos[2]!)
     attribute(0, mesh.vertexPositions, 3)
+    this.vertexBuffer = buffers[buffers.length - 1]
     gl.vertexAttribDivisor(0, 1)
     gl.bindVertexArray(null)
     this.mesh = {
@@ -471,29 +477,9 @@ export class Viewer {
       buffers,
       indexCount: mesh.indices.length,
       edgeCount: mesh.edgePositions.length / 6,
-      vertexCount: mesh.vertexPositions.length / 3,
+      vertexCount: 0,
     }
-    this.stateCount = {
-      face: mesh.faceCount,
-      edge: mesh.edgeCount,
-      vertex: mesh.vertexPositions.length / 3,
-    }
-    this.stateOffset = {
-      face: 0,
-      edge: mesh.faceCount,
-      vertex: mesh.faceCount + mesh.edgeCount,
-    }
-    const count = mesh.faceCount + mesh.edgeCount + this.stateCount.vertex
-    const maxSize = gl.getParameter(GL.MAX_TEXTURE_SIZE) as number
-    const width = Math.max(1, Math.min(count, maxSize))
-    const height = Math.max(1, Math.ceil(count / width))
-    this.entityState = new Uint8Array(width * height)
-    this.entityTextureSize = [width, height]
-    this.entityTexture = gl.createTexture()
-    gl.bindTexture(GL.TEXTURE_2D, this.entityTexture)
-    gl.texStorage2D(GL.TEXTURE_2D, 1, GL.R8UI, width, height)
-    gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.NEAREST)
-    gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.NEAREST)
+    this.uploadVertices()
     this.hover = null
     this.options?.onHover?.(null)
     this.highlight = []
@@ -840,6 +826,63 @@ export class Viewer {
     if (this.showMeshLines === show) return
     this.showMeshLines = show
     this.request()
+  }
+
+  setPoints(points: number[]) {
+    this.points = [...points]
+    if (!this.sourceMesh) return
+    this.uploadVertices()
+    this.updateEntityState()
+    this.updateArrows()
+    this.request()
+  }
+
+  setPointPicking(picking: boolean) {
+    this.pointPicking = picking
+  }
+
+  private uploadVertices() {
+    const gl = this.gl
+    const mesh = this.sourceMesh!
+    const vertexPositions = new Float32Array(mesh.vertexPositions.length + this.points.length)
+    vertexPositions.set(mesh.vertexPositions)
+    vertexPositions.set(this.points, mesh.vertexPositions.length)
+    this.partMesh = { ...mesh, vertexPositions }
+    gl.bindBuffer(GL.ARRAY_BUFFER, this.vertexBuffer!)
+    gl.bufferData(GL.ARRAY_BUFFER, vertexPositions, GL.STATIC_DRAW)
+    const vertex = vertexPositions.length / 3
+    this.mesh!.vertexCount = vertex
+    this.stateCount = { face: mesh.faceCount, edge: mesh.edgeCount, vertex }
+    this.stateOffset = { face: 0, edge: mesh.faceCount, vertex: mesh.faceCount + mesh.edgeCount }
+    const count = mesh.faceCount + mesh.edgeCount + vertex
+    const maxSize = gl.getParameter(GL.MAX_TEXTURE_SIZE) as number
+    const width = Math.max(1, Math.min(count, maxSize))
+    const height = Math.max(1, Math.ceil(count / width))
+    this.entityState = new Uint8Array(width * height)
+    this.entityTextureSize = [width, height]
+    gl.deleteTexture(this.entityTexture ?? null)
+    this.entityTexture = gl.createTexture()
+    gl.bindTexture(GL.TEXTURE_2D, this.entityTexture)
+    gl.texStorage2D(GL.TEXTURE_2D, 1, GL.R8UI, width, height)
+    gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.NEAREST)
+    gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.NEAREST)
+  }
+
+  private surfacePoint(x: number, y: number) {
+    if (!this.partMesh) return null
+    const [nx, ny] = this.ndc(x, y)
+    const view = this.camera.view()
+    const [proj] = this.camera.projection()
+    const [right, up, back] = [0, 1, 2].map((row) => [view[row]!, view[4 + row]!, view[8 + row]!])
+    const toPart = (vector: number[]) =>
+      this.options.plate ? vector : usageToPart(vector as Vector3, this.rotation)
+    const origin = [0, 1, 2].map(
+      (axis) => -(right![axis]! * view[12]! + up![axis]! * view[13]! + back![axis]! * view[14]!),
+    )
+    const direction = [0, 1, 2].map(
+      (axis) => (right![axis]! * nx) / proj[0]! + (up![axis]! * ny) / proj[5]! - back![axis]!,
+    )
+    return rayHit(this.partMesh.positions, this.partMesh.indices, toPart(origin), toPart(direction))
   }
 
   setPicking(picking: boolean) {
@@ -1817,6 +1860,8 @@ export class Viewer {
     this.freeArrows()
     this.freeGlyphs()
     this.partMesh = undefined
+    this.sourceMesh = undefined
+    this.vertexBuffer = undefined
     this.mesh?.vaos.forEach((v) => this.gl.deleteVertexArray(v))
     this.mesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
     this.gl.deleteTexture(this.entityTexture ?? null)
@@ -1994,8 +2039,11 @@ export class Viewer {
           !down.dragged &&
           !down.multiple &&
           this.pointers.size === 1
-        )
-          this.onSelect(this.pick(e.clientX, e.clientY), e.shiftKey)
+        ) {
+          const point = this.pointPicking ? this.surfacePoint(e.clientX, e.clientY) : null
+          if (point) this.options.onPoint?.(point, e.shiftKey)
+          else if (!this.pointPicking) this.onSelect(this.pick(e.clientX, e.clientY), e.shiftKey)
+        }
       }
       this.pointers.delete(e.pointerId)
     })

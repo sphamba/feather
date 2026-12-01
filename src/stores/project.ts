@@ -26,6 +26,7 @@ import {
   type Rotation,
 } from '@/orientation'
 import { checkRigidBody } from '@/rigid'
+import { localizedLoadRegion, rayHit, regionSamples } from '@/viewer/load-region'
 import { askConfirm } from '@/dialog'
 import type { ResultField } from '@/viewer/result'
 
@@ -454,6 +455,34 @@ export function updateSafety(
   }
 }
 
+const ARROW_CAP = 64
+const arrowSampleCache = new WeakMap<PartMesh, Map<string, ReturnType<typeof regionSamples>>>()
+
+function loadSamples(load: Load, mesh: PartMesh, spacing: number) {
+  const { type, ids } = load.target
+  const radius = load.kind === 'force' && type !== 'face' ? load.radius : undefined
+  if (type !== 'face' && !(radius && Number.isFinite(radius)))
+    return { samples: [], area: 0, normal: [0, 0, 0] }
+  let cache = arrowSampleCache.get(mesh)
+  if (!cache) arrowSampleCache.set(mesh, (cache = new Map()))
+  const key = `${type}:${ids.join(',')}:${radius}:${spacing}`
+  const cached = cache.get(key)
+  if (cached) return cached
+  let triangles: number[]
+  let region: { segments: Float32Array; radius: number } | undefined
+  if (type === 'face') {
+    const targetIds = new Set(ids)
+    triangles = [...mesh.triangleFace.keys()].filter((t) => targetIds.has(mesh.triangleFace[t]!))
+  } else {
+    const { mask, segments } = localizedLoadRegion(mesh, { type, ids, radius: radius! })
+    triangles = [...mask.keys()].filter((t) => mask[t])
+    region = { segments, radius: radius! }
+  }
+  const result = regionSamples(mesh, triangles, spacing, ARROW_CAP, region)
+  cache.set(key, result)
+  return result
+}
+
 export function loadArrows(
   loads: Load[],
   mesh: PartMesh,
@@ -461,58 +490,30 @@ export function loadArrows(
   unit: Unit,
   radius: number,
 ): Float32Array {
-  const areas = faceAreas(mesh)
-  const raw: { sample: FaceSample; direction: [number, number, number]; magnitude: number }[] = []
+  const raw: {
+    sample: { position: number[]; normal: number[] }
+    direction: Vector
+    magnitude: number
+    inward: boolean
+  }[] = []
   for (const load of loads) {
-    const targetIds = new Set(load.target.ids)
-    const selected = (
-      load.target.type === 'face' ? faceSamples(mesh, load.target.ids) : faceSamples(mesh)
-    ).filter((sample) => {
-      if (load.target.type === 'face') return targetIds.has(sample.faceId)
-      if (load.kind !== 'force' || !load.radius || !Number.isFinite(load.radius)) return false
-      if (load.target.type === 'vertex')
-        return [...targetIds].some((id) => {
-          if ((id + 1) * 3 > mesh.vertexPositions.length) return false
-          const position = positionAt(mesh.vertexPositions, id * 3)
-          return (
-            Math.hypot(...sample.position.map((value, axis) => value - position[axis]!)) <=
-            load.radius!
-          )
-        })
-      for (let offset = 0; offset + 5 < mesh.edgePositions.length; offset += 6) {
-        if (!targetIds.has(mesh.edgeIds[offset / 3]!)) continue
-        const a = positionAt(mesh.edgePositions, offset)
-        const b = positionAt(mesh.edgePositions, offset + 3)
-        if (distanceToSegment(sample.position, a, b) <= load.radius) return true
-      }
-      return false
-    })
-    const faceIds =
-      load.target.type === 'face'
-        ? [...targetIds]
-        : [...new Set(selected.map((sample) => sample.faceId))]
-    const area = faceIds.reduce((sum, id) => sum + (areas[id]?.area ?? 0), 0)
+    const { samples: selected, area, normal } = loadSamples(load, mesh, radius * 0.05)
     if (load.kind === 'force') {
       const resultant = loadResultant(load, null, rotation, unit)
       const magnitude = Math.hypot(...resultant)
       if (!Number.isFinite(magnitude) || magnitude === 0 || area === 0) continue
+      const direction = resultant.map((n) => n / magnitude) as Vector
+      const inward = direction.reduce((dot, n, axis) => dot + n * normal[axis]!, 0) <= area * 0.1
       for (const sample of selected)
-        raw.push({
-          sample,
-          direction: resultant.map((n) => n / magnitude) as [number, number, number],
-          magnitude: magnitude / area,
-        })
+        raw.push({ sample, direction, magnitude: magnitude / area, inward })
     } else {
       const pressure = load.value * (load.unit === 'kPa' ? 0.001 : 1) * UNITS[unit] ** 2
       for (const sample of selected)
         raw.push({
           sample,
-          direction: sample.normal.map((n) => (load.sense === 'push' ? -n : n)) as [
-            number,
-            number,
-            number,
-          ],
+          direction: sample.normal.map((n) => (load.sense === 'push' ? -n : n)) as Vector,
           magnitude: Math.abs(pressure),
+          inward: load.sense === 'push',
         })
     }
   }
@@ -522,19 +523,22 @@ export function loadArrows(
     0,
   )
   if (max === 0) return new Float32Array()
-  const arrows = new Float32Array(raw.length * 6)
-  for (const [i, { sample, direction, magnitude }] of raw.entries()) {
+  const arrows: number[] = []
+  for (const { sample, direction, magnitude, inward } of raw) {
     if (!Number.isFinite(magnitude) || magnitude <= 0) continue
-    const length = (radius * 0.4 * magnitude) / max
-    const inward = direction.reduce((dot, n, axis) => dot + n * sample.normal[axis]!, 0) < 0
-    for (let axis = 0; axis < 3; axis++) {
-      const surface = sample.position[axis]! + sample.normal[axis]! * length * 0.01
-      const tail = inward ? surface - direction[axis]! * length : surface
-      arrows[i * 6 + axis] = tail
-      arrows[i * 6 + 3 + axis] = inward ? surface : tail + direction[axis]! * length
-    }
+    const full = (radius * 0.4 * magnitude) / max
+    const surface = sample.position.map((value, axis) => value + sample.normal[axis]! * full * 0.01)
+    const free = direction.map((n) => (inward ? -n : n))
+    const hit = rayHit(mesh.positions, mesh.indices, surface, free)
+    const length = Math.min(
+      full,
+      hit ? Math.hypot(...hit.map((value, axis) => value - surface[axis]!)) * 0.9 : full,
+    )
+    if (length < full * 0.05) continue
+    const tail = inward ? surface.map((value, axis) => value - direction[axis]! * length) : surface
+    arrows.push(...tail, ...tail.map((value, axis) => value + direction[axis]! * length))
   }
-  return arrows
+  return new Float32Array(arrows)
 }
 
 type Vector = [number, number, number]
@@ -544,23 +548,6 @@ const positionAt = (positions: Float32Array, offset: number): Vector => [
   positions[offset + 1]!,
   positions[offset + 2]!,
 ]
-
-function distanceToSegment(point: Vector, a: Vector, b: Vector) {
-  const segment = b.map((value, axis) => value - a[axis]!) as Vector
-  const length2 = segment.reduce((sum, value) => sum + value * value, 0)
-  const t =
-    length2 === 0
-      ? 0
-      : Math.max(
-          0,
-          Math.min(
-            1,
-            point.reduce((sum, value, axis) => sum + (value - a[axis]!) * segment[axis]!, 0) /
-              length2,
-          ),
-        )
-  return Math.hypot(...point.map((value, axis) => value - a[axis]! - t * segment[axis]!))
-}
 
 export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: number): Float32Array {
   const unit = (vector: Vector): Vector => {
@@ -719,31 +706,46 @@ function makeSolveInput(
   largeRotation: boolean,
   largeStrain: boolean,
   plasticity: boolean,
+  baseVertices = Infinity,
+  points: number[] = [],
 ): SolveInput {
+  const isPoint = (type: SupportTarget['type'], id: number) =>
+    type === 'vertex' && id >= baseVertices
+  const pointAt = (id: number) =>
+    points.slice((id - baseVertices) * 3, (id - baseVertices) * 3 + 3).map((v) => v * UNITS[unit])
   const supportIds = (kind: SupportKind, type: SupportTarget['type']) =>
-    new Uint32Array(
-      supports
-        .filter((support) => support.kind === kind && support.target.type === type)
-        .flatMap((support) => support.target.ids),
-    )
-  const loadIds = loads.flatMap((load) => load.target.ids)
+    supports
+      .filter((support) => support.kind === kind && support.target.type === type)
+      .flatMap((support) => support.target.ids)
+  const loadIds: number[] = []
   const loadOffsets: number[] = []
   const loadValues: number[] = []
-  let offset = 0
+  const pushLoad = (ids: number[], values: number[]) => {
+    loadOffsets.push(loadIds.length)
+    loadIds.push(...ids)
+    loadValues.push(...values)
+  }
   for (const load of loads) {
-    loadOffsets.push(offset)
-    offset += load.target.ids.length
+    const { type, ids } = load.target
     if (load.kind === 'pressure') {
       const pressure =
         load.value * (load.unit === 'kPa' ? 0.001 : 1) * (load.sense === 'push' ? -1 : 1)
-      loadValues.push(0, pressure, 0, 0)
-    } else {
-      const code = { face: 1, edge: 2, vertex: 3 }[load.target.type]
-      const resultant = loadResultant(load, null, rotation, unit)
-      loadValues.push(code, ...resultant)
-      if (load.target.type !== 'face') loadValues.push((load.radius ?? 0) * UNITS[unit])
+      pushLoad(ids, [0, pressure, 0, 0])
+      continue
     }
+    const resultant = loadResultant(load, null, rotation, unit)
+    if (type === 'face') {
+      pushLoad(ids, [1, ...resultant])
+      continue
+    }
+    const radius = (load.radius ?? 0) * UNITS[unit]
+    const share = (count: number) => resultant.map((value) => (value * count) / ids.length)
+    const own = ids.filter((id) => !isPoint(type, id))
+    if (own.length) pushLoad(own, [type === 'edge' ? 2 : 3, ...share(own.length), radius])
+    for (const id of ids.filter((id) => isPoint(type, id)))
+      pushLoad([], [4, ...share(1), radius, ...pointAt(id)])
   }
+  const fixedVertices = supportIds('fixed', 'vertex')
   return {
     material: new Float64Array([
       values.E,
@@ -756,11 +758,14 @@ function makeSolveInput(
     ]),
     gravity: new Float64Array(selfWeight ? usageToPart([0, 0, -9810], rotation) : [0, 0, 0]),
     scale: UNITS[unit],
-    fixedFaces: supportIds('fixed', 'face'),
-    fixedEdges: supportIds('fixed', 'edge'),
-    fixedVertices: supportIds('fixed', 'vertex'),
-    restsOnFaces: supportIds('rests', 'face'),
-    liftFaces: supportIds('lift', 'face'),
+    fixedFaces: new Uint32Array(supportIds('fixed', 'face')),
+    fixedEdges: new Uint32Array(supportIds('fixed', 'edge')),
+    fixedVertices: new Uint32Array(fixedVertices.filter((id) => !isPoint('vertex', id))),
+    fixedPoints: new Float64Array(
+      fixedVertices.filter((id) => isPoint('vertex', id)).flatMap(pointAt),
+    ),
+    restsOnFaces: new Uint32Array(supportIds('rests', 'face')),
+    liftFaces: new Uint32Array(supportIds('lift', 'face')),
     loadIds: new Uint32Array(loadIds),
     loadOffsets: new Uint32Array(loadOffsets),
     loadValues: new Float64Array(loadValues),
@@ -826,6 +831,8 @@ export const useProjectStore = defineStore('project', () => {
   const selection = ref<SupportTarget>({ type: 'face', ids: [] })
   const openId = ref<number | null>(null)
   const editingFeatures = ref(false)
+  const points = ref<number[]>([])
+  const pickingPoint = ref(false)
   const selfWeight = ref(false)
   const largeRotation = ref(false)
   const largeStrain = ref(false)
@@ -955,7 +962,16 @@ export const useProjectStore = defineStore('project', () => {
       return { ok: !problem, text: problem ? `${name}: ${problem}` : `${name} is valid.` }
     })
     const rigid = part.value
-      ? checkRigidBody(part.value.mesh, supports.value, rotation.value)
+      ? checkRigidBody(
+          points.value.length
+            ? {
+                ...part.value.mesh,
+                vertexPositions: [...part.value.mesh.vertexPositions, ...points.value],
+              }
+            : part.value.mesh,
+          supports.value,
+          rotation.value,
+        )
       : null
     const fixedFaces = new Set(
       supports.value
@@ -1137,6 +1153,8 @@ export const useProjectStore = defineStore('project', () => {
     clearVolumeMesh()
     supports.value = []
     loads.value = []
+    points.value = []
+    pickingPoint.value = false
     selection.value = { type: 'face', ids: [] }
     openId.value = null
     simplifying.value = true
@@ -1185,6 +1203,8 @@ export const useProjectStore = defineStore('project', () => {
       clearVolumeMesh()
       supports.value = []
       loads.value = []
+      points.value = []
+      pickingPoint.value = false
       selection.value = { type: 'face', ids: [] }
       openId.value = null
       simplify.value = false
@@ -1240,6 +1260,13 @@ export const useProjectStore = defineStore('project', () => {
       updateSupport(openId.value, { target: selected })
     else if (loads.value.some((load) => load.id === openId.value))
       updateLoad(openId.value, { target: selected })
+  }
+  function addPoint(position: number[], toggle = false) {
+    if (!part.value) return
+    const id = (part.value.mesh.vertexPositions.length + points.value.length) / 3
+    points.value = [...points.value, ...position]
+    pickingPoint.value = toggle
+    select({ type: 'vertex', id }, toggle)
   }
   function toggleFeatureEditing() {
     const item = [...supports.value, ...loads.value].find((entry) => entry.id === openId.value)
@@ -1333,6 +1360,8 @@ export const useProjectStore = defineStore('project', () => {
         largeRotation.value,
         largeStrain.value,
         plasticity.value,
+        part.value!.mesh.vertexPositions.length / 3,
+        points.value,
       )
       const solution = await solvePart(input, (stage, iteration, _residual, p) => {
         if (id !== solveId) return
@@ -1660,6 +1689,9 @@ export const useProjectStore = defineStore('project', () => {
     selection,
     openId,
     editingFeatures,
+    points,
+    pickingPoint,
+    addPoint,
     selfWeight,
     largeRotation,
     largeStrain,

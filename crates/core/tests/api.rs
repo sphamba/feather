@@ -29,6 +29,7 @@ fn solve_cube(
         Some(false),
         Some(false),
         Some(plasticity),
+        None,
     )
     .unwrap()
 }
@@ -158,6 +159,7 @@ fn bracket_plastic_api_wall_times() {
                 Some(large_rotation),
                 Some(large_strain),
                 Some(true),
+                None,
             )
             .unwrap();
         let milliseconds = 1000.0 * started.elapsed().as_secs_f64();

@@ -768,6 +768,7 @@ impl Part {
         large_rotation: Option<bool>,
         large_strain: Option<bool>,
         plasticity: Option<bool>,
+        fixed_points: Option<Vec<f64>>,
     ) -> Result<Solution, JsError> {
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
@@ -810,7 +811,8 @@ impl Part {
                 let width = match kind {
                     0.0 | 1.0 => 4,
                     2.0 | 3.0 => 5,
-                    _ => return Err(JsError::new("Load kind must be 0, 1, 2 or 3.")),
+                    4.0 => 8,
+                    _ => return Err(JsError::new("Load kind must be 0, 1, 2, 3 or 4.")),
                 };
                 let values = load_values
                     .get(value_offset..value_offset + width)
@@ -827,7 +829,7 @@ impl Part {
                         faces: ids,
                         f: force,
                     }),
-                    2.0 | 3.0 => {
+                    _ => {
                         let radius = values[4];
                         if !radius.is_finite() || radius <= 0.0 {
                             return Err(JsError::new("The load radius must be positive."));
@@ -835,6 +837,12 @@ impl Part {
                         if kind == 2.0 {
                             Ok(Load::EdgeForce {
                                 edges: ids,
+                                f: force,
+                                radius,
+                            })
+                        } else if kind == 4.0 {
+                            Ok(Load::PointForce {
+                                point: [values[5], values[6], values[7]],
                                 f: force,
                                 radius,
                             })
@@ -846,7 +854,6 @@ impl Part {
                             })
                         }
                     }
-                    _ => unreachable!(),
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -857,6 +864,7 @@ impl Part {
             fixed_faces,
             fixed_edges,
             fixed_vertices,
+            fixed_points: fixed_points.unwrap_or_default().as_chunks::<3>().0.to_vec(),
             rests_on_faces,
             lift_faces,
         };
@@ -1483,6 +1491,7 @@ mod tests {
                     Some(large_rotation),
                     Some(large_strain),
                     Some(false),
+                    None,
                 )
                 .unwrap();
             assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
@@ -1557,6 +1566,7 @@ mod tests {
                 vec![1],
                 vec![0],
                 vec![1.0, 0.0, 0.0, 1.0],
+                None,
                 None,
                 None,
                 None,

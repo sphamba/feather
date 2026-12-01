@@ -24,6 +24,8 @@ const viewer = vi.hoisted(() => {
     setVolumeMesh() {}
     setShowMeshLines() {}
     setPicking() {}
+    setPoints() {}
+    setPointPicking() {}
     setSelection() {}
     setSupportsAndLoads() {}
     setOpenFaces() {}

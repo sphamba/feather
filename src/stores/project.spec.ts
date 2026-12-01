@@ -577,7 +577,7 @@ for (const kind of ['fixed', 'rests', 'lift'] as const) {
   }
 }
 
-it('uses joint face samples for support glyphs and load arrows', () => {
+it('uses joint face samples for support glyphs and spreads load arrows over the faces', () => {
   const mesh: PartMesh = {
     positions: new Float32Array([
       0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 2, 0, 0, 2, 1, 0, 1, 0, 0, 2,
@@ -596,15 +596,21 @@ it('uses joint face samples for support glyphs and load arrows', () => {
   const samples = faceSamples(mesh, [0, 1])
   const support: Support = { id: 1, kind: 'fixed', target: { type: 'face', ids: [1, 0] } }
   const glyphs = supportGlyphs([support], mesh, 10)
-  const arrows = loadArrows([pressureLoad(1, [1, 0])], mesh, identityRotation(), 'mm', 100)
+  const arrows = loadArrows([pressureLoad(1, [1, 0])], mesh, identityRotation(), 'mm', 1)
 
   expect(glyphs).toHaveLength(samples.length * 6 * 6)
-  expect(arrows).toHaveLength(samples.length * 6)
   for (const [i, sample] of samples.entries()) {
     expect(glyphs[i * 36]).toBeCloseTo(sample.position[0])
     expect(glyphs[i * 36 + 1]).toBeCloseTo(sample.position[1])
-    expect(arrows[i * 6]).toBeCloseTo(sample.position[0])
-    expect(arrows[i * 6 + 1]).toBeCloseTo(sample.position[1])
+  }
+  const tails = Array.from({ length: arrows.length / 6 }, (_, i) => arrows.slice(i * 6, i * 6 + 3))
+  expect(tails.some(([x]) => x! < 1)).toBe(true)
+  expect(tails.some(([x]) => x! > 1)).toBe(true)
+  for (const [x, y] of tails) {
+    expect(x).toBeGreaterThanOrEqual(0)
+    expect(x).toBeLessThanOrEqual(2)
+    expect(y).toBeGreaterThanOrEqual(0)
+    expect(y).toBeLessThanOrEqual(1)
   }
 })
 
@@ -612,22 +618,19 @@ it('scales force arrows by surface traction and applies the usage-to-part direct
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   const samples = faceSamples(p.part!.mesh)
-  const firstFaceCount = samples.filter((sample) => sample.faceId === 1).length
-  const count = firstFaceCount + samples.length
-  const arrows = loadArrows(
-    [forceLoad(1, 10, [1]), forceLoad(2, 20, [0, 1, 2, 3, 4, 5])],
-    p.part!.mesh,
-    RX_NEG90,
-    'mm',
-    100,
+  const loads = [forceLoad(1, 10, [1]), forceLoad(2, 20, [0, 1, 2, 3, 4, 5])]
+  const [firstFaceCount, secondCount] = loads.map(
+    (load) => loadArrows([load], p.part!.mesh, RX_NEG90, 'mm', 100).length / 6,
   )
+  const count = firstFaceCount! + secondCount!
+  const arrows = loadArrows(loads, p.part!.mesh, RX_NEG90, 'mm', 100)
   expect(arrows).toHaveLength(count * 6)
   const length = (arrow: number) =>
     Math.hypot(
       ...[0, 1, 2].map((axis) => arrows[arrow * 6 + 3 + axis]! - arrows[arrow * 6 + axis]!),
     )
   expect(length(0)).toBeCloseTo(40)
-  expect(length(firstFaceCount)).toBeCloseTo(40 / 3)
+  expect(length(firstFaceCount!)).toBeCloseTo(40 / 3)
   expect(length(count - 1)).toBeCloseTo(40 / 3)
   const direction = [0, 1, 2].map((axis) => (arrows[3 + axis]! - arrows[axis]!) / length(0))
   expect(direction[0]).toBeCloseTo(0)
@@ -638,9 +641,8 @@ it('scales force arrows by surface traction and applies the usage-to-part direct
   expect(arrows[5]).toBeCloseTo(sample.position[2]! + 40 * 1.01)
 })
 
-it('places edge and vertex force arrows only at samples inside the target radius', () => {
+it('places edge and vertex force arrows only inside the target radius', () => {
   const mesh = glyphMesh()
-  const samples = faceSamples(mesh)
   const radius = 0.5
   for (const type of ['edge', 'vertex'] as const) {
     const load: Extract<Load, { kind: 'force' }> = {
@@ -651,50 +653,88 @@ it('places edge and vertex force arrows only at samples inside the target radius
       vector: [0, 0, -10],
       radius,
     }
-    const selected = samples.filter((sample) => {
-      if (type === 'vertex') return Math.hypot(...sample.position.slice(0, 2)) <= radius
-      const x = Math.max(0, Math.min(2, sample.position[0]))
-      return Math.hypot(sample.position[0] - x, sample.position[1]) <= radius
-    })
-    const arrows = loadArrows([load], mesh, identityRotation(), 'mm', 100)
-    expect(selected.length).toBeGreaterThan(0)
-    expect(arrows).toHaveLength(selected.length * 6)
-    for (const [index, sample] of selected.entries()) {
-      expect(arrows[index * 6 + 3]).toBeCloseTo(sample.position[0])
-      expect(arrows[index * 6 + 4]).toBeCloseTo(sample.position[1])
+    const arrows = loadArrows([load], mesh, identityRotation(), 'mm', 1)
+    expect(arrows.length).toBeGreaterThan(6)
+    for (let index = 0; index < arrows.length; index += 6) {
+      const [x, y] = [arrows[index + 3]!, arrows[index + 4]!]
+      const along = type === 'vertex' ? 0 : Math.max(0, Math.min(2, x))
+      expect(Math.hypot(x - along, y)).toBeLessThanOrEqual(radius)
     }
+  }
+})
+
+it('puts every arrow head of a pushing force on the surface, also on tangent faces', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const mesh = p.part!.mesh
+  const at = (index: number, axis: number) => mesh.edgePositions[index * 3 + axis]
+  const segment = [...Array(mesh.edgeIds.length / 2).keys()].find((s) =>
+    [2 * s, 2 * s + 1].every((index) => at(index, 1) === 1 && at(index, 2) === 1),
+  )!
+  const load: Load = {
+    id: 1,
+    kind: 'force',
+    target: { type: 'edge', ids: [mesh.edgeIds[segment * 2]!] },
+    unit: 'N',
+    vector: [0, 0, -10],
+    radius: 1,
+  }
+  const arrows = loadArrows([load], mesh, identityRotation(), 'mm', 10)
+  const heads = Array.from({ length: arrows.length / 6 }, (_, i) =>
+    arrows.slice(i * 6 + 3, i * 6 + 6),
+  )
+  expect(heads.some(([, y, z]) => z! < 0.9 && y! > 0.99)).toBe(true)
+  for (const head of heads) expect(Math.max(...head.map(Math.abs))).toBeLessThan(1.05)
+})
+
+it('stops arrow shafts before they pass through other parts of the surface', () => {
+  const mesh: PartMesh = {
+    positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 2, 1, 2, 0, 1]),
+    normals: new Float32Array(18),
+    indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
+    faceIds: new Uint32Array([0, 0, 0, 1, 1, 1]),
+    edgePositions: new Float32Array(),
+    edgeIds: new Uint32Array(),
+    triangleFace: new Uint32Array([0, 1]),
+    vertexPositions: new Float32Array(),
+    faceCount: 2,
+    edgeCount: 0,
+  }
+  const arrows = loadArrows([pressureLoad(1, [0])], mesh, identityRotation(), 'mm', 10)
+  expect(arrows.length).toBeGreaterThan(0)
+  for (const value of arrows.filter((_, index) => index % 3 === 2)) {
+    expect(value).toBeGreaterThan(0)
+    expect(value).toBeLessThan(1)
   }
 })
 
 it('scales pressure arrows by surface traction and anchors push and pull', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
-  const samples = faceSamples(p.part!.mesh)
-  const face0 = samples.filter((sample) => sample.faceId === 0)
-  const face1Count = samples.filter((sample) => sample.faceId === 1).length
-  const pull = 2 * face0.length + face1Count
-  const count = pull + face0.length
-  const arrows = loadArrows(
-    [pressureLoad(1, [0]), pressureLoad(2, [0, 1]), { ...pressureLoad(3, [0]), sense: 'pull' }],
-    p.part!.mesh,
-    identityRotation(),
-    'mm',
-    100,
+  const face0 = faceSamples(p.part!.mesh).filter((sample) => sample.faceId === 0)
+  const loads: Load[] = [
+    pressureLoad(1, [0]),
+    pressureLoad(2, [0, 1]),
+    { ...pressureLoad(3, [0]), sense: 'pull' },
+  ]
+  const [face0Count, jointCount] = loads.map(
+    (load) => loadArrows([load], p.part!.mesh, identityRotation(), 'mm', 100).length / 6,
   )
+  const pull = face0Count! + jointCount!
+  const count = pull + face0Count!
+  const arrows = loadArrows(loads, p.part!.mesh, identityRotation(), 'mm', 100)
   expect(arrows).toHaveLength(count * 6)
   const length = (arrow: number) =>
     Math.hypot(
       ...[0, 1, 2].map((axis) => arrows[arrow * 6 + 3 + axis]! - arrows[arrow * 6 + axis]!),
     )
   expect(length(0)).toBeCloseTo(40)
-  expect(length(face0.length)).toBeCloseTo(40)
+  expect(length(face0Count!)).toBeCloseTo(40)
   expect(length(pull - 1)).toBeCloseTo(40)
   const zDirection = (arrow: number) =>
     (arrows[arrow * 6 + 5]! - arrows[arrow * 6 + 2]!) / length(arrow)
   expect(zDirection(0)).toBeCloseTo(1)
-  const joint = faceSamples(p.part!.mesh, [0, 1])
-  for (const [i, sample] of joint.entries())
-    expect(zDirection(face0.length + i)).toBeCloseTo(-sample.normal[2]!)
+  for (let i = face0Count!; i < pull; i++) expect(Math.abs(zDirection(i))).toBeCloseTo(1)
   expect(zDirection(pull)).toBeCloseTo(-1)
   expect(arrows[5]).toBeCloseTo(face0[0]!.position[2]! - 40 * 0.01)
   expect(arrows[2]).toBeCloseTo(face0[0]!.position[2]! - 40 * 1.01)
@@ -1502,6 +1542,33 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(p.result!.fields.stress).toBe(returned.stress)
   expect(p.result!.fields.permanentDisplacement).toEqual(new Float32Array([1, 2, 3, 4, 5, 6]))
   expect(p.summaries[4]).toBe('6 mm max deformation, 4 MPa max stress')
+})
+
+it('sends picked surface points as point loads and fixed points', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const base = p.part!.mesh.vertexPositions.length / 3
+  p.addPoint([1, 2, 3])
+  expect(p.selection).toEqual({ type: 'vertex', ids: [base] })
+  p.addPoint([4, 5, 6])
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addSupport('fixed', { type: 'vertex', ids: [0, base] })
+  p.addLoad('force', { type: 'vertex', ids: [base + 1, 0] })
+  p.updateLoad(p.loads[0]!.id, { vector: [0, 0, -10], radius: 0.5 })
+  core.meshPart.mockResolvedValue(generatedMesh())
+  core.solvePart.mockResolvedValue(solution())
+
+  await p.runSolve()
+
+  const input = core.solvePart.mock.calls[0]![0]
+  expect(input.fixedVertices).toEqual(new Uint32Array([0]))
+  expect(input.fixedPoints).toEqual(new Float64Array([1, 2, 3]))
+  expect(input.loadIds).toEqual(new Uint32Array([0]))
+  expect(input.loadOffsets).toEqual(new Uint32Array([0, 1]))
+  const expected = [3, 0, 0, -5, 0.5, 4, 0, 0, -5, 0.5, 4, 5, 6]
+  expect(input.loadValues).toHaveLength(expected.length)
+  for (const [index, value] of expected.entries())
+    expect(input.loadValues[index]).toBeCloseTo(value)
 })
 
 it('keeps mesh warnings non-blocking through a solve', async () => {

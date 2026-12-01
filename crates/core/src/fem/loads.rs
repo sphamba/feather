@@ -5,6 +5,7 @@ use crate::fem::prism::penta15_self_weight;
 use crate::fem::pyramid::pyra13_self_weight;
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS, TRI6_POINTS, TRI6_WEIGHTS};
 use crate::fem::shape::{tet10_values, tri6_derivatives, tri6_values};
+use crate::geometry::bvh::closest_on_triangle;
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
 
@@ -28,6 +29,11 @@ pub enum Load {
     },
     VertexForce {
         vertices: Vec<u32>,
+        f: [f64; 3],
+        radius: f64,
+    },
+    PointForce {
+        point: Point,
         f: [f64; 3],
         radius: f64,
     },
@@ -225,6 +231,7 @@ fn geometry_point(geometry: &Geometry, point: u32, scale: f64) -> Option<Point> 
 enum Target<'a> {
     Edges(&'a [u32]),
     Vertex(u32),
+    Point(Point),
 }
 
 fn target_seeds(
@@ -235,13 +242,28 @@ fn target_seeds(
     scale: f64,
     target: Target<'_>,
 ) -> Vec<bool> {
+    if let Target::Point(point) = target {
+        let nearest = faces
+            .iter()
+            .map(|face| {
+                let [a, b, c] = [0, 1, 2].map(|corner| nodes[face[corner] as usize]);
+                let offset = sub(point, closest_on_triangle(point, a, b, c));
+                dot(offset, offset)
+            })
+            .enumerate()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| index);
+        return (0..faces.len())
+            .map(|index| Some(index) == nearest)
+            .collect();
+    }
     let tagged = locks.len() == nodes.len();
     let vertex_point = match target {
         Target::Vertex(vertex) => geometry
             .vertices
             .get(vertex as usize)
             .and_then(|vertex| geometry_point(geometry, vertex.point, scale)),
-        Target::Edges(_) => None,
+        Target::Edges(_) | Target::Point(_) => None,
     };
     faces
         .iter()
@@ -281,6 +303,7 @@ fn target_seeds(
                             vertex_point == Some(nodes[index])
                         }
                     }
+                    Target::Point(_) => false,
                 }
             })
         })
@@ -341,6 +364,7 @@ fn add_localized_force(
             .and_then(|vertex| geometry_point(geometry, vertex.point, scale))
             .map(|point| vec![vec![point]])
             .unwrap_or_default(),
+        Target::Point(point) => vec![vec![point]],
     };
     if polylines.is_empty() || polylines.iter().any(Vec::is_empty) || radius <= 0.0 {
         return;
@@ -431,7 +455,12 @@ pub fn dead_load_vector(
 
     let adjacency = loads
         .iter()
-        .any(|load| matches!(load, Load::EdgeForce { .. } | Load::VertexForce { .. }))
+        .any(|load| {
+            matches!(
+                load,
+                Load::EdgeForce { .. } | Load::VertexForce { .. } | Load::PointForce { .. }
+            )
+        })
         .then(|| face_adjacency(faces));
     for load in loads {
         match load {
@@ -482,6 +511,22 @@ pub fn dead_load_vector(
                             f.map(|force| force / vertices.len() as f64),
                         );
                     }
+                }
+            }
+            Load::PointForce { point, f, radius } => {
+                if let (Some(geometry), Some(adjacency)) = (geometry, adjacency.as_deref()) {
+                    add_localized_force(
+                        &mut result,
+                        nodes,
+                        faces,
+                        adjacency,
+                        locks,
+                        geometry,
+                        scale,
+                        Target::Point(*point),
+                        *radius,
+                        *f,
+                    );
                 }
             }
         }

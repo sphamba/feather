@@ -214,8 +214,11 @@ onMounted(() => {
   viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position), {
     onHighlightMove: (value) => (highlight.value = value),
     onOverlay: (value) => (overlay.value = value),
+    onPoint: p.addPoint,
   })
   if (p.part) viewer.setMesh(p.part.mesh)
+  viewer.setPoints(p.points)
+  viewer.setPointPicking(p.pickingPoint)
   viewer.setVolumeMesh(displayedMesh.value)
   viewer.setShowMeshLines(p.step === 3 && p.showMeshLines)
   viewer.setPicking(p.step === 2)
@@ -236,6 +239,15 @@ watch(
   () => p.part?.mesh,
   (mesh) => mesh && viewer?.setMesh(mesh, p.simplifying),
   { flush: 'sync' },
+)
+watch(
+  () => p.points,
+  (points) => viewer?.setPoints(points),
+  { flush: 'sync' },
+)
+watch(
+  () => p.pickingPoint,
+  (picking) => viewer?.setPointPicking(picking),
 )
 watch(displayedMesh, (mesh) => viewer?.setVolumeMesh(mesh))
 watch(() => [p.buckling, p.bucklingMode] as const, updateBuckling)
@@ -272,7 +284,10 @@ watch(
   () => p.step,
   (step) => {
     viewer?.setPicking(step === 2)
-    if (step !== 2) p.select(null)
+    if (step !== 2) {
+      p.select(null)
+      p.pickingPoint = false
+    }
   },
 )
 watch(() => [p.step, p.supports, p.loads, p.rotation, p.unit] as const, updateSupportsAndLoads, {

@@ -117,6 +117,7 @@ it('preserves the camera for simplified surfaces and fits new parts', async () =
     options: {},
     rotation: identityRotation(),
     layerDirection: [0, 0, 1],
+    points: [],
     freeVolumeMesh: vi.fn<() => void>(),
     freeMesh: vi.fn<() => void>(),
     updateEntityState: vi.fn<() => void>(),

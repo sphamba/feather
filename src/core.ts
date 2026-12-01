@@ -19,6 +19,7 @@ export interface SolveInput {
   largeRotation?: boolean
   largeStrain?: boolean
   plasticity?: boolean
+  fixedPoints?: Float64Array
 }
 
 export interface BucklingData {

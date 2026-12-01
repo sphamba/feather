@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use crate::fem::quadrature::{TRI6_POINTS, TRI6_WEIGHTS};
 use crate::fem::shape::{tri6_derivatives, tri6_values};
-use crate::geometry::{FACE_ANGLE_DEG, Geometry, cross, dot, unit};
+use crate::geometry::{FACE_ANGLE_DEG, Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
 use crate::par::for_chunks;
 
@@ -11,6 +11,7 @@ pub struct Supports {
     pub fixed_faces: Vec<u32>,
     pub fixed_edges: Vec<u32>,
     pub fixed_vertices: Vec<u32>,
+    pub fixed_points: Vec<Point>,
     pub rests_on_faces: Vec<u32>,
     pub lift_faces: Vec<u32>,
 }
@@ -64,6 +65,20 @@ fn support_data(
                 }
             }
             _ => {}
+        }
+    }
+    let distance = |node: u32, point: Point| {
+        let offset = sub(nodes[node as usize], point);
+        dot(offset, offset)
+    };
+    for &point in &supports.fixed_points {
+        if let Some(node) = faces
+            .iter()
+            .flatten()
+            .copied()
+            .min_by(|&a, &b| distance(a, point).total_cmp(&distance(b, point)))
+        {
+            fixed[node as usize] = true;
         }
     }
 
