@@ -38,7 +38,7 @@ function stop() {
       <template v-else-if="p.step === 3">
         <button class="btn go" :disabled="runDisabled" @click="p.runSolve()">Run simulation</button>
         <button v-if="running" class="btn ghost" @click="stop">Stop</button>
-        <p v-if="running" class="run-status">{{ active.stage }}, {{ percent }} %</p>
+        <p v-if="running" class="run-status">{{ active.stage }}</p>
         <div
           v-if="running"
           class="run-progress"

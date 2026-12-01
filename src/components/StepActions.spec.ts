@@ -132,7 +132,7 @@ it('hands off from static solve progress to buckling progress and Stop', async (
   expect(bars[0]!.getAttribute('aria-valuenow')).toBe('65')
   expect(bars[0]!.getAttribute('aria-label')).toBe('Buckling progress')
   expect(bars[0]!.querySelector('i')!.style.width).toBe('65%')
-  expect(host.textContent).toContain('Buckling modes')
+  expect(host.querySelector('.run-status')!.textContent).toBe('Buckling modes')
   expect(button(host, 'Run simulation')!.disabled).toBe(true)
   button(host, 'Stop')!.click()
   expect(stopBuckling).toHaveBeenCalledOnce()
