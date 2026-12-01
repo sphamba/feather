@@ -929,7 +929,7 @@ pub fn solve_nonlinear_mixed(
     plasticity: bool,
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
 ) -> Result<NonlinearSolution, String> {
-    let dead = mixed_dead_load_vector(
+    let mut dead = mixed_dead_load_vector(
         nodes,
         tets,
         prisms,
@@ -961,14 +961,10 @@ pub fn solve_nonlinear_mixed(
     };
     let displacement_tolerance =
         if plasticity { 1e-5 } else { 1e-6 } * diagonal.max(f64::MIN_POSITIVE);
-    let (full_pressure, full_moment) = if large_rotation || large_strain {
-        (
-            follower_pressure_vector(nodes, faces, face_ids, loads, 1.0),
-            follower_moment_vector(nodes, nodes, faces, face_ids, loads, 1.0),
-        )
-    } else {
-        (Vec::new(), Vec::new())
-    };
+    let (full_pressure, full_moment) = (
+        follower_pressure_vector(nodes, faces, face_ids, loads, 1.0),
+        follower_moment_vector(nodes, nodes, faces, face_ids, loads, 1.0),
+    );
     let full_load_norm = dead
         .iter()
         .enumerate()
@@ -980,6 +976,11 @@ pub fn solve_nonlinear_mixed(
         })
         .sum::<f64>()
         .sqrt();
+    if !large_rotation && !large_strain {
+        for ((value, pressure), moment) in dead.iter_mut().zip(full_pressure).zip(full_moment) {
+            *value += pressure + moment;
+        }
+    }
     let mut cached: Option<NonlinearSolution> = None;
     let mut load_fraction = 0.0_f64;
     let mut step_size = 0.2_f64;

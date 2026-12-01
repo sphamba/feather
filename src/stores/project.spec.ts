@@ -1181,6 +1181,7 @@ it('uses finite kinematics and true scale for large strain without large rotatio
 
 it('solves independently with plasticity and maps the plastic strain result', async () => {
   const p = await readyForSolve()
+  p.updateLoad(p.loads[0]!.id, { kind: 'pressure', value: 3, unit: 'MPa', sense: 'push' })
   const returned = {
     ...solution(),
     plasticStrain: new Float32Array([0, 0.01, 0.02, 0.027]),
@@ -1202,6 +1203,7 @@ it('solves independently with plasticity and maps the plastic strain result', as
   expect(core.solvePart.mock.calls[0]![0].material).toEqual(
     new Float64Array([2900, 0.36, 1240e-12, 45, 20]),
   )
+  expect(core.solvePart.mock.calls[0]![0].loadValues).toEqual(new Float64Array([0, -3, 0, 0]))
   expect(p.largeRotation).toBe(false)
   expect(p.largeStrain).toBe(false)
   expect(p.scale).toBe(1)

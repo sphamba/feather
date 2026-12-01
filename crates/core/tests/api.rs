@@ -1,33 +1,68 @@
 use std::time::Instant;
 
-use feather_core::api::load_stl;
+use feather_core::api::{Part, Solution, load_stl};
 use feather_core::geometry::Geometry;
 use feather_core::stl::parse;
+
+fn solve_cube(
+    part: &mut Part,
+    material: [f64; 5],
+    plasticity: bool,
+    scale: f64,
+    load_values: [f64; 4],
+) -> Solution {
+    part.solve(
+        material.to_vec(),
+        vec![0.0; 3],
+        scale,
+        vec![0],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        vec![1],
+        vec![0],
+        load_values.to_vec(),
+        None,
+        None,
+        None,
+        Some(false),
+        Some(false),
+        Some(plasticity),
+    )
+    .unwrap()
+}
+
+#[test]
+fn below_yield_plastic_pressure_matches_equivalent_force() {
+    let mut part = load_stl(include_bytes!("../../../assets/cube_ascii.stl")).unwrap();
+    let material = [2900.0, 0.36, 0.0, 45.0, 20.0];
+    let linear = solve_cube(&mut part, material, false, 10.0, [1.0, 0.0, 0.0, -1200.0]);
+    let pressure = solve_cube(&mut part, material, true, 10.0, [0.0, -3.0, 0.0, 0.0]);
+    let force = solve_cube(&mut part, material, true, 10.0, [1.0, 0.0, 0.0, -1200.0]);
+    assert!(linear.max_von_mises() > 0.0);
+    for solution in [&pressure, &force] {
+        let difference = linear
+            .stress()
+            .iter()
+            .zip(solution.stress())
+            .map(|(linear, actual)| (linear - actual).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(difference <= 0.01 * linear.max_von_mises() as f32);
+        assert_eq!(solution.max_plastic_strain(), 0.0);
+    }
+}
 
 #[test]
 fn plastic_solve_returns_loaded_fields_and_only_permanent_displacement_unloads() {
     let mut part = load_stl(include_bytes!("../../../assets/cube_ascii.stl")).unwrap();
-    let solution = part
-        .solve(
-            vec![2000.0, 0.3, 0.0, 0.001, 100.0],
-            vec![0.0; 3],
-            1.0,
-            vec![0],
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            vec![1],
-            vec![0],
-            vec![1.0, 0.0, 0.0, 1.0],
-            None,
-            None,
-            None,
-            Some(false),
-            Some(false),
-            Some(true),
-        )
-        .unwrap();
+    let solution = solve_cube(
+        &mut part,
+        [2000.0, 0.3, 0.0, 0.001, 100.0],
+        true,
+        1.0,
+        [1.0, 0.0, 0.0, 1.0],
+    );
 
     assert_eq!(solution.load_fraction(), 1.0);
     assert!(solution.max_deformation() > 0.0);
