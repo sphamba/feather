@@ -1,6 +1,6 @@
 //! Boundary recovery and interior extraction for the Delaunay mesher.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use robust::{Coord, orient2d};
 
@@ -131,8 +131,8 @@ struct Work<'a> {
     locks: Vec<Lock>,
     triangles: Vec<[u32; 3]>,
     face_ids: Vec<u32>,
-    tet_edges: BTreeMap<(u32, u32), usize>,
-    tet_faces: BTreeMap<[u32; 3], usize>,
+    tet_edges: HashMap<(u32, u32), usize>,
+    tet_faces: HashMap<[u32; 3], usize>,
     geometry: &'a Geometry,
     warnings: Vec<String>,
 }
@@ -162,7 +162,7 @@ fn inner_edge(locks: &[Lock], a: u32, b: u32) -> bool {
         .all(|node| locks.get(node as usize) == Some(&Lock::Inner))
 }
 
-fn decrement_count<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) {
+fn decrement_count<K: Eq + std::hash::Hash>(counts: &mut HashMap<K, usize>, key: K) {
     let count = counts.get_mut(&key).expect("missing tetrahedron incidence");
     *count -= 1;
     if *count == 0 {
@@ -670,8 +670,8 @@ fn recover_with_insertion_hook_enclosure(
         locks,
         triangles,
         face_ids,
-        tet_edges: BTreeMap::new(),
-        tet_faces: BTreeMap::new(),
+        tet_edges: HashMap::new(),
+        tet_faces: HashMap::new(),
         geometry,
         warnings: Vec::new(),
     };

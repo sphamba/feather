@@ -191,10 +191,14 @@ fn box_entry(n: &Node, o: Point, d: Point, mut t0: f64, mut t1: f64) -> Option<f
 impl Bvh {
     pub fn new(mesh: &Mesh) -> Self {
         let mut tris: Vec<u32> = (0..mesh.triangles.len() as u32).collect();
-        let centroid = |t: u32| {
-            let [a, b, c] = corners(mesh, t);
-            scale(add(add(a, b), c), 1.0 / 3.0)
-        };
+        let centroids: Vec<Point> = tris
+            .iter()
+            .map(|&t| {
+                let [a, b, c] = corners(mesh, t);
+                scale(add(add(a, b), c), 1.0 / 3.0)
+            })
+            .collect();
+        let centroid = |t: u32| centroids[t as usize];
         let mut nodes = vec![make_node(mesh, &tris, 0, tris.len())];
         let mut stack = vec![0];
         while let Some(i) = stack.pop() {
@@ -252,20 +256,30 @@ impl Bvh {
     /// Nearest surface point: (distance, closest point, triangle index).
     pub fn closest(&self, mesh: &Mesh, p: Point) -> (f64, Point, u32) {
         let mut best = (f64::INFINITY, p, u32::MAX);
-        self.traverse(|n, tris| {
-            if box_dist2(n, p) > best.0 {
-                return false;
+        let mut stack = vec![(0_u32, 0.0)];
+        while let Some((i, d2)) = stack.pop() {
+            let n = &self.nodes[i as usize];
+            if d2 > best.0 {
+                continue;
             }
-            for &t in tris {
-                let [a, b, c] = corners(mesh, t);
-                let q = closest_on_triangle(p, a, b, c);
-                let d2 = norm2(sub(q, p));
-                if d2 < best.0 {
-                    best = (d2, q, t);
+            if n.left == 0 {
+                for &t in &self.tris[n.start as usize..n.end as usize] {
+                    let [a, b, c] = corners(mesh, t);
+                    let q = closest_on_triangle(p, a, b, c);
+                    let d2 = norm2(sub(q, p));
+                    if d2 < best.0 {
+                        best = (d2, q, t);
+                    }
                 }
+                continue;
             }
-            true
-        });
+            let near = [n.left, n.left + 1].map(|i| (i, box_dist2(&self.nodes[i as usize], p)));
+            if near[0].1 < near[1].1 {
+                stack.extend([near[1], near[0]]);
+            } else {
+                stack.extend(near);
+            }
+        }
         (best.0.sqrt(), best.1, best.2)
     }
 

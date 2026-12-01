@@ -16,7 +16,7 @@ pub struct FeatureSegment {
     pub polyline: Vec<Point>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FeatureError {
     OpenEdge(u32),
     NonManifoldEdge(u32),

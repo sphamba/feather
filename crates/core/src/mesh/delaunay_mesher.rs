@@ -137,20 +137,17 @@ fn core_impl(
     let max_steiner = params
         .max_steiner_factor
         .saturating_mul(surface.nodes.len());
-    let retry_surface = surface::SurfaceMesh {
-        nodes: surface.nodes.clone(),
-        locks: surface.locks.clone(),
-        triangles: surface.triangles.clone(),
-        face_ids: surface.face_ids.clone(),
-    };
-    let recovered = recover::recover(surface, geometry, bvh, max_steiner);
-    // Retry a clean flat-hull failure. Do not repeat a divergent split sequence.
-    let recovered = if (recovered.tets.is_empty() && recovered.warnings.len() == 2)
-        || (has_inner && (recovered.missing_edges > 0 || recovered.missing_faces > 0))
-    {
-        recover::recover_with_enclosure(retry_surface, geometry, bvh, max_steiner, 16.0)
+    let recovered = if has_inner {
+        recover::recover_with_enclosure(surface, geometry, bvh, max_steiner, 16.0)
     } else {
-        recovered
+        let retry_surface = surface.clone();
+        let recovered = recover::recover(surface, geometry, bvh, max_steiner);
+        // Retry a clean flat-hull failure. Do not repeat a divergent split sequence.
+        if recovered.tets.is_empty() && recovered.warnings.len() == 2 {
+            recover::recover_with_enclosure(retry_surface, geometry, bvh, max_steiner, 16.0)
+        } else {
+            recovered
+        }
     };
     progress("boundary recovery", 1);
     if has_inner && (recovered.missing_edges > 0 || recovered.missing_faces > 0) {

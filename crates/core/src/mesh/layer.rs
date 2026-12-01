@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::features::{FeatureError, check, delaunay_feature_nodes};
 use super::quality::{project_edge, project_face};
@@ -183,6 +183,7 @@ fn surface_directions(surface: &SurfaceMesh, neighbours: &[Vec<u32>]) -> Vec<Poi
         .collect()
 }
 
+#[derive(Clone)]
 struct OffsetField {
     directions: Vec<Point>,
     heights: Vec<f64>,
@@ -509,12 +510,8 @@ fn envelope_failures(
             .collect(),
     };
     let inner_bvh = Bvh::new(&inner);
-    let diag = nodes
-        .iter()
-        .flat_map(|a| nodes.iter().map(move |b| dot(sub(*a, *b), sub(*a, *b))))
-        .fold(0.0_f64, f64::max)
-        .sqrt();
-    let epsilon = 1e-10 * diag.max(1.0);
+    let (lo, hi) = bounds(nodes);
+    let epsilon = 1e-10 * dot(sub(hi, lo), sub(hi, lo)).sqrt().max(1.0);
     for (index, triangle) in inner.triangles.iter().enumerate() {
         let points = triangle.map(|node| inner.vertices[node as usize]);
         if dot(
@@ -552,9 +549,13 @@ fn envelope_failures(
             }
         }
     }
+    let mut checked = vec![false; outer_count];
     for prism in prisms {
         for i in 0..3 {
             let (outer, inner_node) = (prism[i], prism[3 + i]);
+            if reduce[outer as usize] || std::mem::replace(&mut checked[outer as usize], true) {
+                continue;
+            }
             let offset = sub(nodes[outer as usize], nodes[inner_node as usize]);
             if dot(offset, offset) <= epsilon {
                 continue;
@@ -580,15 +581,16 @@ fn envelope_failures(
                     };
                     t > 1e-9 && t < 1.0 - 1e-9 && !incident
                 });
-            let inner_hit = inner_bvh
-                .segment_hits(&inner, outer_point, inner_point)
-                .into_iter()
-                .any(|(t, triangle)| {
-                    t > 1e-9
-                        && t < 1.0 - 1e-9
-                        && !inner.triangles[triangle as usize].contains(&inner_node)
-                });
-            if original_hit || inner_hit {
+            if original_hit
+                || inner_bvh
+                    .segment_hits(&inner, outer_point, inner_point)
+                    .into_iter()
+                    .any(|(t, triangle)| {
+                        t > 1e-9
+                            && t < 1.0 - 1e-9
+                            && !inner.triangles[triangle as usize].contains(&inner_node)
+                    })
+            {
                 reduce[outer as usize] = true;
             }
         }
@@ -716,6 +718,9 @@ pub fn layered_mesh(
     let bvh = Bvh::new(&geometry.mesh);
     let (lo, hi) = bounds(&geometry.mesh.vertices);
     let extent = sub(hi, lo);
+    if extent.iter().any(|&width| width < 2.0 * thickness) {
+        return full_collapse(geometry, &bvh, params, thickness, progress, Vec::new());
+    }
     let h_global = if params.h_global > 0.0 {
         params.h_global
     } else {
@@ -723,10 +728,28 @@ pub fn layered_mesh(
     };
     let size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
     progress("size field", 0);
+    let target_near = |point| {
+        let (distance, _, triangle) = bvh.closest(&geometry.mesh, point);
+        let h = size.at(point).min(
+            (size.curvature_radius(triangle) * thickness).sqrt() + (params.g - 1.0) * distance,
+        );
+        (h, triangle)
+    };
+    let min_radius = (0..geometry.mesh.triangles.len() as u32)
+        .map(|triangle| size.curvature_radius(triangle))
+        .fold(f64::INFINITY, f64::min);
+    let curvature_floor = if params.g < 1.0 {
+        0.0
+    } else {
+        (min_radius * thickness).sqrt()
+    };
     let target = |point| {
         let h = size.at(point);
-        let (distance, _, triangle) = bvh.closest(&geometry.mesh, point);
-        h.min((size.curvature_radius(triangle) * thickness).sqrt() + (params.g - 1.0) * distance)
+        if h <= curvature_floor {
+            h
+        } else {
+            target_near(point).0
+        }
     };
     let (feature_nodes, feature_segments) =
         delaunay_feature_nodes(geometry, target, params.delaunay_theta_max.to_radians());
@@ -735,15 +758,15 @@ pub fn layered_mesh(
         geometry,
         &bvh,
         |point| {
-            let (_, _, triangle) = bvh.closest(&geometry.mesh, point);
+            let (h, triangle) = target_near(point);
             let [a, b, c] = geometry.mesh.triangles[triangle as usize]
                 .map(|node| geometry.mesh.vertices[node as usize]);
             let normal = cross(sub(b, a), sub(c, a));
             if dot(normal, normal) == 0.0 {
-                target(point)
+                h
             } else {
                 let offset = unit(normal).map(|value| thickness * value);
-                target(point).min(target(sub(point, offset)))
+                h.min(target(sub(point, offset)))
             }
         },
         &feature_nodes,
@@ -751,13 +774,20 @@ pub fn layered_mesh(
         params.remesh_rounds,
     );
     progress("surface remeshing", 1);
+    let targets = std::cell::RefCell::new(HashMap::new());
+    let cached_target = |point: Point| {
+        *targets
+            .borrow_mut()
+            .entry(point.map(f64::to_bits))
+            .or_insert_with(|| target(point))
+    };
     let mut seen = BTreeSet::new();
     seen.insert(outer.triangles.clone());
     let mesh = build_layer_retry(
         outer,
         geometry,
         &bvh,
-        &target,
+        &cached_target,
         params,
         thickness,
         Vec::new(),
@@ -836,6 +866,14 @@ fn frozen_with_interior_seeds(mut surface: SurfaceMesh, h: &dyn Fn(Point) -> f64
     surface
 }
 
+type EnvelopeMemo = HashMap<
+    (Vec<[u64; 3]>, Vec<[u32; 3]>, Vec<Lock>, BTreeSet<[u64; 3]>),
+    (OffsetField, BTreeSet<[u64; 3]>),
+>;
+
+type CoreMemo =
+    HashMap<(Vec<[u64; 3]>, Vec<[u32; 3]>, Vec<u32>, usize), (FeatureError, RecoveryFailure)>;
+
 type RecoveryFailure = (
     BTreeSet<[[u64; 3]; 3]>,
     BTreeSet<[[u64; 3]; 2]>,
@@ -867,8 +905,8 @@ fn missing_frozen_nodes(
     let surface = frozen_with_interior_seeds(surface, h);
     let max_steiner = max_steiner_factor.saturating_mul(surface.nodes.len());
     let recovered = recover::recover_with_enclosure(surface, geometry, bvh, max_steiner, 16.0);
-    let mut present = BTreeSet::new();
-    let mut present_edges = BTreeSet::new();
+    let mut present = HashSet::new();
+    let mut present_edges = HashSet::new();
     for (_, tet) in recovered.delaunay.live_tets() {
         for i in 0..4 {
             for j in i + 1..4 {
@@ -915,7 +953,8 @@ fn missing_frozen_nodes(
     let mut face_encroached = BTreeSet::new();
     for ((a, b), incidents) in incident_faces {
         let missing_face = incidents.iter().any(|&(_, missing)| missing);
-        if incidents.iter().any(|&(id, _)| id == u32::MAX) {
+        let present = present_edges.contains(&(a, b));
+        if incidents.iter().any(|&(id, _)| id == u32::MAX) || (present && !missing_face) {
             continue;
         }
         let pa = recovered.delaunay.nodes[a as usize];
@@ -936,7 +975,7 @@ fn missing_frozen_nodes(
         if !strongly_delaunay {
             let mut key = [pa.map(f64::to_bits), pb.map(f64::to_bits)];
             key.sort_unstable();
-            if present_edges.contains(&(a, b)) {
+            if present {
                 if missing_face {
                     face_encroached.insert(key);
                 }
@@ -1181,6 +1220,8 @@ fn build_layer_retry(
     let mut evaluating = true;
     let mut nearest_collapse = false;
     let mut collapse_rings = 0;
+    let mut envelopes = HashMap::new();
+    let mut cores = HashMap::new();
     let mut collapse_position = None;
     let mut retries = 0;
     loop {
@@ -1203,6 +1244,8 @@ fn build_layer_retry(
             nearest_collapse,
             &mut collapse_position,
             &mut collapse_rings,
+            &mut envelopes,
+            &mut cores,
         )? {
             Ok(mesh) => return Ok(mesh),
             Err(retry) => {
@@ -1257,6 +1300,58 @@ fn build_layer_retry(
     }
 }
 
+fn full_collapse(
+    geometry: &Geometry,
+    bvh: &Bvh,
+    params: &Params,
+    thickness: f64,
+    progress: &mut dyn FnMut(&str, u32),
+    mut warnings: Vec<String>,
+) -> Result<LayerMesh, FeatureError> {
+    let linear = super::mesh(geometry, params, None, progress)?;
+    let quadratic = super::tet10::tet10(&linear, geometry, bvh);
+    let mut raw_tets = Vec::with_capacity(quadratic.tets.len());
+    let mut wall_volume = 0.0;
+    let mut core_volume = 0.0;
+    for tet in &quadratic.tets {
+        let centroid = [0, 1, 2].map(|axis| {
+            tet[..4]
+                .iter()
+                .map(|&node| quadratic.nodes[node as usize][axis])
+                .sum::<f64>()
+                / 4.0
+        });
+        let raw = bvh.closest(&geometry.mesh, centroid).0 < thickness;
+        raw_tets.push(raw);
+        let cell_volume = TET10_POINTS
+            .iter()
+            .zip(TET10_WEIGHTS)
+            .map(|(&natural, weight)| {
+                weight * tet10_det_j(&cell_points(&quadratic.nodes, tet), natural)
+            })
+            .sum::<f64>();
+        if raw {
+            wall_volume += cell_volume;
+        } else {
+            core_volume += cell_volume;
+        }
+    }
+    warnings.extend(quadratic.warnings);
+    Ok(LayerMesh {
+        nodes: quadratic.nodes,
+        locks: quadratic.locks,
+        tets: quadratic.tets,
+        prisms: Vec::new(),
+        pyramids: Vec::new(),
+        raw_tets,
+        faces: quadratic.faces,
+        face_ids: quadratic.face_ids,
+        wall_volume,
+        core_volume,
+        warnings,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_layer_attempt(
     surface: SurfaceMesh,
@@ -1274,16 +1369,36 @@ fn build_layer_attempt(
     nearest_collapse: bool,
     collapse_position: &mut Option<Point>,
     collapse_rings: &mut usize,
+    envelopes: &mut EnvelopeMemo,
+    cores: &mut CoreMemo,
 ) -> Result<Result<LayerMesh, LayerRetry>, FeatureError> {
     assert!(
         thickness > 0.0,
         "the layer step requires a positive thickness"
     );
     let outer_count = surface.nodes.len();
+    let key = (
+        surface
+            .nodes
+            .iter()
+            .map(|point| point.map(f64::to_bits))
+            .collect(),
+        surface.triangles.clone(),
+        surface.locks.clone(),
+        collapsed.clone(),
+    );
+    let memo = envelopes.get(&key).cloned();
+    let field = memo.as_ref().map_or_else(
+        || OffsetField::new(&surface, thickness, h),
+        |(field, _)| field.clone(),
+    );
+    if let Some((_, after)) = &memo {
+        collapsed.clone_from(after);
+    }
     let OffsetField {
         directions,
         mut heights,
-    } = OffsetField::new(&surface, thickness, h);
+    } = field.clone();
     for (node, height) in heights.iter_mut().enumerate() {
         if collapsed.contains(&surface.nodes[node].map(f64::to_bits)) {
             *height = 0.0;
@@ -1323,6 +1438,9 @@ fn build_layer_attempt(
                 }
             }
         }
+        if memo.is_some() {
+            break;
+        }
         let reduce = envelope_failures(&nodes, outer_count, &linear_prisms, geometry, bvh, h);
         let mut changed = false;
         for node in 0..outer_count {
@@ -1336,50 +1454,20 @@ fn build_layer_attempt(
             break;
         }
     }
+    if memo.is_none() {
+        envelopes.insert(key, (field, collapsed.clone()));
+    }
     update_offsets(&mut nodes, &heights);
     if heights.iter().all(|&height| height == 0.0) {
-        let linear = super::mesh(geometry, params, None, progress)?;
-        let quadratic = super::tet10::tet10(&linear, geometry, bvh);
-        let mut raw_tets = Vec::with_capacity(quadratic.tets.len());
-        let mut wall_volume = 0.0;
-        let mut core_volume = 0.0;
-        for tet in &quadratic.tets {
-            let centroid = [0, 1, 2].map(|axis| {
-                tet[..4]
-                    .iter()
-                    .map(|&node| quadratic.nodes[node as usize][axis])
-                    .sum::<f64>()
-                    / 4.0
-            });
-            let raw = bvh.closest(&geometry.mesh, centroid).0 < thickness;
-            raw_tets.push(raw);
-            let cell_volume = TET10_POINTS
-                .iter()
-                .zip(TET10_WEIGHTS)
-                .map(|(&natural, weight)| {
-                    weight * tet10_det_j(&cell_points(&quadratic.nodes, tet), natural)
-                })
-                .sum::<f64>();
-            if raw {
-                wall_volume += cell_volume;
-            } else {
-                core_volume += cell_volume;
-            }
-        }
-        warnings.extend(quadratic.warnings);
-        return Ok(Ok(LayerMesh {
-            nodes: quadratic.nodes,
-            locks: quadratic.locks,
-            tets: quadratic.tets,
-            prisms: Vec::new(),
-            pyramids: Vec::new(),
-            raw_tets,
-            faces: quadratic.faces,
-            face_ids: quadratic.face_ids,
-            wall_volume,
-            core_volume,
-            warnings: std::mem::take(warnings),
-        }));
+        return full_collapse(
+            geometry,
+            bvh,
+            params,
+            thickness,
+            progress,
+            std::mem::take(warnings),
+        )
+        .map(Ok);
     }
     let output_face_ids = surface.face_ids.clone();
     let split: Vec<Vec<[u32; 4]>> = linear_prisms
@@ -1410,26 +1498,33 @@ fn build_layer_attempt(
             progress("boundary recovery", 1);
             let mut frozen = component.clone();
             frozen.locks.fill(Lock::Inner);
-            let core_result =
-                match delaunay_mesher::core(frozen, geometry, bvh, h, &component_params) {
-                    Err(FeatureError::UnrecoveredInner { .. }) => {
-                        let seeded = frozen_with_interior_seeds(component.clone(), h);
-                        delaunay_mesher::core(seeded, geometry, bvh, h, &component_params)
+            let key = (
+                component
+                    .nodes
+                    .iter()
+                    .map(|point| point.map(f64::to_bits))
+                    .collect(),
+                component.triangles.clone(),
+                component.face_ids.clone(),
+                component_params.max_steiner_factor,
+            );
+            let (core_result, (missing, encroached, face_encroached)) = match cores.get(&key) {
+                Some((error, failure)) => (Err(error.clone()), failure.clone()),
+                None => match delaunay_mesher::core(frozen, geometry, bvh, h, &component_params) {
+                    Err(error @ FeatureError::UnrecoveredInner { .. }) => {
+                        let failure = missing_frozen_nodes(
+                            component.clone(),
+                            geometry,
+                            bvh,
+                            h,
+                            component_params.max_steiner_factor,
+                        );
+                        cores.insert(key, (error.clone(), failure.clone()));
+                        (Err(error), failure)
                     }
-                    result => result,
-                };
-            let (missing, encroached, face_encroached) =
-                if matches!(&core_result, Err(FeatureError::UnrecoveredInner { .. })) {
-                    missing_frozen_nodes(
-                        component.clone(),
-                        geometry,
-                        bvh,
-                        h,
-                        component_params.max_steiner_factor,
-                    )
-                } else {
-                    Default::default()
-                };
+                    result => (result, Default::default()),
+                },
+            };
             let core = match core_result {
                 Ok(core) => core,
                 Err(error) => {
