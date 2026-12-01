@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use feather_core::fem::assembly::BsrMatrix;
-use feather_core::fem::elastic::isotropic_d;
+use feather_core::fem::elastic::{INFILL_MODULUS_N, isotropic_d};
 use feather_core::fem::loads::{Load, load_vector};
 use feather_core::fem::post::{Post, post_process};
 use feather_core::fem::supports::{Supports, projectors};
@@ -335,7 +335,7 @@ fn buckling_time() {
         &[],
         &vec![true; case.fe.tets.len()],
         1.0,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         &solution.matrix,
         &solution.displacement,
         &solution.projectors,

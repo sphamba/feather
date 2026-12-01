@@ -339,18 +339,19 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
                 label="Force unit"
                 @update:model-value="p.updateLoad(l.id, { unit: $event })"
               />
-              <span class="help">Vector in the usage frame</span>
-              <label v-for="(component, axis) in l.vector" :key="axis" class="vector">
-                {{ 'XYZ'[axis] }}
-                <input
-                  :value="component"
-                  type="number"
-                  step="any"
-                  :aria-label="`Force ${'XYZ'[axis]} in ${l.unit}`"
-                  @change="updateVector(l, axis, $event)"
-                />
-                {{ l.unit }}
-              </label>
+              <div class="vectors">
+                <label v-for="(component, axis) in l.vector" :key="axis" class="vector">
+                  {{ 'XYZ'[axis] }}
+                  <input
+                    :value="component"
+                    type="number"
+                    step="any"
+                    :aria-label="`Force ${'XYZ'[axis]} in ${l.unit}`"
+                    @change="updateVector(l, axis, $event)"
+                  />
+                  {{ l.unit }}
+                </label>
+              </div>
               <div v-if="l.target.type !== 'face'" class="row">
                 <label class="help" :for="`load-radius-${l.id}`">Radius</label>
                 <input
@@ -367,13 +368,6 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
               </div>
             </template>
           </div>
-          <small class="resultant"
-            >Resultant: ({{ p.resultant(l).map(fmt).join(', ') }}) N. Magnitude:
-            {{ fmt(Math.hypot(...p.resultant(l))) }} N ({{
-              fmt(Math.hypot(...p.resultant(l)) / 9.81)
-            }}
-            kg).</small
-          >
           <p v-if="validateSupportOrLoad(l)" class="error" role="alert">
             {{ validateSupportOrLoad(l) }}
           </p>
@@ -497,8 +491,19 @@ li small {
 .value input {
   width: 10ch;
 }
+.vectors {
+  display: flex;
+  flex-basis: 100%;
+  gap: 8px;
+}
+.vector {
+  flex: 1;
+  min-width: 0;
+}
 .vector input {
-  width: 8ch;
+  flex: 1;
+  width: 0;
+  min-width: 0;
 }
 .card-details {
   flex-basis: 100%;

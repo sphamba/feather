@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use crate::fem::elastic::{core_material, isotropic_d};
+use crate::fem::elastic::{INFILL_MODULUS_N, core_material, isotropic_d};
 use crate::fem::nonlinear::NonlinearQuadratureState;
 use crate::fem::prism::{PENTA15_RECOVERY, penta15_det_j, penta15_stresses, penta15_values};
 use crate::fem::pyramid::{pyra13_det_j, pyra13_stresses, pyra13_values};
@@ -254,7 +254,7 @@ pub fn post_process(
         &[],
         &vec![true; tets.len()],
         displacement,
-        material,
+        [material[0], material[1], material[2], INFILL_MODULUS_N],
         1.0,
     )
 }
@@ -267,7 +267,7 @@ pub fn post_process_mixed(
     pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     displacement: &[f64],
-    material: [f64; 3],
+    material: [f64; 4],
     infill: f64,
 ) -> Post {
     post_process_impl(
@@ -291,7 +291,7 @@ pub fn post_process_nonlinear(
     pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     displacement: &[f64],
-    material: [f64; 3],
+    material: [f64; 4],
     infill: f64,
     tet_quadrature: &[[NonlinearQuadratureState; 4]],
     prism_quadrature: &[[NonlinearQuadratureState; 9]],
@@ -318,7 +318,7 @@ fn post_process_impl(
     pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     displacement: &[f64],
-    material: [f64; 3],
+    material: [f64; 4],
     infill: f64,
     nonlinear: Option<NonlinearStates<'_>>,
 ) -> Post {
@@ -329,7 +329,7 @@ fn post_process_impl(
         assert_eq!(prism_quadrature.len(), prisms.len());
         assert_eq!(pyramid_quadrature.len(), pyramids.len());
     }
-    let core_d = core_material(material[0], material[1], infill);
+    let core_d = core_material(material[0], material[1], infill, material[3]);
     let raw_d = isotropic_d(material[0], material[1]);
     let mut deformation = vec![0.0; nodes.len()];
     for_chunks_mut(&mut deformation, 4096, |start, values| {
@@ -808,7 +808,7 @@ mod tests {
                 &[],
                 &vec![false; tets.len()],
                 &displacement,
-                [2000.0, 0.3, 0.0],
+                [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
                 1.0,
             )
         };

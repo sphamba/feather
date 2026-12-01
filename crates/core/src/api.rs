@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use wasm_bindgen::prelude::*;
 
 use crate::fem::assembly::BsrMatrix;
-use crate::fem::elastic::INFILL_STRENGTH_N;
+use crate::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N};
 use crate::fem::loads::Load;
 use crate::fem::post::{post_process_mixed, post_process_nonlinear};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
@@ -112,33 +112,32 @@ fn quadratic_mesh(
     MixedMesh::from_solid(tet10(linear, geometry, bvh), infill >= 1.0)
 }
 
-fn solve_material(material: &[f64], plasticity: bool) -> Result<[f64; 6], &'static str> {
+fn solve_material(material: &[f64], plasticity: bool) -> Result<[f64; 7], &'static str> {
+    let mut values = [
+        0.0,
+        0.0,
+        0.0,
+        1.0e300,
+        0.0,
+        INFILL_STRENGTH_N,
+        INFILL_MODULUS_N,
+    ];
     match (material.len(), plasticity) {
-        (3, false) => Ok([
-            material[0],
-            material[1],
-            material[2],
-            1.0e300,
-            0.0,
-            INFILL_STRENGTH_N,
-        ]),
-        (5, _) => Ok([
-            material[0],
-            material[1],
-            material[2],
-            material[3],
-            material[4],
-            INFILL_STRENGTH_N,
-        ]),
-        (6, _) if !(0.1..=5.0).contains(&material[5]) => {
-            Err("The infill strength exponent must be from 0.1 to 5.")
-        }
-        (6, _) => Ok(material.try_into().unwrap()),
         (3, true) => {
-            Err("Plasticity requires 5 material values: E, nu, density, yield and hardening.")
+            return Err(
+                "Plasticity requires 5 material values: E, nu, density, yield and hardening.",
+            );
         }
-        _ => Err("Material must have 3 values without plasticity, or 5 or 6 values."),
+        (3 | 5 | 6 | 7, _) => values[..material.len()].copy_from_slice(material),
+        _ => return Err("Material must have 3 values without plasticity, or 5 to 7 values."),
     }
+    if !(0.1..=5.0).contains(&values[5]) {
+        return Err("The infill strength exponent must be from 0.1 to 5.");
+    }
+    if !(0.1..=5.0).contains(&values[6]) {
+        return Err("The infill stiffness exponent must be from 0.1 to 5.");
+    }
+    Ok(values)
 }
 
 struct LastSolve {
@@ -146,7 +145,7 @@ struct LastSolve {
     displacement: Vec<f64>,
     projectors: Vec<[[f64; 3]; 3]>,
     infill: f64,
-    material: [f64; 3],
+    material: [f64; 4],
     scale: f64,
     surface_nodes: Vec<u32>,
     large_rotation: bool,
@@ -929,7 +928,7 @@ impl Part {
                 Some(solve_geometry),
                 &fe.raw_tets,
                 infill,
-                [material[0], material[1], material[2]],
+                [material[0], material[1], material[2], material[6]],
                 [gravity[0], gravity[1], gravity[2]],
                 &supports,
                 &loads,
@@ -980,7 +979,7 @@ impl Part {
                         &fe.pyramids,
                         &fe.raw_tets,
                         &solution.displacement,
-                        [material[0], material[1], material[2]],
+                        [material[0], material[1], material[2], material[6]],
                         infill,
                     );
                     (solution, post, 1.0, 0.0, None, None, iterations)
@@ -1008,7 +1007,7 @@ impl Part {
                         &fe.pyramids,
                         &fe.raw_tets,
                         &contact.displacement,
-                        [material[0], material[1], material[2]],
+                        [material[0], material[1], material[2], material[6]],
                         infill,
                         &tet_quadrature,
                         &prism_quadrature,
@@ -1086,7 +1085,7 @@ impl Part {
             displacement,
             projectors,
             infill,
-            material: [material[0], material[1], material[2]],
+            material: [material[0], material[1], material[2], material[6]],
             scale,
             surface_nodes: surface_nodes.clone(),
             large_rotation: large_rotation || large_strain,
@@ -1576,11 +1575,16 @@ mod tests {
         let error = solve_material(&[2000.0, 0.3, 0.0], true).unwrap_err();
         let nonplastic = solve_material(&[2000.0, 0.3, 0.0], false).unwrap();
         assert_eq!(&nonplastic[..3], &[2000.0, 0.3, 0.0]);
-        assert_eq!(nonplastic[5], INFILL_STRENGTH_N);
+        assert_eq!(nonplastic[5..], [INFILL_STRENGTH_N, INFILL_MODULUS_N]);
         assert!(solve_material(&[2000.0, 0.3, 0.0, 30.0, 0.0, 0.0], true).is_err());
         assert_eq!(
             solve_material(&[2000.0, 0.3, 0.0, 30.0, 0.0, 1.0], true).unwrap()[5],
             1.0
+        );
+        assert!(solve_material(&[2000.0, 0.3, 0.0, 30.0, 0.0, 1.0, 9.0], true).is_err());
+        assert_eq!(
+            solve_material(&[2000.0, 0.3, 0.0, 30.0, 0.0, 1.0, 2.0], true).unwrap()[5..],
+            [1.0, 2.0]
         );
         assert!(error.contains("Plasticity requires 5 material values"));
     }

@@ -46,13 +46,18 @@ export interface MaterialValues {
   strengthXY: number
   strengthZ: number
   infillExponent: number
+  infillModulusExponent: number
 }
 export type MaterialKey = keyof MaterialValues
 
 export const INFILL_EXPONENT = 1.89
-const valuesOf = (value: Omit<MaterialValues, 'infillExponent'>): MaterialValues => ({
+export const INFILL_MODULUS_EXPONENT = 1.37
+const valuesOf = (
+  value: Omit<MaterialValues, 'infillExponent' | 'infillModulusExponent'>,
+): MaterialValues => ({
   ...value,
   infillExponent: INFILL_EXPONENT,
+  infillModulusExponent: INFILL_MODULUS_EXPONENT,
 })
 
 export const FILAMENTS = [
@@ -747,6 +752,7 @@ function makeSolveInput(
       values.yield,
       values.hardening,
       values.infillExponent,
+      values.infillModulusExponent,
     ]),
     gravity: new Float64Array(selfWeight ? usageToPart([0, 0, -9810], rotation) : [0, 0, 0]),
     scale: UNITS[unit],

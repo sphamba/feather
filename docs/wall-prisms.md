@@ -14,7 +14,7 @@ The model has two materials and no corrections. The walls are one layer of PENTA
 | Collision limits                    | [Wang and di Mare, 2016](https://doi.org/10.1002/nme.5272)                                                                                                                                                     | Limit the march near the opposite boundary and smooth the neighbour differences.                                     |
 | PENTA15 element                     | [Abaqus wedge elements](https://docs.software.vt.edu/abaqusv2026/English/SIMACAETHERefMap/simathe-c-tritetwedge.htm), [CalculiX C3D15](https://web.mit.edu/calculix_v2.7/CalculiX/ccx_2.7/doc/ccx/node35.html) | A 15-node isoparametric wedge. Nine points give full integration. Its triangular faces are TRI6.                     |
 | Solid skin with a homogenized core  | [Spina et al., 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC9950821/)                                                                                                                                        | A solid skin around a homogenized core is a valid reduced model for printed parts.                                   |
-| Infill modulus                      | [Lambiase et al., 2025](https://doi.org/10.1007/s00170-025-16774-3)                                                                                                                                            | `E_core = E * r^1.37`, already used by the code.                                                                     |
+| Infill modulus                      | [Lambiase et al., 2025](https://doi.org/10.1007/s00170-025-16774-3)                                                                                                                                            | `E_core = E * r^m` with the default `m = 1.37`.                                                                      |
 
 ## 2. Model
 
@@ -29,7 +29,7 @@ The model has two materials and no corrections. The walls are one layer of PENTA
 | `t > 0`, `r < 1` | PENTA15, PYRA13 and TET10     | Prisms, pyramids and layer tets are raw. A core tet is raw if the distance from its centroid to the STL is less than `t` (section 2.2). All other core tets are reduced. |
 
 - **Raw material:** `E`, `nu`, the full density, the full yield stress and the full hardening.
-- **Reduced material:** `E_core = E * r^1.37`, the same `nu`, the density `r * rho`, the strengths multiplied by `min(1, 1.32 * r^n)`, and the same hardening. `n` is the infill strength exponent of the material values (default 1.89).
+- **Reduced material:** `E_core = E * r^m`, the same `nu`, the density `r * rho`, the strengths multiplied by `min(1, 1.32 * r^n)`, and the same hardening. `m` and `n` are the infill stiffness and strength exponents of the material values (defaults 1.37 and 1.89).
 
 Each cell has one material for its full volume and its full history. All solve paths (linear, large rotation, neo-Hookean, plasticity, contact, buckling) use this cell-to-material map.
 

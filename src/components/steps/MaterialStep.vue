@@ -27,6 +27,12 @@ const MATERIAL_FIELDS = [
   { key: 'strengthXY' as MaterialKey, label: 'In-plane strength (MPa)', min: 0.1, max: 10000 },
   { key: 'strengthZ' as MaterialKey, label: 'Layer strength (MPa)', min: 0.1, max: 10000 },
   { key: 'infillExponent' as MaterialKey, label: 'Infill strength exponent', min: 0.1, max: 5 },
+  {
+    key: 'infillModulusExponent' as MaterialKey,
+    label: 'Infill stiffness exponent',
+    min: 0.1,
+    max: 5,
+  },
 ] as const
 const selected = computed(() => FILAMENT_BUTTONS.find((f) => f.id === p.filament))
 const weaker = computed(() => {
@@ -228,11 +234,12 @@ watch(
       </div>
       <p class="help">
         The yield and hardening values apply when Plasticity is on. The other values always apply.
-        The infill strength is the solid strength × min(1, 1.32 × infill<sup>n</sup>), where n is
-        the infill strength exponent.
+        Infill modulus = E × infill<sup>m</sup>, with m the infill stiffness exponent. Infill
+        strength = strength × min(1, 1.32 × infill<sup>n</sup>), with n the infill strength
+        exponent.
       </p>
     </details>
-    <p v-if="p.infill < 100" class="help">Infill is weaker than solid walls <b>{{ weaker }}x</b></p>
+    <p v-if="weaker !== '1'" class="help">Infill is weaker than solid walls <b>{{ weaker }}x</b></p>
   </div>
   <div class="field">
     <span class="label">Print direction</span>

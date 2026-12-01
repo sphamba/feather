@@ -189,6 +189,8 @@ it('opens an added load with an empty selection and hides its settings when coll
   expect(p.editingFeatures).toBe(false)
   expect(p.selection).toEqual({ type: 'face', ids: [] })
   expect(host.querySelector('.settings')).not.toBeNull()
+  expect(host.querySelectorAll('.settings .vectors input')).toHaveLength(3)
+  expect(host.querySelector('.card-details')!.textContent).not.toMatch(/usage frame|Resultant/)
 
   button(host, 'Edit features').click()
   expect(p.selection).toEqual({ type: 'face', ids: [4] })
@@ -197,7 +199,6 @@ it('opens an added load with an empty selection and hides its settings when coll
   expect(p.openId).toBeNull()
   expect(p.editingFeatures).toBe(false)
   expect(host.querySelector('.settings')).toBeNull()
-  expect(host.querySelector('.resultant')).toBeNull()
   expect(host.querySelector('[aria-label="Open Force"]')!.textContent).toContain('10 N, (0, 0, -1)')
   expect(host.querySelector('[aria-label="Open Force"]')!.textContent).toContain('1 face')
 })

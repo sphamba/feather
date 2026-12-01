@@ -2,16 +2,16 @@ pub const INFILL_MODULUS_N: f64 = 1.37;
 pub const INFILL_STRENGTH_C: f64 = 1.32;
 pub const INFILL_STRENGTH_N: f64 = 1.89;
 
-pub fn core_modulus(young: f64, infill: f64) -> f64 {
+pub fn core_modulus(young: f64, infill: f64, exponent: f64) -> f64 {
     if infill >= 1.0 {
         young
     } else {
-        young * infill.powf(INFILL_MODULUS_N)
+        young * infill.powf(exponent)
     }
 }
 
-pub fn core_material(young: f64, poisson: f64, infill: f64) -> [[f64; 6]; 6] {
-    isotropic_d(core_modulus(young, infill), poisson)
+pub fn core_material(young: f64, poisson: f64, infill: f64, exponent: f64) -> [[f64; 6]; 6] {
+    isotropic_d(core_modulus(young, infill, exponent), poisson)
 }
 
 pub fn core_strength_scale(infill: f64, exponent: f64) -> f64 {
@@ -37,8 +37,15 @@ mod tests {
 
     #[test]
     fn core_material_uses_the_infill_fit_and_strength_scale() {
-        assert_eq!(core_material(2000.0, 0.25, 1.0), isotropic_d(2000.0, 0.25));
-        assert_eq!(core_modulus(2000.0, 0.5), 2000.0 * 0.5_f64.powf(1.37));
+        assert_eq!(
+            core_material(2000.0, 0.25, 1.0, INFILL_MODULUS_N),
+            isotropic_d(2000.0, 0.25)
+        );
+        assert_eq!(
+            core_modulus(2000.0, 0.5, INFILL_MODULUS_N),
+            2000.0 * 0.5_f64.powf(1.37)
+        );
+        assert_eq!(core_modulus(2000.0, 0.5, 1.0), 1000.0);
         assert!(
             (core_strength_scale(0.2, INFILL_STRENGTH_N) - 1.32 * 0.2_f64.powf(1.89)).abs() < 1e-15
         );

@@ -240,11 +240,11 @@ pub fn assemble_mixed(
     pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     infill: f64,
-    material: [f64; 2],
+    material: [f64; 4],
 ) -> BsrMatrix {
     assert_eq!(raw_tets.len(), tets.len());
     let raw = isotropic_d(material[0], material[1]);
-    let core = core_material(material[0], material[1], infill);
+    let core = core_material(material[0], material[1], infill, material[3]);
     let mut matrix = BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids);
     add_computed_elements(&mut matrix, tets, |index| {
         let positions = tets[index].map(|node| nodes[node as usize]);

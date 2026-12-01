@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
-use feather_core::fem::elastic::{INFILL_STRENGTH_N, core_material, core_modulus, isotropic_d};
+use feather_core::fem::elastic::{
+    INFILL_MODULUS_N, INFILL_STRENGTH_N, core_material, core_modulus, isotropic_d,
+};
 use feather_core::fem::loads::{Load, mixed_load_vector};
 use feather_core::fem::nonlinear::{
     NonlinearSolution, penta15_nonlinear, solve_nonlinear_mixed, tet10_nonlinear,
@@ -242,7 +244,7 @@ fn solve(mesh: &LayerMesh, infill: f64, load: [f64; 3]) -> Vec<f64> {
         None,
         &mesh.raw_tets,
         infill,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         [0.0; 3],
         &supports,
         &loads,
@@ -270,7 +272,15 @@ fn solve_nonlinear_wall(
         &mesh.locks,
         None,
         infill,
-        [2000.0, 0.3, 0.0, 0.005, 100.0, INFILL_STRENGTH_N],
+        [
+            2000.0,
+            0.3,
+            0.0,
+            0.005,
+            100.0,
+            INFILL_STRENGTH_N,
+            INFILL_MODULUS_N,
+        ],
         [0.0; 3],
         &Supports {
             fixed_faces: vec![0],
@@ -427,7 +437,7 @@ fn hand_built_mixed_patch_has_exact_constant_strain() {
         &mesh.pyramids,
         &mesh.raw_tets,
         &displacement,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         1.0,
     );
     let prism = mesh.prisms[0].map(|node| mesh.nodes[node as usize]);
@@ -475,7 +485,7 @@ fn pyramid_nonlinear_solve_and_post_use_the_mixed_patch() {
         None,
         &mesh.raw_tets,
         1.0,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         [0.0; 3],
         &pyramid_patch_supports(),
         &pyramid_patch_load(),
@@ -493,7 +503,15 @@ fn pyramid_nonlinear_solve_and_post_use_the_mixed_patch() {
         &mesh.locks,
         None,
         1.0,
-        [2000.0, 0.3, 0.0, 1.0, 0.0, INFILL_STRENGTH_N],
+        [
+            2000.0,
+            0.3,
+            0.0,
+            1.0,
+            0.0,
+            INFILL_STRENGTH_N,
+            INFILL_MODULUS_N,
+        ],
         [0.0; 3],
         &pyramid_patch_supports(),
         &pyramid_patch_load(),
@@ -520,7 +538,7 @@ fn pyramid_nonlinear_solve_and_post_use_the_mixed_patch() {
         &mesh.pyramids,
         &mesh.raw_tets,
         &nonlinear.contact.displacement,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         1.0,
         &nonlinear.tet_quadrature,
         &nonlinear.prism_quadrature,
@@ -552,10 +570,10 @@ fn mixed_constant_strain_patch_uses_each_material_without_a_scale() {
         &mesh.pyramids,
         &mesh.raw_tets,
         &displacement,
-        [2000.0, 0.0, 0.0],
+        [2000.0, 0.0, 0.0, INFILL_MODULUS_N],
         INFILL,
     );
-    let core = core_modulus(2000.0, INFILL);
+    let core = core_modulus(2000.0, INFILL, INFILL_MODULUS_N);
     let mut raw_nodes = 0;
     let mut core_nodes = 0;
     for node in 0..mesh.nodes.len() {
@@ -583,7 +601,7 @@ fn wall_and_core_bar_matches_axial_stiffness() {
     let mesh = wall_box([L, A, A], [6, 1, 1], T);
     let displacement = solve(&mesh, INFILL, [FORCE, 0.0, 0.0]);
     let actual = FORCE / tip_average(&mesh.faces, &mesh.face_ids, &displacement, 0);
-    let core_e = core_modulus(2000.0, INFILL);
+    let core_e = core_modulus(2000.0, INFILL, INFILL_MODULUS_N);
     let wall_area = A * A - (A - 2.0 * T).powi(2);
     let expected = (2000.0 * wall_area + core_e * (A - 2.0 * T).powi(2)) / L;
     assert!(
@@ -604,11 +622,10 @@ struct BendingValidation {
 
 fn validate_wall_bending(aspect: f64, contrast: f64) -> BendingValidation {
     const T: f64 = 0.2;
-    const INFILL_MODULUS_EXPONENT: f64 = 1.37;
     let dimensions = [100.0 * T, 5.0 * T, 10.0 * T];
     let nx = (100.0 / aspect) as usize;
     let wall = wall_box(dimensions, [nx, 5, 1], T);
-    let infill = (1.0 / contrast).powf(1.0 / INFILL_MODULUS_EXPONENT);
+    let infill = (1.0 / contrast).powf(1.0 / INFILL_MODULUS_N);
     let wall_displacement = solve(&wall, infill, [0.0, 0.0, -0.01]);
     let wall_tip = tip_average(&wall.faces, &wall.face_ids, &wall_displacement, 2);
 
@@ -642,7 +659,7 @@ fn validate_wall_bending(aspect: f64, contrast: f64) -> BendingValidation {
         None,
         &raw_tets,
         infill,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         [0.0; 3],
         &Supports {
             fixed_faces: vec![0],
@@ -781,7 +798,7 @@ fn full_infill_is_bit_for_bit_identical_to_the_solid_solve() {
         None,
         &raw_tets,
         1.0,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         [0.0; 3],
         &supports,
         &loads,
@@ -937,7 +954,7 @@ fn cylinder_result() -> CylinderResult {
         Some(&geometry),
         &fe.raw_tets,
         INFILL,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         [0.0; 3],
         &supports,
         &loads,
@@ -951,7 +968,7 @@ fn cylinder_result() -> CylinderResult {
         &fe.pyramids,
         &fe.raw_tets,
         &displacement,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         INFILL,
     );
     let (ratio, p95, median) = surface_stress_ratio(
@@ -997,7 +1014,7 @@ fn cylinder_result() -> CylinderResult {
         &[],
         &vec![true; solid.tets.len()],
         &displacement,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         1.0,
     );
     let solid_ratio = surface_stress_ratio(
@@ -1085,7 +1102,7 @@ fn mixed_mesh_ninety_degree_rigid_rotation_has_zero_stress() {
             (0..3).map(|i| (0..3).map(|j| rotation[i][j] * point[j]).sum::<f64>() - point[i])
         })
         .collect();
-    let core = core_material(2000.0, 0.3, 0.4);
+    let core = core_material(2000.0, 0.3, 0.4, INFILL_MODULUS_N);
     let raw = isotropic_d(2000.0, 0.3);
     let mut maximum_force = 0.0_f64;
     let tet_quadrature: Vec<_> = mesh
@@ -1126,7 +1143,7 @@ fn mixed_mesh_ninety_degree_rigid_rotation_has_zero_stress() {
         &mesh.pyramids,
         &mesh.raw_tets,
         &displacement,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         0.4,
         &tet_quadrature,
         &prism_quadrature,
@@ -1164,7 +1181,7 @@ fn small_load_nonlinear_wall_matches_linear_wall_and_post_materials() {
         &mesh.pyramids,
         &mesh.raw_tets,
         &linear,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         INFILL,
     );
     let nonlinear_post = post_process_nonlinear(
@@ -1174,7 +1191,7 @@ fn small_load_nonlinear_wall_matches_linear_wall_and_post_materials() {
         &mesh.pyramids,
         &mesh.raw_tets,
         &nonlinear.contact.displacement,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         INFILL,
         &nonlinear.tet_quadrature,
         &nonlinear.prism_quadrature,
@@ -1255,7 +1272,7 @@ fn wall_euler_column_buckling_matches_composite_theory() {
         None,
         &mesh.raw_tets,
         INFILL,
-        [E, 0.3, 0.0],
+        [E, 0.3, 0.0, INFILL_MODULUS_N],
         [0.0; 3],
         &Supports {
             fixed_faces: vec![0],
@@ -1275,7 +1292,7 @@ fn wall_euler_column_buckling_matches_composite_theory() {
         &mesh.pyramids,
         &mesh.raw_tets,
         INFILL,
-        [E, 0.3, 0.0],
+        [E, 0.3, 0.0, INFILL_MODULUS_N],
         &solution.matrix,
         &solution.displacement,
         &solution.projectors,
@@ -1284,7 +1301,7 @@ fn wall_euler_column_buckling_matches_composite_theory() {
     )
     .unwrap();
     assert!(!result.factors.is_empty());
-    let core_e = core_modulus(E, INFILL);
+    let core_e = core_modulus(E, INFILL, INFILL_MODULUS_N);
     let inner = B - 2.0 * T;
     let stiffness = E * (B.powi(4) - inner.powi(4)) / 12.0 + core_e * inner.powi(4) / 12.0;
     let theoretical = PI.powi(2) * stiffness / (4.0 * L.powi(2));
@@ -1313,7 +1330,7 @@ fn pyramid_solve_and_post_are_identical_across_thread_counts() {
             None,
             &mesh.raw_tets,
             1.0,
-            [2000.0, 0.3, 0.0],
+            [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
             [0.0; 3],
             &pyramid_patch_supports(),
             &pyramid_patch_load(),
@@ -1327,7 +1344,7 @@ fn pyramid_solve_and_post_are_identical_across_thread_counts() {
             &mesh.pyramids,
             &mesh.raw_tets,
             &solution.displacement,
-            [2000.0, 0.3, 0.0],
+            [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
             1.0,
         );
         (solution, post)
@@ -1357,7 +1374,7 @@ fn pyramid_solve_and_post_are_identical_across_thread_counts() {
 fn mixed_solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
     let mesh = wall_box([12.0, 3.0, 3.0], [2, 1, 1], 0.2);
     let infill = 0.4;
-    let material = [2000.0, 0.3, 0.0];
+    let material = [2000.0, 0.3, 0.0, INFILL_MODULUS_N];
     let run = || {
         let displacement = solve(&mesh, infill, [0.0, 0.0, -1.0]);
         let post = post_process_mixed(
@@ -1417,7 +1434,7 @@ fn mixed_nonlinear_buckling_and_post_are_identical_with_one_two_four_and_eight_t
             &mesh.pyramids,
             &mesh.raw_tets,
             &nonlinear.contact.displacement,
-            [2000.0, 0.3, 0.0],
+            [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
             infill,
             &nonlinear.tet_quadrature,
             &nonlinear.prism_quadrature,
@@ -1434,7 +1451,7 @@ fn mixed_nonlinear_buckling_and_post_are_identical_with_one_two_four_and_eight_t
             None,
             &column.raw_tets,
             infill,
-            [2000.0, 0.3, 0.0],
+            [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
             [0.0; 3],
             &Supports {
                 fixed_faces: vec![0],
@@ -1454,7 +1471,7 @@ fn mixed_nonlinear_buckling_and_post_are_identical_with_one_two_four_and_eight_t
             &column.pyramids,
             &column.raw_tets,
             infill,
-            [2000.0, 0.3, 0.0],
+            [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
             &linear.matrix,
             &linear.displacement,
             &linear.projectors,
@@ -1596,7 +1613,7 @@ fn bracket_result(thickness: f64, infill: f64) -> (usize, usize, usize, f64, f64
         Some(&geometry),
         &wall_mesh.raw_tets,
         infill,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         [0.0; 3],
         &supports,
         &loads,
@@ -1618,7 +1635,7 @@ fn bracket_result(thickness: f64, infill: f64) -> (usize, usize, usize, f64, f64
         &wall_mesh.pyramids,
         &wall_mesh.raw_tets,
         &wall_solution.displacement,
-        [2000.0, 0.3, 0.0],
+        [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
         infill,
     );
     let lo = geometry
@@ -1687,7 +1704,7 @@ fn prism_conditioning_sweep() {
     ];
     for (aspect_index, aspect) in [5.0, 10.0, 20.0].into_iter().enumerate() {
         for (contrast_index, contrast) in [1.0_f64, 3.0, 20.0].into_iter().enumerate() {
-            let infill = (1.0 / contrast).powf(1.0 / 1.37);
+            let infill = (1.0 / contrast).powf(1.0 / INFILL_MODULUS_N);
             for (division_index, divisions) in [2, 4].into_iter().enumerate() {
                 let length = divisions as f64 * aspect * 0.2;
                 let mesh = wall_box([length, 2.0, 2.0], [divisions, 1, 1], 0.2);
@@ -1703,7 +1720,7 @@ fn prism_conditioning_sweep() {
                     None,
                     &mesh.raw_tets,
                     infill,
-                    [2000.0, 0.3, 0.0],
+                    [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
                     [0.0; 3],
                     &Supports {
                         fixed_faces: vec![0],

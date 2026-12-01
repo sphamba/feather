@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use feather_core::fem::assembly::BsrMatrix;
 use feather_core::fem::buckling::{self, Buckling};
 use feather_core::fem::contact::ContactSolution;
-use feather_core::fem::elastic::isotropic_d;
+use feather_core::fem::elastic::{INFILL_MODULUS_N, isotropic_d};
 use feather_core::fem::loads::{Load, load_vector};
 use feather_core::fem::solve_linear_contact;
 use feather_core::fem::supports::Supports;
@@ -181,7 +181,7 @@ fn check(
         &[],
         &vec![true; mesh.tets.len()],
         1.0,
-        MATERIAL,
+        [E, NU, 0.0, INFILL_MODULUS_N],
         matrix,
         displacement,
         projectors,

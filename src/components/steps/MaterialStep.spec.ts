@@ -111,7 +111,7 @@ it('keeps the source, chart and solid filament notice inside the disclosure', as
   expect(notice.textContent).toContain('Plasticity switch in the Solve step')
 })
 
-it('shows all eight fields with units, ranges and the Plasticity hint', () => {
+it('shows all nine fields with units, ranges and the Plasticity hint', () => {
   const { host } = render()
   const fields = [
     ['Elastic modulus (MPa)', '1', '100000'],
@@ -122,9 +122,10 @@ it('shows all eight fields with units, ranges and the Plasticity hint', () => {
     ['In-plane strength (MPa)', '0.1', '10000'],
     ['Layer strength (MPa)', '0.1', '10000'],
     ['Infill strength exponent', '0.1', '5'],
+    ['Infill stiffness exponent', '0.1', '5'],
   ]
 
-  expect(host.querySelectorAll('.material-grid input')).toHaveLength(8)
+  expect(host.querySelectorAll('.material-grid input')).toHaveLength(9)
   for (const [label, min, max] of fields) {
     const input = materialInput(host, label!)
     expect(input.type).toBe('number')
@@ -158,6 +159,7 @@ it('sends every valid field edit to the store action', () => {
     ['In-plane strength (MPa)', 'strengthXY', 55],
     ['Layer strength (MPa)', 'strengthZ', 20],
     ['Infill strength exponent', 'infillExponent', 2],
+    ['Infill stiffness exponent', 'infillModulusExponent', 1.5],
   ]
 
   for (const [label, key, value] of edits) {
@@ -166,7 +168,7 @@ it('sends every valid field edit to the store action', () => {
     input.dispatchEvent(new Event('change'))
     expect(action).toHaveBeenLastCalledWith(key, value)
   }
-  expect(action).toHaveBeenCalledTimes(8)
+  expect(action).toHaveBeenCalledTimes(9)
   expect(p.filament).toBe('Custom')
 })
 
@@ -200,6 +202,7 @@ it('restores every field when a preset is selected', async () => {
   p.editMaterial('strengthXY', 55)
   p.editMaterial('strengthZ', 20)
   p.editMaterial('infillExponent', 2)
+  p.editMaterial('infillModulusExponent', 1.5)
 
   filamentButton(host, 'PETG').click()
   await nextTick()
@@ -213,6 +216,7 @@ it('restores every field when a preset is selected', async () => {
     ['In-plane strength (MPa)', '47'],
     ['Layer strength (MPa)', '18'],
     ['Infill strength exponent', '1.89'],
+    ['Infill stiffness exponent', '1.37'],
   ]
   for (const [label, value] of expected) expect(materialInput(host, label!).value).toBe(value)
 })
@@ -252,7 +256,11 @@ it('shows the infill weakness factor from the infill and the exponent', async ()
   await nextTick()
   expect(line()!.textContent).toBe('Infill is weaker than solid walls 3.8x')
 
-  p.infill = 100
+  p.infill = 70
+  await nextTick()
+  expect(line()!.textContent).toBe('Infill is weaker than solid walls 1.1x')
+
+  p.infill = 75
   await nextTick()
   expect(line()).toBeUndefined()
 })

@@ -72,7 +72,7 @@ pub fn check(
     pyramids: &[[u32; 13]],
     raw_tets: &[bool],
     infill: f64,
-    material: [f64; 3],
+    material: [f64; 4],
     stiffness: &BsrMatrix,
     displacement: &[f64],
     projectors: &[[[f64; 3]; 3]],
@@ -81,7 +81,7 @@ pub fn check(
 ) -> Result<Buckling, String> {
     assert_eq!(raw_tets.len(), tets.len());
     progress("Assembly", 0, f64::NAN, 0.0);
-    let core = core_material(material[0], material[1], infill);
+    let core = core_material(material[0], material[1], infill, material[3]);
     let raw = isotropic_d(material[0], material[1]);
     let tet_stresses: Vec<_> = tets
         .iter()
