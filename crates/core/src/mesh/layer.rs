@@ -958,6 +958,7 @@ fn flip_outer_triangle(
     surface: &mut SurfaceMesh,
     missing: &[[u64; 3]; 3],
     seen: &mut BTreeSet<Vec<[u32; 3]>>,
+    repair_vertices: Option<&BTreeSet<usize>>,
     nearest_fallback: bool,
 ) -> bool {
     let points = missing.map(|point| point.map(f64::from_bits));
@@ -974,6 +975,15 @@ fn flip_outer_triangle(
                 .triangles
                 .iter()
                 .enumerate()
+                .filter(|(_, triangle)| {
+                    repair_vertices.is_none_or(|repair_vertices| {
+                        triangle
+                            .iter()
+                            .filter(|&&node| repair_vertices.contains(&(node as usize)))
+                            .count()
+                            >= 2
+                    })
+                })
                 .map(|(index, triangle)| {
                     let [a, b, c] = triangle.map(|node| surface.nodes[node as usize]);
                     let nearest = crate::geometry::bvh::closest_on_triangle(position, a, b, c);
@@ -987,7 +997,13 @@ fn flip_outer_triangle(
     };
     let edges = edge_triangles(&surface.triangles);
     for (&edge, incident) in &edges {
-        if incident.len() != 2 || !incident.contains(&(source_face as u32)) {
+        if incident.len() != 2
+            || !incident.contains(&(source_face as u32))
+            || repair_vertices.is_some_and(|repair_vertices| {
+                !repair_vertices.contains(&(edge.0 as usize))
+                    || !repair_vertices.contains(&(edge.1 as usize))
+            })
+        {
             continue;
         }
         let other = if incident[0] as usize == source_face {
@@ -1183,6 +1199,7 @@ fn build_layer_retry(
             collapsed,
             seen,
             split_counts,
+            evaluating,
             nearest_collapse,
             &mut collapse_position,
             &mut collapse_rings,
@@ -1191,6 +1208,7 @@ fn build_layer_retry(
             Err(retry) => {
                 retries += 1;
                 let regressed = evaluating
+                    && retry.kind != RepairKind::Collapse
                     && current_kind.is_some()
                     && accepted
                         .as_ref()
@@ -1252,6 +1270,7 @@ fn build_layer_attempt(
     collapsed: &mut BTreeSet<[u64; 3]>,
     seen: &mut BTreeSet<Vec<[u32; 3]>>,
     split_counts: &mut BTreeMap<[u64; 3], u32>,
+    local_repairs: bool,
     nearest_collapse: bool,
     collapse_position: &mut Option<Point>,
     collapse_rings: &mut usize,
@@ -1431,50 +1450,128 @@ fn build_layer_attempt(
                                 / component.nodes.len().max(1) as f64
                         })
                     };
+                    let outer_node = |point| {
+                        inner_position
+                            .get(point)
+                            .map(|&combined| combined as usize % outer_count)
+                    };
+                    let faults: Vec<Vec<usize>> = missing
+                        .iter()
+                        .map(|face| face.iter().filter_map(outer_node).collect())
+                        .chain(
+                            encroached
+                                .iter()
+                                .filter(|_| local_repairs)
+                                .map(|edge| edge.iter().filter_map(outer_node).collect()),
+                        )
+                        .collect();
+                    let repair_vertices: BTreeSet<usize> =
+                        faults.iter().flatten().copied().collect();
+                    let flip_faces: Vec<[[u64; 3]; 3]> = if local_repairs {
+                        missing
+                            .iter()
+                            .filter_map(|face| {
+                                let nodes = [
+                                    outer_node(&face[0])?,
+                                    outer_node(&face[1])?,
+                                    outer_node(&face[2])?,
+                                ];
+                                (nodes[0] != nodes[1]
+                                    && nodes[1] != nodes[2]
+                                    && nodes[0] != nodes[2])
+                                    .then(|| {
+                                        let mut key =
+                                            nodes.map(|node| surface.nodes[node].map(f64::to_bits));
+                                        key.sort_unstable();
+                                        key
+                                    })
+                            })
+                            .collect()
+                    } else {
+                        missing.first().copied().into_iter().collect()
+                    };
                     let mut repair_surface = surface.clone();
                     let can_flip =
                         (collapsed.is_empty() && seen.len() <= 64) || split_counts.len() >= 8;
                     let mut retry = can_flip
-                        && missing.first().is_some_and(|triangle| {
+                        && flip_faces.iter().any(|face| {
                             flip_outer_triangle(
                                 &mut repair_surface,
-                                triangle,
+                                face,
                                 seen,
+                                local_repairs.then_some(&repair_vertices),
                                 collapsed.is_empty(),
                             )
                         });
                     if !retry && !nearest_collapse {
-                        retry = encroached.iter().any(|edge| {
-                            split_outer_edge(&mut repair_surface, geometry, bvh, edge, split_counts)
-                        });
-                    }
-                    if !retry
-                        && !nearest_collapse
-                        && let Some(edge) = face_encroached.first()
-                    {
-                        retry = split_outer_edge(
-                            &mut repair_surface,
-                            geometry,
-                            bvh,
-                            edge,
-                            split_counts,
-                        );
+                        for edge in
+                            encroached
+                                .iter()
+                                .chain(face_encroached.iter().take(if local_repairs {
+                                    usize::MAX
+                                } else {
+                                    1
+                                }))
+                        {
+                            let mut key = *edge;
+                            if local_repairs {
+                                let (Some(a), Some(b)) =
+                                    (outer_node(&edge[0]), outer_node(&edge[1]))
+                                else {
+                                    continue;
+                                };
+                                let nodes = [a, b];
+                                if !nodes.iter().all(|node| repair_vertices.contains(node)) {
+                                    continue;
+                                }
+                                key = nodes.map(|node| surface.nodes[node].map(f64::to_bits));
+                            }
+                            key.sort_unstable();
+                            if split_outer_edge(
+                                &mut repair_surface,
+                                geometry,
+                                bvh,
+                                &key,
+                                split_counts,
+                            ) {
+                                retry = true;
+                                break;
+                            }
+                        }
                     }
                     if !retry && !nearest_collapse && collapsed.is_empty() {
-                        let nearest = repair_surface.triangles.iter().min_by(|a, b| {
-                            let distance = |triangle: &[u32; 3]| {
-                                let [a, b, c] =
-                                    triangle.map(|node| repair_surface.nodes[node as usize]);
-                                let point =
-                                    crate::geometry::bvh::closest_on_triangle(position, a, b, c);
-                                dot(sub(position, point), sub(position, point))
-                            };
-                            distance(a).total_cmp(&distance(b))
-                        });
+                        let nearest = repair_surface
+                            .triangles
+                            .iter()
+                            .filter(|triangle| {
+                                !local_repairs
+                                    || triangle
+                                        .iter()
+                                        .filter(|&&node| repair_vertices.contains(&(node as usize)))
+                                        .count()
+                                        >= 2
+                            })
+                            .min_by(|a, b| {
+                                let distance = |triangle: &[u32; 3]| {
+                                    let [a, b, c] =
+                                        triangle.map(|node| repair_surface.nodes[node as usize]);
+                                    let point = crate::geometry::bvh::closest_on_triangle(
+                                        position, a, b, c,
+                                    );
+                                    dot(sub(position, point), sub(position, point))
+                                };
+                                distance(a).total_cmp(&distance(b))
+                            });
                         if let Some(triangle) = nearest {
-                            let [a, b] = [[0, 1], [1, 2], [2, 0]]
+                            let edge = [[0, 1], [1, 2], [2, 0]]
                                 .into_iter()
                                 .map(|edge| edge.map(|index| triangle[index]))
+                                .filter(|edge| {
+                                    !local_repairs
+                                        || edge
+                                            .iter()
+                                            .all(|&node| repair_vertices.contains(&(node as usize)))
+                                })
                                 .max_by(|a, b| {
                                     let length = |edge: &[u32; 2]| {
                                         let [a, b] =
@@ -1482,33 +1579,35 @@ fn build_layer_attempt(
                                         dot(sub(a, b), sub(a, b))
                                     };
                                     length(a).total_cmp(&length(b))
-                                })
-                                .unwrap();
-                            let mut key = [
-                                repair_surface.nodes[a as usize].map(f64::to_bits),
-                                repair_surface.nodes[b as usize].map(f64::to_bits),
-                            ];
-                            key.sort_unstable();
-                            retry = split_outer_edge(
-                                &mut repair_surface,
-                                geometry,
-                                bvh,
-                                &key,
-                                split_counts,
-                            );
+                                });
+                            if let Some([a, b]) = edge {
+                                let mut key = [
+                                    repair_surface.nodes[a as usize].map(f64::to_bits),
+                                    repair_surface.nodes[b as usize].map(f64::to_bits),
+                                ];
+                                key.sort_unstable();
+                                retry = split_outer_edge(
+                                    &mut repair_surface,
+                                    geometry,
+                                    bvh,
+                                    &key,
+                                    split_counts,
+                                );
+                            }
                         }
                     }
                     let mut kind = RepairKind::Surface;
                     if !retry {
                         kind = RepairKind::Collapse;
                         if !nearest_collapse {
-                            for point in missing.into_iter().flatten() {
-                                if let Some(&combined) = inner_position.get(&point) {
-                                    let node = combined as usize % outer_count;
-                                    if heights[node] > 0.0 {
-                                        retry |=
-                                            collapsed.insert(surface.nodes[node].map(f64::to_bits));
-                                    }
+                            for fault in &faults {
+                                for &node in fault
+                                    .iter()
+                                    .filter(|&&node| heights[node] > 0.0)
+                                    .take(if local_repairs { 1 } else { usize::MAX })
+                                {
+                                    retry |=
+                                        collapsed.insert(surface.nodes[node].map(f64::to_bits));
                                 }
                             }
                         }
