@@ -1,8 +1,8 @@
 use feather_core::geometry::bvh::{Bvh, local_thickness};
 use feather_core::stl::{Mesh, parse};
 
-const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
-const CYLINDER: &[u8] = include_bytes!("../../../assets/cylinder.stl");
+const CUBE: &[u8] = include_bytes!("data/cube_ascii.stl");
+const CYLINDER: &[u8] = include_bytes!("data/cylinder.stl");
 const BRACKET: &[u8] = include_bytes!("../../../assets/bracket.stl");
 
 struct Lcg(u64);

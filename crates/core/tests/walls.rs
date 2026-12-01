@@ -891,7 +891,7 @@ fn cylinder_result() -> CylinderResult {
     const THICKNESS: f64 = 0.2;
     const INFILL: f64 = 0.2;
     let geometry = Geometry::from_mesh(
-        parse(include_bytes!("../../../assets/cylinder.stl")).expect("valid cylinder STL"),
+        parse(include_bytes!("data/cylinder.stl")).expect("valid cylinder STL"),
     );
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for position in &geometry.mesh.vertices {

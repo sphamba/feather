@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn cube_ascii_and_binary() {
-        let mesh = parse(include_bytes!("../../../assets/cube_ascii.stl")).unwrap();
+        let mesh = parse(include_bytes!("../tests/data/cube_ascii.stl")).unwrap();
         assert_eq!((mesh.vertices.len(), mesh.triangles.len()), (8, 12));
 
         let mut bytes = b"solid binary".to_vec();

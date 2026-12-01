@@ -5,8 +5,8 @@ use feather_core::mesh::features::{FeatureNode, FeatureSegment, check, delaunay_
 use feather_core::mesh::size::SizeField;
 use feather_core::stl::parse;
 
-const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
-const CYLINDER: &[u8] = include_bytes!("../../../assets/cylinder.stl");
+const CUBE: &[u8] = include_bytes!("data/cube_ascii.stl");
+const CYLINDER: &[u8] = include_bytes!("data/cylinder.stl");
 const BRACKET: &[u8] = include_bytes!("../../../assets/bracket.stl");
 const THETA: f64 = std::f64::consts::FRAC_PI_4;
 

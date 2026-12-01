@@ -340,11 +340,7 @@ fn app_assets_mesh_at_default_settings() {
 
 #[test]
 fn cube_wall_volume_and_interfaces() {
-    let (_, mixed) = run_asset(
-        "cube",
-        include_bytes!("../../../assets/cube_ascii.stl"),
-        0.2,
-    );
+    let (_, mixed) = run_asset("cube", include_bytes!("data/cube_ascii.stl"), 0.2);
     let exact = 8.0 - 1.6_f64.powi(3);
     eprintln!("cube wall: {}, exact {exact}", mixed.wall_volume);
     assert!((mixed.wall_volume - exact).abs() <= 0.05 * exact);
@@ -354,11 +350,7 @@ fn cube_wall_volume_and_interfaces() {
 
 #[test]
 fn cylinder_wall_volume_and_interfaces() {
-    let (_, mixed) = run_asset(
-        "cylinder",
-        include_bytes!("../../../assets/cylinder.stl"),
-        0.1,
-    );
+    let (_, mixed) = run_asset("cylinder", include_bytes!("data/cylinder.stl"), 0.1);
     let exact = std::f64::consts::PI * (1.0 - 0.9_f64.powi(2) * 0.8);
     eprintln!("cylinder wall: {}, exact {exact}", mixed.wall_volume);
     assert!((mixed.wall_volume - exact).abs() <= 0.05 * exact);

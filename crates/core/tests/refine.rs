@@ -18,12 +18,12 @@ use feather_core::mesh::tet10::{Tet10Mesh, tet10};
 use feather_core::mesh::{Lock, Params, Point, mesh, volume};
 use feather_core::stl::{Mesh as StlMesh, orient, parse};
 
-const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
-const CYLINDER: &[u8] = include_bytes!("../../../assets/cylinder.stl");
+const CUBE: &[u8] = include_bytes!("data/cube_ascii.stl");
+const CYLINDER: &[u8] = include_bytes!("data/cylinder.stl");
 const BRACKET: &[u8] = include_bytes!("../../../assets/bracket.stl");
 const TEARDROP: &[u8] = include_bytes!("../../../assets/teardrop.stl");
 const THIN_PLATE: &[u8] = include_bytes!("../../../assets/thin_plate.stl");
-const WEDGE: &[u8] = include_bytes!("../../../assets/wedge.stl");
+const WEDGE: &[u8] = include_bytes!("data/wedge.stl");
 const B: f64 = 2.0;
 
 fn dot(a: Point, b: Point) -> f64 {

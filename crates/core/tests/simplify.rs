@@ -686,8 +686,7 @@ fn solve(name: &str, geometry: &Geometry, linear: &TetMesh) {
 
 #[test]
 fn cube_ascii_original_and_simplified_mesh_and_solve() {
-    let original =
-        Geometry::from_mesh(parse(include_bytes!("../../../assets/cube_ascii.stl")).unwrap());
+    let original = Geometry::from_mesh(parse(include_bytes!("data/cube_ascii.stl")).unwrap());
     let (simplified, before, after) =
         diagnose_case("cube_ascii 0.01", &original, 0.01).expect("cube meshes");
     solve("cube_ascii original", &original, &before);
@@ -697,10 +696,10 @@ fn cube_ascii_original_and_simplified_mesh_and_solve() {
 fn asset(name: &str) -> &'static [u8] {
     match name {
         "bracket" => include_bytes!("../../../assets/bracket.stl"),
-        "cube_ascii" => include_bytes!("../../../assets/cube_ascii.stl"),
-        "cylinder" => include_bytes!("../../../assets/cylinder.stl"),
+        "cube_ascii" => include_bytes!("data/cube_ascii.stl"),
+        "cylinder" => include_bytes!("data/cylinder.stl"),
         "thin_plate" => include_bytes!("../../../assets/thin_plate.stl"),
-        "wedge" => include_bytes!("../../../assets/wedge.stl"),
+        "wedge" => include_bytes!("data/wedge.stl"),
         "teardrop" => include_bytes!("../../../assets/teardrop.stl"),
         _ => unreachable!(),
     }

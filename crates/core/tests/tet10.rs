@@ -11,8 +11,7 @@ const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 
 #[test]
 fn cylinder_curved_volume() {
-    let geometry =
-        Geometry::from_mesh(parse(include_bytes!("../../../assets/cylinder.stl")).unwrap());
+    let geometry = Geometry::from_mesh(parse(include_bytes!("data/cylinder.stl")).unwrap());
     let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
     let bvh = Bvh::new(&geometry.mesh);
     let quadratic = tet10(&linear, &geometry, &bvh);

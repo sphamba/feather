@@ -12,8 +12,8 @@ use feather_core::mesh::volume;
 use feather_core::mesh::{Params, Point, mesh};
 use feather_core::stl::{Mesh, orient, parse};
 
-const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
-const CYLINDER: &[u8] = include_bytes!("../../../assets/cylinder.stl");
+const CUBE: &[u8] = include_bytes!("data/cube_ascii.stl");
+const CYLINDER: &[u8] = include_bytes!("data/cylinder.stl");
 const BRACKET: &[u8] = include_bytes!("../../../assets/bracket.stl");
 
 fn dot(a: Point, b: Point) -> f64 {

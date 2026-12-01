@@ -1529,7 +1529,7 @@ mod tests {
 
     #[test]
     fn implicit_mesh_solve_returns_mesh_warnings_and_none_for_a_flat_cube() {
-        let mut part = load_stl(include_bytes!("../../../assets/cube_ascii.stl")).unwrap();
+        let mut part = load_stl(include_bytes!("../tests/data/cube_ascii.stl")).unwrap();
         assert!(part.fe.is_none());
 
         let solution = part

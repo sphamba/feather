@@ -95,7 +95,7 @@ beforeEach(() => {
   core.askConfirm.mockReset()
 })
 
-const cube = () => new Uint8Array(readFileSync('assets/cube_ascii.stl'))
+const cube = () => new Uint8Array(readFileSync('crates/core/tests/data/cube_ascii.stl'))
 const replacePartConfirm = {
   title: 'Replace current part',
   text: 'All current work will be lost: the part, material edits, supports and loads, mesh, result and convergence study.',

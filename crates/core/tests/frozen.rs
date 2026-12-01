@@ -8,7 +8,7 @@ use feather_core::mesh::volume;
 use feather_core::mesh::{Lock, Params, Point, boundary_triangles, delaunay_mesher};
 use feather_core::stl::{Mesh, parse};
 
-const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
+const CUBE: &[u8] = include_bytes!("data/cube_ascii.stl");
 
 fn point_key(point: Point) -> [u64; 3] {
     point.map(f64::to_bits)

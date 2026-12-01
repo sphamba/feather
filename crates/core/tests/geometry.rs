@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use feather_core::geometry::{Geometry, RenderMesh};
 use feather_core::stl::{Mesh, orient, parse};
 
-const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
-const CYLINDER: &[u8] = include_bytes!("../../../assets/cylinder.stl");
+const CUBE: &[u8] = include_bytes!("data/cube_ascii.stl");
+const CYLINDER: &[u8] = include_bytes!("data/cylinder.stl");
 const BRACKET: &[u8] = include_bytes!("../../../assets/bracket.stl");
 
 fn counts(bytes: &[u8]) -> (usize, usize, usize) {

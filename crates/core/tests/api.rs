@@ -35,7 +35,7 @@ fn solve_cube(
 
 #[test]
 fn below_yield_plastic_pressure_matches_equivalent_force() {
-    let mut part = load_stl(include_bytes!("../../../assets/cube_ascii.stl")).unwrap();
+    let mut part = load_stl(include_bytes!("data/cube_ascii.stl")).unwrap();
     let material = [2900.0, 0.36, 0.0, 45.0, 20.0];
     let linear = solve_cube(&mut part, material, false, 10.0, [1.0, 0.0, 0.0, -1200.0]);
     let pressure = solve_cube(&mut part, material, true, 10.0, [0.0, -3.0, 0.0, 0.0]);
@@ -55,7 +55,7 @@ fn below_yield_plastic_pressure_matches_equivalent_force() {
 
 #[test]
 fn plastic_solve_returns_loaded_fields_and_only_permanent_displacement_unloads() {
-    let mut part = load_stl(include_bytes!("../../../assets/cube_ascii.stl")).unwrap();
+    let mut part = load_stl(include_bytes!("data/cube_ascii.stl")).unwrap();
     let solution = solve_cube(
         &mut part,
         [2000.0, 0.3, 0.0, 0.001, 100.0],

@@ -8,11 +8,11 @@ use feather_core::mesh::size::SizeField;
 use feather_core::mesh::{Lock, Params, Point, TetMesh, boundary_triangles, mesh, volume};
 use feather_core::stl::parse;
 
-const CUBE: &[u8] = include_bytes!("../../../assets/cube_ascii.stl");
-const CYLINDER: &[u8] = include_bytes!("../../../assets/cylinder.stl");
+const CUBE: &[u8] = include_bytes!("data/cube_ascii.stl");
+const CYLINDER: &[u8] = include_bytes!("data/cylinder.stl");
 const BRACKET: &[u8] = include_bytes!("../../../assets/bracket.stl");
 const THIN_PLATE: &[u8] = include_bytes!("../../../assets/thin_plate.stl");
-const WEDGE: &[u8] = include_bytes!("../../../assets/wedge.stl");
+const WEDGE: &[u8] = include_bytes!("data/wedge.stl");
 
 fn dot(a: Point, b: Point) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]

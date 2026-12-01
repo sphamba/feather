@@ -607,7 +607,9 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
   vi.resetModules()
   const { Viewer } = await import('./viewer')
   initSync({ module: readFileSync('crates/core/pkg/feather_core_bg.wasm') })
-  const part = toMesh(load_stl(new Uint8Array(readFileSync('assets/cube_ascii.stl'))))
+  const part = toMesh(
+    load_stl(new Uint8Array(readFileSync('crates/core/tests/data/cube_ascii.stl'))),
+  )
   const canvas = document.createElement('canvas')
   canvas.width = 800
   canvas.height = 600
