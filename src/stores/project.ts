@@ -455,7 +455,7 @@ export function updateSafety(
   }
 }
 
-const ARROW_CAP = 64
+const ARROW_CAP = 16
 const arrowSampleCache = new WeakMap<PartMesh, Map<string, ReturnType<typeof regionSamples>>>()
 
 function loadSamples(load: Load, mesh: PartMesh, spacing: number) {
