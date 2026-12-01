@@ -32,7 +32,7 @@ const HELP = [
   'Import an STL file, check the size, and set the orientation in use.',
   'Filament and slicer settings. Interfaces between layers are weak.',
   'Select faces on the part to add supports and loads.',
-  'FEAther checks the setup, then runs the analysis.',
+  'Generate a volume mesh and run the analysis.',
   'Shows the loaded state and potential failure points.',
 ]
 const status = computed(() => {
