@@ -87,17 +87,20 @@ pub fn volume(p: [Point; 4]) -> f64 {
 
 /// Outward boundary triangles in a deterministic order.
 pub fn boundary_triangles(tets: &[[u32; 4]]) -> Vec<[u32; 3]> {
-    let mut faces: BTreeMap<[u32; 3], Vec<[u32; 3]>> = BTreeMap::new();
-    for &[a, b, c, d] in tets {
-        for face in [[a, c, b], [a, b, d], [b, c, d], [a, d, c]] {
-            let mut key = face;
-            key.sort_unstable();
-            faces.entry(key).or_default().push(face);
-        }
-    }
+    let mut faces: Vec<([u32; 3], [u32; 3])> = tets
+        .iter()
+        .flat_map(|&[a, b, c, d]| {
+            [[a, c, b], [a, b, d], [b, c, d], [a, d, c]].map(|face| {
+                let mut key = face;
+                key.sort_unstable();
+                (key, face)
+            })
+        })
+        .collect();
+    faces.sort_unstable_by_key(|&(key, _)| key);
     faces
-        .into_values()
-        .filter_map(|oriented| (oriented.len() == 1).then_some(oriented[0]))
+        .chunk_by(|a, b| a.0 == b.0)
+        .filter_map(|group| (group.len() == 1).then_some(group[0].1))
         .collect()
 }
 

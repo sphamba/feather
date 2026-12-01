@@ -6,8 +6,8 @@ use super::size::SizeField;
 use super::surface::SurfaceMesh;
 use super::tet10::{det_j_samples, edge_key, middle_lock, midpoint};
 use super::{Lock, Params, Point, boundary_triangles, delaunay_mesher, recover, surface, volume};
-use crate::fem::element::tet10_det_j;
-use crate::fem::prism::penta15_det_j;
+use crate::fem::element::{det3, jacobian, tet10_det_j};
+use crate::fem::prism::{penta15_derivatives, penta15_det_j};
 use crate::fem::quadrature::{PENTA15_POINTS, PENTA15_WEIGHTS, TET10_POINTS, TET10_WEIGHTS};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot, edge_triangles, sub, unit};
@@ -59,13 +59,18 @@ pub struct LayerMesh {
 }
 
 fn prism_det_j_samples(points: &[Point; 15]) -> [f64; 24] {
-    std::array::from_fn(|i| {
-        if i < 15 {
-            penta15_det_j(points, PRISM_NATURAL_NODES[i])
-        } else {
-            penta15_det_j(points, PENTA15_POINTS[i - 15])
-        }
-    })
+    static DERIVATIVES: std::sync::LazyLock<[[[f64; 3]; 15]; 24]> =
+        std::sync::LazyLock::new(|| {
+            std::array::from_fn(|i| {
+                let [xi, eta, z] = if i < 15 {
+                    PRISM_NATURAL_NODES[i]
+                } else {
+                    PENTA15_POINTS[i - 15]
+                };
+                penta15_derivatives(xi, eta, z)
+            })
+        });
+    std::array::from_fn(|i| -det3(jacobian(points, DERIVATIVES[i])))
 }
 
 fn cell_points<const N: usize>(nodes: &[Point], cell: &[u32; N]) -> [Point; N] {
@@ -754,20 +759,27 @@ pub fn layered_mesh(
     let (feature_nodes, feature_segments) =
         delaunay_feature_nodes(geometry, target, params.delaunay_theta_max.to_radians());
     progress("feature nodes", 0);
+    let remesh_sizes = std::sync::Mutex::new(HashMap::new());
     let outer = surface::remesh(
         geometry,
         &bvh,
-        |point| {
+        |point: Point| {
+            let key = point.map(f64::to_bits);
+            if let Some(&h) = remesh_sizes.lock().unwrap().get(&key) {
+                return h;
+            }
             let (h, triangle) = target_near(point);
             let [a, b, c] = geometry.mesh.triangles[triangle as usize]
                 .map(|node| geometry.mesh.vertices[node as usize]);
             let normal = cross(sub(b, a), sub(c, a));
-            if dot(normal, normal) == 0.0 {
+            let h = if dot(normal, normal) == 0.0 {
                 h
             } else {
                 let offset = unit(normal).map(|value| thickness * value);
                 h.min(target(sub(point, offset)))
-            }
+            };
+            remesh_sizes.lock().unwrap().insert(key, h);
+            h
         },
         &feature_nodes,
         &feature_segments,

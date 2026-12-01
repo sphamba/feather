@@ -360,20 +360,29 @@ fn app_assets_targets() {
     );
     for (name, bytes) in assets {
         let geometry = Geometry::from_mesh(parse(bytes).unwrap());
-        let start = Instant::now();
-        mesh(&geometry, &Params::default(), None, &mut |_, _| {})
-            .unwrap_or_else(|error| panic!("{name} tets at default settings: {error}"));
-        let mesh_time = start.elapsed().as_secs_f64();
-        let start = Instant::now();
-        let mixed = layered_mesh(
-            &geometry,
-            &Params::default(),
-            None,
-            thickness,
-            &mut |_, _| {},
-        )
-        .unwrap_or_else(|error| panic!("{name} at default settings: {error}"));
-        let layered_time = start.elapsed().as_secs_f64();
+        let (mut mesh_time, mut layered_time, mut total, mut runs) =
+            (f64::INFINITY, f64::INFINITY, 0.0, 0);
+        let mixed = loop {
+            let start = Instant::now();
+            mesh(&geometry, &Params::default(), None, &mut |_, _| {})
+                .unwrap_or_else(|error| panic!("{name} tets at default settings: {error}"));
+            let middle = Instant::now();
+            let mixed = layered_mesh(
+                &geometry,
+                &Params::default(),
+                None,
+                thickness,
+                &mut |_, _| {},
+            )
+            .unwrap_or_else(|error| panic!("{name} at default settings: {error}"));
+            mesh_time = mesh_time.min((middle - start).as_secs_f64());
+            layered_time = layered_time.min(middle.elapsed().as_secs_f64());
+            total += start.elapsed().as_secs_f64();
+            runs += 1;
+            if runs >= 3 && total >= 2.0 {
+                break mixed;
+            }
+        };
         let ratio = layered_time / mesh_time;
         let (reference, sampling_error) = reference_wall_volume(&geometry, thickness);
         let error = 100.0 * (mixed.wall_volume - reference).abs() / reference;
@@ -386,10 +395,8 @@ fn app_assets_targets() {
             mixed.prisms.len(),
             mixed.pyramids.len()
         );
-        if std::env::var_os("FEATHER_TARGETS").is_some_and(|value| value == "1") {
-            assert!(ratio <= 2.0, "{name}: layered / mesh time ratio {ratio}");
-            assert!(error <= 5.0, "{name}: wall volume error {error} %");
-        }
+        assert!(ratio <= 2.0, "{name}: layered / mesh time ratio {ratio}");
+        assert!(error <= 5.0, "{name}: wall volume error {error} %");
     }
 }
 
