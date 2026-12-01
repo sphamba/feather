@@ -348,26 +348,22 @@ impl ColumnJacobi {
                 }
             }
         }
-        let mut blocks: Vec<Vec<u32>> = unique.into_iter().collect();
         for pyramid in pyramids {
-            for i in 0..4 {
-                let mut corner = vec![pyramid[i], pyramid[4]];
+            for [a, b, middle] in [[1, 2, 6], [3, 0, 8]] {
+                let mut column = vec![pyramid[a], pyramid[b]];
                 if quadratic {
-                    corner.push(pyramid[i + 9]);
+                    column.push(pyramid[middle]);
                 }
-                let mut block_index = 0;
-                while block_index < blocks.len() {
-                    if blocks[block_index].iter().any(|node| corner.contains(node)) {
-                        corner.extend(blocks.remove(block_index));
-                    } else {
-                        block_index += 1;
-                    }
-                }
-                corner.sort_unstable();
-                corner.dedup();
-                blocks.push(corner);
+                column.sort_unstable();
+                unique.insert(column);
+            }
+            if quadratic {
+                let mut middle = vec![pyramid[5], pyramid[7]];
+                middle.sort_unstable();
+                unique.insert(middle);
             }
         }
+        let blocks: Vec<Vec<u32>> = unique.into_iter().collect();
         let mut grouped = vec![false; matrix.n_nodes()];
         for node in blocks.iter().flatten() {
             assert!(!grouped[*node as usize]);

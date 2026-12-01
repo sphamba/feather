@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { fmt, useProjectStore } from '@/stores/project'
+import { plural, useProjectStore } from '@/stores/project'
 
 const p = useProjectStore()
 type SolveMode = 'largeRotation' | 'largeStrain' | 'plasticity' | 'buckling'
@@ -42,9 +42,10 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
       <i :style="{ width: `${p.meshProgress * 100}%` }" />
     </div>
     <p v-if="p.volumeMesh" class="help" aria-live="polite">
-      {{ fmt(p.volumeMesh.nodeCount) }} nodes, {{ fmt(p.volumeMesh.tetCount) }} tetrahedra,
-      {{ fmt(p.volumeMesh.prismCount) }} prisms, {{ fmt(p.volumeMesh.pyramidCount) }} pyramids,
-      {{ p.volumeMesh.passes }} passes.
+      {{ plural(p.volumeMesh.nodeCount, 'node') }},
+      {{ plural(p.volumeMesh.tetCount, 'tetrahedron') }},
+      {{ plural(p.volumeMesh.prismCount, 'prism') }},
+      {{ plural(p.volumeMesh.pyramidCount, 'pyramid') }}, {{ plural(p.volumeMesh.passes, 'pass') }}.
     </p>
     <label v-if="p.volumeMesh" class="mesh-lines">
       <input v-model="p.showMeshLines" type="checkbox" />

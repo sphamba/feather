@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import { fmt, UNITS, useProjectStore, type Unit } from '@/stores/project'
+import { fmt, plural, UNITS, useProjectStore, type Unit } from '@/stores/project'
 import SegmentedControl from '../SegmentedControl.vue'
 import TurnControls from '../TurnControls.vue'
 import bracketUrl from '../../../assets/bracket.stl?url'
@@ -48,7 +48,7 @@ async function example(e: Event) {
     <div class="drop">
       <div v-if="p.part" class="file">
         <b>{{ p.part.name }}</b>
-        <span class="help">{{ fmt(p.part.triangles) }} triangles</span>
+        <span class="help">{{ plural(p.part.triangles, 'triangle') }}</span>
       </div>
       <span v-else class="help file">Drop an STL file on the 3D view, or select a file.</span>
       <label class="btn ghost small">

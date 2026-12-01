@@ -6,7 +6,7 @@ use robust::{Coord, orient2d};
 
 use super::delaunay::Delaunay;
 use super::surface::SurfaceMesh;
-use super::{Lock, Point, volume};
+use super::{Lock, Point, plural, volume};
 use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, edge_triangles, sub};
 
@@ -696,7 +696,9 @@ fn recover_with_insertion_hook_enclosure(
             "no further valid split".to_owned()
         };
         work.warnings.push(format!(
-            "Boundary recovery stopped at {reason}: {missing_edges} surface edges and {missing_faces} surface faces remain missing."
+            "Boundary recovery stopped at {reason}: {} and {} remain missing.",
+            plural(missing_edges, "surface edge"),
+            plural(missing_faces, "surface face"),
         ));
     }
 

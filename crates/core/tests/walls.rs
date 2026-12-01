@@ -1520,7 +1520,7 @@ fn mixed_nonlinear_buckling_and_post_are_identical_with_one_two_four_and_eight_t
     }
 }
 
-fn bracket_result() -> (usize, usize, usize, f64, f64) {
+fn bracket_result(thickness: f64, infill: f64) -> (usize, usize, usize, f64, f64) {
     let geometry = Geometry::from_mesh(
         parse(include_bytes!("../../../assets/bracket.stl")).expect("valid bracket STL"),
     );
@@ -1551,8 +1551,14 @@ fn bracket_result() -> (usize, usize, usize, f64, f64) {
     let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
     let bvh = Bvh::new(&geometry.mesh);
     let solid = feather_core::mesh::tet10::tet10(&linear, &geometry, &bvh);
-    let wall_mesh = layered_mesh(&geometry, &Params::default(), None, 0.2, &mut |_, _| {})
-        .expect("bracket wall layer");
+    let wall_mesh = layered_mesh(
+        &geometry,
+        &Params::default(),
+        None,
+        thickness,
+        &mut |_, _| {},
+    )
+    .expect("bracket wall layer");
     let supports = Supports {
         fixed_faces: vec![fixed],
         ..Supports::default()
@@ -1589,7 +1595,7 @@ fn bracket_result() -> (usize, usize, usize, f64, f64) {
         &wall_mesh.locks,
         Some(&geometry),
         &wall_mesh.raw_tets,
-        0.3,
+        infill,
         [2000.0, 0.3, 0.0],
         [0.0; 3],
         &supports,
@@ -1613,7 +1619,7 @@ fn bracket_result() -> (usize, usize, usize, f64, f64) {
         &wall_mesh.raw_tets,
         &wall_solution.displacement,
         [2000.0, 0.3, 0.0],
-        0.3,
+        infill,
     );
     let lo = geometry
         .mesh
@@ -1652,7 +1658,7 @@ fn bracket_result() -> (usize, usize, usize, f64, f64) {
 
 #[test]
 fn delaunay_bracket_multigrid_is_measured() {
-    let (prisms, solid, wall, p95, median) = bracket_result();
+    let (prisms, solid, wall, p95, median) = bracket_result(0.2, 0.3);
     eprintln!(
         "Delaunay bracket: {prisms} prisms, solid {solid}, wall {wall}, p95 {p95:.9}, median {median:.9}"
     );
@@ -1662,6 +1668,14 @@ fn delaunay_bracket_multigrid_is_measured() {
         wall <= 3 * solid,
         "Delaunay wall iterations {wall} exceed three times the solid count {solid}"
     );
+}
+
+#[test]
+fn bracket_app_wall_with_pyramids_solves() {
+    let (prisms, solid, wall, ..) = bracket_result(1.2, 0.2);
+    eprintln!("bracket app wall: {prisms} prisms, solid {solid}, wall {wall}");
+    assert!(prisms > 0 && solid > 0 && wall > 0);
+    assert!(wall <= 3 * solid);
 }
 
 #[test]

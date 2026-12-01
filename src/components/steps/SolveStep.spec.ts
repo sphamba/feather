@@ -118,7 +118,7 @@ it('labels tetrahedra, prisms and pyramids in the volume mesh', async () => {
   } as GeneratedMesh
   await nextTick()
 
-  expect(host.textContent).toContain('20 nodes, 2 tetrahedra, 3 prisms, 2 pyramids, 1 passes.')
+  expect(host.textContent).toContain('20 nodes, 2 tetrahedra, 3 prisms, 2 pyramids, 1 pass.')
 })
 
 it('leaves run controls and active progress to StepActions but keeps error alerts', async () => {

@@ -32,7 +32,7 @@ export function convergenceVerdict(entries: ConvergenceEntry[]) {
 <script setup lang="ts">
 import { computed } from 'vue'
 import LineChart, { chartTicks, logTicks } from './LineChart.vue'
-import { fmt, type StudyEntry } from '@/stores/project'
+import { fmt, plural, type StudyEntry } from '@/stores/project'
 
 const props = defineProps<{ entries: StudyEntry[] }>()
 const lastEntry = () => props.entries[props.entries.length - 1]!
@@ -77,7 +77,7 @@ const chart = computed(() => ({
     radius: index === props.entries.length - 1 ? 4 : 3,
     hollow: entry.moved,
     attributes: { 'data-moved': entry.moved ? 'true' : undefined },
-    title: `${fmt(entry.nodes)} nodes, ${fmt(entry.stress)} MPa, safety factor ${fmt(entry.safetyFactor)}`,
+    title: `${plural(entry.nodes, 'node')}, ${fmt(entry.stress)} MPa, safety factor ${fmt(entry.safetyFactor)}`,
   })),
 }))
 </script>

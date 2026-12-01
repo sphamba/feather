@@ -655,8 +655,13 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
 }
 
 export const fmt = (n: number) => n.toLocaleString('en', { maximumFractionDigits: 1 })
+const PLURALS: Record<string, string> = {
+  vertex: 'vertices',
+  tetrahedron: 'tetrahedra',
+  pass: 'passes',
+}
 export const plural = (n: number, word: string) =>
-  `${n} ${n === 1 ? word : word === 'vertex' ? 'vertices' : `${word}s`}`
+  `${fmt(n)} ${n === 1 ? word : (PLURALS[word] ?? `${word}s`)}`
 
 function isSupport(item: Support | Load): item is Support {
   return item.kind === 'fixed' || item.kind === 'rests' || item.kind === 'lift'

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use super::{Lock, Point};
+use super::{Lock, Point, plural};
 use crate::geometry::{Geometry, dot, sub};
 
 pub struct FeatureNode {
@@ -51,7 +51,9 @@ impl fmt::Display for FeatureError {
                 missing_faces,
             } => write!(
                 f,
-                "Frozen inner boundary recovery left {missing_edges} edges and {missing_faces} faces missing. The frozen boundary cannot be split. Check its connectivity and self-intersections",
+                "Frozen inner boundary recovery left {} and {} missing. The frozen boundary cannot be split. Check its connectivity and self-intersections",
+                plural(*missing_edges, "edge"),
+                plural(*missing_faces, "face"),
             ),
             FeatureError::LayerRecovery { cause, position } => write!(
                 f,
@@ -70,7 +72,9 @@ impl fmt::Display for FeatureError {
                 missing_faces,
             } => write!(
                 f,
-                "Boundary recovery left {missing_edges} surface edges and {missing_faces} surface faces missing, so interior classification produced no elements. Repair self-intersections or retry with a smaller simplification size",
+                "Boundary recovery left {} and {} missing, so interior classification produced no elements. Repair self-intersections or retry with a smaller simplification size",
+                plural(*missing_edges, "surface edge"),
+                plural(*missing_faces, "surface face"),
             ),
         }
     }

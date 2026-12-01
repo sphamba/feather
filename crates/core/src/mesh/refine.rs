@@ -8,7 +8,7 @@ use super::delaunay::Delaunay;
 use super::recover::{
     Recovered, feature_edge, inner_triangle, project_face, project_feature, split_recovered_face,
 };
-use super::{Lock, Point, volume};
+use super::{Lock, Point, plural, volume};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot, sub};
 
@@ -1417,8 +1417,14 @@ fn separate_features_impl(
     };
     if let Some(reason) = stop {
         refined.warnings.push(format!(
-            "Feature separation stopped because {reason}: {} invalid tets, {} invalid boundary triangles, {} missing open edges, {inserted} insertions.",
-            report.invalid_tets, report.invalid_boundary_triangles, report.missing_open_edges
+            "Feature separation stopped because {reason}: {}, {}, {}, {}.",
+            plural(report.invalid_tets, "invalid tet"),
+            plural(
+                report.invalid_boundary_triangles,
+                "invalid boundary triangle"
+            ),
+            plural(report.missing_open_edges, "missing open edge"),
+            plural(inserted, "insertion"),
         ));
     }
     report
@@ -1856,7 +1862,7 @@ mod tests {
         assert_eq!(refined.warnings.len(), 2);
         assert!(refined.warnings[1].contains("insertion budget 0"));
         assert!(refined.warnings[1].contains(
-            "1 invalid tets, 2 invalid boundary triangles, 0 missing open edges, 0 insertions"
+            "1 invalid tet, 2 invalid boundary triangles, 0 missing open edges, 0 insertions"
         ));
     }
 

@@ -131,7 +131,12 @@ async function handle(request: Request) {
       self.postMessage(
         {
           id: request.id,
-          progress: { stage: `Solving on ${cores} cores`, iteration: 0, residual: 0, p: 0 },
+          progress: {
+            stage: `Solving on ${cores} core${cores === 1 ? '' : 's'}`,
+            iteration: 0,
+            residual: 0,
+            p: 0,
+          },
         },
         { transfer: [] },
       )

@@ -292,7 +292,8 @@ fn linear_pyramid(nodes: &[Point], prism: &[u32; 6]) -> Option<[u32; 5]> {
         .iter()
         .any(|tet| volume(tet.map(|node| nodes[node as usize])) <= 0.0)
     {
-        pyramid.swap(1, 3);
+        pyramid.swap(0, 1);
+        pyramid.swap(2, 3);
         tets = pyramid_tets(nodes, &pyramid);
     }
     tets.iter()

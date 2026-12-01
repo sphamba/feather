@@ -16,6 +16,10 @@ use features::FeatureError;
 
 pub type Point = [f64; 3];
 
+pub(crate) fn plural(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
 /// Geometric entity that a node must stay on. Ids index `Geometry::vertices`, `edges` and `faces`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lock {
