@@ -224,3 +224,25 @@ Every candidate in section 5 must pass these checks before it becomes the new st
 | Final recovery       | Every frozen boundary vertex, edge and triangle is present exactly once. No boundary vertex moved and no boundary point was added during the core step. All tets are valid, there are no outside tets, and mesh volume equals core volume.                                |
 
 If an operation fails a check, discard it. If the missing count does not decrease, a triangle set repeats, or the Steiner budget ends, try the next section 5 operation. If all operations fail, return the stated error with the failing position. A valid non-Delaunay mesh is an acceptable final result.
+
+### 7.4 Y3 and Y4 validation
+
+| Check                     | Result                                                                                                                                                                                                     | Acceptance                |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| Exact height and collapse | Each vertex that does not collapse has `h = t`. A cube has 0 pyramids. A rib thinner than `2t` is fully raw. Slot and sharp-concave-corner cells have positive `det J`. The core boundary stays unchanged. | Pass                      |
+| Bracket solve             | 97 solid iterations and 125 wall iterations. The ratio is 1.289.                                                                                                                                           | Ratio below 3. Pass       |
+| Thin-plate bending        | Wall tip `-0.026172559 mm`, TET10 tip `-0.025034911 mm`, signed error `4.544246 %`.                                                                                                                        | Error below 5 %. Pass     |
+| Cylinder stress ratio     | Full-band mixed `2.572257`, solid `1.109862`. The 40 to 60 percent band gives mixed `1.439511`, solid `1.036595`.                                                                                          | Finite and reported. Pass |
+
+The default settings use the bounding-box diagonal divided by 4 for `h_global`, 3 walls at 0.4 mm and 20 percent infill. The resulting wall thickness is 1.2 mm. Every application asset meshes without error. Times come from one release test.
+
+| Asset            | Time (s) | Nodes | TET10 | PENTA15 | PYRA13 |
+| ---------------- | -------: | ----: | ----: | ------: | -----: |
+| `teardrop.stl`   |  113.465 |  1301 |   725 |       0 |      0 |
+| `bracket.stl`    |    5.269 | 36626 | 16699 |    2177 |    971 |
+| `cube_ascii.stl` |    0.024 |   343 |   149 |       0 |      0 |
+| `cylinder.stl`   |    0.148 |   533 |   233 |       0 |      0 |
+| `thin_plate.stl` |    0.482 |  6399 |  3952 |       0 |      0 |
+| `wedge.stl`      |    0.015 |   219 |    91 |       0 |      0 |
+
+At full collapse, the TET10 cells use the centroid material rule of `docs/wall-prisms.md` section 2.2.

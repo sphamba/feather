@@ -1159,6 +1159,7 @@ fn build_layer_retry(
     let mut accepted: Option<AcceptedLayer> = None;
     let mut current_kind = None;
     let mut evaluating = true;
+    let mut nearest_collapse = false;
     let mut retries = 0;
     loop {
         let input = surface.clone();
@@ -1176,6 +1177,7 @@ fn build_layer_retry(
             collapsed,
             seen,
             split_counts,
+            nearest_collapse,
         )? {
             Ok(mesh) => return Ok(mesh),
             Err(retry) => {
@@ -1190,7 +1192,7 @@ fn build_layer_retry(
                     || ((regressed || retry.surface.is_none())
                         && (current_kind.is_none() || current_kind == Some(RepairKind::Collapse)));
                 if terminal {
-                    if !evaluating {
+                    if !evaluating && nearest_collapse {
                         return Err(retry.error);
                     }
                     surface = initial_surface.clone();
@@ -1200,7 +1202,11 @@ fn build_layer_retry(
                     *split_counts = initial_split_counts.clone();
                     accepted = None;
                     current_kind = None;
-                    evaluating = false;
+                    if evaluating {
+                        evaluating = false;
+                    } else {
+                        nearest_collapse = true;
+                    }
                     retries = 0;
                     continue;
                 }
@@ -1238,6 +1244,7 @@ fn build_layer_attempt(
     collapsed: &mut BTreeSet<[u64; 3]>,
     seen: &mut BTreeSet<Vec<[u32; 3]>>,
     split_counts: &mut BTreeMap<[u64; 3], u32>,
+    nearest_collapse: bool,
 ) -> Result<Result<LayerMesh, LayerRetry>, FeatureError> {
     assert!(
         thickness > 0.0,
@@ -1301,6 +1308,50 @@ fn build_layer_attempt(
         }
     }
     update_offsets(&mut nodes, &heights);
+    if heights.iter().all(|&height| height == 0.0) {
+        let linear = super::mesh(geometry, params, None, progress)?;
+        let quadratic = super::tet10::tet10(&linear, geometry, bvh);
+        let mut raw_tets = Vec::with_capacity(quadratic.tets.len());
+        let mut wall_volume = 0.0;
+        let mut core_volume = 0.0;
+        for tet in &quadratic.tets {
+            let centroid = [0, 1, 2].map(|axis| {
+                tet[..4]
+                    .iter()
+                    .map(|&node| quadratic.nodes[node as usize][axis])
+                    .sum::<f64>()
+                    / 4.0
+            });
+            let raw = bvh.closest(&geometry.mesh, centroid).0 < thickness;
+            raw_tets.push(raw);
+            let cell_volume = TET10_POINTS
+                .iter()
+                .zip(TET10_WEIGHTS)
+                .map(|(&natural, weight)| {
+                    weight * tet10_det_j(&cell_points(&quadratic.nodes, tet), natural)
+                })
+                .sum::<f64>();
+            if raw {
+                wall_volume += cell_volume;
+            } else {
+                core_volume += cell_volume;
+            }
+        }
+        warnings.extend(quadratic.warnings);
+        return Ok(Ok(LayerMesh {
+            nodes: quadratic.nodes,
+            locks: quadratic.locks,
+            tets: quadratic.tets,
+            prisms: Vec::new(),
+            pyramids: Vec::new(),
+            raw_tets,
+            faces: quadratic.faces,
+            face_ids: quadratic.face_ids,
+            wall_volume,
+            core_volume,
+            warnings: std::mem::take(warnings),
+        }));
+    }
     let output_face_ids = surface.face_ids.clone();
     let split: Vec<Vec<[u32; 4]>> = linear_prisms
         .iter()
@@ -1382,12 +1433,15 @@ fn build_layer_attempt(
                                 collapsed.is_empty(),
                             )
                         });
-                    if !retry {
+                    if !retry && !nearest_collapse {
                         retry = encroached.iter().any(|edge| {
                             split_outer_edge(&mut repair_surface, geometry, bvh, edge, split_counts)
                         });
                     }
-                    if !retry && let Some(edge) = face_encroached.first() {
+                    if !retry
+                        && !nearest_collapse
+                        && let Some(edge) = face_encroached.first()
+                    {
                         retry = split_outer_edge(
                             &mut repair_surface,
                             geometry,
@@ -1396,7 +1450,7 @@ fn build_layer_attempt(
                             split_counts,
                         );
                     }
-                    if !retry && collapsed.is_empty() {
+                    if !retry && !nearest_collapse && collapsed.is_empty() {
                         let nearest = repair_surface.triangles.iter().min_by(|a, b| {
                             let distance = |triangle: &[u32; 3]| {
                                 let [a, b, c] =
@@ -1444,6 +1498,23 @@ fn build_layer_attempt(
                                     retry |=
                                         collapsed.insert(surface.nodes[node].map(f64::to_bits));
                                 }
+                            }
+                        }
+                        if !retry && nearest_collapse {
+                            let nearest = (0..outer_count)
+                                .filter(|&node| heights[node] > 0.0)
+                                .min_by(|&a, &b| {
+                                    dot(
+                                        sub(surface.nodes[a], position),
+                                        sub(surface.nodes[a], position),
+                                    )
+                                    .total_cmp(&dot(
+                                        sub(surface.nodes[b], position),
+                                        sub(surface.nodes[b], position),
+                                    ))
+                                });
+                            if let Some(node) = nearest {
+                                retry = collapsed.insert(surface.nodes[node].map(f64::to_bits));
                             }
                         }
                     }

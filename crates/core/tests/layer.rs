@@ -285,6 +285,59 @@ fn run_asset(name: &str, bytes: &[u8], thickness: f64) -> (Geometry, LayerMesh) 
     (geometry, mixed)
 }
 
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn app_assets_mesh_at_default_settings() {
+    let assets = [
+        (
+            "teardrop",
+            include_bytes!("../../../assets/teardrop.stl") as &[u8],
+        ),
+        (
+            "bracket",
+            include_bytes!("../../../assets/bracket.stl") as &[u8],
+        ),
+        (
+            "cube",
+            include_bytes!("../../../assets/cube_ascii.stl") as &[u8],
+        ),
+        (
+            "cylinder",
+            include_bytes!("../../../assets/cylinder.stl") as &[u8],
+        ),
+        (
+            "thin_plate",
+            include_bytes!("../../../assets/thin_plate.stl") as &[u8],
+        ),
+        (
+            "wedge",
+            include_bytes!("../../../assets/wedge.stl") as &[u8],
+        ),
+    ];
+    for (name, bytes) in assets {
+        let geometry = Geometry::from_mesh(parse(bytes).unwrap());
+        let start = Instant::now();
+        let mixed = layered_mesh(
+            &geometry,
+            &Params::default(),
+            None,
+            3.0 * 0.4,
+            &mut |_, _| {},
+        )
+        .unwrap_or_else(|error| panic!("{name} at default settings: {error}"));
+        assert!(!mixed.tets.is_empty());
+        assert_eq!(mixed.faces.len(), mixed.face_ids.len());
+        eprintln!(
+            "default {name}: {:?}, {} nodes, {} tets, {} prisms, {} pyramids",
+            start.elapsed(),
+            mixed.nodes.len(),
+            mixed.tets.len(),
+            mixed.prisms.len(),
+            mixed.pyramids.len()
+        );
+    }
+}
+
 #[test]
 fn cube_wall_volume_and_interfaces() {
     let (_, mixed) = run_asset(
