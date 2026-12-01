@@ -13,6 +13,7 @@ pub struct SizeField {
     cell: f64,
     n: [usize; 3],
     h: Vec<f64>,
+    curvature: Vec<f64>,
 }
 
 impl SizeField {
@@ -78,7 +79,7 @@ impl SizeField {
                 let len = dot(sub(p(b), p(a)), sub(p(b), p(a))).sqrt();
                 let radius = (area2(t0) + area2(t1)) / (2.0 * len) / angle;
                 for t in [t0, t1] {
-                    curvature[t as usize] = curvature[t as usize].min(radius * k_curv);
+                    curvature[t as usize] = curvature[t as usize].min(radius);
                 }
             }
         }
@@ -155,7 +156,7 @@ impl SizeField {
                     } else {
                         f64::INFINITY
                     }
-                    .min(curvature[t]);
+                    .min(curvature[t] * k_curv);
                     deposit(q, s);
                 }
             }
@@ -186,7 +187,17 @@ impl SizeField {
                 }
             }
         }
-        SizeField { lo, cell, n, h }
+        SizeField {
+            lo,
+            cell,
+            n,
+            h,
+            curvature,
+        }
+    }
+
+    pub fn curvature_radius(&self, triangle: u32) -> f64 {
+        self.curvature[triangle as usize]
     }
 
     /// Trilinear interpolation, clamped to the grid.

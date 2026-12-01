@@ -723,7 +723,11 @@ pub fn layered_mesh(
     };
     let size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
     progress("size field", 0);
-    let target = |point| size.at(point);
+    let target = |point| {
+        let h = size.at(point);
+        let (distance, _, triangle) = bvh.closest(&geometry.mesh, point);
+        h.min((size.curvature_radius(triangle) * thickness).sqrt() + (params.g - 1.0) * distance)
+    };
     let (feature_nodes, feature_segments) =
         delaunay_feature_nodes(geometry, target, params.delaunay_theta_max.to_radians());
     progress("feature nodes", 0);

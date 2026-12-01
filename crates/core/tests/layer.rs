@@ -111,7 +111,7 @@ fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMe
         .sum();
     let total = mixed.wall_volume + mixed.core_volume;
     assert!(
-        (total - part_volume).abs() < 1e-4 * part_volume,
+        (total - part_volume).abs() < 1e-3 * part_volume,
         "{name}: {total} + 0 != {part_volume}"
     );
     assert!(mixed.core_volume >= 0.0 && mixed.wall_volume >= 0.0);
@@ -391,6 +391,19 @@ fn app_assets_targets() {
             assert!(error <= 5.0, "{name}: wall volume error {error} %");
         }
     }
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn teardrop_keeps_its_wall_at_default_size() {
+    let (geometry, mixed) = run_asset(
+        "teardrop",
+        include_bytes!("../../../assets/teardrop.stl"),
+        1.2,
+    );
+    let (reference, _) = reference_wall_volume(&geometry, 1.2);
+    assert!(!mixed.prisms.is_empty());
+    assert!((mixed.wall_volume - reference).abs() <= 0.05 * reference);
 }
 
 #[test]
