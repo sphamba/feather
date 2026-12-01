@@ -192,7 +192,7 @@ watch(
         <span class="spool" :style="{ background: f.color }" />{{ f.id }}
       </button>
     </div>
-    <p class="help">{{ p.filament }}: {{ selected?.note }}</p>
+    <p class="help">{{ selected?.note }}</p>
 
     <details class="material-fields">
       <summary>Material values</summary>

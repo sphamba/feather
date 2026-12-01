@@ -50,7 +50,7 @@ it('shows the full step title, existing help, and only the current panel', () =>
 
   expect(host.querySelector('h2')!.textContent).toBe('2. Material & print')
   expect(host.querySelector('.lead')!.textContent).toBe(
-    'Filament and slicer settings. Layers are weaker than lines.',
+    'Filament and slicer settings. Interfaces between layers are weak.',
   )
   expect(host.querySelector('h2')!.closest('.step-scroll')).toBeNull()
   expect(host.querySelector('.lead')!.closest('.step-scroll')).not.toBeNull()

@@ -88,7 +88,6 @@ async function example(e: Event) {
         <span class="help">Units in the file</span>
         <SegmentedControl v-model="p.unit" :options="units" label="Units in the file" />
       </div>
-      <p class="help">Is this the correct size? For comparison, a bank card is 86 mm long.</p>
     </div>
     <div class="field" :aria-busy="p.simplifying">
       <label class="label toggle">
@@ -126,7 +125,7 @@ async function example(e: Event) {
     </div>
     <div class="field">
       <span class="label">Orientation in use</span>
-      <p class="help">Turn the part as it is when you use it. Gravity points down (−Z).</p>
+      <p class="help">Turn the part as it is when you use it. Gravity points down.</p>
       <TurnControls @turn="p.turn" />
     </div>
   </template>
