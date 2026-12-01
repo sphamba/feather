@@ -108,7 +108,7 @@ function regionalStressResult(wall: number, infill: number): Result {
   }
 }
 
-it('shows one stress legend at full infill and regional legends below full infill', async () => {
+it('shows the infill stress legend below full infill only when the slice is on', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const p = useProjectStore()
@@ -130,6 +130,12 @@ it('shows one stress legend at full infill and regional legends below full infil
   await nextTick()
   expect(Array.from(host.querySelectorAll('.legend b'), (label) => label.textContent)).toEqual([
     'Von Mises stress walls (MPa)',
+  ])
+
+  p.slice.on = true
+  await nextTick()
+  expect(Array.from(host.querySelectorAll('.legend b'), (label) => label.textContent)).toEqual([
+    'Von Mises stress walls (MPa)',
     'Von Mises stress infill (MPa)',
   ])
 })
@@ -144,6 +150,7 @@ it.each([
     setActivePinia(pinia)
     const p = useProjectStore()
     p.infill = 99
+    p.slice.on = true
     p.strengthXY = 50
     p.result = regionalStressResult(wall, infill)
     p.step = 4
@@ -215,7 +222,15 @@ it('shows safety factor with a fixed range, SF labels and the weak-point label',
   expect(viewerMocks.setField).toHaveBeenLastCalledWith('safetyFactor', 1.5)
   expect(host.querySelector('.legend b')!.textContent).toBe('Safety factor')
   expect(host.querySelector('.ends')!.textContent).toBe('∞210.67')
+  const tickPositions = () =>
+    Array.from(host.querySelectorAll<HTMLElement>('.ends span'), (tick) => tick.style.left)
+  const positions = ['0%', '33.3333%', '66.6667%', '100%']
+  expect(tickPositions()).toEqual(positions)
   expect(host.querySelector('.marker-label')!.textContent).toBe('SF 0.5, 90 MPa')
+
+  p.bands = 0
+  await nextTick()
+  expect(tickPositions()).toEqual(positions)
 })
 
 it('shows the normalized phi legend only for an available buckling mode', async () => {

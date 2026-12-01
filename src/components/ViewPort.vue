@@ -96,11 +96,15 @@ const legends = computed(() => {
         maximum: regions.wall,
         capped: regions.wallUsage > 1,
       },
-      {
-        label: 'Von Mises stress infill (MPa)',
-        maximum: regions.infill,
-        capped: regions.infillUsage > 1,
-      },
+      ...(p.step === 4 && p.slice.on
+        ? [
+            {
+              label: 'Von Mises stress infill (MPa)',
+              maximum: regions.infill,
+              capped: regions.infillUsage > 1,
+            },
+          ]
+        : []),
     ]
   return [{ label: legendLabel.value, maximum: legendMaximum.value, capped: stressCapped.value }]
 })
@@ -341,9 +345,10 @@ function drop(e: DragEvent) {
       <div v-for="legend in legends" :key="legend.label" class="legend">
         <b>{{ legend.label }}</b>
         <div class="ramp" :style="{ background: ramp }" />
-        <div class="ends">
+        <div class="ends" :class="{ ticks: field === 'safetyFactor' }">
           <template v-if="field === 'safetyFactor'">
-            <span>∞</span><span>2</span><span>1</span><span>0.67</span>
+            <span style="left: 0%">∞</span><span style="left: 33.3333%">2</span
+            ><span style="left: 66.6667%">1</span><span style="left: 100%">0.67</span>
           </template>
           <template v-else>
             <span>0</span><span v-if="!p.bands">{{ fmt(legend.maximum / 2) }}</span
@@ -451,5 +456,20 @@ canvas {
   display: flex;
   justify-content: space-between;
   color: var(--muted);
+}
+.ends.ticks {
+  display: block;
+  position: relative;
+}
+.ends.ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.ends.ticks span:first-child {
+  position: static;
+  transform: none;
+}
+.ends.ticks span:last-child {
+  transform: translateX(-100%);
 }
 </style>

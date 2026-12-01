@@ -44,6 +44,19 @@ describe('resultColorMap', () => {
     expect(Array.from(map.slice(128 * 3, 129 * 3))).toEqual([255, 255, 191])
   })
 
+  it('interpolates SF 1 at two thirds of the color map', () => {
+    const map = resultColorMap('safetyFactor')
+    const position = (1 / 1.5) * 256
+    const lower = Math.floor(position)
+    const fraction = position - lower
+    const color = [0, 1, 2].map((channel) =>
+      Math.round(
+        map[lower * 3 + channel]! * (1 - fraction) + map[(lower + 1) * 3 + channel]! * fraction,
+      ),
+    )
+    expect(color).toEqual([253, 191, 111])
+  })
+
   it('puts the three safety band limits at SF 2 and SF 1', () => {
     const boundaries = Array.from(
       resultGradient('safetyFactor', 3).matchAll(/([\d.]+)%/g),
