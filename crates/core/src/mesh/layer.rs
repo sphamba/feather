@@ -1160,6 +1160,8 @@ fn build_layer_retry(
     let mut current_kind = None;
     let mut evaluating = true;
     let mut nearest_collapse = false;
+    let mut collapse_rings = 0;
+    let mut collapse_position = None;
     let mut retries = 0;
     loop {
         let input = surface.clone();
@@ -1178,6 +1180,8 @@ fn build_layer_retry(
             seen,
             split_counts,
             nearest_collapse,
+            &mut collapse_position,
+            &mut collapse_rings,
         )? {
             Ok(mesh) => return Ok(mesh),
             Err(retry) => {
@@ -1187,7 +1191,7 @@ fn build_layer_retry(
                     && accepted
                         .as_ref()
                         .is_some_and(|(_, count, _, _)| retry.missing_constraints > *count);
-                let retry_limit = if evaluating { 128 } else { 4096 };
+                let retry_limit = if evaluating { 128 } else { 256 };
                 let terminal = retries > retry_limit
                     || ((regressed || retry.surface.is_none())
                         && (current_kind.is_none() || current_kind == Some(RepairKind::Collapse)));
@@ -1245,6 +1249,8 @@ fn build_layer_attempt(
     seen: &mut BTreeSet<Vec<[u32; 3]>>,
     split_counts: &mut BTreeMap<[u64; 3], u32>,
     nearest_collapse: bool,
+    collapse_position: &mut Option<Point>,
+    collapse_rings: &mut usize,
 ) -> Result<Result<LayerMesh, LayerRetry>, FeatureError> {
     assert!(
         thickness > 0.0,
@@ -1491,16 +1497,25 @@ fn build_layer_attempt(
                     let mut kind = RepairKind::Surface;
                     if !retry {
                         kind = RepairKind::Collapse;
-                        for point in missing.into_iter().flatten() {
-                            if let Some(&combined) = inner_position.get(&point) {
-                                let node = combined as usize % outer_count;
-                                if heights[node] > 0.0 {
-                                    retry |=
-                                        collapsed.insert(surface.nodes[node].map(f64::to_bits));
+                        if !nearest_collapse {
+                            for point in missing.into_iter().flatten() {
+                                if let Some(&combined) = inner_position.get(&point) {
+                                    let node = combined as usize % outer_count;
+                                    if heights[node] > 0.0 {
+                                        retry |=
+                                            collapsed.insert(surface.nodes[node].map(f64::to_bits));
+                                    }
                                 }
                             }
                         }
                         if !retry && nearest_collapse {
+                            *collapse_rings =
+                                if *collapse_position == Some(position) && *collapse_rings > 0 {
+                                    (2 * *collapse_rings).min(4)
+                                } else {
+                                    1
+                                };
+                            *collapse_position = Some(position);
                             let nearest = (0..outer_count)
                                 .filter(|&node| heights[node] > 0.0)
                                 .min_by(|&a, &b| {
@@ -1513,8 +1528,23 @@ fn build_layer_attempt(
                                         sub(surface.nodes[b], position),
                                     ))
                                 });
-                            if let Some(node) = nearest {
-                                retry = collapsed.insert(surface.nodes[node].map(f64::to_bits));
+                            if let Some(nearest) = nearest {
+                                let neighbours = surface_neighbours(&surface);
+                                let mut ring = BTreeSet::from([nearest as u32]);
+                                for _ in 0..*collapse_rings {
+                                    let next: Vec<_> = ring
+                                        .iter()
+                                        .flat_map(|&node| neighbours[node as usize].iter().copied())
+                                        .collect();
+                                    ring.extend(next);
+                                }
+                                for node in ring {
+                                    let node = node as usize;
+                                    if heights[node] > 0.0 {
+                                        retry |=
+                                            collapsed.insert(surface.nodes[node].map(f64::to_bits));
+                                    }
+                                }
                             }
                         }
                     }
