@@ -26,8 +26,13 @@ const MATERIAL_FIELDS = [
   { key: 'hardening' as MaterialKey, label: 'Hardening modulus (MPa)', min: 0, max: 100000 },
   { key: 'strengthXY' as MaterialKey, label: 'In-plane strength (MPa)', min: 0.1, max: 10000 },
   { key: 'strengthZ' as MaterialKey, label: 'Layer strength (MPa)', min: 0.1, max: 10000 },
+  { key: 'infillExponent' as MaterialKey, label: 'Infill strength exponent', min: 0.1, max: 5 },
 ] as const
 const selected = computed(() => FILAMENT_BUTTONS.find((f) => f.id === p.filament))
+const weaker = computed(() => {
+  const factor = 1 / p.coreStrength
+  return fmt(factor >= 10 ? Math.round(factor) : factor)
+})
 const chart = computed(() => {
   const curves = materialCurves(p.material)
   return {
@@ -193,6 +198,11 @@ watch(
       </button>
     </div>
     <p class="help">{{ selected?.note }}</p>
+    <label class="label" for="infill">Infill</label>
+    <div class="row">
+      <input id="infill" v-model.number="p.infill" type="range" min="5" max="100" />
+      <output for="infill">{{ p.infill }} %</output>
+    </div>
 
     <details class="material-fields">
       <summary>Material values</summary>
@@ -218,8 +228,11 @@ watch(
       </div>
       <p class="help">
         The yield and hardening values apply when Plasticity is on. The other values always apply.
+        The infill strength is the solid strength × min(1, 1.32 × infill<sup>n</sup>), where n is
+        the infill strength exponent.
       </p>
     </details>
+    <p v-if="p.infill < 100" class="help">Infill is weaker than solid walls <b>{{ weaker }}x</b></p>
   </div>
   <div class="field">
     <span class="label">Print direction</span>
@@ -229,13 +242,6 @@ watch(
       <p v-if="hoverText" class="plate-hover">{{ hoverText }}</p>
     </div>
     <TurnControls @turn="p.turnPrint" />
-  </div>
-  <div class="field">
-    <label class="label" for="infill">Infill</label>
-    <div class="row">
-      <input id="infill" v-model.number="p.infill" type="range" min="5" max="100" />
-      <output for="infill">{{ p.infill }} %</output>
-    </div>
   </div>
   <div class="field">
     <span class="label">Walls</span>

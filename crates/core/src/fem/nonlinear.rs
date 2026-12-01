@@ -507,12 +507,12 @@ fn deformed_nodes(nodes: &[Point], displacement: &[f64]) -> Vec<Point> {
     current
 }
 
-fn plastic_laws(material: [f64; 5], infill: f64) -> (ElastoPlastic, ElastoPlastic) {
+fn plastic_laws(material: [f64; 6], infill: f64) -> (ElastoPlastic, ElastoPlastic) {
     (
         ElastoPlastic {
             young: core_modulus(material[0], infill),
             poisson: material[1],
-            yield_stress: material[3] * core_strength_scale(infill),
+            yield_stress: material[3] * core_strength_scale(infill, material[5]),
             hardening: material[4],
         },
         ElastoPlastic {
@@ -574,7 +574,7 @@ fn assemble_nonlinear(
     faces: &[[u32; 6]],
     face_ids: &[u32],
     infill: f64,
-    material: [f64; 5],
+    material: [f64; 6],
     large_rotation: bool,
     large_strain: bool,
     plasticity: bool,
@@ -877,7 +877,7 @@ pub fn solve_nonlinear(
     locks: &[Lock],
     geometry: Option<&Geometry>,
     infill: f64,
-    material: [f64; 5],
+    material: [f64; 6],
     gravity: [f64; 3],
     supports: &Supports,
     loads: &[Load],
@@ -920,7 +920,7 @@ pub fn solve_nonlinear_mixed(
     locks: &[Lock],
     geometry: Option<&Geometry>,
     infill: f64,
-    material: [f64; 5],
+    material: [f64; 6],
     gravity: [f64; 3],
     supports: &Supports,
     loads: &[Load],

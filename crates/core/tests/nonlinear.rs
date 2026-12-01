@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
-use feather_core::fem::elastic::isotropic_d;
+use feather_core::fem::elastic::{INFILL_STRENGTH_N, isotropic_d};
 use feather_core::fem::loads::Load;
 use feather_core::fem::material::NeoHookean;
 use feather_core::fem::nonlinear::{
@@ -220,7 +220,7 @@ fn solve_with_supports(
         &vec![Lock::Free; mesh.nodes.len()],
         None,
         infill,
-        [2000.0, 0.3, 0.0, 1.0e300, 0.0],
+        [2000.0, 0.3, 0.0, 1.0e300, 0.0, INFILL_STRENGTH_N],
         [0.0; 3],
         supports,
         loads,
@@ -242,7 +242,7 @@ fn solve_large_strain(mesh: &Mesh, loads: &[Load]) -> NonlinearSolution {
         &vec![Lock::Free; mesh.nodes.len()],
         None,
         infill,
-        [2000.0, 0.3, 0.0, 1.0e300, 0.0],
+        [2000.0, 0.3, 0.0, 1.0e300, 0.0, INFILL_STRENGTH_N],
         [0.0; 3],
         &supports(),
         loads,

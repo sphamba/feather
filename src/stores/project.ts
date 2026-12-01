@@ -45,10 +45,15 @@ export interface MaterialValues {
   hardening: number
   strengthXY: number
   strengthZ: number
+  infillExponent: number
 }
 export type MaterialKey = keyof MaterialValues
 
-const valuesOf = (value: MaterialValues): MaterialValues => ({ ...value })
+export const INFILL_EXPONENT = 1.89
+const valuesOf = (value: Omit<MaterialValues, 'infillExponent'>): MaterialValues => ({
+  ...value,
+  infillExponent: INFILL_EXPONENT,
+})
 
 export const FILAMENTS = [
   {
@@ -332,7 +337,8 @@ function nodeFailure(
   return [Math.max(material, layers), Number(layers > material), vm]
 }
 
-export const infillStrength = (infill: number) => Math.min(1, 1.32 * infill ** 1.89)
+export const infillStrength = (infill: number, exponent: number) =>
+  Math.min(1, 1.32 * infill ** exponent)
 
 export function updateSafety(
   result: StressResult,
@@ -340,8 +346,9 @@ export function updateSafety(
   strengthXY: number,
   strengthZ: number,
   infill = 1,
+  infillExponent = INFILL_EXPONENT,
 ): Result {
-  const coreStrength = infillStrength(infill)
+  const coreStrength = infillStrength(infill, infillExponent)
   const count = result.stressComponents.length / 6
   const regional = infill < 1 && result.coreStressComponents !== undefined
   const wallStressUsage = regional ? new Float32Array(count) : undefined
@@ -739,6 +746,7 @@ function makeSolveInput(
       values.density * 1e-12,
       values.yield,
       values.hardening,
+      values.infillExponent,
     ]),
     gravity: new Float64Array(selfWeight ? usageToPart([0, 0, -9810], rotation) : [0, 0, 0]),
     scale: UNITS[unit],
@@ -803,7 +811,7 @@ export const useProjectStore = defineStore('project', () => {
   const printDirection = computed(() => usageToPart([0, 0, 1], printRotation.value))
   const printFace = ref<number | null>(null)
   const infill = ref(20)
-  const coreStrength = computed(() => infillStrength(infill.value / 100))
+  const coreStrength = computed(() => infillStrength(infill.value / 100, active.infillExponent))
   const walls = ref(3)
   const lineWidth = ref(0.4)
 
@@ -1395,6 +1403,7 @@ export const useProjectStore = defineStore('project', () => {
           active.strengthXY,
           active.strengthZ,
           infill.value / 100,
+          active.infillExponent,
         ),
       )
       const previous = addToStudy ? study.value[study.value.length - 1] : undefined
@@ -1580,7 +1589,7 @@ export const useProjectStore = defineStore('project', () => {
   )
 
   watch(
-    [printDirection, strengthXY, strengthZ, infill],
+    [printDirection, strengthXY, strengthZ, infill, () => active.infillExponent],
     () => {
       if (result.value)
         result.value = markRaw(
@@ -1590,6 +1599,7 @@ export const useProjectStore = defineStore('project', () => {
             active.strengthXY,
             active.strengthZ,
             infill.value / 100,
+            active.infillExponent,
           ),
         )
     },

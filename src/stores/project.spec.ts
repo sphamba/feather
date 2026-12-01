@@ -351,6 +351,8 @@ it('resets all active values from each picked preset', () => {
   const p = useProjectStore()
   p.editMaterial('E', 3100)
   p.editMaterial('strengthZ', 99)
+  p.editMaterial('infillExponent', 1)
+  expect(p.coreStrength).toBeCloseTo(1.32 * 0.2)
 
   p.filament = 'PETG'
 
@@ -362,6 +364,7 @@ it('resets all active values from each picked preset', () => {
     hardening: 20,
     strengthXY: 47,
     strengthZ: 18,
+    infillExponent: 1.89,
   })
 })
 
@@ -1201,7 +1204,7 @@ it('solves independently with plasticity and maps the plastic strain result', as
     plasticity: true,
   })
   expect(core.solvePart.mock.calls[0]![0].material).toEqual(
-    new Float64Array([2900, 0.36, 1240e-12, 45, 20]),
+    new Float64Array([2900, 0.36, 1240e-12, 45, 20, 1.89]),
   )
   expect(core.solvePart.mock.calls[0]![0].loadValues).toEqual(new Float64Array([0, -3, 0, 0]))
   expect(p.largeRotation).toBe(false)
@@ -1234,6 +1237,7 @@ it('uses active Custom values in the solve request and self-weight', async () =>
   p.editMaterial('density', 2000)
   p.editMaterial('yield', 60)
   p.editMaterial('hardening', 0)
+  p.editMaterial('infillExponent', 2)
   p.infill = 100
   p.selfWeight = true
   core.solvePart.mockResolvedValue(solution())
@@ -1241,7 +1245,7 @@ it('uses active Custom values in the solve request and self-weight', async () =>
   await p.runSolve()
 
   expect(core.solvePart.mock.calls[0]![0].material).toEqual(
-    new Float64Array([4000, 0.3, 2000e-12, 60, 0]),
+    new Float64Array([4000, 0.3, 2000e-12, 60, 0, 2]),
   )
   expect(p.partWeight).toBeCloseTo(2000 * 8 * 1e-9 * 9.81)
   expect(p.totalLoad[2]).toBeCloseTo(-10 - p.partWeight)
@@ -1462,7 +1466,7 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(input.infill).toBe(0.35)
   expect(p).not.toHaveProperty('pattern')
   expect(p.summaries[1]).toBe('PETG, 35 %, 2 mm walls')
-  expect(input.material).toEqual(new Float64Array([1600, 0.38, 1270e-12, 35, 20]))
+  expect(input.material).toEqual(new Float64Array([1600, 0.38, 1270e-12, 35, 20, 1.89]))
   for (const [axis, value] of [9810, 0, 0].entries()) expect(input.gravity[axis]).toBeCloseTo(value)
   expect(input.fixedFaces).toEqual(new Uint32Array([0]))
   expect(input.fixedEdges).toEqual(new Uint32Array([2]))

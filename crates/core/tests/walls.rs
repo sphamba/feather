@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
-use feather_core::fem::elastic::{core_material, core_modulus, isotropic_d};
+use feather_core::fem::elastic::{INFILL_STRENGTH_N, core_material, core_modulus, isotropic_d};
 use feather_core::fem::loads::{Load, mixed_load_vector};
 use feather_core::fem::nonlinear::{
     NonlinearSolution, penta15_nonlinear, solve_nonlinear_mixed, tet10_nonlinear,
@@ -270,7 +270,7 @@ fn solve_nonlinear_wall(
         &mesh.locks,
         None,
         infill,
-        [2000.0, 0.3, 0.0, 0.005, 100.0],
+        [2000.0, 0.3, 0.0, 0.005, 100.0, INFILL_STRENGTH_N],
         [0.0; 3],
         &Supports {
             fixed_faces: vec![0],
@@ -493,7 +493,7 @@ fn pyramid_nonlinear_solve_and_post_use_the_mixed_patch() {
         &mesh.locks,
         None,
         1.0,
-        [2000.0, 0.3, 0.0, 1.0, 0.0],
+        [2000.0, 0.3, 0.0, 1.0, 0.0, INFILL_STRENGTH_N],
         [0.0; 3],
         &pyramid_patch_supports(),
         &pyramid_patch_load(),

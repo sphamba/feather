@@ -160,7 +160,7 @@ Keep the filament buttons and selected material help in the first Material field
 </template>
 ```
 
-Keep print direction, infill, and walls unchanged below this field. Use native `details` and `summary`. With no `open` attribute, all disclosure content starts closed each time the component mounts. The disclosure does not need store state.
+The Infill slider is below the filament note and above the disclosure. The disclosure has an eighth field, "Infill strength exponent" `n` (default 1.89, from 0.1 to 5). Below the disclosure, also when it is closed, the line "Infill is weaker than solid walls **Fx**" shows `F = 1 / min(1, 1.32 * r^n)`. This line is not shown at 100 % infill. Keep print direction and walls unchanged below this field. Use native `details` and `summary`. With no `open` attribute, all disclosure content starts closed each time the component mounts. The disclosure does not need store state.
 
 ### 3.1 Input limits
 
@@ -480,16 +480,16 @@ For the chart helper, include one table-driven strength case for `strengthXY > s
 
 Do a manual browser check after the unit tests.
 
-| View                                     | Check                                                                                                                |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Material step, disclosure closed         | The buttons, selected note and disclosure summary are visible. The source, chart and fields are not visible          |
-| Material step, disclosure open           | The source, full chart, line key, strength labels, yield label, solid filament hint and all seven fields are visible |
-| PLA preset                               | The model has the initial slope 2900 MPa, yields at 45 MPa, and continues with slope `2900 × 20 / 2920` MPa          |
-| Custom with `H = 0` below both strengths | The model is horizontal after yield and does not cross either strength line                                          |
-| Custom with yield above both strengths   | Both strength lines and the yield marker are in the plot                                                             |
-| 430 px sidebar and narrow mobile panel   | No horizontal chart or field overflow occurs. All disclosure controls remain available by keyboard                   |
-| Solve step with Plasticity off and on    | The Material chart does not change. Only the hint explains when the solver uses the plastic branch                   |
-| Convergence dialog                       | The chart, marker sizes, text, summary, verdict, and hidden table have no visible change                             |
+| View                                     | Check                                                                                                                                          |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Material step, disclosure closed         | The buttons, selected note, Infill slider, disclosure summary and infill factor line are visible. The source, chart and fields are not visible |
+| Material step, disclosure open           | The source, full chart, line key, strength labels, yield label, solid filament hint and all eight fields are visible                           |
+| PLA preset                               | The model has the initial slope 2900 MPa, yields at 45 MPa, and continues with slope `2900 × 20 / 2920` MPa                                    |
+| Custom with `H = 0` below both strengths | The model is horizontal after yield and does not cross either strength line                                                                    |
+| Custom with yield above both strengths   | Both strength lines and the yield marker are in the plot                                                                                       |
+| 430 px sidebar and narrow mobile panel   | No horizontal chart or field overflow occurs. All disclosure controls remain available by keyboard                                             |
+| Solve step with Plasticity off and on    | The Material chart does not change. Only the hint explains when the solver uses the plastic branch                                             |
+| Convergence dialog                       | The chart, marker sizes, text, summary, verdict, and hidden table have no visible change                                                       |
 
 ## 8. Implementation waves
 

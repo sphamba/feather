@@ -296,6 +296,7 @@ fn pl_4_large_strain_uniaxial_log_hardening_matches_curve() {
 
 use std::collections::BTreeMap;
 
+use feather_core::fem::elastic::INFILL_STRENGTH_N;
 use feather_core::fem::loads::Load;
 use feather_core::fem::nonlinear::{NonlinearSolution, solve_nonlinear};
 use feather_core::fem::solve_linear;
@@ -429,7 +430,7 @@ fn solve_force_with_progress(
         &vec![Lock::Free; mesh.nodes.len()],
         None,
         1.0,
-        [2000.0, 0.3, 0.0, yield_stress, 100.0],
+        [2000.0, 0.3, 0.0, yield_stress, 100.0, INFILL_STRENGTH_N],
         [0.0; 3],
         &Supports {
             fixed_faces: vec![0],
@@ -545,7 +546,7 @@ fn sw_4_follower_load_has_one_bounded_permanent_deformation_solve_and_keeps_load
         &vec![Lock::Free; mesh.nodes.len()],
         None,
         1.0,
-        [2000.0, 0.3, 0.0, 0.005, 100.0],
+        [2000.0, 0.3, 0.0, 0.005, 100.0, INFILL_STRENGTH_N],
         [0.0; 3],
         &Supports {
             fixed_faces: vec![0],
@@ -853,7 +854,7 @@ fn solve_with_stop_at(mesh: &TestMesh, stop_fraction: f64) -> Result<NonlinearSo
         &vec![Lock::Free; mesh.nodes.len()],
         None,
         1.0,
-        [2000.0, 0.3, 0.0, 5.0, 100.0],
+        [2000.0, 0.3, 0.0, 5.0, 100.0, INFILL_STRENGTH_N],
         [0.0; 3],
         &Supports {
             fixed_faces: vec![0],
@@ -914,7 +915,7 @@ fn pl_8_plastic_solve_is_identical_with_one_two_four_and_eight_threads() {
             &vec![Lock::Free; mesh.nodes.len()],
             None,
             0.5,
-            [2000.0, 0.3, 0.0, 0.005, 100.0],
+            [2000.0, 0.3, 0.0, 0.005, 100.0, INFILL_STRENGTH_N],
             [0.0; 3],
             &Supports {
                 fixed_faces: vec![0],
