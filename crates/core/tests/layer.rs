@@ -53,6 +53,46 @@ const PRISM_NATURAL_NODES: [[f64; 3]; 15] = [
     [0.0, 1.0, 0.0],
 ];
 
+fn reference_wall_volume(geometry: &Geometry, thickness: f64) -> (f64, f64) {
+    let bvh = Bvh::new(&geometry.mesh);
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for point in &geometry.mesh.vertices {
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(point[axis]);
+            hi[axis] = hi[axis].max(point[axis]);
+        }
+    }
+    let bounds_volume = (0..3).map(|axis| hi[axis] - lo[axis]).product::<f64>();
+    let mut state = 1_u64;
+    let mut random = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    let mut samples = 0_u64;
+    let mut hits = 0_u64;
+    loop {
+        for _ in 0..65536 {
+            let point = [0, 1, 2].map(|axis| lo[axis] + random() * (hi[axis] - lo[axis]));
+            samples += 1;
+            if bvh.winding_number(&geometry.mesh, point) > 0.5
+                && bvh.closest(&geometry.mesh, point).0 < thickness
+            {
+                hits += 1;
+            }
+        }
+        let sampling_error = if hits == 0 {
+            f64::INFINITY
+        } else {
+            ((samples - hits) as f64 / (samples as f64 * hits as f64)).sqrt()
+        };
+        if sampling_error < 0.01 {
+            return (bounds_volume * hits as f64 / samples as f64, sampling_error);
+        }
+    }
+}
+
 fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMesh) {
     assert!(!mixed.locks.contains(&Lock::Inner));
     let bvh = Bvh::new(&geometry.mesh);
@@ -287,7 +327,7 @@ fn run_asset(name: &str, bytes: &[u8], thickness: f64) -> (Geometry, LayerMesh) 
 
 #[cfg_attr(debug_assertions, ignore = "run with --release")]
 #[test]
-fn app_assets_mesh_at_default_settings() {
+fn app_assets_targets() {
     let assets = [
         (
             "teardrop",
@@ -314,27 +354,42 @@ fn app_assets_mesh_at_default_settings() {
             include_bytes!("../../../assets/wedge.stl") as &[u8],
         ),
     ];
+    let thickness = 1.2;
+    eprintln!(
+        "| Example | Mesh (s) | Layered (s) | Ratio | Wall (mm^3) | Reference (mm^3) | Error (%) | Sampling (%) | Prisms | Pyramids |"
+    );
     for (name, bytes) in assets {
         let geometry = Geometry::from_mesh(parse(bytes).unwrap());
+        let start = Instant::now();
+        mesh(&geometry, &Params::default(), None, &mut |_, _| {})
+            .unwrap_or_else(|error| panic!("{name} tets at default settings: {error}"));
+        let mesh_time = start.elapsed().as_secs_f64();
         let start = Instant::now();
         let mixed = layered_mesh(
             &geometry,
             &Params::default(),
             None,
-            3.0 * 0.4,
+            thickness,
             &mut |_, _| {},
         )
         .unwrap_or_else(|error| panic!("{name} at default settings: {error}"));
+        let layered_time = start.elapsed().as_secs_f64();
+        let ratio = layered_time / mesh_time;
+        let (reference, sampling_error) = reference_wall_volume(&geometry, thickness);
+        let error = 100.0 * (mixed.wall_volume - reference).abs() / reference;
         assert!(!mixed.tets.is_empty());
         assert_eq!(mixed.faces.len(), mixed.face_ids.len());
         eprintln!(
-            "default {name}: {:?}, {} nodes, {} tets, {} prisms, {} pyramids",
-            start.elapsed(),
-            mixed.nodes.len(),
-            mixed.tets.len(),
+            "| {name} | {mesh_time:.3} | {layered_time:.3} | {ratio:.3} | {:.3} | {reference:.3} | {error:.3} | {:.3} | {} | {} |",
+            mixed.wall_volume,
+            100.0 * sampling_error,
             mixed.prisms.len(),
             mixed.pyramids.len()
         );
+        if std::env::var_os("FEATHER_TARGETS").is_some_and(|value| value == "1") {
+            assert!(ratio <= 2.0, "{name}: layered / mesh time ratio {ratio}");
+            assert!(error <= 5.0, "{name}: wall volume error {error} %");
+        }
     }
 }
 

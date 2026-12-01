@@ -14,14 +14,14 @@ Each fix wave (F1 to F11) can fail the targets alone. The combined wave C1 must 
 
 ## 2. Baseline (before the fixes)
 
-| Example    | Size (mm)      | Layered time | Prisms | Pyramids |
-| ---------- | -------------- | ------------ | ------ | -------- |
-| teardrop   | 50 × 65 × 25   | 115 s        | 0      | 0        |
-| bracket    | 150 × 20 × 150 | 5.4 s        | 2177   | 971      |
-| cube       | 20 × 20 × 20   | 0.04 s       | 126    | 0        |
-| cylinder   | 20 × 20 × 10   | 0.10 s       | 190    | 0        |
-| thin_plate | 20 × 20 × 1    | 0.49 s       | 0      | 0        |
-| wedge      | 1.75 × 20 × 20 | 0.03 s       | 0      | 8        |
+| Example    | Size (mm)      | Mesh time | Layered time | Wall error | Prisms | Pyramids |
+| ---------- | -------------- | --------- | ------------ | ---------- | ------ | -------- |
+| teardrop   | 50 × 65 × 25   | 0.072 s   | 115 s        | 83.09 %    | 0      | 0        |
+| bracket    | 150 × 20 × 150 | 1.528 s   | 5.4 s        | 6.83 %     | 2177   | 971      |
+| cube       | 20 × 20 × 20   | 0.012 s   | 0.04 s       | 0.14 %     | 126    | 0        |
+| cylinder   | 20 × 20 × 10   | 0.077 s   | 0.10 s       | 0.34 %     | 190    | 0        |
+| thin_plate | 20 × 20 × 1    | 0.138 s   | 0.49 s       | 0.10 %     | 0      | 0        |
+| wedge      | 1.75 × 20 × 20 | 0.022 s   | 0.03 s       | 3.39 %     | 0      | 8        |
 
 The thin plate and the wedge are thinner than `2t`. Thus all their volume is wall.
 
