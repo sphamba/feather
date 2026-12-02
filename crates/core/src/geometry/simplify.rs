@@ -208,7 +208,7 @@ fn split(
     Some(m)
 }
 
-fn compact(mesh: Mesh) -> Mesh {
+pub(crate) fn compact(mesh: Mesh) -> Mesh {
     let scale = diagonal(&mesh).max(1.0);
     let mut welded = HashMap::new();
     let mut vertices = Vec::new();

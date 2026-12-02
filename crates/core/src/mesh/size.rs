@@ -14,10 +14,14 @@ pub struct SizeField {
     n: [usize; 3],
     h: Vec<f64>,
     curvature: Vec<f64>,
+    /// Smallest size, the bounding box diagonal / 1000.
+    pub h_min: f64,
+    /// Narrowest gap to an opposite wall below `h_min`, with its position.
+    pub narrow_gap: Option<(f64, Point)>,
 }
 
 impl SizeField {
-    /// h(x) = min(h_global, thickness, curvature radius * k_curv, results(x)), gradient-limited with ratio g (h(y) <= h(x) + (g-1)|y-x|).
+    /// h(x) = max(h_min, min(h_global, thickness, gap to an opposite wall, curvature radius * k_curv)), min with results(x), gradient-limited with ratio g (h(y) <= h(x) + (g-1)|y-x|).
     /// The first mesh and result-driven meshing both use twice the thickness.
     pub fn new(
         geometry: &Geometry,
@@ -83,8 +87,11 @@ impl SizeField {
                 }
             }
         }
+        let h_min = dot(ext, ext).sqrt() / 1000.0;
+        let mut narrow_gap: Option<(f64, Point)> = None;
         let mut deposit = |q: Point, s: f64| {
             if s < f64::INFINITY {
+                let s = s.max(h_min);
                 let c = [0, 1, 2]
                     .map(|k| (((q[k] - lo[k]) / cell).floor().max(0.0) as usize).min(n[k] - 2));
                 for corner in 0..8 {
@@ -157,7 +164,17 @@ impl SizeField {
                         f64::INFINITY
                     }
                     .min(curvature[t] * k_curv);
-                    deposit(q, s);
+                    let gap = bvh
+                        .ray(mesh, q, normals[t])
+                        .filter(|&(_, hit)| {
+                            dot(normals[hit as usize], normals[t]) < -0.9
+                                && !mesh.triangles[hit as usize].iter().any(|v| tri.contains(v))
+                        })
+                        .map_or(f64::INFINITY, |(distance, _)| distance);
+                    if gap < h_min && narrow_gap.is_none_or(|(narrowest, _)| gap < narrowest) {
+                        narrow_gap = Some((gap, q));
+                    }
+                    deposit(q, s.min(gap));
                 }
             }
         }
@@ -193,6 +210,8 @@ impl SizeField {
             n,
             h,
             curvature,
+            h_min,
+            narrow_gap,
         }
     }
 

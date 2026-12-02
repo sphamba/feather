@@ -737,6 +737,13 @@ pub fn layered_mesh(
     #[cfg(not(target_arch = "wasm32"))]
     let surface_started = std::time::Instant::now();
     let size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
+    if let Some((gap, position)) = size.narrow_gap {
+        return Err(FeatureError::NarrowGap {
+            gap,
+            min: size.h_min,
+            position,
+        });
+    }
     progress("size field", 0);
     let target_near = |point| {
         let (distance, _, triangle) = bvh.closest(&geometry.mesh, point);
@@ -1346,6 +1353,8 @@ fn split_outer_edge(
     true
 }
 
+const PROGRESS_WINDOW: usize = 12;
+
 #[allow(clippy::too_many_arguments)]
 fn build_layer_retry(
     surface: SurfaceMesh,
@@ -1376,6 +1385,9 @@ fn build_layer_retry(
     let mut cores = HashMap::new();
     let mut collapse_position = None;
     let mut retries = 0;
+    let mut best = usize::MAX;
+    let mut stalled = 0;
+    let mut history = Vec::new();
     loop {
         let input = surface.clone();
         let input_collapsed = collapsed.clone();
@@ -1402,18 +1414,42 @@ fn build_layer_retry(
             Ok(mesh) => return Ok(mesh),
             Err(retry) => {
                 retries += 1;
+                if retry.missing_constraints < best {
+                    best = retry.missing_constraints;
+                    stalled = 0;
+                } else if retry.missing_constraints > 0 {
+                    stalled += 1;
+                }
                 let regressed = evaluating
                     && retry.kind != RepairKind::Collapse
                     && current_kind.is_some()
                     && accepted
                         .as_ref()
                         .is_some_and(|(_, count, _, _)| retry.missing_constraints > *count);
-                let retry_limit = if evaluating { 128 } else { 256 };
+                let retry_limit: usize = if evaluating { 128 } else { 256 };
+                // Work budget on a large surface: stop a stage when it stalls, or when its
+                // recent progress can not remove the missing constraints in the retry limit.
+                history.push(best);
+                let recent = history
+                    .len()
+                    .checked_sub(PROGRESS_WINDOW + 1)
+                    .map(|index| history[index] - best);
+                let stalled_out = stalled * input.nodes.len() > 100_000
+                    || PROGRESS_WINDOW * input.nodes.len() > 100_000
+                        && recent.is_some_and(|drop| {
+                            best * PROGRESS_WINDOW > drop * retry_limit.saturating_sub(retries)
+                        });
                 let terminal = retries > retry_limit
+                    || stalled_out
                     || ((regressed || retry.surface.is_none())
                         && (current_kind.is_none() || current_kind == Some(RepairKind::Collapse)));
                 if terminal {
                     if !evaluating && nearest_collapse {
+                        if stalled_out {
+                            return full_collapse(
+                                geometry, bvh, params, thickness, progress, warnings,
+                            );
+                        }
                         return Err(retry.error);
                     }
                     surface = initial_surface.clone();
@@ -1429,6 +1465,9 @@ fn build_layer_retry(
                         nearest_collapse = true;
                     }
                     retries = 0;
+                    best = usize::MAX;
+                    stalled = 0;
+                    history.clear();
                     continue;
                 }
                 if regressed || retry.surface.is_none() {
@@ -1850,16 +1889,49 @@ fn build_layer_attempt(
                     let mut kind = RepairKind::Surface;
                     if !retry {
                         kind = RepairKind::Collapse;
-                        if !nearest_collapse {
-                            for fault in &faults {
-                                for &node in fault
-                                    .iter()
-                                    .filter(|&&node| heights[node] > 0.0)
-                                    .take(if local_repairs { 1 } else { usize::MAX })
-                                {
-                                    retry |=
-                                        collapsed.insert(surface.nodes[node].map(f64::to_bits));
-                                }
+                        for fault in &faults {
+                            for &node in fault.iter().filter(|&&node| heights[node] > 0.0).take(
+                                if local_repairs && !nearest_collapse {
+                                    1
+                                } else {
+                                    usize::MAX
+                                },
+                            ) {
+                                retry |= collapsed.insert(surface.nodes[node].map(f64::to_bits));
+                            }
+                        }
+                        // A fully collapsed face has no height left, so split its edges, longest first.
+                        if !retry {
+                            retry = missing.iter().any(|face| {
+                                let mut edges: Vec<[[u64; 3]; 2]> = [[0, 1], [1, 2], [2, 0]]
+                                    .map(|[i, j]| [face[i], face[j]])
+                                    .into_iter()
+                                    .filter(|edge| {
+                                        edge.iter().all(|point| {
+                                            inner_position.get(point).is_some_and(|&node| {
+                                                heights[node as usize % outer_count] == 0.0
+                                            })
+                                        })
+                                    })
+                                    .collect();
+                                let length = |edge: &[[u64; 3]; 2]| {
+                                    let [a, b] = edge.map(|point| point.map(f64::from_bits));
+                                    dot(sub(a, b), sub(a, b))
+                                };
+                                edges.sort_by(|x, y| length(y).total_cmp(&length(x)));
+                                edges.into_iter().any(|mut key| {
+                                    key.sort_unstable();
+                                    split_outer_edge(
+                                        &mut repair_surface,
+                                        geometry,
+                                        bvh,
+                                        &key,
+                                        split_counts,
+                                    )
+                                })
+                            });
+                            if retry {
+                                kind = RepairKind::Surface;
                             }
                         }
                         if !retry && nearest_collapse {
@@ -1929,6 +2001,66 @@ fn build_layer_attempt(
                     .into_iter()
                     .map(|tet| tet.map(|node| core_map[node as usize])),
             );
+        }
+    }
+    // Boundary recovery can flip coplanar fully collapsed outer triangles. Follow the core.
+    let sorted = |mut triangle: [u32; 3]| {
+        triangle.sort_unstable();
+        triangle
+    };
+    let core_faces = boundary_triangles(&linear_tets);
+    let core_keys: BTreeSet<_> = core_faces.iter().copied().map(sorted).collect();
+    let mut stale: Vec<usize> = (0..linear_prisms.len())
+        .filter(|&i| {
+            let prism = linear_prisms[i];
+            collapsed_count(&prism) == 3
+                && !core_keys.contains(&sorted([prism[0], prism[1], prism[2]]))
+        })
+        .collect();
+    if !stale.is_empty() {
+        let collapsed_nodes: BTreeSet<u32> = linear_prisms
+            .iter()
+            .flat_map(|prism| {
+                (0..3)
+                    .filter(|&i| prism[i] == prism[i + 3])
+                    .map(|i| prism[i])
+            })
+            .collect();
+        let outer: BTreeSet<_> = linear_prisms
+            .iter()
+            .map(|prism| sorted([prism[0], prism[1], prism[2]]))
+            .collect();
+        let previous: Vec<_> = stale.iter().map(|&i| (i, linear_prisms[i])).collect();
+        let normal = |[a, b, c]: [u32; 3]| {
+            let [a, b, c] = [a, b, c].map(|node| nodes[node as usize]);
+            cross(sub(b, a), sub(c, a))
+        };
+        for mut triangle in core_faces.into_iter().filter(|triangle| {
+            triangle.iter().all(|node| collapsed_nodes.contains(node))
+                && !outer.contains(&sorted(*triangle))
+        }) {
+            let [a, b, c] = triangle.map(|node| nodes[node as usize]);
+            let centroid = [0, 1, 2].map(|axis| (a[axis] + b[axis] + c[axis]) / 3.0);
+            let distance = |old: &[u32; 6]| {
+                let [a, b, c] = [old[0], old[1], old[2]].map(|node| nodes[node as usize]);
+                let point = crate::geometry::bvh::closest_on_triangle(centroid, a, b, c);
+                dot(sub(centroid, point), sub(centroid, point))
+            };
+            let Some(&(neighbour, old)) = previous
+                .iter()
+                .min_by(|x, y| distance(&x.1).total_cmp(&distance(&y.1)))
+            else {
+                continue;
+            };
+            if dot(normal(triangle), normal([old[0], old[1], old[2]])) < 0.0 {
+                triangle.swap(1, 2);
+            }
+            let id = output_face_ids[neighbour];
+            let Some(slot) = stale.iter().position(|&i| output_face_ids[i] == id) else {
+                continue;
+            };
+            let i = stale.swap_remove(slot);
+            linear_prisms[i] = [triangle, triangle].concat().try_into().unwrap();
         }
     }
     for prism in &linear_prisms {

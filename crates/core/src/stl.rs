@@ -1,7 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
-use crate::geometry::{cross, dot, edge_triangles, sub};
+use crate::geometry::bvh::Bvh;
+use crate::geometry::{cross, dot, edge_triangles, sub, triangle_normals};
+
+type Point = [f64; 3];
 
 #[derive(Clone)]
 pub struct Mesh {
@@ -48,6 +51,212 @@ pub fn parse(bytes: &[u8]) -> Result<Mesh, StlError> {
 }
 
 /// Makes adjacent triangles consistent and each connected component outward-facing.
+fn barycentric(vertices: &[Point], [a, b, c]: [u32; 3], p: Point) -> [f64; 3] {
+    let [a, b, c] = [a, b, c].map(|v| vertices[v as usize]);
+    let n = cross(sub(b, a), sub(c, a));
+    let u = dot(cross(sub(b, p), sub(c, p)), n) / dot(n, n);
+    let v = dot(cross(sub(c, p), sub(a, p)), n) / dot(n, n);
+    [u, v, 1.0 - u - v]
+}
+
+fn orientation(vertices: &[Point], n: Point, [a, b, c]: [u32; 3]) -> f64 {
+    let [a, b, c] = [a, b, c].map(|v| vertices[v as usize]);
+    dot(cross(sub(b, a), sub(c, a)), n)
+}
+
+fn crosses(vertices: &[Point], n: Point, [a, b]: [u32; 2], [p, q]: [u32; 2]) -> bool {
+    let side = |a, b, c| orientation(vertices, n, [a, b, c]);
+    side(a, b, p) * side(a, b, q) < 0.0 && side(p, q, a) * side(p, q, b) < 0.0
+}
+
+fn centroid(vertices: &[Point], tri: [u32; 3]) -> Point {
+    [0, 1, 2].map(|k| tri.iter().map(|&v| vertices[v as usize][k]).sum::<f64>() / 3.0)
+}
+
+fn split_edge(mesh: &mut Mesh, a: u32, b: u32, v: u32) {
+    for t in 0..mesh.triangles.len() {
+        let tri = mesh.triangles[t];
+        if let Some(k) = (0..3).find(|&k| {
+            let edge = [tri[k], tri[(k + 1) % 3]];
+            edge == [a, b] || edge == [b, a]
+        }) {
+            let [x, y, z] = [0, 1, 2].map(|i| tri[(k + i) % 3]);
+            mesh.triangles[t] = [x, v, z];
+            mesh.triangles.push([v, y, z]);
+        }
+    }
+}
+
+/// Joins faces that face each other across a gap narrower than the bounding box diagonal / 1000, as a printer fuses them.
+/// Returns the narrowest joined gap and its position. The mesh does not change if a gap can not be joined.
+pub fn fuse_gaps(mesh: &mut Mesh) -> Option<(f64, Point)> {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in &mesh.vertices {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let tol = dot(sub(hi, lo), sub(hi, lo)).sqrt() / 1000.0;
+    let bvh = Bvh::new(mesh);
+    let normals = triangle_normals(&mesh.vertices, &mesh.triangles);
+    let hits: Vec<Option<(f64, usize)>> = mesh
+        .triangles
+        .iter()
+        .enumerate()
+        .map(|(t, &tri)| {
+            let (gap, hit) = bvh.ray(mesh, centroid(&mesh.vertices, tri), normals[t])?;
+            let hit = hit as usize;
+            (gap < tol
+                && dot(normals[hit], normals[t]) < -0.9
+                && !mesh.triangles[hit].iter().any(|v| tri.contains(v)))
+            .then_some((gap, hit))
+        })
+        .collect();
+    // Of two faces that face each other, only the one with the positive normal moves.
+    let contacts: Vec<([u32; 3], Point, Point, f64)> = (0..mesh.triangles.len())
+        .filter_map(|t| {
+            let (gap, hit) = hits[t]?;
+            let positive = normals[t] > [0.0; 3];
+            (hits[hit].is_none() || positive).then_some((
+                mesh.triangles[t],
+                normals[hit],
+                mesh.vertices[mesh.triangles[hit][0] as usize],
+                gap,
+            ))
+        })
+        .collect();
+    let &(tri, _, _, gap) = contacts.iter().min_by(|a, b| a.3.total_cmp(&b.3))?;
+    let position = centroid(&mesh.vertices, tri);
+    let original = mesh.clone();
+    if fuse(mesh, contacts, tol) {
+        *mesh = crate::geometry::simplify::compact(mesh.clone());
+        Some((gap, position))
+    } else {
+        *mesh = original;
+        None
+    }
+}
+
+fn fuse(mesh: &mut Mesh, mut contacts: Vec<([u32; 3], Point, Point, f64)>, tol: f64) -> bool {
+    let eps = tol * 1e-6;
+    let on_plane = |vertices: &[Point], tri: [u32; 3], n: Point, p0: Point| {
+        orientation(vertices, n, tri) > 0.0
+            && tri
+                .iter()
+                .all(|&v| dot(sub(vertices[v as usize], p0), n).abs() < eps)
+    };
+    let mut planes = BTreeMap::new();
+    for &(tri, n, p0, _) in &contacts {
+        for v in tri {
+            let p = mesh.vertices[v as usize];
+            let d = dot(sub(p, p0), n);
+            if d.abs() > 2.0 * tol {
+                return false;
+            }
+            mesh.vertices[v as usize] = [0, 1, 2].map(|k| p[k] - d * n[k]);
+            planes.entry(v).or_insert((n, p0));
+        }
+    }
+    let mut weld = HashMap::new();
+    for (&v, &(n, p0)) in &planes {
+        let p = mesh.vertices[v as usize];
+        let Some((t, u)) = (0..mesh.triangles.len())
+            .filter(|&t| {
+                !mesh.triangles[t].contains(&v)
+                    && on_plane(&mesh.vertices, mesh.triangles[t], n, p0)
+            })
+            .map(|t| (t, barycentric(&mesh.vertices, mesh.triangles[t], p)))
+            .find(|(_, u)| u.iter().all(|&x| x > -1e-9))
+        else {
+            return false;
+        };
+        let tri = mesh.triangles[t];
+        match (0..3).filter(|&k| u[k] < 1e-9).collect::<Vec<_>>()[..] {
+            [] => {
+                mesh.triangles[t] = [tri[0], tri[1], v];
+                mesh.triangles.push([tri[1], tri[2], v]);
+                mesh.triangles.push([tri[2], tri[0], v]);
+            }
+            [k] => split_edge(mesh, tri[(k + 1) % 3], tri[(k + 2) % 3], v),
+            _ => {
+                let k = (0..3).max_by(|&i, &j| u[i].total_cmp(&u[j])).unwrap();
+                weld.insert(v, tri[k]);
+            }
+        }
+    }
+    let remap = |tri: [u32; 3]| tri.map(|v| *weld.get(&v).unwrap_or(&v));
+    for tri in &mut mesh.triangles {
+        *tri = remap(*tri);
+    }
+    mesh.triangles
+        .retain(|&[a, b, c]| a != b && b != c && c != a);
+    for contact in &mut contacts {
+        contact.0 = remap(contact.0);
+    }
+    let mut boundary: BTreeMap<[u32; 2], (usize, Point, Point)> = BTreeMap::new();
+    for &(tri, n, p0, _) in &contacts {
+        for k in 0..3 {
+            let mut edge = [tri[k], tri[(k + 1) % 3]];
+            edge.sort_unstable();
+            boundary.entry(edge).or_insert((0, n, p0)).0 += 1;
+        }
+    }
+    // Ceiling: every flip scans all triangles. Upgrade: an edge map if large contact regions become common.
+    for (&[a, b], &(_, n, p0)) in boundary.iter().filter(|(_, e)| e.0 == 1) {
+        loop {
+            let plane: Vec<usize> = (0..mesh.triangles.len())
+                .filter(|&t| on_plane(&mesh.vertices, mesh.triangles[t], n, p0))
+                .collect();
+            if plane
+                .iter()
+                .any(|&t| mesh.triangles[t].contains(&a) && mesh.triangles[t].contains(&b))
+            {
+                break;
+            }
+            let vertices = &mesh.vertices;
+            let triangles = &mesh.triangles;
+            let flip = plane
+                .iter()
+                .flat_map(|&t| (0..3).map(move |k| (t, k)))
+                .find_map(|(t, k)| {
+                    let [p, q, r] = [0, 1, 2].map(|i| triangles[t][(k + i) % 3]);
+                    if !crosses(vertices, n, [a, b], [p, q]) {
+                        return None;
+                    }
+                    let (o, s) = plane.iter().find_map(|&o| {
+                        let k = (0..3)
+                            .find(|&k| [triangles[o][k], triangles[o][(k + 1) % 3]] == [q, p])?;
+                        Some((o, triangles[o][(k + 2) % 3]))
+                    })?;
+                    crosses(vertices, n, [p, q], [r, s]).then_some((t, o, [p, q, r, s]))
+                });
+            let Some((t, o, [p, q, r, s])) = flip else {
+                return false;
+            };
+            mesh.triangles[t] = [p, s, r];
+            mesh.triangles[o] = [s, q, r];
+        }
+    }
+    let vertices = &mesh.vertices;
+    mesh.triangles.retain(|&tri| {
+        !contacts.iter().any(|&(contact, n, p0, _)| {
+            contact.iter().all(|v| tri.contains(v))
+                || on_plane(vertices, tri, n, p0)
+                    && barycentric(vertices, contact, centroid(vertices, tri))
+                        .iter()
+                        .all(|&u| u > -1e-9)
+        })
+    });
+    let mut directed = HashSet::new();
+    mesh.triangles
+        .iter()
+        .all(|tri| (0..3).all(|k| directed.insert([tri[k], tri[(k + 1) % 3]])))
+        && edge_triangles(&mesh.triangles)
+            .values()
+            .all(|t| t.len() == 2)
+}
+
 pub fn orient(mesh: &mut Mesh) {
     let n = mesh.triangles.len();
     let mut adjacent = vec![Vec::new(); n];

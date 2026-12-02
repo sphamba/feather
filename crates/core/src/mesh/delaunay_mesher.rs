@@ -95,6 +95,13 @@ pub fn mesh(
     };
 
     let size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
+    if let Some((gap, position)) = size.narrow_gap {
+        return Err(FeatureError::NarrowGap {
+            gap,
+            min: size.h_min,
+            position,
+        });
+    }
     progress("size field", 0);
     let (feature_nodes, feature_segments) = delaunay_feature_nodes(
         geometry,

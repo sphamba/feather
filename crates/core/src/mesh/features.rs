@@ -33,6 +33,11 @@ pub enum FeatureError {
         missing_edges: usize,
         missing_faces: usize,
     },
+    NarrowGap {
+        gap: f64,
+        min: f64,
+        position: Point,
+    },
 }
 
 impl fmt::Display for FeatureError {
@@ -75,6 +80,11 @@ impl fmt::Display for FeatureError {
                 "Boundary recovery left {} and {} missing, so interior classification produced no elements. Repair self-intersections or retry with a smaller simplification size",
                 plural(*missing_edges, "surface edge"),
                 plural(*missing_faces, "surface face"),
+            ),
+            FeatureError::NarrowGap { gap, min, position } => write!(
+                f,
+                "The part has a gap of {gap:.4} near ({:.3}, {:.3}, {:.3}). This gap is narrower than the smallest element size ({min:.4}). Close the gap or make it wider in the CAD model, then import the part again",
+                position[0], position[1], position[2]
             ),
         }
     }

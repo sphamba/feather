@@ -162,6 +162,8 @@ pub struct Part {
     epsilon_e: Option<Vec<f64>>,
     refine_backup: Option<RefineBackup>,
     last_solve: Option<LastSolve>,
+    /// Repairs made at load.
+    warnings: Vec<String>,
 }
 
 #[wasm_bindgen]
@@ -592,13 +594,20 @@ impl Part {
             epsilon_e: None,
             refine_backup: None,
             last_solve: None,
+            warnings: Vec::new(),
         }
     }
 }
 
 #[wasm_bindgen]
 pub fn load_stl(bytes: &[u8]) -> Result<Part, JsError> {
-    Ok(Part::from_geometry(Geometry::from_mesh(parse(bytes)?)))
+    let mut mesh = parse(bytes)?;
+    let fused = crate::stl::fuse_gaps(&mut mesh);
+    let mut part = Part::from_geometry(Geometry::from_mesh(mesh));
+    part.warnings.extend(fused.map(|(gap, [x, y, z])| {
+        format!("The part had a gap of {gap:.4} near ({x:.3}, {y:.3}, {z:.3}). This gap is narrower than the smallest element size, so the mesh joins the two sides. Make the gap wider in the CAD model if the two sides must stay apart.")
+    }));
+    Ok(part)
 }
 
 // Ceiling: each getter copies the array into JS. Upgrade: a zero-copy view or a transfer from the Web Worker.
@@ -664,6 +673,10 @@ impl Part {
                 linear.passes,
             )
         };
+        let mut fe = fe;
+        fe.solid
+            .warnings
+            .splice(0..0, self.warnings.iter().cloned());
         let result = VolumeMesh::from_mixed(&fe, passes);
         self.fe = Some(fe);
         self.h_e = None;
@@ -1361,6 +1374,7 @@ mod tests {
             epsilon_e: None,
             refine_backup: None,
             last_solve: None,
+            warnings: Vec::new(),
         };
 
         assert_eq!(part.vertex_positions(), vec![4.0, 5.0, 6.0, 1.0, 2.0, 3.0]);
@@ -1473,6 +1487,7 @@ mod tests {
                 epsilon_e: None,
                 refine_backup: None,
                 last_solve: None,
+                warnings: Vec::new(),
             };
             let solution = part
                 .solve(

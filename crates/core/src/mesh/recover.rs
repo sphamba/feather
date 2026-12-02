@@ -434,6 +434,69 @@ impl Work<'_> {
         Some(m)
     }
 
+    /// Flips a missing edge between two coplanar triangles of one face to the
+    /// other diagonal when the tetrahedra have that diagonal. Cocircular points
+    /// on a flat face make a valid triangulation that midpoint splits never match.
+    fn flip_edge(&mut self, a: u32, b: u32) -> bool {
+        let incident: Vec<usize> = (0..self.triangles.len())
+            .filter(|&t| self.triangles[t].contains(&a) && self.triangles[t].contains(&b))
+            .collect();
+        let &[s, t] = incident.as_slice() else {
+            return false;
+        };
+        if self.face_ids[s] != self.face_ids[t]
+            || self.face_ids[s] == u32::MAX
+            || feature_edge(self.geometry, &self.locks, a, b).is_some()
+        {
+            return false;
+        }
+        let (s, t) =
+            if (0..3).any(|k| self.triangles[s][k] == a && self.triangles[s][(k + 1) % 3] == b) {
+                (s, t)
+            } else {
+                (t, s)
+            };
+        let third = |tri: [u32; 3]| *tri.iter().find(|&&v| v != a && v != b).unwrap();
+        let (c, d) = (third(self.triangles[s]), third(self.triangles[t]));
+        if !self.tet_edges.contains_key(&(c.min(d), c.max(d)))
+            || self
+                .triangles
+                .iter()
+                .any(|tri| tri.contains(&c) && tri.contains(&d))
+        {
+            return false;
+        }
+        let [pa, pb, pc, pd] = [a, b, c, d].map(|v| self.delaunay.nodes[v as usize]);
+        let n = cross(sub(pb, pa), sub(pc, pa));
+        let m = cross(sub(pa, pb), sub(pd, pb));
+        let coplanar = dot(n, m) > (1.0 - 1e-9) * dot(n, n).sqrt() * dot(m, m).sqrt();
+        let convex = dot(cross(sub(pa, pc), sub(pd, pc)), n) > 0.0
+            && dot(cross(sub(pb, pd), sub(pc, pd)), n) > 0.0;
+        // A circumcenter split of a needle triangle lands far from it, so a needle
+        // triangle must already be a tetrahedron face.
+        let needle = [[pc, pa, pd], [pd, pb, pc]].iter().any(|&points| {
+            (0..3).any(|k| {
+                let (u, v) = (
+                    sub(points[(k + 1) % 3], points[k]),
+                    sub(points[(k + 2) % 3], points[k]),
+                );
+                dot(u, v) > NEEDLE_ANGLE.to_radians().cos() * (dot(u, u) * dot(v, v)).sqrt()
+            })
+        });
+        if !coplanar
+            || !convex
+            || needle
+                && ![[c, a, d], [d, b, c]]
+                    .iter()
+                    .all(|&tri| self.tet_faces.contains_key(&face_key(tri)))
+        {
+            return false;
+        }
+        self.triangles[s] = [c, a, d];
+        self.triangles[t] = [d, b, c];
+        true
+    }
+
     fn split_face_center(&mut self, t: usize) -> Option<u32> {
         let tri = self.triangles[t];
         if inner_triangle(&self.locks, tri) {
@@ -483,9 +546,21 @@ impl Work<'_> {
         let points = tri.map(|v| self.delaunay.nodes[v as usize]);
         if let Some(center) = circumcenter(points)
             && strictly_inside(points, center)
-            && let Some(node) = self.split_face_center(t)
         {
-            return Some(node);
+            // Split a feature segment instead when the circumcenter is inside its diametral ball (Shewchuk 2002).
+            let encroached = self.triangles.iter().find_map(|tri| {
+                (0..3).map(|k| (tri[k], tri[(k + 1) % 3])).find(|&(a, b)| {
+                    let [pa, pb] = [a, b].map(|v| self.delaunay.nodes[v as usize]);
+                    distance2(center, midpoint(pa, pb)) < distance2(pa, pb) / 4.0
+                        && feature_edge(self.geometry, &self.locks, a, b).is_some()
+                })
+            });
+            if let Some((a, b)) = encroached {
+                return self.split_edge(a, b);
+            }
+            if let Some(node) = self.split_face_center(t) {
+                return Some(node);
+            }
         }
         let mut longest = (tri[0], tri[1]);
         let mut length = distance2(points[0], points[1]);
@@ -503,17 +578,19 @@ impl Work<'_> {
     }
 }
 
+/// Recovery rounds with splits only, before flips are also tried.
+const SPLIT_ROUNDS: usize = 3;
+const NEEDLE_ANGLE: f64 = 3.0;
+
 fn recover_edges(work: &mut Work, max_steiner: usize) -> usize {
     let mut count = 0;
-    loop {
+    for round in 0.. {
         if count >= max_steiner {
             break;
         }
         let missing: Vec<_> = edge_triangles(&work.triangles)
             .into_keys()
-            .filter(|edge| {
-                !work.tet_edges.contains_key(edge) && !inner_edge(&work.locks, edge.0, edge.1)
-            })
+            .filter(|edge| !work.tet_edges.contains_key(edge))
             .collect();
         if missing.is_empty() {
             break;
@@ -524,7 +601,8 @@ fn recover_edges(work: &mut Work, max_steiner: usize) -> usize {
                 break;
             }
             if !work.tet_edges.contains_key(&(a.min(b), a.max(b)))
-                && work.split_edge(a, b).is_some()
+                && (round >= SPLIT_ROUNDS && work.flip_edge(a, b)
+                    || !inner_edge(&work.locks, a, b) && work.split_edge(a, b).is_some())
             {
                 count += 1;
             }
@@ -538,7 +616,7 @@ fn recover_edges(work: &mut Work, max_steiner: usize) -> usize {
 
 fn recover_faces(work: &mut Work, max_steiner: usize) -> usize {
     let mut count = 0;
-    loop {
+    for round in 0.. {
         if count >= max_steiner {
             break;
         }
@@ -562,7 +640,12 @@ fn recover_faces(work: &mut Work, max_steiner: usize) -> usize {
             }
             if work.triangles[t] == tri
                 && !work.tet_faces.contains_key(&face_key(tri))
-                && work.split_face(t).is_some()
+                && (round >= SPLIT_ROUNDS
+                    && (0..3).any(|k| {
+                        let (a, b) = (tri[k], tri[(k + 1) % 3]);
+                        !work.tet_edges.contains_key(&(a.min(b), a.max(b))) && work.flip_edge(a, b)
+                    })
+                    || work.split_face(t).is_some())
             {
                 count += 1;
             }

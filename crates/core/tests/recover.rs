@@ -10,7 +10,7 @@ use feather_core::mesh::size::SizeField;
 use feather_core::mesh::surface::remesh;
 use feather_core::mesh::volume;
 use feather_core::mesh::{Params, Point, mesh};
-use feather_core::stl::{Mesh, orient, parse};
+use feather_core::stl::{Mesh, fuse_gaps, orient, parse};
 
 const CUBE: &[u8] = include_bytes!("data/cube_ascii.stl");
 const CYLINDER: &[u8] = include_bytes!("data/cylinder.stl");
@@ -192,6 +192,112 @@ fn thin_chamfer_cube() -> Geometry {
         vec![e, j, i, d],
         vec![a, f, j, e],
     ])
+}
+
+/// Box cells of the grid `xs` x `ys` x `zs` for which `solid` is true.
+fn cells(xs: &[f64], ys: &[f64], zs: &[f64], solid: impl Fn(usize, usize) -> bool) -> Geometry {
+    let (nx, ny) = (xs.len(), ys.len());
+    let node = |x: usize, y: usize, z: usize| (x + nx * (y + ny * z)) as u32;
+    let vertices = zs
+        .iter()
+        .flat_map(|&z| {
+            ys.iter()
+                .flat_map(move |&y| xs.iter().map(move |&x| [x, y, z]))
+        })
+        .collect();
+    let mut tets = Vec::new();
+    for z in 0..zs.len() - 1 {
+        for y in 0..ny - 1 {
+            for x in (0..nx - 1).filter(|&x| solid(x, y)) {
+                let hex =
+                    [0, 1, 2, 3, 4, 5, 6, 7].map(|k| node(x + k % 2, y + k / 2 % 2, z + k / 4));
+                for tet in [
+                    [0, 1, 3, 7],
+                    [0, 3, 2, 7],
+                    [0, 2, 6, 7],
+                    [0, 6, 4, 7],
+                    [0, 4, 5, 7],
+                    [0, 5, 1, 7],
+                ] {
+                    tets.push(tet.map(|local| hex[local]));
+                }
+            }
+        }
+    }
+    let triangles = feather_core::mesh::boundary_triangles(&tets);
+    Geometry::from_mesh(Mesh {
+        vertices,
+        triangles,
+    })
+}
+
+#[test]
+fn narrow_slot_between_tongues_meshes() {
+    let geometry = cells(
+        &[0.0, 1.7, 2.0, 3.7, 10.0],
+        &[0.0, 6.0, 10.0],
+        &[0.0, 7.0],
+        |x, y| y == 1 || x == 0 || x == 2,
+    );
+    mesh(&geometry, &Params::default(), None, &mut |_, _| {}).expect("narrow slot mesh");
+}
+
+#[test]
+fn thin_ledge_beside_a_narrow_slot_meshes() {
+    let geometry = cells(
+        &[0.0, 1.7, 2.0, 3.7, 5.0, 10.0],
+        &[0.0, 5.892, 6.0, 10.0],
+        &[0.0, 7.0],
+        |x, y| y == 2 || x == 0 || x == 2 || (x == 3 && y == 1),
+    );
+    mesh(&geometry, &Params::default(), None, &mut |_, _| {}).expect("thin ledge mesh");
+}
+
+#[test]
+fn gap_below_the_smallest_size_is_an_error() {
+    let geometry = cells(
+        &[0.0, 10.0, 10.01, 20.0],
+        &[0.0, 5.0, 15.0],
+        &[0.0, 7.0],
+        |x, y| x != 1 || y != 1,
+    );
+    let start = Instant::now();
+    let Err(error) = mesh(&geometry, &Params::default(), None, &mut |_, _| {}) else {
+        panic!("narrow gap meshed");
+    };
+    assert!(
+        matches!(error, FeatureError::NarrowGap { gap, .. } if (gap - 0.01).abs() < 1e-6),
+        "{error}"
+    );
+    assert!(start.elapsed().as_secs_f64() < 5.0);
+}
+
+#[test]
+fn fused_gap_meshes() {
+    let mut surface = cells(
+        &[0.0, 2.0, 8.0, 8.01, 10.0],
+        &[0.0, 2.0, 4.0, 6.0, 8.0],
+        &[0.0, 3.0],
+        |x, y| x == 0 || x == 3 || y == 0 || y == 3 || (x == 1 && y == 1),
+    )
+    .mesh;
+    let (gap, _) = fuse_gaps(&mut surface).expect("fused gap");
+    assert!((gap - 0.01).abs() < 1e-6);
+    mesh(
+        &Geometry::from_mesh(surface),
+        &Params::default(),
+        None,
+        &mut |_, _| {},
+    )
+    .expect("fused gap mesh");
+}
+
+#[test]
+fn size_field_stops_at_the_smallest_size() {
+    let geometry = cells(&[0.0, 100.0], &[0.0, 100.0], &[0.0, 0.05], |_, _| true);
+    let size = SizeField::new(&geometry, &Bvh::new(&geometry.mesh), 10.0, 0.5, 1.5, None);
+    assert!((size.h_min - 0.1 * 2.0_f64.sqrt()).abs() < 1e-3);
+    assert!(size.at([50.0, 50.0, 0.025]) >= size.h_min);
 }
 
 #[test]
