@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::time::{Duration, Instant};
 
 use feather_core::fem::loads::Load;
 use feather_core::fem::solve_linear;
@@ -81,6 +82,33 @@ fn thin_chamfer_cube() -> Geometry {
         vec![e, j, i, d],
         vec![a, f, j, e],
     ])
+}
+
+fn chamfered_cylinder(n: usize, w: f64) -> Geometry {
+    let ring = |r: f64, z: f64| -> Vec<[f64; 3]> {
+        (0..n)
+            .map(|i| {
+                let angle = i as f64 * std::f64::consts::TAU / n as f64;
+                [r * angle.cos(), r * angle.sin(), z]
+            })
+            .collect()
+    };
+    let rings = [ring(1.0, 0.0), ring(1.0, 1.0 - w), ring(1.0 - w, 1.0)];
+    let mut faces = Vec::new();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        faces.push(vec![[0.0; 3], rings[0][j], rings[0][i]]);
+        faces.push(vec![[0.0, 0.0, 1.0], rings[2][i], rings[2][j]]);
+        for k in 0..2 {
+            faces.push(vec![
+                rings[k][i],
+                rings[k][j],
+                rings[k + 1][j],
+                rings[k + 1][i],
+            ]);
+        }
+    }
+    polyhedron(faces)
 }
 
 fn cut_corner_cube() -> Geometry {
@@ -217,6 +245,20 @@ fn close_edges_remove_thin_chamfer() {
         (6, 12, 8)
     );
     assert!(check(&simplified).is_ok());
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn fine_thin_chamfer_simplifies_quickly() {
+    let geometry = chamfered_cylinder(4000, 0.005);
+    let started = Instant::now();
+    let simplified = simplify(&geometry, 0.01);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "simplify took {elapsed:?}"
+    );
+    assert!(check(&simplified.unwrap()).is_ok());
 }
 
 #[test]

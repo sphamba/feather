@@ -268,3 +268,4 @@ export function cancelSolve() {
 }
 
 export const cancelBuckling = cancelSolve
+export const cancelSimplify = cancelSolve

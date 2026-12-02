@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, markRaw, reactive, ref, watch } from 'vue'
 import {
   cancelBuckling,
+  cancelSimplify,
   cancelSolve,
   checkBuckling as checkBucklingPart,
   loadStl,
@@ -1210,6 +1211,10 @@ export const useProjectStore = defineStore('project', () => {
     if (!part.value) return
     const id = ++simplifyId
     const size = simplify.value ? simplifyT.value ** 2 : 0
+    if (simplifying.value) {
+      workerHasResult.value = false
+      cancelSimplify()
+    }
     clearVolumeMesh()
     supports.value = []
     loads.value = []

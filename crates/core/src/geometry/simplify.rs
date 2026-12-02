@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::{Edge, Geometry, cross, dot, edge_triangles, sub, triangle_normals};
+use super::{Edge, Geometry, cross, dot, edge_triangles, sub, unit};
 use crate::stl::Mesh;
 
 fn norm(a: [f64; 3]) -> f64 {
@@ -51,32 +51,62 @@ fn vertex_triangles(mesh: &Mesh) -> Vec<Vec<u32>> {
     incident
 }
 
-fn neighbours(mesh: &Mesh, v: u32) -> BTreeSet<u32> {
-    mesh.triangles
+fn set_triangle(mesh: &mut Mesh, incident: &mut Vec<Vec<u32>>, t: u32, tri: [u32; 3]) {
+    if let Some(old) = mesh.triangles.get_mut(t as usize) {
+        for v in std::mem::replace(old, tri) {
+            incident[v as usize].retain(|&s| s != t);
+        }
+    } else {
+        mesh.triangles.push(tri);
+    }
+    incident.resize(mesh.vertices.len(), Vec::new());
+    for v in tri {
+        let list = &mut incident[v as usize];
+        if let Err(i) = list.binary_search(&t) {
+            list.insert(i, t);
+        }
+    }
+}
+
+fn edge_triangles_at(mesh: &Mesh, incident: &[Vec<u32>], a: u32, b: u32) -> Vec<u32> {
+    incident[a as usize]
         .iter()
-        .filter(|tri| tri.contains(&v))
-        .flat_map(|tri| tri.iter().copied())
+        .flat_map(|&t| {
+            let tri = mesh.triangles[t as usize];
+            (0..3)
+                .filter(move |&k| key(tri[k], tri[(k + 1) % 3]) == key(a, b))
+                .map(move |_| t)
+        })
+        .collect()
+}
+
+fn neighbours(mesh: &Mesh, incident: &[Vec<u32>], v: u32) -> BTreeSet<u32> {
+    incident[v as usize]
+        .iter()
+        .flat_map(|&t| mesh.triangles[t as usize])
         .filter(|&w| w != v)
         .collect()
 }
 
 fn pinch(
     mesh: &Mesh,
+    incident: &[Vec<u32>],
     triangle_face: &[u32],
-    normals: &[[f64; 3]],
     a: u32,
     b: u32,
     removed: &BTreeSet<u32>,
     closed_face: Option<u32>,
 ) -> bool {
-    let incident = |v| {
+    let incident = |v: u32| {
         let mut sums = BTreeMap::<u32, [f64; 3]>::new();
-        for (t, tri) in mesh.triangles.iter().enumerate() {
-            let face = triangle_face[t];
-            if tri.contains(&v) && !removed.contains(&(t as u32)) && Some(face) != closed_face {
+        for &t in &incident[v as usize] {
+            let face = triangle_face[t as usize];
+            if !removed.contains(&t) && Some(face) != closed_face {
+                let [p, q, r] = mesh.triangles[t as usize].map(|i| mesh.vertices[i as usize]);
+                let normal = unit(cross(sub(q, p), sub(r, p)));
                 let sum = sums.entry(face).or_insert([0.0; 3]);
                 for k in 0..3 {
-                    sum[k] += normals[t][k];
+                    sum[k] += normal[k];
                 }
             }
         }
@@ -92,18 +122,19 @@ fn pinch(
 
 fn can_collapse(
     mesh: &Mesh,
+    incident: &[Vec<u32>],
     triangle_face: &[u32],
+    scale: f64,
     a: u32,
     b: u32,
     closed_face: Option<u32>,
-) -> Option<Vec<u32>> {
+) -> bool {
     if a == b {
-        return None;
+        return false;
     }
-    let edges = edge_triangles(&mesh.triangles);
-    let removed = edges.get(&key(a, b))?;
+    let removed = edge_triangles_at(mesh, incident, a, b);
     if removed.len() != 2 {
-        return None;
+        return false;
     }
     let opposite: BTreeSet<u32> = removed
         .iter()
@@ -114,41 +145,25 @@ fn can_collapse(
                 .unwrap()
         })
         .collect();
-    if neighbours(mesh, a)
-        .intersection(&neighbours(mesh, b))
+    if neighbours(mesh, incident, a)
+        .intersection(&neighbours(mesh, incident, b))
         .copied()
         .collect::<BTreeSet<_>>()
         != opposite
     {
-        return None;
+        return false;
     }
-    let removed: Vec<u32> = removed.clone();
-    let removed_set: BTreeSet<_> = removed.iter().copied().collect();
-    let normals = triangle_normals(&mesh.vertices, &mesh.triangles);
-    if pinch(
-        mesh,
-        triangle_face,
-        &normals,
-        a,
-        b,
-        &removed_set,
-        closed_face,
-    ) {
-        return None;
+    let removed: BTreeSet<_> = removed.into_iter().collect();
+    if pinch(mesh, incident, triangle_face, a, b, &removed, closed_face) {
+        return false;
     }
-    let scale = diagonal(mesh).max(1.0);
-    for (t, tri) in mesh.triangles.iter().enumerate() {
-        if !tri.contains(&a) || removed_set.contains(&(t as u32)) {
+    for &t in &incident[a as usize] {
+        if removed.contains(&t) {
             continue;
         }
+        let tri = mesh.triangles[t as usize];
         let old = tri.map(|i| mesh.vertices[i as usize]);
-        let new = tri.map(|i| {
-            if i == a {
-                mesh.vertices[b as usize]
-            } else {
-                mesh.vertices[i as usize]
-            }
-        });
+        let new = tri.map(|i| mesh.vertices[if i == a { b } else { i } as usize]);
         let n0 = cross(sub(old[1], old[0]), sub(old[2], old[0]));
         let n1 = cross(sub(new[1], new[0]), sub(new[2], new[0]));
         let (l0, l1) = (norm(n0), norm(n1));
@@ -156,43 +171,46 @@ fn can_collapse(
             continue;
         }
         if l0 == 0.0 || dot(n0, n1) < 0.5 * l0 * l1 {
-            return None;
+            return false;
         }
     }
-    Some(removed)
+    true
 }
 
 fn collapse(
     mesh: &mut Mesh,
+    incident: &mut Vec<Vec<u32>>,
     triangle_face: &[u32],
+    scale: f64,
     a: u32,
     b: u32,
     closed_face: Option<u32>,
 ) -> bool {
-    if can_collapse(mesh, triangle_face, a, b, closed_face).is_none() {
+    if !can_collapse(mesh, incident, triangle_face, scale, a, b, closed_face) {
         return false;
     }
-    for tri in &mut mesh.triangles {
-        for v in tri {
-            if *v == a {
-                *v = b;
-            }
-        }
+    for t in std::mem::take(&mut incident[a as usize]) {
+        let tri = mesh.triangles[t as usize].map(|v| if v == a { b } else { v });
+        set_triangle(mesh, incident, t, tri);
     }
     true
 }
 
 fn split(
     mesh: &mut Mesh,
+    incident: &mut Vec<Vec<u32>>,
     triangle_face: &mut Vec<u32>,
     a: u32,
     b: u32,
     p: [f64; 3],
 ) -> Option<u32> {
-    let incident = edge_triangles(&mesh.triangles).remove(&key(a, b))?;
+    let triangles = edge_triangles_at(mesh, incident, a, b);
+    if triangles.is_empty() {
+        return None;
+    }
     let m = mesh.vertices.len() as u32;
     mesh.vertices.push(p);
-    for t in incident {
+    for t in triangles {
         let tri = mesh.triangles[t as usize];
         let c = *tri.iter().find(|&&v| v != a && v != b).unwrap();
         let forward = (0..3).any(|k| tri[k] == a && tri[(k + 1) % 3] == b);
@@ -201,8 +219,8 @@ fn split(
         } else {
             [[b, m, c], [m, a, c]]
         };
-        mesh.triangles[t as usize] = pair[0];
-        mesh.triangles.push(pair[1]);
+        set_triangle(mesh, incident, t, pair[0]);
+        set_triangle(mesh, incident, mesh.triangles.len() as u32, pair[1]);
         triangle_face.push(triangle_face[t as usize]);
     }
     Some(m)
@@ -380,7 +398,7 @@ fn close_operations(geometry: &Geometry, size: f64) -> Vec<Close> {
                         target,
                         closed_face,
                         delta,
-                        touched: touched(&incident, [c, p, q].into_iter()),
+                        touched: BTreeSet::new(),
                     };
                     if best.as_ref().is_none_or(|old| {
                         (candidate.delta, candidate.c, candidate.p, candidate.q)
@@ -390,7 +408,8 @@ fn close_operations(geometry: &Geometry, size: f64) -> Vec<Close> {
                     }
                 }
             }
-            if let Some(operation) = best {
+            if let Some(mut operation) = best {
+                operation.touched = touched(&incident, [c, operation.p, operation.q].into_iter());
                 operations.push(operation);
             }
         }
@@ -441,14 +460,19 @@ fn short_operations(geometry: &Geometry, size: f64) -> Vec<Short> {
 fn collapse_round(geometry: &Geometry, size: f64) -> Option<Mesh> {
     let mut mesh = geometry.mesh.clone();
     let mut triangle_face = geometry.triangle_face.clone();
+    let mut incident = vertex_triangles(&mesh);
+    let scale = diagonal(&mesh).max(1.0);
     let mut used = BTreeSet::new();
     let mut changed = false;
     for operation in close_operations(geometry, size) {
         if !used.is_disjoint(&operation.touched) {
             continue;
         }
-        let backup = mesh.clone();
-        let backup_face = triangle_face.clone();
+        let (vertex_count, triangle_count) = (mesh.vertices.len(), mesh.triangles.len());
+        let saved: Vec<_> = edge_triangles_at(&mesh, &incident, operation.p, operation.q)
+            .into_iter()
+            .map(|t| (t, mesh.triangles[t as usize]))
+            .collect();
         let target = if operation.target == mesh.vertices[operation.p as usize] {
             operation.p
         } else if operation.target == mesh.vertices[operation.q as usize] {
@@ -456,6 +480,7 @@ fn collapse_round(geometry: &Geometry, size: f64) -> Option<Mesh> {
         } else {
             split(
                 &mut mesh,
+                &mut incident,
                 &mut triangle_face,
                 operation.p,
                 operation.q,
@@ -466,7 +491,9 @@ fn collapse_round(geometry: &Geometry, size: f64) -> Option<Mesh> {
         if target != u32::MAX
             && collapse(
                 &mut mesh,
+                &mut incident,
                 &triangle_face,
+                scale,
                 operation.c,
                 target,
                 Some(operation.closed_face),
@@ -475,8 +502,18 @@ fn collapse_round(geometry: &Geometry, size: f64) -> Option<Mesh> {
             used.extend(operation.touched);
             changed = true;
         } else {
-            mesh = backup;
-            triangle_face = backup_face;
+            for (t, tri) in saved {
+                set_triangle(&mut mesh, &mut incident, t, tri);
+            }
+            for tri in &mesh.triangles[triangle_count..] {
+                for v in tri {
+                    incident[*v as usize].retain(|&s| (s as usize) < triangle_count);
+                }
+            }
+            mesh.vertices.truncate(vertex_count);
+            mesh.triangles.truncate(triangle_count);
+            triangle_face.truncate(triangle_count);
+            incident.truncate(vertex_count);
         }
     }
     for operation in short_operations(geometry, size) {
@@ -500,7 +537,15 @@ fn collapse_round(geometry: &Geometry, size: f64) -> Option<Mesh> {
         };
         let mut applied = false;
         for point in order {
-            if !collapse(&mut mesh, &triangle_face, point, target, None) {
+            if !collapse(
+                &mut mesh,
+                &mut incident,
+                &triangle_face,
+                scale,
+                point,
+                target,
+                None,
+            ) {
                 break;
             }
             applied = true;

@@ -51,7 +51,7 @@ Ceiling: operations 1 and 2 do not check for self-intersections. Upgrade: a BVH 
 - [x] `Part` keeps the original `Geometry`. `Part::simplify(size)` makes `geometry` from the original, clears `bvh` and `fe`, and returns the same render data as `load_stl`.
 - [x] Worker request `{ type: 'simplify', size }`. It returns the mesh as the `load` request does.
 - [x] Store: `simplify` (boolean) and `simplifyT` (slider position). A change applies `size = simplify ? simplifyT² : 0`. It clears the volume mesh, the supports, the loads and the selection (the face, edge and vertex ids change). It keeps the result, the convergence study and the buckling result. The result keeps its old mesh for display. An import resets both values.
-- [x] `PartStep.vue`, after "Size": a field "Simplify geometry" with a checkbox. If on: a range input (0 to 1, step 0.01) that applies on `change`, the label "Remove features smaller than X mm" and the help "Removes short edges, thin faces and small holes. The supports and the loads are cleared." Disable the controls while it runs. Show the error message if the checks fail.
+- [x] `PartStep.vue`, after "Size": a field "Simplify geometry" with a checkbox. If on: a range input (0 to 1, step 0.01) that applies on `change`, the label "Remove features smaller than X mm" and the help "Removes short edges, thin faces and small holes. The supports and the loads are cleared." The controls stay on while it runs. A new change stops the running simplification (the worker restarts) and starts a new one. Show the error message if the checks fail.
 
 ## 5. Tests
 
@@ -62,6 +62,8 @@ Ceiling: operations 1 and 2 do not check for self-intersections. Upgrade: a BVH 
 - [x] `size = 0`: the same faces, edges and vertices as the original.
 - [x] Bracket (`assets/bracket.stl`), `size = 0.01`, in release: closed and manifold, the volume within 1 %, the mesher gives a mesh. Write the feature edge and tet counts with and without simplification in this section.
 - [x] Store test: a change of `simplifyT` clears the supports and the loads.
+- [x] Store test: a change while a simplification runs stops it and starts a new one.
+- [x] Cylinder (4000 segments) with a thin chamfer at the top, `size = 0.01`, in release: the time is less than 2 s. Each collapse uses only the triangles near its vertices, so the time does not increase with the triangle count of the part.
 
 The simplified bracket results are closed and manifold. Their volume changes are less than 1 %.
 

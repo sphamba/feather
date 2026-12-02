@@ -1762,7 +1762,6 @@ In `PartStep.vue`, keep the simplify label static and put its value after the ra
     min="0"
     max="1"
     step="0.01"
-    :disabled="p.simplifying"
     @change="p.applySimplify"
   />
   <output for="simplify-size"

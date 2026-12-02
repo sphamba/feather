@@ -63,6 +63,7 @@ const core = vi.hoisted(() => ({
     >(),
   cancelSolve: vi.fn<() => void>(),
   cancelBuckling: vi.fn<() => void>(),
+  cancelSimplify: vi.fn<() => void>(),
   askConfirm: vi.fn<(options: ConfirmOptions) => Promise<boolean>>(),
 }))
 
@@ -78,6 +79,7 @@ vi.mock('@/core', () => {
     checkBuckling: core.checkBuckling,
     cancelSolve: core.cancelSolve,
     cancelBuckling: core.cancelBuckling,
+    cancelSimplify: core.cancelSimplify,
   }
 })
 
@@ -92,6 +94,7 @@ beforeEach(() => {
   core.checkBuckling.mockReset()
   core.cancelSolve.mockReset()
   core.cancelBuckling.mockReset()
+  core.cancelSimplify.mockReset()
   core.askConfirm.mockReset()
 })
 
@@ -1190,6 +1193,25 @@ it('clears supports and loads when the simplification size changes', async () =>
   await request
   expect(core.simplifyPart).toHaveBeenCalledWith(0.2 ** 2)
   expect(p.simplifying).toBe(false)
+})
+
+it('cancels a running simplification when the size changes', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const mesh = p.part!.mesh
+  core.simplifyPart.mockReturnValueOnce(new Promise(() => {}))
+  p.simplify = true
+  void p.applySimplify()
+  expect(p.simplifying).toBe(true)
+  expect(core.cancelSimplify).not.toHaveBeenCalled()
+
+  core.simplifyPart.mockResolvedValueOnce(mesh)
+  p.simplifyT = 0.2
+  await p.applySimplify()
+  expect(core.cancelSimplify).toHaveBeenCalledTimes(1)
+  expect(core.simplifyPart).toHaveBeenLastCalledWith(0.2 ** 2)
+  expect(p.simplifying).toBe(false)
+  expect(p.simplifyError).toBe('')
 })
 
 it('clears supports and loads when a new STL is loaded', async () => {

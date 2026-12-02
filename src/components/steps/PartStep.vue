@@ -58,12 +58,7 @@ async function example() {
     </div>
     <div class="field" :aria-busy="p.simplifying">
       <label class="label toggle">
-        <input
-          v-model="p.simplify"
-          type="checkbox"
-          :disabled="p.simplifying"
-          @change="p.applySimplify"
-        />
+        <input v-model="p.simplify" type="checkbox" @change="p.applySimplify" />
         Simplify geometry
       </label>
       <template v-if="p.simplify">
@@ -76,7 +71,6 @@ async function example() {
             min="0"
             max="1"
             step="0.01"
-            :disabled="p.simplifying"
             @change="p.applySimplify"
           />
           <output for="simplify-size"
