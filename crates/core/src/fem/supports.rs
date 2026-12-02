@@ -1,10 +1,20 @@
 use std::sync::OnceLock;
 
+use crate::fem::loads::{
+    Target, face_adjacency, region_faces, target_polylines, target_seeds, within,
+};
 use crate::fem::quadrature::{TRI6_POINTS, TRI6_WEIGHTS};
 use crate::fem::shape::{tri6_derivatives, tri6_values};
 use crate::geometry::{FACE_ANGLE_DEG, Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
 use crate::par::for_chunks;
+
+#[derive(Clone, Copy, Default)]
+pub struct SurfacePoint {
+    pub point: Point,
+    pub normal: Point,
+    pub radius: f64,
+}
 
 #[derive(Clone, Default)]
 pub struct Supports {
@@ -14,6 +24,142 @@ pub struct Supports {
     pub fixed_points: Vec<Point>,
     pub rests_on_faces: Vec<u32>,
     pub lift_faces: Vec<u32>,
+    /// Radius of the fixed region of each fixed edge, then each fixed vertex, then each fixed
+    /// point. A missing value is zero.
+    pub fixed_radii: Vec<f64>,
+    pub rest_points: Vec<SurfacePoint>,
+    pub lift_points: Vec<SurfacePoint>,
+    /// Nodes that a fixed region holds. `resolve` sets them.
+    pub fixed_nodes: Vec<u32>,
+    /// Normal of each one-node face that `resolve` adds for a surface point.
+    pub point_normals: Vec<(u32, Point)>,
+}
+
+fn nearest_node(nodes: &[Point], faces: &[[u32; 6]], point: Point) -> Option<u32> {
+    let distance = |node: u32| {
+        let offset = sub(nodes[node as usize], point);
+        dot(offset, offset)
+    };
+    faces
+        .iter()
+        .flatten()
+        .copied()
+        .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+}
+
+/// Converts the radii and the surface points to mesh data. A fixed region uses the region rule
+/// of a localized force. A resting or lifting point adds faces with a new id: the faces of its
+/// mesh face that are fully inside the radius, or one face on the nearest node with the point
+/// normal. The returned faces are the input faces followed by the added faces.
+pub fn resolve(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    supports: &Supports,
+) -> (Supports, Vec<[u32; 6]>, Vec<u32>) {
+    let mut resolved = Supports {
+        fixed_radii: Vec::new(),
+        rest_points: Vec::new(),
+        lift_points: Vec::new(),
+        ..supports.clone()
+    };
+    let mut all_faces = faces.to_vec();
+    let mut all_ids = face_ids.to_vec();
+    if supports.fixed_radii.iter().all(|&radius| radius <= 0.0)
+        && supports.rest_points.is_empty()
+        && supports.lift_points.is_empty()
+    {
+        return (resolved, all_faces, all_ids);
+    }
+    let adjacency = face_adjacency(faces);
+    let targets = supports
+        .fixed_edges
+        .iter()
+        .map(|edge| Target::Edges(std::slice::from_ref(edge)))
+        .chain(
+            supports
+                .fixed_vertices
+                .iter()
+                .map(|&vertex| Target::Vertex(vertex)),
+        )
+        .chain(
+            supports
+                .fixed_points
+                .iter()
+                .map(|&point| Target::Point(point)),
+        );
+    for (target, &radius) in targets.zip(&supports.fixed_radii) {
+        let polylines = target_polylines(geometry, 1.0, target);
+        if radius <= 0.0 || polylines.is_empty() || polylines.iter().any(Vec::is_empty) {
+            continue;
+        }
+        let seeds = target_seeds(nodes, faces, locks, geometry, 1.0, target);
+        let active = region_faces(
+            nodes,
+            faces,
+            &adjacency,
+            &seeds,
+            &polylines,
+            radius,
+            &|_| true,
+        );
+        for (face, _) in faces.iter().zip(active).filter(|(_, active)| *active) {
+            resolved.fixed_nodes.extend(
+                face.iter()
+                    .filter(|&&node| within(&polylines, radius, nodes[node as usize])),
+            );
+        }
+    }
+    let points = supports
+        .rest_points
+        .iter()
+        .map(|point| (point, false))
+        .chain(supports.lift_points.iter().map(|point| (point, true)));
+    for (index, (point, lift)) in points.enumerate() {
+        let id = u32::MAX - 1 - index as u32;
+        if lift {
+            resolved.lift_faces.push(id);
+        } else {
+            resolved.rests_on_faces.push(id);
+        }
+        let target = Target::Point(point.point);
+        let polylines = target_polylines(None, 1.0, target);
+        let seeds = target_seeds(nodes, faces, locks, None, 1.0, target);
+        let Some(seed) = seeds.iter().position(|&seed| seed) else {
+            continue;
+        };
+        let region = if point.radius > 0.0 {
+            region_faces(
+                nodes,
+                faces,
+                &adjacency,
+                &seeds,
+                &polylines,
+                point.radius,
+                &|index| {
+                    face_ids[index] == face_ids[seed]
+                        && faces[index]
+                            .iter()
+                            .all(|&node| within(&polylines, point.radius, nodes[node as usize]))
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        if region.iter().any(|&active| active) {
+            for (face, _) in faces.iter().zip(region).filter(|(_, active)| *active) {
+                all_faces.push(*face);
+                all_ids.push(id);
+            }
+        } else if let Some(node) = nearest_node(nodes, faces, point.point) {
+            all_faces.push([node; 6]);
+            all_ids.push(id);
+            resolved.point_normals.push((id, unit(point.normal)));
+        }
+    }
+    (resolved, all_faces, all_ids)
 }
 
 const TRI6_NATURAL: [[f64; 2]; 6] = [
@@ -67,19 +213,13 @@ fn support_data(
             _ => {}
         }
     }
-    let distance = |node: u32, point: Point| {
-        let offset = sub(nodes[node as usize], point);
-        dot(offset, offset)
-    };
     for &point in &supports.fixed_points {
-        if let Some(node) = faces
-            .iter()
-            .flatten()
-            .copied()
-            .min_by(|&a, &b| distance(a, point).total_cmp(&distance(b, point)))
-        {
+        if let Some(node) = nearest_node(nodes, faces, point) {
             fixed[node as usize] = true;
         }
+    }
+    for &node in &supports.fixed_nodes {
+        fixed[node as usize] = true;
     }
 
     let mut rest_faces = supports.rests_on_faces.clone();
@@ -90,6 +230,14 @@ fn support_data(
         let Ok(slot) = rest_faces.binary_search(&id) else {
             continue;
         };
+        if let Some(&(_, normal)) = supports
+            .point_normals
+            .iter()
+            .find(|(point, _)| *point == id)
+        {
+            normals[face[0] as usize][slot].push(normal);
+            continue;
+        }
         let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
         let mut area = 0.0;
         for (&natural, weight) in TRI6_POINTS.iter().zip(TRI6_WEIGHTS) {
@@ -266,15 +414,16 @@ pub(crate) fn contact_values(
     nodes: &[Point],
     faces: &[[u32; 6]],
     face_ids: &[u32],
-    lift_faces: &[u32],
+    supports: &Supports,
     displacement: &[f64],
     reaction: &[f64],
 ) -> (Vec<f64>, Vec<f64>) {
-    let supports = Supports {
-        rests_on_faces: lift_faces.to_vec(),
+    let lifting = Supports {
+        rests_on_faces: supports.lift_faces.clone(),
+        point_normals: supports.point_normals.clone(),
         ..Supports::default()
     };
-    let (_, lift_ids, normals) = support_data(nodes, faces, face_ids, &[], None, &supports);
+    let (_, lift_ids, normals) = support_data(nodes, faces, face_ids, &[], None, &lifting);
     let values: Vec<_> = (0..faces.len()).map(|_| OnceLock::new()).collect();
     for_chunks(faces.len(), 4096, |range| {
         for index in range {
@@ -294,7 +443,11 @@ pub(crate) fn contact_values(
                         }
                     }
                 }
-                let normal = cross(tangents[0], tangents[1]);
+                let normal = supports
+                    .point_normals
+                    .iter()
+                    .find(|(point, _)| *point == id)
+                    .map_or_else(|| cross(tangents[0], tangents[1]), |&(_, normal)| normal);
                 if dot(normal, normal) != 0.0 {
                     let normal = unit(normal);
                     let shape = tri6_values(1.0 / 3.0, 1.0 / 3.0);
@@ -584,7 +737,7 @@ mod tests {
                 &nodes,
                 &faces,
                 &face_ids,
-                &supports.lift_faces,
+                &supports,
                 &displacement,
                 &reaction,
             );

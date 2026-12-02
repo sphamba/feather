@@ -168,6 +168,19 @@ it('samples only inside the radius around a vertex', () => {
     expect(Math.hypot(position[0]!, position[1]!)).toBeLessThanOrEqual(5)
 })
 
+it('clips a point region to the face that holds the point', () => {
+  const mesh = cube()
+  mesh.vertexPositions = new Float32Array([...mesh.vertexPositions, 0.5, 0.05, 0])
+  const target = { type: 'vertex' as const, ids: [8], radius: 0.4 }
+
+  expect(Array.from(localizedLoadRegion(mesh, target).mask)).toEqual([
+    1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0,
+  ])
+  expect(Array.from(localizedLoadRegion(mesh, { ...target, clip: true }).mask)).toEqual([
+    1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  ])
+})
+
 it('finds the nearest surface point on a ray', () => {
   const positions = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 2, 1, 0, 2, 1, 1, 2]
   const indices = [0, 1, 2, 3, 4, 5]

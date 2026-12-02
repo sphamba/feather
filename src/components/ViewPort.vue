@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { usageBounds } from '@/orientation'
-import { fmt, LOAD_KINDS, plural, UNITS, useProjectStore, type Load } from '@/stores/project'
+import {
+  fmt,
+  LOAD_KINDS,
+  plural,
+  SUPPORT_KINDS,
+  UNITS,
+  useProjectStore,
+  type Load,
+  type Support,
+} from '@/stores/project'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
   deformedResultPoint,
@@ -181,24 +190,24 @@ function onSupportHighlight(event: Event) {
     return
   }
   const { target, text, color } = detail
-  const candidates = p.loads.filter(
-    (load) =>
-      load.kind === 'force' &&
-      load.target.type === target.type &&
-      load.target.ids.length === target.ids.length &&
-      load.target.ids.every((id, index) => id === target.ids[index]),
+  const candidates = (
+    color === 'load' ? p.loads.filter((load) => load.kind === 'force') : p.supports
+  ).filter(
+    (item) =>
+      item.target.type === target.type &&
+      item.target.ids.length === target.ids.length &&
+      item.target.ids.every((id, index) => id === target.ids[index]),
   )
-  const open = p.loads.find((load) => load.id === p.openId)
-  const load =
-    candidates.find((item) => loadText(item) === text) ??
-    (open && candidates.includes(open) ? open : undefined) ??
+  const matches = (item: Support | Load) =>
+    'unit' in item ? loadText(item) === text : text.startsWith(`${SUPPORT_KINDS[item.kind]},`)
+  const item =
+    candidates.find(matches) ??
+    candidates.find((candidate) => candidate.id === p.openId) ??
     (candidates.length === 1 ? candidates[0] : undefined)
   const targets = target.ids.map((id) => ({ type: target.type, id, color }))
-  const radius =
-    color === 'load' && load?.kind === 'force' && load.target.type !== 'face'
-      ? load.radius
-      : undefined
-  if (radius && Number.isFinite(radius)) viewer?.setHighlight(targets, text, radius)
+  const radius = item && 'radius' in item && target.type !== 'face' ? item.radius : undefined
+  const clip = item?.kind === 'rests' || item?.kind === 'lift'
+  if (radius && Number.isFinite(radius)) viewer?.setHighlight(targets, text, radius, clip)
   else viewer?.setHighlight(targets, text)
 }
 

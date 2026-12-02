@@ -20,7 +20,7 @@ use crate::fem::pyramid::pyra13_gradients;
 use crate::fem::quadrature::{
     PENTA15_POINTS, PENTA15_WEIGHTS, PYRA13_POINTS, PYRA13_WEIGHTS, TET10_POINTS, TET10_WEIGHTS,
 };
-use crate::fem::supports::{Supports, project_constraints};
+use crate::fem::supports::{Supports, project_constraints, resolve};
 use crate::geometry::{Geometry, cross, dot, sub};
 use crate::mesh::{Lock, Point};
 use crate::par::{
@@ -949,6 +949,9 @@ pub fn solve_nonlinear_mixed(
     plasticity: bool,
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
 ) -> Result<NonlinearSolution, String> {
+    let (supports, support_faces, support_face_ids) =
+        resolve(nodes, faces, face_ids, locks, geometry, supports);
+    let supports = &supports;
     let pattern = Pattern {
         matrix: BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids),
         colors: [
@@ -1101,8 +1104,8 @@ pub fn solve_nonlinear_mixed(
                     tets,
                     prisms,
                     pyramids,
-                    faces,
-                    face_ids,
+                    &support_faces,
+                    &support_face_ids,
                     locks,
                     geometry,
                     matrix,
@@ -1182,7 +1185,7 @@ pub fn solve_nonlinear_mixed(
             let result = (|| {
                 let mut active_set = match active {
                     Some(active) => ActiveSet::resume(active),
-                    None => ActiveSet::new(face_ids, supports),
+                    None => ActiveSet::new(&support_face_ids, supports),
                 };
                 let mut displacement = initial;
                 let mut newton_iterations = 0;
@@ -1190,8 +1193,14 @@ pub fn solve_nonlinear_mixed(
                 let mut contact_previous_p = 0.0;
                 let mut contact_current_p = 0.0;
                 for contact_step in 1..=MAX_ACTIVE_SET_STEPS {
-                    let directions =
-                        active_set.directions(nodes, faces, face_ids, locks, geometry, supports);
+                    let directions = active_set.directions(
+                        nodes,
+                        &support_faces,
+                        &support_face_ids,
+                        locks,
+                        geometry,
+                        supports,
+                    );
                     let projectors = project_constraints(&directions);
                     pcg::project_in_place(&mut displacement, &projectors);
                     let map_progress = |newton_p: f64| {
@@ -1418,8 +1427,8 @@ pub fn solve_nonlinear_mixed(
                     displacement = next_displacement;
                     match active_set.update(
                         nodes,
-                        faces,
-                        face_ids,
+                        &support_faces,
+                        &support_face_ids,
                         locks,
                         geometry,
                         supports,

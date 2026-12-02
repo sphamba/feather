@@ -1,7 +1,7 @@
 import type { PartMesh } from '@/mesh'
 import type { SupportTarget } from '@/stores/project'
 
-type LocalizedTarget = SupportTarget & { type: 'edge' | 'vertex'; radius: number }
+type LocalizedTarget = SupportTarget & { type: 'edge' | 'vertex'; radius: number; clip?: boolean }
 type Vector = number[]
 
 const adjacencyCache = new WeakMap<PartMesh, number[][]>()
@@ -181,13 +181,19 @@ export function localizedLoadRegion(
     )
   }
   const eligible = new Uint8Array(triangleCount)
-  const queue: number[] = []
+  let queue: number[] = []
   for (let triangle = 0; triangle < triangleCount; triangle++) {
     const points = corners(mesh, triangle)
     if (near(points, tolerance * tolerance)) {
       mask[triangle] = 1
       queue.push(triangle)
     } else if (near(points, radiusSquared)) eligible[triangle] = 1
+  }
+  if (target.clip && queue.length) {
+    const face = mesh.triangleFace[queue[0]!]
+    for (let triangle = 0; triangle < triangleCount; triangle++)
+      if (mesh.triangleFace[triangle] !== face) mask[triangle] = eligible[triangle] = 0
+    queue = queue.filter((triangle) => mask[triangle])
   }
 
   const neighbours = adjacency(mesh)

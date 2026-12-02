@@ -167,6 +167,9 @@ async function handle(request: Request) {
             request.largeStrain ?? false,
             request.plasticity ?? false,
             request.fixedPoints,
+            request.fixedRadii,
+            request.restPoints,
+            request.liftPoints,
           ]),
         ),
       }

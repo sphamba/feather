@@ -865,8 +865,19 @@ it('reports support selection errors', () => {
       { type: 'face', ids: [1, 2] },
       { type: 'edge', ids: [1] },
     ] as Support['target'][])
-      expect(validateSupportOrLoad({ ...fixed, kind, target })).toBe('Select exactly one face.')
+      expect(validateSupportOrLoad({ ...fixed, kind, target })).toBe(
+        'Select exactly one face or picked points.',
+      )
+    const points: Support = { ...fixed, kind, target: { type: 'vertex', ids: [8, 9] } }
+    expect(validateSupportOrLoad(points, 8)).toBe('')
+    for (const base of [9, Infinity])
+      expect(validateSupportOrLoad(points, base)).toBe('Select exactly one face or picked points.')
   }
+  const edge: Support = { ...fixed, target: { type: 'edge', ids: [1] }, radius: 0.5 }
+  expect(validateSupportOrLoad(edge)).toBe('')
+  expect(validateSupportOrLoad({ ...fixed, radius: 0 })).toBe('')
+  for (const radius of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+    expect(validateSupportOrLoad({ ...edge, radius })).toBe('Enter a radius greater than zero.')
 })
 
 it('reports load selection, value, vector and radius errors', () => {
@@ -1569,6 +1580,39 @@ it('sends picked surface points as point loads and fixed points', async () => {
   expect(input.loadValues).toHaveLength(expected.length)
   for (const [index, value] of expected.entries())
     expect(input.loadValues[index]).toBeCloseTo(value)
+})
+
+it('sends support radii and resting and lifting points with the surface normal', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.unit = 'cm'
+  const base = p.part!.mesh.vertexPositions.length / 3
+  p.addPoint([0.5, 0.1, -1])
+  p.addPoint([1, 0.2, 0.3])
+  p.addSupport('fixed', { type: 'edge', ids: [0, 1] })
+  p.addSupport('fixed', { type: 'vertex', ids: [base, 0] })
+  p.addSupport('rests', { type: 'vertex', ids: [base] })
+  p.addSupport('lift', { type: 'vertex', ids: [base + 1] })
+  p.updateSupport(p.supports[0]!.id, { radius: 0.5 })
+  p.updateSupport(p.supports[2]!.id, { radius: 0.25 })
+  p.addLoad('force', { type: 'face', ids: [1] })
+  core.meshPart.mockResolvedValue(generatedMesh())
+  core.solvePart.mockResolvedValue(solution())
+
+  await p.runSolve()
+
+  const input = core.solvePart.mock.calls[0]![0]
+  const fallback = p.supports[1]!.radius! * 10
+  expect(fallback).toBeGreaterThan(0)
+  expect(p.supports[3]!.radius).toBe(p.supports[1]!.radius)
+  expect(Array.from(input.fixedRadii!)).toEqual([5, 5, fallback, fallback])
+  for (const [actual, expected] of [
+    [input.restPoints!, [5, 1, -10, 0, 0, -1, 2.5]],
+    [input.liftPoints!, [10, 2, 3, 1, 0, 0, fallback]],
+  ] as const) {
+    expect(actual).toHaveLength(expected.length)
+    for (const [index, value] of expected.entries()) expect(actual[index]).toBeCloseTo(value)
+  }
 })
 
 it('orients support glyphs on a picked point with the surface normal there', () => {

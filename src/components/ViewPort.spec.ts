@@ -351,6 +351,7 @@ it('matches the hovered force text before an open card with the same target', as
     [{ type: 'edge', id: 3, color: 'load' }],
     hovered.text,
     0.5,
+    false,
   )
 
   window.dispatchEvent(new CustomEvent('support-highlight', { detail }))
@@ -358,6 +359,7 @@ it('matches the hovered force text before an open card with the same target', as
     [{ type: 'edge', id: 3, color: 'load' }],
     detail.text,
     0.25,
+    false,
   )
 
   p.openId = null
@@ -366,6 +368,7 @@ it('matches the hovered force text before an open card with the same target', as
     [{ type: 'edge', id: 3, color: 'load' }],
     hovered.text,
     0.5,
+    false,
   )
 })
 

@@ -197,7 +197,7 @@ fn add_force_samples(
     }
 }
 
-fn face_adjacency(faces: &[[u32; 6]]) -> Vec<Vec<usize>> {
+pub(crate) fn face_adjacency(faces: &[[u32; 6]]) -> Vec<Vec<usize>> {
     let mut edges: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
     for (index, face) in faces.iter().enumerate() {
         for local in 0..3 {
@@ -228,35 +228,42 @@ fn geometry_point(geometry: &Geometry, point: u32, scale: f64) -> Option<Point> 
 }
 
 #[derive(Clone, Copy)]
-enum Target<'a> {
+pub(crate) enum Target<'a> {
     Edges(&'a [u32]),
     Vertex(u32),
     Point(Point),
 }
 
-fn target_seeds(
+pub(crate) fn nearest_face(nodes: &[Point], faces: &[[u32; 6]], point: Point) -> Option<usize> {
+    faces
+        .iter()
+        .map(|face| {
+            let [a, b, c] = [0, 1, 2].map(|corner| nodes[face[corner] as usize]);
+            let offset = sub(point, closest_on_triangle(point, a, b, c));
+            dot(offset, offset)
+        })
+        .enumerate()
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(index, _)| index)
+}
+
+pub(crate) fn target_seeds(
     nodes: &[Point],
     faces: &[[u32; 6]],
     locks: &[Lock],
-    geometry: &Geometry,
+    geometry: Option<&Geometry>,
     scale: f64,
     target: Target<'_>,
 ) -> Vec<bool> {
     if let Target::Point(point) = target {
-        let nearest = faces
-            .iter()
-            .map(|face| {
-                let [a, b, c] = [0, 1, 2].map(|corner| nodes[face[corner] as usize]);
-                let offset = sub(point, closest_on_triangle(point, a, b, c));
-                dot(offset, offset)
-            })
-            .enumerate()
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(index, _)| index);
+        let nearest = nearest_face(nodes, faces, point);
         return (0..faces.len())
             .map(|index| Some(index) == nearest)
             .collect();
     }
+    let Some(geometry) = geometry else {
+        return vec![false; faces.len()];
+    };
     let tagged = locks.len() == nodes.len();
     let vertex_point = match target {
         Target::Vertex(vertex) => geometry
@@ -333,6 +340,82 @@ fn polyline_distance_squared(point: Point, polyline: &[Point]) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
+pub(crate) fn target_polylines(
+    geometry: Option<&Geometry>,
+    scale: f64,
+    target: Target<'_>,
+) -> Vec<Vec<Point>> {
+    let geometry = match (target, geometry) {
+        (Target::Point(point), _) => return vec![vec![point]],
+        (_, Some(geometry)) => geometry,
+        (_, None) => return Vec::new(),
+    };
+    match target {
+        Target::Edges(edges) => edges
+            .iter()
+            .filter_map(|&edge| geometry.edges.get(edge as usize))
+            .map(|edge| {
+                edge.points
+                    .iter()
+                    .filter_map(|&point| geometry_point(geometry, point, scale))
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+        Target::Vertex(vertex) => geometry
+            .vertices
+            .get(vertex as usize)
+            .and_then(|vertex| geometry_point(geometry, vertex.point, scale))
+            .map(|point| vec![vec![point]])
+            .unwrap_or_default(),
+        Target::Point(_) => Vec::new(),
+    }
+}
+
+pub(crate) fn within(polylines: &[Vec<Point>], radius: f64, point: Point) -> bool {
+    polylines
+        .iter()
+        .any(|polyline| polyline_distance_squared(point, polyline) <= radius * radius)
+}
+
+/// Faces reached from the seed faces through allowed faces with a quadrature point within the
+/// radius of the target.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn region_faces(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    adjacency: &[Vec<usize>],
+    seeds: &[bool],
+    polylines: &[Vec<Point>],
+    radius: f64,
+    allowed: &dyn Fn(usize) -> bool,
+) -> Vec<bool> {
+    let eligible: Vec<_> = faces
+        .iter()
+        .enumerate()
+        .map(|(index, face)| {
+            allowed(index)
+                && face_samples(nodes, face)
+                    .iter()
+                    .any(|sample| within(polylines, radius, sample.point))
+        })
+        .collect();
+    let mut active = vec![false; faces.len()];
+    let mut visited = seeds.to_vec();
+    let mut queue: VecDeque<_> = (0..faces.len()).filter(|&index| seeds[index]).collect();
+    while let Some(index) = queue.pop_front() {
+        if eligible[index] {
+            active[index] = true;
+        }
+        for &next in &adjacency[index] {
+            if eligible[next] && !visited[next] {
+                visited[next] = true;
+                queue.push_back(next);
+            }
+        }
+    }
+    active
+}
+
 #[allow(clippy::too_many_arguments)]
 fn add_localized_force(
     result: &mut [f64],
@@ -346,78 +429,31 @@ fn add_localized_force(
     radius: f64,
     force: [f64; 3],
 ) {
-    let radius_squared = radius * radius;
-    let polylines = match target {
-        Target::Edges(edges) => edges
-            .iter()
-            .filter_map(|&edge| geometry.edges.get(edge as usize))
-            .map(|edge| {
-                edge.points
-                    .iter()
-                    .filter_map(|&point| geometry_point(geometry, point, scale))
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>(),
-        Target::Vertex(vertex) => geometry
-            .vertices
-            .get(vertex as usize)
-            .and_then(|vertex| geometry_point(geometry, vertex.point, scale))
-            .map(|point| vec![vec![point]])
-            .unwrap_or_default(),
-        Target::Point(point) => vec![vec![point]],
-    };
+    let polylines = target_polylines(Some(geometry), scale, target);
     if polylines.is_empty() || polylines.iter().any(Vec::is_empty) || radius <= 0.0 {
         return;
     }
-    let inside = |point: Point| {
-        polylines
-            .iter()
-            .any(|polyline| polyline_distance_squared(point, polyline) <= radius_squared)
-    };
-    let samples: Vec<_> = faces.iter().map(|face| face_samples(nodes, face)).collect();
-    let eligible: Vec<_> = samples
-        .iter()
-        .map(|samples| samples.iter().any(|sample| inside(sample.point)))
-        .collect();
-    let seeds = target_seeds(nodes, faces, locks, geometry, scale, target);
-    let mut active = vec![false; faces.len()];
-    let mut visited = vec![false; faces.len()];
-    let mut queue = VecDeque::new();
-    for (index, &seed) in seeds.iter().enumerate() {
-        if seed {
-            visited[index] = true;
-            queue.push_back(index);
-        }
-    }
-    while let Some(index) = queue.pop_front() {
-        if eligible[index] {
-            active[index] = true;
-        }
-        for &next in &adjacency[index] {
-            if eligible[next] && !visited[next] {
-                visited[next] = true;
-                queue.push_back(next);
-            }
-        }
-    }
+    let seeds = target_seeds(nodes, faces, locks, Some(geometry), scale, target);
+    let mut active = region_faces(nodes, faces, adjacency, &seeds, &polylines, radius, &|_| {
+        true
+    });
     let fallback = !active.iter().any(|&active| active);
     if fallback {
-        active.clone_from(&seeds);
+        active = seeds;
     }
-    let loaded = samples
-        .into_iter()
+    let loaded = faces
+        .iter()
         .zip(active)
         .enumerate()
-        .filter_map(|(index, (samples, active))| {
-            active.then(|| {
-                (
-                    index,
-                    samples
-                        .into_iter()
-                        .filter(|sample| fallback || inside(sample.point))
-                        .collect::<Vec<_>>(),
-                )
-            })
+        .filter(|(_, (_, active))| *active)
+        .map(|(index, (face, _))| {
+            (
+                index,
+                face_samples(nodes, face)
+                    .into_iter()
+                    .filter(|sample| fallback || within(&polylines, radius, sample.point))
+                    .collect::<Vec<_>>(),
+            )
         })
         .collect();
     add_force_samples(result, faces, loaded, force);

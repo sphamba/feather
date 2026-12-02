@@ -921,15 +921,15 @@ export class Viewer {
     this.updateArrows()
   }
 
-  setHighlight(highlight: EntityHighlight[], text?: string, loadRadius?: number) {
+  setHighlight(highlight: EntityHighlight[], text?: string, loadRadius?: number, clip = false) {
     this.highlight = highlight.map((target) => ({ ...target }))
     this.highlightText = text ?? ''
     this.options?.onHighlightMove?.(null)
     this.updateEntityState()
-    this.updateLoadRegion(loadRadius)
+    this.updateLoadRegion(loadRadius, clip)
   }
 
-  private updateLoadRegion(radius?: number) {
+  private updateLoadRegion(radius?: number, clip = false) {
     this.loadSegmentCount = 0
     this.loadRadius = radius ?? 0
     const first = this.highlight[0]
@@ -937,7 +937,7 @@ export class Viewer {
       !this.partMesh ||
       !first ||
       first.type === 'face' ||
-      first.color !== 'load' ||
+      !first.color ||
       !(radius && Number.isFinite(radius))
     )
       return
@@ -945,6 +945,7 @@ export class Viewer {
       type: first.type,
       ids: this.highlight.map(({ id }) => id),
       radius,
+      clip,
     })
     if (!region.segments.length) return
     this.loadSegmentCount = region.segments.length / 6

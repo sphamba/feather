@@ -1,7 +1,7 @@
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::supports::{
     Supports, constraints, contact_values, nodal_constraints, nodal_contact_values,
-    project_constraints, rigid_body_held,
+    project_constraints, resolve, rigid_body_held,
 };
 use crate::geometry::Geometry;
 use crate::mesh::{Lock, Point};
@@ -111,14 +111,8 @@ impl ActiveSet {
         displacement: &[f64],
         reaction: &[f64],
     ) -> Result<ActiveSetUpdate, String> {
-        let (gaps, forces) = contact_values(
-            nodes,
-            faces,
-            face_ids,
-            &supports.lift_faces,
-            displacement,
-            reaction,
-        );
+        let (gaps, forces) =
+            contact_values(nodes, faces, face_ids, supports, displacement, reaction);
         if let Some(current) = &mut self.nodal_active {
             let (nodal_gaps, nodal_forces) = nodal_contact_values(
                 nodes,
@@ -276,6 +270,8 @@ pub fn solve_mixed(
     supports: &Supports,
     progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<ContactSolution, String> {
+    let (supports, faces, face_ids) = resolve(nodes, faces, face_ids, locks, geometry, supports);
+    let (supports, faces, face_ids) = (&supports, &faces[..], &face_ids[..]);
     let contact = !supports.lift_faces.is_empty();
     let mut active_set = ActiveSet::new(face_ids, supports);
     let mut displacement = vec![0.0; 3 * nodes.len()];

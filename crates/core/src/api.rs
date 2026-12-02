@@ -7,7 +7,7 @@ use crate::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N};
 use crate::fem::loads::Load;
 use crate::fem::post::{post_process_mixed, post_process_nonlinear};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
-use crate::fem::supports::Supports;
+use crate::fem::supports::{Supports, SurfacePoint};
 use crate::fem::{solve_linear_contact, solve_linear_contact_mixed};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, RenderMesh, render_surface};
@@ -782,6 +782,9 @@ impl Part {
         large_strain: Option<bool>,
         plasticity: Option<bool>,
         fixed_points: Option<Vec<f64>>,
+        fixed_radii: Option<Vec<f64>>,
+        rest_points: Option<Vec<f64>>,
+        lift_points: Option<Vec<f64>>,
     ) -> Result<Solution, JsError> {
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
@@ -873,13 +876,47 @@ impl Part {
         if value_offset != load_values.len() {
             return Err(JsError::new("Invalid load array lengths."));
         }
+        let fixed_points = fixed_points.unwrap_or_default().as_chunks::<3>().0.to_vec();
+        let fixed_radii = fixed_radii.unwrap_or_default();
+        if (!fixed_radii.is_empty()
+            && fixed_radii.len() != fixed_edges.len() + fixed_vertices.len() + fixed_points.len())
+            || fixed_radii
+                .iter()
+                .any(|radius| !radius.is_finite() || *radius < 0.0)
+        {
+            return Err(JsError::new("Invalid support radii."));
+        }
+        let surface_points = |values: Option<Vec<f64>>| {
+            let values = values.unwrap_or_default();
+            let (points, rest) = values.as_chunks::<7>();
+            if !rest.is_empty()
+                || values.iter().any(|value| !value.is_finite())
+                || points
+                    .iter()
+                    .any(|point| point[6] < 0.0 || point[3..6].iter().all(|&value| value == 0.0))
+            {
+                return Err(JsError::new("Invalid support points."));
+            }
+            Ok(points
+                .iter()
+                .map(|&[x, y, z, nx, ny, nz, radius]| SurfacePoint {
+                    point: [x, y, z],
+                    normal: [nx, ny, nz],
+                    radius,
+                })
+                .collect::<Vec<_>>())
+        };
         let supports = Supports {
             fixed_faces,
             fixed_edges,
             fixed_vertices,
-            fixed_points: fixed_points.unwrap_or_default().as_chunks::<3>().0.to_vec(),
+            fixed_points,
             rests_on_faces,
             lift_faces,
+            fixed_radii,
+            rest_points: surface_points(rest_points)?,
+            lift_points: surface_points(lift_points)?,
+            ..Supports::default()
         };
         let large_rotation = large_rotation.unwrap_or(false);
         let large_strain = large_strain.unwrap_or(false);
@@ -1509,6 +1546,9 @@ mod tests {
                     Some(large_strain),
                     Some(false),
                     None,
+                    None,
+                    None,
+                    None,
                 )
                 .unwrap();
             assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
@@ -1583,6 +1623,9 @@ mod tests {
                 vec![1],
                 vec![0],
                 vec![1.0, 0.0, 0.0, 1.0],
+                None,
+                None,
+                None,
                 None,
                 None,
                 None,

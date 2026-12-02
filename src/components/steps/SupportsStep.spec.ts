@@ -188,7 +188,9 @@ it('edits features only when enabled and closes the mode on Escape or another ca
   p.select({ type: 'face', id: 3 }, true)
   await nextTick()
   expect(support.target).toEqual({ type: 'face', ids: [2, 3] })
-  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Select exactly one face.')
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(
+    'Select exactly one face or picked points.',
+  )
 
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
   await nextTick()
@@ -319,7 +321,10 @@ it.each(['edge', 'vertex'] as const)(
         name: 'part.stl',
         triangles: 0,
         size: [3, 4, 12],
-        mesh: { positions: new Float32Array([0, 0, 0, 3, 4, 12]) } as PartMesh,
+        mesh: {
+          positions: new Float32Array([0, 0, 0, 3, 4, 12]),
+          vertexPositions: new Float32Array(),
+        } as PartMesh,
         bytes: new Uint8Array(),
       }
       project.unit = 'cm'
@@ -354,6 +359,37 @@ it.each(['edge', 'vertex'] as const)(
     expect(output.textContent?.trim()).toBe('13 cm')
   },
 )
+
+it('offers resting kinds on picked points and a radius on a fixed edge', async () => {
+  const { host, p } = render((project) => {
+    project.part = {
+      name: 'part.stl',
+      triangles: 0,
+      size: [3, 4, 12],
+      mesh: {
+        positions: new Float32Array(),
+        vertexPositions: new Float32Array(3),
+        edgePositions: new Float32Array(),
+        edgeIds: new Uint32Array(),
+      } as PartMesh,
+      bytes: new Uint8Array(),
+    }
+    project.points = [1, 2, 3]
+    project.selection = { type: 'vertex', ids: [1] }
+  })
+  for (const kind of ['Resting', 'Resting (can lift)'])
+    expect(button(host, kind).disabled).toBe(false)
+  p.selection = { type: 'vertex', ids: [0, 1] }
+  await nextTick()
+  expect(button(host, 'Resting').disabled).toBe(true)
+
+  p.addSupport('fixed', { type: 'edge', ids: [0] })
+  await nextTick()
+  const slider = host.querySelector<HTMLInputElement>('input[aria-label="Support radius"]')!
+  slider.value = '0.5'
+  slider.dispatchEvent(new Event('input'))
+  expect(p.supports[0]!.radius).toBeCloseTo(3.25)
+})
 
 it('passes live card highlights and viewer selection changes through ViewPort', async () => {
   vi.stubGlobal(

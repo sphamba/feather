@@ -185,6 +185,7 @@ export interface Support {
   id: number
   kind: SupportKind
   target: SupportTarget
+  radius?: number
 }
 export type Load = {
   id: number
@@ -669,15 +670,20 @@ function isSupport(item: Support | Load): item is Support {
   return item.kind === 'fixed' || item.kind === 'rests' || item.kind === 'lift'
 }
 
-export function validateSupportOrLoad(item: Support | Load): string {
+const validRadius = (radius: number | undefined) => Number.isFinite(radius) && radius! > 0
+
+export function validateSupportOrLoad(item: Support | Load, baseVertices = Infinity): string {
   if (isSupport(item)) {
     const { kind, target } = item
     if (target.ids.length === 0) return 'Select at least one entity.'
     if (
       (kind === 'rests' || kind === 'lift') &&
-      (target.type !== 'face' || target.ids.length !== 1)
+      !(target.type === 'face' && target.ids.length === 1) &&
+      !(target.type === 'vertex' && target.ids.every((id) => id >= baseVertices))
     )
-      return 'Select exactly one face.'
+      return 'Select exactly one face or picked points.'
+    if (target.type !== 'face' && item.radius !== undefined && !validRadius(item.radius))
+      return 'Enter a radius greater than zero.'
     return ''
   }
   if (item.target.ids.length === 0)
@@ -689,10 +695,7 @@ export function validateSupportOrLoad(item: Support | Load): string {
   }
   if (!item.vector.every(Number.isFinite) || !item.vector.some((value) => value !== 0))
     return 'Set a force vector that is not zero.'
-  if (
-    item.target.type !== 'face' &&
-    (!Number.isFinite(item.radius ?? Number.NaN) || (item.radius ?? 0) <= 0)
-  )
+  if (item.target.type !== 'face' && !validRadius(item.radius))
     return 'Enter a radius greater than zero.'
   return ''
 }
@@ -711,15 +714,36 @@ function makeSolveInput(
   plasticity: boolean,
   baseVertices = Infinity,
   points: number[] = [],
+  mesh: PartMesh | null = null,
 ): SolveInput {
   const isPoint = (type: SupportTarget['type'], id: number) =>
     type === 'vertex' && id >= baseVertices
-  const pointAt = (id: number) =>
-    points.slice((id - baseVertices) * 3, (id - baseVertices) * 3 + 3).map((v) => v * UNITS[unit])
+  const rawPointAt = (id: number) =>
+    points.slice((id - baseVertices) * 3, (id - baseVertices) * 3 + 3)
+  const pointAt = (id: number) => rawPointAt(id).map((v) => v * UNITS[unit])
+  const supportsOf = (kind: SupportKind, type: SupportTarget['type']) =>
+    supports.filter((support) => support.kind === kind && support.target.type === type)
   const supportIds = (kind: SupportKind, type: SupportTarget['type']) =>
-    supports
-      .filter((support) => support.kind === kind && support.target.type === type)
-      .flatMap((support) => support.target.ids)
+    supportsOf(kind, type).flatMap((support) => support.target.ids)
+  const radiusOf = (support: Support) => (support.radius ?? 0) * UNITS[unit]
+  const surfacePoints = (kind: SupportKind) =>
+    new Float64Array(
+      supportsOf(kind, 'vertex').flatMap((support) =>
+        support.target.ids.flatMap((id) => [
+          ...pointAt(id),
+          ...(mesh ? surfaceNormal(mesh, rawPointAt(id)) : [0, 0, 1]),
+          radiusOf(support),
+        ]),
+      ),
+    )
+  const fixedRadii = [
+    ...supportsOf('fixed', 'edge').flatMap((s) => s.target.ids.map(() => radiusOf(s))),
+    ...[false, true].flatMap((points) =>
+      supportsOf('fixed', 'vertex').flatMap((s) =>
+        s.target.ids.filter((id) => isPoint('vertex', id) === points).map(() => radiusOf(s)),
+      ),
+    ),
+  ]
   const loadIds: number[] = []
   const loadOffsets: number[] = []
   const loadValues: number[] = []
@@ -769,6 +793,9 @@ function makeSolveInput(
     ),
     restsOnFaces: new Uint32Array(supportIds('rests', 'face')),
     liftFaces: new Uint32Array(supportIds('lift', 'face')),
+    fixedRadii: new Float64Array(fixedRadii.some((radius) => radius > 0) ? fixedRadii : []),
+    restPoints: surfacePoints('rests'),
+    liftPoints: surfacePoints('lift'),
     loadIds: new Uint32Array(loadIds),
     loadOffsets: new Uint32Array(loadOffsets),
     loadValues: new Float64Array(loadValues),
@@ -958,7 +985,10 @@ export const useProjectStore = defineStore('project', () => {
 
   const supportChecks = computed(() => {
     const itemChecks = [...supports.value, ...loads.value].map((item) => {
-      const problem = validateSupportOrLoad(item)
+      const problem = validateSupportOrLoad(
+        item,
+        part.value ? part.value.mesh.vertexPositions.length / 3 : Infinity,
+      )
       const name = isSupport(item)
         ? `${SUPPORT_KINDS[item.kind]} support`
         : `${LOAD_KINDS[item.kind].label} load`
@@ -1300,7 +1330,12 @@ export const useProjectStore = defineStore('project', () => {
       selection.value = { type: item.target.type, ids: [...item.target.ids] }
   }
   function addSupport(kind: SupportKind, target: SupportTarget) {
-    const support = { id: nextId++, kind, target }
+    const support: Support = {
+      id: nextId++,
+      kind,
+      target,
+      ...(target.type === 'face' ? {} : { radius: defaultLoadRadius() || undefined }),
+    }
     supports.value.push(support)
     selection.value = { type: target.type, ids: [] }
     openId.value = support.id
@@ -1335,7 +1370,10 @@ export const useProjectStore = defineStore('project', () => {
   }
   function updateSupport(id: number, update: Partial<Omit<Support, 'id'>>) {
     const support = supports.value.find((s) => s.id === id)
-    if (support) Object.assign(support, update)
+    if (!support) return
+    if (update.target && update.target.type !== 'face' && support.radius === undefined)
+      support.radius = defaultLoadRadius() || undefined
+    Object.assign(support, update)
   }
   function updateLoad(id: number, update: Partial<Load>) {
     const load = loads.value.find((l) => l.id === id)
@@ -1386,6 +1424,7 @@ export const useProjectStore = defineStore('project', () => {
         plasticity.value,
         part.value!.mesh.vertexPositions.length / 3,
         points.value,
+        part.value!.mesh,
       )
       const solution = await solvePart(input, (stage, iteration, _residual, p) => {
         if (id !== solveId) return
