@@ -88,7 +88,7 @@ void main() {
   if (uPlate) {
     base *= vec3(0.114, 0.129, 0.149);
     vec2 uv = (vPosition.xy / uPlateSize + vec2(0.46)) / vec2(0.36, 0.08);
-    if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0))))
+    if (vPosition.z > -1e-3 * uPlateSize && all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0))))
       base = mix(base, vec3(1.0), texture(uLabel, uv).a);
   }
   if (uResult) {
