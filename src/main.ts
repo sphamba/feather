@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
+import { askConfirm } from './dialog'
 import './styles.css'
 
 let startupFailed = false
@@ -20,4 +21,31 @@ try {
   if (!startupFailed) document.getElementById('app-loading')?.remove()
 } catch (error) {
   reportStartupError(error)
+}
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker
+  let updating = false
+  sw.addEventListener('controllerchange', () => {
+    if (updating || !crossOriginIsolated) location.reload()
+  })
+  const offerUpdate = async (worker: ServiceWorker) => {
+    updating = await askConfirm({
+      title: 'Update available',
+      text: 'A new version of FEAther is available. When you reload, all current work is lost.',
+      confirm: 'Reload',
+      cancel: 'Later',
+    })
+    if (updating) worker.postMessage('skipWaiting', { transfer: [] })
+  }
+  sw.register(`${import.meta.env.BASE_URL}sw.js`).then((reg) => {
+    if (reg.active && !sw.controller && !crossOriginIsolated) location.reload()
+    if (reg.waiting && sw.controller) void offerUpdate(reg.waiting)
+    reg.addEventListener('updatefound', () => {
+      const worker = reg.installing
+      worker?.addEventListener('statechange', () => {
+        if (worker.state === 'installed' && sw.controller) void offerUpdate(worker)
+      })
+    })
+  }, console.error)
 }
