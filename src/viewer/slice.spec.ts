@@ -237,3 +237,159 @@ describe('sliceCap', () => {
     }
   })
 })
+
+const TET_EDGES = [
+  [0, 1],
+  [1, 2],
+  [2, 0],
+  [0, 3],
+  [1, 3],
+  [2, 3],
+]
+const PYRAMID_EDGES = [
+  [0, 1],
+  [1, 2],
+  [2, 3],
+  [3, 0],
+  [0, 4],
+  [1, 4],
+  [2, 4],
+  [3, 4],
+]
+const PRISM_EDGES = [
+  [0, 1],
+  [1, 2],
+  [2, 0],
+  [3, 4],
+  [4, 5],
+  [5, 3],
+  [0, 3],
+  [1, 4],
+  [2, 5],
+]
+const PRISM_A = [
+  [0, 0, 0],
+  [1, 0, 0],
+  [1, 1, 0],
+  [0, 0, 1],
+  [1, 0, 1],
+  [1, 1, 1],
+]
+
+function twistedCap(cells: number[][][], origin: number[], normal: number[]) {
+  const coordinates: number[] = []
+  const ids = new Map<string, number>()
+  const node = (point: number[]) => {
+    const key = point.join()
+    if (!ids.has(key)) {
+      ids.set(key, ids.size)
+      coordinates.push(...point)
+    }
+    return ids.get(key)!
+  }
+  const connectivity: Record<number, number[]> = { 4: [], 5: [], 6: [] }
+  for (const corners of cells) {
+    const edges = { 4: TET_EDGES, 5: PYRAMID_EDGES, 6: PRISM_EDGES }[corners.length]!
+    connectivity[corners.length]!.push(
+      ...corners.map(node),
+      ...edges.map(([a, b]) => node(corners[a!]!.map((v, axis) => (v + corners[b!]![axis]!) / 2))),
+    )
+  }
+  const displacement = coordinates.map((_, index) => {
+    const [x, y, z] = coordinates.slice(index - (index % 3), index - (index % 3) + 3)
+    return 0.3 * [y! * z!, z! * x!, x! * y!][index % 3]!
+  })
+  const zeros = new Float32Array(coordinates.length / 3)
+  return sliceCap(
+    coordinates,
+    connectivity[4]!,
+    zeros,
+    displacement,
+    origin,
+    normal,
+    1,
+    connectivity[6],
+    [],
+    zeros,
+    connectivity[5],
+  ).positions
+}
+
+function openEdgeDegrees(positions: ArrayLike<number>): number[] {
+  const vertices: number[][] = []
+  const id = (offset: number) => {
+    const point = [0, 1, 2].map((axis) => positions[offset + axis]!)
+    const found = vertices.findIndex((other) =>
+      other.every((value, axis) => Math.abs(value - point[axis]!) < 1e-5),
+    )
+    return found >= 0 ? found : vertices.push(point) - 1
+  }
+  const edges = new Map<string, number>()
+  for (let triangle = 0; triangle < positions.length; triangle += 9) {
+    const corners = [0, 1, 2].map((vertex) => id(triangle + vertex * 3))
+    for (let side = 0; side < 3; side++) {
+      const key = [corners[side]!, corners[(side + 1) % 3]!].sort((a, b) => a - b).join()
+      edges.set(key, (edges.get(key) ?? 0) + 1)
+    }
+  }
+  const degrees = vertices.map(() => 0)
+  for (const [key, count] of edges) {
+    if (count !== 1) continue
+    for (const vertex of key.split(',')) degrees[Number(vertex)]!++
+  }
+  return degrees.filter((degree) => degree > 0)
+}
+
+describe('sliceCap on deformed neighbours', () => {
+  it.each([
+    [
+      'two prisms',
+      [
+        PRISM_A,
+        [
+          [1, 1, 0],
+          [1, 0, 0],
+          [2, 0.5, 0],
+          [1, 1, 1],
+          [1, 0, 1],
+          [2, 0.5, 1],
+        ],
+      ],
+      [1, 0.5, 0.45],
+      [0.2, 0.1, 1],
+    ],
+    [
+      'a prism and a pyramid',
+      [
+        PRISM_A,
+        [
+          [0, 0, 0],
+          [1, 0, 0],
+          [1, 0, 1],
+          [0, 0, 1],
+          [0.5, -0.8, 0.5],
+        ],
+      ],
+      [0.5, 0, 0.45],
+      [0.2, 0.1, 1],
+    ],
+    [
+      'a prism and a tetrahedron',
+      [
+        PRISM_A,
+        [
+          [0, 0, 0],
+          [1, 0, 0],
+          [1, 1, 0],
+          [0.8, 0.4, -1],
+        ],
+      ],
+      [0.7, 0.3, 0],
+      [1, 0.3, 0.2],
+    ],
+  ])('closes the cap between %s', (_, cells, origin, normal) => {
+    const degrees = openEdgeDegrees(twistedCap(cells, origin, normal))
+    expect(degrees.length).toBeGreaterThan(3)
+    expect(degrees.filter((degree) => degree !== 2)).toEqual([])
+  })
+})

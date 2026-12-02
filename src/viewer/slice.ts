@@ -1,12 +1,16 @@
 const TET10_TETS = [
   0, 4, 6, 7, 4, 1, 5, 8, 6, 5, 2, 9, 7, 8, 9, 3, 4, 5, 6, 9, 4, 6, 7, 9, 4, 7, 8, 9, 4, 8, 5, 9,
 ]
-const PYRAMID_TETS = [0, 1, 2, 4, 5, 6, 13, 9, 10, 11, 0, 2, 3, 4, 13, 7, 8, 9, 11, 12]
+const PYRAMID_TETS = [
+  0, 5, 13, 9, 0, 13, 8, 9, 1, 6, 13, 10, 1, 13, 5, 10, 2, 7, 13, 11, 2, 13, 6, 11, 3, 8, 13, 12, 3,
+  13, 7, 12, 9, 10, 11, 4, 9, 11, 12, 4, 9, 10, 11, 13, 9, 11, 12, 13, 5, 9, 10, 13, 6, 10, 11, 13,
+  7, 11, 12, 13, 8, 12, 9, 13,
+]
 const PYRAMID_BASE_CENTRE = [-0.25, -0.25, -0.25, -0.25, 0, 0.5, 0.5, 0.5, 0.5, 0, 0, 0, 0]
 const PRISM_TETS = [0, 1, 2, 5, 0, 1, 5, 4, 0, 4, 5, 3]
 const PRISM_REFINEMENT = [
-  0, 6, 8, 12, 15, 17, 6, 1, 7, 15, 13, 16, 8, 7, 2, 17, 16, 14, 6, 7, 8, 15, 16, 17, 12, 15, 17, 3,
-  9, 11, 15, 13, 16, 9, 4, 10, 17, 16, 14, 11, 10, 5, 15, 16, 17, 9, 10, 11,
+  0, 6, 8, 12, 15, 17, 1, 6, 7, 13, 15, 16, 2, 7, 8, 14, 16, 17, 6, 7, 8, 15, 16, 17, 3, 11, 9, 12,
+  17, 15, 4, 10, 9, 13, 16, 15, 5, 11, 10, 14, 17, 16, 15, 16, 17, 9, 10, 11,
 ]
 
 function penta15Values(xi: number, eta: number, z: number): number[] {
@@ -181,12 +185,9 @@ export function sliceCap(
         centre[axis] = centre[axis]! + PYRAMID_BASE_CENTRE[local]! * points[local]![axis]!
       cellValues[13] = cellValues[13]! + PYRAMID_BASE_CENTRE[local]! * cellValues[local]!
     }
-    for (let quadraticTet = 0; quadraticTet < PYRAMID_TETS.length; quadraticTet += 10) {
-      for (let subTet = 0; subTet < TET10_TETS.length; subTet += 4) {
-        for (let corner = 0; corner < 4; corner++)
-          corners[corner] = PYRAMID_TETS[quadraticTet + TET10_TETS[subTet + corner]!]!
-        cutTet()
-      }
+    for (let tet = 0; tet < PYRAMID_TETS.length; tet += 4) {
+      for (let corner = 0; corner < 4; corner++) corners[corner] = PYRAMID_TETS[tet + corner]!
+      cutTet()
     }
   }
 
