@@ -117,7 +117,7 @@ it('copies highlights and uploads fixed, resting and load state bits', async () 
   expect(request).toHaveBeenCalledOnce()
 })
 
-it('pads the localized load mask upload and sets the radius uniform', async () => {
+async function zoneViewer() {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', vi.fn<() => void>())
   const { Viewer } = await import('./viewer')
@@ -131,7 +131,6 @@ it('pads the localized load mask upload and sets the radius uniform', async () =
     texSubImage2D: vi.fn<(...args: unknown[]) => void>(),
     pixelStorei: noop,
     uniform1i: vi.fn<(...args: unknown[]) => void>(),
-    uniform1f: vi.fn<(...args: unknown[]) => void>(),
   }
   const viewer = Object.assign(Object.create(Viewer.prototype), {
     gl,
@@ -142,35 +141,70 @@ it('pads the localized load mask upload and sets the radius uniform', async () =
       indices: new Uint32Array([0, 1, 2, 3, 4, 5, 6, 7, 8]),
       edgePositions: new Float32Array([0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0]),
       edgeIds: new Uint32Array([0, 0, 0, 0]),
-      vertexPositions: new Float32Array(),
+      triangleFace: new Uint32Array([0, 0, 0]),
+      vertexPositions: new Float32Array([0, 0, 0]),
     },
-    highlight: [{ type: 'edge', id: 0, color: 'load' }],
+    supports: [],
+    loads: [],
+    highlight: [],
     loadMaskSize: [1, 1],
     loadSegmentsSize: [1, 1],
     request: noop,
   }) as InstanceType<typeof Viewer>
+  return { viewer, gl }
+}
 
-  viewer['updateLoadRegion'](0.2)
-  viewer['updateLoadRegion'](0.4)
+it('pads the selected zone upload and stores the radius per segment', async () => {
+  const { viewer, gl } = await zoneViewer()
+
+  viewer.setHighlight([{ type: 'edge', id: 0, color: 'load' }], '', 0.2)
+  viewer.setHighlight([{ type: 'edge', id: 0, color: 'load' }], '', 0.4)
 
   expect(gl.createTexture).toHaveBeenCalledTimes(2)
   expect(gl.texStorage2D).toHaveBeenCalledTimes(2)
-  expect(gl.texSubImage2D).toHaveBeenCalledTimes(3)
+  expect(gl.texSubImage2D).toHaveBeenCalledTimes(4)
   expect(gl.texStorage2D.mock.calls[0]!.slice(-2)).toEqual([2, 2])
   const maskUpload = gl.texSubImage2D.mock.calls[2]!
   expect(maskUpload[maskUpload.length - 1]).toEqual(new Uint8Array([1, 1, 1, 0]))
-  const segmentUpload = gl.texSubImage2D.mock.calls[1]!
+  const segmentUpload = gl.texSubImage2D.mock.calls[3]!
   expect(segmentUpload[segmentUpload.length - 1]).toEqual(
-    new Float32Array([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0]),
+    new Float32Array([0, 0, 0, 0.4, 1, 0, 0, 1, 1, 0, 0, 0.4, 1, 1, 0, 1]),
   )
   const uniforms = {
     uLoadRegionOn: {},
     uLoadSegmentCount: {},
-    uLoadRadius: {},
   } as unknown as Record<string, WebGLUniformLocation>
   viewer['loadRegionUniforms'](uniforms, true)
-  expect(gl.uniform1f).toHaveBeenCalledWith(uniforms.uLoadRadius, 0.4)
   expect(gl.uniform1i).toHaveBeenCalledWith(uniforms.uLoadSegmentCount, 2)
+})
+
+it('keeps every applied zone with its radius and kind when nothing is selected', async () => {
+  const { viewer, gl } = await zoneViewer()
+  Object.assign(viewer, {
+    supports: [
+      { id: 1, kind: 'fixed', target: { type: 'edge', ids: [0] }, radius: 0.2 },
+      { id: 2, kind: 'rests', target: { type: 'vertex', ids: [0] }, radius: 0.3 },
+      { id: 3, kind: 'fixed', target: { type: 'face', ids: [0] } },
+    ],
+    loads: [{ id: 4, kind: 'force', target: { type: 'edge', ids: [0] }, radius: 0.5, unit: 'N' }],
+  })
+
+  viewer['updateLoadRegion']()
+
+  const [mask, segments] = gl.texSubImage2D.mock.calls.map((call) => call[call.length - 1])
+  expect(mask).toEqual(new Uint8Array([14, 14, 14, 0]))
+  expect(Array.from(segments as Float32Array).slice(0, 40)).toEqual(
+    [
+      [0, 0, 0, 0.2, 1, 0, 0, 2],
+      [1, 0, 0, 0.2, 1, 1, 0, 2],
+      [0, 0, 0, 0.3, 0, 0, 0, 4],
+      [0, 0, 0, 0.5, 1, 0, 0, 8],
+      [1, 0, 0, 0.5, 1, 1, 0, 8],
+    ]
+      .flat()
+      .map(Math.fround),
+  )
+  expect(viewer['loadSegmentCount']).toBe(5)
 })
 
 it('fits the plate preview to the part with a margin and follows new part bounds', async () => {

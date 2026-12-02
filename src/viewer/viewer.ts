@@ -339,8 +339,9 @@ export class Viewer {
   private loadSegmentsTexture?: WebGLTexture
   private loadSegmentsSize: [number, number] = [1, 1]
   private loadSegmentCount = 0
-  private loadTargetKey = ''
-  private loadRadius = 0
+  private zoneRadius = 0
+  private zoneClip = false
+  private appliedZones?: { mesh: PartMesh; mask: Uint8Array; segments: number[] }
   private box?: [number[], number[]]
   private boxLines?: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer }
   private frame = 0
@@ -487,6 +488,7 @@ export class Viewer {
     this.options.onHighlightMove?.(null)
     this.selected = { type: 'face', ids: [] }
     this.updateEntityState()
+    this.updateLoadRegion()
     this.partBox = this.options.plate
       ? bounds(mesh.positions)
       : usageBounds(mesh.positions, this.rotation)
@@ -841,6 +843,7 @@ export class Viewer {
     if (!this.sourceMesh) return
     this.uploadVertices()
     this.updateEntityState()
+    this.updateLoadRegion()
     this.updateArrows()
     this.request()
   }
@@ -932,41 +935,77 @@ export class Viewer {
   setHighlight(highlight: EntityHighlight[], text?: string, loadRadius?: number, clip = false) {
     this.highlight = highlight.map((target) => ({ ...target }))
     this.highlightText = text ?? ''
+    this.zoneRadius = loadRadius ?? 0
+    this.zoneClip = clip
     this.options?.onHighlightMove?.(null)
     this.updateEntityState()
-    this.updateLoadRegion(loadRadius, clip)
+    this.updateLoadRegion()
   }
 
-  private updateLoadRegion(radius?: number, clip = false) {
+  /** Mask bits and segment kinds: 1 selected, 2 fixed, 4 rests or lift, 8 load. */
+  private updateLoadRegion() {
     this.loadSegmentCount = 0
-    this.loadRadius = radius ?? 0
-    const first = this.highlight[0]
-    if (
-      !this.partMesh ||
-      !first ||
-      first.type === 'face' ||
-      !first.color ||
-      !(radius && Number.isFinite(radius))
-    )
-      return
-    const region = localizedLoadRegion(this.partMesh, {
-      type: first.type,
-      ids: this.highlight.map(({ id }) => id),
-      radius,
-      clip,
-    })
-    if (!region.segments.length) return
-    this.loadSegmentCount = region.segments.length / 6
-    const targetKey = `${first.type}:${this.highlight.map(({ id }) => id).join(',')}`
-    const targetChanged = targetKey !== this.loadTargetKey
-    this.loadTargetKey = targetKey
+    const mesh = this.partMesh
+    if (!mesh) return
+    const add = (
+      mask: Uint8Array,
+      segments: number[],
+      { type, ids }: EntitySelection,
+      radius: number,
+      kind: number,
+    ) => {
+      if (type === 'face' || !(radius > 0 && Number.isFinite(radius))) return
+      const region = localizedLoadRegion(mesh, {
+        type,
+        ids,
+        radius,
+        clip: kind === 4 || (kind === 1 && this.zoneClip),
+      })
+      for (let triangle = 0; triangle < region.mask.length; triangle++)
+        if (region.mask[triangle]) mask[triangle] = mask[triangle]! | kind
+      for (let offset = 0; offset + 5 < region.segments.length; offset += 6)
+        segments.push(
+          ...region.segments.subarray(offset, offset + 3),
+          radius,
+          ...region.segments.subarray(offset + 3, offset + 6),
+          kind,
+        )
+    }
+    if (this.appliedZones?.mesh !== mesh) {
+      const mask = new Uint8Array(mesh.indices.length / 3)
+      const segments: number[] = []
+      for (const item of [...this.supports, ...this.loads])
+        if ('radius' in item)
+          add(
+            mask,
+            segments,
+            item.target,
+            item.radius ?? 0,
+            item.kind === 'fixed' ? 2 : item.kind === 'force' ? 8 : 4,
+          )
+      this.appliedZones = { mesh, mask, segments }
+    }
     const gl = this.gl
     const maxSize = gl.getParameter(GL.MAX_TEXTURE_SIZE) as number
     const size = (count: number): [number, number] => {
       const width = Math.max(1, Math.min(count, maxSize))
       return [width, Math.max(1, Math.ceil(count / width))]
     }
-    const maskSize = size(region.mask.length)
+    const maskSize = size(this.appliedZones.mask.length)
+    const mask = new Uint8Array(maskSize[0] * maskSize[1])
+    mask.set(this.appliedZones.mask)
+    const segments = [...this.appliedZones.segments]
+    const first = this.highlight[0]
+    if (first?.color)
+      add(
+        mask,
+        segments,
+        { type: first.type, ids: this.highlight.map(({ id }) => id) },
+        this.zoneRadius,
+        1,
+      )
+    if (!segments.length) return
+    this.loadSegmentCount = segments.length / 8
     if (
       !this.loadMaskTexture ||
       maskSize.some((value, axis) => value !== this.loadMaskSize[axis])
@@ -979,54 +1018,44 @@ export class Viewer {
       gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.NEAREST)
       gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.NEAREST)
     }
-    const maskLength = maskSize[0] * maskSize[1]
-    let mask = region.mask
-    if (mask.length !== maskLength) {
-      mask = new Uint8Array(maskLength)
-      mask.set(region.mask)
-    }
     gl.bindTexture(GL.TEXTURE_2D, this.loadMaskTexture)
     gl.pixelStorei(GL.UNPACK_ALIGNMENT, 1)
     gl.texSubImage2D(GL.TEXTURE_2D, 0, 0, 0, ...maskSize, GL.RED_INTEGER, GL.UNSIGNED_BYTE, mask)
     gl.pixelStorei(GL.UNPACK_ALIGNMENT, 4)
 
-    if (targetChanged || !this.loadSegmentsTexture) {
-      const segmentsSize = size(region.segments.length / 3)
-      if (
-        !this.loadSegmentsTexture ||
-        segmentsSize.some((value, axis) => value !== this.loadSegmentsSize[axis])
-      ) {
-        gl.deleteTexture(this.loadSegmentsTexture ?? null)
-        this.loadSegmentsTexture = gl.createTexture()
-        this.loadSegmentsSize = segmentsSize
-        gl.bindTexture(GL.TEXTURE_2D, this.loadSegmentsTexture)
-        gl.texStorage2D(GL.TEXTURE_2D, 1, GL.RGBA32F, ...segmentsSize)
-        gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.NEAREST)
-        gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.NEAREST)
-      }
-      const data = new Float32Array(segmentsSize[0] * segmentsSize[1] * 4)
-      for (let segment = 0; segment < this.loadSegmentCount; segment++) {
-        data.set(region.segments.subarray(segment * 6, segment * 6 + 3), segment * 8)
-        data.set(region.segments.subarray(segment * 6 + 3, segment * 6 + 6), segment * 8 + 4)
-      }
+    const segmentsSize = size(segments.length / 4)
+    if (
+      !this.loadSegmentsTexture ||
+      segmentsSize.some((value, axis) => value !== this.loadSegmentsSize[axis])
+    ) {
+      gl.deleteTexture(this.loadSegmentsTexture ?? null)
+      this.loadSegmentsTexture = gl.createTexture()
+      this.loadSegmentsSize = segmentsSize
       gl.bindTexture(GL.TEXTURE_2D, this.loadSegmentsTexture)
-      gl.texSubImage2D(GL.TEXTURE_2D, 0, 0, 0, ...segmentsSize, GL.RGBA, GL.FLOAT, data)
+      gl.texStorage2D(GL.TEXTURE_2D, 1, GL.RGBA32F, ...segmentsSize)
+      gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.NEAREST)
+      gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.NEAREST)
     }
+    const data = new Float32Array(segmentsSize[0] * segmentsSize[1] * 4)
+    data.set(segments)
+    gl.bindTexture(GL.TEXTURE_2D, this.loadSegmentsTexture)
+    gl.texSubImage2D(GL.TEXTURE_2D, 0, 0, 0, ...segmentsSize, GL.RGBA, GL.FLOAT, data)
     this.request()
   }
 
   private loadRegionUniforms(u: Record<string, WebGLUniformLocation>, on: boolean) {
     this.gl.uniform1i(u.uLoadRegionOn!, on ? 1 : 0)
     this.gl.uniform1i(u.uLoadSegmentCount!, this.loadSegmentCount)
-    this.gl.uniform1f(u.uLoadRadius!, this.loadRadius)
   }
 
   setSupportsAndLoads(supports: Support[], loads: Load[], rotation: Rotation, unit: Unit) {
     this.supports = supports
     this.loads = loads
     this.unit = unit
+    this.appliedZones = undefined
     this.setRotation(rotation)
     this.updateEntityState()
+    this.updateLoadRegion()
     this.request()
   }
 
@@ -1883,7 +1912,7 @@ export class Viewer {
     this.gl.deleteTexture(this.loadSegmentsTexture ?? null)
     this.loadSegmentsTexture = undefined
     this.loadSegmentCount = 0
-    this.loadTargetKey = ''
+    this.appliedZones = undefined
     this.mesh = undefined
   }
 

@@ -577,6 +577,58 @@ for (const kind of ['fixed', 'rests', 'lift'] as const) {
   }
 }
 
+it('spreads support glyphs over the zone of a picked point', () => {
+  const corners = [
+    [0, 0, 0, 10, 0, 0, 10, 10, 0],
+    [0, 0, 0, 10, 10, 0, 0, 10, 0],
+    [0, 0, 0, 0, 10, 0, 0, 10, 10],
+    [0, 0, 0, 0, 10, 10, 0, 0, 10],
+  ]
+  const mesh: PartMesh = {
+    positions: new Float32Array(corners.flat()),
+    normals: new Float32Array(
+      [0, 1, 2, 3].flatMap((t) => [0, 1, 2].flatMap(() => (t < 2 ? [0, 0, 1] : [1, 0, 0]))),
+    ),
+    indices: Uint32Array.from({ length: 12 }, (_, i) => i),
+    faceIds: new Uint32Array(12),
+    edgePositions: new Float32Array(),
+    edgeIds: new Uint32Array(),
+    triangleFace: new Uint32Array([0, 0, 1, 1]),
+    vertexPositions: new Float32Array([2, 5, 0]),
+    faceCount: 2,
+    edgeCount: 0,
+  }
+  const tips = (kind: 'fixed' | 'rests', radius?: number) => {
+    const count = kind === 'fixed' ? 6 : 19
+    const data = supportGlyphs(
+      [{ id: 1, kind, target: { type: 'vertex', ids: [0] }, radius }],
+      mesh,
+      20,
+    )
+    return Array.from({ length: data.length / (count * 6) }, (_, glyph) => {
+      const offset = glyph * count * 6
+      return {
+        tip: Array.from(data.slice(offset, offset + 3)),
+        left: Array.from(data.slice(offset + 3, offset + 6)),
+      }
+    })
+  }
+
+  const rests = tips('rests', 4)
+  expect(rests.length).toBeGreaterThan(4)
+  expect(rests.length).toBeLessThanOrEqual(16)
+  for (const { tip, left } of rests) {
+    expect(Math.hypot(tip[0]! - 2, tip[1]! - 5, tip[2]!)).toBeLessThanOrEqual(4)
+    expect(tip[2]).toBeCloseTo(0)
+    expect(Math.abs(left[2]!)).toBeCloseTo(20 * 0.16 * 0.4)
+  }
+  const fixed = tips('fixed', 4)
+  expect(fixed.some(({ tip }) => Math.abs(tip[0]!) < 1e-6 && tip[2]! > 0)).toBe(true)
+  for (const { tip } of fixed)
+    expect(Math.hypot(tip[0]! - 2, tip[1]! - 5, tip[2]!)).toBeLessThanOrEqual(4)
+  expect(tips('rests')).toEqual([{ tip: [2, 5, 0], left: expect.any(Array) }])
+})
+
 it('uses joint face samples for support glyphs and spreads load arrows over the faces', () => {
   const mesh: PartMesh = {
     positions: new Float32Array([

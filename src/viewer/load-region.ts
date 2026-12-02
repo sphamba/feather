@@ -134,10 +134,20 @@ function segmentPairs(segments: ArrayLike<number>): [Vector, Vector][] {
   return pairs
 }
 
-export function localizedLoadRegion(
-  mesh: PartMesh,
-  target: LocalizedTarget,
-): { mask: Uint8Array; segments: Float32Array } {
+type Region = { mask: Uint8Array; segments: Float32Array }
+const regionCache = new WeakMap<PartMesh, Map<string, Region>>()
+
+/** Cached per mesh. Callers must not change the returned arrays. */
+export function localizedLoadRegion(mesh: PartMesh, target: LocalizedTarget): Region {
+  let cache = regionCache.get(mesh)
+  if (!cache) regionCache.set(mesh, (cache = new Map()))
+  const key = `${target.type}:${target.ids.join(',')}:${target.radius}:${!!target.clip}`
+  let region = cache.get(key)
+  if (!region) cache.set(key, (region = computeRegion(mesh, target)))
+  return region
+}
+
+function computeRegion(mesh: PartMesh, target: LocalizedTarget): Region {
   const triangleCount = mesh.indices.length / 3
   const mask = new Uint8Array(triangleCount)
   if (target.type === 'vertex' && target.ids.length > 1) {

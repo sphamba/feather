@@ -29,7 +29,6 @@ uniform highp usampler2D uLoadMask;
 uniform sampler2D uLoadSegments;
 uniform bool uLoadRegionOn;
 uniform int uLoadSegmentCount;
-uniform float uLoadRadius;
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 normal;
 
@@ -58,21 +57,24 @@ vec3 layerNormal(vec3 n) {
   return normalize(mix(tilted, n, fade));
 }
 
-bool insideLoadRegion() {
+uint loadRegionKinds() {
   ivec2 size = textureSize(uLoadMask, 0);
   ivec2 coord = ivec2(int(vTriangleId) % size.x, int(vTriangleId) / size.x);
   uint mask = texelFetch(uLoadMask, coord, 0).r;
-  if (mask == 0u) return false;
+  if (uXray) mask &= 1u;
+  uint kinds = 0u;
+  if (mask == 0u) return kinds;
   ivec2 segmentSize = textureSize(uLoadSegments, 0);
-  float radiusSquared = uLoadRadius * uLoadRadius;
   for (int i = 0; i < uLoadSegmentCount; i++) {
     ivec2 aCoord = ivec2((2 * i) % segmentSize.x, (2 * i) / segmentSize.x);
     ivec2 bCoord = ivec2((2 * i + 1) % segmentSize.x, (2 * i + 1) / segmentSize.x);
-    vec3 a = texelFetch(uLoadSegments, aCoord, 0).xyz;
-    vec3 b = texelFetch(uLoadSegments, bCoord, 0).xyz;
-    if (segmentDistanceSquared(vPosition, a, b) <= radiusSquared) return true;
+    vec4 b = texelFetch(uLoadSegments, bCoord, 0);
+    uint kind = uint(b.w);
+    if ((mask & kind & ~kinds) == 0u) continue;
+    vec4 a = texelFetch(uLoadSegments, aCoord, 0);
+    if (segmentDistanceSquared(vPosition, a.xyz, b.xyz) <= a.w * a.w) kinds |= kind;
   }
-  return false;
+  return kinds;
 }
 
 void main() {
@@ -104,8 +106,8 @@ void main() {
   uint state = uPlate || uCap ? 0u : texelFetch(uEntityState, coord, 0).r;
   uint baseState = state & 7u;
   bool supportHighlight = (state & 40u) != 0u;
-  bool loadRegion = uLoadRegionOn && !uPlate && !uCap && insideLoadRegion();
-  bool loadHighlight = (state & 16u) != 0u || loadRegion;
+  uint zone = uLoadRegionOn && !uPlate && !uCap ? loadRegionKinds() : 0u;
+  bool loadHighlight = (state & 16u) != 0u || (zone & 1u) != 0u;
   if (uXray && baseState != 1u && baseState != 2u && !supportHighlight && !loadHighlight)
     discard;
   vec3 tint = loadHighlight ? vec3(0.95, 0.45, 0.12)
@@ -114,8 +116,11 @@ void main() {
     : baseState == 3u ? vec3(0.118, 0.620, 0.416)
     : baseState == 4u ? vec3(0.890, 0.659, 0.106)
     : baseState == 5u ? vec3(0.55, 0.35, 0.85)
-    : vec3(0.2, 0.65, 0.95);
-  vec3 shaded = baseState == 0u && !loadRegion ? base : mix(base, tint, 0.45);
+    : baseState == 1u ? vec3(0.2, 0.65, 0.95)
+    : (zone & 2u) != 0u ? vec3(0.118, 0.620, 0.416)
+    : (zone & 4u) != 0u ? vec3(0.890, 0.659, 0.106)
+    : vec3(0.95, 0.45, 0.12);
+  vec3 shaded = baseState == 0u && zone == 0u ? base : mix(base, tint, 0.45);
   float opacity = uXray ? 0.35 : 1.0;
   color = vec4((uXray ? tint : shaded) * opacity, opacity);
   normal = vec4(n * 0.5 + 0.5, 1.0);

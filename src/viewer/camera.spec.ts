@@ -121,6 +121,7 @@ it('preserves the camera for simplified surfaces and fits new parts', async () =
     freeVolumeMesh: vi.fn<() => void>(),
     freeMesh: vi.fn<() => void>(),
     updateEntityState: vi.fn<() => void>(),
+    updateLoadRegion: vi.fn<() => void>(),
     updateArrows: vi.fn<() => void>(),
     fit,
   }) as InstanceType<typeof Viewer>

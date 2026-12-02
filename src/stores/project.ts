@@ -459,14 +459,18 @@ export function updateSafety(
 const ARROW_CAP = 16
 const arrowSampleCache = new WeakMap<PartMesh, Map<string, ReturnType<typeof regionSamples>>>()
 
-function loadSamples(load: Load, mesh: PartMesh, spacing: number) {
-  const { type, ids } = load.target
-  const radius = load.kind === 'force' && type !== 'face' ? load.radius : undefined
+function targetSamples(
+  { type, ids }: SupportTarget,
+  radius: number | undefined,
+  clip: boolean,
+  mesh: PartMesh,
+  spacing: number,
+) {
   if (type !== 'face' && !(radius && Number.isFinite(radius)))
     return { samples: [], area: 0, normal: [0, 0, 0] }
   let cache = arrowSampleCache.get(mesh)
   if (!cache) arrowSampleCache.set(mesh, (cache = new Map()))
-  const key = `${type}:${ids.join(',')}:${radius}:${spacing}`
+  const key = `${type}:${ids.join(',')}:${radius}:${clip}:${spacing}`
   const cached = cache.get(key)
   if (cached) return cached
   let triangles: number[]
@@ -475,7 +479,7 @@ function loadSamples(load: Load, mesh: PartMesh, spacing: number) {
     const targetIds = new Set(ids)
     triangles = [...mesh.triangleFace.keys()].filter((t) => targetIds.has(mesh.triangleFace[t]!))
   } else {
-    const { mask, segments } = localizedLoadRegion(mesh, { type, ids, radius: radius! })
+    const { mask, segments } = localizedLoadRegion(mesh, { type, ids, radius: radius!, clip })
     triangles = [...mask.keys()].filter((t) => mask[t])
     region = { segments, radius: radius! }
   }
@@ -498,7 +502,17 @@ export function loadArrows(
     inward: boolean
   }[] = []
   for (const load of loads) {
-    const { samples: selected, area, normal } = loadSamples(load, mesh, radius * 0.05)
+    const {
+      samples: selected,
+      area,
+      normal,
+    } = targetSamples(
+      load.target,
+      load.kind === 'force' && load.target.type !== 'face' ? load.radius : undefined,
+      false,
+      mesh,
+      radius * 0.05,
+    )
     if (load.kind === 'force') {
       const resultant = loadResultant(load, null, rotation, unit)
       const magnitude = Math.hypot(...resultant)
@@ -567,7 +581,20 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
   const samples: (Pick<FaceSample, 'position' | 'normal'> & { kind: SupportKind })[] = []
   for (const support of supports) {
     const ids = new Set(support.target.ids)
-    if (support.target.type === 'face') {
+    const zone =
+      support.target.type !== 'face' && support.radius! > 0
+        ? targetSamples(
+            support.target,
+            support.radius,
+            support.kind !== 'fixed',
+            mesh,
+            radius * 0.05,
+          ).samples
+        : []
+    if (zone.length) {
+      for (const { position, normal } of zone)
+        samples.push({ position: position as Vector, normal: normal as Vector, kind: support.kind })
+    } else if (support.target.type === 'face') {
       samples.push(
         ...faceSamples(mesh, support.target.ids).map((sample) => ({
           ...sample,
