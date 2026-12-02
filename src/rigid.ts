@@ -1,4 +1,6 @@
+import type { PartMesh } from '@/mesh'
 import { identityRotation, partToUsage, type Rotation } from '@/orientation'
+import { localizedLoadRegion, surfaceNormal } from '@/viewer/load-region'
 
 export type Vector3 = [number, number, number]
 
@@ -9,11 +11,14 @@ export interface RigidMesh {
   edgePositions: ArrayLike<number>
   edgeIds: ArrayLike<number>
   vertexPositions: ArrayLike<number>
+  indices?: ArrayLike<number>
+  triangleFace?: ArrayLike<number>
 }
 
 export interface RigidSupport {
   kind: 'fixed' | 'rests' | 'lift'
   target: { type: 'face' | 'edge' | 'vertex'; ids: number[] }
+  radius?: number
 }
 
 export interface RigidBodyResult {
@@ -32,6 +37,49 @@ const DIRECTIONS: Vector3[] = [
 function point(values: ArrayLike<number>, offset: number): Vector3 | null {
   const p = [values[offset], values[offset + 1], values[offset + 2]]
   return p.every(Number.isFinite) ? (p as Vector3) : null
+}
+
+const regionCache = new WeakMap<object, Map<string, number[]>>()
+
+/** Points and normals (6 values each) of the surface that a support on edges or points holds. */
+function regionPoints(mesh: RigidMesh, { kind, target, radius = 0 }: RigidSupport) {
+  if (!mesh.indices || target.type === 'face' || (kind === 'fixed' && !(radius > 0))) return null
+  const part = mesh as PartMesh
+  const located =
+    target.type === 'vertex'
+      ? target.ids.flatMap((id) => point(mesh.vertexPositions, id * 3) ?? [])
+      : []
+  let cache = regionCache.get(mesh.indices)
+  if (!cache) regionCache.set(mesh.indices, (cache = new Map()))
+  const key = `${kind === 'fixed'}:${target.type}:${target.ids}:${radius}:${located}`
+  const cached = cache.get(key)
+  if (cached) return cached
+  const values: number[] = []
+  if (radius > 0) {
+    const { mask } = localizedLoadRegion(part, {
+      type: target.type,
+      ids: target.ids,
+      radius,
+      clip: kind !== 'fixed',
+    })
+    const corners = new Set<number>()
+    mask.forEach((inside, triangle) => {
+      if (inside)
+        for (let local = 0; local < 3; local++) corners.add(part.indices[triangle * 3 + local]!)
+    })
+    for (const index of corners) {
+      const p = point(part.positions, index * 3)
+      const normal = point(part.normals, index * 3)
+      if (p && normal) values.push(...p, ...normal)
+    }
+  }
+  if (!values.length && kind !== 'fixed')
+    for (let offset = 0; offset + 2 < located.length; offset += 3) {
+      const p = located.slice(offset, offset + 3)
+      values.push(...p, ...surfaceNormal(part, p))
+    }
+  cache.set(key, values)
+  return values
 }
 
 function addRow(rows: number[][], p: Vector3, direction: Vector3, center: Vector3, scale: number) {
@@ -131,6 +179,16 @@ export function checkRigidBody(
 
   for (const support of supports) {
     const { kind, target } = support
+    const region = regionPoints(mesh, support)
+    if (region?.length) {
+      for (let offset = 0; offset + 5 < region.length; offset += 6) {
+        const p = point(region, offset)
+        if (!p) continue
+        if (kind === 'fixed') for (const d of DIRECTIONS) addRow(rows, p, d, center, scale)
+        else addRow(rows, p, point(region, offset + 3) ?? [0, 0, 0], center, scale)
+      }
+      continue
+    }
     const ids = new Set(target.ids)
     if (target.type === 'vertex') {
       if (kind !== 'fixed') continue

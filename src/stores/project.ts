@@ -983,6 +983,15 @@ export const useProjectStore = defineStore('project', () => {
     return total
   })
 
+  const rigidMesh = computed(() =>
+    part.value && points.value.length
+      ? {
+          ...part.value.mesh,
+          vertexPositions: new Float32Array([...part.value.mesh.vertexPositions, ...points.value]),
+        }
+      : part.value?.mesh,
+  )
+
   const supportChecks = computed(() => {
     const itemChecks = [...supports.value, ...loads.value].map((item) => {
       const problem = validateSupportOrLoad(
@@ -994,17 +1003,8 @@ export const useProjectStore = defineStore('project', () => {
         : `${LOAD_KINDS[item.kind].label} load`
       return { ok: !problem, text: problem ? `${name}: ${problem}` : `${name} is valid.` }
     })
-    const rigid = part.value
-      ? checkRigidBody(
-          points.value.length
-            ? {
-                ...part.value.mesh,
-                vertexPositions: [...part.value.mesh.vertexPositions, ...points.value],
-              }
-            : part.value.mesh,
-          supports.value,
-          rotation.value,
-        )
+    const rigid = rigidMesh.value
+      ? checkRigidBody(rigidMesh.value, supports.value, rotation.value)
       : null
     const fixedFaces = new Set(
       supports.value
