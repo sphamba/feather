@@ -1571,6 +1571,69 @@ it('sends picked surface points as point loads and fixed points', async () => {
     expect(input.loadValues[index]).toBeCloseTo(value)
 })
 
+it('orients support glyphs on a picked point with the surface normal there', () => {
+  const mesh: PartMesh = {
+    positions: new Float32Array([0, 0, 0, 0, 1, 0, 0, 0, 1, 5, 5, 0, 6, 5, 0, 5, 6, 0]),
+    normals: new Float32Array([1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: Uint32Array.from({ length: 6 }, (_, i) => i),
+    faceIds: new Uint32Array(),
+    edgePositions: new Float32Array(),
+    edgeIds: new Uint32Array(),
+    triangleFace: new Uint32Array([0, 1]),
+    vertexPositions: new Float32Array([0, 0.25, 0.25]),
+    faceCount: 2,
+    edgeCount: 0,
+  }
+  const support: Support = { id: 1, kind: 'fixed', target: { type: 'vertex', ids: [0] } }
+  const glyphs = supportGlyphs([support], mesh, 10)
+
+  expect(Array.from(glyphs.slice(0, 3))).toEqual([0, 0.25, 0.25])
+  expect(glyphs[3]).toBeCloseTo(0.64)
+  expect(glyphs[4]).toBeCloseTo(0.25 - 0.32)
+  expect(glyphs[5]).toBeCloseTo(0.25)
+})
+
+it('selects a picked point and removes points that are not selected or used', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const base = p.part!.mesh.vertexPositions.length / 3
+  p.pickingPoint = true
+  p.addPoint([1, 2, 3])
+  expect(p.pickingPoint).toBe(false)
+  expect(p.selection).toEqual({ type: 'vertex', ids: [base] })
+
+  p.select(null)
+  await nextTick()
+  expect(p.points).toEqual([])
+
+  p.addPoint([1, 2, 3])
+  p.addPoint([4, 5, 6], true)
+  p.addPoint([7, 8, 9], true)
+  p.addSupport('fixed', { type: 'vertex', ids: [base + 2] })
+  p.addLoad('force', { type: 'vertex', ids: [base + 1, 0] })
+  await nextTick()
+  expect(p.points).toEqual([4, 5, 6, 7, 8, 9])
+  expect(p.supports[0]!.target.ids).toEqual([base + 1])
+  expect(p.loads[0]!.target.ids).toEqual([base, 0])
+
+  p.removeLoad(p.loads[0]!.id)
+  await nextTick()
+  expect(p.points).toEqual([7, 8, 9])
+  expect(p.supports[0]!.target.ids).toEqual([base])
+
+  p.addPoint([1, 1, 1])
+  p.updateSupport(p.supports[0]!.id, { target: { type: 'vertex', ids: [base + 1] } })
+  await nextTick()
+  expect(p.points).toEqual([1, 1, 1])
+  expect(p.selection).toEqual({ type: 'vertex', ids: [base] })
+  expect(p.supports[0]!.target.ids).toEqual([base])
+
+  p.select(null)
+  p.removeSupport(p.supports[0]!.id)
+  await nextTick()
+  expect(p.points).toEqual([])
+})
+
 it('keeps mesh warnings non-blocking through a solve', async () => {
   const p = await readyForSolve()
   core.solvePart.mockResolvedValue(solution())

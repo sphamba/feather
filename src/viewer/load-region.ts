@@ -321,3 +321,31 @@ export function rayHit(
     ? origin.map((value, axis) => value + nearest * direction[axis]!)
     : null
 }
+
+export function surfaceNormal(mesh: PartMesh, position: Vector): Vector {
+  const corner = (data: Float32Array, index: number) =>
+    [0, 1, 2].map((axis) => data[index * 3 + axis]!)
+  let normal = [0, 0, 1]
+  let nearest = Infinity
+  for (let triangle = 0; triangle + 2 < mesh.indices.length; triangle += 3) {
+    const ids = [0, 1, 2].map((local) => mesh.indices[triangle + local]!)
+    const [a, b, c] = ids.map((id) => corner(mesh.positions, id)) as [Vector, Vector, Vector]
+    const ab = sub(b, a)
+    const ac = sub(c, a)
+    const ap = sub(position, a)
+    const n = cross(ab, ac)
+    const area = dot(n, n)
+    if (area === 0) continue
+    const u = dot(cross(ap, ac), n) / area
+    const v = dot(cross(ab, ap), n) / area
+    const distance = Math.abs(dot(ap, n)) / Math.sqrt(area)
+    if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6 || distance >= nearest) continue
+    nearest = distance
+    const weights = [1 - u - v, u, v]
+    normal = [0, 1, 2].map((axis) =>
+      ids.reduce((sum, id, local) => sum + weights[local]! * mesh.normals[id * 3 + axis]!, 0),
+    )
+  }
+  const length = Math.hypot(...normal)
+  return length > 0 ? normal.map((value) => value / length) : [0, 0, 1]
+}

@@ -839,6 +839,7 @@ export class Viewer {
 
   setPointPicking(picking: boolean) {
     this.pointPicking = picking
+    this.canvas.style.cursor = picking && this.hover ? 'pointer' : ''
   }
 
   private uploadVertices() {
@@ -1969,6 +1970,7 @@ export class Viewer {
   private setHover(target: EntityTarget | null) {
     if (this.hover?.type === target?.type && this.hover?.id === target?.id) return
     this.hover = target
+    this.canvas.style.cursor = this.pointPicking && target ? 'pointer' : ''
     this.options.onHover?.(target)
     this.updateEntityState()
   }

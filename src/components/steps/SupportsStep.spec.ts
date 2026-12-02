@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App, type Component } from 'vue'
@@ -118,6 +119,23 @@ it('emits the viewer highlight contract on hover and keeps focus highlighting in
   expect(events).toHaveLength(3)
   remove.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
   expect(events[events.length - 1]).toBeNull()
+})
+
+it('shows the point picking button as pressed while the mode is on', async () => {
+  const { host, p } = render()
+  const pick = button(host, 'Select arbitrary point')
+  expect(pick.getAttribute('aria-pressed')).toBe('false')
+  pick.click()
+  await nextTick()
+  expect(p.pickingPoint).toBe(true)
+  expect(pick.getAttribute('aria-pressed')).toBe('true')
+  expect(pick.parentElement!.classList).toContain('field')
+  expect(readFileSync('src/components/steps/SupportsStep.vue', 'utf8')).toMatch(
+    /\.btn\[aria-pressed='true'\] \{\s*border-color: var\(--ink\);\s*background: var\(--ink\);/,
+  )
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  await nextTick()
+  expect(pick.getAttribute('aria-pressed')).toBe('false')
 })
 
 it('edits features only when enabled and closes the mode on Escape or another card', async () => {

@@ -208,14 +208,16 @@ function updateRadius(load: Extract<Load, { kind: 'force' }>, event: Event) {
 </script>
 
 <template>
-  <button
-    type="button"
-    class="btn ghost small"
-    :aria-pressed="p.pickingPoint"
-    @click="p.pickingPoint = !p.pickingPoint"
-  >
-    Select arbitrary point
-  </button>
+  <div class="field row">
+    <button
+      type="button"
+      class="btn ghost small"
+      :aria-pressed="p.pickingPoint"
+      @click="p.pickingPoint = !p.pickingPoint"
+    >
+      Select arbitrary point
+    </button>
+  </div>
   <div class="field">
     <span class="label">Supports</span>
     <ul class="items">
@@ -533,7 +535,7 @@ li small {
 .edit-features {
   justify-self: start;
 }
-.edit-features[aria-pressed='true'] {
+.btn[aria-pressed='true'] {
   border-color: var(--ink);
   background: var(--ink);
   color: #fff;

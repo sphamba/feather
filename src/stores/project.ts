@@ -26,7 +26,7 @@ import {
   type Rotation,
 } from '@/orientation'
 import { checkRigidBody } from '@/rigid'
-import { localizedLoadRegion, rayHit, regionSamples } from '@/viewer/load-region'
+import { localizedLoadRegion, rayHit, regionSamples, surfaceNormal } from '@/viewer/load-region'
 import { askConfirm } from '@/dialog'
 import type { ResultField } from '@/viewer/result'
 
@@ -577,7 +577,10 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
       for (const id of ids) {
         if ((id + 1) * 3 > mesh.vertexPositions.length) continue
         const position = positionAt(mesh.vertexPositions, id * 3)
-        samples.push({ position, normal: normalAt(position), kind: support.kind })
+        const normal = normals.has(position.join(','))
+          ? normalAt(position)
+          : (surfaceNormal(mesh, position) as Vector)
+        samples.push({ position, normal, kind: support.kind })
       }
     } else {
       for (const id of ids) {
@@ -1268,6 +1271,27 @@ export const useProjectStore = defineStore('project', () => {
     pickingPoint.value = toggle
     select({ type: 'vertex', id }, toggle)
   }
+  watch(
+    [selection, supports, loads],
+    () => {
+      if (!part.value || !points.value.length) return
+      const base = part.value.mesh.vertexPositions.length / 3
+      const targets = new Set(
+        [selection.value, ...[...supports.value, ...loads.value].map((item) => item.target)].filter(
+          (target) => target.type === 'vertex',
+        ),
+      )
+      const used = new Set([...targets].flatMap((target) => target.ids))
+      const kept = Array.from({ length: points.value.length / 3 }, (_, i) => base + i).filter(
+        (id) => used.has(id),
+      )
+      if (kept.length * 3 === points.value.length) return
+      const remap = new Map(kept.map((id, index) => [id, base + index]))
+      points.value = kept.flatMap((id) => points.value.slice((id - base) * 3, (id - base) * 3 + 3))
+      for (const target of targets) target.ids = target.ids.map((id) => remap.get(id) ?? id)
+    },
+    { deep: true },
+  )
   function toggleFeatureEditing() {
     const item = [...supports.value, ...loads.value].find((entry) => entry.id === openId.value)
     if (!item) return

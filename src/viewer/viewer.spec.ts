@@ -988,3 +988,28 @@ it('computes highlight centers from face, edge and vertex render positions', asy
   expect(highlightCenter(mesh, [{ type: 'vertex', id: 1 }])).toEqual([4, 5, 6])
   expect(highlightCenter(mesh, [{ type: 'face', id: 9 }])).toBeNull()
 })
+
+it('shows a pointer over the part only while point picking is on', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  const { Viewer } = await import('./viewer')
+  const viewer = {
+    canvas: { style: { cursor: '' } },
+    hover: null,
+    pointPicking: false,
+    options: {},
+    updateEntityState: noop,
+  }
+  const setHover = (target: unknown) => Viewer.prototype['setHover'].call(viewer, target as never)
+  const setPointPicking = (on: boolean) => Viewer.prototype.setPointPicking.call(viewer, on)
+
+  setHover({ type: 'face', id: 0 })
+  expect(viewer.canvas.style.cursor).toBe('')
+  setPointPicking(true)
+  expect(viewer.canvas.style.cursor).toBe('pointer')
+  setHover(null)
+  expect(viewer.canvas.style.cursor).toBe('')
+  setHover({ type: 'face', id: 1 })
+  expect(viewer.canvas.style.cursor).toBe('pointer')
+  setPointPicking(false)
+  expect(viewer.canvas.style.cursor).toBe('')
+})
