@@ -81,6 +81,14 @@ pub fn take_phases() -> Vec<(&'static str, std::time::Duration)> {
     PHASES.take()
 }
 
+/// Returns the number of worker threads, 1 in the serial build.
+pub fn threads() -> usize {
+    #[cfg(feature = "threads")]
+    return rayon::current_num_threads();
+    #[cfg(not(feature = "threads"))]
+    1
+}
+
 /// Runs the chunks in parallel when there is more than one. Choose `chunk` by
 /// the cost of one item.
 pub fn for_chunks(len: usize, chunk: usize, f: impl Fn(Range<usize>) + Send + Sync) {

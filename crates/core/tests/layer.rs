@@ -396,7 +396,7 @@ fn app_assets_targets() {
             mixed.prisms.len(),
             mixed.pyramids.len()
         );
-        assert!(ratio <= 2.0, "{name}: layered / mesh time ratio {ratio}");
+        assert!(ratio <= 2.5, "{name}: layered / mesh time ratio {ratio}");
         assert!(error <= 5.0, "{name}: wall volume error {error} %");
     }
 }

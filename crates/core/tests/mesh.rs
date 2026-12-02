@@ -3,6 +3,8 @@ use std::time::{Duration, Instant};
 
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
+#[cfg(feature = "threads")]
+use feather_core::mesh::layer::layered_mesh;
 use feather_core::mesh::quality::{self, report};
 use feather_core::mesh::size::SizeField;
 use feather_core::mesh::{Lock, Params, Point, TetMesh, boundary_triangles, mesh, volume};
@@ -541,7 +543,7 @@ fn delaunay_deterministic() {
 #[cfg(feature = "threads")]
 #[cfg_attr(debug_assertions, ignore = "run with --release")]
 #[test]
-fn release_bracket_delaunay_mesh_has_identical_bits_with_one_four_and_eight_threads() {
+fn release_bracket_meshes_have_identical_bits_with_one_two_four_and_eight_threads() {
     let geometry = Geometry::from_mesh(parse(BRACKET).unwrap());
     let params = Params::default();
     let make_mesh = |threads| {
@@ -549,22 +551,34 @@ fn release_bracket_delaunay_mesh_has_identical_bits_with_one_four_and_eight_thre
             .num_threads(threads)
             .build()
             .unwrap()
-            .install(|| mesh(&geometry, &params, None, &mut |_, _| {}).unwrap())
+            .install(|| {
+                (
+                    mesh(&geometry, &params, None, &mut |_, _| {}).unwrap(),
+                    layered_mesh(&geometry, &params, None, 1.2, &mut |_, _| {}).unwrap(),
+                )
+            })
     };
-    let meshes = [1, 4, 8].map(make_mesh);
-    let one = &meshes[0];
-    let node_bits = |mesh: &TetMesh| {
-        mesh.nodes
+    let meshes = [1, 2, 4, 8].map(make_mesh);
+    let (one, one_layered) = &meshes[0];
+    let node_bits = |nodes: &[Point]| {
+        nodes
             .iter()
             .map(|point| point.map(f64::to_bits))
             .collect::<Vec<_>>()
     };
-    let one_bits = node_bits(one);
-    for other in &meshes[1..] {
-        assert_eq!(one_bits, node_bits(other));
+    for (other, layered) in &meshes[1..] {
+        assert_eq!(node_bits(&one.nodes), node_bits(&other.nodes));
         assert_eq!(one.tets, other.tets);
         assert_eq!(one.locks, other.locks);
         assert_eq!(one.boundary_face_ids, other.boundary_face_ids);
+        assert_eq!(node_bits(&one_layered.nodes), node_bits(&layered.nodes));
+        assert_eq!(one_layered.tets, layered.tets);
+        assert_eq!(one_layered.prisms, layered.prisms);
+        assert_eq!(one_layered.pyramids, layered.pyramids);
+        assert_eq!(
+            one_layered.wall_volume.to_bits(),
+            layered.wall_volume.to_bits()
+        );
     }
 }
 

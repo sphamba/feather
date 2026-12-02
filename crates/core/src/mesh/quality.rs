@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::surface::triangle_angle;
-use super::{Lock, Params, Point, boundary_triangles, volume};
+use super::{IdMap, Lock, Params, Point, boundary_triangles, volume};
 use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 
@@ -268,14 +268,14 @@ fn face_key(t: [u32; 4], skip: usize) -> [u32; 3] {
 
 struct Topology {
     node_tets: Vec<Vec<usize>>,
-    faces: HashMap<[u32; 3], Vec<usize>>,
+    faces: IdMap<[u32; 3], Vec<usize>>,
 }
 
 impl Topology {
     fn new(node_count: usize, tets: &[[u32; 4]]) -> Self {
         let mut topology = Topology {
             node_tets: vec![vec![]; node_count],
-            faces: HashMap::new(),
+            faces: IdMap::default(),
         };
         for (i, &t) in tets.iter().enumerate() {
             topology.insert(i, t);
@@ -525,26 +525,25 @@ fn measure_at(nodes: &[Point], cavity: &[[u32; 4]], node: u32, p: Point) -> Opti
     (!cavity.is_empty()).then_some(result)
 }
 
+/// The old measure of `node` and its valid line-search points. Reads only the current positions.
 #[allow(clippy::too_many_arguments)]
-fn smooth_node(
-    nodes: &mut [Point],
+fn smoothing_moves(
+    nodes: &[Point],
     locks: &[Lock],
     node: u32,
     cavity: &[[u32; 4]],
     surface_triangles: &[[u32; 3]],
     geometry: &Geometry,
     bvh: &Bvh,
-    volumes: &mut SmoothingVolume,
-) -> bool {
+    volumes: &SmoothingVolume,
+) -> Option<(Measure, Vec<(Measure, Point)>)> {
     if matches!(locks[node as usize], Lock::Corner(_) | Lock::Inner) || cavity.is_empty() {
-        return false;
+        return None;
     }
     let index = node as usize;
     let p = nodes[index];
     let at = |q: Point| measure_at(nodes, cavity, node, q);
-    let Some(old) = at(p) else {
-        return false;
-    };
+    let old = at(p)?;
     let boundary: Vec<_> = if matches!(locks[index], Lock::Face(_) | Lock::Edge(_)) {
         surface_triangles
             .iter()
@@ -574,7 +573,7 @@ fn smooth_node(
             .map(|t| t.iter().filter(|&&v| v != node).count())
             .sum::<usize>() as f64;
     if !scale.is_finite() || scale <= 0.0 {
-        return false;
+        return None;
     }
     let h = 1e-5 * scale;
     let mut gradient = [0.0; 3];
@@ -607,9 +606,7 @@ fn smooth_node(
     let direction = match locks[index] {
         Lock::Free => objective,
         Lock::Face(id) => {
-            let Some((_, t)) = project_face(geometry, bvh, id, p) else {
-                return false;
-            };
+            let (_, t) = project_face(geometry, bvh, id, p)?;
             let [a, b, c] =
                 geometry.mesh.triangles[t as usize].map(|v| geometry.mesh.vertices[v as usize]);
             let normal = unit(cross(sub(b, a), sub(c, a)));
@@ -617,19 +614,17 @@ fn smooth_node(
             [0, 1, 2].map(|k| objective[k] - d * normal[k])
         }
         Lock::Edge(id) => {
-            let Some((_, tangent)) = project_edge(geometry, id, p) else {
-                return false;
-            };
+            let (_, tangent) = project_edge(geometry, id, p)?;
             let d = dot(objective, tangent);
             tangent.map(|v| v * d)
         }
-        Lock::Corner(_) | Lock::Inner => return false,
+        Lock::Corner(_) | Lock::Inner => return None,
     };
     if dot(direction, direction) <= 1e-24 {
-        return false;
+        return None;
     }
     let direction = unit(direction);
-    let mut best = (old, p);
+    let mut moves = Vec::new();
     let mut step = 0.25 * scale;
     for _ in 0..12 {
         let moved = [0, 1, 2].map(|k| p[k] + step * direction[k]);
@@ -642,24 +637,107 @@ fn smooth_node(
         if let Some(q) = q
             && let Some(m) = at(q)
             && boundary_min(q) + 1e-10 >= old_boundary_min.min(20.0_f64.to_radians())
-            && if let Some(minimum) = volumes.minimum {
-                m.min >= minimum
-                    && (volumes.mesh + m.volume - old.volume - volumes.reference).abs()
-                        < (volumes.mesh + best.0.volume - old.volume - volumes.reference).abs()
-            } else {
-                better(m, best.0)
-            }
+            && volumes.minimum.is_none_or(|minimum| m.min >= minimum)
         {
-            best = (m, q);
+            moves.push((m, q));
         }
         step *= 0.5;
     }
-    if best.1 == p {
-        return false;
+    Some((old, moves))
+}
+
+/// The best move of a node: the best quality, or the smallest mesh volume error when
+/// `volumes.minimum` is set.
+fn pick_move(
+    old: Measure,
+    moves: &[(Measure, Point)],
+    volumes: &SmoothingVolume,
+) -> Option<(Measure, Point)> {
+    let error = |m: Measure| (volumes.mesh + m.volume - old.volume - volumes.reference).abs();
+    let mut best: Option<(Measure, Point)> = None;
+    for &(m, q) in moves {
+        let current = best.map_or(old, |(m, _)| m);
+        if if volumes.minimum.is_some() {
+            error(m) < error(current)
+        } else {
+            better(m, current)
+        } {
+            best = Some((m, q));
+        }
     }
-    volumes.mesh += best.0.volume - old.volume;
-    nodes[index] = best.1;
-    true
+    best
+}
+
+/// Gauss-Seidel smoothing in `order`. Each block of nodes computes its moves in
+/// parallel from the same positions. A node computes its moves again when a node
+/// of its tetrahedra moved earlier in the block or the volume error changed sign,
+/// so the result does not depend on the thread count.
+#[allow(clippy::too_many_arguments)]
+fn smooth_nodes(
+    nodes: &mut [Point],
+    locks: &[Lock],
+    tets: &[[u32; 4]],
+    node_tets: &[Vec<usize>],
+    order: &[u32],
+    surface_triangles: &[[u32; 3]],
+    geometry: &Geometry,
+    bvh: &Bvh,
+    volumes: &mut SmoothingVolume,
+) -> bool {
+    let moves = |nodes: &[Point], volumes: &SmoothingVolume, node: u32| {
+        let mut ids = node_tets[node as usize].clone();
+        ids.sort_unstable();
+        let cavity: Vec<[u32; 4]> = ids.iter().map(|&i| tets[i]).collect();
+        smoothing_moves(
+            nodes,
+            locks,
+            node,
+            &cavity,
+            surface_triangles,
+            geometry,
+            bvh,
+            volumes,
+        )
+    };
+    let threads = crate::par::threads();
+    let block = if threads == 1 { 1 } else { 64 * threads };
+    let mut moved = vec![false; nodes.len()];
+    let mut changed = false;
+    for block in order.chunks(block) {
+        let sign = volumes.mesh > volumes.reference;
+        let mut results = vec![None; block.len()];
+        let (positions, state) = (&*nodes, &*volumes);
+        crate::par::for_chunks_mut(&mut results, 16, |start, results| {
+            for (result, &node) in results.iter_mut().zip(&block[start..]) {
+                *result = moves(positions, state, node);
+            }
+        });
+        let mut block_moves = Vec::new();
+        for (&node, result) in block.iter().zip(results) {
+            let stale = (volumes.minimum.is_some() && sign != (volumes.mesh > volumes.reference))
+                || node_tets[node as usize]
+                    .iter()
+                    .any(|&i| tets[i].iter().any(|&n| moved[n as usize]));
+            let result = if stale {
+                moves(nodes, volumes, node)
+            } else {
+                result
+            };
+            if let Some((old, candidates)) = result
+                && let Some((m, q)) = pick_move(old, &candidates, volumes)
+            {
+                volumes.mesh += m.volume - old.volume;
+                nodes[node as usize] = q;
+                moved[node as usize] = true;
+                block_moves.push(node);
+                changed = true;
+            }
+        }
+        for node in block_moves {
+            moved[node as usize] = false;
+        }
+    }
+    changed
 }
 
 /// Stage 8 (docs/mesh_delaunay.md section 8): topology improvement followed by constrained smoothing.
@@ -674,7 +752,7 @@ pub fn improve(
     improve_with_smoothing_hook(nodes, locks, tets, geometry, bvh, params, |_| {});
 }
 
-/// Calls `smoothing` with `true` before and `false` after each smoothing operation.
+/// Calls `smoothing` with `true` before and `false` after each smoothing pass.
 pub fn improve_with_smoothing_hook(
     nodes: &mut [Point],
     locks: &mut [Lock],
@@ -716,26 +794,23 @@ pub fn improve_with_smoothing_hook(
         {
             smooth.extend(t);
         }
-        for node in smooth {
-            if matches!(locks[node as usize], Lock::Corner(_) | Lock::Inner) {
-                continue;
-            }
-            let mut ids = topology.node_tets[node as usize].clone();
-            ids.sort_unstable();
-            let cavity: Vec<[u32; 4]> = ids.iter().map(|&i| tets[i]).collect();
-            smoothing(true);
-            changed |= smooth_node(
-                nodes,
-                locks,
-                node,
-                &cavity,
-                &surface_triangles,
-                geometry,
-                bvh,
-                &mut volumes,
-            );
-            smoothing(false);
-        }
+        let order: Vec<u32> = smooth
+            .into_iter()
+            .filter(|&node| !matches!(locks[node as usize], Lock::Corner(_) | Lock::Inner))
+            .collect();
+        smoothing(true);
+        changed |= smooth_nodes(
+            nodes,
+            locks,
+            tets,
+            &topology.node_tets,
+            &order,
+            &surface_triangles,
+            geometry,
+            bvh,
+            &mut volumes,
+        );
+        smoothing(false);
         if !changed {
             break;
         }
@@ -743,31 +818,26 @@ pub fn improve_with_smoothing_hook(
     let minimum = report(nodes, tets).min_dihedral - 1.0;
     volumes.minimum = Some(minimum);
     let topology = Topology::new(nodes.len(), tets);
+    let order: Vec<u32> = (0..nodes.len() as u32)
+        .filter(|&node| matches!(locks[node as usize], Lock::Face(_) | Lock::Edge(_)))
+        .collect();
     for _ in 0..params.quality_rounds {
-        let mut corrected = false;
-        for node in 0..nodes.len() as u32 {
-            if matches!(
-                locks[node as usize],
-                Lock::Free | Lock::Corner(_) | Lock::Inner
-            ) {
-                continue;
-            }
-            let mut ids = topology.node_tets[node as usize].clone();
-            ids.sort_unstable();
-            let cavity: Vec<[u32; 4]> = ids.iter().map(|&i| tets[i]).collect();
-            smoothing(true);
-            corrected |= smooth_node(
-                nodes,
-                locks,
-                node,
-                &cavity,
-                &surface_triangles,
-                geometry,
-                bvh,
-                &mut volumes,
-            );
-            smoothing(false);
+        if volumes.mesh == volumes.reference {
+            break;
         }
+        smoothing(true);
+        let corrected = smooth_nodes(
+            nodes,
+            locks,
+            tets,
+            &topology.node_tets,
+            &order,
+            &surface_triangles,
+            geometry,
+            bvh,
+            &mut volumes,
+        );
+        smoothing(false);
         if !corrected {
             break;
         }
@@ -941,11 +1011,12 @@ mod tests {
             mesh: volume(tet.map(|i| nodes[i as usize])),
             minimum: None,
         };
-        assert!(smooth_node(
+        assert!(smooth_nodes(
             &mut nodes,
             &[Lock::Face(0), Lock::Free, Lock::Free, Lock::Free],
-            0,
             &[tet],
+            &[vec![0]],
+            &[0],
             &boundary_triangles(&[tet]),
             &geometry,
             &bvh,
@@ -966,11 +1037,12 @@ mod tests {
             mesh: volume(tet.map(|i| nodes[i as usize])),
             minimum: None,
         };
-        assert!(smooth_node(
+        assert!(smooth_nodes(
             &mut nodes,
             &[Lock::Edge(0), Lock::Free, Lock::Free, Lock::Free],
-            0,
             &[tet],
+            &[vec![0]],
+            &[0],
             &boundary_triangles(&[tet]),
             &geometry,
             &bvh,
@@ -991,11 +1063,12 @@ mod tests {
             mesh: volume(tet.map(|i| nodes[i as usize])),
             minimum: None,
         };
-        assert!(!smooth_node(
+        assert!(!smooth_nodes(
             &mut nodes,
             &[Lock::Corner(0), Lock::Free, Lock::Free, Lock::Free],
-            0,
             &[tet],
+            &[vec![0]],
+            &[0],
             &boundary_triangles(&[tet]),
             &geometry,
             &bvh,

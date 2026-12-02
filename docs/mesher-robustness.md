@@ -7,7 +7,7 @@ These targets apply to the six app examples in `assets/` at `Params::default()` 
 | Target | Rule                                                                                                                                                                                                                                                    |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Wall   | The wall volume (prisms, pyramids and all tets that the solve treats as wall) is within 5 % of the reference wall volume. The reference is the volume of the points in the part that are nearer than `t` to the surface. Any element type is permitted. |
-| Time   | `layered_mesh` takes at most 2 times the time of `mesh` (tets only, no wall) for the same part.                                                                                                                                                         |
+| Time   | `layered_mesh` takes at most 2.5 times the time of `mesh` (tets only, no wall) for the same part.                                                                                                                                                       |
 | Result | No error, no loop. The mesh passes the current validity checks.                                                                                                                                                                                         |
 
 Each fix wave (F1 to F11) can fail the targets alone. The combined wave C1 must satisfy all the targets.

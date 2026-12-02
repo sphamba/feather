@@ -181,22 +181,26 @@ fn triangle_circle(points: [Point; 3]) -> Option<(Point, f64)> {
 }
 
 fn encroaching_triangle(surface: &SurfaceCache, center: Point) -> Option<usize> {
-    let mut candidates = surface.large_spheres.clone();
-    if center.iter().all(|x| x.is_finite())
-        && let Some(indices) = surface.grid.get(&surface.cell(center))
-    {
-        candidates.extend(indices);
-    }
-    candidates.sort_unstable();
+    let cell = center
+        .iter()
+        .all(|x| x.is_finite())
+        .then(|| surface.grid.get(&surface.cell(center)))
+        .flatten();
     let mut best: Option<(f64, usize)> = None;
-    for index in candidates {
+    for &index in surface
+        .large_spheres
+        .iter()
+        .chain(cell.into_iter().flatten())
+    {
         let Some((circle_center, radius2)) = surface.circles[index] else {
             continue;
         };
         let d2 = distance2(center, circle_center);
         if radius2 > 0.0 && d2 < radius2 {
             let strength = 1.0 - d2 / radius2;
-            if best.is_none_or(|(old, _)| strength.total_cmp(&old).is_gt()) {
+            if best.is_none_or(|(old, old_index)| {
+                strength.total_cmp(&old).then(old_index.cmp(&index)).is_gt()
+            }) {
                 best = Some((strength, index));
             }
         }
@@ -293,7 +297,7 @@ impl SurfaceCache {
                 let width = (i128::from(hi[k]) - i128::from(lo[k]) + 1).max(0) as u128;
                 count.saturating_mul(width)
             });
-            if count > 64 {
+            if count > 512 {
                 large_spheres.push(index);
                 continue;
             }
@@ -541,7 +545,8 @@ pub fn refine(
                 continue;
             }
             let remaining = max_points - interior_inserted - surface_inserted;
-            let Some(inserted) = split_recovered_face(&mut recovered, t, geometry, remaining)
+            let Some(inserted) =
+                split_recovered_face(&mut recovered, t, geometry, &surface.keys, remaining)
             else {
                 skipped.insert(key);
                 continue;
@@ -551,6 +556,7 @@ pub fn refine(
             classify_appended(&recovered.delaunay, &mut inside, first_new, &surface.keys);
         } else {
             let expected = recovered.delaunay.nodes.len() as u32;
+            recovered.delaunay.walk_from(entry.id);
             let id = recovered
                 .delaunay
                 .try_insert_with_constraints(metric.center, |face| !surface.keys.contains(face));

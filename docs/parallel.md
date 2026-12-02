@@ -48,19 +48,19 @@ A new module `crates/core/src/par.rs`. All the parallel code uses only these fun
 
 The Delaunay mesher of `docs/mesh_delaunay.md` has stages with independent work and stages that change one shared mesh.
 
-| Stage                                    | Change                                                                                                                                                                                                                                                       |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Stage 3, surface remeshing               | The feature edges are locked, so each STL face is remeshed alone: `for_chunks` over the faces, with the largest faces first. The face meshes are joined at the locked edge nodes. This is the largest gain on parts with many faces                          |
-| Size field and BVH                       | The size at the points and the BVH of each face: `for_chunks`                                                                                                                                                                                                |
-| Quality and checks                       | The dihedral angles, the volume check and the warnings: `map_reduce`                                                                                                                                                                                         |
-| TET10 midside nodes                      | The edge list is made serially, the projection of each midside node to the surface uses `for_chunks`                                                                                                                                                         |
-| Smoothing                                | Jacobi form (the new position from the old positions), so `for_chunks` gives the same result. Ceiling: if the current smoothing is Gauss-Seidel, the result changes once when it becomes Jacobi; the mesh tests set the new reference                        |
-| Feature separation                       | Build the first scan with `map_reduce` over fixed tet chunks. After each bisection, update only the changed element and edge contributions. Keep the candidate sort deterministic                                                                            | Fewer full scans, parallel first scan |
-| Delaunay insertion, recovery, refinement | Serial. Ceiling: one shared cavity structure. Upgrade: divide the box into octants with a layer of locked points, mesh each octant in parallel and join them. Do this only if the serial stages take more than half of the mesh time after the other changes |
+| Stage                                    | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stage 3, surface remeshing               | The feature edges are locked, so each STL face is remeshed alone: `for_chunks` over the faces, with the largest faces first. The face meshes are joined at the locked edge nodes. This is the largest gain on parts with many faces                                                                                                                                                                                                                                                                                                                      |
+| Size field and BVH                       | The size at the points and the BVH of each face: `for_chunks`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Quality and checks                       | The dihedral angles, the volume check and the warnings: `map_reduce`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| TET10 midside nodes                      | The edge list is made serially, the projection of each midside node to the surface uses `for_chunks`                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Smoothing                                | Block Gauss-Seidel in node order. `for_chunks_mut` computes the moves of all the nodes of a block from the same positions. Then each node in the block takes its move in order. A node computes its move again if a node of its tetrahedra moved earlier in the block or if the sign of the volume error changed. Thus the mesh is the same bit for bit with 1, 2, 4 or 8 threads                                                                                                                                                                        |
+| Feature separation                       | Build the first scan with `map_reduce` over fixed tet chunks. After each bisection, update only the changed element and edge contributions. Keep the candidate sort deterministic                                                                                                                                                                                                                                                                                                                                                                        | Fewer full scans, parallel first scan |
+| Delaunay insertion, recovery, refinement | Serial. The point location walks from the last new tetrahedron. A tetrahedron that does not conflict with the new point gets a mark, so the cavity search does not test it again. A hash map on the base edges joins the new faces. Refinement finds the encroaching surface triangles with a grid. Ceiling: one shared cavity structure. Upgrade: divide the box into octants with a layer of locked points, mesh each octant in parallel and join them. Do this only if the serial stages take more than half of the mesh time after the other changes |
 
 ## 5. Measurement
 
-- [ ] A `bench` page or test that prints the time of each stage (surface, Delaunay, refine, TET10, assembly, PCG, post) with 1, 2, 4 and 8 threads, for the bracket and one large part (about 300,000 tets).
+- [x] A `bench` page or test that prints the time of each stage (surface, Delaunay, refine, TET10, assembly, PCG, post) with 1, 2, 4 and 8 threads, for the bracket and one large part (about 300,000 tets).
 - [x] The solve progress shows the core count ("Solving on 6 cores").
 - [ ] The advanced view shows the stage times.
 - [ ] Target: on a 4-core phone, 2× or more for the solve and 1.5× or more for the mesh. On an 8-core desktop, 4× or more for the solve.
@@ -98,16 +98,16 @@ The ignored `release_mesh_stage_benchmark` test measures the Delaunay mesher and
 
 The large cube uses `h_global = diagonal / 67` and has 304,851 tets. Times are from one native release run, in milliseconds. Quality excludes smoothing. The total includes feature sampling and TET10. Before parallelization, the serial surface stage took 454.7 ms on the bracket and 2,987.5 ms on the large cube.
 
-| Case       | Threads | Size/BVH | Surface | Insert | Recover |  Refine | Quality | Smooth | Separate | Checks | TET10 |    Total | Speedup |
-| ---------- | ------: | -------: | ------: | -----: | ------: | ------: | ------: | -----: | -------: | -----: | ----: | -------: | ------: |
-| Bracket    |       1 |     16.2 |   572.5 |   21.6 |    33.3 |   169.6 |    56.4 |  271.9 |    851.3 |    8.7 |  43.5 |  2,045.0 |   1.00× |
-| Bracket    |       2 |     15.1 |   302.7 |   20.6 |    32.9 |   156.1 |    55.6 |  258.2 |    849.5 |    8.7 |  43.4 |  1,743.0 |   1.17× |
-| Bracket    |       4 |     15.3 |   174.3 |   20.8 |    33.1 |   151.1 |    55.2 |  257.4 |    844.1 |    9.2 |  43.1 |  1,603.8 |   1.28× |
-| Bracket    |       8 |     16.4 |   144.4 |   20.7 |    33.7 |   160.5 |    56.8 |  263.7 |    853.4 |    9.5 |  44.2 |  1,603.5 |   1.28× |
-| Large cube |       1 |      5.4 | 3,378.9 |  188.9 |    86.5 | 8,970.5 | 3,196.3 |  734.9 |    303.5 |  340.6 | 796.8 | 18,002.5 |   1.00× |
-| Large cube |       2 |      5.5 | 1,782.2 |  192.2 |    86.7 | 8,855.6 | 3,104.7 |  719.1 |    306.9 |  285.0 | 781.3 | 16,119.1 |   1.12× |
-| Large cube |       4 |      5.5 | 1,169.5 |  190.6 |    84.2 | 8,809.8 | 3,034.0 |  711.2 |    299.9 |  252.3 | 772.8 | 15,329.9 |   1.17× |
-| Large cube |       8 |      5.4 |   719.5 |  193.8 |    87.5 | 8,961.8 | 3,121.7 |  718.6 |    309.6 |  248.0 | 765.2 | 15,131.2 |   1.19× |
+| Case       | Threads | Size/BVH | Surface | Insert | Recover |  Refine | Quality | Smooth | Separate | Checks | TET10 |   Total | Speedup |
+| ---------- | ------: | -------: | ------: | -----: | ------: | ------: | ------: | -----: | -------: | -----: | ----: | ------: | ------: |
+| Bracket    |       1 |    104.4 |   553.4 |   14.2 |     6.7 |    61.0 |   140.5 |  130.2 |     26.8 |    6.5 |  38.9 | 1,085.5 |   1.00× |
+| Bracket    |       2 |    101.7 |   365.6 |   14.0 |     7.0 |    61.8 |   137.6 |   85.6 |     23.9 |    5.3 |  34.5 |   838.5 |   1.29× |
+| Bracket    |       4 |    102.6 |   156.1 |   13.8 |     6.8 |    66.9 |   138.7 |   60.0 |     20.8 |    4.6 |  31.8 |   603.0 |   1.80× |
+| Bracket    |       8 |    102.8 |   105.2 |   12.8 |     6.7 |    57.7 |   136.5 |   50.7 |     21.1 |    4.6 |  33.5 |   532.8 |   2.04× |
+| Large cube |       1 |      6.3 | 3,275.6 |   94.1 |    49.9 | 1,049.8 | 2,434.9 |   82.9 |    228.3 |  132.5 | 576.0 | 7,984.8 |   1.00× |
+| Large cube |       2 |      6.3 | 1,712.0 |   93.2 |    48.0 | 1,055.7 | 2,387.2 |   64.1 |    153.4 |  107.4 | 573.9 | 6,229.8 |   1.28× |
+| Large cube |       4 |      6.3 | 1,133.7 |   93.0 |    47.6 | 1,037.8 | 2,387.3 |   56.5 |    109.3 |   93.0 | 549.9 | 5,529.6 |   1.44× |
+| Large cube |       8 |      6.6 |   672.1 |   91.4 |    49.2 | 1,029.8 | 2,371.9 |   65.6 |     94.3 |   87.9 | 548.8 | 5,026.7 |   1.59× |
 
 Feature separation uses an incremental scan after the first full scan. Hash maps count the shared connectors and mesh edges. The first scan uses fixed chunks of 4096 tets. The complete candidate sort keeps the result independent of the thread count.
 
@@ -120,7 +120,7 @@ Times are from one native release run before the change and one after it, in mil
 | Large cube |       1 |           285.8 |          231.1 |     16,086.6 |    16,843.2 |
 | Large cube |       4 |           282.7 |          110.2 |     13,915.1 |    13,651.0 |
 
-The 1.5× mesh target is not reached. Delaunay insertion, recovery and refinement stay serial. Feature separation keeps serial bisections, and smoothing stays serial.
+On the 16-core host with 8 threads, the mesh is 2.04× faster on the bracket and 1.59× faster on the large cube. With 4 threads, the speedups are 1.80× and 1.44×. Delaunay insertion, recovery and refinement stay serial. Feature separation keeps serial bisections. Smoothing is parallel and gives the same mesh for each thread count. On the large cube, the quality stage (without smoothing) and the surface stage take most of the time.
 
 ## 6. Tasks
 
@@ -135,7 +135,7 @@ The 1.5× mesh target is not reached. Delaunay insertion, recovery and refinemen
 
 - [x] `par.rs`: `map_reduce` gives the same sum bit for bit with 1 and 8 threads on 1,000,000 random values. `color_elements` gives colors with no shared node.
 - [x] Solver: the bracket displacement and stress with the `threads` feature and 4 threads are equal bit for bit to the serial result. The same for the contact case and the skin case.
-- [x] Mesher: the bracket mesh with 4 threads is equal to the serial mesh (the same nodes and tets in the same order).
+- [x] Mesher: the bracket mesh and the bracket wall layer mesh with 1, 2, 4 and 8 threads are equal to the serial meshes (the same nodes and cells in the same order).
 - [x] Worker: without `crossOriginIsolated`, the worker loads `pkg` and the solve works. With a failed 1 GiB allocation, the worker tries 512 MiB, then `pkg`.
 - [ ] Manual: the deployed page on an iPhone (Safari) and an Android phone (Chrome) shows `crossOriginIsolated === true`, the core count, and a faster solve of the bracket than the single-thread build.
 

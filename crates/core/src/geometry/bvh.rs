@@ -47,21 +47,39 @@ fn corners(mesh: &Mesh, t: u32) -> [Point; 3] {
     mesh.triangles[t as usize].map(|v| mesh.vertices[v as usize])
 }
 
-fn make_node(mesh: &Mesh, tris: &[u32], start: usize, end: usize) -> Node {
+/// Bounds, area vector, area and centroid of a triangle.
+type Facet = (Point, Point, Point, f64, Point);
+
+fn facet(mesh: &Mesh, t: u32) -> Facet {
+    let [a, b, c] = corners(mesh, t);
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in [a, b, c] {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let n = scale(cross(sub(b, a), sub(c, a)), 0.5);
+    (
+        lo,
+        hi,
+        n,
+        norm2(n).sqrt(),
+        scale(add(add(a, b), c), 1.0 / 3.0),
+    )
+}
+
+fn make_node(mesh: &Mesh, facets: &[Facet], tris: &[u32], start: usize, end: usize) -> Node {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     let (mut area, mut weighted, mut total, mut mean) = ([0.0; 3], [0.0; 3], 0.0, [0.0; 3]);
     for &t in &tris[start..end] {
-        let [a, b, c] = corners(mesh, t);
-        for p in [a, b, c] {
-            for k in 0..3 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
-            }
+        let (facet_lo, facet_hi, n, s, g) = facets[t as usize];
+        for k in 0..3 {
+            lo[k] = lo[k].min(facet_lo[k]);
+            hi[k] = hi[k].max(facet_hi[k]);
         }
-        let n = scale(cross(sub(b, a), sub(c, a)), 0.5);
-        let s = norm2(n).sqrt();
-        let g = scale(add(add(a, b), c), 1.0 / 3.0);
         area = add(area, n);
         weighted = add(weighted, scale(g, s));
         total += s;
@@ -74,9 +92,8 @@ fn make_node(mesh: &Mesh, tris: &[u32], start: usize, end: usize) -> Node {
     };
     let mut moment = [[0.0; 3]; 3];
     for &t in &tris[start..end] {
-        let [a, b, c] = corners(mesh, t);
-        let n = scale(cross(sub(b, a), sub(c, a)), 0.5);
-        let g = sub(scale(add(add(a, b), c), 1.0 / 3.0), center);
+        let (_, _, n, _, g) = facets[t as usize];
+        let g = sub(g, center);
         for i in 0..3 {
             moment[i] = add(moment[i], scale(g, n[i]));
         }
@@ -191,15 +208,9 @@ fn box_entry(n: &Node, o: Point, d: Point, mut t0: f64, mut t1: f64) -> Option<f
 impl Bvh {
     pub fn new(mesh: &Mesh) -> Self {
         let mut tris: Vec<u32> = (0..mesh.triangles.len() as u32).collect();
-        let centroids: Vec<Point> = tris
-            .iter()
-            .map(|&t| {
-                let [a, b, c] = corners(mesh, t);
-                scale(add(add(a, b), c), 1.0 / 3.0)
-            })
-            .collect();
-        let centroid = |t: u32| centroids[t as usize];
-        let mut nodes = vec![make_node(mesh, &tris, 0, tris.len())];
+        let facets: Vec<Facet> = tris.iter().map(|&t| facet(mesh, t)).collect();
+        let centroid = |t: u32| facets[t as usize].4;
+        let mut nodes = vec![make_node(mesh, &facets, &tris, 0, tris.len())];
         let mut stack = vec![0];
         while let Some(i) = stack.pop() {
             let (s, e) = (nodes[i].start as usize, nodes[i].end as usize);
@@ -224,8 +235,8 @@ impl Bvh {
             });
             nodes[i].left = nodes.len() as u32;
             stack.extend([nodes.len(), nodes.len() + 1]);
-            nodes.push(make_node(mesh, &tris, s, mid));
-            nodes.push(make_node(mesh, &tris, mid, e));
+            nodes.push(make_node(mesh, &facets, &tris, s, mid));
+            nodes.push(make_node(mesh, &facets, &tris, mid, e));
         }
         let diag = norm2(sub(nodes[0].hi, nodes[0].lo)).sqrt();
         Bvh {
@@ -255,9 +266,19 @@ impl Bvh {
 
     /// Nearest surface point: (distance, closest point, triangle index).
     pub fn closest(&self, mesh: &Mesh, p: Point) -> (f64, Point, u32) {
-        let mut best = (f64::INFINITY, p, u32::MAX);
-        let mut stack = vec![(0_u32, 0.0)];
-        while let Some((i, d2)) = stack.pop() {
+        self.closest_below(mesh, p, f64::INFINITY)
+    }
+
+    /// Same as `closest` for the triangles nearer than `sqrt(bound2)`. The triangle is
+    /// `u32::MAX` when there is no such triangle.
+    pub(crate) fn closest_below(&self, mesh: &Mesh, p: Point, bound2: f64) -> (f64, Point, u32) {
+        let mut best = (bound2, p, u32::MAX);
+        // The median split keeps the depth below 32, so the stack holds at most 33 nodes.
+        let mut stack = [(0_u32, 0.0); 64];
+        let mut len = 1;
+        while len > 0 {
+            len -= 1;
+            let (i, d2) = stack[len];
             let n = &self.nodes[i as usize];
             if d2 > best.0 {
                 continue;
@@ -274,10 +295,16 @@ impl Bvh {
                 continue;
             }
             let near = [n.left, n.left + 1].map(|i| (i, box_dist2(&self.nodes[i as usize], p)));
-            if near[0].1 < near[1].1 {
-                stack.extend([near[1], near[0]]);
+            let order = if near[0].1 < near[1].1 {
+                [near[1], near[0]]
             } else {
-                stack.extend(near);
+                near
+            };
+            for child in order {
+                if child.1 <= best.0 {
+                    stack[len] = child;
+                    len += 1;
+                }
             }
         }
         (best.0.sqrt(), best.1, best.2)
@@ -302,8 +329,6 @@ impl Bvh {
             result.extend_from_slice(triangles);
             true
         });
-        result.sort_unstable();
-        result.dedup();
         result
     }
 

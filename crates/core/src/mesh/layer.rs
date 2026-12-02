@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::features::{FeatureError, check, delaunay_feature_nodes};
 use super::quality::{project_edge, project_face};
@@ -6,7 +6,8 @@ use super::size::SizeField;
 use super::surface::SurfaceMesh;
 use super::tet10::{det_j_samples, edge_key, middle_lock, midpoint};
 use super::{
-    Lock, Params, Point, boundary_triangles, delaunay_mesher, recover, refine, surface, volume,
+    IdMap, IdSet, Lock, Params, Point, boundary_triangles, delaunay_mesher, recover, refine,
+    surface, volume,
 };
 use crate::fem::element::{det3, jacobian, tet10_det_j};
 use crate::fem::prism::{penta15_derivatives, penta15_det_j};
@@ -644,6 +645,18 @@ fn triangle_distance2(a: [Point; 3], b: [Point; 3]) -> f64 {
     distance
 }
 
+/// Returns the distance from `point` to the part surface, or infinity when it is not
+/// below `limit`. A miss of the slightly wider bounded query proves the second case.
+fn surface_distance(bvh: &Bvh, geometry: &Geometry, point: Point, limit: f64) -> f64 {
+    let wider = (1.0 + 1e-6) * limit * limit;
+    let (distance, _, triangle) = bvh.closest_below(&geometry.mesh, point, wider);
+    if triangle == u32::MAX {
+        f64::INFINITY
+    } else {
+        distance
+    }
+}
+
 fn envelope_failures(
     nodes: &[Point],
     outer_count: usize,
@@ -676,6 +689,24 @@ fn envelope_failures(
     let inner_bvh = Bvh::new(&inner);
     let (lo, hi) = bounds(nodes);
     let epsilon = 1e-10 * dot(sub(hi, lo), sub(hi, lo)).sqrt().max(1.0);
+    // Pairs farther apart than the clearance and than the largest gap that the
+    // tolerances of `triangles_intersect` accept can not fail, so skip them.
+    let tolerance = 10.0 * (epsilon.sqrt() + epsilon);
+    let boxes: Vec<_> = inner
+        .triangles
+        .iter()
+        .map(|triangle| {
+            let points = triangle.map(|node| inner.vertices[node as usize]);
+            let edge = (0..3)
+                .map(|i| {
+                    let edge = sub(points[(i + 1) % 3], points[i]);
+                    dot(edge, edge).sqrt()
+                })
+                .fold(0.0, f64::max);
+            let (lo, hi) = bounds(&points);
+            (lo, hi, tolerance * edge + 10.0 * epsilon)
+        })
+        .collect();
     for (index, triangle) in inner.triangles.iter().enumerate() {
         let points = triangle.map(|node| inner.vertices[node as usize]);
         if dot(
@@ -687,8 +718,16 @@ fn envelope_failures(
         }
         let center = [0, 1, 2].map(|axis| points.iter().map(|p| p[axis]).sum::<f64>() / 3.0);
         let clearance = 0.25 * h(center);
+        let normal_a = unit(cross(sub(points[1], points[0]), sub(points[2], points[0])));
+        let (lo, hi, gap) = boxes[index];
         for other in inner_bvh.nearby_candidates(&inner, index as u32, clearance) {
             if other as usize <= index {
+                continue;
+            }
+            let (other_lo, other_hi, other_gap) = boxes[other as usize];
+            let pad = (1.0 + 1e-9) * clearance + gap.max(other_gap);
+            if (0..3).any(|axis| other_lo[axis] > hi[axis] + pad || lo[axis] > other_hi[axis] + pad)
+            {
                 continue;
             }
             let other_triangle = inner.triangles[other as usize];
@@ -697,7 +736,6 @@ fn envelope_failures(
             }
             let other_points = other_triangle.map(|node| inner.vertices[node as usize]);
             let intersects = triangles_intersect(points, other_points, epsilon);
-            let normal_a = unit(cross(sub(points[1], points[0]), sub(points[2], points[0])));
             let normal_b = unit(cross(
                 sub(other_points[1], other_points[0]),
                 sub(other_points[2], other_points[0]),
@@ -746,7 +784,9 @@ fn envelope_failures(
                     t > 1e-9 && t < 1.0 - 1e-9 && !incident
                 });
             if original_hit
-                || bvh.closest(&geometry.mesh, inner_point).0.powi(2) < 0.25 * dot(offset, offset)
+                || surface_distance(bvh, geometry, inner_point, 0.5 * dot(offset, offset).sqrt())
+                    .powi(2)
+                    < 0.25 * dot(offset, offset)
                 || inner_bvh
                     .segment_hits(&inner, outer_point, inner_point)
                     .into_iter()
@@ -902,13 +942,17 @@ pub fn layered_mesh(
         });
     }
     progress("size field", 0);
-    let target_near = |point| {
-        let (distance, _, triangle) = bvh.closest(&geometry.mesh, point);
-        let h = size.at(point).min(
-            (size.curvature_radius(triangle) * thickness).sqrt() + (params.g - 1.0) * distance,
-        );
-        (h, triangle)
+    // Same as the unbounded query when the part surface is nearer than `limit`.
+    let target_near_below = |point, limit: f64| {
+        let (distance, _, triangle) = bvh.closest_below(&geometry.mesh, point, limit * limit);
+        (triangle != u32::MAX).then(|| {
+            let h = size.at(point).min(
+                (size.curvature_radius(triangle) * thickness).sqrt() + (params.g - 1.0) * distance,
+            );
+            (h, triangle)
+        })
     };
+    let target_near = |point| target_near_below(point, f64::INFINITY).unwrap();
     let min_radius = (0..geometry.mesh.triangles.len() as u32)
         .map(|triangle| size.curvature_radius(triangle))
         .fold(f64::INFINITY, f64::min);
@@ -928,7 +972,7 @@ pub fn layered_mesh(
     let (feature_nodes, feature_segments) =
         delaunay_feature_nodes(geometry, target, params.delaunay_theta_max.to_radians());
     progress("feature nodes", 0);
-    let remesh_sizes = std::sync::Mutex::new(HashMap::new());
+    let remesh_sizes = std::sync::Mutex::new(IdMap::default());
     let outer = surface::remesh(
         geometry,
         &bvh,
@@ -937,15 +981,26 @@ pub fn layered_mesh(
             if let Some(&h) = remesh_sizes.lock().unwrap().get(&key) {
                 return h;
             }
-            let (h, triangle) = target_near(point);
+            let (h, triangle) = target_near_below(point, 0.1 * size.at(point))
+                .unwrap_or_else(|| target_near(point));
             let [a, b, c] = geometry.mesh.triangles[triangle as usize]
                 .map(|node| geometry.mesh.vertices[node as usize]);
             let normal = cross(sub(b, a), sub(c, a));
             let h = if dot(normal, normal) == 0.0 {
                 h
             } else {
-                let offset = unit(normal).map(|value| thickness * value);
-                h.min(target(sub(point, offset)))
+                let inner = sub(point, unit(normal).map(|value| thickness * value));
+                let inner_size = size.at(inner);
+                if inner_size <= curvature_floor || h <= curvature_floor && params.g >= 1.0 {
+                    h.min(inner_size)
+                } else if params.g > 1.0 {
+                    // Farther surfaces give a curvature term of at least `h`.
+                    let limit = (1.0 + 1e-6) * (h - curvature_floor) / (params.g - 1.0);
+                    target_near_below(inner, limit)
+                        .map_or(h.min(inner_size), |(near, _)| h.min(near))
+                } else {
+                    h.min(target_near(inner).0)
+                }
             };
             remesh_sizes.lock().unwrap().insert(key, h);
             h
@@ -976,7 +1031,7 @@ pub fn layered_mesh(
     progress("surface remeshing", 1);
     #[cfg(not(target_arch = "wasm32"))]
     crate::par::record("surface", surface_started.elapsed());
-    let targets = std::cell::RefCell::new(HashMap::new());
+    let targets = std::cell::RefCell::new(IdMap::default());
     let cached_target = |point: Point| {
         *targets
             .borrow_mut()
@@ -1197,8 +1252,8 @@ fn missing_frozen_nodes(
     let surface = frozen_with_interior_seeds(surface, h);
     let max_steiner = max_steiner_factor.saturating_mul(surface.nodes.len());
     let recovered = recover::recover_with_enclosure(surface, geometry, bvh, max_steiner, 16.0);
-    let mut present = HashSet::new();
-    let mut present_edges = HashSet::new();
+    let mut present = IdSet::default();
+    let mut present_edges = IdSet::default();
     for (_, tet) in recovered.delaunay.live_tets() {
         for i in 0..4 {
             for j in i + 1..4 {
@@ -1683,7 +1738,7 @@ fn full_collapse(
                 .sum::<f64>()
                 / 4.0
         });
-        let raw = bvh.closest(&geometry.mesh, centroid).0 < thickness;
+        let raw = surface_distance(bvh, geometry, centroid, thickness) < thickness;
         raw_tets.push(raw);
         let cell_volume = TET10_POINTS
             .iter()
@@ -2208,7 +2263,7 @@ fn build_layer_attempt(
                 .sum::<f64>()
                 / 4.0
         });
-        if touches_outer && bvh.closest(&geometry.mesh, centroid).0 >= thickness {
+        if touches_outer && surface_distance(bvh, geometry, centroid, thickness) >= thickness {
             let center = nodes.len() as u32;
             nodes.push(centroid);
             locks.push(Lock::Free);
@@ -2239,7 +2294,7 @@ fn build_layer_attempt(
                     .sum::<f64>()
                     / 4.0
             });
-            bvh.closest(&geometry.mesh, centroid).0 < thickness
+            surface_distance(bvh, geometry, centroid, thickness) < thickness
         })
         .collect();
     for (prism, split) in linear_prisms.iter().zip(&split) {

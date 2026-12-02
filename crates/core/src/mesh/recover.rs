@@ -1,12 +1,12 @@
 //! Boundary recovery and interior extraction for the Delaunay mesher.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use robust::{Coord, orient2d};
 
 use super::delaunay::Delaunay;
 use super::surface::SurfaceMesh;
-use super::{Lock, Point, plural, volume};
+use super::{IdMap, IdSet, Lock, Point, plural, volume};
 use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, edge_triangles, sub};
 
@@ -36,6 +36,7 @@ pub fn split_recovered_face(
     recovered: &mut Recovered,
     t: usize,
     geometry: &Geometry,
+    surface: &BTreeSet<[u32; 3]>,
     max_points: usize,
 ) -> Option<usize> {
     if max_points == 0 || inner_triangle(&recovered.locks, recovered.boundary[t]) {
@@ -82,41 +83,39 @@ pub fn split_recovered_face(
     }) {
         return None;
     }
-    let backup = (
-        recovered.delaunay.clone(),
-        recovered.locks.clone(),
-        recovered.boundary.clone(),
-        recovered.face_ids.clone(),
-        recovered.warnings.clone(),
-    );
     let parent = face_key(tri);
-    let surface: BTreeSet<_> = recovered.boundary.iter().copied().map(face_key).collect();
+    let first_new = recovered.delaunay.tets.len();
     let id = recovered
         .delaunay
         .try_insert_with_constraints(point, |face| *face == parent || !surface.contains(face));
+    if id != Some(expected) {
+        return None;
+    }
+    let delaunay = &recovered.delaunay;
     let mut incidence = BTreeMap::from([(parent, 0_usize)]);
     for child in children {
         incidence.insert(face_key(child), 0);
     }
-    for (_, tet) in recovered.delaunay.live_tets() {
+    for tet in &delaunay.tets[first_new..] {
         for face in FACES {
-            let key = face_key(face.map(|i| tet.nodes[i]));
-            if let Some(count) = incidence.get_mut(&key) {
+            if let Some(count) = incidence.get_mut(&face_key(face.map(|i| tet.nodes[i]))) {
                 *count += 1;
             }
         }
     }
-    let complete = id == Some(expected)
+    let parent_in_cavity = delaunay.last_cavity().iter().any(|&id| {
+        let nodes = delaunay.tets[id as usize].nodes;
+        FACES
+            .iter()
+            .any(|face| face_key(face.map(|i| nodes[i])) == parent)
+    });
+    let complete = parent_in_cavity
         && incidence[&parent] == 0
         && children
             .iter()
             .all(|child| incidence[&face_key(*child)] == 2);
     if !complete {
-        recovered.delaunay = backup.0;
-        recovered.locks = backup.1;
-        recovered.boundary = backup.2;
-        recovered.face_ids = backup.3;
-        recovered.warnings = backup.4;
+        recovered.delaunay.undo_last_insert(first_new);
         return None;
     }
     recovered.locks.push(Lock::Face(face));
@@ -131,8 +130,8 @@ struct Work<'a> {
     locks: Vec<Lock>,
     triangles: Vec<[u32; 3]>,
     face_ids: Vec<u32>,
-    tet_edges: HashMap<(u32, u32), usize>,
-    tet_faces: HashMap<[u32; 3], usize>,
+    tet_edges: IdMap<(u32, u32), usize>,
+    tet_faces: IdMap<[u32; 3], usize>,
     geometry: &'a Geometry,
     warnings: Vec<String>,
 }
@@ -162,7 +161,7 @@ fn inner_edge(locks: &[Lock], a: u32, b: u32) -> bool {
         .all(|node| locks.get(node as usize) == Some(&Lock::Inner))
 }
 
-fn decrement_count<K: Eq + std::hash::Hash>(counts: &mut HashMap<K, usize>, key: K) {
+fn decrement_count<K: Eq + std::hash::Hash>(counts: &mut IdMap<K, usize>, key: K) {
     let count = counts.get_mut(&key).expect("missing tetrahedron incidence");
     *count -= 1;
     if *count == 0 {
@@ -323,6 +322,9 @@ impl Work<'_> {
             .live_tets()
             .map(|(_, tet)| tet.nodes)
             .collect();
+        self.tet_edges
+            .reserve(live.len() + self.delaunay.nodes.len());
+        self.tet_faces.reserve(2 * live.len() + live.len() / 8);
         for nodes in live {
             self.add_tet_keys(nodes);
         }
@@ -781,8 +783,8 @@ fn recover_with_insertion_hook_enclosure(
         locks,
         triangles,
         face_ids,
-        tet_edges: HashMap::new(),
-        tet_faces: HashMap::new(),
+        tet_edges: IdMap::default(),
+        tet_faces: IdMap::default(),
         geometry,
         warnings: Vec::new(),
     };
@@ -813,7 +815,7 @@ fn recover_with_insertion_hook_enclosure(
         ));
     }
 
-    let boundary_keys: BTreeSet<_> = work.triangles.iter().copied().map(face_key).collect();
+    let boundary_keys: IdSet<_> = work.triangles.iter().copied().map(face_key).collect();
     let mut outside = vec![false; work.delaunay.tets.len()];
     let mut queue = VecDeque::new();
     for (id, tet) in work.delaunay.live_tets() {
@@ -874,7 +876,7 @@ fn recover_with_insertion_hook_enclosure(
         edge_steiner,
         face_steiner,
     };
-    let mut incidence = BTreeMap::<[u32; 3], usize>::new();
+    let mut incidence = IdMap::<[u32; 3], usize>::default();
     for tet in &recovered.tets {
         for face in FACES {
             *incidence.entry(face_key(face.map(|i| tet[i]))).or_default() += 1;

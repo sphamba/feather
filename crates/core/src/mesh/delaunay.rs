@@ -1,10 +1,9 @@
 use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, VecDeque};
 
 use robust::{Coord3D, insphere, orient3d};
 
-use super::Point;
+use super::{IdMap, Point};
 
 const FACES: [[usize; 3]; 4] = [[1, 3, 2], [0, 2, 3], [0, 3, 1], [0, 1, 2]];
 
@@ -24,9 +23,10 @@ pub struct Delaunay {
     bbox_lo: Point,
     bbox_hi: Point,
     scale: f64,
-    point_ids: HashMap<[u64; 3], u32>,
+    point_ids: IdMap<[u64; 3], u32>,
     last: u32,
     last_cavity: Vec<u32>,
+    lateral: IdMap<u64, (u32, usize, bool)>,
 }
 
 #[derive(Clone, Copy)]
@@ -133,9 +133,10 @@ impl Delaunay {
             bbox_lo,
             bbox_hi,
             scale,
-            point_ids: HashMap::new(),
+            point_ids: IdMap::default(),
             last: 0,
             last_cavity: Vec::new(),
+            lateral: IdMap::default(),
         }
     }
 
@@ -194,16 +195,19 @@ impl Delaunay {
             self.conflicts(start, p),
             "Delaunay located tetrahedron does not conflict with the point"
         );
-        self.cavity_generation = self.cavity_generation.wrapping_add(1);
-        if self.cavity_generation == 0 {
+        // An even mark is a cavity tetrahedron, the next odd mark is a tetrahedron that
+        // does not conflict with `p`.
+        self.cavity_generation = self.cavity_generation.wrapping_add(2);
+        if self.cavity_generation < 2 {
             self.cavity_marks.fill(0);
-            self.cavity_generation = 1;
+            self.cavity_generation = 2;
         }
         let generation = self.cavity_generation;
-        let mut queue = VecDeque::from([start]);
+        cavity.push(start);
         self.cavity_marks[start as usize] = generation;
-        while let Some(current) = queue.pop_front() {
-            cavity.push(current);
+        let mut index = 0;
+        while let Some(&current) = cavity.get(index) {
+            index += 1;
             let tet = self.tets[current as usize];
             for i in 0..4 {
                 if let Some(next) = tet.neighbors[i] {
@@ -211,13 +215,19 @@ impl Delaunay {
                         !self.tets[next as usize].removed,
                         "Delaunay live tetrahedron has a removed neighbor"
                     );
-                    if self.cavity_marks[next as usize] != generation && self.conflicts(next, p) {
-                        let mut key = face(&tet.nodes, i);
-                        key.sort_unstable();
-                        if can_cross(&key) {
-                            self.cavity_marks[next as usize] = generation;
-                            queue.push_back(next);
-                        }
+                    let mark = self.cavity_marks[next as usize];
+                    if mark == generation || mark == generation + 1 {
+                        continue;
+                    }
+                    if !self.conflicts(next, p) {
+                        self.cavity_marks[next as usize] = generation + 1;
+                        continue;
+                    }
+                    let mut key = face(&tet.nodes, i);
+                    key.sort_unstable();
+                    if can_cross(&key) {
+                        self.cavity_marks[next as usize] = generation;
+                        cavity.push(next);
                     }
                 }
             }
@@ -277,12 +287,14 @@ impl Delaunay {
             self.cavity_marks.push(0);
         }
 
-        let mut lateral = HashMap::with_capacity(3 * replacements.len());
-        for i in 0..replacements.len() {
+        let mut lateral = std::mem::take(&mut self.lateral);
+        lateral.clear();
+        for (i, base) in replacements.iter().enumerate() {
             let current = first_new_tet + i as u32;
             for opposite in 0..3 {
-                let mut key = face(&self.tets[current as usize].nodes, opposite);
-                key.sort_unstable();
+                // The lateral face holds `new_node` and the base edge without `opposite`.
+                let [u, v] = [1, 2].map(|k| base.nodes[(opposite + k) % 3]);
+                let key = u64::from(u.min(v)) << 32 | u64::from(u.max(v));
                 match lateral.entry(key) {
                     Entry::Vacant(entry) => {
                         entry.insert((current, opposite, false));
@@ -297,6 +309,7 @@ impl Delaunay {
                 }
             }
         }
+        self.lateral = lateral;
         self.last = first_new_tet;
         self.last_cavity = cavity;
         Some(new_node)
@@ -304,6 +317,49 @@ impl Delaunay {
 
     pub(crate) fn last_cavity(&self) -> &[u32] {
         &self.last_cavity
+    }
+
+    /// Starts the next point location walk at the live tetrahedron `id`.
+    pub(crate) fn walk_from(&mut self, id: u32) {
+        assert!(
+            !self.tets[id as usize].removed,
+            "Delaunay walk must start at a live tetrahedron"
+        );
+        self.last = id;
+    }
+
+    /// Removes the point of the last successful insertion. `first_new_tet` is the
+    /// tetrahedron count before that insertion. New tetrahedra follow the order of
+    /// the cavity boundary faces.
+    pub(crate) fn undo_last_insert(&mut self, first_new_tet: usize) {
+        let generation = self.cavity_generation;
+        let mut new_tet = first_new_tet as u32;
+        for &current in &self.last_cavity {
+            let tet = self.tets[current as usize];
+            for next in tet.neighbors {
+                if next.is_some_and(|next| self.cavity_marks[next as usize] == generation) {
+                    continue;
+                }
+                if let Some(outside) = next {
+                    let slot = (0..4)
+                        .find(|&slot| self.tets[outside as usize].neighbors[slot] == Some(new_tet))
+                        .expect("Delaunay neighbor relation is not reciprocal");
+                    self.tets[outside as usize].neighbors[slot] = Some(current);
+                }
+                new_tet += 1;
+            }
+            self.tets[current as usize].removed = false;
+        }
+        assert_eq!(
+            new_tet as usize,
+            self.tets.len(),
+            "Delaunay undo does not match the last insertion"
+        );
+        self.tets.truncate(first_new_tet);
+        self.cavity_marks.truncate(first_new_tet);
+        let p = self.nodes.pop().expect("Delaunay has no inserted point");
+        self.point_ids.remove(&point_key(p));
+        self.last = self.last_cavity[0];
     }
 
     pub const fn is_enclosing_node(node: u32) -> bool {
