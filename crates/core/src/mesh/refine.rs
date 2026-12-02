@@ -1350,6 +1350,22 @@ fn bisect_feature_edge(
     Some(change)
 }
 
+pub(crate) fn edge_conflicts(
+    geometry: &Geometry,
+    locks: &[Lock],
+    edge: [u32; 2],
+    face: u32,
+) -> bool {
+    let checker = FeatureChecker::new(geometry);
+    let features = edge.map(|node| checker.features(locks[node as usize]));
+    checker.element_conflicts(
+        &[0, 1],
+        &features,
+        &BTreeSet::from([face]),
+        &mut HashMap::new(),
+    )
+}
+
 /// Separates non-adjacent features by deterministic longest-edge bisection.
 /// On a stall or exhausted budget, retains the best-effort mesh and records all residuals.
 pub fn separate_features(

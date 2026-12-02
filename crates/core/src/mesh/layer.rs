@@ -5,7 +5,9 @@ use super::quality::{project_edge, project_face};
 use super::size::SizeField;
 use super::surface::SurfaceMesh;
 use super::tet10::{det_j_samples, edge_key, middle_lock, midpoint};
-use super::{Lock, Params, Point, boundary_triangles, delaunay_mesher, recover, surface, volume};
+use super::{
+    Lock, Params, Point, boundary_triangles, delaunay_mesher, recover, refine, surface, volume,
+};
 use crate::fem::element::{det3, jacobian, tet10_det_j};
 use crate::fem::prism::{penta15_derivatives, penta15_det_j};
 use crate::fem::quadrature::{PENTA15_POINTS, PENTA15_WEIGHTS, TET10_POINTS, TET10_WEIGHTS};
@@ -788,6 +790,25 @@ pub fn layered_mesh(
         &feature_segments,
         params.remesh_rounds,
     );
+    let unseparated = outer.clone();
+    let mut separated = refine::Refined {
+        nodes: outer.nodes,
+        locks: outer.locks,
+        tets: Vec::new(),
+        boundary: outer.triangles,
+        face_ids: outer.face_ids,
+        warnings: Vec::new(),
+        interior_inserted: 0,
+        surface_inserted: 0,
+    };
+    let separation = refine::separate_features(&mut separated, geometry, params.max_refine_points);
+    let mut outer = SurfaceMesh {
+        nodes: separated.nodes,
+        locks: separated.locks,
+        triangles: separated.boundary,
+        face_ids: separated.face_ids,
+    };
+    flip_around_face_nodes(&mut outer, geometry, unseparated.nodes.len());
     progress("surface remeshing", 1);
     #[cfg(not(target_arch = "wasm32"))]
     crate::par::record("surface", surface_started.elapsed());
@@ -798,25 +819,99 @@ pub fn layered_mesh(
             .entry(point.map(f64::to_bits))
             .or_insert_with(|| target(point))
     };
-    let mut seen = BTreeSet::new();
-    seen.insert(outer.triangles.clone());
-    let mesh = crate::par::phase("layer", || {
-        build_layer_retry(
-            outer,
-            geometry,
-            &bvh,
-            &cached_target,
-            params,
-            thickness,
-            Vec::new(),
+    let build = |surface: SurfaceMesh, warnings, progress: &mut dyn FnMut(&str, u32)| {
+        let mut seen = BTreeSet::from([surface.triangles.clone()]);
+        crate::par::phase("layer", || {
+            build_layer_retry(
+                surface,
+                geometry,
+                &bvh,
+                &cached_target,
+                params,
+                thickness,
+                warnings,
+                progress,
+                &mut BTreeSet::new(),
+                &mut seen,
+                &mut BTreeMap::new(),
+            )
+        })
+    };
+    let mesh = match build(outer, separated.warnings, progress) {
+        Err(_) if separation.inserted > 0 => build(
+            unseparated,
+            vec![
+                "Feature separation on the outer surface was not applied because the wall layer cannot be built on the separated surface."
+                    .to_string(),
+            ],
             progress,
-            &mut BTreeSet::new(),
-            &mut seen,
-            &mut BTreeMap::new(),
-        )
-    })?;
+        )?,
+        layer => layer?,
+    };
     progress("wall layer and frozen core", 1);
     Ok(mesh)
+}
+
+/// Lawson flips around face nodes from `first` on. Every new edge ends at a face node, so no flip joins two features.
+fn flip_around_face_nodes(surface: &mut SurfaceMesh, geometry: &Geometry, first: usize) {
+    let normal = |t: [u32; 3], s: &SurfaceMesh| {
+        let [a, b, c] = t.map(|n| s.nodes[n as usize]);
+        cross(sub(b, a), sub(c, a))
+    };
+    let mut stack: Vec<u32> = (first..surface.nodes.len())
+        .filter(|&n| matches!(surface.locks[n], Lock::Face(_)))
+        .map(|n| n as u32)
+        .collect();
+    let mut budget = 3 * surface.triangles.len();
+    while let Some(m) = stack.pop() {
+        for i in 0..surface.triangles.len() {
+            let t = surface.triangles[i];
+            let Some(k) = t.iter().position(|&n| n == m) else {
+                continue;
+            };
+            let (a, c) = (t[(k + 1) % 3], t[(k + 2) % 3]);
+            let Some(j) = surface
+                .triangles
+                .iter()
+                .position(|o| (0..3).any(|q| o[q] == c && o[(q + 1) % 3] == a))
+            else {
+                continue;
+            };
+            let d = *surface.triangles[j]
+                .iter()
+                .find(|&&n| n != a && n != c)
+                .unwrap();
+            let p = |n: u32| surface.nodes[n as usize];
+            if budget == 0
+                || surface
+                    .triangles
+                    .iter()
+                    .any(|o| o.contains(&m) && o.contains(&d))
+                || surface.face_ids[i] != surface.face_ids[j]
+                || recover::feature_edge(geometry, &surface.locks, a, c).is_some()
+                || corner_angle(p(m), p(a), p(c)) + corner_angle(p(d), p(c), p(a))
+                    <= std::f64::consts::PI
+            {
+                continue;
+            }
+            let old = normal(t, surface);
+            let new = [[m, a, d], [m, d, c]];
+            if new.iter().any(|&n| dot(normal(n, surface), old) <= 0.0) {
+                continue;
+            }
+            surface.triangles[i] = new[0];
+            surface.triangles[j] = new[1];
+            budget -= 1;
+            stack.push(m);
+            break;
+        }
+    }
+}
+
+fn corner_angle(p: Point, a: Point, b: Point) -> f64 {
+    dot(unit(sub(a, p)), unit(sub(b, p)))
+        .clamp(-1.0, 1.0)
+        .acos()
 }
 
 fn split_surface_components(surface: &SurfaceMesh) -> Vec<SurfaceMesh> {
@@ -1014,10 +1109,12 @@ fn geometric_triangle_key(surface: &SurfaceMesh, triangle: [u32; 3]) -> [[u64; 3
 
 fn flip_outer_triangle(
     surface: &mut SurfaceMesh,
+    geometry: &Geometry,
     missing: &[[u64; 3]; 3],
     seen: &mut BTreeSet<Vec<[u32; 3]>>,
     repair_vertices: Option<&BTreeSet<usize>>,
     nearest_fallback: bool,
+    any_quad: bool,
 ) -> bool {
     let points = missing.map(|point| point.map(f64::from_bits));
     let position = [0, 1, 2].map(|axis| points.iter().map(|point| point[axis]).sum::<f64>() / 3.0);
@@ -1053,7 +1150,19 @@ fn flip_outer_triangle(
     else {
         return false;
     };
-    let edges = edge_triangles(&surface.triangles);
+    let source = surface.triangles[source_face];
+    let mut edges: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
+    for (t, triangle) in surface.triangles.iter().enumerate() {
+        if triangle.iter().any(|node| source.contains(node)) {
+            for k in 0..3 {
+                let (a, b) = (triangle[k], triangle[(k + 1) % 3]);
+                edges
+                    .entry((a.min(b), a.max(b)))
+                    .or_default()
+                    .push(t as u32);
+            }
+        }
+    }
     for (&edge, incident) in &edges {
         if incident.len() != 2
             || !incident.contains(&(source_face as u32))
@@ -1105,7 +1214,31 @@ fn flip_outer_triangle(
         if edges.contains_key(&(c.min(d), c.max(d))) {
             continue;
         }
+        let p = |node: u32| surface.nodes[node as usize];
+        let cocircular = (corner_angle(p(c), p(a), p(b)) + corner_angle(p(d), p(b), p(a))
+            - std::f64::consts::PI)
+            .abs()
+            < 1e-9
+            && dot(
+                unit(cross(sub(p(b), p(a)), sub(p(c), p(a)))),
+                unit(cross(sub(p(a), p(b)), sub(p(d), p(b)))),
+            ) > 1.0 - 1e-9;
         let replacement = [[a, d, c], [b, c, d]];
+        if !(any_quad || cocircular)
+            || [c, d].iter().all(|&node| {
+                matches!(
+                    surface.locks[node as usize],
+                    Lock::Edge(_) | Lock::Corner(_)
+                )
+            }) && refine::edge_conflicts(
+                geometry,
+                &surface.locks,
+                [c, d],
+                surface.face_ids[first],
+            )
+        {
+            continue;
+        }
         let old_normal = cross(
             sub(surface.nodes[b as usize], surface.nodes[a as usize]),
             sub(surface.nodes[c as usize], surface.nodes[a as usize]),
@@ -1607,16 +1740,18 @@ fn build_layer_attempt(
                         missing.first().copied().into_iter().collect()
                     };
                     let mut repair_surface = surface.clone();
-                    let can_flip =
-                        (collapsed.is_empty() && seen.len() <= 64) || split_counts.len() >= 8;
+                    let any_quad = collapsed.is_empty() || split_counts.len() >= 8;
+                    let can_flip = seen.len() <= 64 || split_counts.len() >= 8;
                     let mut retry = can_flip
                         && flip_faces.iter().any(|face| {
                             flip_outer_triangle(
                                 &mut repair_surface,
+                                geometry,
                                 face,
                                 seen,
                                 local_repairs.then_some(&repair_vertices),
                                 collapsed.is_empty(),
+                                any_quad,
                             )
                         });
                     if !retry && !nearest_collapse {

@@ -8,6 +8,7 @@ use feather_core::fem::shape::tet10_derivatives;
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::layer::{LayerMesh, layered_mesh};
+use feather_core::mesh::refine::{Refined, separate_features};
 use feather_core::mesh::tet10::tet10;
 use feather_core::mesh::{Lock, Params, TetMesh, mesh, volume};
 use feather_core::stl::{Mesh, parse};
@@ -599,4 +600,53 @@ fn thin_rib_is_fully_raw() {
     check_mesh("thin rib", &geometry, &linear, &mixed);
     assert!(mixed.raw_tets.iter().all(|&raw| raw));
     assert!(mixed.core_volume <= 1e-10 * mixed.wall_volume);
+}
+
+/// Counts the outer surface triangles and open feature edges that join features without a common face.
+fn surface_conflicts(geometry: &Geometry, mixed: &LayerMesh) -> usize {
+    let mut surface = Refined {
+        nodes: mixed.nodes.clone(),
+        locks: mixed.locks.clone(),
+        tets: Vec::new(),
+        boundary: mixed
+            .faces
+            .iter()
+            .map(|face| [face[0], face[1], face[2]])
+            .collect(),
+        face_ids: mixed.face_ids.clone(),
+        warnings: Vec::new(),
+        interior_inserted: 0,
+        surface_inserted: 0,
+    };
+    let report = separate_features(&mut surface, geometry, 0);
+    report.invalid_boundary_triangles + report.missing_open_edges
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn layered_outer_surface_separates_features() {
+    let failed: Vec<_> = [
+        (
+            "teardrop",
+            include_bytes!("../../../assets/teardrop.stl") as &[u8],
+        ),
+        ("bracket", include_bytes!("../../../assets/bracket.stl")),
+        ("cube", include_bytes!("../../../assets/cube_ascii.stl")),
+        ("cylinder", include_bytes!("../../../assets/cylinder.stl")),
+        (
+            "thin_plate",
+            include_bytes!("../../../assets/thin_plate.stl"),
+        ),
+        ("wedge", include_bytes!("../../../assets/wedge.stl")),
+    ]
+    .into_iter()
+    .filter_map(|(name, bytes)| {
+        let geometry = Geometry::from_mesh(parse(bytes).unwrap());
+        let mixed = layered_mesh(&geometry, &Params::default(), None, 1.2, &mut |_, _| {})
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let conflicts = surface_conflicts(&geometry, &mixed);
+        (conflicts > 0).then_some((name, conflicts))
+    })
+    .collect();
+    assert!(failed.is_empty(), "outer surface conflicts: {failed:?}");
 }
