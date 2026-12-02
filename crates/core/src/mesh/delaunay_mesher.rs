@@ -212,6 +212,18 @@ fn core_impl(
     let mut separation =
         improve_and_separate(&mut refined, geometry, source, bvh, params, progress);
     let mut bad_dihedral = count_bad_dihedral(&refined, params.theta_reject);
+    if bad_dihedral > 0 && refine::split_fixed_slivers(&mut refined, geometry, params.theta_reject)
+    {
+        quality::improve(
+            &mut refined.nodes,
+            &mut refined.locks,
+            &mut refined.tets,
+            geometry,
+            bvh,
+            params,
+        );
+        bad_dihedral = count_bad_dihedral(&refined, params.theta_reject);
+    }
     if bad_dihedral > 0 {
         refined = retry_refined;
         let retry_params = Params {

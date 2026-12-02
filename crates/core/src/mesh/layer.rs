@@ -13,7 +13,7 @@ use super::{
 use crate::fem::element::{det3, jacobian, tet10_det_j};
 use crate::fem::prism::{penta15_derivatives, penta15_det_j};
 use crate::fem::quadrature::{PENTA15_POINTS, PENTA15_WEIGHTS, TET10_POINTS, TET10_WEIGHTS};
-use crate::geometry::bvh::Bvh;
+use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, edge_triangles, sub, unit};
 use crate::stl::Mesh;
 
@@ -243,10 +243,11 @@ impl OffsetField {
                 *height = bvh
                     .ray(&mesh, point, direction)
                     .map_or(thickness, |(hit, _)| {
+                        let half = 0.5 * hit - gap;
                         if hit < 2.0 * thickness {
-                            0.5 * hit - gap
+                            half
                         } else {
-                            thickness
+                            thickness.min(half.max(gap))
                         }
                     });
                 if *height < gap.min(thickness) {
@@ -505,9 +506,12 @@ fn split_prism(nodes: &[Point], prism: &[u32; 6]) -> Vec<[u32; 4]> {
     if candidates.len() != 3 {
         return Vec::new();
     }
+    // A tet flatter than rounding noise is degenerate.
+    let (lo, hi) = bounds(&prism.map(|node| nodes[node as usize]));
+    let floor = 1e-9 * dot(sub(hi, lo), sub(hi, lo)).powf(1.5);
     candidates
         .into_iter()
-        .filter(|(_, volume)| *volume > 0.0)
+        .filter(|(_, volume)| *volume > floor)
         .map(|(tet, _)| tet)
         .collect()
 }
@@ -698,16 +702,24 @@ fn envelope_failures(
             }
         }
     }
+    let (lo, hi) = bounds(nodes);
+    let epsilon = 1e-10 * dot(sub(hi, lo), sub(hi, lo)).sqrt().max(1.0);
+    // Inner faces with merged nodes have no area. They do not bound the core.
+    let owners: Vec<&[u32; 6]> = prisms
+        .iter()
+        .filter(|prism| {
+            let [a, b, c] = [3, 4, 5].map(|i| nodes[prism[i] as usize]);
+            let normal = cross(sub(b, a), sub(c, a));
+            dot(normal, normal) > epsilon
+        })
+        .collect();
     let inner = Mesh {
         vertices: nodes.to_vec(),
-        triangles: prisms
-            .iter()
+        triangles: (owners.iter())
             .map(|prism| [prism[3], prism[4], prism[5]])
             .collect(),
     };
     let inner_bvh = Bvh::new(&inner);
-    let (lo, hi) = bounds(nodes);
-    let epsilon = 1e-10 * dot(sub(hi, lo), sub(hi, lo)).sqrt().max(1.0);
     // Pairs farther apart than the clearance and than the largest gap that the
     // tolerances of `triangles_intersect` accept can not fail, so skip them.
     let tolerance = 10.0 * (epsilon.sqrt() + epsilon);
@@ -728,13 +740,6 @@ fn envelope_failures(
         .collect();
     for (index, triangle) in inner.triangles.iter().enumerate() {
         let points = triangle.map(|node| inner.vertices[node as usize]);
-        if dot(
-            cross(sub(points[1], points[0]), sub(points[2], points[0])),
-            cross(sub(points[1], points[0]), sub(points[2], points[0])),
-        ) <= epsilon
-        {
-            continue;
-        }
         let center = [0, 1, 2].map(|axis| points.iter().map(|p| p[axis]).sum::<f64>() / 3.0);
         let clearance = 0.25 * h(center);
         let normal_a = unit(cross(sub(points[1], points[0]), sub(points[2], points[0])));
@@ -762,10 +767,25 @@ fn envelope_failures(
             let too_near = dot(normal_a, normal_b) < -0.5
                 && triangle_distance2(points, other_points) < clearance * clearance;
             if intersects || too_near {
-                for triangle in [triangle, &other_triangle] {
-                    for &node in triangle {
-                        reduce[node as usize % outer_count] = true;
-                    }
+                // Collapse the outer vertices whose inner nodes are near the other face.
+                let pair = [owners[index], owners[other as usize]];
+                let near: Vec<u32> = [
+                    (pair[0], points, other_points),
+                    (pair[1], other_points, points),
+                ]
+                .into_iter()
+                .flat_map(|(prism, points, [a, b, c])| {
+                    (0..3)
+                        .filter(move |&i| {
+                            let offset = sub(points[i], closest_on_triangle(points[i], a, b, c));
+                            prism[i] != prism[3 + i] && dot(offset, offset) < clearance * clearance
+                        })
+                        .map(move |i| prism[i])
+                })
+                .collect();
+                let all = pair.iter().flat_map(|prism| prism[..3].to_vec());
+                for node in if near.is_empty() { all.collect() } else { near } {
+                    reduce[node as usize] = true;
                 }
             }
         }
@@ -1543,20 +1563,22 @@ fn split_outer_edge(
     missing: &[[u64; 3]; 2],
     split_counts: &mut BTreeMap<[u64; 3], u32>,
 ) -> bool {
-    let Some(((a, b), incident)) =
-        edge_triangles(&surface.triangles)
-            .into_iter()
-            .find(|((a, b), _)| {
-                let mut key = [
-                    surface.nodes[*a as usize].map(f64::to_bits),
-                    surface.nodes[*b as usize].map(f64::to_bits),
-                ];
-                key.sort_unstable();
-                key == *missing
-            })
+    let [Some(first), Some(second)] =
+        missing.map(|key| (surface.nodes.iter()).position(|point| point.map(f64::to_bits) == key))
     else {
         return false;
     };
+    let (a, b) = (first.min(second) as u32, first.max(second) as u32);
+    let incident: Vec<u32> = (0..surface.triangles.len() as u32)
+        .filter(|&index| {
+            [a, b]
+                .iter()
+                .all(|node| surface.triangles[index as usize].contains(node))
+        })
+        .collect();
+    if incident.is_empty() {
+        return false;
+    }
     let pa = surface.nodes[a as usize];
     let pb = surface.nodes[b as usize];
     let center = midpoint(pa, pb);

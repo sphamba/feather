@@ -805,14 +805,30 @@ fn small_convex_fillets_give_a_valid_wall() {
     .expect("rounded box wall");
     check_mesh("rounded box", &geometry, &linear, &mixed);
     let error = wall_error(&geometry, &mixed, thickness);
+    let flat = |p: [f64; 3], z: f64| (p[2] - z).abs() < 1e-9;
+    let cap_area: f64 = (mixed.prisms.iter())
+        .map(|prism| [0, 1, 2].map(|i| mixed.nodes[prism[i] as usize]))
+        .filter(|points| {
+            [0.0, height]
+                .iter()
+                .any(|&z| points.iter().all(|&p| flat(p, z)))
+        })
+        .map(|[a, b, c]| {
+            0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs()
+        })
+        .sum();
+    let cap_share =
+        cap_area / (2.0 * (size * size - (4.0 - std::f64::consts::PI) * radius * radius));
     eprintln!(
-        "rounded box: {} prisms, {} pyramids, wall error {:.2} %",
+        "rounded box: {} prisms, {} pyramids, wall error {:.2} %, prisms on {:.1} % of the caps",
         mixed.prisms.len(),
         mixed.pyramids.len(),
-        100.0 * error
+        100.0 * error,
+        100.0 * cap_share
     );
-    assert!(!mixed.prisms.is_empty());
     assert!(error <= 0.05);
+    // A failed check near a round collapses only the vertices that cause it, so the caps keep prisms.
+    assert!(cap_share >= 0.3);
 }
 
 #[cfg_attr(debug_assertions, ignore = "run with --release")]
