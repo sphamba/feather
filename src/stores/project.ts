@@ -1247,6 +1247,7 @@ export const useProjectStore = defineStore('project', () => {
       printRotation.value = identityRotation()
       printFace.value = null
       error.value = ''
+      step.value = 0
     } catch (e) {
       if (id === importId && !(e instanceof Error && e.name === 'AbortError'))
         error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`

@@ -1096,6 +1096,7 @@ it('edits an open target only in feature mode and clears stale open state', asyn
   await p.importBytes('new-cube.stl', cube())
   expect(p.openId).toBeNull()
   expect(p.editingFeatures).toBe(false)
+  expect(p.step).toBe(0)
 })
 
 it('replaces and toggles entity selections and clears on background clicks', () => {
