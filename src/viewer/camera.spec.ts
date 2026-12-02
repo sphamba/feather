@@ -202,3 +202,56 @@ it('focuses a weak point after transforming it to the usage frame', async () => 
   expect(camera.target[1]).toBeCloseTo(1)
   expect(camera.target[2]).toBeCloseTo(0)
 })
+
+async function centeringViewer(plate: boolean) {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const camera = new Camera()
+  camera.fit([-10, -10, -1], [10, 10, 1])
+  const fit = vi.fn<(preserveRotation?: boolean) => void>()
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    camera,
+    fit,
+    options: { plate },
+    rotation: axisRotation(2, 90),
+    canvas: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) },
+    partMesh: {
+      positions: new Float32Array([-10, -10, 0, 10, -10, 0, 10, 10, 0, -10, 10, 0]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    },
+    setHover: vi.fn<() => void>(),
+    request: vi.fn<() => void>(),
+  }) as unknown as { centerAt(x: number, y: number): void }
+  return { viewer, camera, fit }
+}
+
+it('centers the view on the clicked surface point and keeps the zoom and direction', async () => {
+  const { viewer, camera, fit } = await centeringViewer(false)
+  const { dist, yaw, pitch } = camera
+  const before = Object.assign(new Camera(), camera)
+
+  viewer.centerAt(60, 45)
+
+  expect(fit).not.toHaveBeenCalled()
+  expect(camera.target[2]).toBeCloseTo(0)
+  expect([camera.dist, camera.yaw, camera.pitch]).toEqual([dist, yaw, pitch])
+  const target = camera.project(camera.target, 100, 100)
+  expect(target.x).toBeCloseTo(50)
+  expect(target.y).toBeCloseTo(50)
+  const clicked = before.project(camera.target, 100, 100)
+  expect(clicked.x).toBeCloseTo(60)
+  expect(clicked.y).toBeCloseTo(45)
+})
+
+it('fits the view on a double click on the background or the print bed', async () => {
+  for (const plate of [false, true]) {
+    const { viewer, camera, fit } = await centeringViewer(plate)
+    const target = [...camera.target]
+
+    viewer.centerAt(0, 0)
+
+    expect(fit).toHaveBeenCalledExactlyOnceWith(!plate)
+    expect(camera.target).toEqual(target)
+  }
+})

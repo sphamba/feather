@@ -348,6 +348,8 @@ export class Viewer {
   private lost = false
   private pointers = new Map<number, [number, number]>()
   private down?: { id: number; x: number; y: number; dragged: boolean; multiple: boolean }
+  private pointerType = 'mouse'
+  private lastTap?: { time: number; x: number; y: number }
   private observer: ResizeObserver
   private events = new AbortController()
 
@@ -1064,6 +1066,14 @@ export class Viewer {
     this.observer.disconnect()
     this.events.abort()
     this.gl.getExtension('WEBGL_lose_context')?.loseContext()
+  }
+
+  private centerAt(x: number, y: number) {
+    this.setHover(null)
+    const point = this.surfacePoint(x, y)
+    if (!point) return this.fit(!this.options.plate)
+    this.camera.target = this.options.plate ? point : partToUsage(point as Vector3, this.rotation)
+    this.request()
   }
 
   private fit(preserveRotation = false) {
@@ -2042,9 +2052,8 @@ export class Viewer {
       { signal },
     )
     on('contextmenu', (e) => e.preventDefault())
-    on('dblclick', () => {
-      this.setHover(null)
-      this.fit(!this.options.plate)
+    on('dblclick', (e) => {
+      if (this.pointerType === 'mouse') this.centerAt(e.clientX, e.clientY)
     })
     on(
       'wheel',
@@ -2062,6 +2071,7 @@ export class Viewer {
     )
     on('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId)
+      this.pointerType = e.pointerType
       if (e.button === 0) {
         if (this.down) this.down.multiple = true
         else
@@ -2080,16 +2090,20 @@ export class Viewer {
       const down = this.down
       if (down?.id === e.pointerId) {
         this.down = undefined
-        if (
-          e.button === 0 &&
-          this.picking &&
-          !down.dragged &&
-          !down.multiple &&
-          this.pointers.size === 1
-        ) {
+        const tap = e.button === 0 && !down.dragged && !down.multiple && this.pointers.size === 1
+        if (tap && this.picking) {
           const point = this.pointPicking ? this.surfacePoint(e.clientX, e.clientY) : null
           if (point) this.options.onPoint?.(point, e.shiftKey)
           else if (!this.pointPicking) this.onSelect(this.pick(e.clientX, e.clientY), e.shiftKey)
+        }
+        if (tap && e.pointerType !== 'mouse') {
+          const last = this.lastTap
+          const double =
+            last &&
+            e.timeStamp - last.time < 500 &&
+            Math.hypot(e.clientX - last.x, e.clientY - last.y) < 30
+          this.lastTap = double ? undefined : { time: e.timeStamp, x: e.clientX, y: e.clientY }
+          if (double) this.centerAt(e.clientX, e.clientY)
         }
       }
       this.pointers.delete(e.pointerId)
