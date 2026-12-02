@@ -51,7 +51,6 @@ impl SizeField {
         let cell = (min_ext / 32.0).max(max_ext / 64.0);
         let cell = if cell > 0.0 { cell } else { 1.0 };
         let n = ext.map(|e| ((e / cell - 1e-9).ceil().max(1.0)) as usize + 1);
-        let index = |i: [usize; 3]| i[0] + n[0] * (i[1] + n[1] * i[2]);
         let node = |i: usize| [i % n[0], i / n[0] % n[1], i / (n[0] * n[1])];
         let position = |i: [usize; 3]| [0, 1, 2].map(|k| lo[k] + cell * i[k] as f64);
 
@@ -88,17 +87,14 @@ impl SizeField {
             }
         }
         let h_min = dot(ext, ext).sqrt() / 1000.0;
-        let mut narrow_gap: Option<(f64, Point)> = None;
-        let mut deposit = |q: Point, s: f64| {
-            if s < f64::INFINITY {
-                let s = s.max(h_min);
-                let c = [0, 1, 2]
-                    .map(|k| (((q[k] - lo[k]) / cell).floor().max(0.0) as usize).min(n[k] - 2));
-                for corner in 0..8 {
-                    let j = index([0, 1, 2].map(|k| c[k] + (corner >> k & 1)));
-                    h[j] = h[j].min(s);
-                }
-            }
+        let mut field = SizeField {
+            lo,
+            cell,
+            n,
+            h,
+            curvature,
+            h_min,
+            narrow_gap: None,
         };
         let mut feature_ends = vec![0_usize; mesh.vertices.len()];
         let mut same_face_ends = vec![0_usize; mesh.vertices.len()];
@@ -125,7 +121,7 @@ impl SizeField {
                 .flat_map(|tri| [[tri[0], tri[1]], [tri[1], tri[2]], [tri[2], tri[0]]])
                 .map(|[a, b]| dot(sub(p(a), p(b)), sub(p(a), p(b))).sqrt())
                 .fold(f64::INFINITY, f64::min);
-            deposit(p(point as u32), shortest);
+            field.deposit(p(point as u32), shortest);
         }
         for (t, &tri) in mesh.triangles.iter().enumerate() {
             let points = tri.map(p);
@@ -163,7 +159,7 @@ impl SizeField {
                     } else {
                         f64::INFINITY
                     }
-                    .min(curvature[t] * k_curv);
+                    .min(field.curvature[t] * k_curv);
                     let gap = bvh
                         .ray(mesh, q, normals[t])
                         .filter(|&(_, hit)| {
@@ -171,48 +167,78 @@ impl SizeField {
                                 && !mesh.triangles[hit as usize].iter().any(|v| tri.contains(v))
                         })
                         .map_or(f64::INFINITY, |(distance, _)| distance);
-                    if gap < h_min && narrow_gap.is_none_or(|(narrowest, _)| gap < narrowest) {
-                        narrow_gap = Some((gap, q));
+                    if gap < h_min
+                        && field
+                            .narrow_gap
+                            .is_none_or(|(narrowest, _)| gap < narrowest)
+                    {
+                        field.narrow_gap = Some((gap, q));
                     }
-                    deposit(q, s.min(gap));
+                    field.deposit(q, s.min(gap));
                 }
             }
         }
 
-        let mut heap: BinaryHeap<_> = h
+        field.grade(g);
+        field
+    }
+
+    fn deposit(&mut self, q: Point, s: f64) {
+        if s < f64::INFINITY {
+            let s = s.max(self.h_min);
+            let c = [0, 1, 2].map(|k| {
+                (((q[k] - self.lo[k]) / self.cell).floor().max(0.0) as usize).min(self.n[k] - 2)
+            });
+            for corner in 0..8 {
+                let j = self.index([0, 1, 2].map(|k| c[k] + (corner >> k & 1)));
+                self.h[j] = self.h[j].min(s);
+            }
+        }
+    }
+
+    fn index(&self, i: [usize; 3]) -> usize {
+        i[0] + self.n[0] * (i[1] + self.n[1] * i[2])
+    }
+
+    /// Gradient-limits the field with ratio g: h(y) <= h(x) + (g-1)|y-x|.
+    fn grade(&mut self, g: f64) {
+        let n = self.n;
+        let mut heap: BinaryHeap<_> = self
+            .h
             .iter()
             .enumerate()
             .map(|(i, v)| Reverse((v.to_bits(), i)))
             .collect();
         while let Some(Reverse((bits, i))) = heap.pop() {
-            if bits != h[i].to_bits() {
+            if bits != self.h[i].to_bits() {
                 continue;
             }
-            let c = node(i);
+            let c = [i % n[0], i / n[0] % n[1], i / (n[0] * n[1])];
             for d in 0..27 {
                 let o = [d % 3, d / 3 % 3, d / 9].map(|x| x as isize - 1);
                 let nb = [0, 1, 2].map(|k| c[k] as isize + o[k]);
                 if o == [0; 3] || (0..3).any(|k| nb[k] < 0 || nb[k] >= n[k] as isize) {
                     continue;
                 }
-                let j = index(nb.map(|x| x as usize));
-                let cand = h[i]
-                    + (g - 1.0) * cell * ((o[0] * o[0] + o[1] * o[1] + o[2] * o[2]) as f64).sqrt();
-                if cand < h[j] {
-                    h[j] = cand;
+                let j = self.index(nb.map(|x| x as usize));
+                let cand = self.h[i]
+                    + (g - 1.0)
+                        * self.cell
+                        * ((o[0] * o[0] + o[1] * o[1] + o[2] * o[2]) as f64).sqrt();
+                if cand < self.h[j] {
+                    self.h[j] = cand;
                     heap.push(Reverse((cand.to_bits(), j)));
                 }
             }
         }
-        SizeField {
-            lo,
-            cell,
-            n,
-            h,
-            curvature,
-            h_min,
-            narrow_gap,
+    }
+
+    /// Lowers the size to `s` at each `(point, s)` and grades the field again with ratio g.
+    pub fn limit(&mut self, points: &[(Point, f64)], g: f64) {
+        for &(q, s) in points {
+            self.deposit(q, s);
         }
+        self.grade(g);
     }
 
     pub fn curvature_radius(&self, triangle: u32) -> f64 {

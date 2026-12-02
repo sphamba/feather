@@ -37,6 +37,16 @@ There is no outer pass loop. Each stage runs one time. The surface mesh from sta
 - [x] For Delaunay feature sampling, divide every open `Geometry::edges` feature polyline into at least two segments, independently of `h`. Every open feature edge therefore gains a strict interior node; this does not require every STL segment to split.
 - [x] Sample closed feature loops with the same angle and size rules.
 
+### Imprint of supports and loads
+
+`Params.constraints` gives the picked points and the zones of the supports and loads. `mesh/imprint.rs` changes a copy of the STL before stage 2:
+
+- [x] Each point is added to the STL triangles and becomes a geometry vertex, thus a locked node.
+- [x] For each zone, the boundary curve is the set of surface points at the distance `radius` from the target polylines. Points on the curve are added to the triangles near it until the distance between adjacent curve points is less than the size field and `radius / 6`. A new point that is near a crossing of the curve and an STL edge goes to that crossing. Then the triangles are cut along the curve. No new STL vertex is added away from the curve, except where an STL edge goes into the zone between two outside vertices. A zone with `clip` stays on the face that holds the target.
+- [x] Each region of a face inside or outside of the zones gets a new face id, so the curves become feature edges. The size field stays on the original geometry. After meshing, the locks and the face ids go back to the original geometry, so the faces, edges and vertices keep their ids.
+- [x] The size field gets the curve spacing `radius × θ_max` at each curve point, then it is graded again. Thus the mesh near the curve has the size of the curve segments.
+- [x] The layered mesh and refinement use the same imprint.
+
 ### Stage 3: surface remeshing
 
 Isotropic remeshing (Botsch and Kobbelt, 2004) on the STL triangles, with the feature edges locked.
@@ -135,9 +145,11 @@ Delaunay refinement does not remove the slivers. Stage 8 removes them.
 Feature contacts come from node locks and boundary ownership. A `Corner` lock expands to all feature edges and STL faces incident to the corner. An `Edge(id)` lock contributes feature edge `id` and all faces incident to that edge, a `Face(id)` lock contributes face `id`, and `Free` contributes nothing. A tet has the union of its four nodes' contacts. A boundary triangle has the union of its three nodes' contacts plus its owner face id.
 
 - [x] Feature edges are adjacent when their closures share an endpoint. Faces are adjacent when they share any STL vertex, including only a corner.
-- [x] Every tet and boundary triangle must not touch two disjoint feature edges or two disjoint faces. Every open feature edge must also retain a strict interior node.
+- [x] Separation checks the features of the original geometry. A zone curve is not a feature for this check. Its nodes are face nodes of the original face, and the regions of one face are one face.
+- [x] Every tet and boundary triangle must not touch two disjoint feature edges or two disjoint faces. Every open feature edge must also retain a strict interior node. An open feature edge is in the mesh when it has an `Edge(id)` node or the corners at both of its ends.
 - [x] Run quality before this final separation pass, so quality flips cannot reintroduce uncorrected violations. Run the existing dihedral-angle and volume checks after separation.
 - [x] If bad dihedrals remain, retry one time from the refined mesh with `quality_rounds = 20` and `theta_quality = 20`. Run quality and feature separation again, followed by a post-separation quality pass. Keep the explicit best-effort warning if bad tets remain. The normal path does not run these extra stages.
+- [x] In this retry, a bad tet with only `Inner` and `Corner` nodes cannot change by smoothing. If flips cannot remove it (for example a flat cap on two frozen faces), split its longest interior edge at the midpoint with a `Free` node, then run quality again. Smoothing moves the new node off the flat tet.
 - [x] Deterministically bisect the longest offending connectors in `refine.rs`. Update all incident tets and boundary triangles, preserve feature chains and boundary owner face ids, and reject splits that cause degeneracy or inversion.
 - [x] Use `Free` for an interior midpoint, project a feature-edge midpoint to its polyline and use `Edge(id)`, or project a midpoint with a common incident face onto that face and use `Face(id)`.
 - [x] Track failed candidates and use `Params::max_refine_points` as the insertion budget. Stop on success, budget exhaustion, or no valid progress.
@@ -178,6 +190,7 @@ Each debug test must run in a few seconds. The bracket runs only in release buil
 - [x] **Recovery** (cube, cylinder, bracket in release): each surface triangle is the face of exactly one inside tet, interior faces have two incidents, volumes are positive, and tet volume equals the surface volume.
 - [x] **Refinement** (cube, cylinder, bracket in release): radius-edge ratio at most `B` away from the boundary, sizes at most `1.5 h` for most tets.
 - [x] **Feature separation**: corner-expanded contacts, closure-adjacent edges, corner-adjacent faces, disjoint contacts on tets and boundary triangles, feature-chain and face-id preservation, degeneracy and inversion rejection, determinism, and warnings with residual counts on incomplete passes.
+- [x] **Imprint** (cube, in release): a picked point is a node, a zone boundary is a chain of nodes that no surface edge crosses, a clipped zone stays on its face, the layered mesh keeps both and applies feature separation when a zone curve is near a cube edge, and the minimum dihedral angle is at least 0.9 times the angle without the point and the zone.
 - [x] **Mesher** (cube, cylinder, bracket in release): positive volumes, minimum dihedral angle more than `θ_reject`, volume within 1 %, feature chains, open-feature interiors, disjoint-feature-contact checks, determinism.
 
 Release build, default parameters:

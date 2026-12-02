@@ -377,8 +377,21 @@ pub(crate) fn within(polylines: &[Vec<Point>], radius: f64, point: Point) -> boo
         .any(|polyline| polyline_distance_squared(point, polyline) <= radius * radius)
 }
 
-/// Faces reached from the seed faces through allowed faces with a quadrature point within the
-/// radius of the target.
+/// True if the face corners are within the radius of the target, with a small tolerance for
+/// mesh nodes on the zone boundary.
+pub(crate) fn face_within(
+    nodes: &[Point],
+    face: &[u32; 6],
+    polylines: &[Vec<Point>],
+    radius: f64,
+) -> bool {
+    face[..3]
+        .iter()
+        .all(|&node| within(polylines, radius * (1.0 + 1e-6), nodes[node as usize]))
+}
+
+/// Faces reached from the seed faces through allowed faces with all corners or a quadrature
+/// point within the radius of the target.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn region_faces(
     nodes: &[Point],
@@ -394,9 +407,10 @@ pub(crate) fn region_faces(
         .enumerate()
         .map(|(index, face)| {
             allowed(index)
-                && face_samples(nodes, face)
-                    .iter()
-                    .any(|sample| within(polylines, radius, sample.point))
+                && (face_within(nodes, face, polylines, radius)
+                    || face_samples(nodes, face)
+                        .iter()
+                        .any(|sample| within(polylines, radius, sample.point)))
         })
         .collect();
     let mut active = vec![false; faces.len()];
@@ -451,7 +465,11 @@ fn add_localized_force(
                 index,
                 face_samples(nodes, face)
                     .into_iter()
-                    .filter(|sample| fallback || within(&polylines, radius, sample.point))
+                    .filter(|sample| {
+                        fallback
+                            || face_within(nodes, face, &polylines, radius)
+                            || within(&polylines, radius, sample.point)
+                    })
                     .collect::<Vec<_>>(),
             )
         })

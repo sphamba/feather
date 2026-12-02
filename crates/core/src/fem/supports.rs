@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 
 use crate::fem::loads::{
-    Target, face_adjacency, region_faces, target_polylines, target_seeds, within,
+    Target, face_adjacency, face_within, region_faces, target_polylines, target_seeds, within,
 };
 use crate::fem::quadrature::{TRI6_POINTS, TRI6_WEIGHTS};
 use crate::fem::shape::{tri6_derivatives, tri6_values};
@@ -106,10 +106,10 @@ pub fn resolve(
             &|_| true,
         );
         for (face, _) in faces.iter().zip(active).filter(|(_, active)| *active) {
-            resolved.fixed_nodes.extend(
-                face.iter()
-                    .filter(|&&node| within(&polylines, radius, nodes[node as usize])),
-            );
+            resolved.fixed_nodes.extend(face.iter().filter(|&&node| {
+                face_within(nodes, face, &polylines, radius)
+                    || within(&polylines, radius, nodes[node as usize])
+            }));
         }
     }
     let points = supports
@@ -140,9 +140,7 @@ pub fn resolve(
                 point.radius,
                 &|index| {
                     face_ids[index] == face_ids[seed]
-                        && faces[index]
-                            .iter()
-                            .all(|&node| within(&polylines, point.radius, nodes[node as usize]))
+                        && face_within(nodes, &faces[index], &polylines, point.radius)
                 },
             )
         } else {

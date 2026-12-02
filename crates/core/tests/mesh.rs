@@ -722,6 +722,7 @@ fn release_mesh_stage_benchmark() {
         let mut separation = feather_core::mesh::refine::separate_features(
             &mut refined,
             &geometry,
+            None,
             params.max_refine_points,
         );
         stages.push((
@@ -742,6 +743,7 @@ fn release_mesh_stage_benchmark() {
             separation = feather_core::mesh::refine::separate_features(
                 &mut refined,
                 &geometry,
+                None,
                 params.max_refine_points,
             );
             stages.push((

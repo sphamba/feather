@@ -25,6 +25,11 @@ export interface SolveInput {
   liftPoints?: Float64Array
 }
 
+export interface MeshConstraints {
+  points: Float64Array
+  zones: Float64Array
+}
+
 export interface BucklingData {
   factors: Float64Array
   modes: Float32Array
@@ -80,8 +85,8 @@ type Pending = {
 type Request =
   | { type: 'load'; bytes: Uint8Array }
   | { type: 'simplify'; size: number }
-  | { type: 'mesh'; wallThickness: number; infill: number }
-  | { type: 'refine'; wallThickness: number; infill: number }
+  | ({ type: 'mesh'; wallThickness: number; infill: number } & MeshConstraints)
+  | ({ type: 'refine'; wallThickness: number; infill: number } & MeshConstraints)
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
 
@@ -200,8 +205,10 @@ async function volumeMesh(
   onProgress: ((stage: string, pass: number) => void) | undefined,
   wallThickness: number,
   infill: number,
+  constraints?: MeshConstraints,
 ): Promise<GeneratedMesh> {
-  const response = await request({ type, wallThickness, infill }, [], (progress) => {
+  const { points, zones } = constraints ?? { points: new Float64Array(), zones: new Float64Array() }
+  const response = await request({ type, wallThickness, infill, points, zones }, [], (progress) => {
     if ('pass' in progress) onProgress?.(progress.stage, progress.pass)
   })
   if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
@@ -212,12 +219,14 @@ export const meshPart = (
   onProgress?: (stage: string, pass: number) => void,
   wallThickness = 0,
   infill = 1,
-) => volumeMesh('mesh', onProgress, wallThickness, infill)
+  constraints?: MeshConstraints,
+) => volumeMesh('mesh', onProgress, wallThickness, infill, constraints)
 export const refinePart = (
   onProgress?: (stage: string, pass: number) => void,
   wallThickness = 0,
   infill = 1,
-) => volumeMesh('refine', onProgress, wallThickness, infill)
+  constraints?: MeshConstraints,
+) => volumeMesh('refine', onProgress, wallThickness, infill, constraints)
 
 export async function solvePart(
   input: SolveInput,

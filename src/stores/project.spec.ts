@@ -3,7 +3,7 @@ import { initSync, load_stl } from '@wasm'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { isReactive, nextTick } from 'vue'
-import type { BucklingData, SolutionData, SolveInput } from '@/core'
+import type { BucklingData, MeshConstraints, SolutionData, SolveInput } from '@/core'
 import type { ConfirmOptions } from '@/dialog'
 import { identityRotation, partToUsage, turnRotation, type Rotation } from '@/orientation'
 import {
@@ -36,6 +36,7 @@ const core = vi.hoisted(() => ({
         onProgress?: (stage: string, pass: number) => void,
         wallThickness?: number,
         infill?: number,
+        constraints?: MeshConstraints,
       ) => Promise<GeneratedMesh>
     >(),
   refinePart:
@@ -44,6 +45,7 @@ const core = vi.hoisted(() => ({
         onProgress?: (stage: string, pass: number) => void,
         wallThickness?: number,
         infill?: number,
+        constraints?: MeshConstraints,
       ) => Promise<GeneratedMesh>
     >(),
   simplifyPart: vi.fn<(size: number) => Promise<PartMesh>>(),
@@ -288,14 +290,14 @@ it('remeshes after wall count and line width changes', async () => {
   expect(p.volumeMesh).toBeNull()
   await p.runSolve()
   expect(core.meshPart).toHaveBeenCalledTimes(2)
-  expect(core.meshPart.mock.calls[1]!.slice(1)).toEqual([1.6, 0.2])
+  expect(core.meshPart.mock.calls[1]!.slice(1, 3)).toEqual([1.6, 0.2])
 
   p.lineWidth = 0.5
   await nextTick()
   expect(p.volumeMesh).toBeNull()
   await p.runSolve()
   expect(core.meshPart).toHaveBeenCalledTimes(3)
-  expect(core.meshPart.mock.calls[2]!.slice(1)).toEqual([2, 0.2])
+  expect(core.meshPart.mock.calls[2]!.slice(1, 3)).toEqual([2, 0.2])
 })
 
 it('scales wall thickness to file units for meshing and refinement', async () => {
@@ -2440,4 +2442,88 @@ it('simplifies geometry and keeps the old result, its mesh and the study', async
   expect(p.result?.mesh).toBe(resultMesh)
   expect(p.study).toBe(study)
   expect(p.simplifying).toBe(false)
+})
+
+it('sends picked points and support and load zones to the mesher', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const base = p.part!.mesh.vertexPositions.length / 3
+  p.addPoint([0.3, -0.4, 1])
+  p.addPoint([0.5, 0.1, -1])
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addSupport('fixed', { type: 'vertex', ids: [base, 2] })
+  p.addSupport('rests', { type: 'vertex', ids: [base + 1] })
+  p.addSupport('fixed', { type: 'edge', ids: [0, 1] })
+  p.addLoad('force', { type: 'vertex', ids: [3] })
+  p.addLoad('pressure', { type: 'face', ids: [1] })
+  p.updateSupport(p.supports[1]!.id, { radius: undefined })
+  p.updateSupport(p.supports[2]!.id, { radius: 0.25 })
+  p.updateSupport(p.supports[3]!.id, { radius: 0.5 })
+  p.updateLoad(p.loads[0]!.id, { radius: 0.4 })
+  core.meshPart.mockResolvedValue(generatedMesh())
+
+  await p.generateMesh()
+
+  const constraints = core.meshPart.mock.calls[0]![3]!
+  expect(constraints.points).toEqual(new Float64Array([0.3, -0.4, 1]))
+  expect(constraints.zones).toEqual(
+    new Float64Array([2, 0, 0.25, 3, 0.5, 0.1, -1, 0, 0, 0.5, 2, 0, 1, 1, 0, 0.4, 1, 3]),
+  )
+})
+
+it('marks the mesh stale only when a support or load zone changes', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const base = p.part!.mesh.vertexPositions.length / 3
+  p.addPoint([0.3, -0.4, 1])
+  p.addSupport('fixed', { type: 'vertex', ids: [base] })
+  p.addLoad('force', { type: 'edge', ids: [0] })
+  p.updateLoad(p.loads[0]!.id, { radius: 0.4 })
+  core.meshPart.mockResolvedValue(generatedMesh())
+  const meshed = async () => {
+    await p.generateMesh()
+    expect(p.volumeMesh).not.toBeNull()
+  }
+
+  await meshed()
+  p.updateLoad(p.loads[0]!.id, { vector: [0, 0, -50] })
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addLoad('pressure', { type: 'face', ids: [1] })
+  expect(p.volumeMesh).not.toBeNull()
+
+  p.updateLoad(p.loads[0]!.id, { radius: 0.6 })
+  expect(p.volumeMesh).toBeNull()
+  await meshed()
+  p.updateLoad(p.loads[0]!.id, { target: { type: 'edge', ids: [1] } })
+  expect(p.volumeMesh).toBeNull()
+  await meshed()
+  p.addPoint([0.5, 0.1, -1])
+  p.updateSupport(p.supports[0]!.id, { target: { type: 'vertex', ids: [base + 1] } })
+  expect(p.volumeMesh).toBeNull()
+  await nextTick()
+  await meshed()
+  p.addSupport('fixed', { type: 'edge', ids: [2] })
+  expect(p.volumeMesh).toBeNull()
+  await meshed()
+  p.removeLoad(p.loads[0]!.id)
+  expect(p.volumeMesh).toBeNull()
+})
+
+it('remeshes on a support kind change only when the face clips its zone', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const base = p.part!.mesh.vertexPositions.length / 3
+  p.addPoint([0, 0, 1])
+  p.addPoint([0.9, 0, 1])
+  p.addSupport('rests', { type: 'vertex', ids: [base] })
+  p.addSupport('rests', { type: 'vertex', ids: [base + 1] })
+  p.updateSupport(p.supports[0]!.id, { radius: 0.5 })
+  p.updateSupport(p.supports[1]!.id, { radius: 0.5 })
+  core.meshPart.mockResolvedValue(generatedMesh())
+  await p.generateMesh()
+
+  p.updateSupport(p.supports[0]!.id, { kind: 'fixed' })
+  expect(p.volumeMesh).not.toBeNull()
+  p.updateSupport(p.supports[1]!.id, { kind: 'fixed' })
+  expect(p.volumeMesh).toBeNull()
 })

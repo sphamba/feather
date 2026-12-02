@@ -241,7 +241,10 @@ it('shows the normalized phi legend only for an available buckling mode', async 
     name: 'part.stl',
     triangles: 1,
     size: [20, 0, 0],
-    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) } as PartMesh,
+    mesh: {
+      positions: new Float32Array([0, 0, 0, 20, 0, 0]),
+      vertexPositions: new Float32Array(),
+    } as PartMesh,
     bytes: new Uint8Array(),
   }
   p.result = {
@@ -423,7 +426,10 @@ it('applies the viewer bottom inset to the canvas and overlays', async () => {
     name: 'part.stl',
     triangles: 1,
     size: [20, 0, 0],
-    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) } as PartMesh,
+    mesh: {
+      positions: new Float32Array([0, 0, 0, 20, 0, 0]),
+      vertexPositions: new Float32Array(),
+    } as PartMesh,
     bytes: new Uint8Array(),
   }
   viewerMocks.onOverlay.mockImplementation((options) => options.onOverlay?.({ box: [], gizmo: [] }))

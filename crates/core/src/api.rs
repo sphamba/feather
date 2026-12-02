@@ -4,7 +4,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N};
-use crate::fem::loads::Load;
+use crate::fem::loads::{Load, Target, target_polylines};
 use crate::fem::post::{post_process_mixed, post_process_nonlinear};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
 use crate::fem::supports::{Supports, SurfacePoint};
@@ -581,6 +581,55 @@ impl Solution {
 }
 
 impl Part {
+    /// `points`: x, y, z per point. `zones`: kind (0 edges, 1 vertex, 2 point), clip (0 or 1),
+    /// radius and count per zone, then `count` edge ids, one vertex id or x, y, z.
+    fn mesh_params(
+        &self,
+        points: Option<Vec<f64>>,
+        zones: Option<Vec<f64>>,
+    ) -> Result<mesh::Params, JsError> {
+        let invalid = || JsError::new("The support and load zones for the mesh are not valid.");
+        let points = points.unwrap_or_default();
+        let zones = zones.unwrap_or_default();
+        if !points.len().is_multiple_of(3)
+            || !points.iter().chain(&zones).all(|value| value.is_finite())
+        {
+            return Err(invalid());
+        }
+        let mut constraints = mesh::Constraints {
+            points: points.chunks(3).map(|p| [p[0], p[1], p[2]]).collect(),
+            zones: Vec::new(),
+        };
+        let mut rest = &zones[..];
+        while let [kind, clip, radius, count, tail @ ..] = rest {
+            let count = *count as usize;
+            if *radius <= 0.0 || tail.len() < count {
+                return Err(invalid());
+            }
+            let (values, next) = tail.split_at(count);
+            let ids: Vec<u32> = values.iter().map(|&value| value as u32).collect();
+            let target = match (*kind as u32, values) {
+                (0, _) => Target::Edges(&ids),
+                (1, [_]) => Target::Vertex(ids[0]),
+                (2, &[x, y, z]) => Target::Point([x, y, z]),
+                _ => return Err(invalid()),
+            };
+            constraints.zones.push(mesh::Zone {
+                polylines: target_polylines(Some(&self.geometry), 1.0, target),
+                radius: *radius,
+                clip: *clip != 0.0,
+            });
+            rest = next;
+        }
+        if !rest.is_empty() {
+            return Err(invalid());
+        }
+        Ok(mesh::Params {
+            constraints,
+            ..mesh::Params::default()
+        })
+    }
+
     fn from_geometry(original: Geometry) -> Self {
         let geometry = original.clone();
         let render = geometry.render();
@@ -632,7 +681,10 @@ impl Part {
         wall_thickness: Option<f64>,
         infill: Option<f64>,
         callback: Option<MeshProgress>,
+        points: Option<Vec<f64>>,
+        zones: Option<Vec<f64>>,
     ) -> Result<VolumeMesh, JsError> {
+        let params = self.mesh_params(points, zones)?;
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
         if !wall_thickness.is_finite() || wall_thickness < 0.0 {
@@ -648,23 +700,12 @@ impl Part {
             }
         };
         let (fe, passes) = if wall_thickness > 0.0 && infill < 1.0 {
-            let mesh = layered_mesh(
-                &self.geometry,
-                &mesh::Params::default(),
-                None,
-                wall_thickness,
-                &mut progress,
-            )
-            .map_err(|error| JsError::new(&error.to_string()))?;
+            let mesh = layered_mesh(&self.geometry, &params, None, wall_thickness, &mut progress)
+                .map_err(|error| JsError::new(&error.to_string()))?;
             (MixedMesh::from_layer(mesh), 1)
         } else {
-            let linear = mesh::mesh(
-                &self.geometry,
-                &mesh::Params::default(),
-                None,
-                &mut progress,
-            )
-            .map_err(|error| JsError::new(&error.to_string()))?;
+            let linear = mesh::mesh(&self.geometry, &params, None, &mut progress)
+                .map_err(|error| JsError::new(&error.to_string()))?;
             let bvh = self
                 .bvh
                 .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
@@ -691,7 +732,10 @@ impl Part {
         wall_thickness: Option<f64>,
         infill: Option<f64>,
         callback: Option<MeshProgress>,
+        points: Option<Vec<f64>>,
+        zones: Option<Vec<f64>>,
     ) -> Result<VolumeMesh, JsError> {
+        let params = self.mesh_params(points, zones)?;
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
         if !wall_thickness.is_finite() || wall_thickness < 0.0 {
@@ -722,21 +766,15 @@ impl Part {
                 h_e,
                 epsilon_e,
                 wall_thickness,
-                &mesh::Params::default(),
+                &params,
                 &mut progress,
             )
             .map_err(|error| JsError::new(&error.to_string()))?;
             (MixedMesh::from_layer(refined), limited, 1)
         } else {
-            let (linear, limited) = refine_mesh(
-                &self.geometry,
-                fe,
-                h_e,
-                epsilon_e,
-                &mesh::Params::default(),
-                &mut progress,
-            )
-            .map_err(|error| JsError::new(&error.to_string()))?;
+            let (linear, limited) =
+                refine_mesh(&self.geometry, fe, h_e, epsilon_e, &params, &mut progress)
+                    .map_err(|error| JsError::new(&error.to_string()))?;
             let bvh = self
                 .bvh
                 .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
@@ -921,7 +959,7 @@ impl Part {
         let large_rotation = large_rotation.unwrap_or(false);
         let large_strain = large_strain.unwrap_or(false);
         let generated = if self.fe.is_none() {
-            Some(self.mesh(Some(wall_thickness / scale), Some(infill), None)?)
+            Some(self.mesh(Some(wall_thickness / scale), Some(infill), None, None, None)?)
         } else {
             None
         };

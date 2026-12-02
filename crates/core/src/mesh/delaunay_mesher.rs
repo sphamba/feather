@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::features::{FeatureError, check, delaunay_feature_nodes};
+use super::imprint::{Imprint, imprint};
 use super::size::SizeField;
 use super::{
     Params, Point, TetMesh, boundary_triangles, quality, recover, refine, surface, volume,
@@ -43,6 +44,7 @@ fn count_bad_dihedral(mesh: &refine::Refined, theta: f64) -> usize {
 fn improve_and_separate(
     refined: &mut refine::Refined,
     geometry: &Geometry,
+    source: Option<&Imprint>,
     bvh: &Bvh,
     params: &Params,
     progress: &mut dyn FnMut(&str, u32),
@@ -64,7 +66,7 @@ fn improve_and_separate(
     {
         Default::default()
     } else {
-        refine::separate_features(refined, geometry, params.max_refine_points)
+        refine::separate_features(refined, geometry, source, params.max_refine_points)
     };
     progress("feature separation", 1);
     separation
@@ -94,7 +96,7 @@ pub fn mesh(
         ext.iter().map(|x| x * x).sum::<f64>().sqrt() / 4.0
     };
 
-    let size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
+    let mut size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
     if let Some((gap, position)) = size.narrow_gap {
         return Err(FeatureError::NarrowGap {
             gap,
@@ -103,6 +105,19 @@ pub fn mesh(
         });
     }
     progress("size field", 0);
+    let imprinted = imprint(geometry, &params.constraints, |p| size.at(p));
+    if let Some(imprinted) = &imprinted {
+        let sizes: Vec<_> = imprinted
+            .curve
+            .iter()
+            .map(|&(point, radius)| (point, radius * params.delaunay_theta_max.to_radians()))
+            .collect();
+        size.limit(&sizes, params.g);
+    }
+    let (geometry, bvh) = match &imprinted {
+        Some(imprinted) => (&imprinted.geometry, Bvh::new(&imprinted.geometry.mesh)),
+        None => (geometry, bvh),
+    };
     let (feature_nodes, feature_segments) = delaunay_feature_nodes(
         geometry,
         |p| size.at(p),
@@ -118,7 +133,19 @@ pub fn mesh(
         params.remesh_rounds,
     );
     progress("surface remeshing", 1);
-    core_impl(surface, geometry, &bvh, &|p| size.at(p), params, progress)
+    let mut mesh = core_impl(
+        surface,
+        geometry,
+        imprinted.as_ref(),
+        &bvh,
+        &|p| size.at(p),
+        params,
+        progress,
+    )?;
+    if let Some(imprinted) = imprinted {
+        imprinted.restore(&mut mesh.locks, &mut mesh.boundary_face_ids);
+    }
+    Ok(mesh)
 }
 
 /// Runs the Delaunay core on an existing surface.
@@ -129,12 +156,13 @@ pub fn core(
     h: impl Fn(Point) -> f64,
     params: &Params,
 ) -> Result<TetMesh, FeatureError> {
-    core_impl(surface, geometry, bvh, &h, params, &mut |_, _| {})
+    core_impl(surface, geometry, None, bvh, &h, params, &mut |_, _| {})
 }
 
 fn core_impl(
     surface: surface::SurfaceMesh,
     geometry: &Geometry,
+    source: Option<&Imprint>,
     bvh: &Bvh,
     h: &dyn Fn(Point) -> f64,
     params: &Params,
@@ -181,7 +209,8 @@ fn core_impl(
     progress("refinement", 1);
 
     let retry_refined = refined.clone();
-    let mut separation = improve_and_separate(&mut refined, geometry, bvh, params, progress);
+    let mut separation =
+        improve_and_separate(&mut refined, geometry, source, bvh, params, progress);
     let mut bad_dihedral = count_bad_dihedral(&refined, params.theta_reject);
     if bad_dihedral > 0 {
         refined = retry_refined;
@@ -190,7 +219,8 @@ fn core_impl(
             theta_quality: 20.0,
             ..params.clone()
         };
-        separation = improve_and_separate(&mut refined, geometry, bvh, &retry_params, progress);
+        separation =
+            improve_and_separate(&mut refined, geometry, source, bvh, &retry_params, progress);
         quality::improve(
             &mut refined.nodes,
             &mut refined.locks,
@@ -199,6 +229,16 @@ fn core_impl(
             bvh,
             &retry_params,
         );
+        if refine::split_fixed_slivers(&mut refined, geometry, params.theta_reject) {
+            quality::improve(
+                &mut refined.nodes,
+                &mut refined.locks,
+                &mut refined.tets,
+                geometry,
+                bvh,
+                &retry_params,
+            );
+        }
         progress("quality", 1);
         bad_dihedral = count_bad_dihedral(&refined, params.theta_reject);
     }

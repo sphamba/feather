@@ -1,6 +1,7 @@
 pub mod delaunay;
 pub mod delaunay_mesher;
 pub mod features;
+pub mod imprint;
 pub mod layer;
 pub mod quality;
 pub mod recover;
@@ -82,6 +83,24 @@ pub struct Params {
     /// Multiplied by the surface node count to get the recovery Steiner-point limit.
     pub max_steiner_factor: usize,
     pub max_refine_points: usize,
+    pub constraints: Constraints,
+}
+
+/// Support and load targets that the surface mesh follows.
+#[derive(Clone, Debug, Default)]
+pub struct Constraints {
+    /// Surface points that become mesh nodes.
+    pub points: Vec<Point>,
+    pub zones: Vec<Zone>,
+}
+
+/// Surface region within `radius` of the target polylines, connected to the target. Its
+/// boundary becomes mesh edges. `clip` keeps the region on the face at the target.
+#[derive(Clone, Debug)]
+pub struct Zone {
+    pub polylines: Vec<Vec<Point>>,
+    pub radius: f64,
+    pub clip: bool,
 }
 
 impl Default for Params {
@@ -98,6 +117,7 @@ impl Default for Params {
             b: 2.0,
             max_steiner_factor: 4,
             max_refine_points: 200_000,
+            constraints: Constraints::default(),
         }
     }
 }

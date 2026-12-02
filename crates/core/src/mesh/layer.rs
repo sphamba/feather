@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::features::{FeatureError, check, delaunay_feature_nodes};
-use super::quality::{project_edge, project_face};
+use super::imprint::imprint;
+use super::quality::{dihedral_angles, project_edge, project_face};
 use super::size::SizeField;
 use super::surface::SurfaceMesh;
 use super::tet10::{det_j_samples, edge_key, middle_lock, midpoint};
@@ -664,6 +665,7 @@ fn envelope_failures(
     geometry: &Geometry,
     bvh: &Bvh,
     h: &dyn Fn(Point) -> f64,
+    theta: f64,
 ) -> Vec<bool> {
     let mut reduce = vec![false; outer_count];
     for prism in prisms {
@@ -675,6 +677,23 @@ fn envelope_failures(
             for i in 0..3 {
                 if prism[i] != prism[i + 3] {
                     reduce[prism[i] as usize] = true;
+                }
+            }
+        } else if let Some(flat) = (0..3)
+            .any(|i| prism[3 + i] == prism[3 + (i + 1) % 3])
+            .then(|| split_prism(nodes, prism))
+            .into_iter()
+            .flatten()
+            .find(|tet| {
+                dihedral_angles(tet.map(|node| nodes[node as usize]))
+                    .into_iter()
+                    .any(|angle| angle < theta)
+            })
+        {
+            // Collapse the outer nodes off the flat tet, so the wall pinches at a node off its plane.
+            for &node in &prism[..3] {
+                if !flat.contains(&node) {
+                    reduce[node as usize] = true;
                 }
             }
         }
@@ -933,7 +952,7 @@ pub fn layered_mesh(
     };
     #[cfg(not(target_arch = "wasm32"))]
     let surface_started = std::time::Instant::now();
-    let size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
+    let mut size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
     if let Some((gap, position)) = size.narrow_gap {
         return Err(FeatureError::NarrowGap {
             gap,
@@ -942,6 +961,15 @@ pub fn layered_mesh(
         });
     }
     progress("size field", 0);
+    let imprinted = imprint(geometry, &params.constraints, |p| size.at(p));
+    if let Some(imprinted) = &imprinted {
+        let sizes: Vec<_> = imprinted
+            .curve
+            .iter()
+            .map(|&(point, radius)| (point, radius * params.delaunay_theta_max.to_radians()))
+            .collect();
+        size.limit(&sizes, params.g);
+    }
     // Same as the unbounded query when the part surface is nearer than `limit`.
     let target_near_below = |point, limit: f64| {
         let (distance, _, triangle) = bvh.closest_below(&geometry.mesh, point, limit * limit);
@@ -969,13 +997,20 @@ pub fn layered_mesh(
             target_near(point).0
         }
     };
+    let shape_bvh = imprinted
+        .as_ref()
+        .map(|imprinted| Bvh::new(&imprinted.geometry.mesh));
+    let shape = imprinted
+        .as_ref()
+        .map_or(geometry, |imprinted| &imprinted.geometry);
+    let shape_bvh = shape_bvh.as_ref().unwrap_or(&bvh);
     let (feature_nodes, feature_segments) =
-        delaunay_feature_nodes(geometry, target, params.delaunay_theta_max.to_radians());
+        delaunay_feature_nodes(shape, target, params.delaunay_theta_max.to_radians());
     progress("feature nodes", 0);
     let remesh_sizes = std::sync::Mutex::new(IdMap::default());
     let outer = surface::remesh(
-        geometry,
-        &bvh,
+        shape,
+        shape_bvh,
         |point: Point| {
             let key = point.map(f64::to_bits);
             if let Some(&h) = remesh_sizes.lock().unwrap().get(&key) {
@@ -1020,14 +1055,19 @@ pub fn layered_mesh(
         interior_inserted: 0,
         surface_inserted: 0,
     };
-    let separation = refine::separate_features(&mut separated, geometry, params.max_refine_points);
+    let separation = refine::separate_features(
+        &mut separated,
+        shape,
+        imprinted.as_ref(),
+        params.max_refine_points,
+    );
     let mut outer = SurfaceMesh {
         nodes: separated.nodes,
         locks: separated.locks,
         triangles: separated.boundary,
         face_ids: separated.face_ids,
     };
-    flip_around_face_nodes(&mut outer, geometry, unseparated.nodes.len());
+    flip_around_face_nodes(&mut outer, shape, unseparated.nodes.len());
     progress("surface remeshing", 1);
     #[cfg(not(target_arch = "wasm32"))]
     crate::par::record("surface", surface_started.elapsed());
@@ -1043,8 +1083,8 @@ pub fn layered_mesh(
         crate::par::phase("layer", || {
             build_layer_retry(
                 surface,
-                geometry,
-                &bvh,
+                shape,
+                shape_bvh,
                 &cached_target,
                 params,
                 thickness,
@@ -1057,7 +1097,7 @@ pub fn layered_mesh(
             )
         })
     };
-    let mesh = match build(outer, separated.warnings, progress, separation.inserted > 0) {
+    let mut mesh = match build(outer, separated.warnings, progress, separation.inserted > 0) {
         Err(_) if separation.inserted > 0 => build(
             unseparated,
             vec![
@@ -1070,6 +1110,9 @@ pub fn layered_mesh(
         layer => layer?,
     };
     progress("wall layer and frozen core", 1);
+    if let Some(imprinted) = imprinted {
+        imprinted.restore(&mut mesh.locks, &mut mesh.face_ids);
+    }
     Ok(mesh)
 }
 
@@ -1237,7 +1280,6 @@ struct LayerRetry {
     missing_constraints: usize,
     kind: RepairKind,
     error: FeatureError,
-    off_wall: bool,
 }
 
 type AcceptedLayer = (SurfaceMesh, usize, BTreeSet<[u64; 3]>, Vec<String>);
@@ -1670,8 +1712,7 @@ fn build_layer_retry(
                     || stalled_out
                     || ((regressed || retry.surface.is_none())
                         && (current_kind.is_none() || current_kind == Some(RepairKind::Collapse)));
-                // A change of the wall cannot recover a missing constraint that has no wall node.
-                if retry.off_wall && fallback || terminal && !evaluating && nearest_collapse {
+                if terminal && !evaluating && nearest_collapse {
                     if stalled_out && !fallback {
                         return full_collapse(geometry, bvh, params, thickness, progress, warnings);
                     }
@@ -1845,7 +1886,15 @@ fn build_layer_attempt(
         if memo.is_some() {
             break;
         }
-        let reduce = envelope_failures(&nodes, outer_count, &linear_prisms, geometry, bvh, h);
+        let reduce = envelope_failures(
+            &nodes,
+            outer_count,
+            &linear_prisms,
+            geometry,
+            bvh,
+            h,
+            params.theta_reject,
+        );
         let mut changed = false;
         for node in 0..outer_count {
             if reduce[node] && heights[node] > 0.0 {
@@ -2188,19 +2237,10 @@ fn build_layer_attempt(
                             }
                         }
                     }
-                    let on_wall = |point: &[u64; 3]| {
-                        inner_position
-                            .get(point)
-                            .is_some_and(|&combined| combined as usize >= outer_count)
-                    };
-                    let off_wall = !missing.is_empty()
-                        && !missing.iter().flatten().any(on_wall)
-                        && !encroached.iter().flatten().any(on_wall);
                     return Ok(Err(LayerRetry {
                         surface: retry.then_some(repair_surface),
                         missing_constraints,
                         kind,
-                        off_wall,
                         error: FeatureError::LayerRecovery {
                             cause: error.to_string(),
                             position,

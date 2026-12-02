@@ -209,13 +209,15 @@ impl Geometry {
     }
 
     pub fn from_faces(mesh: Mesh, triangle_face: Vec<u32>) -> Self {
-        Self::from_faces_with_smoothed_edges(mesh, triangle_face, BTreeSet::new())
+        Self::from_faces_with_smoothed_edges(mesh, triangle_face, BTreeSet::new(), &BTreeSet::new())
     }
 
+    /// `corners`: STL vertices that become geometry vertices.
     pub(crate) fn from_faces_with_smoothed_edges(
         mesh: Mesh,
         triangle_face: Vec<u32>,
         smoothed_edges: BTreeSet<(u32, u32)>,
+        corners: &BTreeSet<u32>,
     ) -> Self {
         let p = |i: u32| mesh.vertices[i as usize];
         let edge_triangles = edge_triangles(&mesh.triangles);
@@ -262,14 +264,17 @@ impl Geometry {
 
         let cos_edge = EDGE_ANGLE_DEG.to_radians().cos();
         let is_vertex: Vec<bool> = (0..mesh.vertices.len() as u32)
-            .map(|v| match incident[v as usize][..] {
-                [] => false,
-                [e0, e1] => {
-                    let d0 = unit(sub(p(v), p(other(e0, v))));
-                    let d1 = unit(sub(p(other(e1, v)), p(v)));
-                    feature[e0].1 != feature[e1].1 || dot(d0, d1) < cos_edge
-                }
-                _ => true,
+            .map(|v| {
+                corners.contains(&v)
+                    || match incident[v as usize][..] {
+                        [] => false,
+                        [e0, e1] => {
+                            let d0 = unit(sub(p(v), p(other(e0, v))));
+                            let d1 = unit(sub(p(other(e1, v)), p(v)));
+                            feature[e0].1 != feature[e1].1 || dot(d0, d1) < cos_edge
+                        }
+                        _ => true,
+                    }
             })
             .collect();
 

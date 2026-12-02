@@ -650,7 +650,12 @@ fn merge_small_features(geometry: &Geometry, size: f64) -> Geometry {
             }
         }
     }
-    Geometry::from_faces_with_smoothed_edges(geometry.mesh.clone(), triangle_face, smoothed_edges)
+    Geometry::from_faces_with_smoothed_edges(
+        geometry.mesh.clone(),
+        triangle_face,
+        smoothed_edges,
+        &BTreeSet::new(),
+    )
 }
 
 fn volume(mesh: &Mesh) -> f64 {

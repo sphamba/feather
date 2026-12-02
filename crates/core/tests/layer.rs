@@ -672,7 +672,7 @@ fn surface_conflicts(geometry: &Geometry, mixed: &LayerMesh) -> usize {
         interior_inserted: 0,
         surface_inserted: 0,
     };
-    let report = separate_features(&mut surface, geometry, 0);
+    let report = separate_features(&mut surface, geometry, None, 0);
     report.invalid_boundary_triangles + report.missing_open_edges
 }
 

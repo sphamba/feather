@@ -12,6 +12,7 @@ import {
   solvePart,
   type BucklingData,
   type GeneratedMesh,
+  type MeshConstraints,
   type PartMesh,
   type SolveInput,
 } from '@/core'
@@ -728,6 +729,43 @@ export function validateSupportOrLoad(item: Support | Load, baseVertices = Infin
   return ''
 }
 
+export function meshConstraints(
+  supports: Support[],
+  loads: Load[],
+  baseVertices: number,
+  points: number[],
+  mesh?: PartMesh,
+): MeshConstraints {
+  const nodes: number[] = []
+  const zones: number[] = []
+  const items = [
+    ...supports.map((s) => ({ ...s, clip: s.kind !== 'fixed' })),
+    ...loads.map((l) => ({ ...l, radius: l.kind === 'force' ? l.radius : 0, clip: false })),
+  ]
+  const clips = (type: 'edge' | 'vertex', ids: number[], radius: number) => {
+    if (!mesh) return 1
+    const inside = localizedLoadRegion(mesh, { type, ids, radius, clip: true }).mask
+    const free = localizedLoadRegion(mesh, { type, ids, radius, clip: false }).mask
+    return +inside.some((value, triangle) => value !== free[triangle])
+  }
+  for (const { target, radius, clip } of items) {
+    const zone = validRadius(radius)
+    const flag = (ids: number[]) => +(clip && clips(target.type as 'edge' | 'vertex', ids, radius!))
+    if (target.type === 'edge' && zone)
+      zones.push(0, flag(target.ids), radius!, target.ids.length, ...target.ids)
+    if (target.type !== 'vertex') continue
+    for (const id of target.ids) {
+      const at = points.slice((id - baseVertices) * 3, (id - baseVertices) * 3 + 3)
+      if (id < baseVertices) {
+        if (zone) zones.push(1, flag([id]), radius!, 1, id)
+      } else if (at.length < 3) continue
+      else if (zone) zones.push(2, flag([id]), radius!, 3, ...at)
+      else nodes.push(...at)
+    }
+  }
+  return { points: new Float64Array(nodes), zones: new Float64Array(zones) }
+}
+
 function makeSolveInput(
   supports: Support[],
   loads: Load[],
@@ -1102,6 +1140,23 @@ export const useProjectStore = defineStore('project', () => {
         : `${fmt(result.value.maxDeformation)} mm max deformation, ${fmt(result.value.maxVonMises)} MPa max stress`
       : '',
   ])
+  const constraints = computed(() =>
+    part.value
+      ? meshConstraints(
+          supports.value,
+          loads.value,
+          part.value.mesh.vertexPositions.length / 3,
+          points.value,
+          rigidMesh.value,
+        )
+      : undefined,
+  )
+  watch(
+    () => constraints.value && `${constraints.value.points}|${constraints.value.zones}`,
+    () => clearVolumeMesh(),
+    { flush: 'sync' },
+  )
+
   function clearVolumeMesh() {
     meshId++
     volumeMesh.value = null
@@ -1193,6 +1248,7 @@ export const useProjectStore = defineStore('project', () => {
         },
         fileWallThickness.value,
         infill.value / 100,
+        constraints.value,
       )
       if (id !== meshId) return
       volumeMesh.value = markRaw(mesh)
@@ -1606,6 +1662,7 @@ export const useProjectStore = defineStore('project', () => {
         },
         fileWallThickness.value,
         infill.value / 100,
+        constraints.value,
       )
       if (id !== meshId) return
       meshProgress.value = 1
