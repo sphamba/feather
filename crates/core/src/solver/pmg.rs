@@ -237,7 +237,7 @@ impl Transfer {
         );
         coarse.values = map_reduce(
             self.n_corners,
-            VECTOR_CHUNK,
+            64,
             |range| {
                 let base = coarse.row_offsets[range.start];
                 let mut values = vec![[[0.0; 3]; 3]; coarse.row_offsets[range.end] - base];

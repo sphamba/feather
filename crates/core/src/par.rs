@@ -45,10 +45,48 @@ impl<T> ColoredPtr<T> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    static PHASES: std::cell::RefCell<Vec<(&'static str, std::time::Duration)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Adds the wall time of `f` to the named phase of the calling thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn phase<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
+    let started = std::time::Instant::now();
+    let result = f();
+    record(name, started.elapsed());
+    result
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn record(name: &'static str, elapsed: std::time::Duration) {
+    PHASES.with_borrow_mut(
+        |phases| match phases.iter_mut().find(|(key, _)| *key == name) {
+            Some((_, total)) => *total += elapsed,
+            None => phases.push((name, elapsed)),
+        },
+    );
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn phase<T>(_: &'static str, f: impl FnOnce() -> T) -> T {
+    f()
+}
+
+/// Returns and clears the phase times of the calling thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn take_phases() -> Vec<(&'static str, std::time::Duration)> {
+    PHASES.take()
+}
+
+/// Runs the chunks in parallel when there is more than one. Choose `chunk` by
+/// the cost of one item.
 pub fn for_chunks(len: usize, chunk: usize, f: impl Fn(Range<usize>) + Send + Sync) {
     assert!(chunk > 0);
     #[cfg(feature = "threads")]
-    if len >= SERIAL_LIMIT {
+    if len > chunk {
         let f = &f;
         (0..len.div_ceil(chunk)).into_par_iter().for_each(|index| {
             let start = index * chunk;
@@ -68,7 +106,7 @@ pub fn for_chunks_mut<T: Send>(
 ) {
     assert!(chunk > 0);
     #[cfg(feature = "threads")]
-    if data.len() >= SERIAL_LIMIT {
+    if data.len() > chunk {
         data.par_chunks_mut(chunk)
             .enumerate()
             .for_each(|(index, data)| f(index * chunk, data));
@@ -88,7 +126,7 @@ pub fn for_chunks_mut2<T: Send>(
     assert_eq!(first.len(), second.len());
     assert!(chunk > 0);
     #[cfg(feature = "threads")]
-    if first.len() >= SERIAL_LIMIT {
+    if first.len() > chunk {
         first
             .par_chunks_mut(chunk)
             .zip(second.par_chunks_mut(chunk))
@@ -116,7 +154,7 @@ where
     }
     assert!(chunk > 0);
     #[cfg(feature = "threads")]
-    if len >= SERIAL_LIMIT {
+    if len > chunk {
         let map = &map;
         return (0..len.div_ceil(chunk))
             .into_par_iter()

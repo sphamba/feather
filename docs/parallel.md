@@ -30,7 +30,7 @@ A new module `crates/core/src/par.rs`. All the parallel code uses only these fun
 | Rule          | Decision                                                                                                                                                                                                                                   |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Deterministic | The chunks have a fixed size (not the pool size), and `map_reduce` combines the chunk results in chunk order. Thus the result is the same bit for bit with 1, 2 or 8 threads. The tests compare the threaded and the serial result exactly |
-| Small work    | Below a threshold (for example 20,000 rows or elements) the helpers run serially, because the start cost of a parallel loop is about 10 to 50 µs on the web                                                                                |
+| Small work    | The helpers run serially when the work has only one chunk. The caller sets the chunk size from the cost of one item, because the start cost of a parallel loop is about 10 to 50 µs on the web. See `docs/parallel-performance.md`         |
 | Native        | `cargo test` with the `threads` feature uses Rayon with native threads, so the parallel code is tested without a browser                                                                                                                   |
 
 ## 3. Solver (first)

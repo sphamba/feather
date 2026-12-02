@@ -23,7 +23,9 @@ use crate::fem::quadrature::{
 use crate::fem::supports::{Supports, project_constraints};
 use crate::geometry::{Geometry, cross, dot, sub};
 use crate::mesh::{Lock, Point};
-use crate::par::{ColoredPtr, color_elements, for_chunks, for_chunks_mut, scatter_colored};
+use crate::par::{
+    ColoredPtr, color_elements, for_chunks, for_chunks_mut, scatter_colored_with_chunk,
+};
 use crate::solver::{log_progress, pcg, pmg::Multigrid};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -526,6 +528,7 @@ fn plastic_laws(material: [f64; 7], infill: f64) -> (ElastoPlastic, ElastoPlasti
 
 fn scatter_solid<const N: usize, const Q: usize, const D: usize>(
     cells: &[[u32; N]],
+    colors: &[Vec<u32>],
     elements: &[SolidNonlinear<Q, D>],
     row_offsets: &[usize],
     columns: &[usize],
@@ -534,7 +537,7 @@ fn scatter_solid<const N: usize, const Q: usize, const D: usize>(
 ) {
     // SAFETY: A color has no shared nodes and colors run serially. Concurrent
     // elements therefore write disjoint force entries and matrix blocks.
-    scatter_colored(&color_elements(cells), |index| {
+    scatter_colored_with_chunk(colors, ELEMENT_CHUNK, |index| {
         let index = index as usize;
         let cell = &cells[index];
         let element = &elements[index];
@@ -564,6 +567,14 @@ fn scatter_solid<const N: usize, const Q: usize, const D: usize>(
     });
 }
 
+const ELEMENT_CHUNK: usize = 8;
+
+/// The matrix pattern and element colors of one mesh.
+struct Pattern {
+    matrix: BsrMatrix,
+    colors: [Vec<Vec<u32>>; 3],
+}
+
 #[allow(clippy::too_many_arguments)]
 fn assemble_nonlinear(
     nodes: &[Point],
@@ -584,6 +595,7 @@ fn assemble_nonlinear(
     loads: &[Load],
     load_fraction: f64,
     displacement: &[f64],
+    pattern: &Pattern,
 ) -> Result<NonlinearAssembly, String> {
     assert_eq!(raw_tets.len(), tets.len());
     let current = deformed_nodes(nodes, displacement);
@@ -606,7 +618,12 @@ fn assemble_nonlinear(
         PlasticKinematics::SmallStrain
     };
     let mut assembly = NonlinearAssembly {
-        matrix: BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids),
+        matrix: BsrMatrix {
+            row_offsets: pattern.matrix.row_offsets.clone(),
+            columns: pattern.matrix.columns.clone(),
+            values: vec![[[0.0; 3]; 3]; pattern.matrix.columns.len()],
+            n: pattern.matrix.n,
+        },
         preconditioner_matrix: None,
         internal_force: vec![0.0; displacement.len()],
         tet_quadrature: Vec::new(),
@@ -618,7 +635,7 @@ fn assemble_nonlinear(
         max_strain: 0.0,
     };
     let tet_elements: Vec<_> = (0..tets.len()).map(|_| OnceLock::new()).collect();
-    for_chunks(tets.len(), 4096, |range| {
+    for_chunks(tets.len(), ELEMENT_CHUNK, |range| {
         for index in range {
             let tet = &tets[index];
             let reference = tet.map(|node| nodes[node as usize]);
@@ -658,7 +675,7 @@ fn assemble_nonlinear(
         .map(|element| element.into_inner().unwrap())
         .collect::<Result<Vec<Tet10Nonlinear>, String>>()?;
     let prism_elements: Vec<_> = (0..prisms.len()).map(|_| OnceLock::new()).collect();
-    for_chunks(prisms.len(), 4096, |range| {
+    for_chunks(prisms.len(), ELEMENT_CHUNK, |range| {
         for index in range {
             let prism = &prisms[index];
             let reference = prism.map(|node| nodes[node as usize]);
@@ -686,7 +703,7 @@ fn assemble_nonlinear(
         .map(|element| element.into_inner().unwrap())
         .collect::<Result<Vec<Penta15Nonlinear>, String>>()?;
     let pyramid_elements: Vec<_> = (0..pyramids.len()).map(|_| OnceLock::new()).collect();
-    for_chunks(pyramids.len(), 4096, |range| {
+    for_chunks(pyramids.len(), ELEMENT_CHUNK, |range| {
         for index in range {
             let pyramid = &pyramids[index];
             let reference = pyramid.map(|node| nodes[node as usize]);
@@ -720,6 +737,7 @@ fn assemble_nonlinear(
     let internal_force = ColoredPtr::from_slice(&mut assembly.internal_force);
     scatter_solid(
         tets,
+        &pattern.colors[0],
         &tet_elements,
         row_offsets,
         columns,
@@ -728,6 +746,7 @@ fn assemble_nonlinear(
     );
     scatter_solid(
         prisms,
+        &pattern.colors[1],
         &prism_elements,
         row_offsets,
         columns,
@@ -736,6 +755,7 @@ fn assemble_nonlinear(
     );
     scatter_solid(
         pyramids,
+        &pattern.colors[2],
         &pyramid_elements,
         row_offsets,
         columns,
@@ -929,6 +949,14 @@ pub fn solve_nonlinear_mixed(
     plasticity: bool,
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
 ) -> Result<NonlinearSolution, String> {
+    let pattern = Pattern {
+        matrix: BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids),
+        colors: [
+            color_elements(tets),
+            color_elements(prisms),
+            color_elements(pyramids),
+        ],
+    };
     let mut dead = mixed_dead_load_vector(
         nodes,
         tets,
@@ -1198,26 +1226,29 @@ pub fn solve_nonlinear_mixed(
                         };
                         for iteration in 0..=newton_limit {
                             let current = deformed_nodes(nodes, &displacement);
-                            let assembly = assemble_nonlinear(
-                                nodes,
-                                tets,
-                                prisms,
-                                pyramids,
-                                raw_tets,
-                                faces,
-                                face_ids,
-                                infill,
-                                material,
-                                large_rotation,
-                                large_strain,
-                                plasticity,
-                                &committed_tet,
-                                &committed_prism,
-                                &committed_pyramid,
-                                loads,
-                                target,
-                                &displacement,
-                            )?;
+                            let assembly = crate::par::phase("assembly", || {
+                                assemble_nonlinear(
+                                    nodes,
+                                    tets,
+                                    prisms,
+                                    pyramids,
+                                    raw_tets,
+                                    faces,
+                                    face_ids,
+                                    infill,
+                                    material,
+                                    large_rotation,
+                                    large_strain,
+                                    plasticity,
+                                    &committed_tet,
+                                    &committed_prism,
+                                    &committed_pyramid,
+                                    loads,
+                                    target,
+                                    &displacement,
+                                    &pattern,
+                                )
+                            })?;
                             let (pressure, moment) = if large_rotation || large_strain {
                                 (
                                     follower_pressure_vector(
@@ -1321,13 +1352,15 @@ pub fn solve_nonlinear_mixed(
                                 .preconditioner_matrix
                                 .as_ref()
                                 .unwrap_or(&assembly.matrix);
-                            let mut preconditioner = Multigrid::new_mixed(
-                                solver_matrix,
-                                tets,
-                                prisms,
-                                pyramids,
-                                &projectors,
-                            )?;
+                            let mut preconditioner = crate::par::phase("preconditioner", || {
+                                Multigrid::new_mixed(
+                                    solver_matrix,
+                                    tets,
+                                    prisms,
+                                    pyramids,
+                                    &projectors,
+                                )
+                            })?;
                             let tolerance = tolerance.max(1e-8);
                             let mut correction_progress = |iteration, residual, p| {
                                 let newton_p =
@@ -1339,26 +1372,28 @@ pub fn solve_nonlinear_mixed(
                                     map_progress(newton_p),
                                 );
                             };
-                            let correction = if assembly.preconditioner_matrix.is_some() {
-                                pcg::solve_nonsymmetric_with_tolerance(
-                                    &assembly.matrix,
-                                    &residual,
-                                    &projectors,
-                                    tolerance,
-                                    &mut preconditioner,
-                                    &mut correction_progress,
-                                )?
-                            } else {
-                                pcg::solve_from_with_tolerance(
-                                    &assembly.matrix,
-                                    &residual,
-                                    &projectors,
-                                    &[],
-                                    tolerance,
-                                    &mut preconditioner,
-                                    &mut correction_progress,
-                                )?
-                            };
+                            let correction = crate::par::phase("pcg", || {
+                                if assembly.preconditioner_matrix.is_some() {
+                                    pcg::solve_nonsymmetric_with_tolerance(
+                                        &assembly.matrix,
+                                        &residual,
+                                        &projectors,
+                                        tolerance,
+                                        &mut preconditioner,
+                                        &mut correction_progress,
+                                    )
+                                } else {
+                                    pcg::solve_from_with_tolerance(
+                                        &assembly.matrix,
+                                        &residual,
+                                        &projectors,
+                                        &[],
+                                        tolerance,
+                                        &mut preconditioner,
+                                        &mut correction_progress,
+                                    )
+                                }
+                            })?;
                             newton_previous_p = newton_current_p;
                             correction_norm = pcg::dot(&correction, &correction).sqrt();
                             if !correction_norm.is_finite() {

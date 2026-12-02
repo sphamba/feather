@@ -384,7 +384,7 @@ impl ColumnJacobi {
         }
         let inverse_values = map_reduce(
             block_offsets.len() - 1,
-            VECTOR_CHUNK,
+            256,
             |range| {
                 let mut values =
                     Vec::with_capacity(inverse_offsets[range.end] - inverse_offsets[range.start]);
@@ -444,7 +444,7 @@ impl Preconditioner for ColumnJacobi {
     fn apply(&mut self, r: &[f64], z: &mut [f64]) {
         let output = ColoredPtr::from_slice(z);
         timed(TimingKernel::VectorOps, || {
-            crate::par::for_chunks(self.block_offsets.len() - 1, VECTOR_CHUNK, |range| {
+            crate::par::for_chunks(self.block_offsets.len() - 1, 256, |range| {
                 for block_index in range {
                     let block = &self.block_nodes
                         [self.block_offsets[block_index]..self.block_offsets[block_index + 1]];

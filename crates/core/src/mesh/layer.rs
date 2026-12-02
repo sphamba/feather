@@ -732,6 +732,8 @@ pub fn layered_mesh(
     } else {
         extent.iter().map(|value| value * value).sum::<f64>().sqrt() / 4.0
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let surface_started = std::time::Instant::now();
     let size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
     progress("size field", 0);
     let target_near = |point| {
@@ -787,6 +789,8 @@ pub fn layered_mesh(
         params.remesh_rounds,
     );
     progress("surface remeshing", 1);
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::par::record("surface", surface_started.elapsed());
     let targets = std::cell::RefCell::new(HashMap::new());
     let cached_target = |point: Point| {
         *targets
@@ -796,19 +800,21 @@ pub fn layered_mesh(
     };
     let mut seen = BTreeSet::new();
     seen.insert(outer.triangles.clone());
-    let mesh = build_layer_retry(
-        outer,
-        geometry,
-        &bvh,
-        &cached_target,
-        params,
-        thickness,
-        Vec::new(),
-        progress,
-        &mut BTreeSet::new(),
-        &mut seen,
-        &mut BTreeMap::new(),
-    )?;
+    let mesh = crate::par::phase("layer", || {
+        build_layer_retry(
+            outer,
+            geometry,
+            &bvh,
+            &cached_target,
+            params,
+            thickness,
+            Vec::new(),
+            progress,
+            &mut BTreeSet::new(),
+            &mut seen,
+            &mut BTreeMap::new(),
+        )
+    })?;
     progress("wall layer and frozen core", 1);
     Ok(mesh)
 }
@@ -1523,7 +1529,9 @@ fn build_layer_attempt(
             );
             let (core_result, (missing, encroached, face_encroached)) = match cores.get(&key) {
                 Some((error, failure)) => (Err(error.clone()), failure.clone()),
-                None => match delaunay_mesher::core(frozen, geometry, bvh, h, &component_params) {
+                None => match crate::par::phase("volume mesh", || {
+                    delaunay_mesher::core(frozen, geometry, bvh, h, &component_params)
+                }) {
                     Err(error @ FeatureError::UnrecoveredInner { .. }) => {
                         let failure = missing_frozen_nodes(
                             component.clone(),

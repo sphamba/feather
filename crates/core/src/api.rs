@@ -1008,19 +1008,21 @@ impl Part {
                         iterations,
                     } = *solution;
                     permanent_displacement = permanent;
-                    let post = post_process_nonlinear(
-                        &nodes,
-                        &fe.tets,
-                        &fe.prisms,
-                        &fe.pyramids,
-                        &fe.raw_tets,
-                        &contact.displacement,
-                        [material[0], material[1], material[2], material[6]],
-                        infill,
-                        &tet_quadrature,
-                        &prism_quadrature,
-                        &pyramid_quadrature,
-                    );
+                    let post = crate::par::phase("post", || {
+                        post_process_nonlinear(
+                            &nodes,
+                            &fe.tets,
+                            &fe.prisms,
+                            &fe.pyramids,
+                            &fe.raw_tets,
+                            &contact.displacement,
+                            [material[0], material[1], material[2], material[6]],
+                            infill,
+                            &tet_quadrature,
+                            &prism_quadrature,
+                            &pyramid_quadrature,
+                        )
+                    });
                     (
                         contact,
                         post,

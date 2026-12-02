@@ -97,14 +97,7 @@ impl BsrMatrix {
                 }
             }
         };
-        #[cfg(feature = "threads")]
-        if self.n < SERIAL_LIMIT {
-            for (start, values) in (0..y.len()).step_by(12_288).zip(y.chunks_mut(12_288)) {
-                mat_vec_rows(start, values);
-            }
-            return;
-        }
-        for_chunks_mut(y, 12_288, mat_vec_rows);
+        for_chunks_mut(y, 192, mat_vec_rows);
     }
 }
 
