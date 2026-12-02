@@ -575,9 +575,16 @@ fn release_bracket_meshes_have_identical_bits_with_one_two_four_and_eight_thread
         assert_eq!(one_layered.tets, layered.tets);
         assert_eq!(one_layered.prisms, layered.prisms);
         assert_eq!(one_layered.pyramids, layered.pyramids);
+        assert_eq!(one_layered.raw_tets, layered.raw_tets);
+        assert_eq!(one_layered.faces, layered.faces);
+        assert_eq!(one_layered.locks, layered.locks);
         assert_eq!(
             one_layered.wall_volume.to_bits(),
             layered.wall_volume.to_bits()
+        );
+        assert_eq!(
+            one_layered.core_volume.to_bits(),
+            layered.core_volume.to_bits()
         );
     }
 }
