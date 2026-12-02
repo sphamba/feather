@@ -97,6 +97,81 @@ pub(crate) fn edge_triangles(triangles: &[[u32; 3]]) -> BTreeMap<(u32, u32), Vec
     map
 }
 
+/// Body label per triangle, from 0. A body is a connected triangle set. An inward shell (a cavity)
+/// joins the smallest outward shell around it.
+pub(crate) fn bodies(vertices: &[[f64; 3]], triangles: &[[u32; 3]]) -> Vec<u32> {
+    let mut parent: Vec<u32> = (0..vertices.len() as u32).collect();
+    fn root(parent: &mut [u32], mut v: u32) -> u32 {
+        while parent[v as usize] != v {
+            parent[v as usize] = parent[parent[v as usize] as usize];
+            v = parent[v as usize];
+        }
+        v
+    }
+    for tri in triangles {
+        for &v in &tri[1..] {
+            let (a, b) = (root(&mut parent, tri[0]), root(&mut parent, v));
+            parent[a.max(b) as usize] = a.min(b);
+        }
+    }
+    let mut label = vec![u32::MAX; vertices.len()];
+    /// Signed volume, bounding box and triangles.
+    type Shell = (f64, [f64; 3], [f64; 3], Vec<usize>);
+    let mut shells: Vec<Shell> = Vec::new();
+    let body: Vec<u32> = triangles
+        .iter()
+        .enumerate()
+        .map(|(t, tri)| {
+            let r = root(&mut parent, tri[0]) as usize;
+            if label[r] == u32::MAX {
+                label[r] = shells.len() as u32;
+                shells.push((0.0, [f64::INFINITY; 3], [f64::NEG_INFINITY; 3], Vec::new()));
+            }
+            let shell = &mut shells[label[r] as usize];
+            let [a, b, c] = tri.map(|v| vertices[v as usize]);
+            shell.0 += dot(a, cross(b, c));
+            for p in [a, b, c] {
+                for k in 0..3 {
+                    shell.1[k] = shell.1[k].min(p[k]);
+                    shell.2[k] = shell.2[k].max(p[k]);
+                }
+            }
+            shell.3.push(t);
+            label[r]
+        })
+        .collect();
+    let inside = |outer: &Shell, p: [f64; 3]| {
+        (0..3).all(|k| outer.1[k] <= p[k] && p[k] <= outer.2[k])
+            && outer
+                .3
+                .iter()
+                .map(|&t| bvh::solid_angle(p, triangles[t].map(|v| vertices[v as usize])))
+                .sum::<f64>()
+                > 2.0 * std::f64::consts::PI
+    };
+    let joined: Vec<u32> = (0..shells.len())
+        .map(|s| {
+            let sample = vertices[triangles[shells[s].3[0]][0] as usize];
+            (0..shells.len())
+                .filter(|&o| shells[s].0 < 0.0 && shells[o].0 > 0.0 && inside(&shells[o], sample))
+                .min_by(|&a, &b| shells[a].0.total_cmp(&shells[b].0))
+                .unwrap_or(s) as u32
+        })
+        .collect();
+    let mut dense = vec![u32::MAX; shells.len()];
+    let mut count = 0;
+    body.iter()
+        .map(|&s| {
+            let j = joined[s as usize] as usize;
+            if dense[j] == u32::MAX {
+                dense[j] = count;
+                count += 1;
+            }
+            dense[j]
+        })
+        .collect()
+}
+
 /// Splits render vertices at STL faces. Normals are angle-weighted inside each face.
 pub fn render_surface(
     positions: &[[f64; 3]],

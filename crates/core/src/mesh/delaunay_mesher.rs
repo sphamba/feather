@@ -8,8 +8,8 @@ use super::size::SizeField;
 use super::{
     Params, Point, TetMesh, boundary_triangles, quality, recover, refine, surface, volume,
 };
-use crate::geometry::Geometry;
 use crate::geometry::bvh::Bvh;
+use crate::geometry::{Geometry, bodies};
 
 fn triangle_key(mut triangle: [u32; 3]) -> [u32; 3] {
     triangle.sort_unstable();
@@ -118,30 +118,89 @@ pub fn mesh(
         Some(imprinted) => (&imprinted.geometry, Bvh::new(&imprinted.geometry.mesh)),
         None => (geometry, bvh),
     };
-    let (feature_nodes, feature_segments) = delaunay_feature_nodes(
-        geometry,
-        |p| size.at(p),
-        params.delaunay_theta_max.to_radians(),
-    );
-    progress("feature nodes", 0);
-    let surface = surface::remesh(
-        geometry,
-        &bvh,
-        |p| size.at(p),
-        &feature_nodes,
-        &feature_segments,
-        params.remesh_rounds,
-    );
-    progress("surface remeshing", 1);
-    let mut mesh = core_impl(
-        surface,
-        geometry,
-        imprinted.as_ref(),
-        &bvh,
-        &|p| size.at(p),
-        params,
-        progress,
-    )?;
+    let attempt = |size: &SizeField,
+                   progress: &mut dyn FnMut(&str, u32)|
+     -> Result<(TetMesh, bool), FeatureError> {
+        let (feature_nodes, feature_segments) = delaunay_feature_nodes(
+            geometry,
+            |p| size.at(p),
+            params.delaunay_theta_max.to_radians(),
+        );
+        progress("feature nodes", 0);
+        let surface = surface::remesh(
+            geometry,
+            &bvh,
+            |p| size.at(p),
+            &feature_nodes,
+            &feature_segments,
+            params.remesh_rounds,
+        );
+        progress("surface remeshing", 1);
+        let has_inner = surface.locks.contains(&super::Lock::Inner);
+        let labels = bodies(&surface.nodes, &surface.triangles);
+        let count = labels.iter().max().map_or(1, |&b| b + 1);
+        let mesh = if count > 1 && !has_inner {
+            // Each body gets its own Delaunay mesh, so a gap between two bodies needs no boundary recovery.
+            let mut merged = TetMesh {
+                nodes: Vec::new(),
+                locks: Vec::new(),
+                tets: Vec::new(),
+                boundary_face_ids: Vec::new(),
+                warnings: Vec::new(),
+                passes: 1,
+                conflict_counts: BTreeMap::new(),
+            };
+            for body in 0..count {
+                let part = core_impl(
+                    body_surface(&surface, &labels, body),
+                    geometry,
+                    imprinted.as_ref(),
+                    &bvh,
+                    &|p| size.at(p),
+                    params,
+                    progress,
+                )?;
+                let offset = merged.nodes.len() as u32;
+                merged.nodes.extend(part.nodes);
+                merged.locks.extend(part.locks);
+                merged
+                    .tets
+                    .extend(part.tets.iter().map(|tet| tet.map(|node| node + offset)));
+                merged.boundary_face_ids.extend(part.boundary_face_ids);
+                merged.warnings.extend(part.warnings);
+                for (conflict, n) in part.conflict_counts {
+                    *merged.conflict_counts.entry(conflict).or_default() += n;
+                }
+            }
+            merged
+        } else {
+            core_impl(
+                surface,
+                geometry,
+                imprinted.as_ref(),
+                &bvh,
+                &|p| size.at(p),
+                params,
+                progress,
+            )?
+        };
+        Ok((mesh, has_inner))
+    };
+    let (mut mesh, has_inner) = match attempt(&size, progress) {
+        // Boundary recovery fails when the remesh cannot match both walls of a gap, so mesh the gaps finer once.
+        Err(FeatureError::NoElements {
+            boundary_recovered: false,
+            ..
+        }) if !size.gaps.is_empty() => {
+            let gaps = std::mem::take(&mut size.gaps);
+            size.limit(&gaps, params.g);
+            attempt(&size, progress)?
+        }
+        result => result?,
+    };
+    if !has_inner {
+        mesh.warnings.extend(volume_warning(geometry, &mesh));
+    }
     if let Some(imprinted) = imprinted {
         imprinted.restore(&mut mesh.locks, &mut mesh.boundary_face_ids);
     }
@@ -156,7 +215,69 @@ pub fn core(
     h: impl Fn(Point) -> f64,
     params: &Params,
 ) -> Result<TetMesh, FeatureError> {
-    core_impl(surface, geometry, None, bvh, &h, params, &mut |_, _| {})
+    let has_inner = surface.locks.contains(&super::Lock::Inner);
+    let mut mesh = core_impl(surface, geometry, None, bvh, &h, params, &mut |_, _| {})?;
+    if !has_inner {
+        mesh.warnings.extend(volume_warning(geometry, &mesh));
+    }
+    Ok(mesh)
+}
+
+/// The triangles of one body, with the nodes they use in their original order.
+fn body_surface(surface: &surface::SurfaceMesh, labels: &[u32], body: u32) -> surface::SurfaceMesh {
+    let mut index = vec![u32::MAX; surface.nodes.len()];
+    for (tri, _) in surface
+        .triangles
+        .iter()
+        .zip(labels)
+        .filter(|(_, l)| **l == body)
+    {
+        for &v in tri {
+            index[v as usize] = 0;
+        }
+    }
+    let mut part = surface::SurfaceMesh {
+        nodes: Vec::new(),
+        locks: Vec::new(),
+        triangles: Vec::new(),
+        face_ids: Vec::new(),
+    };
+    for (v, i) in index.iter_mut().enumerate().filter(|(_, i)| **i == 0) {
+        *i = part.nodes.len() as u32;
+        part.nodes.push(surface.nodes[v]);
+        part.locks.push(surface.locks[v]);
+    }
+    for ((tri, &id), _) in surface
+        .triangles
+        .iter()
+        .zip(&surface.face_ids)
+        .zip(labels)
+        .filter(|(_, l)| **l == body)
+    {
+        part.triangles.push(tri.map(|v| index[v as usize]));
+        part.face_ids.push(id);
+    }
+    part
+}
+
+fn volume_warning(geometry: &Geometry, mesh: &TetMesh) -> Option<String> {
+    let v_stl: f64 = geometry
+        .mesh
+        .triangles
+        .iter()
+        .map(|triangle| {
+            let [a, b, c] = triangle.map(|i| geometry.mesh.vertices[i as usize]);
+            volume([[0.0; 3], a, b, c]) / 6.0
+        })
+        .sum();
+    let v_mesh = quality::report(&mesh.nodes, &mesh.tets).volume;
+    let error = (v_mesh - v_stl).abs() / v_stl.abs().max(f64::MIN_POSITIVE);
+    (error > 0.01).then(|| {
+        format!(
+            "The mesh volume is different from the part volume by {:.1} %.",
+            100.0 * error
+        )
+    })
 }
 
 fn core_impl(
@@ -304,23 +425,6 @@ fn core_impl(
         );
     }
 
-    let v_stl: f64 = geometry
-        .mesh
-        .triangles
-        .iter()
-        .map(|triangle| {
-            let [a, b, c] = triangle.map(|i| geometry.mesh.vertices[i as usize]);
-            volume([[0.0; 3], a, b, c]) / 6.0
-        })
-        .sum();
-    let v_mesh = quality::report(&refined.nodes, &refined.tets).volume;
-    let error = (v_mesh - v_stl).abs() / v_stl.abs().max(f64::MIN_POSITIVE);
-    if !has_inner && error > 0.01 {
-        warnings.push(format!(
-            "The mesh volume is different from the part volume by {:.1} %.",
-            100.0 * error
-        ));
-    }
     progress("tags and checks", 1);
 
     Ok(TetMesh {

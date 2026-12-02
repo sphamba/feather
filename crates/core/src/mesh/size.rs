@@ -2,26 +2,129 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use super::Point;
+use crate::geometry::bodies;
 use crate::geometry::bvh::{Bvh, local_thickness};
 use crate::geometry::{
     FACE_ANGLE_DEG, Geometry, cross, dot, edge_triangles, sub, triangle_normals,
 };
+use crate::stl::Mesh;
 
-/// Target element size on a uniform background grid of nodes.
-pub struct SizeField {
+/// Uniform background grid of target sizes over one body.
+struct Grid {
     lo: Point,
+    hi: Point,
     cell: f64,
     n: [usize; 3],
     h: Vec<f64>,
+}
+
+/// Target element size on one uniform background grid per body.
+pub struct SizeField {
+    grids: Vec<Grid>,
+    /// STL mesh with its BVH and the body of each triangle, to find the body of a point.
+    bodies: Option<(Mesh, Bvh, Vec<u32>)>,
     curvature: Vec<f64>,
     /// Smallest size, the bounding box diagonal / 1000.
     pub h_min: f64,
     /// Narrowest gap to an opposite wall below `h_min`, with its position.
     pub narrow_gap: Option<(f64, Point)>,
+    /// Surface samples whose gap to an opposite wall is below their size, with the gap.
+    pub gaps: Vec<(Point, f64)>,
+}
+
+impl Grid {
+    fn new(
+        lo: Point,
+        hi: Point,
+        cell: f64,
+        h_global: f64,
+        results: Option<&dyn Fn(Point) -> f64>,
+    ) -> Self {
+        let n = [0, 1, 2].map(|k| (((hi[k] - lo[k]) / cell - 1e-9).ceil().max(1.0)) as usize + 1);
+        let mut h = vec![h_global; n[0] * n[1] * n[2]];
+        if let Some(r) = results {
+            for (i, v) in h.iter_mut().enumerate() {
+                let c = [i % n[0], i / n[0] % n[1], i / (n[0] * n[1])];
+                *v = v.min(r([0, 1, 2].map(|k| lo[k] + cell * c[k] as f64)));
+            }
+        }
+        Grid { lo, hi, cell, n, h }
+    }
+
+    fn deposit(&mut self, q: Point, s: f64) {
+        let c = [0, 1, 2].map(|k| {
+            (((q[k] - self.lo[k]) / self.cell).floor().max(0.0) as usize).min(self.n[k] - 2)
+        });
+        for corner in 0..8 {
+            let j = self.index([0, 1, 2].map(|k| c[k] + (corner >> k & 1)));
+            self.h[j] = self.h[j].min(s);
+        }
+    }
+
+    fn index(&self, i: [usize; 3]) -> usize {
+        i[0] + self.n[0] * (i[1] + self.n[1] * i[2])
+    }
+
+    /// Gradient-limits the field with ratio g: h(y) <= h(x) + (g-1)|y-x|.
+    fn grade(&mut self, g: f64) {
+        let n = self.n;
+        let mut heap: BinaryHeap<_> = self
+            .h
+            .iter()
+            .enumerate()
+            .map(|(i, v)| Reverse((v.to_bits(), i)))
+            .collect();
+        while let Some(Reverse((bits, i))) = heap.pop() {
+            if bits != self.h[i].to_bits() {
+                continue;
+            }
+            let c = [i % n[0], i / n[0] % n[1], i / (n[0] * n[1])];
+            for d in 0..27 {
+                let o = [d % 3, d / 3 % 3, d / 9].map(|x| x as isize - 1);
+                let nb = [0, 1, 2].map(|k| c[k] as isize + o[k]);
+                if o == [0; 3] || (0..3).any(|k| nb[k] < 0 || nb[k] >= n[k] as isize) {
+                    continue;
+                }
+                let j = self.index(nb.map(|x| x as usize));
+                let cand = self.h[i]
+                    + (g - 1.0)
+                        * self.cell
+                        * ((o[0] * o[0] + o[1] * o[1] + o[2] * o[2]) as f64).sqrt();
+                if cand < self.h[j] {
+                    self.h[j] = cand;
+                    heap.push(Reverse((cand.to_bits(), j)));
+                }
+            }
+        }
+    }
+
+    /// Trilinear interpolation, clamped to the grid.
+    fn at(&self, p: Point) -> f64 {
+        let (mut i, mut t) = ([0; 3], [0.0; 3]);
+        for k in 0..3 {
+            let u = ((p[k] - self.lo[k]) / self.cell).clamp(0.0, (self.n[k] - 1) as f64);
+            let f = u.floor().min((self.n[k] - 2) as f64);
+            (i[k], t[k]) = (f as usize, u - f);
+        }
+        let mut sum = 0.0;
+        for corner in 0..8 {
+            let b = [0, 1, 2].map(|k| corner >> k & 1);
+            let w: f64 = (0..3)
+                .map(|k| if b[k] == 1 { t[k] } else { 1.0 - t[k] })
+                .product();
+            if w > 0.0 {
+                sum +=
+                    w * self.h[i[0] + b[0] + self.n[0] * (i[1] + b[1] + self.n[1] * (i[2] + b[2]))];
+            }
+        }
+        sum
+    }
 }
 
 impl SizeField {
-    /// h(x) = max(h_min, min(h_global, thickness, gap to an opposite wall, curvature radius * k_curv)), min with results(x), gradient-limited with ratio g (h(y) <= h(x) + (g-1)|y-x|).
+    /// h(x) = max(h_min, min(h_global, thickness, curvature radius * k_curv)), min with results(x), gradient-limited with ratio g (h(y) <= h(x) + (g-1)|y-x|).
+    /// Each body has its own grid, so a body does not change the size of another body across a gap.
+    /// The gap to an opposite wall does not change the size. It only sets `narrow_gap` and `gaps`.
     /// The first mesh and result-driven meshing both use twice the thickness.
     pub fn new(
         geometry: &Geometry,
@@ -32,16 +135,33 @@ impl SizeField {
         results: Option<&dyn Fn(Point) -> f64>,
     ) -> Self {
         let mesh = &geometry.mesh;
-        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for p in &mesh.vertices {
-            for k in 0..3 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
+        let body = bodies(&mesh.vertices, &mesh.triangles);
+        let count = body.iter().max().map_or(1, |&b| b as usize + 1);
+        let mut boxes = vec![([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]); count];
+        let mut vertex_body = vec![0; mesh.vertices.len()];
+        for (tri, &b) in mesh.triangles.iter().zip(&body) {
+            for &v in tri {
+                vertex_body[v as usize] = b as usize;
+                for k in 0..3 {
+                    boxes[b as usize].0[k] =
+                        boxes[b as usize].0[k].min(mesh.vertices[v as usize][k]);
+                    boxes[b as usize].1[k] =
+                        boxes[b as usize].1[k].max(mesh.vertices[v as usize][k]);
+                }
             }
         }
-        if mesh.vertices.is_empty() {
-            (lo, hi) = ([0.0; 3], [0.0; 3]);
+        if mesh.triangles.is_empty() {
+            boxes[0] = ([0.0; 3], [0.0; 3]);
         }
+        let (lo, hi) = boxes.iter().fold(
+            ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]),
+            |(lo, hi), (a, b)| {
+                (
+                    [0, 1, 2].map(|k| lo[k].min(a[k])),
+                    [0, 1, 2].map(|k| hi[k].max(b[k])),
+                )
+            },
+        );
         let ext = [0, 1, 2].map(|k| hi[k] - lo[k]);
         let (min_ext, max_ext) = (
             ext.iter().copied().fold(f64::INFINITY, f64::min),
@@ -50,16 +170,10 @@ impl SizeField {
         // Ceiling: at most 64 cells per axis, so grading finer than bbox/64 is smeared. Upgrade: use an adaptive grid.
         let cell = (min_ext / 32.0).max(max_ext / 64.0);
         let cell = if cell > 0.0 { cell } else { 1.0 };
-        let n = ext.map(|e| ((e / cell - 1e-9).ceil().max(1.0)) as usize + 1);
-        let node = |i: usize| [i % n[0], i / n[0] % n[1], i / (n[0] * n[1])];
-        let position = |i: [usize; 3]| [0, 1, 2].map(|k| lo[k] + cell * i[k] as f64);
-
-        let mut h = vec![h_global; n[0] * n[1] * n[2]];
-        if let Some(r) = results {
-            for (i, v) in h.iter_mut().enumerate() {
-                *v = v.min(r(position(node(i))));
-            }
-        }
+        let grids = boxes
+            .iter()
+            .map(|&(lo, hi)| Grid::new(lo, hi, cell, h_global, results))
+            .collect();
 
         let p = |i: u32| mesh.vertices[i as usize];
         let thickness: Vec<f64> = local_thickness(mesh, bvh).iter().map(|t| t * 2.0).collect();
@@ -88,13 +202,12 @@ impl SizeField {
         }
         let h_min = dot(ext, ext).sqrt() / 1000.0;
         let mut field = SizeField {
-            lo,
-            cell,
-            n,
-            h,
+            grids,
+            bodies: (count > 1).then(|| (mesh.clone(), Bvh::new(mesh), body.clone())),
             curvature,
             h_min,
             narrow_gap: None,
+            gaps: Vec::new(),
         };
         let mut feature_ends = vec![0_usize; mesh.vertices.len()];
         let mut same_face_ends = vec![0_usize; mesh.vertices.len()];
@@ -121,7 +234,7 @@ impl SizeField {
                 .flat_map(|tri| [[tri[0], tri[1]], [tri[1], tri[2]], [tri[2], tri[0]]])
                 .map(|[a, b]| dot(sub(p(a), p(b)), sub(p(a), p(b))).sqrt())
                 .fold(f64::INFINITY, f64::min);
-            field.deposit(p(point as u32), shortest);
+            field.deposit(vertex_body[point], p(point as u32), shortest);
         }
         for (t, &tri) in mesh.triangles.iter().enumerate() {
             let points = tri.map(p);
@@ -174,7 +287,10 @@ impl SizeField {
                     {
                         field.narrow_gap = Some((gap, q));
                     }
-                    field.deposit(q, s.min(gap));
+                    if gap < s {
+                        field.gaps.push((q, gap));
+                    }
+                    field.deposit(body[t] as usize, q, s);
                 }
             }
         }
@@ -183,60 +299,41 @@ impl SizeField {
         field
     }
 
-    fn deposit(&mut self, q: Point, s: f64) {
+    fn deposit(&mut self, body: usize, q: Point, s: f64) {
         if s < f64::INFINITY {
-            let s = s.max(self.h_min);
-            let c = [0, 1, 2].map(|k| {
-                (((q[k] - self.lo[k]) / self.cell).floor().max(0.0) as usize).min(self.n[k] - 2)
-            });
-            for corner in 0..8 {
-                let j = self.index([0, 1, 2].map(|k| c[k] + (corner >> k & 1)));
-                self.h[j] = self.h[j].min(s);
-            }
+            self.grids[body].deposit(q, s.max(self.h_min));
         }
     }
 
-    fn index(&self, i: [usize; 3]) -> usize {
-        i[0] + self.n[0] * (i[1] + self.n[1] * i[2])
+    fn grade(&mut self, g: f64) {
+        for grid in &mut self.grids {
+            grid.grade(g);
+        }
     }
 
-    /// Gradient-limits the field with ratio g: h(y) <= h(x) + (g-1)|y-x|.
-    fn grade(&mut self, g: f64) {
-        let n = self.n;
-        let mut heap: BinaryHeap<_> = self
-            .h
+    /// Body of the point: the only body box that holds it, else the body of the nearest triangle.
+    fn body(&self, p: Point) -> usize {
+        let Some((mesh, bvh, body)) = &self.bodies else {
+            return 0;
+        };
+        let mut holders = self
+            .grids
             .iter()
             .enumerate()
-            .map(|(i, v)| Reverse((v.to_bits(), i)))
-            .collect();
-        while let Some(Reverse((bits, i))) = heap.pop() {
-            if bits != self.h[i].to_bits() {
-                continue;
-            }
-            let c = [i % n[0], i / n[0] % n[1], i / (n[0] * n[1])];
-            for d in 0..27 {
-                let o = [d % 3, d / 3 % 3, d / 9].map(|x| x as isize - 1);
-                let nb = [0, 1, 2].map(|k| c[k] as isize + o[k]);
-                if o == [0; 3] || (0..3).any(|k| nb[k] < 0 || nb[k] >= n[k] as isize) {
-                    continue;
-                }
-                let j = self.index(nb.map(|x| x as usize));
-                let cand = self.h[i]
-                    + (g - 1.0)
-                        * self.cell
-                        * ((o[0] * o[0] + o[1] * o[1] + o[2] * o[2]) as f64).sqrt();
-                if cand < self.h[j] {
-                    self.h[j] = cand;
-                    heap.push(Reverse((cand.to_bits(), j)));
-                }
-            }
+            .filter(|(_, grid)| (0..3).all(|k| grid.lo[k] <= p[k] && p[k] <= grid.hi[k]));
+        match (holders.next(), holders.next()) {
+            (Some((b, _)), None) => b,
+            _ => body[bvh.closest(mesh, p).2 as usize] as usize,
         }
     }
 
     /// Lowers the size to `s` at each `(point, s)` and grades the field again with ratio g.
     pub fn limit(&mut self, points: &[(Point, f64)], g: f64) {
+        if points.is_empty() {
+            return;
+        }
         for &(q, s) in points {
-            self.deposit(q, s);
+            self.deposit(self.body(q), q, s);
         }
         self.grade(g);
     }
@@ -245,25 +342,8 @@ impl SizeField {
         self.curvature[triangle as usize]
     }
 
-    /// Trilinear interpolation, clamped to the grid.
+    /// Trilinear interpolation on the grid of the body of `p`, clamped to the grid.
     pub fn at(&self, p: Point) -> f64 {
-        let (mut i, mut t) = ([0; 3], [0.0; 3]);
-        for k in 0..3 {
-            let u = ((p[k] - self.lo[k]) / self.cell).clamp(0.0, (self.n[k] - 1) as f64);
-            let f = u.floor().min((self.n[k] - 2) as f64);
-            (i[k], t[k]) = (f as usize, u - f);
-        }
-        let mut sum = 0.0;
-        for corner in 0..8 {
-            let b = [0, 1, 2].map(|k| corner >> k & 1);
-            let w: f64 = (0..3)
-                .map(|k| if b[k] == 1 { t[k] } else { 1.0 - t[k] })
-                .product();
-            if w > 0.0 {
-                sum +=
-                    w * self.h[i[0] + b[0] + self.n[0] * (i[1] + b[1] + self.n[1] * (i[2] + b[2]))];
-            }
-        }
-        sum
+        self.grids[self.body(p)].at(p)
     }
 }

@@ -3,7 +3,7 @@ use std::f64::consts::PI;
 
 use super::features::{FeatureNode, FeatureSegment};
 use super::{Lock, Point};
-use crate::geometry::bvh::Bvh;
+use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, edge_triangles, sub, unit};
 use crate::stl::Mesh;
 
@@ -193,6 +193,26 @@ impl<'a> Work<'a> {
             self.face_ids.push(self.face_ids[t as usize]);
             self.add_triangle(t, pair[0]);
             self.add_triangle(self.triangles.len() as u32 - 1, pair[1]);
+        }
+        m
+    }
+
+    fn insert(&mut self, t: u32, p: Point, face: u32) -> u32 {
+        let [a, b, c] = self.triangles[t as usize];
+        let m = self.nodes.len() as u32;
+        self.nodes.push(p);
+        self.locks.push(Lock::Face(face));
+        self.fixed.push(false);
+        self.old_feature.push(false);
+        self.provenance.push(None);
+        self.vertex_triangles.push(BTreeSet::new());
+        self.remove_triangle(t, [a, b, c]);
+        self.triangles[t as usize] = [a, b, m];
+        self.add_triangle(t, [a, b, m]);
+        for tri in [[b, c, m], [c, a, m]] {
+            self.triangles.push(tri);
+            self.face_ids.push(face);
+            self.add_triangle(self.triangles.len() as u32 - 1, tri);
         }
         m
     }
@@ -854,7 +874,7 @@ pub fn remesh(
             .then_with(|| a.0.cmp(&b.0))
     });
     let faces = ordered_map(faces, |(face, work)| (face, remesh_face(work, rounds, &h)));
-    join_faces(faces)
+    join_faces(match_gaps(faces, &h))
 }
 
 fn remesh_face<'a>(mut work: Work<'a>, rounds: u32, h: &(dyn Fn(Point) -> f64 + Sync)) -> Work<'a> {
@@ -1030,6 +1050,11 @@ fn remesh_face<'a>(mut work: Work<'a>, rounds: u32, h: &(dyn Fn(Point) -> f64 + 
             break;
         }
     }
+    delaunay_flips(&mut work);
+    work
+}
+
+fn delaunay_flips(work: &mut Work) {
     let max_flips = work.triangles.len() * 4 + 16;
     for _ in 0..max_flips {
         let mut changed = false;
@@ -1065,7 +1090,125 @@ fn remesh_face<'a>(mut work: Work<'a>, rounds: u32, h: &(dyn Fn(Point) -> f64 + 
             break;
         }
     }
-    work
+}
+
+/// Puts a node opposite each face node across a gap narrower than the size. Both walls of the
+/// gap then get matching triangles, and their Delaunay tetrahedra do not cross the gap.
+fn match_gaps<'a>(
+    mut faces: Vec<(u32, Work<'a>)>,
+    h: &(dyn Fn(Point) -> f64 + Sync),
+) -> Vec<(u32, Work<'a>)> {
+    let mut mesh = Mesh {
+        vertices: Vec::new(),
+        triangles: Vec::new(),
+    };
+    let mut owner = Vec::new();
+    for (f, (_, work)) in faces.iter().enumerate() {
+        let offset = mesh.vertices.len() as u32;
+        mesh.vertices.extend(&work.nodes);
+        for tri in work.triangles.iter().filter(|tri| tri[0] != u32::MAX) {
+            mesh.triangles.push(tri.map(|v| v + offset));
+            owner.push(f);
+        }
+    }
+    if mesh.triangles.is_empty() {
+        return faces;
+    }
+    let bvh = Bvh::new(&mesh);
+    let mut rays = Vec::new();
+    for (f, (_, work)) in faces.iter().enumerate() {
+        for v in 0..work.nodes.len() {
+            if !matches!(work.locks[v], Lock::Face(_)) || work.vertex_triangles[v].is_empty() {
+                continue;
+            }
+            let n = work.vertex_triangles[v].iter().fold([0.0; 3], |sum, &t| {
+                let p = work.triangles[t as usize].map(|i| work.nodes[i as usize]);
+                let n = normal(p[0], p[1], p[2]);
+                [0, 1, 2].map(|k| sum[k] + n[k])
+            });
+            let (p, n) = (work.nodes[v], unit(n));
+            if let Some((t, hit)) = bvh.ray(&mesh, p, n)
+                && t < h(p)
+            {
+                let c = mesh.triangles[hit as usize].map(|i| mesh.vertices[i as usize]);
+                if dot(unit(normal(c[0], c[1], c[2])), n) < -0.9 {
+                    rays.push((
+                        f,
+                        v,
+                        owner[hit as usize],
+                        [0, 1, 2].map(|k| p[k] + t * n[k]),
+                    ));
+                }
+            }
+        }
+    }
+    let mut matched: Vec<Vec<bool>> = faces
+        .iter()
+        .map(|(_, work)| vec![false; work.nodes.len()])
+        .collect();
+    let mut changed = vec![false; faces.len()];
+    for (f, v, g, q) in rays {
+        if matched[f][v] {
+            continue;
+        }
+        let (face, work) = &mut faces[g];
+        let (t, q) = (0..work.triangles.len())
+            .filter(|&t| work.triangles[t][0] != u32::MAX)
+            .map(|t| {
+                let c = work.triangles[t].map(|i| work.nodes[i as usize]);
+                (t, closest_on_triangle(q, c[0], c[1], c[2]))
+            })
+            .min_by(|a, b| dist(a.1, q).total_cmp(&dist(b.1, q)))
+            .expect("a face has triangles");
+        let tri = work.triangles[t];
+        let size = h(q);
+        let near = tri
+            .into_iter()
+            .min_by(|&a, &b| {
+                dist(work.nodes[a as usize], q).total_cmp(&dist(work.nodes[b as usize], q))
+            })
+            .unwrap();
+        let m = if dist(work.nodes[near as usize], q) < 0.4 * size {
+            let incident = work.incident(near);
+            if !matches!(work.locks[near as usize], Lock::Face(_))
+                || matched[g][near as usize]
+                || !work.valid_move(near, q, &incident)
+            {
+                continue;
+            }
+            work.nodes[near as usize] = q;
+            near
+        } else {
+            let (a, b) = (0..3)
+                .map(|k| (tri[k], tri[(k + 1) % 3]))
+                .min_by(|x, y| {
+                    let d = |(a, b): (u32, u32)| {
+                        let (pa, pb) = (work.nodes[a as usize], work.nodes[b as usize]);
+                        dist(q, closest_on_triangle(q, pa, pb, pb))
+                    };
+                    d(*x).total_cmp(&d(*y))
+                })
+                .unwrap();
+            let (pa, pb) = (work.nodes[a as usize], work.nodes[b as usize]);
+            if dist(q, closest_on_triangle(q, pa, pb, pb)) >= 0.2 * size {
+                work.insert(t as u32, q, *face)
+            } else if work.feature.contains_key(&key(a, b)) {
+                continue;
+            } else {
+                work.split(a, b, Some(q), Some(Lock::Face(*face)))
+            }
+        };
+        matched[g].resize(work.nodes.len(), false);
+        matched[g][m as usize] = true;
+        matched[f][v] = true;
+        changed[g] = true;
+    }
+    for ((_, work), changed) in faces.iter_mut().zip(changed) {
+        if changed {
+            delaunay_flips(work);
+        }
+    }
+    faces
 }
 
 fn join_faces(mut faces: Vec<(u32, Work<'_>)>) -> SurfaceMesh {

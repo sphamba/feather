@@ -174,7 +174,7 @@ fn intersect(o: Point, d: Point, [a, b, c]: [Point; 3]) -> Option<f64> {
 }
 
 /// Van Oosterom-Strackee signed solid angle, positive when `q` is behind the triangle.
-fn solid_angle(q: Point, [a, b, c]: [Point; 3]) -> f64 {
+pub(crate) fn solid_angle(q: Point, [a, b, c]: [Point; 3]) -> f64 {
     let (a, b, c) = (sub(a, q), sub(b, q), sub(c, q));
     let (la, lb, lc) = (norm2(a).sqrt(), norm2(b).sqrt(), norm2(c).sqrt());
     let det = dot(a, cross(b, c));
