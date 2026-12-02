@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use crate::fem::assembly::BsrMatrix;
@@ -363,12 +363,27 @@ impl ColumnJacobi {
                 unique.insert(middle);
             }
         }
-        let blocks: Vec<Vec<u32>> = unique.into_iter().collect();
+        // Merged inner wall nodes join columns. Such columns form one block.
+        let mut roots: Vec<u32> = (0..matrix.n_nodes() as u32).collect();
+        let root = |roots: &[u32], mut node: u32| {
+            while roots[node as usize] != node {
+                node = roots[node as usize];
+            }
+            node
+        };
         let mut grouped = vec![false; matrix.n_nodes()];
-        for node in blocks.iter().flatten() {
-            assert!(!grouped[*node as usize]);
-            grouped[*node as usize] = true;
+        for column in &unique {
+            for &node in column {
+                grouped[node as usize] = true;
+                let (a, b) = (root(&roots, column[0]), root(&roots, node));
+                roots[a.max(b) as usize] = a.min(b);
+            }
         }
+        let mut groups: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for node in (0..matrix.n_nodes() as u32).filter(|&node| grouped[node as usize]) {
+            groups.entry(root(&roots, node)).or_default().push(node);
+        }
+        let blocks: Vec<Vec<u32>> = groups.into_values().collect();
         let mut block_offsets = vec![0];
         let mut block_nodes = Vec::new();
         let mut inverse_offsets = vec![0];

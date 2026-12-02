@@ -553,8 +553,8 @@ pub fn refine(
             let expected = recovered.delaunay.nodes.len() as u32;
             let id = recovered
                 .delaunay
-                .insert_with_constraints(metric.center, |face| !surface.keys.contains(face));
-            if id != expected {
+                .try_insert_with_constraints(metric.center, |face| !surface.keys.contains(face));
+            if id != Some(expected) {
                 skipped.insert(key);
                 continue;
             }

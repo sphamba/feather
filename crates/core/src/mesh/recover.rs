@@ -582,8 +582,35 @@ impl Work<'_> {
 const SPLIT_ROUNDS: usize = 3;
 const NEEDLE_ANGLE: f64 = 3.0;
 
+/// Stops a split cycle next to a frozen boundary. Such a cycle does not end, and the layer repairs the remaining constraints.
+struct Stall {
+    frozen: bool,
+    fewest: usize,
+    rounds: usize,
+}
+
+impl Stall {
+    fn new(work: &Work) -> Self {
+        Self {
+            frozen: work.locks.contains(&Lock::Inner),
+            fewest: usize::MAX,
+            rounds: 0,
+        }
+    }
+
+    fn stalled(&mut self, missing: usize) -> bool {
+        if missing < self.fewest {
+            (self.fewest, self.rounds) = (missing, 0);
+        } else {
+            self.rounds += 1;
+        }
+        self.frozen && self.rounds > 8
+    }
+}
+
 fn recover_edges(work: &mut Work, max_steiner: usize) -> usize {
     let mut count = 0;
+    let mut stall = Stall::new(work);
     for round in 0.. {
         if count >= max_steiner {
             break;
@@ -592,7 +619,7 @@ fn recover_edges(work: &mut Work, max_steiner: usize) -> usize {
             .into_keys()
             .filter(|edge| !work.tet_edges.contains_key(edge))
             .collect();
-        if missing.is_empty() {
+        if missing.is_empty() || stall.stalled(missing.len()) {
             break;
         }
         let before = count;
@@ -616,6 +643,7 @@ fn recover_edges(work: &mut Work, max_steiner: usize) -> usize {
 
 fn recover_faces(work: &mut Work, max_steiner: usize) -> usize {
     let mut count = 0;
+    let mut stall = Stall::new(work);
     for round in 0.. {
         if count >= max_steiner {
             break;
@@ -630,7 +658,7 @@ fn recover_faces(work: &mut Work, max_steiner: usize) -> usize {
             })
             .map(|(t, &tri)| (t, tri))
             .collect();
-        if missing.is_empty() {
+        if missing.is_empty() || stall.stalled(missing.len()) {
             break;
         }
         let before = count;

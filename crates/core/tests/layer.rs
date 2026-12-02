@@ -473,16 +473,18 @@ fn thin_plate_layer_is_conforming() {
     );
 }
 
-#[test]
-fn narrow_slot_has_no_inner_triangle_intersections() {
-    let xs = [0.0, 1.0, 1.3, 2.3];
-    let ys = [0.0, 0.4, 2.0];
-    let zs = [0.0, 2.0];
-    let node = |x, y, z| (x + 4 * (y + 3 * z)) as u32;
+/// A solid made of the grid cells that `keep` selects, with its linear tets.
+fn hex_solid(
+    xs: &[f64],
+    ys: &[f64],
+    zs: &[f64],
+    keep: impl Fn(usize, usize, usize) -> bool,
+) -> (Geometry, TetMesh) {
+    let node = |x, y, z| (x + xs.len() * (y + ys.len() * z)) as u32;
     let mut vertices = Vec::new();
-    for &z in &zs {
-        for &y in &ys {
-            for &x in &xs {
+    for &z in zs {
+        for &y in ys {
+            for &x in xs {
                 vertices.push([x, y, z]);
             }
         }
@@ -496,24 +498,37 @@ fn narrow_slot_has_no_inner_triangle_intersections() {
         [0, 5, 1, 7],
     ];
     let mut tets = Vec::new();
-    for y in 0..2 {
-        for x in 0..3 {
-            if y == 1 && x == 1 {
-                continue;
+    for z in 0..zs.len() - 1 {
+        for y in 0..ys.len() - 1 {
+            for x in 0..xs.len() - 1 {
+                if !keep(x, y, z) {
+                    continue;
+                }
+                let hex = [
+                    node(x, y, z),
+                    node(x + 1, y, z),
+                    node(x, y + 1, z),
+                    node(x + 1, y + 1, z),
+                    node(x, y, z + 1),
+                    node(x + 1, y, z + 1),
+                    node(x, y + 1, z + 1),
+                    node(x + 1, y + 1, z + 1),
+                ];
+                tets.extend(hex_tets.iter().map(|tet| tet.map(|local| hex[local])));
             }
-            let hex = [
-                node(x, y, 0),
-                node(x + 1, y, 0),
-                node(x, y + 1, 0),
-                node(x + 1, y + 1, 0),
-                node(x, y, 1),
-                node(x + 1, y, 1),
-                node(x, y + 1, 1),
-                node(x + 1, y + 1, 1),
-            ];
-            tets.extend(hex_tets.iter().map(|tet| tet.map(|local| hex[local])));
         }
     }
+    let used: BTreeSet<u32> = tets.iter().flatten().copied().collect();
+    let renumber: BTreeMap<u32, u32> = used
+        .iter()
+        .enumerate()
+        .map(|(new, &old)| (old, new as u32))
+        .collect();
+    let vertices: Vec<[f64; 3]> = used.iter().map(|&old| vertices[old as usize]).collect();
+    let tets: Vec<[u32; 4]> = tets
+        .iter()
+        .map(|tet| tet.map(|old| renumber[&old]))
+        .collect();
     let triangles = feather_core::mesh::boundary_triangles(&tets);
     let linear = TetMesh {
         nodes: vertices.clone(),
@@ -528,6 +543,45 @@ fn narrow_slot_has_no_inner_triangle_intersections() {
         vertices,
         triangles,
     });
+    (geometry, linear)
+}
+
+/// The share of the outer surface area under prisms.
+fn prism_share(geometry: &Geometry, mixed: &LayerMesh) -> f64 {
+    let area = |[a, b, c]: [[f64; 3]; 3]| {
+        let (u, v) = (
+            [0, 1, 2].map(|axis| b[axis] - a[axis]),
+            [0, 1, 2].map(|axis| c[axis] - a[axis]),
+        );
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
+    };
+    let prisms: f64 = (mixed.prisms.iter())
+        .map(|prism| area([0, 1, 2].map(|i| mixed.nodes[prism[i] as usize])))
+        .sum();
+    let surface: f64 = (geometry.mesh.triangles.iter())
+        .map(|triangle| area(triangle.map(|node| geometry.mesh.vertices[node as usize])))
+        .sum();
+    prisms / surface
+}
+
+fn wall_error(geometry: &Geometry, mixed: &LayerMesh, thickness: f64) -> f64 {
+    let (reference, _) = reference_wall_volume(geometry, thickness);
+    (mixed.wall_volume - reference).abs() / reference
+}
+
+#[test]
+fn narrow_slot_has_no_inner_triangle_intersections() {
+    let (geometry, linear) = hex_solid(
+        &[0.0, 1.0, 1.3, 2.3],
+        &[0.0, 0.4, 2.0],
+        &[0.0, 2.0],
+        |x, y, _| !(x == 1 && y == 1),
+    );
     let mixed = layered_mesh(&geometry, &Params::default(), None, 0.4, &mut |_, _| {})
         .expect("narrow slot wall");
     check_mesh("narrow slot", &geometry, &linear, &mixed);
@@ -649,4 +703,146 @@ fn layered_outer_surface_separates_features() {
     })
     .collect();
     assert!(failed.is_empty(), "outer surface conflicts: {failed:?}");
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn thin_plate_next_to_block_has_half_walls() {
+    let thickness = 0.4;
+    let (geometry, linear) = hex_solid(
+        &[0.0, 4.0, 8.0],
+        &[0.0, 4.0],
+        &[0.0, 0.6, 3.0],
+        |x, _, z| x == 0 || z == 0,
+    );
+    let mixed = layered_mesh(
+        &geometry,
+        &Params::default(),
+        None,
+        thickness,
+        &mut |_, _| {},
+    )
+    .expect("step wall");
+    check_mesh("step", &geometry, &linear, &mixed);
+    let error = wall_error(&geometry, &mixed, thickness);
+    eprintln!(
+        "step: {} prisms, wall error {:.2} %",
+        mixed.prisms.len(),
+        100.0 * error
+    );
+    assert!(!mixed.prisms.is_empty());
+    assert!(error <= 0.05);
+    for prism in &mixed.prisms {
+        if prism[..3]
+            .iter()
+            .all(|&node| mixed.nodes[node as usize][0] > 4.5)
+        {
+            for i in 0..3 {
+                let [outer, inner] =
+                    [prism[i], prism[i + 3]].map(|node| mixed.nodes[node as usize]);
+                let height = (0..3)
+                    .map(|axis| (outer[axis] - inner[axis]).powi(2))
+                    .sum::<f64>()
+                    .sqrt();
+                assert!(height <= 0.3 + 1e-9, "plate wall height {height}");
+            }
+        }
+    }
+    for (tet, &raw) in mixed.tets.iter().zip(&mixed.raw_tets) {
+        assert!(
+            raw || tet[..4]
+                .iter()
+                .any(|&node| mixed.nodes[node as usize][0] < 4.0)
+        );
+    }
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn small_convex_fillets_give_a_valid_wall() {
+    let (size, height, radius, segments, thickness) = (6.0, 3.0, 0.2, 6, 0.5);
+    let corners = [
+        (size - radius, radius),
+        (size - radius, size - radius),
+        (radius, size - radius),
+        (radius, radius),
+    ];
+    let mut ring = Vec::new();
+    for (corner, &(cx, cy)) in corners.iter().enumerate() {
+        for k in 0..=segments {
+            let angle =
+                (corner as f64 - 1.0 + k as f64 / segments as f64) * std::f64::consts::FRAC_PI_2;
+            ring.push([cx + radius * angle.cos(), cy + radius * angle.sin()]);
+        }
+    }
+    let n = ring.len() as u32;
+    let mut vertices: Vec<[f64; 3]> = ring.iter().map(|&[x, y]| [x, y, 0.0]).collect();
+    vertices.extend(ring.iter().map(|&[x, y]| [x, y, height]));
+    vertices.push([0.5 * size, 0.5 * size, 0.0]);
+    vertices.push([0.5 * size, 0.5 * size, height]);
+    let mut triangles = Vec::new();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        triangles.extend([
+            [2 * n, j, i],
+            [2 * n + 1, n + i, n + j],
+            [i, j, n + j],
+            [i, n + j, n + i],
+        ]);
+    }
+    let geometry = Geometry::from_mesh(Mesh {
+        vertices,
+        triangles,
+    });
+    let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
+    let mixed = layered_mesh(
+        &geometry,
+        &Params::default(),
+        None,
+        thickness,
+        &mut |_, _| {},
+    )
+    .expect("rounded box wall");
+    check_mesh("rounded box", &geometry, &linear, &mixed);
+    let error = wall_error(&geometry, &mixed, thickness);
+    eprintln!(
+        "rounded box: {} prisms, {} pyramids, wall error {:.2} %",
+        mixed.prisms.len(),
+        mixed.pyramids.len(),
+        100.0 * error
+    );
+    assert!(!mixed.prisms.is_empty());
+    assert!(error <= 0.05);
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn thin_fin_keeps_the_other_prisms() {
+    let thickness = 0.4;
+    let (geometry, linear) = hex_solid(
+        &[0.0, 2.95, 3.05, 6.0],
+        &[0.0, 6.0],
+        &[0.0, 3.0, 5.0],
+        |x, _, z| z == 0 || x == 1,
+    );
+    let mixed = layered_mesh(
+        &geometry,
+        &Params::default(),
+        None,
+        thickness,
+        &mut |_, _| {},
+    )
+    .expect("finned box wall");
+    check_mesh("finned box", &geometry, &linear, &mixed);
+    let (share, error) = (
+        prism_share(&geometry, &mixed),
+        wall_error(&geometry, &mixed, thickness),
+    );
+    eprintln!(
+        "finned box: {} prisms, share {share:.2}, wall error {:.2} %",
+        mixed.prisms.len(),
+        100.0 * error
+    );
+    assert!(share > 0.25);
+    assert!(error <= 0.05);
 }

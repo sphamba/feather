@@ -35,11 +35,11 @@ Each cell has one material for its full volume and its full history. All solve p
 
 ### 2.2 Thin areas
 
-Each vertex that does not collapse has height `t` exactly. A vertex has height 0 where the part is thin, the miter direction is not valid, or the full-height envelope is not valid. One collapsed vertex changes a prism to a pyramid. Two collapsed vertices change it to a tet. Three collapsed vertices leave no layer cell.
+Each vertex that does not collapse has height `t`, or half of the local thickness in a thin area (section 3.5). A vertex has height 0 where the part is very thin, the miter direction is not valid, or the envelope is not valid. One collapsed vertex changes a prism to a pyramid. Two collapsed vertices change it to a tet. Three collapsed vertices leave no layer cell.
 
 The tet rule completes the wall in collapsed areas. A core tet whose centroid is nearer than `t` to the STL is raw. The query is `Bvh::closest`. It is a distance, not a ray. The results are:
 
-- **Part thinner than `2t`:** the opposing vertices collapse. The raw tets fill the section, with no reduced core.
+- **Part thinner than `2t`:** the two opposing walls each get half of the local thickness. The raw prisms and the raw tets fill the section, with no reduced core.
 - **Thick part:** the inner prism faces are at distance `t`, so the centroids of the core tets behind them are farther than `t`. These tets are reduced.
 - **Transition from thin to thick:** each core tet gets its material from its own distance. No flood fill and no pocket logic is necessary.
 
@@ -54,9 +54,9 @@ One mesher makes the outer surface, the mixed wall layer and the Delaunay core. 
 1. **Bypass.** At `r = 1` or `t = 0`, use the Delaunay mesher with no layer.
 2. **Surface.** Make one feature-preserving remesh. At point `p`, use `min(size(p), size(p - t n))`, where `n` is the outward normal of the nearest STL triangle.
 3. **Directions.** Find the miter vector `d` with `n_i . d >= 1` for every incident inward normal. Limit `|d|` to 2. Collapse the vertex if the limit applies or if `n_i . d <= 0` for an incident face.
-4. **Thin rule.** Let `c_i` be the inward ray clearance. Collapse the vertex if `c_i < 2t + 0.5 size(p_i)`.
-5. **Exact heights.** Set `h_i = t` at every vertex that does not collapse. Do not smooth or reduce the heights.
-6. **Envelope checks.** Check positive volume and positive `det J` for each PENTA6, PYRA5 and TET4. Check inner-face intersections, extrusion-segment intersections and a minimum clearance of `0.25 size(p)` between inner faces that do not share a vertex. Collapse the vertices of each failed check. Repeat until all checks pass.
+4. **Thin rule.** Let `c_i` be the clearance along the inward ray `d_i`, and `g_i = 0.25 max(size(p_i), size(p_i + t d_i))`. If `c_i < 2t`, set `h_i = c_i / 2 - g_i`. Collapse the vertex if `h_i < g_i`.
+5. **Heights.** Set `h_i = t` at every other vertex. Move the inner node of a folded convex round to the true offset (section 3.5). Limit each height to the height of a neighbour plus half of the edge length.
+6. **Envelope checks.** Check positive volume and positive `det J` for each PENTA6, PYRA5 and TET4. Check inner-face intersections, extrusion-segment intersections and a minimum clearance of `0.25 size(p)` between inner faces that do not share a vertex. Also check that each inner node is at least half of its height from the STL. Collapse the vertices of each failed check. Repeat until all checks pass.
 7. **Core boundary.** Use the exposed layer faces and the outer faces of fully collapsed prisms. Freeze every boundary node, edge and face. Inner nodes have `Inner`. Outer nodes keep their STL locks and face ids.
 8. **Core.** Run Delaunay insertion, recovery, refinement, quality and feature separation on each connected component. Add only `Free` interior nodes. Interior flips and smoothing do not change the frozen boundary.
 9. **Materials.** Prisms, pyramids and layer tets are raw. Each core tet gets its material from section 2.2.
@@ -81,7 +81,15 @@ Refinement regenerates the full mesh with the refined size field, as now. It use
 
 The PYRA13 quad base shares four corner and four mid-edge nodes with the next PENTA15. Its outer triangle is a TRI6 face. This gives a conforming local transition without a component tet fallback.
 
-If core recovery fails, rebuild only the affected outer surface. Flip outer diagonals, split outer edges locally at most two times at one position, then collapse the failing vertices. Keep `h = t` at every vertex that does not collapse. If recovery still fails, stop with an error that gives the cause and position.
+If core recovery fails, rebuild only the affected outer surface. Flip outer diagonals, split outer edges locally at most two times at one position, then collapse the failing vertices. Keep the heights of the vertices that do not collapse. If recovery still fails, stop with an error that gives the cause and position.
+
+### 3.5 Thin areas, small rounds and local failures
+
+**Thin areas.** Where the local thickness is less than `2t`, the wall height is half of the local thickness minus the core gap `g_i`. The two walls meet near the mid-surface and the raw tets fill the gap. There is no reduced core in the thin area. The height limit between neighbours gives a smooth transition to the thick area. The wall volume stays the volume nearer than `t` to the surface.
+
+**Small convex rounds.** On a convex round with a radius less than `t`, the normal offset folds. The inner nodes of the folded triangles move to the point at distance `t` from the full surface. This point is on the sharp corner of the true offset. Inner triangles that become small or inverted merge their nearest inner nodes. The prisms with merged inner nodes change to pyramids or tets. No cell folds and no cell has a negative volume.
+
+**Local failures.** The envelope checks collapse the failed vertices before the core mesh. A core failure collapses only the vertices near the failure. The core freezes only the faces that it shares with the wall. Other outer faces can split during recovery. If a missing constraint has no wall node, the mesher does not change the wall again. It uses the surface without feature separation. One local failure does not remove all the prisms.
 
 ### 3.4 One mesher
 
