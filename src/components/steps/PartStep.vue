@@ -1,44 +1,19 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
 import { fmt, plural, UNITS, useProjectStore, type Unit } from '@/stores/project'
 import SegmentedControl from '../SegmentedControl.vue'
 import TurnControls from '../TurnControls.vue'
 import bracketUrl from '../../../assets/bracket.stl?url'
-import cubeUrl from '../../../assets/cube_ascii.stl?url'
-import cylinderUrl from '../../../assets/cylinder.stl?url'
-import thinPlateUrl from '../../../assets/thin_plate.stl?url'
-import wedgeUrl from '../../../assets/wedge.stl?url'
-import teardropUrl from '../../../assets/teardrop.stl?url'
 
 const p = useProjectStore()
 const units = Object.keys(UNITS).map((u) => [u as Unit, u] as const)
-const examplesOpen = ref(false)
-const exampleSelect = ref<HTMLSelectElement | null>(null)
-const examples = [
-  { label: 'Bracket', file: 'bracket.stl', url: bracketUrl },
-  { label: 'Cube', file: 'cube_ascii.stl', url: cubeUrl },
-  { label: 'Cylinder', file: 'cylinder.stl', url: cylinderUrl },
-  { label: 'Thin plate', file: 'thin_plate.stl', url: thinPlateUrl },
-  { label: 'Wedge', file: 'wedge.stl', url: wedgeUrl },
-  { label: 'Teardrop', file: 'teardrop.stl', url: teardropUrl },
-]
 
 function pick(e: Event) {
   const file = (e.target as HTMLInputElement).files?.[0]
   if (file) p.importFile(file)
 }
-async function openExamples() {
-  examplesOpen.value = true
-  await nextTick()
-  exampleSelect.value?.focus()
-}
-async function example(e: Event) {
-  const selectedExample = examples.find(
-    (item) => item.file === (e.target as HTMLSelectElement).value,
-  )
-  if (!selectedExample) return
-  const res = await fetch(selectedExample.url)
-  p.importBytes(selectedExample.file, new Uint8Array(await res.arrayBuffer()))
+async function example() {
+  const res = await fetch(bracketUrl)
+  p.importBytes('bracket.stl', new Uint8Array(await res.arrayBuffer()))
 }
 </script>
 
@@ -57,28 +32,7 @@ async function example(e: Event) {
       </label>
     </div>
     <p v-if="p.error" class="error" role="alert">{{ p.error }}</p>
-    <button
-      v-if="!p.part"
-      class="btn ghost small start"
-      :aria-expanded="examplesOpen"
-      aria-controls="example-part"
-      @click="openExamples"
-    >
-      Try an example
-    </button>
-    <select
-      v-if="examplesOpen && !p.part"
-      id="example-part"
-      ref="exampleSelect"
-      aria-label="Example part"
-      class="start"
-      @change="example"
-    >
-      <option value="" disabled selected>Select an example</option>
-      <option v-for="item in examples" :key="item.file" :value="item.file">
-        {{ item.label }}
-      </option>
-    </select>
+    <button v-if="!p.part" class="btn ghost small start" @click="example">Try an example</button>
   </div>
   <template v-if="p.part">
     <div class="field">

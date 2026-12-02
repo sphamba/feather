@@ -102,6 +102,7 @@ type EntityTarget = { type: EntityType; id: number }
 type EntitySelection = { type: EntityType; ids: number[] }
 type EntityHighlight = EntityTarget & { color?: 'support' | 'load' }
 type HighlightPosition = { x: number; y: number; visible: boolean; text: string }
+type Marker = { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; position: Vector3 }
 const ENTITY_TYPES = ['face', 'edge', 'vertex'] as const
 
 export function highlightCenter(
@@ -300,11 +301,10 @@ export class Viewer {
   private reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
   private bands = 0
   private colorMap: WebGLTexture
-  private resultMarker?: {
-    vao: WebGLVertexArrayObject
-    buffer: WebGLBuffer
-    position: [number, number, number]
-  }
+  private resultMarker?: Marker
+  private hoverPoint?: Marker
+  private hoverFrame = 0
+  private hoverAt: [number, number] = [0, 0]
   private supports: Support[] = []
   private openFaces = new Set<number>()
   private loads: Load[] = []
@@ -797,24 +797,32 @@ export class Viewer {
     this.request()
   }
 
-  setResultMarker(position: [number, number, number] | null) {
-    if (position && this.resultMarker?.position.every((value, axis) => value === position[axis]))
-      return
-    this.freeResultMarker()
-    if (position) {
-      const gl = this.gl
-      const vao = gl.createVertexArray()
-      const buffer = gl.createBuffer()
-      gl.bindVertexArray(vao)
-      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
-      gl.bufferData(GL.ARRAY_BUFFER, new Float32Array(position), GL.STATIC_DRAW)
-      gl.enableVertexAttribArray(0)
-      gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
-      gl.vertexAttribDivisor(0, 1)
-      gl.bindVertexArray(null)
-      this.resultMarker = { vao, buffer, position: [...position] }
-    }
+  setResultMarker(position: number[] | null) {
+    this.resultMarker = this.updateMarker(this.resultMarker, position)
+  }
+
+  private setHoverPoint(position: number[] | null) {
+    this.canvas.style.cursor = position ? 'pointer' : ''
+    this.hoverPoint = this.updateMarker(this.hoverPoint, position)
+  }
+
+  private updateMarker(marker: Marker | undefined, position: number[] | null) {
+    if (position ? marker?.position.every((value, axis) => value === position[axis]) : !marker)
+      return marker
+    this.freeMarker(marker)
     this.request()
+    if (!position) return undefined
+    const gl = this.gl
+    const vao = gl.createVertexArray()
+    const buffer = gl.createBuffer()
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+    gl.bufferData(GL.ARRAY_BUFFER, new Float32Array(position), GL.STATIC_DRAW)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
+    gl.vertexAttribDivisor(0, 1)
+    gl.bindVertexArray(null)
+    return { vao, buffer, position: [...position] as Vector3 }
   }
 
   showWeakPoint(point: [number, number, number]) {
@@ -839,7 +847,7 @@ export class Viewer {
 
   setPointPicking(picking: boolean) {
     this.pointPicking = picking
-    this.canvas.style.cursor = picking && this.hover ? 'pointer' : ''
+    this.setHover(null)
   }
 
   private uploadVertices() {
@@ -1546,9 +1554,12 @@ export class Viewer {
         gl.bindVertexArray(mesh.vaos[2]!)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
       }
-      if (this.resultMarker && !this.buckling) {
-        const hidden =
-          !!this.slice && dot(this.resultMarker.position, this.clip) + this.clip[3]! > 0
+      for (const [marker, rgb, width] of [
+        [this.resultMarker, [0.85, 0.1, 0.1], 24],
+        [this.hoverPoint, [0.2, 0.65, 0.95], 16],
+      ] as const) {
+        if (!marker || this.buckling) continue
+        const hidden = !!this.slice && dot(marker.position, this.clip) + this.clip[3]! > 0
         if (hidden) {
           gl.disable(GL.DEPTH_TEST)
           gl.depthMask(false)
@@ -1560,12 +1571,13 @@ export class Viewer {
         gl.uniformMatrix4fv(u.uProj!, false, proj)
         gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
         gl.uniform2f(u.uViewport!, w, h)
-        gl.uniform1f(u.uWidth!, 24 * devicePixelRatio)
+        gl.uniform1f(u.uWidth!, width * devicePixelRatio)
         gl.uniform1i(u.uSizeByState!, 0)
         gl.uniform1i(u.uXray!, hidden ? 1 : 0)
         gl.uniform1i(u.uMarker!, 1)
+        gl.uniform3fv(u.uMarkerColor!, rgb)
         gl.uniform1ui(u.uStateOffset!, this.stateOffset.vertex)
-        gl.bindVertexArray(this.resultMarker.vao)
+        gl.bindVertexArray(marker.vao)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, 1)
         gl.uniform1i(u.uMarker!, 0)
         if (hidden) gl.enable(GL.DEPTH_TEST)
@@ -1850,12 +1862,10 @@ export class Viewer {
     surface.resultBuffers = []
   }
 
-  private freeResultMarker() {
-    if (this.resultMarker) {
-      this.gl.deleteVertexArray(this.resultMarker.vao)
-      this.gl.deleteBuffer(this.resultMarker.buffer)
-      this.resultMarker = undefined
-    }
+  private freeMarker(marker?: Marker) {
+    if (!marker) return
+    this.gl.deleteVertexArray(marker.vao)
+    this.gl.deleteBuffer(marker.buffer)
   }
 
   private freeMesh() {
@@ -1879,7 +1889,8 @@ export class Viewer {
 
   private freeVolumeMesh() {
     this.resultFields = null
-    this.freeResultMarker()
+    this.freeMarker(this.resultMarker)
+    this.resultMarker = undefined
     this.volumeMesh?.vaos.forEach((v) => this.gl.deleteVertexArray(v))
     this.volumeMesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
     this.volumeMesh?.resultBuffers.forEach((b) => this.gl.deleteBuffer(b))
@@ -1969,9 +1980,13 @@ export class Viewer {
   }
 
   private setHover(target: EntityTarget | null) {
+    if (!target) {
+      cancelAnimationFrame(this.hoverFrame)
+      this.hoverFrame = 0
+      this.setHoverPoint(null)
+    }
     if (this.hover?.type === target?.type && this.hover?.id === target?.id) return
     this.hover = target
-    this.canvas.style.cursor = this.pointPicking && target ? 'pointer' : ''
     this.options.onHover?.(target)
     this.updateEntityState()
   }
@@ -2062,7 +2077,15 @@ export class Viewer {
     on('pointermove', (e) => {
       const last = this.pointers.get(e.pointerId)
       if (!last) {
-        if (!this.pointers.size && this.picking) this.setHover(this.pick(e.clientX, e.clientY))
+        if (!this.pointers.size && this.picking) {
+          this.hoverAt = [e.clientX, e.clientY]
+          this.hoverFrame ||= requestAnimationFrame(() => {
+            this.hoverFrame = 0
+            const point = this.pointPicking ? this.surfacePoint(...this.hoverAt) : null
+            this.setHover(this.pointPicking ? null : this.pick(...this.hoverAt))
+            this.setHoverPoint(point)
+          })
+        }
         return
       }
       if (

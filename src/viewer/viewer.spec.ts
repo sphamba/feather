@@ -731,7 +731,10 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
   const point = Array.from(part.vertexPositions.subarray(15, 18))
   const { x, y } = camera.project(point, canvas.width, canvas.height)
 
+  vi.useFakeTimers()
   canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: y }))
+  vi.advanceTimersToNextFrame()
+  vi.useRealTimers()
   const hovered = viewer['hover']
   canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX: x, clientY: y, button: 0 }))
   canvas.dispatchEvent(new MouseEvent('pointerup', { clientX: x, clientY: y, button: 0 }))
@@ -989,27 +992,54 @@ it('computes highlight centers from face, edge and vertex render positions', asy
   expect(highlightCenter(mesh, [{ type: 'face', id: 9 }])).toBeNull()
 })
 
-it('shows a pointer over the part only while point picking is on', async () => {
+it('shows only a hover point and a pointer over the part while point picking is on', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.useFakeTimers()
   const { Viewer } = await import('./viewer')
-  const viewer = {
-    canvas: { style: { cursor: '' } },
+  const canvas = document.createElement('canvas')
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    canvas,
+    gl: new Proxy({}, { get: () => noop }),
     hover: null,
+    picking: true,
     pointPicking: false,
+    pointers: new Map(),
+    events: new AbortController(),
+    reducedMotion: { addEventListener: noop },
     options: {},
+    request: noop,
     updateEntityState: noop,
+    pick: (x: number) => (x < 100 ? { type: 'face', id: x } : null),
+    surfacePoint: (x: number) => (x < 100 ? [x, 2, 3] : null),
+  }) as InstanceType<typeof Viewer>
+  viewer['listen']()
+  const move = (clientX: number) => {
+    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX }))
+    vi.advanceTimersToNextFrame()
   }
-  const setHover = (target: unknown) => Viewer.prototype['setHover'].call(viewer, target as never)
-  const setPointPicking = (on: boolean) => Viewer.prototype.setPointPicking.call(viewer, on)
 
-  setHover({ type: 'face', id: 0 })
-  expect(viewer.canvas.style.cursor).toBe('')
-  setPointPicking(true)
-  expect(viewer.canvas.style.cursor).toBe('pointer')
-  setHover(null)
-  expect(viewer.canvas.style.cursor).toBe('')
-  setHover({ type: 'face', id: 1 })
-  expect(viewer.canvas.style.cursor).toBe('pointer')
-  setPointPicking(false)
-  expect(viewer.canvas.style.cursor).toBe('')
+  move(0)
+  expect(viewer['hover']).toEqual({ type: 'face', id: 0 })
+  expect(canvas.style.cursor).toBe('')
+  expect(viewer['hoverPoint']).toBeUndefined()
+  viewer.setPointPicking(true)
+  expect(viewer['hover']).toBeNull()
+  canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 1 }))
+  canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 2 }))
+  vi.advanceTimersToNextFrame()
+  expect(viewer['hover']).toBeNull()
+  expect(viewer['hoverPoint']?.position).toEqual([2, 2, 3])
+  expect(canvas.style.cursor).toBe('pointer')
+  move(200)
+  expect(canvas.style.cursor).toBe('')
+  expect(viewer['hoverPoint']).toBeUndefined()
+  move(3)
+  canvas.dispatchEvent(new MouseEvent('pointerleave'))
+  expect(viewer['hoverPoint']).toBeUndefined()
+  move(4)
+  expect(canvas.style.cursor).toBe('pointer')
+  viewer.setPointPicking(false)
+  expect(canvas.style.cursor).toBe('')
+  expect(viewer['hoverPoint']).toBeUndefined()
+  vi.useRealTimers()
 })

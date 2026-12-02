@@ -3,6 +3,7 @@ uniform highp usampler2D uEntityState;
 uniform uint uStateOffset;
 uniform bool uXray;
 uniform bool uMarker;
+uniform vec3 uMarkerColor;
 layout(location = 0) out vec4 color;
 
 void main() {
@@ -34,7 +35,7 @@ void main() {
     : baseState == 4u ? vec3(0.890, 0.659, 0.106)
     : vec3(0.2, 0.65, 0.95);
   vec3 base = baseState == 0u ? vec3(0.3, 0.34, 0.38) : tint;
-  vec3 rgb = uMarker ? vec3(0.85, 0.1, 0.1) : uXray ? tint : base;
+  vec3 rgb = uMarker ? uMarkerColor : uXray ? tint : base;
   float opacity = (uXray && !uMarker ? 0.35 : 1.0) * alpha;
   color = vec4(rgb * opacity, opacity);
 }

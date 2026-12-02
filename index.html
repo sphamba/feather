@@ -12,6 +12,12 @@
     </script>
     <script src="%BASE_URL%coi-serviceworker.js"></script>
     <style>
+      @font-face {
+        font-family: 'Schibsted Grotesk';
+        src: url('/src/assets/fonts/schibsted-grotesk.woff2') format('woff2');
+        font-weight: 400 900;
+        font-display: swap;
+      }
       .app-loading {
         position: fixed;
         inset: 0;
@@ -31,10 +37,16 @@
         margin: 0;
         font-size: 1.125rem;
         font-weight: 600;
+        line-height: 1.5;
+        visibility: hidden;
+      }
+      .app-loading[data-font] .app-loading__title,
+      .app-loading[data-error] .app-loading__title {
+        visibility: visible;
       }
       .app-loading__bar {
         height: 0.25rem;
-        margin: 1.25rem 0 0.75rem;
+        margin-top: 1.25rem;
         overflow: hidden;
         border-radius: 999px;
         background: rgb(39 71 216 / 16%);
@@ -48,14 +60,8 @@
         animation: app-loading 1.4s ease-in-out infinite;
       }
       .app-loading__description {
-        margin: 0;
+        margin: 0.75rem 0 0;
         font-size: 0.875rem;
-      }
-      .app-loading[data-error] .app-loading__bar {
-        display: none;
-      }
-      .app-loading[data-error] .app-loading__description {
-        margin-top: 0.75rem;
       }
       @keyframes app-loading {
         from {
@@ -79,26 +85,31 @@
       <div class="app-loading__content">
         <p class="app-loading__title">Loading FEAther</p>
         <div class="app-loading__bar" aria-hidden="true"><span></span></div>
-        <p class="app-loading__description">Loading the app</p>
       </div>
     </div>
     <div id="app"></div>
     <script>
       ;(() => {
+        const loader = document.getElementById('app-loading')
+        const showTitle = () => (loader.dataset.font = 'true')
+        Promise.race([
+          document.fonts.load('600 1.125rem "Schibsted Grotesk"'),
+          new Promise((resolve) => setTimeout(resolve, 3000)),
+        ]).then(showTitle, showTitle)
         const showStartupError = (event) => {
-          const loader = document.getElementById('app-loading')
-          if (!loader) return
+          if (!loader.isConnected) return
           loader.setAttribute('role', 'alert')
           loader.setAttribute('aria-live', 'assertive')
           loader.dataset.error = 'true'
-          const title = loader.querySelector('.app-loading__title')
-          const description = loader.querySelector('.app-loading__description')
-          if (title) title.textContent = 'FEAther could not start'
-          if (description) {
-            const reason = event?.detail ?? event?.reason ?? event?.error
-            const message = reason?.message ?? reason
-            description.textContent = `${message || 'The app or one of its resources could not load.'} Reload the page to try again.`
-          }
+          loader.querySelector('.app-loading__title').textContent = 'FEAther could not start'
+          const description = document.createElement('p')
+          description.className = 'app-loading__description'
+          const reason = event?.detail ?? event?.reason ?? event?.error
+          const message = reason?.message ?? reason
+          description.textContent = `${message || 'The app or one of its resources could not load.'} Reload the page to try again.`
+          loader
+            .querySelector('.app-loading__content')
+            .replaceChildren(loader.querySelector('.app-loading__title'), description)
         }
         window.addEventListener('error', showStartupError, true)
         window.addEventListener('unhandledrejection', showStartupError)
