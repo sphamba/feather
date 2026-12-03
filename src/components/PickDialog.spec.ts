@@ -1,0 +1,182 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, expect, it } from 'vitest'
+import { createApp, nextTick, type App } from 'vue'
+import type { PartMesh } from '@/core'
+import { useProjectStore, type SupportTarget } from '@/stores/project'
+import PickDialog from './PickDialog.vue'
+
+const apps: App[] = []
+
+afterEach(() => {
+  for (const app of apps) app.unmount()
+  apps.length = 0
+  document.body.replaceChildren()
+})
+
+function render(
+  target: { type: SupportTarget['type']; id: number },
+  point: number[] | null = null,
+) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.part = {
+    name: 'part.stl',
+    triangles: 1,
+    size: [3, 4, 12],
+    mesh: {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+      triangleFace: new Uint32Array([0]),
+      faceCount: 1,
+      vertexPositions: new Float32Array(3),
+      edgePositions: new Float32Array([0, 0, 0, 1, 0, 0]),
+      edgeIds: new Uint32Array([0, 0]),
+      faceIds: new Uint32Array([0, 0, 0]),
+      normals: new Float32Array([0, -1, 1, 0, -1, 1, 0, -1, 1]),
+    } as PartMesh,
+    bytes: new Uint8Array(),
+  }
+  p.step = 2
+  p.select(target, false, { point, screen: [10, 10] })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(PickDialog)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(host)
+  const button = (text: string) => {
+    const found = Array.from(host.querySelectorAll('button')).find((element) =>
+      element.textContent?.trim().startsWith(text),
+    )
+    expect(found, `Button ${text}`).toBeDefined()
+    return found!
+  }
+  return { host, p, button }
+}
+
+it('asks Support or Load first, creates live and closes with Done, Cancel, Delete or Esc', async () => {
+  const { host, p, button } = render({ type: 'face', id: 0 })
+  expect(host.querySelector('[role="dialog"]')!.getAttribute('aria-label')).toBe('1 face')
+  expect(document.activeElement).toBe(button('Support'))
+
+  button('Support').click()
+  await nextTick()
+  expect(host.querySelector('header')!.textContent).toContain('· Support')
+  host.querySelector<HTMLButtonElement>('[aria-label="Back"]')!.click()
+  await nextTick()
+  button('Support').click()
+  await nextTick()
+  expect(p.supports).toEqual([])
+  button('Fixed').click()
+  await nextTick()
+  expect(p.supports).toMatchObject([{ kind: 'fixed', target: { type: 'face', ids: [0] } }])
+  expect(host.querySelector('[aria-label="Back"]')).toBeNull()
+  button('Resting (can lift)').click()
+  expect(p.supports).toMatchObject([{ kind: 'lift' }])
+  button('Done').click()
+  expect(p.pick).toBeNull()
+  expect(p.supports).toHaveLength(1)
+
+  p.openItem(p.supports[0]!.id)
+  await nextTick()
+  button('Delete').click()
+  expect(p.supports).toEqual([])
+  expect(p.pick).toBeNull()
+
+  p.select({ type: 'face', id: 0 })
+  await nextTick()
+  button('Cancel').click()
+  expect(p.pick).toBeNull()
+  p.select({ type: 'face', id: 0 })
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  expect(p.pick).toBeNull()
+})
+
+it('disables Pressure and Normal off faces and maps the force radius with t squared', async () => {
+  const { host, p, button } = render({ type: 'edge', id: 0 })
+  button('Load').click()
+  await nextTick()
+  expect(button('Pressure').disabled).toBe(true)
+  expect(button('Pressure').title).toBe('Pressure needs a face.')
+  button('Force').click()
+  await nextTick()
+  const load = p.loads[0]!
+  expect(load).toMatchObject({ kind: 'force', vector: [0, 0, -10], radius: 0.025 * 13 })
+  const vector = () => (p.loads[0]!.kind === 'force' ? p.loads[0]!.vector.map((v) => v + 0) : [])
+  expect(host.textContent).toContain('Direction ↓ −Z')
+  expect(button('⊥ Normal').disabled).toBe(true)
+  expect(button('⊥ Normal').title).toBe('Normal needs a face.')
+
+  expect(button('⇅ Flip').getAttribute('aria-pressed')).toBe('true')
+  button('+X').click()
+  await nextTick()
+  expect(vector()).toEqual([-10, 0, 0])
+  expect(host.textContent).toContain('Direction −X')
+  button('⇅ Flip').click()
+  await nextTick()
+  expect(vector()).toEqual([10, 0, 0])
+  expect(button('⇅ Flip').getAttribute('aria-pressed')).toBe('false')
+  button('+Y').click()
+  expect(vector()).toEqual([0, 10, 0])
+
+  const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
+  expect(slider.min).toBe('0.01')
+  slider.value = '0.5'
+  slider.dispatchEvent(new Event('input'))
+  expect(p.loads[0]!.kind === 'force' && p.loads[0]!.radius).toBeCloseTo(3.25)
+  const radius = host.querySelector<HTMLInputElement>('#pick-radius')!
+  radius.value = '0'
+  radius.dispatchEvent(new Event('change'))
+  expect(p.loads[0]!.kind === 'force' && p.loads[0]!.radius).toBeCloseTo(3.25)
+})
+
+it('sets the inward face normal and switches the load kind on a face', async () => {
+  const { p, button } = render({ type: 'face', id: 0 })
+  button('Load').click()
+  await nextTick()
+  button('Pressure').click()
+  await nextTick()
+  expect(p.loads[0]).toMatchObject({ kind: 'pressure', value: 100, unit: 'kPa', sense: 'push' })
+  button('Force').click()
+  await nextTick()
+  button('⇅ Flip').click()
+  await nextTick()
+  button('⊥ Normal').click()
+  await nextTick()
+  const load = p.loads[0]!
+  if (load.kind !== 'force') throw new Error('Expected a force')
+  expect(load.vector[0]).toBeCloseTo(0)
+  expect(load.vector[1]).toBeCloseTo(10 / Math.SQRT2)
+  expect(load.vector[2]).toBeCloseTo(-10 / Math.SQRT2)
+  expect(button('⊥ Normal').getAttribute('aria-pressed')).toBe('true')
+  button('Custom X, Y, Z').click()
+  await nextTick()
+  expect(document.querySelectorAll('.vectors input')).toHaveLength(3)
+})
+
+it('uses only the clicked point, allows resting on points and toggles Add more', async () => {
+  const { host, p, button } = render({ type: 'edge', id: 0 }, [1, 2, 3])
+  button('Support').click()
+  await nextTick()
+  expect(button('Resting').disabled).toBe(true)
+  expect(button('Resting').title).toBe('Resting needs one face or points.')
+  button('Fixed').click()
+  await nextTick()
+  const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
+  expect(slider.min).toBe('0')
+
+  button('◎ Use only the clicked point').click()
+  await nextTick()
+  expect(p.points).toEqual([1, 2, 3])
+  expect(p.supports[0]!.target).toEqual({ type: 'vertex', ids: [1] })
+  expect(p.pick!.point).toBeNull()
+  expect(host.querySelector('[role="dialog"]')!.getAttribute('aria-label')).toBe('1 point')
+  expect(button('Resting').disabled).toBe(false)
+  expect(host.textContent).not.toContain('Use only the clicked point')
+
+  button('Add more').click()
+  await nextTick()
+  expect(p.pick!.addMore).toBe(true)
+  expect(button('Add more').getAttribute('aria-pressed')).toBe('true')
+})

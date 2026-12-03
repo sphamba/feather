@@ -31,7 +31,7 @@ const PANELS = [PartStep, MaterialStep, SupportsStep, SolveStep, ResultsStep]
 const HELP = [
   'Import an STL file, check the size, and set the orientation in use.',
   'Filament and slicer settings. Interfaces between layers are weak.',
-  'Select faces on the part to add supports and loads.',
+  'Click the part to add a support or a load. Shift + click adds more.',
   'Generate a volume mesh and run the analysis.',
   'Shows the loaded state and potential failure points.',
 ]

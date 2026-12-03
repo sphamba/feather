@@ -22,12 +22,33 @@ import {
   type ResultField,
 } from '@/viewer/result'
 import { normalizedBucklingMode, Viewer } from '@/viewer/viewer'
+import PickDialog from './PickDialog.vue'
 
 const p = useProjectStore()
 const over = ref(false)
 const canvas = useTemplateRef('canvas')
+const root = useTemplateRef('root')
 let viewer: Viewer | undefined
 const marker = ref<{ x: number; y: number; visible: boolean } | null>(null)
+const anchor = ref<{ x: number; y: number; visible: boolean } | null>(null)
+const PANEL_WIDTH = 296
+const panel = computed(() => {
+  const screen = p.pick?.screen
+  const width = root.value?.clientWidth ?? 0
+  const height = root.value?.clientHeight ?? 0
+  const x = screen && screen[0] > width / 2 ? 0 : width
+  const y = screen ? screen[1] - 120 : 16
+  return {
+    x: Math.max(16, Math.min(x, width - PANEL_WIDTH - 16)),
+    y: Math.max(16, Math.min(y, height - 380)),
+  }
+})
+const leader = computed(() => {
+  const end = anchor.value
+  if (!end || !p.pick) return null
+  const { x, y } = panel.value
+  return { x: end.x > x + PANEL_WIDTH / 2 ? x + PANEL_WIDTH : x, y: y + 22, end }
+})
 const highlight = ref<{ x: number; y: number; visible: boolean; text: string } | null>(null)
 const overlay = ref<ViewerOverlay | null>(null)
 const GIZMO_COLORS = ['#dc2626', '#16a34a', '#2563eb']
@@ -223,11 +244,10 @@ onMounted(() => {
   viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position), {
     onHighlightMove: (value) => (highlight.value = value),
     onOverlay: (value) => (overlay.value = value),
-    onPoint: p.addPoint,
+    onAnchorMove: (value) => (anchor.value = value),
   })
   if (p.part) viewer.setMesh(p.part.mesh)
   viewer.setPoints(p.points)
-  viewer.setPointPicking(p.pickingPoint)
   viewer.setVolumeMesh(displayedMesh.value)
   viewer.setShowMeshLines(p.step === 3 && p.showMeshLines)
   viewer.setPicking(p.step === 2)
@@ -255,8 +275,9 @@ watch(
   { flush: 'sync' },
 )
 watch(
-  () => p.pickingPoint,
-  (picking) => viewer?.setPointPicking(picking),
+  () => [p.pick, p.selection] as const,
+  ([pick, selection]) => viewer?.setAnchor(pick?.point ?? null, pick ? selection : undefined),
+  { deep: true },
 )
 watch(displayedMesh, (mesh) => viewer?.setVolumeMesh(mesh))
 watch(() => [p.buckling, p.bucklingMode] as const, updateBuckling)
@@ -293,10 +314,7 @@ watch(
   () => p.step,
   (step) => {
     viewer?.setPicking(step === 2)
-    if (step !== 2) {
-      p.select(null)
-      p.pickingPoint = false
-    }
+    if (step !== 2) p.select(null)
   },
 )
 watch(() => [p.step, p.supports, p.loads, p.rotation, p.unit] as const, updateSupportsAndLoads, {
@@ -317,8 +335,9 @@ function drop(e: DragEvent) {
 
 <template>
   <section
+    ref="root"
     class="vp"
-    :class="{ over }"
+    :class="{ over, sheet: p.pick }"
     aria-label="3D view"
     @dragover.prevent="over = true"
     @dragleave="over = false"
@@ -358,12 +377,23 @@ function drop(e: DragEvent) {
       {{ markerText }}
     </div>
     <div
-      v-if="highlight?.visible && highlight.text"
+      v-if="highlight?.visible && highlight.text && !p.pick"
       class="marker-label"
       :style="{ left: `${highlight.x}px`, top: `${highlight.y}px` }"
     >
       {{ highlight.text }}
     </div>
+    <svg v-if="leader" class="leader" aria-hidden="true">
+      <line
+        :x1="leader.x"
+        :y1="leader.y"
+        :x2="leader.end.x"
+        :y2="leader.end.y"
+        :opacity="leader.end.visible ? 1 : 0.45"
+      />
+      <circle :cx="leader.end.x" :cy="leader.end.y" r="5" />
+    </svg>
+    <PickDialog v-if="p.pick" :style="{ '--x': `${panel.x}px`, '--y': `${panel.y}px` }" />
     <p v-if="!p.part" class="empty">Drop an STL file here</p>
     <div v-if="p.step === 4 && result" class="legends">
       <div v-for="legend in legends" :key="legend.label" class="legend">
@@ -442,6 +472,31 @@ canvas {
   color: var(--muted);
   font-size: 18px;
   pointer-events: none;
+}
+.leader {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.leader line {
+  stroke: var(--ink);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 3;
+}
+.leader circle {
+  fill: var(--ink);
+  stroke: #fff;
+  stroke-width: 2;
+}
+@media (max-width: 959.98px) {
+  .vp.sheet {
+    --viewer-bottom-inset: 56dvh;
+  }
+  .leader line {
+    display: none;
+  }
 }
 .marker-label {
   position: absolute;

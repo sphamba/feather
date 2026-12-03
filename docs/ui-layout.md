@@ -6,26 +6,26 @@ Use one Vue tree for the desktop sidebar and the mobile drawer. CSS changes the 
 
 The desktop has a 430 px sidebar and a 3D view that fills the remaining width. Both have a height of 100dvh. There is no app-wide header. The mobile 3D view also has a height of 100dvh. Its drawer has a closed height of 88 px and an open height of 85dvh.
 
-Use `STEPS`, `step`, `canGo`, `goTo`, `summaries`, `editingFeatures`, `canSolve`, `runSolve`, `stopSolve`, `stopBuckling`, `solve`, and `bucklingCheck` from the project store. Keep the colors in `src/styles.css`. Do not add a color variable or a dependency.
+Use `STEPS`, `step`, `canGo`, `goTo`, `summaries`, `pick`, `canSolve`, `runSolve`, `stopSolve`, `stopBuckling`, `solve`, and `bucklingCheck` from the project store. Keep the colors in `src/styles.css`. Do not add a color variable or a dependency.
 
 The current `ResultsStep.vue` has no pick-mode control. This plan uses the `result-pick-mode` window event as the small layout contract for that later control. The event has a boolean `detail`. Actual result point selection still needs its own `ViewPort` callback. This plan does not add result probing or change result calculations.
 
 ## 2. Components and file changes
 
-| File                                    | Change                         | Responsibility                                                                                   |
-| --------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `src/App.vue`                           | Change                         | Own the shell, logo, drawer state, pointer gestures, focus, backdrop, and pick-mode collapse     |
-| `src/components/StepIcon.vue`           | Add                            | Render one of the five inline SVG icons                                                          |
-| `src/components/StepTimeline.vue`       | Change                         | Render only the horizontal five-step navigation                                                  |
-| `src/components/StepSection.vue`        | Add                            | Render the numbered title, help, status, current step panel, and sticky actions                  |
-| `src/components/StepActions.vue`        | Add                            | Render Back, Next, Run simulation, Stop, progress, or Done picking                               |
-| `src/components/ViewPort.vue`           | Change                         | Apply `--viewer-bottom-inset` to the canvas and viewer overlays                                  |
-| `src/viewer/viewer.ts`                  | Change                         | Refit with the current camera rotation after a canvas resize                                     |
-| `src/components/steps/SolveStep.vue`    | Change                         | Remove the run, stop, and active solve-progress controls that move to `StepActions`              |
-| `src/components/steps/ResultsStep.vue`  | Change when pick mode is added | Send `result-pick-mode` when its pick mode changes, and accept the same event to leave pick mode |
-| `src/components/steps/SupportsStep.vue` | No change                      | Continue to use `editingFeatures` and `toggleFeatureEditing`                                     |
-| `src/stores/project.ts`                 | Change                         | Remove the unused popover data and its private helpers                                           |
-| `src/styles.css`                        | No change                      | Continue to supply the shared palette and control styles                                         |
+| File                                    | Change                         | Responsibility                                                                                                  |
+| --------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `src/App.vue`                           | Change                         | Own the shell, logo, drawer state, pointer gestures, focus, backdrop, and pick-mode collapse                    |
+| `src/components/StepIcon.vue`           | Add                            | Render one of the five inline SVG icons                                                                         |
+| `src/components/StepTimeline.vue`       | Change                         | Render only the horizontal five-step navigation                                                                 |
+| `src/components/StepSection.vue`        | Add                            | Render the numbered title, help, status, current step panel, and sticky actions                                 |
+| `src/components/StepActions.vue`        | Add                            | Render Back, Next, Run simulation, Stop, progress, or Done picking                                              |
+| `src/components/ViewPort.vue`           | Change                         | Apply `--viewer-bottom-inset` to the canvas and viewer overlays                                                 |
+| `src/viewer/viewer.ts`                  | Change                         | Refit with the current camera rotation after a canvas resize                                                    |
+| `src/components/steps/SolveStep.vue`    | Change                         | Remove the run, stop, and active solve-progress controls that move to `StepActions`                             |
+| `src/components/steps/ResultsStep.vue`  | Change when pick mode is added | Send `result-pick-mode` when its pick mode changes, and accept the same event to leave pick mode                |
+| `src/components/steps/SupportsStep.vue` | Change                         | Show the support and load lists, the total, the weight switch and the checks. A list item opens the pick dialog |
+| `src/stores/project.ts`                 | Change                         | Remove the unused popover data and its private helpers                                                          |
+| `src/styles.css`                        | No change                      | Continue to supply the shared palette and control styles                                                        |
 
 Remove `details`, `printSummary`, and the store-level `loadText` from `project.ts`. They only serve the old popover. Also remove `details` from the store return value. Keep `summaries` because the title status uses it. The separate `loadText` in `ViewPort.vue` stays.
 
@@ -384,7 +384,7 @@ const PANELS = [PartStep, MaterialStep, SupportsStep, SolveStep, ResultsStep]
 const HELP = [
   'Import an STL file, check the size, and set the orientation in use.',
   'Filament and slicer settings. Interfaces between layers are weak.',
-  'Select faces on the part to add supports and loads.',
+  'Click the part to add a support or a load. Shift + click adds more.',
   'Generate a volume mesh and run the analysis.',
   'Shows the loaded state and potential failure points.',
 ]
@@ -583,28 +583,24 @@ Use the existing FEAther SVG and `h1` without changing their markup. The single 
 ```vue
 <template>
   <main class="shell">
-    <ViewPort class="view" :inert="mobile && open && !picking" />
-    <div class="brand" :inert="mobile && open && !picking">
+    <ViewPort class="view" :inert="modal" />
+    <div class="brand" :inert="modal">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M4 20 C8 12 13 6 21 3 C19 11 13 17 6 19 Z" fill="#2747d8" />
         <path d="M4 20 L15 9" stroke="#fff" stroke-width="1.4" />
       </svg>
       <h1>FEAther</h1>
     </div>
-    <div
-      v-if="mobile && open && !picking"
-      class="backdrop"
-      aria-hidden="true"
-      @click="setOpen(false)"
-    />
+    <div v-if="modal" class="backdrop" aria-hidden="true" @click="setOpen(false)" />
     <aside
+      v-show="!sheet"
       id="step-drawer"
       ref="drawer"
       class="drawer"
       :class="{ open, dragging }"
       :style="dragOffset === null ? undefined : { transform: `translateY(${dragOffset}px)` }"
-      :role="mobile && open && !picking ? 'dialog' : undefined"
-      :aria-modal="mobile && open && !picking ? 'true' : undefined"
+      :role="modal ? 'dialog' : undefined"
+      :aria-modal="modal ? 'true' : undefined"
       aria-label="Simulation steps"
       @keydown="onDrawerKeydown"
     >
@@ -664,9 +660,9 @@ const open = ref(false)
 const dragging = ref(false)
 const dragOffset = ref<number | null>(null)
 const resultsPicking = ref(false)
-const picking = computed(
-  () => (p.step === 2 && p.editingFeatures) || (p.step === 4 && resultsPicking.value),
-)
+const picking = computed(() => p.step === 4 && resultsPicking.value)
+const sheet = computed(() => mobile.value && p.pick !== null)
+const modal = computed(() => mobile.value && open.value && !picking.value && !sheet.value)
 const drawer = useTemplateRef<HTMLElement>('drawer')
 const handle = useTemplateRef<HTMLButtonElement>('handle')
 
@@ -691,7 +687,6 @@ async function setOpen(value: boolean) {
 }
 
 function finishPicking() {
-  if (p.editingFeatures) p.toggleFeatureEditing()
   resultsPicking.value = false
   window.dispatchEvent(new CustomEvent('result-pick-mode', { detail: false }))
   void setOpen(true)
@@ -1069,39 +1064,40 @@ this.observer = new ResizeObserver(([entry]) => {
 
 ## 9. Accessibility and motion
 
-| Area           | Required behavior                                                                                                                                                                                                      |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Landmarks      | Keep one `main`. Use `aside` for desktop steps, `nav` with `aria-label="Steps"` for the timeline, and `section aria-label="3D view"` for the viewer                                                                    |
-| Heading order  | Keep one `h1` for FEAther. Use the current numbered `h2`. Step controls keep their current heading structure                                                                                                           |
-| Timeline       | Each step is a native button. Only the current reachable button has `aria-current="step"`. Unreachable steps are disabled and include a reason in the accessible name                                                  |
-| Icon state     | SVG icons are decorative. The button name includes done, failed, not done, or in progress. The visible badge is `aria-hidden`                                                                                          |
-| Drawer handle  | Keep it a button with a 44 px high target, `aria-expanded`, `aria-controls`, and a changing accessible name                                                                                                            |
-| Drawer dialog  | While open on mobile outside picking, use `role="dialog"` and `aria-modal="true"`. Make the viewer and brand inert. Trap Tab and Shift+Tab inside the drawer. An open picking drawer has none of these modal behaviors |
-| Closed drawer  | Make `.drawer-content` inert. The handle and peek actions remain available                                                                                                                                             |
-| Focus          | After open or close, focus the handle. After automatic pick collapse, focus Done picking. Backdrop close and Escape use the same close function                                                                        |
-| Keyboard       | Escape closes the open drawer and stops propagation so that feature editing stays unchanged. Existing step controls still support Enter and Space. Do not add letter-key shortcuts                                     |
-| Progress       | Keep `role="progressbar"`, the numeric ARIA values, and the specific accessible label. Status text uses `role="status"`                                                                                                |
-| Drawer motion  | Use 240 ms ease-out for transform. Do not animate height, width, or box-shadow                                                                                                                                         |
-| Step motion    | Use opacity only, with 120 ms ease-out for enter and leave                                                                                                                                                             |
-| Reduced motion | Remove drawer, step-content, progress-width, and spinner animation under `prefers-reduced-motion: reduce`. State changes still occur immediately                                                                       |
+| Area           | Required behavior                                                                                                                                                                                                       |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Landmarks      | Keep one `main`. Use `aside` for desktop steps, `nav` with `aria-label="Steps"` for the timeline, and `section aria-label="3D view"` for the viewer                                                                     |
+| Heading order  | Keep one `h1` for FEAther. Use the current numbered `h2`. Step controls keep their current heading structure                                                                                                            |
+| Timeline       | Each step is a native button. Only the current reachable button has `aria-current="step"`. Unreachable steps are disabled and include a reason in the accessible name                                                   |
+| Icon state     | SVG icons are decorative. The button name includes done, failed, not done, or in progress. The visible badge is `aria-hidden`                                                                                           |
+| Drawer handle  | Keep it a button with a 44 px high target, `aria-expanded`, `aria-controls`, and a changing accessible name                                                                                                             |
+| Drawer dialog  | While open on mobile outside picking, use `role="dialog"` and `aria-modal="true"`. Make the viewer and brand inert. Trap Tab and Shift+Tab inside the drawer. An open picking drawer has none of these modal behaviors. |
+| Pick sheet     | On mobile, the pick dialog of step 2 is a bottom sheet. The drawer is hidden while the sheet is open. The viewer is not inert and stays above the sheet                                                                 |
+| Closed drawer  | Make `.drawer-content` inert. The handle and peek actions remain available                                                                                                                                              |
+| Focus          | After open or close, focus the handle. After automatic pick collapse, focus Done picking. Backdrop close and Escape use the same close function                                                                         |
+| Keyboard       | Escape closes the open drawer and stops propagation so that the pick dialog stays open. Existing step controls still support Enter and Space. Do not add letter-key shortcuts                                           |
+| Progress       | Keep `role="progressbar"`, the numeric ARIA values, and the specific accessible label. Status text uses `role="status"`                                                                                                 |
+| Drawer motion  | Use 240 ms ease-out for transform. Do not animate height, width, or box-shadow                                                                                                                                          |
+| Step motion    | Use opacity only, with 120 ms ease-out for enter and leave                                                                                                                                                              |
+| Reduced motion | Remove drawer, step-content, progress-width, and spinner animation under `prefers-reduced-motion: reduce`. State changes still occur immediately                                                                        |
 
 ## 10. Tests
 
 Use the existing `createApp`, Pinia, and Vitest pattern. Do not add a test dependency. Mount `App.vue` with small stubs for `ViewPort` and the five step panels so that WebGL is not needed. Stub `matchMedia` with its listener methods. Stub pointer capture for gesture tests. Give the drawer a nonzero `offsetHeight` mock. Give focusable elements nonempty `getClientRects()` mocks. These mocks let jsdom exercise drag distance and Tab wrapping.
 
-| Spec                                       | Add or change     | Cases                                                                                                                                                                                                                                                                                                                                                                        |
-| ------------------------------------------ | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/components/StepIcon.spec.ts`          | Add               | Iterates steps 0 to 4. Checks `viewBox="0 0 24 24"`, `fill="none"`, `stroke="currentColor"`, stroke width 1.75, round caps and joins, and two paths per icon                                                                                                                                                                                                                 |
-| `src/components/StepTimeline.spec.ts`      | Change            | Renders five buttons and five short labels. Checks current accent class, `aria-current`, done check, failed cross, and running spinner. Checks disabled Material with no part, disabled Solve with failed support checks, disabled Results without a result, and each tooltip reason. Clicks a reachable step and checks `goTo`. Checks that no popover exists               |
-| `src/components/StepSection.spec.ts`       | Add               | Checks title `2. Material & print`, the existing help line, solve percentage status, and the Results outdated status. Checks that only the current panel is rendered                                                                                                                                                                                                         |
-| `src/components/StepActions.spec.ts`       | Add               | Parameterizes steps 0 to 4 for Back, Next, Run simulation, and Results Back only. Checks Next against `canGo`. Checks the existing Run disabled rule. Clicks Back, Next, Run, Stop, and Done picking. Checks that the running Solve peek hides Back while the full bar keeps it. Moves the current solve-to-buckling progress handoff test here                              |
-| `src/components/steps/SolveStep.spec.ts`   | Change            | Keep switch and mesh tests. Remove the progress-handoff test. Check that Run simulation and active solve progress are absent, while solve and buckling error alerts remain                                                                                                                                                                                                   |
-| `src/components/steps/ResultsStep.spec.ts` | Change            | Keep result behavior tests. Check that the old inline outdated paragraph is absent. When pick mode exists, check the boolean `result-pick-mode` event in both directions                                                                                                                                                                                                     |
-| `src/App.spec.ts`                          | Add               | Checks no app-wide header, one logo, one timeline, and one current panel. Opens by handle, updates `aria-expanded` and inert, and focuses the handle. Closes by handle, backdrop, and Escape. Checks Tab wrapping. Swipes up to open and down to close. Checks a short fast swipe and a long slow swipe. Checks that a drag does not cause a second click toggle             |
-| `src/App.spec.ts`                          | Add picking cases | Turning on `editingFeatures` collapses the drawer, removes the backdrop, and focuses Done picking. A handle tap reopens without clearing pick mode, without a backdrop, and without making the viewer inert. Clicking Done picking calls `toggleFeatureEditing` and reopens. A `result-pick-mode` event with true collapses the drawer. Done picking sends false and reopens |
-| `src/components/ViewPort.spec.ts`          | Change            | Uses a nonzero test inset and checks that it is applied to the canvas and overlays. Keeps the existing viewer mock contract                                                                                                                                                                                                                                                  |
-| `src/viewer/viewer.spec.ts`                | Change            | Triggers the mocked `ResizeObserver` with an amended height. Checks a refit with rotation preserved. Checks no refit when the rounded pixel size is unchanged                                                                                                                                                                                                                |
-| `src/stores/project.spec.ts`               | Change            | Remove `details` assertions. In the print-direction test, assert `partToUsage(p.printDirection, p.rotation)` after turns. Keep summary tests                                                                                                                                                                                                                                 |
+| Spec                                       | Add or change     | Cases                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------ | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/components/StepIcon.spec.ts`          | Add               | Iterates steps 0 to 4. Checks `viewBox="0 0 24 24"`, `fill="none"`, `stroke="currentColor"`, stroke width 1.75, round caps and joins, and two paths per icon                                                                                                                                                                                                     |
+| `src/components/StepTimeline.spec.ts`      | Change            | Renders five buttons and five short labels. Checks current accent class, `aria-current`, done check, failed cross, and running spinner. Checks disabled Material with no part, disabled Solve with failed support checks, disabled Results without a result, and each tooltip reason. Clicks a reachable step and checks `goTo`. Checks that no popover exists   |
+| `src/components/StepSection.spec.ts`       | Add               | Checks title `2. Material & print`, the existing help line, solve percentage status, and the Results outdated status. Checks that only the current panel is rendered                                                                                                                                                                                             |
+| `src/components/StepActions.spec.ts`       | Add               | Parameterizes steps 0 to 4 for Back, Next, Run simulation, and Results Back only. Checks Next against `canGo`. Checks the existing Run disabled rule. Clicks Back, Next, Run, Stop, and Done picking. Checks that the running Solve peek hides Back while the full bar keeps it. Moves the current solve-to-buckling progress handoff test here                  |
+| `src/components/steps/SolveStep.spec.ts`   | Change            | Keep switch and mesh tests. Remove the progress-handoff test. Check that Run simulation and active solve progress are absent, while solve and buckling error alerts remain                                                                                                                                                                                       |
+| `src/components/steps/ResultsStep.spec.ts` | Change            | Keep result behavior tests. Check that the old inline outdated paragraph is absent. When pick mode exists, check the boolean `result-pick-mode` event in both directions                                                                                                                                                                                         |
+| `src/App.spec.ts`                          | Add               | Checks no app-wide header, one logo, one timeline, and one current panel. Opens by handle, updates `aria-expanded` and inert, and focuses the handle. Closes by handle, backdrop, and Escape. Checks Tab wrapping. Swipes up to open and down to close. Checks a short fast swipe and a long slow swipe. Checks that a drag does not cause a second click toggle |
+| `src/App.spec.ts`                          | Add picking cases | An open pick dialog in step 2 hides the drawer, removes the backdrop and keeps the viewer usable. A `result-pick-mode` event with true collapses the drawer. Done picking sends false and reopens                                                                                                                                                                |
+| `src/components/ViewPort.spec.ts`          | Change            | Uses a nonzero test inset and checks that it is applied to the canvas and overlays. Keeps the existing viewer mock contract                                                                                                                                                                                                                                      |
+| `src/viewer/viewer.spec.ts`                | Change            | Triggers the mocked `ResizeObserver` with an amended height. Checks a refit with rotation preserved. Checks no refit when the rounded pixel size is unchanged                                                                                                                                                                                                    |
+| `src/stores/project.spec.ts`               | Change            | Remove `details` assertions. In the print-direction test, assert `partToUsage(p.printDirection, p.rotation)` after turns. Keep summary tests                                                                                                                                                                                                                     |
 
 Add manual checks for behavior that jsdom does not measure.
 

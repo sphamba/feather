@@ -183,6 +183,16 @@ export interface SupportTarget {
   type: 'face' | 'edge' | 'vertex'
   ids: number[]
 }
+export interface PickHit {
+  point: number[] | null
+  screen: [number, number]
+}
+export interface PickState {
+  point: number[] | null
+  screen: [number, number] | null
+  choice: 'support' | 'load' | null
+  addMore: boolean
+}
 export interface Support {
   id: number
   kind: SupportKind
@@ -701,6 +711,14 @@ function isSupport(item: Support | Load): item is Support {
 
 const validRadius = (radius: number | undefined) => Number.isFinite(radius) && radius! > 0
 
+export function targetText(target: SupportTarget, baseVertices = Infinity) {
+  if (target.type !== 'vertex') return plural(target.ids.length, target.type)
+  const points = target.ids.filter((id) => id >= baseVertices).length
+  const own = target.ids.length - points
+  if (!points) return plural(own, 'vertex')
+  return own ? `${plural(own, 'vertex')}, ${plural(points, 'point')}` : plural(points, 'point')
+}
+
 export function validateSupportOrLoad(item: Support | Load, baseVertices = Infinity): string {
   if (isSupport(item)) {
     const { kind, target } = item
@@ -711,8 +729,12 @@ export function validateSupportOrLoad(item: Support | Load, baseVertices = Infin
       !(target.type === 'vertex' && target.ids.every((id) => id >= baseVertices))
     )
       return 'Select exactly one face or picked points.'
-    if (target.type !== 'face' && item.radius !== undefined && !validRadius(item.radius))
-      return 'Enter a radius greater than zero.'
+    if (
+      target.type !== 'face' &&
+      item.radius !== undefined &&
+      !(Number.isFinite(item.radius) && item.radius >= 0)
+    )
+      return 'Enter a radius of zero or more.'
     return ''
   }
   if (item.target.ids.length === 0)
@@ -926,9 +948,8 @@ export const useProjectStore = defineStore('project', () => {
   const loads = ref<Load[]>([])
   const selection = ref<SupportTarget>({ type: 'face', ids: [] })
   const openId = ref<number | null>(null)
-  const editingFeatures = ref(false)
+  const pick = ref<PickState | null>(null)
   const points = ref<number[]>([])
-  const pickingPoint = ref(false)
   const selfWeight = ref(false)
   const largeRotation = ref(false)
   const largeStrain = ref(false)
@@ -1275,9 +1296,9 @@ export const useProjectStore = defineStore('project', () => {
     supports.value = []
     loads.value = []
     points.value = []
-    pickingPoint.value = false
     selection.value = { type: 'face', ids: [] }
     openId.value = null
+    pick.value = null
     simplifying.value = true
     simplifyError.value = ''
     try {
@@ -1325,9 +1346,9 @@ export const useProjectStore = defineStore('project', () => {
       supports.value = []
       loads.value = []
       points.value = []
-      pickingPoint.value = false
       selection.value = { type: 'face', ids: [] }
       openId.value = null
+      pick.value = null
       simplify.value = false
       simplifyT.value = 0.1
       simplifyError.value = ''
@@ -1362,33 +1383,74 @@ export const useProjectStore = defineStore('project', () => {
     printFace.value = face
   }
 
-  function select(target: { type: SupportTarget['type']; id: number } | null, toggle = false) {
-    if (target === null) selection.value = { ...selection.value, ids: [] }
-    else {
-      const selected = selection.value.type === target.type ? selection.value.ids : []
-      const ids = toggle
-        ? selected.includes(target.id)
-          ? selected.filter((id) => id !== target.id)
-          : [...selected, target.id]
-        : [target.id]
-      selection.value = { type: target.type, ids }
+  function select(
+    target: { type: SupportTarget['type']; id: number } | null,
+    toggle = false,
+    hit?: PickHit,
+  ) {
+    if (target === null) return closePick()
+    const open = pick.value
+    toggle ||= !!open?.addMore
+    const { type, ids: selected } = selection.value
+    if (
+      open &&
+      !toggle &&
+      type === target.type &&
+      selected.length === 1 &&
+      selected[0] === target.id
+    )
+      return
+    const current = type === target.type ? selected : []
+    const ids = toggle
+      ? current.includes(target.id)
+        ? current.filter((id) => id !== target.id)
+        : [...current, target.id]
+      : [target.id]
+    if (open && toggle) {
+      if (ids.length) setTarget({ type: target.type, ids })
+      return
     }
-    if (openId.value === null || !editingFeatures.value) return
-    const selected = {
-      type: selection.value.type,
-      ids: [...selection.value.ids],
-    }
-    if (supports.value.some((support) => support.id === openId.value))
-      updateSupport(openId.value, { target: selected })
-    else if (loads.value.some((load) => load.id === openId.value))
-      updateLoad(openId.value, { target: selected })
+    selection.value = { type: target.type, ids }
+    if (step.value !== 2) return
+    openId.value = null
+    pick.value = ids.length
+      ? { point: hit?.point ?? null, screen: hit?.screen ?? null, choice: null, addMore: false }
+      : null
   }
-  function addPoint(position: number[], toggle = false) {
+  function setTarget(target: SupportTarget) {
+    selection.value = { type: target.type, ids: [...target.ids] }
+    if (openId.value === null) return
+    updateSupport(openId.value, { target: { type: target.type, ids: [...target.ids] } })
+    updateLoad(openId.value, { target: { type: target.type, ids: [...target.ids] } })
+  }
+  function addPoint(position: number[]) {
     if (!part.value) return
     const id = (part.value.mesh.vertexPositions.length + points.value.length) / 3
     points.value = [...points.value, ...position]
-    pickingPoint.value = toggle
-    select({ type: 'vertex', id }, toggle)
+    setTarget({ type: 'vertex', ids: [id] })
+    if (pick.value) pick.value.point = null
+  }
+  function showItem(id: number) {
+    const item = [...supports.value, ...loads.value].find((entry) => entry.id === id)
+    if (!item) return
+    openId.value = id
+    selection.value = { type: item.target.type, ids: [...item.target.ids] }
+    pick.value = {
+      point: null,
+      screen: null,
+      addMore: false,
+      ...pick.value,
+      choice: isSupport(item) ? 'support' : 'load',
+    }
+  }
+  function openItem(id: number) {
+    pick.value = null
+    showItem(id)
+  }
+  function closePick() {
+    pick.value = null
+    openId.value = null
+    selection.value = { ...selection.value, ids: [] }
   }
   watch(
     [selection, supports, loads],
@@ -1411,13 +1473,6 @@ export const useProjectStore = defineStore('project', () => {
     },
     { deep: true },
   )
-  function toggleFeatureEditing() {
-    const item = [...supports.value, ...loads.value].find((entry) => entry.id === openId.value)
-    if (!item) return
-    editingFeatures.value = !editingFeatures.value
-    if (editingFeatures.value)
-      selection.value = { type: item.target.type, ids: [...item.target.ids] }
-  }
   function addSupport(kind: SupportKind, target: SupportTarget) {
     const support: Support = {
       id: nextId++,
@@ -1426,36 +1481,34 @@ export const useProjectStore = defineStore('project', () => {
       ...(target.type === 'face' ? {} : { radius: defaultLoadRadius() || undefined }),
     }
     supports.value.push(support)
-    selection.value = { type: target.type, ids: [] }
-    openId.value = support.id
+    showItem(support.id)
   }
   const defaultLoadRadius = () => (part.value ? 0.025 * Math.hypot(...part.value.size) : 0)
 
+  const newLoad = (kind: LoadKind, target: SupportTarget, id: number): Load =>
+    kind === 'pressure'
+      ? { id, target, kind, value: LOAD_KINDS.pressure.value, unit: 'kPa', sense: 'push' }
+      : {
+          id,
+          target,
+          kind,
+          unit: 'N',
+          vector: [0, 0, -LOAD_KINDS.force.value],
+          ...(target.type === 'face' ? {} : { radius: defaultLoadRadius() }),
+        }
+
   function addLoad(kind: LoadKind, target: SupportTarget) {
-    const base = { id: nextId, target }
-    const radius = defaultLoadRadius()
-    const load: Load =
-      kind === 'pressure'
-        ? { ...base, kind, value: LOAD_KINDS.pressure.value, unit: 'kPa', sense: 'push' }
-        : {
-            ...base,
-            kind,
-            unit: 'N',
-            vector: [0, 0, -LOAD_KINDS.force.value],
-            ...(target.type === 'face' ? {} : { radius }),
-          }
-    nextId++
+    const load = newLoad(kind, target, nextId++)
     loads.value.push(load)
-    selection.value = { type: target.type, ids: [] }
-    openId.value = load.id
+    showItem(load.id)
   }
   function removeSupport(id: number) {
     supports.value = supports.value.filter((support) => support.id !== id)
-    if (openId.value === id) openId.value = null
+    if (openId.value === id) closePick()
   }
   function removeLoad(id: number) {
     loads.value = loads.value.filter((load) => load.id !== id)
-    if (openId.value === id) openId.value = null
+    if (openId.value === id) closePick()
   }
   function updateSupport(id: number, update: Partial<Omit<Support, 'id'>>) {
     const support = supports.value.find((s) => s.id === id)
@@ -1467,6 +1520,13 @@ export const useProjectStore = defineStore('project', () => {
   function updateLoad(id: number, update: Partial<Load>) {
     const load = loads.value.find((l) => l.id === id)
     if (!load) return
+    if (update.kind && update.kind !== load.kind) {
+      loads.value[loads.value.indexOf(load)] = {
+        ...newLoad(update.kind, load.target, id),
+        ...update,
+      } as Load
+      return
+    }
     if (
       load.kind === 'force' &&
       update.target &&
@@ -1795,17 +1855,9 @@ export const useProjectStore = defineStore('project', () => {
   )
 
   watch(
-    openId,
-    () => {
-      editingFeatures.value = false
-    },
-    { flush: 'sync' },
-  )
-
-  watch(
     step,
     (current) => {
-      if (current !== 2) openId.value = null
+      if (current !== 2) closePick()
     },
     { flush: 'sync' },
   )
@@ -1841,9 +1893,8 @@ export const useProjectStore = defineStore('project', () => {
     loads,
     selection,
     openId,
-    editingFeatures,
+    pick,
     points,
-    pickingPoint,
     addPoint,
     selfWeight,
     largeRotation,
@@ -1892,7 +1943,9 @@ export const useProjectStore = defineStore('project', () => {
     turnPrint,
     setPrintFace,
     select,
-    toggleFeatureEditing,
+    setTarget,
+    openItem,
+    closePick,
     addSupport,
     addLoad,
     removeSupport,

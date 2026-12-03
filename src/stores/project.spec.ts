@@ -933,8 +933,9 @@ it('reports support selection errors', () => {
   const edge: Support = { ...fixed, target: { type: 'edge', ids: [1] }, radius: 0.5 }
   expect(validateSupportOrLoad(edge)).toBe('')
   expect(validateSupportOrLoad({ ...fixed, radius: 0 })).toBe('')
-  for (const radius of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
-    expect(validateSupportOrLoad({ ...edge, radius })).toBe('Enter a radius greater than zero.')
+  expect(validateSupportOrLoad({ ...edge, radius: 0 })).toBe('')
+  for (const radius of [-1, Number.NaN, Number.POSITIVE_INFINITY])
+    expect(validateSupportOrLoad({ ...edge, radius })).toBe('Enter a radius of zero or more.')
 })
 
 it('reports load selection, value, vector and radius errors', () => {
@@ -1095,64 +1096,72 @@ it('adds and updates items without validation, including empty selections', () =
   expect(p.loads).toEqual([])
 })
 
-it('edits an open target only in feature mode and clears stale open state', async () => {
+it('opens the pick dialog from a click in step 2 and edits the open item', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
+  p.select({ type: 'face', id: 0 }, false, { point: [1, 2, 3], screen: [10, 20] })
+  expect(p.pick).toBeNull()
+
   p.step = 2
-  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.select({ type: 'face', id: 0 }, false, { point: [1, 2, 3], screen: [10, 20] })
+  expect(p.pick).toEqual({ point: [1, 2, 3], screen: [10, 20], choice: null, addMore: false })
+  p.select({ type: 'face', id: 1 }, true)
+  expect(p.selection).toEqual({ type: 'face', ids: [0, 1] })
+  p.select({ type: 'face', id: 1 }, true)
+  p.select({ type: 'face', id: 0 }, true)
+  expect(p.selection).toEqual({ type: 'face', ids: [0] })
+
+  p.addSupport('fixed', { ...p.selection, ids: [...p.selection.ids] })
   const supportId = p.supports[0]!.id
   expect(p.openId).toBe(supportId)
-  expect(p.editingFeatures).toBe(false)
-  expect(p.selection).toEqual({ type: 'face', ids: [] })
-
-  p.select({ type: 'face', id: 1 }, true)
-  expect(p.supports[0]!.target).toEqual({ type: 'face', ids: [0] })
-  expect(p.selection).toEqual({ type: 'face', ids: [1] })
-
-  p.toggleFeatureEditing()
-  expect(p.editingFeatures).toBe(true)
-  expect(p.selection).toEqual({ type: 'face', ids: [0] })
-  p.select({ type: 'face', id: 1 }, true)
-  expect(p.supports[0]!.target).toEqual({ type: 'face', ids: [0, 1] })
-  p.select({ type: 'edge', id: 2 }, true)
+  expect(p.pick).toMatchObject({ point: [1, 2, 3], screen: [10, 20], choice: 'support' })
+  p.select({ type: 'face', id: 0 })
+  expect(p.openId).toBe(supportId)
+  p.pick!.addMore = true
+  p.select({ type: 'edge', id: 2 })
   p.select({ type: 'edge', id: 3 }, true)
   expect(p.supports[0]!.target).toEqual({ type: 'edge', ids: [2, 3] })
-  p.select(null)
-  expect(p.supports[0]!.target).toEqual({ type: 'edge', ids: [] })
+  expect(p.supports[0]!.radius).toBeGreaterThan(0)
+  p.pick!.addMore = false
 
-  p.addLoad('force', { type: 'face', ids: [1] })
+  p.select({ type: 'vertex', id: 4 }, false, { point: null, screen: [5, 6] })
+  expect(p.openId).toBeNull()
+  expect(p.supports[0]!.target).toEqual({ type: 'edge', ids: [2, 3] })
+  expect(p.pick).toEqual({ point: null, screen: [5, 6], choice: null, addMore: false })
+  p.addLoad('force', { type: 'vertex', ids: [4] })
   const loadId = p.loads[0]!.id
-  expect(p.openId).toBe(loadId)
-  expect(p.editingFeatures).toBe(false)
-  expect(p.selection).toEqual({ type: 'face', ids: [] })
-  p.select({ type: 'vertex', id: 4 })
-  expect(p.loads[0]!.target).toEqual({ type: 'face', ids: [1] })
-  expect(p.selection).toEqual({ type: 'vertex', ids: [4] })
-
-  p.toggleFeatureEditing()
-  p.select({ type: 'vertex', id: 4 })
+  p.updateLoad(loadId, { kind: 'pressure' })
   expect(p.loads[0]).toMatchObject({
+    id: loadId,
+    kind: 'pressure',
     target: { type: 'vertex', ids: [4] },
-    radius: 0.025 * Math.hypot(...p.part!.size),
   })
-  p.removeSupport(supportId)
-  expect(p.openId).toBe(loadId)
-  p.removeLoad(loadId)
-  expect(p.openId).toBeNull()
-  expect(p.editingFeatures).toBe(false)
 
-  p.addSupport('fixed', { type: 'face', ids: [0] })
-  p.toggleFeatureEditing()
-  p.step = 1
+  p.openItem(supportId)
+  expect(p.pick).toEqual({ point: null, screen: null, choice: 'support', addMore: false })
+  expect(p.selection).toEqual({ type: 'edge', ids: [2, 3] })
+  p.removeLoad(loadId)
+  expect(p.openId).toBe(supportId)
+  p.removeSupport(supportId)
   expect(p.openId).toBeNull()
-  expect(p.editingFeatures).toBe(false)
+  expect(p.pick).toBeNull()
+
+  p.select({ type: 'face', id: 0 })
+  p.closePick()
+  expect(p.pick).toBeNull()
+  expect(p.selection.ids).toEqual([])
+
+  p.select({ type: 'face', id: 0 })
+  p.select(null)
+  expect(p.pick).toBeNull()
+  p.select({ type: 'face', id: 0 })
+  p.step = 1
+  expect(p.pick).toBeNull()
   p.step = 2
-  p.addLoad('pressure', { type: 'face', ids: [1] })
-  p.toggleFeatureEditing()
+  p.select({ type: 'face', id: 0 })
   core.askConfirm.mockResolvedValueOnce(true)
   await p.importBytes('new-cube.stl', cube())
-  expect(p.openId).toBeNull()
-  expect(p.editingFeatures).toBe(false)
+  expect(p.pick).toBeNull()
   expect(p.step).toBe(0)
 })
 
@@ -1718,9 +1727,7 @@ it('selects a picked point and removes points that are not selected or used', as
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   const base = p.part!.mesh.vertexPositions.length / 3
-  p.pickingPoint = true
   p.addPoint([1, 2, 3])
-  expect(p.pickingPoint).toBe(false)
   expect(p.selection).toEqual({ type: 'vertex', ids: [base] })
 
   p.select(null)
@@ -1728,8 +1735,8 @@ it('selects a picked point and removes points that are not selected or used', as
   expect(p.points).toEqual([])
 
   p.addPoint([1, 2, 3])
-  p.addPoint([4, 5, 6], true)
-  p.addPoint([7, 8, 9], true)
+  p.addPoint([4, 5, 6])
+  p.addPoint([7, 8, 9])
   p.addSupport('fixed', { type: 'vertex', ids: [base + 2] })
   p.addLoad('force', { type: 'vertex', ids: [base + 1, 0] })
   await nextTick()

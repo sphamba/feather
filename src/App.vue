@@ -14,9 +14,9 @@ const open = ref(false)
 const dragging = ref(false)
 const dragOffset = ref<number | null>(null)
 const resultsPicking = ref(false)
-const picking = computed(
-  () => (p.step === 2 && p.editingFeatures) || (p.step === 4 && resultsPicking.value),
-)
+const picking = computed(() => p.step === 4 && resultsPicking.value)
+const sheet = computed(() => mobile.value && p.pick !== null)
+const modal = computed(() => mobile.value && open.value && !picking.value && !sheet.value)
 const drawer = useTemplateRef<HTMLElement>('drawer')
 const handle = useTemplateRef<HTMLButtonElement>('handle')
 
@@ -41,7 +41,6 @@ async function setOpen(value: boolean) {
 }
 
 function finishPicking() {
-  if (p.editingFeatures) p.toggleFeatureEditing()
   resultsPicking.value = false
   window.dispatchEvent(new CustomEvent('result-pick-mode', { detail: false }))
   void setOpen(true)
@@ -179,8 +178,8 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="shell">
-    <ViewPort class="view" :inert="mobile && open && !picking ? true : undefined" />
-    <div class="brand" :inert="mobile && open && !picking ? true : undefined">
+    <ViewPort class="view" :inert="modal ? true : undefined" />
+    <div class="brand" :inert="modal ? true : undefined">
       <svg viewBox="-3.5 5 104 104" aria-hidden="true">
         <defs>
           <clipPath id="feather-logo-clip">
@@ -212,20 +211,16 @@ onBeforeUnmount(() => {
       </svg>
       <h1>FEAther</h1>
     </div>
-    <div
-      v-if="mobile && open && !picking"
-      class="backdrop"
-      aria-hidden="true"
-      @click="setOpen(false)"
-    />
+    <div v-if="modal" class="backdrop" aria-hidden="true" @click="setOpen(false)" />
     <aside
+      v-show="!sheet"
       id="step-drawer"
       ref="drawer"
       class="drawer"
       :class="{ open, dragging }"
       :style="dragOffset === null ? undefined : { transform: `translateY(${dragOffset}px)` }"
-      :role="mobile && open && !picking ? 'dialog' : undefined"
-      :aria-modal="mobile && open && !picking ? 'true' : undefined"
+      :role="modal ? 'dialog' : undefined"
+      :aria-modal="modal ? 'true' : undefined"
       aria-label="Simulation steps"
       @keydown="onDrawerKeydown"
     >

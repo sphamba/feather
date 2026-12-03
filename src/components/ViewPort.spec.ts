@@ -14,7 +14,14 @@ const viewerMocks = vi.hoisted(() => ({
   setField: vi.fn<(field: ResultField, max: number) => void>(),
   setDeformation: vi.fn<(scale: number) => void>(),
   setHighlight: vi.fn<(...args: unknown[]) => void>(),
-  onOverlay: vi.fn<(options: { onOverlay?: (overlay: { box: []; gizmo: [] }) => void }) => void>(),
+  setAnchor: vi.fn<(...args: unknown[]) => void>(),
+  onOverlay:
+    vi.fn<
+      (options: {
+        onOverlay?: (overlay: { box: []; gizmo: [] }) => void
+        onAnchorMove?: (position: { x: number; y: number; visible: boolean } | null) => void
+      }) => void
+    >(),
 }))
 
 vi.mock('@/viewer/viewer', async (importOriginal) => {
@@ -37,6 +44,7 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
             if (key === 'setField') return viewerMocks.setField
             if (key === 'setDeformation') return viewerMocks.setDeformation
             if (key === 'setHighlight') return viewerMocks.setHighlight
+            if (key === 'setAnchor') return viewerMocks.setAnchor
             return vi.fn<() => void>()
           },
         },
@@ -65,6 +73,7 @@ afterEach(() => {
   viewerMocks.setField.mockClear()
   viewerMocks.setDeformation.mockClear()
   viewerMocks.setHighlight.mockClear()
+  viewerMocks.setAnchor.mockClear()
   viewerMocks.onOverlay.mockReset()
 })
 
@@ -473,4 +482,46 @@ it('applies the viewer bottom inset to the canvas and overlays', async () => {
   p.step = 4
   await nextTick()
   expect(getComputedStyle(host.querySelector('.legends')!).bottom).toBe('104px')
+})
+
+it('places the pick dialog beside the click and draws the leader to the anchor', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.step = 2
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(host)
+  const root = host.querySelector<HTMLElement>('.vp')!
+  Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } })
+  const options = viewerMocks.onOverlay.mock.calls[0]![0]
+
+  p.select({ type: 'face', id: 0 }, false, { point: [1, 2, 3], screen: [700, 400] })
+  await nextTick()
+  const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(dialog.style.getPropertyValue('--x')).toBe('16px')
+  expect(dialog.style.getPropertyValue('--y')).toBe('280px')
+  expect(root.classList).toContain('sheet')
+  expect(viewerMocks.setAnchor).toHaveBeenLastCalledWith([1, 2, 3], { type: 'face', ids: [0] })
+  expect(host.querySelector('.leader')).toBeNull()
+
+  options.onAnchorMove!({ x: 800, y: 300, visible: false })
+  await nextTick()
+  const line = host.querySelector('.leader line')!
+  expect(['x1', 'y1', 'x2', 'y2', 'opacity'].map((key) => line.getAttribute(key))).toEqual([
+    '312',
+    '302',
+    '800',
+    '300',
+    '0.45',
+  ])
+
+  p.closePick()
+  await nextTick()
+  expect(host.querySelector('[role="dialog"]')).toBeNull()
+  expect(host.querySelector('.leader')).toBeNull()
+  expect(viewerMocks.setAnchor).toHaveBeenLastCalledWith(null, undefined)
 })

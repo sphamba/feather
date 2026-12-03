@@ -274,38 +274,30 @@ it('does not toggle again when a drag produces a click', async () => {
   vi.runAllTimers()
 })
 
-it('collapses for feature picking and keeps reopening nonmodal until Done picking', async () => {
+it('replaces the drawer with the pick sheet on mobile and keeps the view usable', async () => {
   const { p, host, drawer, handle } = mountApp(true, (project) => {
     project.step = 2
-    project.addSupport('fixed', { type: 'face', ids: [0] })
   })
-  const toggleFeatureEditing = vi.spyOn(p, 'toggleFeatureEditing')
-  handle.click()
-  await settle()
-
-  p.toggleFeatureEditing()
-  await settle()
-  expect(drawer.classList).not.toContain('open')
-  expect(host.querySelector('.backdrop')).toBeNull()
-  expect(document.activeElement).toBe(handle)
-  expect(host.querySelector('.peek .done-picking')).toBeNull()
-  expect(host.querySelector('.timeline-nav .timeline')).not.toBeNull()
-
-  handle.click()
-  await settle()
-  const done = host.querySelector<HTMLButtonElement>('#drawer-content .done-picking')!
-  expect(p.editingFeatures).toBe(true)
-  expect(drawer.classList).toContain('open')
-  expect(drawer.getAttribute('role')).toBeNull()
-  expect(drawer.getAttribute('aria-modal')).toBeNull()
-  expect(host.querySelector('.backdrop')).toBeNull()
   expect(host.querySelector('.view')!.hasAttribute('inert')).toBe(false)
 
-  done.click()
+  p.select({ type: 'face', id: 0 })
   await settle()
-  expect(toggleFeatureEditing).toHaveBeenCalledTimes(2)
-  expect(p.editingFeatures).toBe(false)
-  expect(drawer.classList).toContain('open')
+  expect(p.pick).not.toBeNull()
+  expect(drawer.style.display).toBe('none')
+  expect(host.querySelector('.view')!.hasAttribute('inert')).toBe(false)
+
+  p.closePick()
+  await settle()
+  expect(drawer.style.display).toBe('')
+  handle.click()
+  await settle()
+  expect(drawer.getAttribute('role')).toBe('dialog')
+  p.select({ type: 'face', id: 0 })
+  await settle()
+  expect(drawer.style.display).toBe('none')
+  expect(drawer.getAttribute('role')).toBeNull()
+  expect(host.querySelector('.backdrop')).toBeNull()
+  expect(host.querySelector('.view')!.hasAttribute('inert')).toBe(false)
 })
 
 it('collapses for result picking and sends false when Done picking reopens', async () => {

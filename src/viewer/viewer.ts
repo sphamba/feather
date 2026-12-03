@@ -302,7 +302,6 @@ export class Viewer {
   private bands = 0
   private colorMap: WebGLTexture
   private resultMarker?: Marker
-  private hoverPoint?: Marker
   private hoverFrame = 0
   private hoverAt: [number, number] = [0, 0]
   private supports: Support[] = []
@@ -321,7 +320,7 @@ export class Viewer {
   private symbolBuildDistance = 0
   private showMeshLines = true
   private picking = false
-  private pointPicking = false
+  private anchor: number[] | null = null
   private points: number[] = []
   private sourceMesh?: PartMesh
   private vertexBuffer?: WebGLBuffer
@@ -355,14 +354,18 @@ export class Viewer {
 
   constructor(
     private canvas: HTMLCanvasElement,
-    private onSelect: (target: EntityTarget | null, toggle: boolean) => void,
+    private onSelect: (
+      target: EntityTarget | null,
+      toggle: boolean,
+      hit: { point: number[] | null; screen: [number, number] },
+    ) => void,
     private onMarkerMove: (position: { x: number; y: number; visible: boolean } | null) => void,
     private options: {
       plate?: boolean
       onHover?: (target: EntityTarget | null) => void
       onHighlightMove?: (position: HighlightPosition | null) => void
       onOverlay?: (overlay: ViewerOverlay | null) => void
-      onPoint?: (position: number[], toggle: boolean) => void
+      onAnchorMove?: (position: { x: number; y: number; visible: boolean } | null) => void
     } = {},
   ) {
     const gl = canvas.getContext('webgl2', {
@@ -805,11 +808,6 @@ export class Viewer {
     this.resultMarker = this.updateMarker(this.resultMarker, position)
   }
 
-  private setHoverPoint(position: number[] | null) {
-    this.canvas.style.cursor = position ? 'pointer' : ''
-    this.hoverPoint = this.updateMarker(this.hoverPoint, position)
-  }
-
   private updateMarker(marker: Marker | undefined, position: number[] | null) {
     if (position ? marker?.position.every((value, axis) => value === position[axis]) : !marker)
       return marker
@@ -850,9 +848,17 @@ export class Viewer {
     this.request()
   }
 
-  setPointPicking(picking: boolean) {
-    this.pointPicking = picking
-    this.setHover(null)
+  setAnchor(point: number[] | null, target?: EntitySelection) {
+    this.anchor =
+      point ??
+      (target && this.partMesh
+        ? highlightCenter(
+            this.partMesh,
+            target.ids.map((id) => ({ type: target.type, id })),
+          )
+        : null)
+    if (!this.anchor) this.options.onAnchorMove?.(null)
+    this.request()
   }
 
   private uploadVertices() {
@@ -1593,10 +1599,7 @@ export class Viewer {
         gl.bindVertexArray(mesh.vaos[2]!)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
       }
-      for (const [marker, rgb, width] of [
-        [this.resultMarker, [0.85, 0.1, 0.1], 24],
-        [this.hoverPoint, [0.2, 0.65, 0.95], 16],
-      ] as const) {
+      for (const [marker, rgb, width] of [[this.resultMarker, [0.85, 0.1, 0.1], 24]] as const) {
         if (!marker || this.buckling) continue
         const hidden = !!this.slice && dot(marker.position, this.clip) + this.clip[3]! > 0
         if (hidden) {
@@ -1782,6 +1785,14 @@ export class Viewer {
           }
         : null,
     )
+    if (this.anchor)
+      this.options.onAnchorMove?.(
+        this.camera.project(
+          partToUsage(this.anchor as Vector3, this.rotation),
+          this.canvas.clientWidth,
+          this.canvas.clientHeight,
+        ),
+      )
     if (!this.options.plate) {
       let box = null
       if (this.partBox) {
@@ -2022,7 +2033,6 @@ export class Viewer {
     if (!target) {
       cancelAnimationFrame(this.hoverFrame)
       this.hoverFrame = 0
-      this.setHoverPoint(null)
     }
     if (this.hover?.type === target?.type && this.hover?.id === target?.id) return
     this.hover = target
@@ -2092,9 +2102,11 @@ export class Viewer {
         this.down = undefined
         const tap = e.button === 0 && !down.dragged && !down.multiple && this.pointers.size === 1
         if (tap && this.picking) {
-          const point = this.pointPicking ? this.surfacePoint(e.clientX, e.clientY) : null
-          if (point) this.options.onPoint?.(point, e.shiftKey)
-          else if (!this.pointPicking) this.onSelect(this.pick(e.clientX, e.clientY), e.shiftKey)
+          const r = c.getBoundingClientRect()
+          this.onSelect(this.pick(e.clientX, e.clientY), e.shiftKey, {
+            point: this.surfacePoint(e.clientX, e.clientY),
+            screen: [e.clientX - r.left, e.clientY - r.top],
+          })
         }
         if (tap && e.pointerType !== 'mouse') {
           const last = this.lastTap
@@ -2124,9 +2136,7 @@ export class Viewer {
           this.hoverAt = [e.clientX, e.clientY]
           this.hoverFrame ||= requestAnimationFrame(() => {
             this.hoverFrame = 0
-            const point = this.pointPicking ? this.surfacePoint(...this.hoverAt) : null
-            this.setHover(this.pointPicking ? null : this.pick(...this.hoverAt))
-            this.setHoverPoint(point)
+            this.setHover(this.pick(...this.hoverAt))
           })
         }
         return

@@ -773,7 +773,11 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
   canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX: x, clientY: y, button: 0 }))
   canvas.dispatchEvent(new MouseEvent('pointerup', { clientX: x, clientY: y, button: 0 }))
 
-  expect(onSelect).toHaveBeenCalledWith({ type: 'vertex', id: 5 }, false)
+  expect(onSelect).toHaveBeenCalledWith(
+    { type: 'vertex', id: 5 },
+    false,
+    expect.objectContaining({ screen: [x, y] }),
+  )
   expect(onHover).toHaveBeenCalledWith({ type: 'vertex', id: 5 })
   expect(hovered).toEqual({ type: 'vertex', id: 5 })
   expect(widths).toEqual(
@@ -1026,54 +1030,57 @@ it('computes highlight centers from face, edge and vertex render positions', asy
   expect(highlightCenter(mesh, [{ type: 'face', id: 9 }])).toBeNull()
 })
 
-it('shows only a hover point and a pointer over the part while point picking is on', async () => {
+it('sends the surface point and screen position of a pick click and keeps the anchor', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
-  vi.useFakeTimers()
   const { Viewer } = await import('./viewer')
   const canvas = document.createElement('canvas')
+  canvas.setPointerCapture = noop
+  const onSelect = vi.fn<(...args: unknown[]) => void>()
+  const onAnchorMove = vi.fn<(...args: unknown[]) => void>()
+  const request = vi.fn<() => void>()
   const viewer = Object.assign(Object.create(Viewer.prototype), {
     canvas,
     gl: new Proxy({}, { get: () => noop }),
     hover: null,
     picking: true,
-    pointPicking: false,
     pointers: new Map(),
     events: new AbortController(),
     reducedMotion: { addEventListener: noop },
-    options: {},
-    request: noop,
+    options: { onAnchorMove },
+    onSelect,
+    request,
     updateEntityState: noop,
     pick: (x: number) => (x < 100 ? { type: 'face', id: x } : null),
     surfacePoint: (x: number) => (x < 100 ? [x, 2, 3] : null),
+    partMesh: {
+      positions: new Float32Array([0, 0, 0, 2, 0, 0]),
+      faceIds: new Uint32Array([0, 0]),
+      edgePositions: new Float32Array(),
+      edgeIds: new Uint32Array(),
+      vertexPositions: new Float32Array([4, 5, 6]),
+    },
   }) as InstanceType<typeof Viewer>
   viewer['listen']()
-  const move = (clientX: number) => {
-    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX }))
-    vi.advanceTimersToNextFrame()
+  const click = (clientX: number, shiftKey = false) => {
+    canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX, clientY: 7, button: 0 }))
+    canvas.dispatchEvent(new MouseEvent('pointerup', { clientX, clientY: 7, button: 0, shiftKey }))
   }
 
-  move(0)
-  expect(viewer['hover']).toEqual({ type: 'face', id: 0 })
-  expect(canvas.style.cursor).toBe('')
-  expect(viewer['hoverPoint']).toBeUndefined()
-  viewer.setPointPicking(true)
-  expect(viewer['hover']).toBeNull()
-  canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 1 }))
-  canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 2 }))
-  vi.advanceTimersToNextFrame()
-  expect(viewer['hover']).toBeNull()
-  expect(viewer['hoverPoint']?.position).toEqual([2, 2, 3])
-  expect(canvas.style.cursor).toBe('pointer')
-  move(200)
-  expect(canvas.style.cursor).toBe('')
-  expect(viewer['hoverPoint']).toBeUndefined()
-  move(3)
-  canvas.dispatchEvent(new MouseEvent('pointerleave'))
-  expect(viewer['hoverPoint']).toBeUndefined()
-  move(4)
-  expect(canvas.style.cursor).toBe('pointer')
-  viewer.setPointPicking(false)
-  expect(canvas.style.cursor).toBe('')
-  expect(viewer['hoverPoint']).toBeUndefined()
-  vi.useRealTimers()
+  click(3)
+  expect(onSelect).toHaveBeenLastCalledWith({ type: 'face', id: 3 }, false, {
+    point: [3, 2, 3],
+    screen: [3, 7],
+  })
+  click(200, true)
+  expect(onSelect).toHaveBeenLastCalledWith(null, true, { point: null, screen: [200, 7] })
+
+  viewer.setAnchor([1, 2, 3])
+  expect(viewer['anchor']).toEqual([1, 2, 3])
+  viewer.setAnchor(null, { type: 'vertex', ids: [0] })
+  expect(viewer['anchor']).toEqual([4, 5, 6])
+  expect(onAnchorMove).not.toHaveBeenCalled()
+  viewer.setAnchor(null)
+  expect(viewer['anchor']).toBeNull()
+  expect(onAnchorMove).toHaveBeenCalledWith(null)
+  expect(request).toHaveBeenCalledTimes(3)
 })

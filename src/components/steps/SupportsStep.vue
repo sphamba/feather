@@ -4,72 +4,16 @@ import {
   LOAD_KINDS,
   SUPPORT_KINDS,
   fmt,
-  plural,
+  targetText as entityText,
   useProjectStore,
-  validateSupportOrLoad,
   type Load,
-  type LoadKind,
   type Support,
-  type SupportKind,
   type SupportTarget,
 } from '@/stores/project'
-import SegmentedControl from '../SegmentedControl.vue'
 
 const p = useProjectStore()
-const supportKinds = Object.entries(SUPPORT_KINDS) as [SupportKind, string][]
-const loadKinds = Object.entries(LOAD_KINDS) as [LoadKind, (typeof LOAD_KINDS)[LoadKind]][]
-const pressureUnits = [
-  ['kPa', 'kPa'],
-  ['MPa', 'MPa'],
-] as const
-const forceUnits = [
-  ['N', 'N'],
-  ['kg', 'kg'],
-] as const
-const pressureSenses = [
-  ['push', 'Push'],
-  ['pull', 'Pull'],
-] as const
-const baseVertices = () => (p.part ? p.part.mesh.vertexPositions.length / 3 : Infinity)
-
-function supportFits(kind: SupportKind) {
-  const { type, ids } = p.selection
-  return (
-    ids.length > 0 &&
-    (kind === 'fixed' ||
-      (type === 'face' && ids.length === 1) ||
-      (type === 'vertex' && ids.every((id) => id >= baseVertices())))
-  )
-}
-
-function anySupportFits() {
-  return supportKinds.some(([kind]) => supportFits(kind))
-}
-
-function loadFits(kind: LoadKind) {
-  return p.selection.ids.length > 0 && (kind === 'force' || p.selection.type === 'face')
-}
-
-function selectedTarget(): SupportTarget {
-  return { type: p.selection.type, ids: [...p.selection.ids] }
-}
-
-function addSupport(kind: SupportKind) {
-  if (supportFits(kind)) p.addSupport(kind, selectedTarget())
-}
-
-function addLoad(kind: LoadKind) {
-  if (loadFits(kind)) p.addLoad(kind, selectedTarget())
-}
-
-function targetText(target: SupportTarget) {
-  if (target.type !== 'vertex' || !p.points.length) return plural(target.ids.length, target.type)
-  const base = p.part!.mesh.vertexPositions.length / 3
-  const points = target.ids.filter((id) => id >= base).length
-  const own = target.ids.length - points
-  if (!points) return plural(own, 'vertex')
-  return own ? `${plural(own, 'vertex')}, ${plural(points, 'point')}` : plural(points, 'point')
-}
+const targetText = (target: SupportTarget) =>
+  entityText(target, p.part ? p.part.mesh.vertexPositions.length / 3 : Infinity)
 
 function shortValue(load: Load) {
   if (load.kind === 'pressure') return `${fmt(load.value)} ${load.unit}, ${load.sense}`
@@ -82,12 +26,6 @@ function itemText(item: Support | Load) {
   const kind = 'unit' in item ? LOAD_KINDS[item.kind].label : SUPPORT_KINDS[item.kind]
   const value = 'unit' in item ? `, ${shortValue(item)}` : ''
   return `${kind}${value}, ${targetText(item.target)}`
-}
-
-function toggle(item: Support | Load) {
-  const open = p.openId !== item.id
-  p.openId = open ? item.id : null
-  if (open) p.selection = { type: item.target.type, ids: [] }
 }
 
 function selectedItemTarget(item: Support | Load): SupportTarget {
@@ -166,75 +104,18 @@ watch(
 
 watch(() => p.openId, restoreHighlight, { flush: 'sync' })
 
-function escape(event: KeyboardEvent) {
-  if (event.key !== 'Escape') return
-  p.openId = null
-  p.pickingPoint = false
-}
-
-onMounted(() => {
-  window.addEventListener('keydown', escape)
-  restoreHighlight()
-})
-onUnmounted(() => {
-  window.removeEventListener('keydown', escape)
-  clearHighlight()
-})
-
-function updateValue(load: Extract<Load, { kind: 'pressure' }>, event: Event) {
-  const input = event.target as HTMLInputElement
-  const value = input.valueAsNumber
-  if (Number.isFinite(value) && value > 0) p.updateLoad(load.id, { value })
-  else input.value = String(load.value)
-}
-
-function updateVector(load: Extract<Load, { kind: 'force' }>, axis: number, event: Event) {
-  const input = event.target as HTMLInputElement
-  const value = input.valueAsNumber
-  if (!Number.isFinite(value)) {
-    input.value = String(load.vector[axis])
-    return
-  }
-  const vector = [...load.vector] as [number, number, number]
-  vector[axis] = value
-  p.updateLoad(load.id, { vector })
-}
-
-type WithRadius = Support | Extract<Load, { kind: 'force' }>
-
-function radiusT(item: WithRadius) {
-  const diagonal = p.part ? Math.hypot(...p.part.size) : 0
-  const radius = item.radius ?? 0
-  if (diagonal <= 0 || !Number.isFinite(radius)) return 0.01
-  return Math.min(1, Math.max(0.01, Math.sqrt(Math.max(0, radius) / diagonal)))
-}
-
-function updateRadius(item: WithRadius, event: Event) {
-  const t = (event.target as HTMLInputElement).valueAsNumber
-  const radius = t ** 2 * (p.part ? Math.hypot(...p.part.size) : 0)
-  if (!Number.isFinite(radius) || radius <= 0) return
-  if ('unit' in item) p.updateLoad(item.id, { radius })
-  else p.updateSupport(item.id, { radius })
-}
+onMounted(restoreHighlight)
+onUnmounted(clearHighlight)
 </script>
 
 <template>
-  <div class="field row">
-    <button
-      type="button"
-      class="btn ghost small"
-      :aria-pressed="p.pickingPoint"
-      @click="p.pickingPoint = !p.pickingPoint"
-    >
-      Select arbitrary point
-    </button>
-  </div>
-  <div class="field">
+  <div v-if="p.supports.length" class="field">
     <span class="label">Supports</span>
     <ul class="items">
       <li
         v-for="s in p.supports"
         :key="s.id"
+        :class="{ open: p.openId === s.id }"
         @mouseenter="mouseEnter(s)"
         @mouseleave="mouseLeave"
         @focusin="focusIn(s)"
@@ -242,9 +123,8 @@ function updateRadius(item: WithRadius, event: Event) {
       >
         <button
           class="target"
-          :aria-expanded="p.openId === s.id"
-          :aria-label="`${p.openId === s.id ? 'Close' : 'Open'} ${SUPPORT_KINDS[s.kind]}`"
-          @click="toggle(s)"
+          :aria-label="`Open ${SUPPORT_KINDS[s.kind]}`"
+          @click="p.openItem(s.id)"
         >
           <span class="ico support" aria-hidden="true">⊗</span>
           <b>{{ SUPPORT_KINDS[s.kind] }}</b>
@@ -257,61 +137,16 @@ function updateRadius(item: WithRadius, event: Event) {
         >
           ×
         </button>
-        <div v-if="p.openId === s.id" class="card-details" @click.stop>
-          <button
-            type="button"
-            class="btn ghost small edit-features"
-            :aria-pressed="p.editingFeatures"
-            @click="p.toggleFeatureEditing()"
-          >
-            Edit features
-          </button>
-          <small
-            >Target: {{ targetText(s.target)
-            }}<span v-if="p.editingFeatures">. Click the part to change it.</span></small
-          >
-          <div v-if="s.target.type !== 'face'" class="row">
-            <label class="help" :for="`support-radius-${s.id}`">Radius</label>
-            <input
-              :id="`support-radius-${s.id}`"
-              :value="radiusT(s)"
-              type="range"
-              min="0.01"
-              max="1"
-              step="0.01"
-              aria-label="Support radius"
-              @input="updateRadius(s, $event)"
-            />
-            <output :for="`support-radius-${s.id}`">{{ fmt(s.radius ?? 0) }} {{ p.unit }}</output>
-          </div>
-          <p v-if="validateSupportOrLoad(s, baseVertices())" class="error" role="alert">
-            {{ validateSupportOrLoad(s, baseVertices()) }}
-          </p>
-        </div>
       </li>
     </ul>
-    <div class="row">
-      <span class="help">Add</span>
-      <button
-        v-for="[kind, label] in supportKinds"
-        :key="kind"
-        class="btn ghost small"
-        :disabled="!supportFits(kind)"
-        @click="addSupport(kind)"
-      >
-        {{ label }}
-      </button>
-      <span v-if="!anySupportFits()" class="help"
-        >Select faces, edges or vertices on the part.</span
-      >
-    </div>
   </div>
-  <div class="field">
+  <div v-if="p.loads.length" class="field">
     <span class="label">Loads</span>
     <ul class="items">
       <li
         v-for="l in p.loads"
         :key="l.id"
+        :class="{ open: p.openId === l.id }"
         @mouseenter="mouseEnter(l)"
         @mouseleave="mouseLeave"
         @focusin="focusIn(l)"
@@ -319,9 +154,8 @@ function updateRadius(item: WithRadius, event: Event) {
       >
         <button
           class="target"
-          :aria-expanded="p.openId === l.id"
-          :aria-label="`${p.openId === l.id ? 'Close' : 'Open'} ${LOAD_KINDS[l.kind].label}`"
-          @click="toggle(l)"
+          :aria-label="`Open ${LOAD_KINDS[l.kind].label}`"
+          @click="p.openItem(l.id)"
         >
           <span class="ico load" aria-hidden="true">↓</span>
           <b>{{ LOAD_KINDS[l.kind].label }}</b>
@@ -335,99 +169,10 @@ function updateRadius(item: WithRadius, event: Event) {
         >
           ×
         </button>
-        <div v-if="p.openId === l.id" class="card-details" @click.stop>
-          <button
-            type="button"
-            class="btn ghost small edit-features"
-            :aria-pressed="p.editingFeatures"
-            @click="p.toggleFeatureEditing()"
-          >
-            Edit features
-          </button>
-          <small
-            >Target: {{ targetText(l.target)
-            }}<span v-if="p.editingFeatures">. Click the part to change it.</span></small
-          >
-          <div class="settings">
-            <label v-if="l.kind === 'pressure'" class="value">
-              <input
-                :value="l.value"
-                type="number"
-                min="0"
-                :aria-label="`${LOAD_KINDS[l.kind].label} in ${l.unit}`"
-                @change="updateValue(l, $event)"
-              />
-              {{ l.unit }}
-            </label>
-            <SegmentedControl
-              v-if="l.kind === 'pressure'"
-              :model-value="l.unit"
-              :options="pressureUnits"
-              label="Pressure unit"
-              @update:model-value="p.updateLoad(l.id, { unit: $event })"
-            />
-            <SegmentedControl
-              v-if="l.kind === 'pressure'"
-              :model-value="l.sense"
-              :options="pressureSenses"
-              label="Push or pull"
-              @update:model-value="p.updateLoad(l.id, { sense: $event })"
-            />
-            <template v-else>
-              <SegmentedControl
-                :model-value="l.unit"
-                :options="forceUnits"
-                label="Force unit"
-                @update:model-value="p.updateLoad(l.id, { unit: $event })"
-              />
-              <div class="vectors">
-                <label v-for="(component, axis) in l.vector" :key="axis" class="vector">
-                  {{ 'XYZ'[axis] }}
-                  <input
-                    :value="component"
-                    type="number"
-                    step="any"
-                    :aria-label="`Force ${'XYZ'[axis]} in ${l.unit}`"
-                    @change="updateVector(l, axis, $event)"
-                  />
-                  {{ l.unit }}
-                </label>
-              </div>
-              <div v-if="l.target.type !== 'face'" class="row">
-                <label class="help" :for="`load-radius-${l.id}`">Radius</label>
-                <input
-                  :id="`load-radius-${l.id}`"
-                  :value="radiusT(l)"
-                  type="range"
-                  min="0.01"
-                  max="1"
-                  step="0.01"
-                  aria-label="Load radius"
-                  @input="updateRadius(l, $event)"
-                />
-                <output :for="`load-radius-${l.id}`">{{ fmt(l.radius ?? 0) }} {{ p.unit }}</output>
-              </div>
-            </template>
-          </div>
-          <p v-if="validateSupportOrLoad(l)" class="error" role="alert">
-            {{ validateSupportOrLoad(l) }}
-          </p>
-        </div>
       </li>
     </ul>
-    <div class="row">
-      <span class="help">Add</span>
-      <button
-        v-for="[kind, k] in loadKinds"
-        :key="kind"
-        class="btn ghost small"
-        :disabled="!loadFits(kind)"
-        @click="addLoad(kind)"
-      >
-        {{ k.label }}
-      </button>
-      <span class="help">Pressure uses faces. Force uses faces, edges or vertices.</span>
-    </div>
+  </div>
+  <div class="field">
     <p class="help">
       Total: {{ fmt(Math.hypot(...p.totalLoad)) }} N ({{ fmt(Math.hypot(...p.totalLoad) / 9.81) }}
       kg).
@@ -487,8 +232,8 @@ function updateRadius(item: WithRadius, event: Event) {
   display: grid;
   gap: 6px;
 }
-.items:empty {
-  display: none;
+.items > li.open {
+  border-color: var(--filament);
 }
 .items > li {
   display: flex;
@@ -520,56 +265,6 @@ li b {
 }
 li small {
   color: var(--muted);
-}
-.value,
-.vector {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 13px;
-  color: var(--muted);
-}
-.value input {
-  width: 10ch;
-}
-.vectors {
-  display: flex;
-  flex-basis: 100%;
-  gap: 8px;
-}
-.vector {
-  flex: 1;
-  min-width: 0;
-}
-.vector input {
-  flex: 1;
-  width: 0;
-  min-width: 0;
-}
-.card-details {
-  flex-basis: 100%;
-  display: grid;
-  gap: 8px;
-}
-.card-details > small {
-  line-height: 1.45;
-}
-.card-details .error {
-  margin: 0;
-}
-.edit-features {
-  justify-self: start;
-}
-.btn[aria-pressed='true'] {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: #fff;
-}
-.settings {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 .x {
   padding: 0;

@@ -1,6 +1,10 @@
 <script setup lang="ts" generic="T extends string">
-defineProps<{ options: readonly (readonly [T, string])[]; label: string }>()
-const model = defineModel<T>({ required: true })
+defineProps<{
+  options: readonly (readonly [T, string])[]
+  label: string
+  disabled?: Partial<Record<T, string>>
+}>()
+const model = defineModel<T>()
 </script>
 
 <template>
@@ -10,6 +14,8 @@ const model = defineModel<T>({ required: true })
       :key="value"
       type="button"
       :aria-pressed="model === value"
+      :disabled="!!disabled?.[value]"
+      :title="disabled?.[value] || undefined"
       @click="model = value"
     >
       {{ text }}

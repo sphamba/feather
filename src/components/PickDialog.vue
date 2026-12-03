@@ -1,0 +1,704 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { faceAreas } from '@/mesh'
+import { partToUsage, type Vector3 } from '@/orientation'
+import {
+  SUPPORT_KINDS,
+  fmt,
+  targetText,
+  useProjectStore,
+  validateSupportOrLoad,
+  type Load,
+  type LoadKind,
+  type Support,
+  type SupportKind,
+} from '@/stores/project'
+import SegmentedControl from './SegmentedControl.vue'
+
+const p = useProjectStore()
+const root = useTemplateRef<HTMLElement>('root')
+const supportKinds = Object.entries(SUPPORT_KINDS) as [SupportKind, string][]
+const supportLines: Record<SupportKind, string> = {
+  fixed: 'The area does not move.',
+  rests: 'Slides on the area. Cannot go in.',
+  lift: 'Slides and can lift off.',
+}
+const loadKinds = [
+  ['force', 'Force'],
+  ['pressure', 'Pressure'],
+] as const
+const pressureUnits = [
+  ['kPa', 'kPa'],
+  ['MPa', 'MPa'],
+] as const
+const forceUnits = [
+  ['N', 'N'],
+  ['kg', 'kg'],
+] as const
+const pressureSenses = [
+  ['push', 'Push'],
+  ['pull', 'Pull'],
+] as const
+const RESTING_REASON = 'Resting needs one face or points.'
+const baseVertices = () => (p.part ? p.part.mesh.vertexPositions.length / 3 : Infinity)
+
+const item = computed(() => [...p.supports, ...p.loads].find((entry) => entry.id === p.openId))
+const support = computed(() =>
+  item.value && !('unit' in item.value) ? (item.value as Support) : undefined,
+)
+const load = computed(() => (item.value && 'unit' in item.value ? item.value : undefined))
+const force = computed(() => (load.value?.kind === 'force' ? load.value : undefined))
+const target = computed(() => item.value?.target ?? p.selection)
+const title = computed(() => targetText(target.value, baseVertices()))
+const error = computed(() => (item.value ? validateSupportOrLoad(item.value, baseVertices()) : ''))
+const showPoint = computed(
+  () =>
+    !!p.pick?.point &&
+    target.value.ids.length === 1 &&
+    target.value.type !== 'vertex' &&
+    load.value?.kind !== 'pressure',
+)
+
+function copyTarget() {
+  return { type: target.value.type, ids: [...target.value.ids] }
+}
+
+function supportFits(kind: SupportKind) {
+  const { type, ids } = target.value
+  return (
+    kind === 'fixed' ||
+    (type === 'face' && ids.length === 1) ||
+    (type === 'vertex' && ids.every((id) => id >= baseVertices()))
+  )
+}
+
+function chooseSupport(kind: SupportKind) {
+  if (support.value) p.updateSupport(support.value.id, { kind })
+  else p.addSupport(kind, copyTarget())
+}
+
+function chooseLoad(kind: LoadKind | undefined) {
+  if (!kind) return
+  if (load.value) p.updateLoad(load.value.id, { kind })
+  else p.addLoad(kind, copyTarget())
+}
+
+function remove() {
+  if (support.value) p.removeSupport(support.value.id)
+  else if (load.value) p.removeLoad(load.value.id)
+}
+
+const magnitude = computed(() => (force.value ? Math.hypot(...force.value.vector) : 0))
+const direction = computed(() =>
+  force.value && magnitude.value
+    ? force.value.vector.map((value) => value / magnitude.value)
+    : [0, 0, -1],
+)
+const axis = computed(() =>
+  direction.value.findIndex((value) => Math.abs(Math.abs(value) - 1) < 1e-9),
+)
+const normal = computed<Vector3 | null>(() => {
+  if (!p.part || target.value.type !== 'face') return null
+  const areas = faceAreas(p.part.mesh)
+  const sum: Vector3 = [0, 0, 0]
+  for (const id of target.value.ids)
+    for (let i = 0; i < 3; i++) sum[i] = sum[i]! - (areas[id]?.vector[i] ?? 0)
+  const usage = partToUsage(sum, p.rotation)
+  const length = Math.hypot(...usage)
+  return length ? (usage.map((value) => value / length) as Vector3) : null
+})
+const along = (vector: number[]) =>
+  vector.reduce((sum, value, i) => sum + value * direction.value[i]!, 0)
+const mode = ref<'axis' | 'normal' | 'custom'>('axis')
+watch(
+  () => p.openId,
+  () => {
+    mode.value =
+      axis.value >= 0
+        ? 'axis'
+        : normal.value && Math.abs(Math.abs(along(normal.value)) - 1) < 1e-9
+          ? 'normal'
+          : 'custom'
+  },
+  { immediate: true },
+)
+const flipped = computed(() =>
+  mode.value === 'normal'
+    ? along(normal.value ?? [0, 0, 0]) < 0
+    : mode.value === 'axis' && axis.value >= 0 && direction.value[axis.value]! < 0,
+)
+const directionText = computed(() => {
+  const i = axis.value
+  if (i < 0) return `(${direction.value.map(fmt).join(', ')})`
+  const down = direction.value[i]! < 0
+  return `${i === 2 ? (down ? '↓ ' : '↑ ') : ''}${down ? '−' : '+'}${'XYZ'[i]}`
+})
+
+function setVector(unitVector: number[], size = magnitude.value) {
+  if (force.value)
+    p.updateLoad(force.value.id, {
+      vector: unitVector.map((value) => value * size) as [number, number, number],
+    })
+}
+
+function pickAxis(i: number) {
+  const sign = flipped.value ? -1 : 1
+  mode.value = 'axis'
+  setVector([0, 1, 2].map((j) => (j === i ? sign : 0)))
+}
+
+function pickNormal() {
+  if (!normal.value) return
+  const sign = flipped.value ? -1 : 1
+  mode.value = 'normal'
+  setVector(normal.value.map((value) => value * sign))
+}
+
+function updateMagnitude(event: Event) {
+  const input = event.target as HTMLInputElement
+  const value = input.valueAsNumber
+  if (Number.isFinite(value) && value > 0) setVector(direction.value, value)
+  else input.value = String(magnitude.value)
+}
+
+function updateValue(pressure: Extract<Load, { kind: 'pressure' }>, event: Event) {
+  const input = event.target as HTMLInputElement
+  const value = input.valueAsNumber
+  if (Number.isFinite(value) && value > 0) p.updateLoad(pressure.id, { value })
+  else input.value = String(pressure.value)
+}
+
+function updateVector(axisIndex: number, event: Event) {
+  const input = event.target as HTMLInputElement
+  const value = input.valueAsNumber
+  if (!force.value) return
+  if (!Number.isFinite(value)) {
+    input.value = String(force.value.vector[axisIndex])
+    return
+  }
+  const vector = [...force.value.vector] as [number, number, number]
+  vector[axisIndex] = value
+  p.updateLoad(force.value.id, { vector })
+}
+
+const radiusItem = computed(() =>
+  target.value.type === 'face' ? undefined : (support.value ?? force.value),
+)
+const radiusMin = computed(() => (support.value ? 0 : 0.01))
+const diagonal = () => (p.part ? Math.hypot(...p.part.size) : 0)
+
+function radiusT(radius = 0) {
+  if (diagonal() <= 0 || !Number.isFinite(radius)) return radiusMin.value
+  return Math.min(1, Math.max(radiusMin.value, Math.sqrt(Math.max(0, radius) / diagonal())))
+}
+
+function setRadius(radius: number) {
+  const entry = radiusItem.value
+  if (!entry || !Number.isFinite(radius) || radius < 0 || (!support.value && radius <= 0))
+    return false
+  if ('unit' in entry) p.updateLoad(entry.id, { radius })
+  else p.updateSupport(entry.id, { radius })
+  return true
+}
+
+function updateRadius(event: Event) {
+  setRadius((event.target as HTMLInputElement).valueAsNumber ** 2 * diagonal())
+}
+
+function typeRadius(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (!setRadius(input.valueAsNumber)) input.value = String(radiusValue.value)
+}
+
+const radiusValue = computed(() => Math.round((radiusItem.value?.radius ?? 0) * 100) / 100)
+
+function escape(event: KeyboardEvent) {
+  if (event.key === 'Escape') p.closePick()
+}
+
+let returnFocus: Element | null = null
+onMounted(() => {
+  returnFocus = document.activeElement
+  root.value
+    ?.querySelector<HTMLElement>('button:not(.close), input')
+    ?.focus({ preventScroll: true })
+  window.addEventListener('keydown', escape)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', escape)
+  if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus()
+})
+</script>
+
+<template>
+  <div ref="root" class="pick" role="dialog" :aria-label="title">
+    <header>
+      <button
+        v-if="p.pick?.choice && !item"
+        type="button"
+        class="icon-btn"
+        aria-label="Back"
+        @click="p.pick.choice = null"
+      >
+        ‹
+      </button>
+      <b>{{ title }}</b>
+      <span v-if="p.pick?.choice" :class="p.pick.choice">
+        · {{ p.pick.choice === 'support' ? 'Support' : 'Load' }}
+      </span>
+      <button type="button" class="icon-btn close" aria-label="Close" @click="p.closePick()">
+        ×
+      </button>
+    </header>
+
+    <div v-if="!p.pick?.choice" class="first">
+      <button type="button" class="choice support" @click="p.pick!.choice = 'support'">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3 8 11h8zM8 11l-2 4M12 11l-2 4M16 11l-2 4" />
+        </svg>
+        <b>Support</b>
+        <small>Holds the part</small>
+      </button>
+      <button type="button" class="choice load" @click="p.pick!.choice = 'load'">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15M6 13l6 6 6-6" /></svg>
+        <b>Load</b>
+        <small>Pushes or pulls</small>
+      </button>
+    </div>
+
+    <div v-else-if="p.pick.choice === 'support'" class="group cards" role="group" aria-label="Kind">
+      <button
+        v-for="[kind, label] in supportKinds"
+        :key="kind"
+        type="button"
+        class="card"
+        :class="kind === 'fixed' ? 'fixed' : 'resting'"
+        :aria-pressed="support?.kind === kind"
+        :disabled="!supportFits(kind)"
+        :title="supportFits(kind) ? undefined : RESTING_REASON"
+        @click="chooseSupport(kind)"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path v-if="kind === 'fixed'" d="M12 3 8 11h8zM8 11l-2 4M12 11l-2 4M16 11l-2 4" />
+          <template v-else>
+            <path :d="kind === 'lift' ? 'M12 5 8 13h8z' : 'M12 3 8 11h8z'" />
+            <circle cx="10" :cy="kind === 'lift' ? 15 : 13" r="2" />
+            <circle cx="14" :cy="kind === 'lift' ? 15 : 13" r="2" />
+            <path v-if="kind === 'lift'" d="M12 18v5M10 21l2 2 2-2" />
+          </template>
+        </svg>
+        <span>
+          <b>{{ label }}</b>
+          <small>{{ supportLines[kind] }}</small>
+        </span>
+      </button>
+      <small v-if="!supportFits('rests')" class="reason">{{ RESTING_REASON }}</small>
+    </div>
+
+    <template v-else>
+      <div class="group">
+        <SegmentedControl
+          :model-value="load?.kind"
+          :options="loadKinds"
+          :disabled="{ pressure: target.type === 'face' ? '' : 'Pressure needs a face.' }"
+          label="Load kind"
+          class="wide"
+          @update:model-value="chooseLoad"
+        />
+        <small v-if="target.type !== 'face'" class="reason">Pressure needs a face.</small>
+      </div>
+      <template v-if="force">
+        <div class="row">
+          <label class="help" for="pick-value">Value</label>
+          <input
+            id="pick-value"
+            :value="magnitude"
+            type="number"
+            min="0"
+            step="any"
+            :aria-label="`Force in ${force.unit}`"
+            @change="updateMagnitude"
+          />
+          <SegmentedControl
+            :model-value="force.unit"
+            :options="forceUnits"
+            label="Force unit"
+            @update:model-value="p.updateLoad(force.id, { unit: $event })"
+          />
+          <small class="help">
+            = {{ fmt(force.unit === 'N' ? magnitude / 9.81 : magnitude * 9.81) }}
+            {{ force.unit === 'N' ? 'kg' : 'N' }}
+          </small>
+        </div>
+        <div class="group">
+          <span class="help">Direction <b>{{ directionText }}</b></span>
+          <div class="directions" role="group" aria-label="Direction">
+            <button
+              v-for="(name, i) in ['+X', '+Y', '+Z']"
+              :key="name"
+              type="button"
+              :aria-pressed="mode === 'axis' && axis === i"
+              @click="pickAxis(i)"
+            >
+              {{ name }}
+            </button>
+            <button
+              type="button"
+              :aria-pressed="mode === 'normal'"
+              :disabled="!normal"
+              :title="normal ? undefined : 'Normal needs a face.'"
+              @click="pickNormal"
+            >
+              ⊥ Normal
+            </button>
+            <button
+              type="button"
+              :aria-pressed="flipped"
+              @click="setVector(direction.map((value) => -value))"
+            >
+              ⇅ Flip
+            </button>
+            <button
+              type="button"
+              class="custom"
+              :aria-pressed="mode === 'custom'"
+              @click="mode = 'custom'"
+            >
+              Custom X, Y, Z
+            </button>
+          </div>
+          <small v-if="!normal" class="reason">Normal needs a face.</small>
+          <div v-if="mode === 'custom'" class="vectors">
+            <label v-for="(component, i) in force.vector" :key="i" class="vector">
+              {{ 'XYZ'[i] }}
+              <input
+                :value="component"
+                type="number"
+                step="any"
+                :aria-label="`Force ${'XYZ'[i]} in ${force.unit}`"
+                @change="updateVector(i, $event)"
+              />
+            </label>
+          </div>
+        </div>
+      </template>
+      <div v-else-if="load?.kind === 'pressure'" class="row">
+        <label class="help" for="pick-value">Value</label>
+        <input
+          id="pick-value"
+          :value="load.value"
+          type="number"
+          min="0"
+          :aria-label="`Pressure in ${load.unit}`"
+          @change="updateValue(load, $event)"
+        />
+        <SegmentedControl
+          :model-value="load.unit"
+          :options="pressureUnits"
+          label="Pressure unit"
+          @update:model-value="p.updateLoad(load.id, { unit: $event })"
+        />
+        <SegmentedControl
+          :model-value="load.sense"
+          :options="pressureSenses"
+          label="Push or pull"
+          @update:model-value="p.updateLoad(load.id, { sense: $event })"
+        />
+      </div>
+    </template>
+
+    <div v-if="radiusItem" class="row">
+      <label class="help" for="pick-radius">Radius</label>
+      <input
+        id="pick-radius"
+        class="radius"
+        :value="radiusValue"
+        type="number"
+        :min="support ? 0 : 0.01"
+        step="any"
+        @change="typeRadius"
+      />
+      <span class="help">{{ p.unit }}</span>
+      <input
+        :value="radiusT(radiusItem.radius)"
+        type="range"
+        :min="radiusMin"
+        max="1"
+        step="0.01"
+        aria-label="Radius slider"
+        @input="updateRadius"
+      />
+    </div>
+
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+    <button v-if="showPoint" type="button" class="link" @click="p.addPoint(p.pick!.point!)">
+      ◎ Use only the clicked point
+    </button>
+    <button
+      type="button"
+      class="link add-more"
+      :aria-pressed="p.pick?.addMore"
+      @click="p.pick!.addMore = !p.pick!.addMore"
+    >
+      Add more
+    </button>
+
+    <footer>
+      <template v-if="item">
+        <button type="button" class="link danger" @click="remove">Delete</button>
+        <button type="button" class="btn small" @click="p.closePick()">Done</button>
+      </template>
+      <button v-else type="button" class="btn ghost small" @click="p.closePick()">Cancel</button>
+    </footer>
+  </div>
+</template>
+
+<style scoped>
+.pick {
+  position: absolute;
+  z-index: 10;
+  left: var(--x, 16px);
+  top: var(--y, 16px);
+  display: grid;
+  gap: 12px;
+  width: 296px;
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
+  padding: 14px 14px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 10px 30px rgb(24 33 43 / 14%);
+  font-size: 13px;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+header .close {
+  margin-left: auto;
+}
+.icon-btn {
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+header .support {
+  color: #157a52;
+  font-weight: 600;
+}
+header .load {
+  color: var(--filament);
+  font-weight: 600;
+}
+svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.first {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 12px;
+  border: 1px solid;
+  border-radius: 10px;
+  text-align: left;
+  font-size: 15px;
+}
+.choice small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+}
+.choice.support {
+  border-color: #9fd8bf;
+  background: #effaf5;
+  color: #157a52;
+}
+.choice.load {
+  border-color: #b9c6f5;
+  background: var(--filament-tint);
+  color: var(--filament);
+}
+.group {
+  display: grid;
+  gap: 6px;
+}
+.card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  text-align: left;
+}
+.card span {
+  display: grid;
+}
+.card small {
+  color: var(--muted);
+}
+.card svg {
+  box-sizing: content-box;
+  padding: 4px;
+  border-radius: 6px;
+}
+.card.fixed svg {
+  color: #1e9e6a;
+  background: #effaf5;
+}
+.card.resting svg {
+  color: #e3a81b;
+  background: #fdf6e3;
+}
+.card.fixed[aria-pressed='true'] {
+  border: 2px solid #1e9e6a;
+  background: #effaf5;
+}
+.card.resting[aria-pressed='true'] {
+  border: 2px solid #e3a81b;
+  background: #fdf6e3;
+}
+.card:disabled {
+  opacity: 0.45;
+}
+.wide {
+  display: flex;
+}
+.wide :deep(button) {
+  flex: 1;
+}
+.seg :deep(button:disabled) {
+  opacity: 0.45;
+}
+.row input[type='number'] {
+  width: 9ch;
+}
+.row input[type='range'] {
+  flex: 1;
+  min-width: 80px;
+}
+.directions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.directions button {
+  padding: 8px 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+}
+.directions button[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+.directions button:disabled {
+  border-style: dashed;
+  color: var(--muted);
+}
+.directions .custom {
+  grid-column: span 3;
+}
+.vectors {
+  display: flex;
+  gap: 6px;
+}
+.vector {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+.vector input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+}
+.reason {
+  display: none;
+  color: var(--muted);
+}
+.link {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--filament);
+  font-size: 13px;
+}
+.add-more {
+  display: none;
+}
+.add-more[aria-pressed='true'] {
+  font-weight: 700;
+}
+.error {
+  margin: 0;
+}
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 1px solid var(--soft);
+}
+footer .btn.ghost {
+  margin-left: auto;
+}
+.danger {
+  color: var(--fail);
+}
+@media (pointer: coarse) {
+  .reason,
+  .add-more {
+    display: block;
+  }
+}
+@media (max-width: 959.98px) {
+  .pick {
+    position: fixed;
+    z-index: 40;
+    inset: auto 0 0;
+    width: auto;
+    max-height: 56dvh;
+    padding: 20px 16px max(16px, env(safe-area-inset-bottom));
+    border: 0;
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -12px 30px rgb(24 33 43 / 18%);
+    font-size: 15px;
+  }
+  .pick::before {
+    position: absolute;
+    top: 8px;
+    left: calc(50% - 18px);
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line);
+    content: '';
+  }
+}
+</style>
