@@ -1020,7 +1020,15 @@ pub fn layered_mesh(
     };
     #[cfg(not(target_arch = "wasm32"))]
     let surface_started = std::time::Instant::now();
-    let mut size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
+    let mut size = SizeField::new(
+        geometry,
+        &bvh,
+        h_global,
+        params.k_curv,
+        true,
+        params.g,
+        results,
+    );
     if let Some((gap, position)) = size.narrow_gap {
         return Err(FeatureError::NarrowGap {
             gap,

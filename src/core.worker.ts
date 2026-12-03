@@ -1,5 +1,5 @@
 import type { BucklingResult, Part, Solution } from '@wasm'
-import type { BucklingData, MeshConstraints, SolutionData, SolveInput } from './core'
+import type { BucklingData, MeshOptions, SolutionData, SolveInput } from './core'
 import { toMesh, toVolumeMesh } from './mesh'
 import { loadCore } from './parallel'
 
@@ -38,8 +38,8 @@ type PlasticSolution = Solution & {
 type Request = (
   | { type: 'load'; bytes: Uint8Array }
   | { type: 'simplify'; size: number }
-  | ({ type: 'mesh'; wallThickness: number; infill: number } & MeshConstraints)
-  | ({ type: 'refine'; wallThickness: number; infill: number } & MeshConstraints)
+  | ({ type: 'mesh'; wallThickness: number; infill: number } & MeshOptions)
+  | ({ type: 'refine'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
 ) & { id: number }
@@ -103,6 +103,7 @@ async function handle(request: Request) {
               progress,
               request.points,
               request.zones,
+              request.followCurvature,
             )
           : currentPart.refine(
               request.wallThickness,
@@ -110,6 +111,7 @@ async function handle(request: Request) {
               progress,
               request.points,
               request.zones,
+              request.followCurvature,
             )
       return { volumeMesh: toVolumeMesh(mesh) }
     }

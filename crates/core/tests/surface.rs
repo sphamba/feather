@@ -131,7 +131,15 @@ fn run(name: &str, bytes: &[u8], volume_limit: f64, angle_limit: Option<f64>) {
         }
     }
     let h_global = dist(lo, hi) / 4.0;
-    let size = SizeField::new(&geometry, &bvh, h_global, params.k_curv, params.g, None);
+    let size = SizeField::new(
+        &geometry,
+        &bvh,
+        h_global,
+        params.k_curv,
+        true,
+        params.g,
+        None,
+    );
     let (nodes, segments) = delaunay_feature_nodes(
         &geometry,
         |p| size.at(p),

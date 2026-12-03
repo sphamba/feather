@@ -98,7 +98,7 @@ fn cap_to_cap_cylinder_refinement_covers_the_middle() {
     let diagonal = 10.0_f64.hypot(10.0).hypot(100.0);
     let h_global = diagonal / 4.0;
     let side = 5.0 * (PI / 64.0).cos();
-    let size = SizeField::new(&geometry, &bvh, h_global, 0.5, 1.5, None);
+    let size = SizeField::new(&geometry, &bvh, h_global, 0.5, true, 1.5, None);
 
     let started = Instant::now();
     let tet4 = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();

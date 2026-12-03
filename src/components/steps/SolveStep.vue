@@ -20,6 +20,11 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
   <div class="field" :aria-busy="p.meshing">
     <span class="label">Volume mesh</span>
     <p class="help">Make a solid mesh for the simulation.</p>
+    <label class="mesh-lines">
+      <input v-model="p.followCurvature" type="checkbox" :disabled="p.meshing" />
+      Fine mesh on curved surfaces
+    </label>
+    <p class="help">Adds nodes on small fillets and curves (meshes without walls).</p>
     <button
       class="btn ghost mesh"
       :disabled="!p.part || p.meshing || p.solve.running"

@@ -21,7 +21,9 @@ fn parallel_phase_times() {
             feather_core::solver::pcg::reset_kernel_timing();
             let started = Instant::now();
             let mut part = load_stl(bytes).unwrap();
-            let mut mesh = part.mesh(Some(1.2), Some(0.2), None, None, None).unwrap();
+            let mut mesh = part
+                .mesh(Some(1.2), Some(0.2), None, None, None, None)
+                .unwrap();
             let mut meshed = started.elapsed();
             let rounds: usize =
                 std::env::var("FEATHER_ROUNDS").map_or(2, |value| value.parse().unwrap());
@@ -29,7 +31,9 @@ fn parallel_phase_times() {
             for round in 0..=rounds {
                 if round > 0 {
                     let refining = Instant::now();
-                    mesh = part.refine(Some(1.2), Some(0.2), None, None, None).unwrap();
+                    mesh = part
+                        .refine(Some(1.2), Some(0.2), None, None, None, None)
+                        .unwrap();
                     meshed += refining.elapsed();
                 }
                 eprintln!(

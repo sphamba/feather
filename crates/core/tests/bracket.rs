@@ -68,7 +68,16 @@ fn bracket_case() -> BracketCase {
     let mut force = [0.0; 3];
     force[axis] = 10.0;
 
-    let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
+    let linear = mesh(
+        &geometry,
+        &Params {
+            follow_curvature: true,
+            ..Params::default()
+        },
+        None,
+        &mut |_, _| {},
+    )
+    .unwrap();
     let bvh = Bvh::new(&geometry.mesh);
     let fe = tet10(&linear, &geometry, &bvh);
     BracketCase {

@@ -303,7 +303,16 @@ fn check_mesh(name: &str, geometry: &Geometry, linear: &TetMesh, mixed: &LayerMe
 fn run_asset(name: &str, bytes: &[u8], thickness: f64) -> (Geometry, LayerMesh) {
     let geometry = Geometry::from_mesh(parse(bytes).unwrap());
     let start = Instant::now();
-    let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
+    let linear = mesh(
+        &geometry,
+        &Params {
+            follow_curvature: true,
+            ..Params::default()
+        },
+        None,
+        &mut |_, _| {},
+    )
+    .unwrap();
     let meshing = start.elapsed();
     let start = Instant::now();
     let mixed = layered_mesh(
@@ -365,8 +374,16 @@ fn app_assets_targets() {
             (f64::INFINITY, f64::INFINITY, 0.0, 0);
         let mixed = loop {
             let start = Instant::now();
-            mesh(&geometry, &Params::default(), None, &mut |_, _| {})
-                .unwrap_or_else(|error| panic!("{name} tets at default settings: {error}"));
+            mesh(
+                &geometry,
+                &Params {
+                    follow_curvature: true,
+                    ..Params::default()
+                },
+                None,
+                &mut |_, _| {},
+            )
+            .unwrap_or_else(|error| panic!("{name} tets at default settings: {error}"));
             let middle = Instant::now();
             let mixed = layered_mesh(
                 &geometry,
@@ -642,7 +659,16 @@ fn thin_rib_is_fully_raw() {
         triangles,
     });
     let start = Instant::now();
-    let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
+    let linear = mesh(
+        &geometry,
+        &Params {
+            follow_curvature: true,
+            ..Params::default()
+        },
+        None,
+        &mut |_, _| {},
+    )
+    .unwrap();
     let mixed = layered_mesh(&geometry, &Params::default(), None, 0.4, &mut |_, _| {})
         .expect("thin rib layer");
     eprintln!(
@@ -794,7 +820,16 @@ fn small_convex_fillets_give_a_valid_wall() {
         vertices,
         triangles,
     });
-    let linear = mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
+    let linear = mesh(
+        &geometry,
+        &Params {
+            follow_curvature: true,
+            ..Params::default()
+        },
+        None,
+        &mut |_, _| {},
+    )
+    .unwrap();
     let mixed = layered_mesh(
         &geometry,
         &Params::default(),

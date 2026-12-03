@@ -305,6 +305,7 @@ fn free_tip_size_retains_source_sampling() {
         &Bvh::new(&geometry.mesh),
         diagonal(&geometry) / 4.0,
         0.5,
+        true,
         1.5,
         None,
     );

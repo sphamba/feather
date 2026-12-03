@@ -366,7 +366,14 @@ fn run_delaunay_with_params(name: &str, bytes: &[u8], params: Params) -> (Geomet
 }
 
 fn run_delaunay(name: &str, bytes: &[u8]) -> (Geometry, TetMesh) {
-    run_delaunay_with_params(name, bytes, Params::default())
+    run_delaunay_with_params(
+        name,
+        bytes,
+        Params {
+            follow_curvature: true,
+            ..Params::default()
+        },
+    )
 }
 
 fn mesh_fingerprint(mesh: &TetMesh) -> u64 {
@@ -618,7 +625,15 @@ fn release_mesh_stage_benchmark() {
         } else {
             diagonal / 4.0
         };
-        let size = SizeField::new(&geometry, &bvh, h_global, params.k_curv, params.g, None);
+        let size = SizeField::new(
+            &geometry,
+            &bvh,
+            h_global,
+            params.k_curv,
+            true,
+            params.g,
+            None,
+        );
         stages.push(("size_field_global_bvh_setup", stage_start.elapsed(), 0));
 
         let stage_start = Instant::now();

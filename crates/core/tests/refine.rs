@@ -192,7 +192,15 @@ fn run(name: &str, bytes: &[u8]) {
     )
     .sqrt()
         / 4.0;
-    let size = SizeField::new(&geometry, &bvh, h_global, params.k_curv, params.g, None);
+    let size = SizeField::new(
+        &geometry,
+        &bvh,
+        h_global,
+        params.k_curv,
+        true,
+        params.g,
+        None,
+    );
     let (nodes, segments) = delaunay_feature_nodes(
         &geometry,
         |p| size.at(p),
@@ -464,6 +472,7 @@ fn zz_bracket_refinement_is_local_and_converges() {
     force[axis] = 10.0;
     let params = Params {
         h_global: diagonal(&geometry),
+        follow_curvature: true,
         ..Params::default()
     };
     let bvh = Bvh::new(&geometry.mesh);

@@ -107,6 +107,18 @@ it('includes large rotations in large strain and disables the rotation switch', 
   )
 })
 
+it('leaves the fine mesh on curved surfaces off by default', async () => {
+  const { p, host } = mountSolveStep()
+  const box = [...host.querySelectorAll('label')]
+    .find((label) => label.textContent?.includes('Fine mesh on curved surfaces'))!
+    .querySelector('input')!
+
+  expect(box.checked).toBe(false)
+  box.click()
+  await nextTick()
+  expect(p.followCurvature).toBe(true)
+})
+
 it('labels tetrahedra, prisms and pyramids in the volume mesh', async () => {
   const { p, host } = mountSolveStep()
   p.volumeMesh = {

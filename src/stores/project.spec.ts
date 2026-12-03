@@ -37,6 +37,7 @@ const core = vi.hoisted(() => ({
         wallThickness?: number,
         infill?: number,
         constraints?: MeshConstraints,
+        followCurvature?: boolean,
       ) => Promise<GeneratedMesh>
     >(),
   refinePart:
@@ -46,6 +47,7 @@ const core = vi.hoisted(() => ({
         wallThickness?: number,
         infill?: number,
         constraints?: MeshConstraints,
+        followCurvature?: boolean,
       ) => Promise<GeneratedMesh>
     >(),
   simplifyPart: vi.fn<(size: number) => Promise<PartMesh>>(),
@@ -298,6 +300,22 @@ it('remeshes after wall count and line width changes', async () => {
   await p.runSolve()
   expect(core.meshPart).toHaveBeenCalledTimes(3)
   expect(core.meshPart.mock.calls[2]!.slice(1, 3)).toEqual([2, 0.2])
+})
+
+it('passes the curved surface option to meshing and refinement and remeshes after a change', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  expect(p.followCurvature).toBe(false)
+  expect(core.meshPart.mock.calls[0]![4]).toBe(false)
+
+  p.followCurvature = true
+  await nextTick()
+  expect(p.volumeMesh).toBeNull()
+  await p.runSolve()
+  expect(core.meshPart.mock.calls[1]![4]).toBe(true)
+  core.refinePart.mockResolvedValue(generatedMesh())
+  await p.refine()
+  expect(core.refinePart.mock.calls[0]![4]).toBe(true)
 })
 
 it('scales wall thickness to file units for meshing and refinement', async () => {

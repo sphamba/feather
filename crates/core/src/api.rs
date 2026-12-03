@@ -683,8 +683,12 @@ impl Part {
         callback: Option<MeshProgress>,
         points: Option<Vec<f64>>,
         zones: Option<Vec<f64>>,
+        follow_curvature: Option<bool>,
     ) -> Result<VolumeMesh, JsError> {
-        let params = self.mesh_params(points, zones)?;
+        let params = mesh::Params {
+            follow_curvature: follow_curvature.unwrap_or(false),
+            ..self.mesh_params(points, zones)?
+        };
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
         if !wall_thickness.is_finite() || wall_thickness < 0.0 {
@@ -734,8 +738,12 @@ impl Part {
         callback: Option<MeshProgress>,
         points: Option<Vec<f64>>,
         zones: Option<Vec<f64>>,
+        follow_curvature: Option<bool>,
     ) -> Result<VolumeMesh, JsError> {
-        let params = self.mesh_params(points, zones)?;
+        let params = mesh::Params {
+            follow_curvature: follow_curvature.unwrap_or(false),
+            ..self.mesh_params(points, zones)?
+        };
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
         if !wall_thickness.is_finite() || wall_thickness < 0.0 {
@@ -959,7 +967,14 @@ impl Part {
         let large_rotation = large_rotation.unwrap_or(false);
         let large_strain = large_strain.unwrap_or(false);
         let generated = if self.fe.is_none() {
-            Some(self.mesh(Some(wall_thickness / scale), Some(infill), None, None, None)?)
+            Some(self.mesh(
+                Some(wall_thickness / scale),
+                Some(infill),
+                None,
+                None,
+                None,
+                None,
+            )?)
         } else {
             None
         };

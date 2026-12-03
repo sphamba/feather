@@ -1094,7 +1094,7 @@ fn collapse_round(geometry: &Geometry, size: f64) -> Option<(Mesh, bool)> {
     changed.then(|| (compact(mesh), false))
 }
 
-fn root(parent: &mut [u32], mut i: u32) -> u32 {
+pub(crate) fn root(parent: &mut [u32], mut i: u32) -> u32 {
     while parent[i as usize] != i {
         parent[i as usize] = parent[parent[i as usize] as usize];
         i = parent[i as usize];
@@ -1102,7 +1102,7 @@ fn root(parent: &mut [u32], mut i: u32) -> u32 {
     i
 }
 
-fn merge(parent: &mut [u32], a: u32, b: u32) {
+pub(crate) fn merge(parent: &mut [u32], a: u32, b: u32) {
     let (a, b) = (root(parent, a), root(parent, b));
     if a != b {
         parent[b as usize] = a;

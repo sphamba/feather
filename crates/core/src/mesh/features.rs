@@ -128,13 +128,30 @@ pub fn delaunay_feature_nodes(
     h: impl Fn(Point) -> f64,
     theta_max: f64,
 ) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
-    feature_nodes_impl(geometry, h, theta_max, 2)
+    feature_nodes_impl(geometry, h, |turn, _| turn / theta_max, 2)
+}
+
+/// Same as `delaunay_feature_nodes` with a chord sag of at most `sag` when it gives fewer nodes than
+/// the turn limit. A turn τ over a length ℓ has radius ℓ/τ and adds ℓ/sqrt(8·sag·ℓ/τ) to m(s), so an
+/// arc of radius R and turn φ gets φ·sqrt(R/(8·sag)) segments, below one when its full sag is below `sag`.
+pub fn sag_feature_nodes(
+    geometry: &Geometry,
+    h: impl Fn(Point) -> f64,
+    theta_max: f64,
+    sag: f64,
+) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
+    feature_nodes_impl(
+        geometry,
+        h,
+        |turn, length| (turn * length / (8.0 * sag)).sqrt().min(turn / theta_max),
+        2,
+    )
 }
 
 fn feature_nodes_impl(
     geometry: &Geometry,
     h: impl Fn(Point) -> f64,
-    theta_max: f64,
+    bend: impl Fn(f64, f64) -> f64,
     min_open_segments: usize,
 ) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
     let pos = |i: u32| geometry.mesh.vertices[i as usize];
@@ -195,7 +212,13 @@ fn feature_nodes_impl(
                 before[i] =
                     after[i - 1] + dist(pts[i - 1], pts[i]) / h(lerp(pts[i - 1], pts[i], 0.5));
             }
-            after[i] = before[i] + tau[i] / theta_max;
+            let length = if tau[i] > 0.0 {
+                let previous = if i > 0 { i - 1 } else { k - 2 };
+                (dist(pts[previous], pts[i]) + dist(pts[i], pts[i + 1])) / 2.0
+            } else {
+                0.0
+            };
+            after[i] = before[i] + bend(tau[i], length);
         }
         let total = after[k - 1];
         let n = (if closed { 3 } else { min_open_segments }).max((total - 1e-9).ceil() as usize);

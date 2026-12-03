@@ -84,6 +84,9 @@ pub struct Params {
     pub max_steiner_factor: usize,
     pub max_refine_points: usize,
     pub constraints: Constraints,
+    /// Limits the size on curved surfaces to the radius * `k_curv` and the turn between feature
+    /// segments to `delaunay_theta_max`. Else one chord sag limit from the part volume applies.
+    pub follow_curvature: bool,
 }
 
 /// Support and load targets that the surface mesh follows.
@@ -118,6 +121,7 @@ impl Default for Params {
             max_steiner_factor: 4,
             max_refine_points: 200_000,
             constraints: Constraints::default(),
+            follow_curvature: false,
         }
     }
 }

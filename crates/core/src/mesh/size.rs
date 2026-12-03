@@ -4,6 +4,7 @@ use std::collections::BinaryHeap;
 use super::Point;
 use crate::geometry::bodies;
 use crate::geometry::bvh::{Bvh, local_thickness};
+use crate::geometry::simplify::{merge, root};
 use crate::geometry::{
     FACE_ANGLE_DEG, Geometry, cross, dot, edge_triangles, sub, triangle_normals,
 };
@@ -30,7 +31,13 @@ pub struct SizeField {
     pub narrow_gap: Option<(f64, Point)>,
     /// Surface samples whose gap to an opposite wall is below their size, with the gap.
     pub gaps: Vec<(Point, f64)>,
+    /// Chord sag limit δ, so that the total volume error Σ area·min(full sag, δ) is ε·V.
+    /// Infinite when the size follows the curvature radius.
+    pub sag: f64,
 }
+
+/// Volume tolerance ε of the chord sag.
+pub const SAG_VOLUME: f64 = 0.01;
 
 impl Grid {
     fn new(
@@ -122,7 +129,10 @@ impl Grid {
 }
 
 impl SizeField {
-    /// h(x) = max(h_min, min(h_global, thickness, curvature radius * k_curv)), min with results(x), gradient-limited with ratio g (h(y) <= h(x) + (g-1)|y-x|).
+    /// h(x) = max(h_min, min(h_global, thickness, curvature limit)), min with results(x), gradient-limited with ratio g (h(y) <= h(x) + (g-1)|y-x|).
+    /// The curvature limit is the radius R * k_curv. Without `k_curv` it is the chord sag limit
+    /// sqrt(8·R·sag), and no limit on a curved region whose full sag R·(1 - cos(φ/2)) over its
+    /// turn φ is at most `sag`. Flat faces and free regions use only their full sag of the budget.
     /// Each body has its own grid, so a body does not change the size of another body across a gap.
     /// The gap to an opposite wall does not change the size. It only sets `narrow_gap` and `gaps`.
     /// The first mesh and result-driven meshing both use twice the thickness.
@@ -131,6 +141,7 @@ impl SizeField {
         bvh: &Bvh,
         h_global: f64,
         k_curv: f64,
+        follow_curvature: bool,
         g: f64,
         results: Option<&dyn Fn(Point) -> f64>,
     ) -> Self {
@@ -183,6 +194,7 @@ impl SizeField {
             let [a, b, c] = mesh.triangles[t as usize].map(p);
             dot(cross(sub(b, a), sub(c, a)), cross(sub(b, a), sub(c, a))).sqrt()
         };
+        let mut links = Vec::new();
         for (&(a, b), tris) in &edge_triangles(&mesh.triangles) {
             let &[t0, t1] = &tris[..] else { continue };
             let alignment = dot(normals[t0 as usize], normals[t1 as usize]);
@@ -199,7 +211,85 @@ impl SizeField {
                     curvature[t as usize] = curvature[t as usize].min(radius);
                 }
             }
+            links.push((t0, t1));
         }
+        let (limit, sag): (Vec<f64>, f64) = if follow_curvature {
+            (
+                curvature.iter().map(|radius| radius * k_curv).collect(),
+                f64::INFINITY,
+            )
+        } else {
+            // Regions of similar radius, with the turn from the normal farthest from the first one.
+            let n = mesh.triangles.len();
+            let mut parent: Vec<u32> = (0..n as u32).collect();
+            for &(t0, t1) in &links {
+                let (r0, r1) = (curvature[t0 as usize], curvature[t1 as usize]);
+                if r0.max(r1) <= 2.0 * r0.min(r1) {
+                    merge(&mut parent, t0, t1);
+                }
+            }
+            let region: Vec<usize> = (0..n as u32)
+                .map(|t| root(&mut parent, t) as usize)
+                .collect();
+            let (mut first, mut far) = (vec![usize::MAX; n], vec![usize::MAX; n]);
+            for (t, &r) in region.iter().enumerate() {
+                if first[r] == usize::MAX {
+                    (first[r], far[r]) = (t, t);
+                } else if dot(normals[t], normals[first[r]])
+                    < dot(normals[far[r]], normals[first[r]])
+                {
+                    far[r] = t;
+                }
+            }
+            let mut turn = vec![0.0_f64; n];
+            for (t, &r) in region.iter().enumerate() {
+                turn[r] = turn[r].max(dot(normals[t], normals[far[r]]).clamp(-1.0, 1.0).acos());
+            }
+            let full: Vec<f64> = (0..n)
+                .map(|t| {
+                    if curvature[t].is_finite() {
+                        curvature[t] * (1.0 - (turn[region[t]] / 2.0).cos())
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            // Triangles in increasing full sag stay free while the rest of the budget ε·V,
+            // shared over the area that is not free, gives a larger sag.
+            let volume: f64 = mesh
+                .triangles
+                .iter()
+                .map(|tri| {
+                    let [a, b, c] = tri.map(p);
+                    dot(a, cross(b, c)) / 6.0
+                })
+                .sum();
+            let mut order: Vec<usize> = (0..n).collect();
+            order.sort_by(|&a, &b| full[a].total_cmp(&full[b]));
+            let (mut budget, mut rest) = (
+                SAG_VOLUME * volume.abs(),
+                (0..n as u32).map(area2).sum::<f64>() / 2.0,
+            );
+            let mut sag = f64::INFINITY;
+            for t in order {
+                if full[t] * rest > budget {
+                    sag = budget / rest;
+                    break;
+                }
+                let area = area2(t as u32) / 2.0;
+                (budget, rest) = (budget - area * full[t], rest - area);
+            }
+            let limit = (0..n)
+                .map(|t| {
+                    if full[t] <= sag {
+                        f64::INFINITY
+                    } else {
+                        (8.0 * curvature[t] * sag).sqrt().max(curvature[t] * k_curv)
+                    }
+                })
+                .collect();
+            (limit, sag)
+        };
         let h_min = dot(ext, ext).sqrt() / 1000.0;
         let mut field = SizeField {
             grids,
@@ -208,6 +298,7 @@ impl SizeField {
             h_min,
             narrow_gap: None,
             gaps: Vec::new(),
+            sag,
         };
         let mut feature_ends = vec![0_usize; mesh.vertices.len()];
         let mut same_face_ends = vec![0_usize; mesh.vertices.len()];
@@ -272,7 +363,7 @@ impl SizeField {
                     } else {
                         f64::INFINITY
                     }
-                    .min(field.curvature[t] * k_curv);
+                    .min(limit[t]);
                     let gap = bvh
                         .ray(mesh, q, normals[t])
                         .filter(|&(_, hit)| {

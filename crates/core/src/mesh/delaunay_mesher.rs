@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::features::{FeatureError, check, delaunay_feature_nodes};
+use super::features::{FeatureError, check, delaunay_feature_nodes, sag_feature_nodes};
 use super::imprint::{Imprint, imprint};
 use super::size::SizeField;
 use super::{
@@ -96,7 +96,15 @@ pub fn mesh(
         ext.iter().map(|x| x * x).sum::<f64>().sqrt() / 4.0
     };
 
-    let mut size = SizeField::new(geometry, &bvh, h_global, params.k_curv, params.g, results);
+    let mut size = SizeField::new(
+        geometry,
+        &bvh,
+        h_global,
+        params.k_curv,
+        params.follow_curvature,
+        params.g,
+        results,
+    );
     if let Some((gap, position)) = size.narrow_gap {
         return Err(FeatureError::NarrowGap {
             gap,
@@ -121,11 +129,20 @@ pub fn mesh(
     let attempt = |size: &SizeField,
                    progress: &mut dyn FnMut(&str, u32)|
      -> Result<(TetMesh, bool), FeatureError> {
-        let (feature_nodes, feature_segments) = delaunay_feature_nodes(
-            geometry,
-            |p| size.at(p),
-            params.delaunay_theta_max.to_radians(),
-        );
+        let (feature_nodes, feature_segments) = if params.follow_curvature {
+            delaunay_feature_nodes(
+                geometry,
+                |p| size.at(p),
+                params.delaunay_theta_max.to_radians(),
+            )
+        } else {
+            sag_feature_nodes(
+                geometry,
+                |p| size.at(p),
+                params.delaunay_theta_max.to_radians(),
+                size.sag,
+            )
+        };
         progress("feature nodes", 0);
         let surface = surface::remesh(
             geometry,

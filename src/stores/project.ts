@@ -947,6 +947,7 @@ export const useProjectStore = defineStore('project', () => {
   const infill = ref(20)
   const coreStrength = computed(() => infillStrength(infill.value / 100, active.infillExponent))
   const walls = ref(3)
+  const followCurvature = ref(false)
   const lineWidth = ref(0.4)
 
   const supports = ref<Support[]>([])
@@ -1294,6 +1295,7 @@ export const useProjectStore = defineStore('project', () => {
         fileWallThickness.value,
         infill.value / 100,
         constraints.value,
+        followCurvature.value,
       )
       if (id !== meshId) return
       volumeMesh.value = markRaw(mesh)
@@ -1747,6 +1749,7 @@ export const useProjectStore = defineStore('project', () => {
         fileWallThickness.value,
         infill.value / 100,
         constraints.value,
+        followCurvature.value,
       )
       if (id !== meshId) return
       meshProgress.value = 1
@@ -1852,6 +1855,8 @@ export const useProjectStore = defineStore('project', () => {
     { flush: 'sync' },
   )
 
+  watch(followCurvature, clearVolumeMesh, { flush: 'sync' })
+
   watch(
     infill,
     (value, previous) => {
@@ -1907,6 +1912,7 @@ export const useProjectStore = defineStore('project', () => {
     printDirection,
     infill,
     walls,
+    followCurvature,
     lineWidth,
     strengthXY,
     strengthZ,

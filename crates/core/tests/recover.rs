@@ -110,7 +110,15 @@ fn run_geometry_with_enclosure(name: &str, geometry: Geometry, enclosure: f64) {
     )
     .sqrt()
         / 4.0;
-    let size = SizeField::new(&geometry, &bvh, h_global, params.k_curv, params.g, None);
+    let size = SizeField::new(
+        &geometry,
+        &bvh,
+        h_global,
+        params.k_curv,
+        true,
+        params.g,
+        None,
+    );
     let (nodes, segments) = delaunay_feature_nodes(
         &geometry,
         |p| size.at(p),
@@ -295,7 +303,15 @@ fn fused_gap_meshes() {
 #[test]
 fn size_field_stops_at_the_smallest_size() {
     let geometry = cells(&[0.0, 100.0], &[0.0, 100.0], &[0.0, 0.05], |_, _| true);
-    let size = SizeField::new(&geometry, &Bvh::new(&geometry.mesh), 10.0, 0.5, 1.5, None);
+    let size = SizeField::new(
+        &geometry,
+        &Bvh::new(&geometry.mesh),
+        10.0,
+        0.5,
+        true,
+        1.5,
+        None,
+    );
     assert!((size.h_min - 0.1 * 2.0_f64.sqrt()).abs() < 1e-3);
     assert!(size.at([50.0, 50.0, 0.025]) >= size.h_min);
 }
@@ -326,7 +342,10 @@ fn bracket() {
 fn simplified_bracket_recovery_failure_recommends_smaller_size() {
     let original = Geometry::from_mesh(parse(BRACKET).unwrap());
     let geometry = simplify(&original, 0.1).unwrap();
-    let params = Params::default();
+    let params = Params {
+        follow_curvature: true,
+        ..Params::default()
+    };
     let error = match mesh(&geometry, &params, None, &mut |_, _| {}) {
         Err(error) => error,
         Ok(mesh) => panic!("expected recovery failure, got {} tets", mesh.tets.len()),

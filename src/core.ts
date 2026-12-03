@@ -30,6 +30,8 @@ export interface MeshConstraints {
   zones: Float64Array
 }
 
+export type MeshOptions = MeshConstraints & { followCurvature: boolean }
+
 export interface BucklingData {
   factors: Float64Array
   modes: Float32Array
@@ -85,8 +87,8 @@ type Pending = {
 type Request =
   | { type: 'load'; bytes: Uint8Array }
   | { type: 'simplify'; size: number }
-  | ({ type: 'mesh'; wallThickness: number; infill: number } & MeshConstraints)
-  | ({ type: 'refine'; wallThickness: number; infill: number } & MeshConstraints)
+  | ({ type: 'mesh'; wallThickness: number; infill: number } & MeshOptions)
+  | ({ type: 'refine'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
 
@@ -206,9 +208,11 @@ async function volumeMesh(
   wallThickness: number,
   infill: number,
   constraints?: MeshConstraints,
+  followCurvature = false,
 ): Promise<GeneratedMesh> {
   const { points, zones } = constraints ?? { points: new Float64Array(), zones: new Float64Array() }
-  const response = await request({ type, wallThickness, infill, points, zones }, [], (progress) => {
+  const message = { type, wallThickness, infill, points, zones, followCurvature }
+  const response = await request(message, [], (progress) => {
     if ('pass' in progress) onProgress?.(progress.stage, progress.pass)
   })
   if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
@@ -220,13 +224,15 @@ export const meshPart = (
   wallThickness = 0,
   infill = 1,
   constraints?: MeshConstraints,
-) => volumeMesh('mesh', onProgress, wallThickness, infill, constraints)
+  followCurvature?: boolean,
+) => volumeMesh('mesh', onProgress, wallThickness, infill, constraints, followCurvature)
 export const refinePart = (
   onProgress?: (stage: string, pass: number) => void,
   wallThickness = 0,
   infill = 1,
   constraints?: MeshConstraints,
-) => volumeMesh('refine', onProgress, wallThickness, infill, constraints)
+  followCurvature?: boolean,
+) => volumeMesh('refine', onProgress, wallThickness, infill, constraints, followCurvature)
 
 export async function solvePart(
   input: SolveInput,

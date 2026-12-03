@@ -163,7 +163,7 @@ fn size_field() {
         let bvh = Bvh::new(&g.mesh);
         let (lo, hi) = bounds(&g);
         let h_global = dist(lo, hi) / 4.0;
-        let field = SizeField::new(&g, &bvh, h_global, 0.5, g_ratio, None);
+        let field = SizeField::new(&g, &bvh, h_global, 0.5, true, g_ratio, None);
         for (p, t) in g.mesh.vertices.iter().zip(local_thickness(&g.mesh, &bvh)) {
             assert!(field.at(*p) <= h_global + 1e-12);
             if t < f64::INFINITY {
@@ -192,6 +192,7 @@ fn size_field() {
         &Bvh::new(&g.mesh),
         1e9,
         0.5,
+        true,
         g_ratio,
         Some(&|p: [f64; 3]| 0.1 + p[0].abs()),
     );

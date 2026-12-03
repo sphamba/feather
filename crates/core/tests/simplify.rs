@@ -582,7 +582,15 @@ fn near_tangent_step_keeps_original() {
 }
 
 fn bracket_mesh(geometry: &Geometry) -> Result<TetMesh, FeatureError> {
-    feather_core::mesh::mesh(geometry, &Params::default(), None, &mut |_, _| {})
+    feather_core::mesh::mesh(
+        geometry,
+        &Params {
+            follow_curvature: true,
+            ..Params::default()
+        },
+        None,
+        &mut |_, _| {},
+    )
 }
 
 #[cfg_attr(debug_assertions, ignore = "run with --release")]
