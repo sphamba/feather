@@ -906,3 +906,50 @@ fn thin_fin_keeps_the_other_prisms() {
     assert!(share > 0.25);
     assert!(error <= 0.05);
 }
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn concave_corner_keeps_its_prisms() {
+    let thickness = 0.3;
+    let (geometry, linear) = hex_solid(
+        &[0.0, 2.0, 4.0],
+        &[0.0, 2.0, 4.0],
+        &[0.0, 2.0],
+        |x, y, _| !(x == 1 && y == 1),
+    );
+    let mixed = layered_mesh(
+        &geometry,
+        &Params::default(),
+        None,
+        thickness,
+        &mut |_, _| {},
+    )
+    .expect("L-block wall");
+    check_mesh("L-block", &geometry, &linear, &mixed);
+    let share = prism_share(&geometry, &mixed);
+    eprintln!("L-block: {} prisms, share {share:.2}", mixed.prisms.len());
+    assert!(share > 0.5);
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn wall_height_tapers_next_to_a_step() {
+    let thickness = 0.4;
+    let (geometry, _) = hex_solid(
+        &[0.0, 1.5, 3.0],
+        &[0.0, 1.0],
+        &[0.0, 1.0, 2.0],
+        |x, _, z| !(x == 1 && z == 1),
+    );
+    let mixed = layered_mesh(
+        &geometry,
+        &Params::default(),
+        None,
+        thickness,
+        &mut |_, _| {},
+    )
+    .expect("step wall");
+    let share = prism_share(&geometry, &mixed);
+    eprintln!("step: {} prisms, share {share:.2}", mixed.prisms.len());
+    assert!(share > 0.11);
+}

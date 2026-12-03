@@ -292,7 +292,7 @@ impl OffsetField {
             for node in 0..heights.len() {
                 for &other in &neighbours[node] {
                     let step = sub(surface.nodes[node], surface.nodes[other as usize]);
-                    let limit = heights[other as usize] + 0.5 * dot(step, step).sqrt();
+                    let limit = heights[other as usize] + 0.25 * dot(step, step).sqrt();
                     if heights[other as usize] > 0.0 && heights[node] > limit {
                         heights[node] = limit;
                     }
@@ -674,6 +674,7 @@ fn surface_distance(bvh: &Bvh, geometry: &Geometry, point: Point, limit: f64) ->
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn envelope_failures(
     nodes: &[Point],
     outer_count: usize,
@@ -682,6 +683,7 @@ fn envelope_failures(
     bvh: &Bvh,
     h: &(dyn Fn(Point) -> f64 + Sync),
     theta: f64,
+    only: Option<&[bool]>,
 ) -> Vec<bool> {
     let mut reduce = vec![false; outer_count];
     let append = |mut a: Vec<u32>, mut b: Vec<u32>| {
@@ -693,7 +695,11 @@ fn envelope_failures(
         256,
         |range| {
             let mut marked = Vec::new();
-            for prism in &prisms[range] {
+            for (prism, _) in prisms[range.clone()]
+                .iter()
+                .zip(range)
+                .filter(|&(_, index)| only.is_none_or(|only| only[index]))
+            {
                 let collapsed = collapsed_count(prism);
                 let valid = collapsed == 3
                     || (collapsed == 0 && valid_prism(&linear_prism_points(nodes, prism), None))
@@ -731,14 +737,16 @@ fn envelope_failures(
     let (lo, hi) = bounds(nodes);
     let epsilon = 1e-10 * dot(sub(hi, lo), sub(hi, lo)).sqrt().max(1.0);
     // Inner faces with merged nodes have no area. They do not bound the core.
-    let owners: Vec<&[u32; 6]> = prisms
+    let (owners, fresh): (Vec<&[u32; 6]>, Vec<bool>) = prisms
         .iter()
-        .filter(|prism| {
+        .enumerate()
+        .filter(|(_, prism)| {
             let [a, b, c] = [3, 4, 5].map(|i| nodes[prism[i] as usize]);
             let normal = cross(sub(b, a), sub(c, a));
             dot(normal, normal) > epsilon
         })
-        .collect();
+        .map(|(index, prism)| (prism, only.is_none_or(|only| only[index])))
+        .unzip();
     let inner = Mesh {
         vertices: nodes.to_vec(),
         triangles: (owners.iter())
@@ -769,7 +777,7 @@ fn envelope_failures(
         64,
         |range| {
             let mut marked = Vec::new();
-            for index in range {
+            for index in range.filter(|&index| fresh[index]) {
                 let triangle = inner.triangles[index];
                 let points = triangle.map(|node| inner.vertices[node as usize]);
                 let center =
@@ -778,7 +786,7 @@ fn envelope_failures(
                 let normal_a = unit(cross(sub(points[1], points[0]), sub(points[2], points[0])));
                 let (lo, hi, gap) = boxes[index];
                 for other in inner_bvh.nearby_candidates(&inner, index as u32, clearance) {
-                    if other as usize <= index {
+                    if other as usize <= index && fresh[other as usize] {
                         continue;
                     }
                     let (other_lo, other_hi, other_gap) = boxes[other as usize];
@@ -855,34 +863,42 @@ fn envelope_failures(
             }
             let outer_point = nodes[outer];
             let inner_point = nodes[inner_node as usize];
-            let original_hit = bvh
-                .segment_hits(&geometry.mesh, outer_point, inner_point)
-                .into_iter()
-                .any(|(t, triangle)| {
-                    let triangle_points = geometry.mesh.triangles[triangle as usize]
-                        .map(|node| geometry.mesh.vertices[node as usize]);
-                    let incident = triangle_points.iter().any(|&point| {
-                        dot(sub(point, outer_point), sub(point, outer_point)) <= epsilon
-                    }) || {
-                        let closest = crate::geometry::bvh::closest_on_triangle(
-                            outer_point,
-                            triangle_points[0],
-                            triangle_points[1],
-                            triangle_points[2],
-                        );
-                        dot(sub(closest, outer_point), sub(closest, outer_point)) <= epsilon
-                    };
-                    t > 1e-9 && t < 1.0 - 1e-9 && !incident
-                });
+            let original_hit = only.is_none()
+                && bvh
+                    .segment_hits(&geometry.mesh, outer_point, inner_point)
+                    .into_iter()
+                    .any(|(t, triangle)| {
+                        let triangle_points = geometry.mesh.triangles[triangle as usize]
+                            .map(|node| geometry.mesh.vertices[node as usize]);
+                        let incident = triangle_points.iter().any(|&point| {
+                            dot(sub(point, outer_point), sub(point, outer_point)) <= epsilon
+                        }) || {
+                            let closest = crate::geometry::bvh::closest_on_triangle(
+                                outer_point,
+                                triangle_points[0],
+                                triangle_points[1],
+                                triangle_points[2],
+                            );
+                            dot(sub(closest, outer_point), sub(closest, outer_point)) <= epsilon
+                        };
+                        t > 1e-9 && t < 1.0 - 1e-9 && !incident
+                    });
             if original_hit
-                || surface_distance(bvh, geometry, inner_point, 0.5 * dot(offset, offset).sqrt())
+                || (only.is_none()
+                    && surface_distance(
+                        bvh,
+                        geometry,
+                        inner_point,
+                        0.5 * dot(offset, offset).sqrt(),
+                    )
                     .powi(2)
-                    < 0.25 * dot(offset, offset)
+                        < 0.25 * dot(offset, offset))
                 || inner_bvh
                     .segment_hits(&inner, outer_point, inner_point)
                     .into_iter()
                     .any(|(t, triangle)| {
-                        t > 1e-9
+                        fresh[triangle as usize]
+                            && t > 1e-9
                             && t < 1.0 - 1e-9
                             && !inner.triangles[triangle as usize].contains(&inner_node)
                     })
@@ -1268,6 +1284,86 @@ fn flip_around_face_nodes(surface: &mut SurfaceMesh, geometry: &Geometry, first:
     }
 }
 
+/// Flips the outer edges whose inner quad is not Delaunay while the outer quad stays near Delaunay.
+/// The core recovery cannot restore a frozen inner edge that is not Delaunay.
+fn flip_inner_to_delaunay(
+    surface: &mut SurfaceMesh,
+    geometry: &Geometry,
+    nodes: &[Point],
+    prisms: &mut [[u32; 6]],
+) -> Option<Vec<bool>> {
+    let mut inner = vec![0; surface.nodes.len()];
+    for prism in prisms.iter() {
+        for k in 0..3 {
+            inner[prism[k] as usize] = prism[3 + k];
+        }
+    }
+    let normal = |[a, b, c]: [Point; 3]| cross(sub(b, a), sub(c, a));
+    let mut edges: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
+    for (index, triangle) in surface.triangles.iter().enumerate() {
+        for k in 0..3 {
+            edges
+                .entry(edge_key(triangle[k], triangle[(k + 1) % 3]))
+                .or_default()
+                .push(index);
+        }
+    }
+    let mut touched = vec![false; surface.triangles.len()];
+    for (&(x, y), incident) in &edges {
+        let &[i, j] = incident.as_slice() else {
+            continue;
+        };
+        let t = surface.triangles[i];
+        let k = (0..3).find(|&k| t[k] != x && t[k] != y).unwrap();
+        let (m, a, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+        let Some(&d) = surface.triangles[j]
+            .iter()
+            .find(|&&node| node != a && node != c)
+        else {
+            continue;
+        };
+        let before = [m, a, c];
+        let after = [[m, a, d], [m, d, c]];
+        let p = |node: u32| surface.nodes[node as usize];
+        let q = |node: u32| nodes[inner[node as usize] as usize];
+        if touched[i]
+            || touched[j]
+            || surface.face_ids[i] != surface.face_ids[j]
+            || edges.contains_key(&edge_key(m, d))
+            || recover::feature_edge(geometry, &surface.locks, a, c).is_some()
+            || corner_angle(q(m), q(a), q(c)) + corner_angle(q(d), q(c), q(a))
+                <= std::f64::consts::PI + 1e-9
+            || corner_angle(p(a), p(m), p(d)) + corner_angle(p(c), p(d), p(m))
+                > std::f64::consts::PI + 0.3
+            || [p(m), p(a), p(c), p(d)] == [q(m), q(a), q(c), q(d)]
+            || (0..2).any(|side| {
+                let position = |node: u32| if side == 0 { p(node) } else { q(node) };
+                let old = normal(before.map(position));
+                after
+                    .iter()
+                    .any(|triangle| dot(normal(triangle.map(position)), old) <= 0.0)
+            })
+            || [m, d].iter().all(|&node| {
+                matches!(
+                    surface.locks[node as usize],
+                    Lock::Edge(_) | Lock::Corner(_)
+                )
+            }) && refine::edge_conflicts(geometry, &surface.locks, [m, d], surface.face_ids[i])
+        {
+            continue;
+        }
+        for (index, triangle) in [i, j].into_iter().zip(after) {
+            surface.triangles[index] = triangle;
+            prisms[index] = [0, 1, 2, 0, 1, 2].map(|k| triangle[k]);
+            for k in 0..3 {
+                prisms[index][3 + k] = inner[triangle[k] as usize];
+            }
+            touched[index] = true;
+        }
+    }
+    touched.contains(&true).then_some(touched)
+}
+
 fn corner_angle(p: Point, a: Point, b: Point) -> f64 {
     dot(unit(sub(a, p)), unit(sub(b, p)))
         .clamp(-1.0, 1.0)
@@ -1353,7 +1449,7 @@ fn frozen_with_interior_seeds(mut surface: SurfaceMesh, h: &dyn Fn(Point) -> f64
 
 type EnvelopeMemo = HashMap<
     (Vec<[u64; 3]>, Vec<[u32; 3]>, Vec<Lock>, BTreeSet<[u64; 3]>),
-    (OffsetField, BTreeSet<[u64; 3]>),
+    (OffsetField, BTreeSet<[u64; 3]>, Vec<[u32; 3]>),
 >;
 
 type CoreMemo =
@@ -1910,7 +2006,7 @@ fn full_collapse(
 
 #[allow(clippy::too_many_arguments)]
 fn build_layer_attempt(
-    surface: SurfaceMesh,
+    mut surface: SurfaceMesh,
     geometry: &Geometry,
     bvh: &Bvh,
     h: &(dyn Fn(Point) -> f64 + Sync),
@@ -1950,10 +2046,11 @@ fn build_layer_attempt(
         .find(|(other, _)| other.0 == key.0 && other.1 == key.1 && other.2 == key.2)
         .map_or_else(
             || OffsetField::new(&surface, thickness, h),
-            |(_, (field, _))| field.clone(),
+            |(_, (field, _, _))| field.clone(),
         );
-    if let Some((_, after)) = &memo {
+    if let Some((_, after, triangles)) = &memo {
         collapsed.clone_from(after);
+        surface.triangles.clone_from(triangles);
     }
     let OffsetField {
         directions,
@@ -1982,6 +2079,8 @@ fn build_layer_attempt(
             ]
         })
         .collect();
+    let mut flip_rounds = 0;
+    let mut flipped = None;
     loop {
         progress("quality", 1);
         place_inner(&mut nodes, &heights, &directions, &mut linear_prisms);
@@ -1996,6 +2095,7 @@ fn build_layer_attempt(
             bvh,
             h,
             params.theta_reject,
+            flipped.as_deref(),
         );
         let mut changed = false;
         for node in 0..outer_count {
@@ -2005,12 +2105,20 @@ fn build_layer_attempt(
                 changed = true;
             }
         }
+        flipped = None;
         if !changed {
-            break;
+            if flip_rounds == 8 {
+                break;
+            }
+            flipped = flip_inner_to_delaunay(&mut surface, geometry, &nodes, &mut linear_prisms);
+            if flipped.is_none() {
+                break;
+            }
+            flip_rounds += 1;
         }
     }
     if memo.is_none() {
-        envelopes.insert(key, (field, collapsed.clone()));
+        envelopes.insert(key, (field, collapsed.clone(), surface.triangles.clone()));
     }
     place_inner(&mut nodes, &heights, &directions, &mut linear_prisms);
     if heights.iter().all(|&height| height == 0.0) {
