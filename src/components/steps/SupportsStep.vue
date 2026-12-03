@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, watch } from 'vue'
+import { onUnmounted } from 'vue'
+import KindIcon from '@/components/KindIcon.vue'
 import {
   LOAD_KINDS,
   SUPPORT_KINDS,
   fmt,
   targetText as entityText,
   useProjectStore,
+  valueText,
   type Load,
   type Support,
   type SupportTarget,
@@ -15,97 +17,16 @@ const p = useProjectStore()
 const targetText = (target: SupportTarget) =>
   entityText(target, p.part ? p.part.mesh.vertexPositions.length / 3 : Infinity)
 
-function shortValue(load: Load) {
-  if (load.kind === 'pressure') return `${fmt(load.value)} ${load.unit}, ${load.sense}`
-  const magnitude = Math.hypot(...load.vector)
-  const direction = load.vector.map((value) => fmt(magnitude ? value / magnitude : 0))
-  return `${fmt(magnitude)} ${load.unit}, (${direction.join(', ')})`
+function leave(id: number) {
+  if (p.hoverId === id) p.hoverId = null
 }
 
-function itemText(item: Support | Load) {
-  const kind = 'unit' in item ? LOAD_KINDS[item.kind].label : SUPPORT_KINDS[item.kind]
-  const value = 'unit' in item ? `, ${shortValue(item)}` : ''
-  return `${kind}${value}, ${targetText(item.target)}`
+function open(item: Support | Load) {
+  p.openItem(item.id)
+  window.dispatchEvent(new CustomEvent('show-item', { detail: item.id }))
 }
 
-function selectedItemTarget(item: Support | Load): SupportTarget {
-  return { type: item.target.type, ids: [...item.target.ids] }
-}
-
-function highlight(item: Support | Load) {
-  window.dispatchEvent(
-    new CustomEvent('support-highlight', {
-      detail: {
-        target: selectedItemTarget(item),
-        text: itemText(item),
-        color: 'unit' in item ? 'load' : 'support',
-      },
-    }),
-  )
-}
-
-function clearHighlight() {
-  window.dispatchEvent(new CustomEvent('support-highlight', { detail: null }))
-}
-
-let hoveredId: number | null = null
-let focusedId: number | null = null
-let activeId: number | null = null
-
-function findItem(id: number) {
-  return [...p.supports, ...p.loads].find((item) => item.id === id)
-}
-
-function restoreHighlight() {
-  if (hoveredId !== null && !findItem(hoveredId)) hoveredId = null
-  if (focusedId !== null && !findItem(focusedId)) focusedId = null
-  if (
-    activeId === null ||
-    (activeId !== hoveredId && activeId !== focusedId && activeId !== p.openId)
-  )
-    activeId = hoveredId ?? focusedId ?? p.openId
-  const item = findItem(activeId ?? -1)
-  if (item) highlight(item)
-  else clearHighlight()
-}
-
-function mouseEnter(item: Support | Load) {
-  hoveredId = item.id
-  activeId = item.id
-  highlight(item)
-}
-
-function mouseLeave() {
-  hoveredId = null
-  restoreHighlight()
-}
-
-function focusIn(item: Support | Load) {
-  focusedId = item.id
-  activeId = item.id
-  highlight(item)
-}
-
-function focusOut(id: number, event: FocusEvent) {
-  const card = event.currentTarget as HTMLElement
-  const next = event.relatedTarget
-  if (next instanceof Node && card.contains(next)) return
-  if (focusedId === id) focusedId = null
-  restoreHighlight()
-}
-
-watch(
-  () => [p.supports, p.loads],
-  () => {
-    if (hoveredId !== null || focusedId !== null || p.openId !== null) restoreHighlight()
-  },
-  { deep: true, flush: 'sync' },
-)
-
-watch(() => p.openId, restoreHighlight, { flush: 'sync' })
-
-onMounted(restoreHighlight)
-onUnmounted(clearHighlight)
+onUnmounted(() => (p.hoverId = null))
 </script>
 
 <template>
@@ -115,18 +36,16 @@ onUnmounted(clearHighlight)
       <li
         v-for="s in p.supports"
         :key="s.id"
-        :class="{ open: p.openId === s.id }"
-        @mouseenter="mouseEnter(s)"
-        @mouseleave="mouseLeave"
-        @focusin="focusIn(s)"
-        @focusout="focusOut(s.id, $event)"
+        :class="{ open: p.openId === s.id, hover: p.hoverId === s.id }"
+        @mouseenter="p.hoverId = s.id"
+        @mouseleave="leave(s.id)"
+        @focusin="p.hoverId = s.id"
+        @focusout="leave(s.id)"
       >
-        <button
-          class="target"
-          :aria-label="`Open ${SUPPORT_KINDS[s.kind]}`"
-          @click="p.openItem(s.id)"
-        >
-          <span class="ico support" aria-hidden="true">⊗</span>
+        <button class="target" :aria-label="`Open ${SUPPORT_KINDS[s.kind]}`" @click="open(s)">
+          <span class="ico" :class="s.kind === 'fixed' ? 'fixed' : 'resting'">
+            <KindIcon :kind="s.kind" />
+          </span>
           <b>{{ SUPPORT_KINDS[s.kind] }}</b>
           <small>{{ targetText(s.target) }}</small>
         </button>
@@ -146,21 +65,16 @@ onUnmounted(clearHighlight)
       <li
         v-for="l in p.loads"
         :key="l.id"
-        :class="{ open: p.openId === l.id }"
-        @mouseenter="mouseEnter(l)"
-        @mouseleave="mouseLeave"
-        @focusin="focusIn(l)"
-        @focusout="focusOut(l.id, $event)"
+        :class="{ open: p.openId === l.id, hover: p.hoverId === l.id }"
+        @mouseenter="p.hoverId = l.id"
+        @mouseleave="leave(l.id)"
+        @focusin="p.hoverId = l.id"
+        @focusout="leave(l.id)"
       >
-        <button
-          class="target"
-          :aria-label="`Open ${LOAD_KINDS[l.kind].label}`"
-          @click="p.openItem(l.id)"
-        >
-          <span class="ico load" aria-hidden="true">↓</span>
+        <button class="target" :aria-label="`Open ${LOAD_KINDS[l.kind].label}`" @click="open(l)">
+          <span class="ico load"><KindIcon kind="load" /></span>
           <b>{{ LOAD_KINDS[l.kind].label }}</b>
-          <small>{{ shortValue(l) }}</small>
-          <small>{{ targetText(l.target) }}</small>
+          <small>{{ valueText(l) }} · {{ targetText(l.target) }}</small>
         </button>
         <button
           class="x"
@@ -232,8 +146,12 @@ onUnmounted(clearHighlight)
   display: grid;
   gap: 6px;
 }
-.items > li.open {
+.items > li.open,
+.items > li.hover {
   border-color: var(--filament);
+}
+.items > li.hover {
+  background: var(--filament-tint);
 }
 .items > li {
   display: flex;
@@ -252,12 +170,16 @@ onUnmounted(clearHighlight)
   place-items: center;
   flex: none;
   color: #fff;
+  font-size: 18px;
 }
-.support {
-  background: var(--ink);
+.fixed {
+  background: #1e9e6a;
+}
+.resting {
+  background: #e3a81b;
 }
 .load {
-  background: var(--filament);
+  background: #2747d8;
 }
 li b {
   font-size: 14px;

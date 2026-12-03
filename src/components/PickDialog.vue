@@ -13,6 +13,7 @@ import {
   type Support,
   type SupportKind,
 } from '@/stores/project'
+import KindIcon from './KindIcon.vue'
 import SegmentedControl from './SegmentedControl.vue'
 
 const p = useProjectStore()
@@ -253,14 +254,12 @@ onUnmounted(() => {
 
     <div v-if="!p.pick?.choice" class="first">
       <button type="button" class="choice support" @click="p.pick!.choice = 'support'">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 3 8 11h8zM8 11l-2 4M12 11l-2 4M16 11l-2 4" />
-        </svg>
+        <KindIcon kind="fixed" />
         <b>Support</b>
         <small>Holds the part</small>
       </button>
       <button type="button" class="choice load" @click="p.pick!.choice = 'load'">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15M6 13l6 6 6-6" /></svg>
+        <KindIcon kind="load" />
         <b>Load</b>
         <small>Pushes or pulls</small>
       </button>
@@ -278,15 +277,7 @@ onUnmounted(() => {
         :title="supportFits(kind) ? undefined : RESTING_REASON"
         @click="chooseSupport(kind)"
       >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path v-if="kind === 'fixed'" d="M12 3 8 11h8zM8 11l-2 4M12 11l-2 4M16 11l-2 4" />
-          <template v-else>
-            <path :d="kind === 'lift' ? 'M12 5 8 13h8z' : 'M12 3 8 11h8z'" />
-            <circle cx="10" :cy="kind === 'lift' ? 15 : 13" r="2" />
-            <circle cx="14" :cy="kind === 'lift' ? 15 : 13" r="2" />
-            <path v-if="kind === 'lift'" d="M12 18v5M10 21l2 2 2-2" />
-          </template>
-        </svg>
+        <KindIcon :kind="kind" />
         <span>
           <b>{{ label }}</b>
           <small>{{ supportLines[kind] }}</small>
@@ -497,14 +488,7 @@ header .load {
   font-weight: 600;
 }
 svg {
-  width: 22px;
-  height: 22px;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  font-size: 22px;
 }
 .first {
   display: grid;

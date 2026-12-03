@@ -1,16 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { usageBounds } from '@/orientation'
-import {
-  fmt,
-  LOAD_KINDS,
-  plural,
-  SUPPORT_KINDS,
-  UNITS,
-  useProjectStore,
-  type Load,
-  type Support,
-} from '@/stores/project'
+import { fmt, UNITS, useProjectStore, valueText, type Load, type Support } from '@/stores/project'
 import { layoutLabels, type LabelState, type Rect } from '@/viewer/labels'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
@@ -23,6 +14,7 @@ import {
   type ResultField,
 } from '@/viewer/result'
 import { normalizedBucklingMode, Viewer, type LabelAnchor } from '@/viewer/viewer'
+import KindIcon from './KindIcon.vue'
 import PickDialog from './PickDialog.vue'
 
 const p = useProjectStore()
@@ -50,7 +42,6 @@ const leader = computed(() => {
   const { x, y } = panel.value
   return { x: end.x > x + PANEL_WIDTH / 2 ? x + PANEL_WIDTH : x, y: y + 22, end }
 })
-const highlight = ref<{ x: number; y: number; visible: boolean; text: string } | null>(null)
 const dialog = useTemplateRef('dialog')
 const labelEls = new Map<number, HTMLElement>()
 let labelAnchors: LabelAnchor[] = []
@@ -62,9 +53,8 @@ const labels = ref<
 >([])
 const items = computed(() => new Map([...p.supports, ...p.loads].map((item) => [item.id, item])))
 
-function labelText(item: Support | Load) {
-  if (!('unit' in item)) return SUPPORT_KINDS[item.kind]
-  return `${fmt(item.kind === 'force' ? Math.hypot(...item.vector) : item.value)} ${item.unit}`
+function iconKind(item: Support | Load) {
+  return 'unit' in item ? 'load' : item.kind
 }
 
 function labelKind(item: Support | Load) {
@@ -98,7 +88,7 @@ function layout() {
     const text = items.value.get(at.id)
     return {
       anchor: at,
-      w: element?.offsetWidth || 7 * (text ? labelText(text).length : 4) + 18,
+      w: element?.offsetWidth || 7 * (text ? valueText(text).length : 4) + 34,
       h: element?.offsetHeight || 22,
       state: labelStates.get(at.id),
     }
@@ -258,47 +248,31 @@ function updateSupportsAndLoads() {
   viewer?.setSupportsAndLoads(show ? p.supports : [], show ? p.loads : [], p.rotation, p.unit)
 }
 
-function loadText(load: Load) {
-  if (load.kind === 'pressure')
-    return `${LOAD_KINDS[load.kind].label}, ${fmt(load.value)} ${load.unit}, ${load.sense}, ${plural(load.target.ids.length, load.target.type)}`
-  const magnitude = Math.hypot(...load.vector)
-  const direction = load.vector.map((value) => fmt(magnitude ? value / magnitude : 0))
-  return `${LOAD_KINDS[load.kind].label}, ${fmt(magnitude)} ${load.unit}, (${direction.join(', ')}), ${plural(load.target.ids.length, load.target.type)}`
+function updateHighlight() {
+  const item = items.value.get(p.hoverId ?? p.openId ?? -1)
+  if (!item) return viewer?.setHighlight([])
+  const { type, ids } = item.target
+  const color = 'unit' in item ? 'load' : 'support'
+  const radius = 'radius' in item && type !== 'face' ? item.radius : undefined
+  viewer?.setHighlight(
+    ids.map((id) => ({ type, id, color })),
+    undefined,
+    radius && Number.isFinite(radius) ? radius : undefined,
+    item.kind === 'rests' || item.kind === 'lift',
+  )
 }
 
-function onSupportHighlight(event: Event) {
-  const detail = (
-    event as CustomEvent<{
-      target: { type: 'face' | 'edge' | 'vertex'; ids: number[] }
-      text: string
-      color: 'support' | 'load'
-    } | null>
-  ).detail
-  if (!detail) {
-    viewer?.setHighlight([])
-    highlight.value = null
-    return
-  }
-  const { target, text, color } = detail
-  const candidates = (
-    color === 'load' ? p.loads.filter((load) => load.kind === 'force') : p.supports
-  ).filter(
-    (item) =>
-      item.target.type === target.type &&
-      item.target.ids.length === target.ids.length &&
-      item.target.ids.every((id, index) => id === target.ids[index]),
-  )
-  const matches = (item: Support | Load) =>
-    'unit' in item ? loadText(item) === text : text.startsWith(`${SUPPORT_KINDS[item.kind]},`)
-  const item =
-    candidates.find(matches) ??
-    candidates.find((candidate) => candidate.id === p.openId) ??
-    (candidates.length === 1 ? candidates[0] : undefined)
-  const targets = target.ids.map((id) => ({ type: target.type, id, color }))
-  const radius = item && 'radius' in item && target.type !== 'face' ? item.radius : undefined
-  const clip = item?.kind === 'rests' || item?.kind === 'lift'
-  if (radius && Number.isFinite(radius)) viewer?.setHighlight(targets, text, radius, clip)
-  else viewer?.setHighlight(targets, text)
+function showItem(event: Event) {
+  const item = items.value.get((event as CustomEvent<number>).detail)
+  const w = canvas.value?.clientWidth ?? 0
+  const h = canvas.value?.clientHeight ?? 0
+  const { x } = panel.value
+  const free = window.matchMedia('(max-width: 959.98px)').matches
+    ? undefined
+    : x > w / 2
+      ? { x: 0, y: 0, w: x, h }
+      : { x: x + PANEL_WIDTH, y: 0, w: w - x - PANEL_WIDTH, h }
+  if (item) viewer?.turnTo(item.target, free)
 }
 
 function updateBuckling() {
@@ -311,7 +285,6 @@ function updateLayers() {
 
 onMounted(() => {
   viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position), {
-    onHighlightMove: (value) => (highlight.value = value),
     onOverlay: (value) => (overlay.value = value),
     onAnchorMove: (value) => (anchor.value = value),
     onLabels: (value, center) => {
@@ -327,15 +300,16 @@ onMounted(() => {
   viewer.setPicking(p.step === 2)
   viewer.setSelection(p.selection)
   updateSupportsAndLoads()
+  updateHighlight()
   updateResults()
   updateBuckling()
   updateLayers()
   window.addEventListener('show-weak-point', showWeakPoint)
-  window.addEventListener('support-highlight', onSupportHighlight)
+  window.addEventListener('show-item', showItem)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('show-weak-point', showWeakPoint)
-  window.removeEventListener('support-highlight', onSupportHighlight)
+  window.removeEventListener('show-item', showItem)
   cancelAnimationFrame(labelFrame)
   viewer?.dispose()
 })
@@ -355,6 +329,7 @@ watch(
   { deep: true },
 )
 watch(() => p.pick, kickLabels, { deep: true, flush: 'post' })
+watch(() => [p.hoverId, p.openId, items.value] as const, updateHighlight, { deep: true })
 watch(displayedMesh, (mesh) => viewer?.setVolumeMesh(mesh))
 watch(() => [p.buckling, p.bucklingMode] as const, updateBuckling)
 watch(() => [p.step, p.printDirection, p.lineWidth, p.unit] as const, updateLayers, {
@@ -452,13 +427,6 @@ function drop(e: DragEvent) {
     >
       {{ markerText }}
     </div>
-    <div
-      v-if="highlight?.visible && highlight.text && !p.pick"
-      class="marker-label"
-      :style="{ left: `${highlight.x}px`, top: `${highlight.y}px` }"
-    >
-      {{ highlight.text }}
-    </div>
     <template v-if="labels.length">
       <svg class="label-lines" aria-hidden="true">
         <g
@@ -487,12 +455,18 @@ function drop(e: DragEvent) {
           class="view-label"
           :class="[
             labelKind(items.get(label.id)!),
-            { behind: label.anchor.hidden, active: p.openId === label.id },
+            {
+              behind: label.anchor.hidden,
+              active: p.openId === label.id || p.hoverId === label.id,
+            },
           ]"
           :style="{ left: `${label.x}px`, top: `${label.y}px` }"
           @click="p.openItem(label.id)"
+          @mouseenter="p.hoverId = label.id"
+          @mouseleave="p.hoverId === label.id && (p.hoverId = null)"
         >
-          {{ labelText(items.get(label.id)!) }}
+          <KindIcon :kind="iconKind(items.get(label.id)!)" />
+          {{ valueText(items.get(label.id)!) }}
         </button>
       </div>
     </template>
@@ -657,14 +631,21 @@ canvas {
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .view-label:hover,
 .view-label:focus-visible {
   border-color: var(--c);
 }
+.view-label svg {
+  font-size: 14px;
+}
 .view-label.active {
   background: var(--c);
   color: #fff;
+  opacity: 1;
 }
 @media (max-width: 959.98px) {
   .vp.sheet {

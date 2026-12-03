@@ -711,6 +711,11 @@ function isSupport(item: Support | Load): item is Support {
 
 const validRadius = (radius: number | undefined) => Number.isFinite(radius) && radius! > 0
 
+export function valueText(item: Support | Load) {
+  if (isSupport(item)) return SUPPORT_KINDS[item.kind]
+  return `${fmt(item.kind === 'force' ? Math.hypot(...item.vector) : item.value)} ${item.unit}`
+}
+
 export function targetText(target: SupportTarget, baseVertices = Infinity) {
   if (target.type !== 'vertex') return plural(target.ids.length, target.type)
   const points = target.ids.filter((id) => id >= baseVertices).length
@@ -948,6 +953,7 @@ export const useProjectStore = defineStore('project', () => {
   const loads = ref<Load[]>([])
   const selection = ref<SupportTarget>({ type: 'face', ids: [] })
   const openId = ref<number | null>(null)
+  const hoverId = ref<number | null>(null)
   const pick = ref<PickState | null>(null)
   const points = ref<number[]>([])
   const selfWeight = ref(false)
@@ -1893,6 +1899,7 @@ export const useProjectStore = defineStore('project', () => {
     loads,
     selection,
     openId,
+    hoverId,
     pick,
     points,
     addPoint,

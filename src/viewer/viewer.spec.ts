@@ -247,6 +247,72 @@ it('fits the plate preview to the part with a margin and follows new part bounds
   expect(camera.pitch).toBe(-0.3)
 })
 
+it('turns the camera the least toward the target normal and pans the anchor into the free area', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const camera = new Camera()
+  camera.aspect = 800 / 600
+  camera.fit([0, 0, 0], [2, 2, 2])
+  const { yaw, dist } = camera
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    camera,
+    canvas: { clientWidth: 800, clientHeight: 600 },
+    options: {},
+    rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    reducedMotion: { matches: true },
+    partBox: [
+      [0, 0, 0],
+      [2, 2, 2],
+    ],
+    partMesh: {
+      positions: new Float32Array([0, 0, 0, 0, 1, 0, 1, 0, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      faceIds: new Uint32Array([0, 0, 0]),
+      triangleFace: new Uint32Array([0]),
+      faceCount: 1,
+      edgePositions: new Float32Array(),
+      edgeIds: new Uint32Array(),
+      vertexPositions: new Float32Array([2, 2, 1]),
+    },
+    request: noop,
+  }) as InstanceType<typeof Viewer>
+  const angle = (normal: number[]) => {
+    const { yaw: y, pitch: p } = camera
+    const back = [Math.cos(p) * Math.cos(y), Math.cos(p) * Math.sin(y), Math.sin(p)]
+    return (
+      (Math.acos(back.reduce((sum, value, axis) => sum + value * normal[axis]!, 0)) * 180) / Math.PI
+    )
+  }
+  const anchor = (point: number[]) => {
+    const { x, y } = camera.project(point, 800, 600)
+    return [x, y]
+  }
+
+  viewer.turnTo({ type: 'face', ids: [0] }, { x: 0, y: 0, w: 400, h: 600 })
+  viewer['stepTurn']()
+  expect(camera.yaw).toBe(yaw)
+  expect(angle([0, 0, -1])).toBeCloseTo(45)
+  anchor([1 / 3, 1 / 3, 0]).forEach((value, axis) => expect(value).toBeCloseTo([200, 300][axis]!))
+  expect(camera.dist).toBe(dist)
+  expect(viewer['turn']).toBeUndefined()
+
+  camera.yaw = -Math.PI / 4
+  camera.pitch = Math.PI / 6
+  viewer.turnTo({ type: 'vertex', ids: [0] })
+  viewer['stepTurn']()
+  expect(angle([Math.SQRT1_2, Math.SQRT1_2, 0])).toBeCloseTo(45)
+  anchor([2, 2, 1]).forEach((value, axis) => expect(value).toBeCloseTo([400, 300][axis]!))
+  expect(camera.dist).toBe(dist)
+
+  camera.yaw = Math.PI / 4
+  camera.pitch = Math.PI / 9
+  camera.target = [1, 1, 1]
+  viewer.turnTo({ type: 'vertex', ids: [0] })
+  expect(viewer['turn']).toBeUndefined()
+  expect([camera.yaw, camera.pitch, camera.target]).toEqual([Math.PI / 4, Math.PI / 9, [1, 1, 1]])
+})
+
 it('clips with the same warped position used for the surface draw', () => {
   const vertex = readFileSync('src/viewer/shaders/mesh.vert.glsl', 'utf8')
   const fragment = readFileSync('src/viewer/shaders/mesh.frag.glsl', 'utf8')

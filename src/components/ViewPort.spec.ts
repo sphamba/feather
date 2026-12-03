@@ -16,6 +16,7 @@ const viewerMocks = vi.hoisted(() => ({
   setDeformation: vi.fn<(scale: number) => void>(),
   setHighlight: vi.fn<(...args: unknown[]) => void>(),
   setAnchor: vi.fn<(...args: unknown[]) => void>(),
+  turnTo: vi.fn<(...args: unknown[]) => void>(),
   onOverlay:
     vi.fn<
       (options: {
@@ -47,6 +48,7 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
             if (key === 'setDeformation') return viewerMocks.setDeformation
             if (key === 'setHighlight') return viewerMocks.setHighlight
             if (key === 'setAnchor') return viewerMocks.setAnchor
+            if (key === 'turnTo') return viewerMocks.turnTo
             return vi.fn<() => void>()
           },
         },
@@ -76,6 +78,7 @@ afterEach(() => {
   viewerMocks.setDeformation.mockClear()
   viewerMocks.setHighlight.mockClear()
   viewerMocks.setAnchor.mockClear()
+  viewerMocks.turnTo.mockClear()
   viewerMocks.onOverlay.mockReset()
 })
 
@@ -321,7 +324,7 @@ it('shows the normalized phi legend only for an available buckling mode', async 
   expect(host.querySelector('.ends')!.textContent).toBe('01224')
 })
 
-it('matches the hovered force text before an open card with the same target', async () => {
+it('highlights the hovered item before the open item and turns the camera to a shown item', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const p = useProjectStore()
@@ -350,40 +353,30 @@ it('matches the hovered force text before an open card with the same target', as
   apps.push(app)
   app.use(pinia)
   app.mount(host)
-  const detail = {
-    target: { type: 'edge', ids: [3] },
-    text: 'Force, 10 N, (0, 0, -1), 1 edge',
-    color: 'load',
-  }
-
-  const hovered = {
-    ...detail,
-    text: 'Force, 20 N, (0, 0, -1), 1 edge',
-  }
-  window.dispatchEvent(new CustomEvent('support-highlight', { detail: hovered }))
+  await nextTick()
   expect(viewerMocks.setHighlight).toHaveBeenLastCalledWith(
     [{ type: 'edge', id: 3, color: 'load' }],
-    hovered.text,
-    0.5,
-    false,
-  )
-
-  window.dispatchEvent(new CustomEvent('support-highlight', { detail }))
-  expect(viewerMocks.setHighlight).toHaveBeenLastCalledWith(
-    [{ type: 'edge', id: 3, color: 'load' }],
-    detail.text,
+    undefined,
     0.25,
     false,
   )
 
-  p.openId = null
-  window.dispatchEvent(new CustomEvent('support-highlight', { detail: hovered }))
+  p.hoverId = 8
+  await nextTick()
   expect(viewerMocks.setHighlight).toHaveBeenLastCalledWith(
     [{ type: 'edge', id: 3, color: 'load' }],
-    hovered.text,
+    undefined,
     0.5,
     false,
   )
+
+  p.hoverId = null
+  p.openId = null
+  await nextTick()
+  expect(viewerMocks.setHighlight).toHaveBeenLastCalledWith([])
+
+  window.dispatchEvent(new CustomEvent('show-item', { detail: 8 }))
+  expect(viewerMocks.turnTo).toHaveBeenCalledWith({ type: 'edge', ids: [3] }, expect.any(Object))
 })
 
 it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
@@ -562,12 +555,22 @@ it('shows a value label for each item with a leader line and opens its dialog on
   await nextTick()
   const labels = [...host.querySelectorAll<HTMLButtonElement>('.view-label')]
   expect(labels.map((label) => label.textContent!.trim())).toEqual(['Fixed', '200 N'])
+  expect(labels.every((label) => label.querySelector('svg'))).toBe(true)
   expect(labels[0]!.classList).toContain('behind')
   expect(labels[1]!.classList).not.toContain('behind')
   expect(parseFloat(labels[0]!.style.left)).toBeLessThan(300)
   expect(parseFloat(labels[1]!.style.left)).toBeGreaterThan(700)
   const line = host.querySelector('.label-lines .load line')!
   expect([line.getAttribute('x2'), line.getAttribute('y2')]).toEqual(['700', '300'])
+
+  labels[0]!.dispatchEvent(new MouseEvent('mouseenter'))
+  await nextTick()
+  expect(p.hoverId).toBe(1)
+  expect(labels[0]!.classList).toContain('active')
+  labels[0]!.dispatchEvent(new MouseEvent('mouseleave'))
+  await nextTick()
+  expect(p.hoverId).toBeNull()
+  expect(labels[0]!.classList).not.toContain('active')
 
   labels[1]!.click()
   await nextTick()

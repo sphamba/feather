@@ -1,5 +1,5 @@
 import type { BucklingData } from '@/core'
-import { bounds, type GeneratedMesh, type PartMesh } from '@/mesh'
+import { bounds, faceAreas, type GeneratedMesh, type PartMesh } from '@/mesh'
 import {
   identityRotation,
   partToUsage,
@@ -322,6 +322,7 @@ export class Viewer {
   private showMeshLines = true
   private picking = false
   private anchor: number[] | null = null
+  private turn?: { from: number[]; to: number[]; start: number }
   private labelAnchors?: { id: number; point: number[] }[]
   private hidden = new Map<number, boolean>()
   private hiddenAt = -Infinity
@@ -831,6 +832,91 @@ export class Viewer {
     gl.vertexAttribDivisor(0, 1)
     gl.bindVertexArray(null)
     return { vao, buffer, position: [...position] as Vector3 }
+  }
+
+  /**
+   * Turns the camera the least so that the target normal is at most 45° from the view direction
+   * (no turn below 50° when the anchor shows), with the same distance. Then pans the anchor to the
+   * center of `free`, a rectangle of the canvas in pixels.
+   */
+  turnTo({ type, ids }: EntitySelection, free?: { x: number; y: number; w: number; h: number }) {
+    const mesh = this.partMesh
+    const box = this.partBox
+    const point =
+      mesh &&
+      highlightCenter(
+        mesh,
+        ids.map((id) => ({ type, id })),
+      )
+    if (!mesh || !box || !point) return
+    const center = partToUsage(point, this.rotation)
+    const areas = type === 'face' ? faceAreas(mesh) : []
+    const normal =
+      type === 'face'
+        ? partToUsage(
+            [0, 1, 2].map((axis) =>
+              ids.reduce((sum, id) => sum + (areas[id]?.vector[axis] ?? 0), 0),
+            ) as Vector3,
+            this.rotation,
+          )
+        : center.map((value, axis) => value - (box[0][axis]! + box[1][axis]!) / 2)
+    const length = Math.hypot(...normal)
+    if (!length) return
+    const camera = this.camera
+    const { yaw, pitch, target } = camera
+    const { clientWidth: w, clientHeight: h } = this.canvas
+    const area = free ?? { x: 0, y: 0, w, h }
+    const shown = camera.project(center, w, h)
+    const inside =
+      shown.visible &&
+      shown.x >= area.x &&
+      shown.x <= area.x + area.w &&
+      shown.y >= area.y &&
+      shown.y <= area.y + area.h
+    const back = [Math.cos(pitch) * Math.cos(yaw), Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch)]
+    const n = normal.map((value) => value / length)
+    const cos = back.reduce((sum, value, axis) => sum + value * n[axis]!, 0)
+    const angle = Math.acos(Math.max(-1, Math.min(1, cos)))
+    const DEG = Math.PI / 180
+    if (shown.visible && angle <= 50 * DEG && inside) return
+    let [newYaw, newPitch] = [yaw, pitch]
+    if (!shown.visible || angle > 50 * DEG) {
+      const side = n.map((value, axis) => value - cos * back[axis]!)
+      const size = Math.hypot(...side)
+      const toward =
+        size > 1e-6 ? side.map((value) => value / size) : [-Math.sin(yaw), Math.cos(yaw), 0]
+      const phi = Math.max(0, angle - 45 * DEG)
+      const view = back.map((value, axis) => Math.cos(phi) * value + Math.sin(phi) * toward[axis]!)
+      const turn = Math.atan2(view[1]!, view[0]!) - yaw
+      if (Math.hypot(view[0]!, view[1]!) > 1e-6)
+        newYaw = yaw + Math.atan2(Math.sin(turn), Math.cos(turn))
+      newPitch = Math.max(
+        -89 * DEG,
+        Math.min(89 * DEG, Math.asin(Math.max(-1, Math.min(1, view[2]!)))),
+      )
+    }
+    Object.assign(camera, { yaw: newYaw, pitch: newPitch, target: center })
+    camera.pan(((area.x + area.w / 2) * 2) / w - 1, 1 - ((area.y + area.h / 2) * 2) / h)
+    this.turn = {
+      from: [yaw, pitch, ...target],
+      to: [newYaw, newPitch, ...camera.target],
+      start: performance.now(),
+    }
+    Object.assign(camera, { yaw, pitch, target })
+    this.request()
+  }
+
+  private stepTurn() {
+    if (!this.turn) return
+    const { from, to, start } = this.turn
+    const t = this.reducedMotion.matches ? 1 : Math.min(1, (performance.now() - start) / 400)
+    const k = t * t * (3 - 2 * t)
+    const [yaw, pitch, ...target] = from.map((value, i) => value + (to[i]! - value) * k)
+    this.camera.yaw = yaw!
+    this.camera.pitch = pitch!
+    this.camera.target = target
+    if (t < 1) this.request()
+    else this.turn = undefined
   }
 
   showWeakPoint(point: [number, number, number]) {
@@ -1462,6 +1548,7 @@ export class Viewer {
     gl.bindFramebuffer(GL.FRAMEBUFFER, null)
     gl.viewport(0, 0, w, h)
     gl.clearColor(0, 0, 0, 0)
+    this.stepTurn()
     if (!mesh) {
       this.options.onHighlightMove?.(null)
       this.options.onOverlay?.(null)
@@ -2141,6 +2228,7 @@ export class Viewer {
       (e) => {
         e.preventDefault()
         this.setHover(null)
+        this.turn = undefined
         this.camera.zoom(
           Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015)),
           ...this.ndc(e.clientX, e.clientY),
@@ -2152,6 +2240,7 @@ export class Viewer {
     )
     on('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId)
+      this.turn = undefined
       this.pointerType = e.pointerType
       if (e.button === 0) {
         if (this.down) this.down.multiple = true
