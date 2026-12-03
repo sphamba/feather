@@ -239,15 +239,21 @@ it('puts the infill slider between the filament note and the material values', (
   expect(host.querySelectorAll('#infill')).toHaveLength(1)
 })
 
-it('shows the infill weakness factor from the infill and the exponent', async () => {
+it('shows the infill compliance and weakness factors from the infill and the exponents', async () => {
   const { host, p } = render()
   const details = host.querySelector('details.material-fields')!
-  const line = () =>
-    [...host.querySelectorAll('.help')].find((item) =>
-      item.textContent?.startsWith('Infill is weaker than solid walls'),
-    )
+  const help = (text: string) => () =>
+    [...host.querySelectorAll('.help')].find((item) => item.textContent?.trim().startsWith(text))
+  const line = help('Infill is weaker than solid walls')
+  const compliant = help('Infill is more compliant than solid walls')
 
+  expect(line()).toBeUndefined()
+  expect(compliant()).toBeUndefined()
+  p.infill = 20
+  await nextTick()
   expect(details.contains(line()!)).toBe(false)
+  expect(compliant()!.nextElementSibling).toBe(line())
+  expect(compliant()!.querySelector('b')!.textContent).toBe('9.1x')
   expect(line()!.querySelector('b')!.textContent).toBe(`${Math.round(1 / (1.32 * 0.2 ** 1.89))}x`)
 
   const input = materialInput(host, 'Infill strength exponent')

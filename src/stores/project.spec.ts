@@ -152,6 +152,7 @@ const solution = (): SolutionData => ({
 async function readyForSolve() {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
+  p.infill = 20
   p.addSupport('fixed', { type: 'face', ids: [0] })
   p.addLoad('force', { type: 'face', ids: [1] })
   core.meshPart.mockResolvedValue(generatedMesh())
@@ -366,6 +367,7 @@ it('reuses the mesh below 100 percent infill and remeshes across 100 percent', a
 
 it('resets all active values from each picked preset', () => {
   const p = useProjectStore()
+  p.infill = 20
   p.editMaterial('E', 3100)
   p.editMaterial('strengthZ', 99)
   p.editMaterial('infillExponent', 1)

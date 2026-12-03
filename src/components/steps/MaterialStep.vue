@@ -35,10 +35,9 @@ const MATERIAL_FIELDS = [
   },
 ] as const
 const selected = computed(() => FILAMENT_BUTTONS.find((f) => f.id === p.filament))
-const weaker = computed(() => {
-  const factor = 1 / p.coreStrength
-  return fmt(factor >= 10 ? Math.round(factor) : factor)
-})
+const factorText = (factor: number) => fmt(factor >= 10 ? Math.round(factor) : factor)
+const weaker = computed(() => factorText(1 / p.coreStrength))
+const compliant = computed(() => factorText((p.infill / 100) ** -p.material.infillModulusExponent))
 const chart = computed(() => {
   const curves = materialCurves(p.material)
   return {
@@ -239,6 +238,9 @@ watch(
         exponent.
       </p>
     </details>
+    <p v-if="compliant !== '1'" class="help">
+      Infill is more compliant than solid walls <b>{{ compliant }}x</b>
+    </p>
     <p v-if="weaker !== '1'" class="help">Infill is weaker than solid walls <b>{{ weaker }}x</b></p>
   </div>
   <div class="field">
