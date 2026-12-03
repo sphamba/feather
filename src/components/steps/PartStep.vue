@@ -78,7 +78,8 @@ async function example() {
           >
         </div>
         <p class="help">
-          Removes short edges, thin faces and small holes. The supports and the loads are cleared.
+          Removes short edges, thin faces, small chamfers and fillets, and small holes. The supports
+          and the loads are cleared.
         </p>
       </template>
       <p v-if="p.simplifying" class="help" role="status">Simplifying geometry…</p>

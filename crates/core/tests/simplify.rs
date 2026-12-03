@@ -325,6 +325,262 @@ fn zero_size_keeps_original() {
     assert_eq!(simplified.mesh.vertices, original.mesh.vertices);
 }
 
+fn prism(profile: &[[f64; 2]]) -> Geometry {
+    let at = |p: [f64; 2], z: f64| [p[0], p[1], z];
+    let n = profile.len();
+    let mut faces = vec![
+        profile.iter().map(|&p| at(p, 0.0)).collect(),
+        profile.iter().map(|&p| at(p, 1.0)).collect(),
+    ];
+    for i in 0..n {
+        let (p, q) = (profile[i], profile[(i + 1) % n]);
+        faces.push(vec![at(p, 0.0), at(q, 0.0), at(q, 1.0), at(p, 1.0)]);
+    }
+    polyhedron(faces)
+}
+
+fn arc(center: [f64; 2], r: f64, from: f64, to: f64, segments: usize) -> Vec<[f64; 2]> {
+    (1..segments)
+        .map(|k| {
+            let angle = from + (to - from) * k as f64 / segments as f64;
+            [center[0] + r * angle.cos(), center[1] + r * angle.sin()]
+        })
+        .collect()
+}
+
+fn counts(geometry: &Geometry) -> (usize, usize, usize) {
+    (
+        geometry.faces.len(),
+        geometry.edges.len(),
+        geometry.vertices.len(),
+    )
+}
+
+fn diagonal(geometry: &Geometry) -> f64 {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in &geometry.mesh.vertices {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt()
+}
+
+fn assert_sharp(
+    geometry: &Geometry,
+    near: impl Fn([f64; 3]) -> bool,
+    on: impl Fn([f64; 3]) -> f64,
+) {
+    let tolerance = 1e-6 * diagonal(geometry);
+    for &p in &geometry.mesh.vertices {
+        if near(p) {
+            assert!(on(p) < tolerance, "{p:?} is {} from the sharp edge", on(p));
+        }
+    }
+}
+
+fn assert_sharp_cube_edge(original: &Geometry) {
+    let simplified = simplify(original, 0.01).unwrap();
+    assert_eq!(counts(&simplified), (6, 12, 8));
+    assert!(check(&simplified).is_ok());
+    assert_sharp(
+        &simplified,
+        |p| p[0] < 0.1 && p[1] < 0.1,
+        |p| p[0].abs().max(p[1].abs()),
+    );
+    assert!((volume(&simplified) - 1.0).abs() < 1e-6);
+}
+
+#[test]
+fn thin_chamfer_becomes_sharp_edge() {
+    assert_sharp_cube_edge(&thin_chamfer_cube());
+}
+
+#[test]
+fn tangent_fillet_becomes_sharp_edge() {
+    let r = 0.002 * 3.0_f64.sqrt();
+    let mut profile = vec![[r, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, r]];
+    profile.extend(arc(
+        [r, r],
+        r,
+        std::f64::consts::PI,
+        1.5 * std::f64::consts::PI,
+        4,
+    ));
+    assert_sharp_cube_edge(&prism(&profile));
+}
+
+#[test]
+fn concave_tangent_fillet_becomes_sharp_corner() {
+    let r = 0.006;
+    let pi = std::f64::consts::PI;
+    let mut profile = vec![[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [1.0 + r, 1.0]];
+    profile.extend(arc([1.0 + r, 1.0 + r], r, -0.5 * pi, -pi, 4));
+    profile.extend([[1.0, 1.0 + r], [1.0, 2.0], [0.0, 2.0]]);
+    let simplified = simplify(&prism(&profile), 0.01).unwrap();
+    assert_eq!(counts(&simplified), (8, 18, 12));
+    assert!(check(&simplified).is_ok());
+    assert_sharp(
+        &simplified,
+        |p| (p[0] - 1.0).abs() < 0.1 && (p[1] - 1.0).abs() < 0.1,
+        |p| (p[0] - 1.0).abs().max((p[1] - 1.0).abs()),
+    );
+    assert!((volume(&simplified) - 3.0).abs() < 1e-6);
+}
+
+#[test]
+fn three_chamfers_become_sharp_corner() {
+    let w = 0.003;
+    let c = [w / 2.0; 3];
+    let original = polyhedron(vec![
+        vec![[1.0, w, 0.0], [w, w, 0.0], c, [w, 0.0, w], [1.0, 0.0, w]],
+        vec![[w, 1.0, 0.0], [w, w, 0.0], c, [0.0, w, w], [0.0, 1.0, w]],
+        vec![[w, 0.0, 1.0], [w, 0.0, w], c, [0.0, w, w], [0.0, w, 1.0]],
+        vec![[w, w, 0.0], [1.0, w, 0.0], [1.0, 1.0, 0.0], [w, 1.0, 0.0]],
+        vec![[0.0, w, w], [0.0, 1.0, w], [0.0, 1.0, 1.0], [0.0, w, 1.0]],
+        vec![[w, 0.0, w], [1.0, 0.0, w], [1.0, 0.0, 1.0], [w, 0.0, 1.0]],
+        vec![
+            [1.0, w, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 1.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 0.0, w],
+        ],
+        vec![
+            [w, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+            [0.0, 1.0, w],
+        ],
+        vec![
+            [w, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+            [0.0, w, 1.0],
+        ],
+    ]);
+    assert_eq!(original.faces.len(), 9);
+    let simplified = simplify(&original, 0.01).unwrap();
+    assert_eq!(counts(&simplified), (6, 12, 8));
+    assert!(check(&simplified).is_ok());
+    assert_sharp(
+        &simplified,
+        |p| p.iter().filter(|&&x| x < 0.1).count() >= 2,
+        |p| {
+            let mut sorted = p;
+            sorted.sort_by(f64::total_cmp);
+            sorted[1].abs()
+        },
+    );
+    assert!((volume(&simplified) - 1.0).abs() < 1e-6);
+}
+
+fn closed_loops(geometry: &Geometry) -> Vec<Vec<[f64; 3]>> {
+    geometry
+        .edges
+        .iter()
+        .filter(|e| e.points[0] == *e.points.last().unwrap())
+        .map(|e| {
+            e.points
+                .iter()
+                .map(|&p| geometry.mesh.vertices[p as usize])
+                .collect()
+        })
+        .collect()
+}
+
+fn assert_one_sharp_loop(simplified: &Geometry, z: f64, radius: f64, chord: f64) {
+    assert!(check(simplified).is_ok());
+    let top: Vec<_> = closed_loops(simplified)
+        .into_iter()
+        .filter(|points| points.iter().all(|p| p[2] > z / 2.0))
+        .collect();
+    assert_eq!(top.len(), 1);
+    for p in &top[0] {
+        assert!((p[2] - z).abs() < 1e-9, "{p:?} is not on the top plane");
+        let r = p[0].hypot(p[1]);
+        assert!((r - radius).abs() <= chord, "{p:?} is not on the cylinder");
+    }
+}
+
+#[test]
+fn chamfered_boss_loop_becomes_sharp() {
+    let n = 32;
+    let simplified = simplify(&chamfered_cylinder(n, 0.01), 0.01).unwrap();
+    assert_eq!(counts(&simplified).1, 2);
+    let chord = 1.0 - (std::f64::consts::PI / n as f64).cos();
+    assert_one_sharp_loop(&simplified, 1.0, 1.0, chord);
+}
+
+#[test]
+fn chamfered_hole_loop_becomes_sharp() {
+    const N: usize = 64;
+    let (radius, t, c) = (0.3, 0.3, 0.01);
+    let ring = |r: f64, z: f64| -> Vec<[f64; 3]> {
+        (0..N)
+            .map(|i| {
+                let angle = i as f64 * std::f64::consts::TAU / N as f64;
+                [r * angle.cos(), r * angle.sin(), z]
+            })
+            .collect()
+    };
+    let square = |z: f64| -> Vec<[f64; 3]> {
+        ring(1.0, z)
+            .into_iter()
+            .map(|p| {
+                let scale = 1.0 / p[0].abs().max(p[1].abs());
+                [p[0] * scale, p[1] * scale, z]
+            })
+            .collect()
+    };
+    let rings = [
+        square(0.0),
+        ring(radius, 0.0),
+        ring(radius, t - c),
+        ring(radius + c, t),
+        square(t),
+    ];
+    let mut faces = Vec::new();
+    for i in 0..N {
+        let j = (i + 1) % N;
+        for k in 0..4 {
+            faces.push(vec![
+                rings[k][i],
+                rings[k][j],
+                rings[k + 1][j],
+                rings[k + 1][i],
+            ]);
+        }
+        faces.push(vec![rings[4][i], rings[4][j], rings[0][j], rings[0][i]]);
+    }
+    let original = polyhedron(faces);
+    assert_eq!(closed_loops(&original).len(), 3);
+    let simplified = simplify(&original, 0.01).unwrap();
+    assert_eq!(closed_loops(&simplified).len(), 2);
+    let chord = radius * (1.0 - (std::f64::consts::PI / N as f64).cos());
+    assert_one_sharp_loop(&simplified, t, radius, chord);
+}
+
+#[test]
+fn near_tangent_step_keeps_original() {
+    let length = 0.01;
+    let h = length * 10f64.to_radians().tan();
+    let original = prism(&[
+        [0.0, 0.0],
+        [2.0, 0.0],
+        [2.0, 1.0],
+        [1.0 + length, 1.0],
+        [1.0, 1.0 + h],
+        [0.0, 1.0 + h],
+    ]);
+    let simplified = simplify(&original, 0.01).unwrap();
+    assert_eq!(simplified.mesh.triangles, original.mesh.triangles);
+    assert_eq!(simplified.mesh.vertices, original.mesh.vertices);
+}
+
 fn bracket_mesh(geometry: &Geometry) -> Result<TetMesh, FeatureError> {
     feather_core::mesh::mesh(geometry, &Params::default(), None, &mut |_, _| {})
 }
