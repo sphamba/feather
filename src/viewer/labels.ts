@@ -25,7 +25,7 @@ const MARGIN = 6
 const EDGE = 8
 const SPRING = 0.2
 const PUSH = 1
-const DAMPING = 0.8
+const DAMPING = 0.4
 const REST_SPEED = 0.1
 
 function rest({ anchor, w, h }: LabelInput, center: { x: number; y: number }) {

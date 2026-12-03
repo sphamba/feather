@@ -649,6 +649,12 @@ canvas {
 .behind {
   opacity: 0.45;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .label-lines g,
+  .view-label {
+    transition: opacity 0.12s ease-out;
+  }
+}
 .labels {
   position: absolute;
   inset: 0;
