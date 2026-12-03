@@ -16,7 +16,7 @@ import {
   type PartMesh,
   type SolveInput,
 } from '@/core'
-import { bounds, faceAreas, faceSamples, meanNormal, surfaceVolume, type FaceSample } from '@/mesh'
+import { bounds, faceAreas, meanNormal, surfaceVolume } from '@/mesh'
 import {
   identityRotation,
   multiply,
@@ -590,11 +590,11 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
     normals.set(key, sum)
   }
   const normalAt = (position: Vector): Vector => unit(normals.get(position.join(',')) ?? [0, 0, 1])
-  const samples: (Pick<FaceSample, 'position' | 'normal'> & { kind: SupportKind })[] = []
+  const samples: { position: Vector; normal: Vector; kind: SupportKind }[] = []
   for (const support of supports) {
     const ids = new Set(support.target.ids)
     const zone =
-      support.target.type !== 'face' && support.radius! > 0
+      support.target.type === 'face' || support.radius! > 0
         ? targetSamples(
             support.target,
             support.radius,
@@ -606,13 +606,6 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
     if (zone.length) {
       for (const { position, normal } of zone)
         samples.push({ position: position as Vector, normal: normal as Vector, kind: support.kind })
-    } else if (support.target.type === 'face') {
-      samples.push(
-        ...faceSamples(mesh, support.target.ids).map((sample) => ({
-          ...sample,
-          kind: support.kind,
-        })),
-      )
     } else if (support.target.type === 'vertex') {
       for (const id of ids) {
         if ((id + 1) * 3 > mesh.vertexPositions.length) continue
@@ -633,21 +626,24 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
           edges.push({ a, b, length })
         }
         const total = edges.reduce((sum, edge) => sum + edge.length, 0)
-        let distance = total / 2
-        for (const edge of edges) {
-          if (distance > edge.length) {
-            distance -= edge.length
-            continue
+        const count = Math.min(ARROW_CAP, Math.max(1, Math.floor(total / (radius * 0.05))))
+        for (let k = 0; k < count; k++) {
+          let distance = ((k + 0.5) * total) / count
+          for (const edge of edges) {
+            if (distance > edge.length) {
+              distance -= edge.length
+              continue
+            }
+            const fraction = edge.length > 0 ? distance / edge.length : 0
+            const position = edge.a.map(
+              (value, axis) => value + fraction * (edge.b[axis]! - value),
+            ) as Vector
+            const normalA = normalAt(edge.a)
+            const normalB = normalAt(edge.b)
+            const normal = normalA.map((value, axis) => value + normalB[axis]!) as Vector
+            samples.push({ position, normal: unit(normal), kind: support.kind })
+            break
           }
-          const fraction = edge.length > 0 ? distance / edge.length : 0
-          const position = edge.a.map(
-            (value, axis) => value + fraction * (edge.b[axis]! - value),
-          ) as Vector
-          const normalA = normalAt(edge.a)
-          const normalB = normalAt(edge.b)
-          const normal = normalA.map((value, axis) => value + normalB[axis]!) as Vector
-          samples.push({ position, normal: unit(normal), kind: support.kind })
-          break
         }
       }
     }

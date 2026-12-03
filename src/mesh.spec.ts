@@ -12,12 +12,10 @@ import {
 import {
   bounds,
   faceAreas,
-  faceSamples,
   meanNormal,
   placeOnPlate,
   plateSize,
   toMesh,
-  type FaceSample,
   type PartMesh,
 } from './mesh'
 
@@ -100,30 +98,6 @@ const cube: PartMesh = {
   edgeCount: 0,
 }
 
-const testSurface = (positions: number[], triangleFace: number[]): PartMesh => ({
-  positions: new Float32Array(positions),
-  normals: new Float32Array(),
-  indices: Uint32Array.from({ length: positions.length / 3 }, (_, i) => i),
-  faceIds: new Uint32Array(),
-  edgePositions: new Float32Array(),
-  edgeIds: new Uint32Array(),
-  triangleFace: new Uint32Array(triangleFace),
-  vertexPositions: new Float32Array(),
-  faceCount: Math.max(...triangleFace) + 1,
-  edgeCount: 0,
-})
-
-function minSampleDistance(samples: FaceSample[]): number {
-  let minimum = Infinity
-  for (const [i, sample] of samples.entries())
-    for (const other of samples.slice(i + 1))
-      minimum = Math.min(
-        minimum,
-        Math.hypot(...sample.position.map((value, axis) => value - other.position[axis]!)),
-      )
-  return minimum
-}
-
 it('computes unit-cube face areas and cancelling outward vectors', () => {
   const areas = faceAreas(cube)
   expect(areas.map(({ area }) => area)).toEqual([1, 1, 1, 1, 1, 1])
@@ -134,79 +108,6 @@ it('computes unit-cube face areas and cancelling outward vectors', () => {
     [0, 0, 0],
   )
   expect(total).toEqual([0, 0, 0])
-})
-
-it('spaces samples across long thin triangles and caches the result', () => {
-  const positions: number[] = []
-  for (let i = 0; i < 10; i++)
-    positions.push(0, 0, 0, i + 1, 10, 0, i, 10, 0, 0, 0, 0, 10, i, 0, 10, i + 1, 0)
-  const mesh: PartMesh = {
-    positions: new Float32Array(positions),
-    normals: new Float32Array(),
-    indices: Uint32Array.from({ length: positions.length / 3 }, (_, i) => i),
-    faceIds: new Uint32Array(),
-    edgePositions: new Float32Array(),
-    edgeIds: new Uint32Array(),
-    triangleFace: new Uint32Array(positions.length / 9),
-    vertexPositions: new Float32Array(),
-    faceCount: 1,
-    edgeCount: 0,
-  }
-  const samples = faceSamples(mesh)
-  const spacing = (Math.hypot(10, 10) / 2) * 0.05
-  expect(samples.length).toBeGreaterThanOrEqual(4)
-  expect(samples.length).toBeLessThanOrEqual(16)
-  for (const [i, sample] of samples.entries()) {
-    expect(sample.normal).toEqual([0, 0, 1])
-    expect(sample.position[2]).toBe(0)
-    for (const other of samples.slice(i + 1))
-      expect(
-        Math.hypot(...sample.position.map((v, axis) => v - other.position[axis]!)),
-      ).toBeGreaterThanOrEqual(spacing)
-  }
-  expect(faceSamples(mesh)).toBe(samples)
-})
-
-it('spreads anchors on a square with very uneven triangles', () => {
-  const mesh = testSurface(
-    [
-      0.01, 0.01, 0, 0, 0, 0, 10, 0, 0, 0.01, 0.01, 0, 10, 0, 0, 10, 10, 0, 0.01, 0.01, 0, 10, 10,
-      0, 0, 10, 0, 0.01, 0.01, 0, 0, 10, 0, 0, 0, 0,
-    ],
-    [0, 0, 0, 0],
-  )
-  const samples = faceSamples(mesh)
-  expect(samples).toHaveLength(16)
-  expect(minSampleDistance(samples)).toBeGreaterThanOrEqual(0.7 * 2.5)
-})
-
-it('spreads anchors jointly over adjacent coplanar faces', () => {
-  const mesh = testSurface(
-    [
-      0.01, 0.01, 0, 0, 0, 0, 10, 0, 0, 0.01, 0.01, 0, 10, 0, 0, 10, 10, 0, 0.01, 0.01, 0, 10, 10,
-      0, 0, 10, 0, 0.01, 0.01, 0, 0, 10, 0, 0, 0, 0, 10, 0, 0, 20, 0, 0, 20, 10, 0, 10, 0, 0, 20,
-      10, 0, 10, 10, 0,
-    ],
-    [0, 0, 0, 0, 1, 1],
-  )
-  const separate = [faceSamples(mesh, [0]), faceSamples(mesh, [1])]
-  expect(separate.map((samples) => samples.length)).toEqual([16, 16])
-  const joint = faceSamples(mesh, [1, 0])
-  expect(joint).toHaveLength(32)
-  expect(faceSamples(mesh, [0, 1])).toBe(joint)
-  expect(faceSamples({ ...mesh, positions: new Float32Array(mesh.positions) }, [0, 1])).toEqual(
-    joint,
-  )
-  expect(minSampleDistance(joint)).toBeGreaterThanOrEqual(0.7 * 2.5)
-  let crossFace = Infinity
-  for (const sample of joint)
-    for (const other of joint)
-      if (sample.faceId !== other.faceId)
-        crossFace = Math.min(
-          crossFace,
-          Math.hypot(...sample.position.map((value, axis) => value - other.position[axis]!)),
-        )
-  expect(crossFace).toBeGreaterThanOrEqual(Math.min(...separate.map(minSampleDistance)))
 })
 
 it.each([
@@ -307,23 +208,4 @@ it('places the bracket on the plate without changing face ids', () => {
   const placed = placeOnPlate(mesh, rotationBetween(direction, [0, 0, 1]))
   expect(bounds(placed.positions)[0][2]).toBeCloseTo(0)
   expect(placed.faceIds).toBe(mesh.faceIds)
-})
-
-it('uses area-relative sample counts and is deterministic', () => {
-  const mesh: PartMesh = {
-    positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0, 9, 9, 0, 9.1, 9, 0, 9, 9.1, 0]),
-    normals: new Float32Array(),
-    indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
-    faceIds: new Uint32Array(),
-    edgePositions: new Float32Array(),
-    edgeIds: new Uint32Array(),
-    triangleFace: new Uint32Array([0, 1]),
-    vertexPositions: new Float32Array(),
-    faceCount: 2,
-    edgeCount: 0,
-  }
-  const samples = faceSamples(mesh)
-  expect(samples.filter((sample) => sample.faceId === 0).length).toBeGreaterThan(1)
-  expect(samples.filter((sample) => sample.faceId === 1)).toHaveLength(4)
-  expect(faceSamples({ ...mesh, positions: new Float32Array(mesh.positions) })).toEqual(samples)
 })

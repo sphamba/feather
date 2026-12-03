@@ -13,7 +13,7 @@ This plan changes the "Supports & loads" step: the viewer symbols, the selection
 
 ## 2. Symbols
 
-The symbols are line glyphs at a constant size on the screen (as the force arrows now). Each support shows one glyph at each sample point of its target (the face samples of `loadArrows`, the edge mid-points, the vertex).
+The symbols are line glyphs at a constant size on the screen (as the force arrows now). Each support shows one glyph at each sample point of its target. Faces, edges and radius zones get samples at a spacing of 5 % of the view radius, from 1 to 16 samples, so the count follows the zoom. A vertex gets one glyph.
 
 | Support            | Symbol                                                                                                                        | Meaning                                    |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
