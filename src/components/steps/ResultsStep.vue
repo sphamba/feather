@@ -57,15 +57,23 @@ const needsLargeRotation = computed(() => {
   return maximum > Math.PI / 36
 })
 
+function download(data: BlobPart, type: string, extension: string) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([data], { type }))
+  link.download = `${p.part!.name.replace(/\.stl$/i, '')}.${extension}`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href))
+}
+
 async function exportVtu() {
   const { result, part } = p
   if (!result || !part) return
-  const text = await resultVtu(result, p.rotation, UNITS[p.unit])
-  const link = document.createElement('a')
-  link.href = URL.createObjectURL(new Blob([text], { type: 'application/xml' }))
-  link.download = `${part.name.replace(/\.stl$/i, '')}.vtu`
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href))
+  download(await resultVtu(result, UNITS[p.unit]), 'application/xml', 'vtu')
+}
+
+async function exportStudy() {
+  const bytes = await p.exportStudy()
+  if (bytes) download(bytes as Uint8Array<ArrayBuffer>, 'application/zip', 'fea')
 }
 
 const buckling = computed(() => p.buckling)
@@ -300,6 +308,14 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
     <div class="field">
       <button class="btn ghost small" type="button" :disabled="p.solve.running" @click="exportVtu">
         Export VTU
+      </button>
+      <button
+        class="btn ghost small"
+        type="button"
+        :disabled="p.solve.running"
+        @click="exportStudy"
+      >
+        Export FEAther study
       </button>
     </div>
   </template>

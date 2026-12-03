@@ -5,7 +5,7 @@ A study file holds the full state of a study: the part, the settings, the suppor
 ## 1. Container
 
 - The file is a zip archive with the extension `.fea`. The name is `<part name>.fea`.
-- The app writes and reads the zip with `fflate`.
+- Each entry uses Deflate. The app writes and reads the zip with `fflate`.
 - A user can unzip the file and open `part.vtp` and `results.vtu` in ParaView or PyVista.
 
 | Entry         | Content                                                                         |
@@ -26,7 +26,6 @@ A study file holds the full state of a study: the part, the settings, the suppor
 ```json
 {
   "formatVersion": "1.0.0",
-  "app": { "version": "<app version>" },
   "part": { "name": "bracket.stl", "unit": "mm", "simplify": { "enabled": false, "t": 0.1 } },
   "orientation": { "rotation": [], "printRotation": [], "printFace": null },
   "material": { "preset": "PLA", "values": { "E": 0, "nu": 0, "...": 0 } },
@@ -41,29 +40,50 @@ A study file holds the full state of a study: the part, the settings, the suppor
     "plasticity": false,
     "buckling": false
   },
+  "mesh": { "passes": 1, "warnings": [], "wallVolume": 0, "coreVolume": 0, "current": true },
   "results": { "minSafetyFactor": 0, "maxDeformation": 0, "...": 0 },
   "buckling": { "factors": [] },
   "convergence": []
 }
 ```
 
-- `material.preset` is the name of a material in the list, or `"custom"`. `material.values` always holds all the values, so a file opens with the same material after a change to the material list.
+- `material.preset` is the name of a material in the list, or `"Custom"`. `material.values` always holds all the values, so a file opens with the same material after a change to the material list.
 - `supports`, `loads` and `points` use the same fields as the store. Their face, edge and vertex ids point to `part.vtp`.
+- `mesh` holds the mesh data that is not in `results.vtu`. `current` is `false` when the setup changed after the solve. Then a new solve makes a new mesh.
 - `results` holds the scalar results, the warnings and the notes.
+- `buckling` is `null` when the study has no buckling modes.
+- JSON has no `NaN` and no infinity. The file writes these numbers as the strings `"NaN"`, `"Infinity"` and `"-Infinity"`.
 - `formatVersion` is `1.0.0`.
 
 ## 4. `part.vtp`
 
-- VTK XML PolyData, the same encoding as the VTU file (binary, base64, zlib).
+- VTK XML PolyData, the same encoding as the VTU file (binary, base64, zlib). The points are Float64.
+- Corner vertices (`Verts`) with the cell array `vertex_id`.
+- Feature edges (`Lines`) with the cell array `edge_id`. Each edge is one polyline.
 - Triangles (`Polys`) with the cell array `face_id`.
-- Feature edges (`Lines`) with the cell array `edge_id`.
+- Each cell has all three arrays. The value is `-1` for the other cell types.
 - Open reads the processed part from this file. It does not run the face detection or the simplification again, so the ids stay the same after an app update.
 
 ## 5. `results.vtu`
 
 - The cells, the arrays and the region codes of [vtu-export.md](vtu-export.md).
-- The study adds the arrays that the restore needs and that Export VTU does not write, for example the core stress at wall nodes. ParaView shows them as usual arrays.
-- Each buckling mode is a point array `buckling_mode_<n>` (mm, normalized as in the app). The factors are in `study.json`.
+- The node positions are Float32. Open gives the mesh with Float32 precision.
+- A missing `plastic_strain` array gives zero plastic strain.
+- The study adds the arrays that the restore needs and that Export VTU does not write. ParaView shows them as usual arrays.
+
+| Array                       | Data  | Type    | Components | Content                                                    |
+| --------------------------- | ----- | ------- | ---------- | ---------------------------------------------------------- |
+| `surface_von_mises`         | Point | Float32 | 1          | Nodal mean von Mises stress on the surface, 0 inside (MPa) |
+| `node_tag`                  | Point | UInt32  | 2          | Kind and id of the part entity that holds the node         |
+| `core_stress`               | Point | Float32 | 6          | Core stress of each node (MPa)                             |
+| `deformation_gradient`      | Point | Float32 | 9          | Deformation gradient. Only for a nonlinear solve           |
+| `core_deformation_gradient` | Point | Float32 | 9          | Core deformation gradient. Only for a nonlinear solve      |
+| `buckling_mode_<n>`         | Point | Float32 | 3          | Buckling mode `n` on the surface, 0 inside (mm)            |
+| `boundary_faces`            | Field | UInt32  | 6          | Corner and midside nodes of each boundary triangle         |
+| `boundary_face_id`          | Field | UInt32  | 1          | Part face of each boundary triangle                        |
+
+- The `node_tag` kinds are 0 (free), 1 (corner), 2 (edge), 3 (face) and 4 (inside the wall). The id is `4294967295` for kinds 0 and 4.
+- The buckling factors are in `study.json`.
 
 ## 6. Open
 
@@ -72,3 +92,5 @@ A study file holds the full state of a study: the part, the settings, the suppor
 3. Read the mesh and the fields from `results.vtu`.
 4. Compute the derived data again with the same code as after a solve: the surface fields, the safety factor, the failure cause.
 5. Show the results. A new solve with the same setup sends the stored mesh to the worker and does not mesh again. A change to the setup makes the results outdated, as after a solve.
+
+The app reads and checks all entries before it changes the state. A damaged file, a zip from another app, a missing entry or a newer `formatVersion` shows an error and keeps the current study.

@@ -36,10 +36,12 @@ async function example() {
         <b>{{ p.part.name }}</b>
         <span class="help">{{ plural(p.part.triangles, 'triangle') }}</span>
       </div>
-      <span v-else class="help file">Drop an STL file on the 3D view, or select a file.</span>
+      <span v-else class="help file"
+        >Drop an STL file or a FEAther study (.fea) on the 3D view, or select a file.</span
+      >
       <label class="btn ghost small">
         {{ p.part ? 'Replace' : 'Select file' }}
-        <input type="file" accept=".stl" class="sr-only" @change="pick" />
+        <input type="file" accept=".stl,.fea" class="sr-only" @change="pick" />
       </label>
     </div>
     <p v-if="p.error" class="error" role="alert">{{ p.error }}</p>

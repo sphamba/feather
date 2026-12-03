@@ -2,58 +2,13 @@ import { readFileSync } from 'node:fs'
 import { inflateSync } from 'node:zlib'
 import { initSync, load_stl } from '@wasm'
 import { beforeAll, expect, it } from 'vitest'
+import { B, beamStl, BOX, BOX_TRIANGLES, GROOVE, GROOVE_TRIANGLES, L } from './beam.fixture'
 import { toMesh, toVolumeMesh } from './mesh'
-import { axisRotation } from './orientation'
 import { resultVtu } from './vtu'
 
 beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg.wasm') }))
 
-const [L, B, E, NU, F] = [100, 10, 2000, 0.3, 10]
-
-const BOX = [
-  [0, 0],
-  [B, 0],
-  [B, B],
-  [0, B],
-]
-const BOX_TRIANGLES = [
-  [0, 1, 2],
-  [0, 2, 3],
-]
-const GROOVE = [
-  [0, 0],
-  [B, 0],
-  [B, B],
-  [6, B],
-  [6, 7],
-  [4, 7],
-  [4, B],
-  [0, B],
-]
-const GROOVE_TRIANGLES = [
-  [0, 1, 4],
-  [1, 2, 3],
-  [1, 3, 4],
-  [0, 4, 5],
-  [0, 5, 7],
-  [5, 6, 7],
-]
-
-const facet = (...vertices: string[]) =>
-  `facet normal 0 0 0\nouter loop\n${vertices.map((v) => `vertex ${v}\n`).join('')}endloop\nendfacet\n`
-
-/** ASCII STL of the (y, z) section extruded from x = 0 to x = L. */
-function beamStl(section: number[][], triangles: number[][]) {
-  const at = (i: number, x: number) => [x, ...section[i]!].join(' ')
-  let body = ''
-  for (const [a, b, c] of triangles)
-    body += facet(at(a!, 0), at(c!, 0), at(b!, 0)) + facet(at(a!, L), at(b!, L), at(c!, L))
-  section.forEach((_, i) => {
-    const j = (i + 1) % section.length
-    body += facet(at(i, 0), at(j, 0), at(j, L)) + facet(at(i, 0), at(j, L), at(i, L))
-  })
-  return new TextEncoder().encode(`solid beam\n${body}endsolid beam\n`)
-}
+const [E, NU, F] = [2000, 0.3, 10]
 
 function readArrays(text: string) {
   const arrays = new Map<string, ArrayBuffer>()
@@ -111,7 +66,7 @@ async function solveBeam(stl: Uint8Array, wall: number, infill: number) {
   }
   solution.free()
   part.free()
-  return { mesh, text: await resultVtu(result, axisRotation(0, 90), 1) }
+  return { mesh, text: await resultVtu(result, 1) }
 }
 
 const CORNER_TETS: Record<number, number[][]> = {
@@ -170,7 +125,7 @@ it.each([
     const displacement = new Float32Array(readArrays(text).get('displacement')!)
     const tip: number[] = []
     for (let node = 0; node < points.length / 3; node++)
-      if (Math.abs(points[node * 3]! - L) < 1e-4) tip.push(displacement[node * 3 + 1]!)
+      if (Math.abs(points[node * 3]! - L) < 1e-4) tip.push(-displacement[node * 3 + 2]!)
     const inertia = B ** 4 / 12
     const shear = (F * L) / (((5 / 6) * E) / (2 * (1 + NU))) / B ** 2
     const expected = (F * L ** 3) / (3 * E * inertia) + shear

@@ -8,6 +8,7 @@ import {
   loadStl,
   meshPart,
   refinePart,
+  restoreMesh,
   simplifyPart,
   solvePart,
   type BucklingData,
@@ -30,6 +31,7 @@ import {
 import { checkRigidBody } from '@/rigid'
 import { localizedLoadRegion, rayHit, regionSamples, surfaceNormal } from '@/viewer/load-region'
 import { askConfirm } from '@/dialog'
+import { FORMAT_VERSION, readStudy, restoreResult, writeStudy, type OpenedStudy } from '@/study'
 import type { ResultField } from '@/viewer/result'
 
 export { usageToPart } from '@/orientation'
@@ -271,7 +273,7 @@ export interface Result {
   fields: ResultFields
 }
 
-type StressResult = Omit<
+export type StressResult = Omit<
   Result,
   | 'fi'
   | 'wallFI'
@@ -1335,7 +1337,7 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
-  async function importBytes(name: string, bytes: Uint8Array) {
+  async function importBytes(name: string, bytes: Uint8Array, opened?: OpenedStudy) {
     if (
       [1, 2, 3, 4].some((i) => stepState(i) === 'done') &&
       !(await askConfirm({
@@ -1353,7 +1355,7 @@ export const useProjectStore = defineStore('project', () => {
     simplifyId++
     simplifying.value = false
     try {
-      const mesh = await loadStl(bytes)
+      const mesh = await loadStl(bytes, opened?.part)
       if (id !== importId) return
       const [lo, hi] = bounds(mesh.positions)
       const size = hi.map((h, i) => h - lo[i]!)
@@ -1379,13 +1381,135 @@ export const useProjectStore = defineStore('project', () => {
       printFace.value = null
       error.value = ''
       step.value = 0
+      if (opened) await applyStudy(opened, id)
     } catch (e) {
       if (id === importId && !(e instanceof Error && e.name === 'AbortError'))
         error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
     }
   }
-  const importFile = async (file: File) =>
-    importBytes(file.name, new Uint8Array(await file.arrayBuffer()))
+  async function importFile(file: File) {
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    if (!/\.fea$/i.test(file.name)) return importBytes(file.name, bytes)
+    let opened: OpenedStudy
+    try {
+      opened = await readStudy(bytes, UNITS)
+    } catch (e) {
+      error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
+      return
+    }
+    await importBytes(opened.json.part.name, opened.stl, opened)
+  }
+
+  async function applyStudy(opened: OpenedStudy, id: number) {
+    const { json } = opened
+    unit.value = json.part.unit
+    simplify.value = json.part.simplify.enabled
+    simplifyT.value = json.part.simplify.t
+    rotation.value = json.orientation.rotation
+    printRotation.value = json.orientation.printRotation
+    printFace.value = json.orientation.printFace
+    Object.assign(custom, json.material.values)
+    filament.value = json.material.preset
+    Object.assign(active, json.material.values)
+    infill.value = json.print.infill
+    walls.value = json.print.walls
+    lineWidth.value = json.print.lineWidth
+    followCurvature.value = json.print.followCurvature
+    points.value = json.points
+    supports.value = json.supports
+    loads.value = json.loads
+    selfWeight.value = json.solve.selfWeight
+    largeRotation.value = json.solve.largeRotation
+    largeStrain.value = json.solve.largeStrain
+    plasticity.value = json.solve.plasticity
+    bucklingEnabled.value = json.solve.buckling
+    nextId = Math.max(0, ...[...json.supports, ...json.loads].map((item) => item.id)) + 1
+    const mesh = markRaw(await restoreMesh(opened.mesh))
+    if (id !== importId) return
+    if (json.mesh.current) volumeMesh.value = mesh
+    const restored = restoreResult(opened, mesh)
+    result.value = markRaw(
+      updateSafety(
+        restored.result,
+        printDirection.value,
+        active.strengthXY,
+        active.strengthZ,
+        infill.value / 100,
+        active.infillExponent,
+      ),
+    )
+    buckling.value = restored.buckling && markRaw(restored.buckling)
+    study.value = json.convergence
+    scale.value =
+      json.solve.largeRotation || json.solve.largeStrain || json.solve.plasticity ? 1 : 5
+    step.value = 4
+  }
+
+  async function exportStudy() {
+    if (!part.value || !result.value) return null
+    return writeStudy({
+      json: {
+        formatVersion: FORMAT_VERSION,
+        part: {
+          name: part.value.name,
+          unit: unit.value,
+          simplify: { enabled: simplify.value, t: simplifyT.value },
+        },
+        orientation: {
+          rotation: rotation.value,
+          printRotation: printRotation.value,
+          printFace: printFace.value,
+        },
+        material: { preset: filament.value, values: { ...active } },
+        print: {
+          infill: infill.value,
+          walls: walls.value,
+          lineWidth: lineWidth.value,
+          followCurvature: followCurvature.value,
+        },
+        points: points.value,
+        supports: supports.value,
+        loads: loads.value,
+        solve: {
+          selfWeight: selfWeight.value,
+          largeRotation: largeRotation.value,
+          largeStrain: largeStrain.value,
+          plasticity: plasticity.value,
+          buckling: bucklingEnabled.value,
+        },
+        mesh: {
+          passes: result.value.mesh.passes,
+          warnings: result.value.mesh.warnings,
+          wallVolume: result.value.mesh.wallVolume,
+          coreVolume: result.value.mesh.coreVolume,
+          current: volumeMesh.value === result.value.mesh,
+        },
+        results: {
+          minSafetyFactor: result.value.minSafetyFactor,
+          minSafetyFactorAt: result.value.minSafetyFactorAt,
+          weakestCause: result.value.weakestCause,
+          maxDeformation: result.value.maxDeformation,
+          maxDeformationAt: result.value.maxDeformationAt,
+          maxDeformationNode: result.value.maxDeformationNode,
+          maxVonMises: result.value.maxVonMises,
+          maxVonMisesAt: result.value.maxVonMisesAt,
+          loadFraction: result.value.loadFraction,
+          note: result.value.note,
+          warnings: result.value.warnings,
+          maxStrain: result.value.maxStrain,
+          maxPlasticStrain: result.value.maxPlasticStrain,
+          openFaces: result.value.openFaces,
+        },
+        buckling: buckling.value && { factors: buckling.value.factors },
+        convergence: study.value,
+      },
+      stl: part.value.bytes,
+      part: part.value.mesh,
+      scale: UNITS[unit.value],
+      result: result.value,
+      buckling: buckling.value,
+    })
+  }
 
   function turn(axis: 0 | 1 | 2, degrees: number) {
     rotation.value = turnRotation(rotation.value, axis, degrees)
@@ -1966,6 +2090,7 @@ export const useProjectStore = defineStore('project', () => {
     totalLoad,
     importBytes,
     importFile,
+    exportStudy,
     applySimplify,
     generateMesh,
     turn,

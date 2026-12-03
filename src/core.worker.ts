@@ -1,6 +1,13 @@
 import type { BucklingResult, Part, Solution } from '@wasm'
-import type { BucklingData, MeshOptions, SolutionData, SolveInput } from './core'
-import { toMesh, toVolumeMesh } from './mesh'
+import type {
+  BucklingData,
+  MeshOptions,
+  SolutionData,
+  SolveInput,
+  StoredMesh,
+  StoredPart,
+} from './core'
+import { restoreMesh, restorePart, toMesh, toVolumeMesh } from './mesh'
 import { loadCore } from './parallel'
 
 type Wasm = Pick<typeof import('@wasm'), 'load_stl'>
@@ -36,7 +43,8 @@ type PlasticSolution = Solution & {
 }
 
 type Request = (
-  | { type: 'load'; bytes: Uint8Array }
+  | { type: 'load'; bytes: Uint8Array; part?: StoredPart }
+  | { type: 'restoreMesh'; mesh: StoredMesh }
   | { type: 'simplify'; size: number }
   | ({ type: 'mesh'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'refine'; wallThickness: number; infill: number } & MeshOptions)
@@ -115,6 +123,10 @@ async function handle(request: Request) {
             )
       return { volumeMesh: toVolumeMesh(mesh) }
     }
+    if (request.type === 'restoreMesh') {
+      if (!currentPart) throw new Error('Import a part before you open a mesh.')
+      return { volumeMesh: restoreMesh(currentPart, request.mesh) }
+    }
     if (request.type === 'simplify') {
       if (!currentPart) throw new Error('Import a part before you simplify it.')
       currentPart.simplify(request.size)
@@ -190,7 +202,7 @@ async function handle(request: Request) {
     }
     const part = wasm.load_stl(request.bytes)
     try {
-      const mesh = toMesh(part, false)
+      const mesh = request.part ? restorePart(part, request.part) : toMesh(part, false)
       currentPart?.free()
       currentPart = part
       return { mesh }

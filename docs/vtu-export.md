@@ -5,7 +5,7 @@ The **Export VTU** button at the end of the results section writes the result as
 ## 1. File
 
 - The file is a VTK XML `UnstructuredGrid`, version 1.0, little endian, `header_type="UInt64"`.
-- Each data array is inline binary in base64 with `vtkZLibDataCompressor`. Each array has one zlib block.
+- Each data array is inline binary in base64 with `vtkZLibDataCompressor`. Each array has one zlib block and a `NumberOfTuples` attribute.
 - The cells are the quadratic cells of the solve mesh. One grid can contain all three types.
 
 | FEAther cell | VTK cell                | VTK type |
@@ -16,7 +16,7 @@ The **Export VTU** button at the end of the results section writes the result as
 
 ## 2. Frame and units
 
-- The coordinates, the vectors and the tensors use the frame of the results view. This frame is the part frame turned by the view rotation. There is no translation.
+- The coordinates, the vectors and the tensors use the part frame (the frame of the STL file). The view rotation does not change the file.
 - Lengths are in mm. Stresses are in MPa.
 
 ## 3. Point data

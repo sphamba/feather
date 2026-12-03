@@ -10,11 +10,11 @@ use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
 use crate::fem::supports::{Supports, SurfacePoint};
 use crate::fem::{solve_linear_contact, solve_linear_contact_mixed};
 use crate::geometry::bvh::Bvh;
-use crate::geometry::{Geometry, RenderMesh, render_surface};
+use crate::geometry::{Edge, Face, Geometry, RenderMesh, Vertex, edge_triangles, render_surface};
 use crate::mesh::layer::{LayerMesh, layered_mesh};
 use crate::mesh::tet10::{Tet10Mesh, tet10};
 use crate::mesh::{self, Lock};
-use crate::stl::parse;
+use crate::stl::{Mesh, parse};
 
 #[cfg(all(feature = "threads", target_arch = "wasm32"))]
 pub use wasm_bindgen_rayon::init_thread_pool;
@@ -283,7 +283,8 @@ impl VolumeMesh {
                 .locks
                 .iter()
                 .flat_map(|lock| match *lock {
-                    Lock::Free | Lock::Inner => [0, u32::MAX],
+                    Lock::Free => [0, u32::MAX],
+                    Lock::Inner => [4, u32::MAX],
                     Lock::Corner(id) => [1, id],
                     Lock::Edge(id) => [2, id],
                     Lock::Face(id) => [3, id],
@@ -630,6 +631,17 @@ impl Part {
         })
     }
 
+    fn replace_geometry(&mut self, geometry: Geometry) {
+        self.render = geometry.render();
+        self.geometry = geometry;
+        self.bvh = None;
+        self.fe = None;
+        self.h_e = None;
+        self.epsilon_e = None;
+        self.refine_backup = None;
+        self.last_solve = None;
+    }
+
     fn from_geometry(original: Geometry) -> Self {
         let geometry = original.clone();
         let render = geometry.render();
@@ -665,15 +677,160 @@ impl Part {
     pub fn simplify(&mut self, size: f64) -> Result<(), JsError> {
         let geometry = crate::geometry::simplify::simplify(&self.original, size)
             .map_err(|error| JsError::new(&error))?;
-        self.render = geometry.render();
-        self.geometry = geometry;
-        self.bvh = None;
-        self.fe = None;
+        self.replace_geometry(geometry);
+        Ok(())
+    }
+
+    /// Restores the processed part of a study file. `edge_offsets`: start of each edge in `edge_points`.
+    #[wasm_bindgen(js_name = setGeometry)]
+    pub fn set_geometry(
+        &mut self,
+        vertices: Vec<f64>,
+        triangles: Vec<u32>,
+        triangle_face: Vec<u32>,
+        edge_points: Vec<u32>,
+        edge_offsets: Vec<u32>,
+        corners: Vec<u32>,
+    ) -> Result<(), JsError> {
+        let invalid = || JsError::new("The part in the study file is not valid.");
+        let count = vertices.len() / 3;
+        if !vertices.len().is_multiple_of(3)
+            || !vertices.iter().all(|value| value.is_finite())
+            || triangle_face.len() * 3 != triangles.len()
+            || triangles
+                .iter()
+                .chain(&edge_points)
+                .chain(&corners)
+                .any(|&point| point as usize >= count)
+            || edge_offsets.first().is_some_and(|&offset| offset != 0)
+            || edge_offsets.windows(2).any(|pair| pair[0] > pair[1])
+            || edge_offsets
+                .last()
+                .is_some_and(|&offset| offset as usize > edge_points.len())
+        {
+            return Err(invalid());
+        }
+        let mesh = Mesh {
+            vertices: vertices.as_chunks::<3>().0.to_vec(),
+            triangles: triangles.as_chunks::<3>().0.to_vec(),
+        };
+        let face_count = triangle_face
+            .iter()
+            .max()
+            .map_or(0, |&face| face as usize + 1);
+        let mut faces = vec![Face { triangles: vec![] }; face_count];
+        for (triangle, &face) in triangle_face.iter().enumerate() {
+            faces[face as usize].triangles.push(triangle as u32);
+        }
+        let adjacent = edge_triangles(&mesh.triangles);
+        let edges = edge_offsets
+            .iter()
+            .enumerate()
+            .map(|(index, &start)| {
+                let end = edge_offsets
+                    .get(index + 1)
+                    .map_or(edge_points.len(), |&end| end as usize);
+                let points = edge_points[start as usize..end].to_vec();
+                let &[a, b, ..] = &points[..] else {
+                    return Err(invalid());
+                };
+                let mut faces: Vec<u32> = adjacent
+                    .get(&(a.min(b), a.max(b)))
+                    .ok_or_else(invalid)?
+                    .iter()
+                    .map(|&triangle| triangle_face[triangle as usize])
+                    .collect();
+                faces.sort_unstable();
+                Ok(Edge { points, faces })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.replace_geometry(Geometry {
+            mesh,
+            triangle_face,
+            faces,
+            edges,
+            vertices: corners.into_iter().map(|point| Vertex { point }).collect(),
+            smoothed_edges: BTreeSet::new(),
+        });
+        Ok(())
+    }
+
+    /// Restores the mesh of a study file. `node_tags` and `raw_tets` as in `VolumeMesh`.
+    #[wasm_bindgen(js_name = setMesh)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_mesh(
+        &mut self,
+        nodes: Vec<f64>,
+        tets: Vec<u32>,
+        prisms: Vec<u32>,
+        pyramids: Vec<u32>,
+        raw_tets: Vec<u8>,
+        node_tags: Vec<u32>,
+        faces: Vec<u32>,
+        face_ids: Vec<u32>,
+        wall_volume: f64,
+        core_volume: f64,
+        warnings: Vec<String>,
+        passes: u32,
+    ) -> Result<VolumeMesh, JsError> {
+        let invalid = || JsError::new("The mesh in the study file is not valid.");
+        let count = nodes.len() / 3;
+        let geometry = &self.geometry;
+        if !nodes.len().is_multiple_of(3)
+            || !nodes.iter().all(|value| value.is_finite())
+            || !tets.len().is_multiple_of(10)
+            || !prisms.len().is_multiple_of(15)
+            || !pyramids.len().is_multiple_of(13)
+            || raw_tets.len() * 10 != tets.len()
+            || node_tags.len() != 2 * count
+            || face_ids.len() * 6 != faces.len()
+            || face_ids
+                .iter()
+                .any(|&face| face as usize >= geometry.faces.len())
+            || tets
+                .iter()
+                .chain(&prisms)
+                .chain(&pyramids)
+                .chain(&faces)
+                .any(|&node| node as usize >= count)
+        {
+            return Err(invalid());
+        }
+        let locks = node_tags
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[kind, id]| match kind {
+                0 => Ok(Lock::Free),
+                1 if (id as usize) < geometry.vertices.len() => Ok(Lock::Corner(id)),
+                2 if (id as usize) < geometry.edges.len() => Ok(Lock::Edge(id)),
+                3 if (id as usize) < geometry.faces.len() => Ok(Lock::Face(id)),
+                4 => Ok(Lock::Inner),
+                _ => Err(invalid()),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let fe = MixedMesh {
+            solid: Tet10Mesh {
+                nodes: nodes.as_chunks::<3>().0.to_vec(),
+                locks,
+                tets: tets.as_chunks::<10>().0.to_vec(),
+                faces: faces.as_chunks::<6>().0.to_vec(),
+                face_ids,
+                warnings,
+            },
+            prisms: prisms.as_chunks::<15>().0.to_vec(),
+            pyramids: pyramids.as_chunks::<13>().0.to_vec(),
+            raw_tets: raw_tets.iter().map(|&raw| raw != 0).collect(),
+            wall_volume,
+            core_volume,
+        };
+        let result = VolumeMesh::from_mixed(&fe, passes);
+        self.fe = Some(fe);
         self.h_e = None;
         self.epsilon_e = None;
         self.refine_backup = None;
         self.last_solve = None;
-        Ok(())
+        Ok(result)
     }
 
     pub fn mesh(
@@ -1691,6 +1848,97 @@ mod tests {
 
         assert!(solution.warnings.is_empty(), "{:?}", solution.warnings);
         assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
+    }
+
+    #[test]
+    fn stored_geometry_and_mesh_solve_like_the_original() {
+        let stl = include_bytes!("../tests/data/cube_ascii.stl");
+        let solve = |part: &mut Part| {
+            part.solve(
+                vec![2000.0, 0.3, 0.0],
+                vec![0.0; 3],
+                1.0,
+                vec![0],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![1],
+                vec![0],
+                vec![1.0, 0.0, 0.0, 1.0],
+                None,
+                Some(1.0),
+                Some(0.2),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+            .volume_displacement
+        };
+        let mut original = load_stl(stl).unwrap();
+        let meshed = original
+            .mesh(Some(1.0), Some(0.2), None, None, None, None)
+            .unwrap();
+        let expected = solve(&mut original);
+
+        let geometry = &original.geometry;
+        let mut offsets = vec![];
+        let mut points = vec![];
+        for edge in &geometry.edges {
+            offsets.push(points.len() as u32);
+            points.extend(&edge.points);
+        }
+        let mut restored = load_stl(stl).unwrap();
+        restored
+            .set_geometry(
+                geometry.mesh.vertices.iter().flatten().copied().collect(),
+                geometry.mesh.triangles.iter().flatten().copied().collect(),
+                geometry.triangle_face.clone(),
+                points,
+                offsets,
+                geometry
+                    .vertices
+                    .iter()
+                    .map(|vertex| vertex.point)
+                    .collect(),
+            )
+            .unwrap();
+        for (edge, stored) in geometry.edges.iter().zip(&restored.geometry.edges) {
+            assert_eq!(edge.faces.first(), stored.faces.first());
+            assert_eq!(edge.faces.last(), stored.faces.last());
+        }
+        let mesh = restored
+            .set_mesh(
+                original
+                    .fe
+                    .as_ref()
+                    .unwrap()
+                    .nodes
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .collect(),
+                meshed.tets(),
+                meshed.prisms(),
+                meshed.pyramids(),
+                meshed.raw_tets(),
+                meshed.node_tags(),
+                meshed.boundary_triangles(),
+                meshed.boundary_face_ids().into_iter().step_by(4).collect(),
+                meshed.wall_volume(),
+                meshed.core_volume(),
+                meshed.warnings(),
+                meshed.passes(),
+            )
+            .unwrap();
+        assert_eq!(mesh.node_tags, meshed.node_tags);
+        assert_eq!(mesh.surface_nodes, meshed.surface_nodes);
+        assert_eq!(solve(&mut restored), expected);
     }
 
     #[test]

@@ -107,8 +107,35 @@ export interface GeneratedMesh extends GeneratedSurface {
   wallVolume: number
   coreVolume: number
   nodeTags: Uint32Array
+  boundaryTriangles: Uint32Array
   boundaryFaceIds: Uint32Array
+  surfaceNodes: Uint32Array
 }
+
+/** Processed part of a study file. `edgeOffsets`: start of each edge polyline in `edgePoints`. */
+export interface StoredPart {
+  vertices: Float64Array
+  triangles: Uint32Array
+  triangleFace: Uint32Array
+  edgePoints: Uint32Array
+  edgeOffsets: Uint32Array
+  corners: Uint32Array
+}
+
+/** Volume mesh of a study file, arrays as in `GeneratedMesh`. */
+export type StoredMesh = Pick<
+  GeneratedMesh,
+  | 'tets'
+  | 'prisms'
+  | 'pyramids'
+  | 'rawTets'
+  | 'nodeTags'
+  | 'boundaryTriangles'
+  | 'wallVolume'
+  | 'coreVolume'
+  | 'warnings'
+  | 'passes'
+> & { nodes: Float64Array; faceIds: Uint32Array }
 
 export function toMesh(part: Part, free = true): PartMesh {
   try {
@@ -155,11 +182,38 @@ export function toVolumeMesh(mesh: VolumeMesh): GeneratedMesh {
       wallVolume: mesh.wallVolume,
       coreVolume: mesh.coreVolume,
       nodeTags: mesh.nodeTags,
+      boundaryTriangles: mesh.boundaryTriangles,
       boundaryFaceIds: mesh.boundaryFaceIds,
+      surfaceNodes: mesh.surfaceNodes,
     }
   } finally {
     mesh.free()
   }
+}
+
+export function restorePart(part: Part, stored: StoredPart): PartMesh {
+  const { vertices, triangles, triangleFace, edgePoints, edgeOffsets, corners } = stored
+  part.setGeometry(vertices, triangles, triangleFace, edgePoints, edgeOffsets, corners)
+  return toMesh(part, false)
+}
+
+export function restoreMesh(part: Part, stored: StoredMesh): GeneratedMesh {
+  return toVolumeMesh(
+    part.setMesh(
+      stored.nodes,
+      stored.tets,
+      stored.prisms,
+      stored.pyramids,
+      stored.rawTets,
+      stored.nodeTags,
+      stored.boundaryTriangles,
+      stored.faceIds,
+      stored.wallVolume,
+      stored.coreVolume,
+      stored.warnings,
+      stored.passes,
+    ),
+  )
 }
 
 export function bounds(positions: Float32Array): [number[], number[]] {

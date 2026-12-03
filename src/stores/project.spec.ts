@@ -124,7 +124,9 @@ const generatedMesh = () => ({
   wallVolume: 1,
   coreVolume: 0,
   nodeTags: new Uint32Array(8),
+  boundaryTriangles: new Uint32Array(6),
   boundaryFaceIds: new Uint32Array(1),
+  surfaceNodes: new Uint32Array(3),
 })
 
 const solution = (): SolutionData => ({

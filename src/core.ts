@@ -1,6 +1,6 @@
-import type { GeneratedMesh, PartMesh } from './mesh'
+import type { GeneratedMesh, PartMesh, StoredMesh, StoredPart } from './mesh'
 
-export type { GeneratedMesh, PartMesh } from './mesh'
+export type { GeneratedMesh, PartMesh, StoredMesh, StoredPart } from './mesh'
 
 export interface SolveInput {
   material: Float64Array
@@ -85,7 +85,8 @@ type Pending = {
   sharedStop?: Int32Array
 }
 type Request =
-  | { type: 'load'; bytes: Uint8Array }
+  | { type: 'load'; bytes: Uint8Array; part?: StoredPart }
+  | { type: 'restoreMesh'; mesh: StoredMesh }
   | { type: 'simplify'; size: number }
   | ({ type: 'mesh'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'refine'; wallThickness: number; infill: number } & MeshOptions)
@@ -96,6 +97,7 @@ const pending = new Map<number, Pending>()
 let worker: Worker | undefined
 let loadedWorker: Worker | undefined
 let retainedBytes: Uint8Array | undefined
+let retainedPart: StoredPart | undefined
 let nextId = 0
 
 function cancelledError() {
@@ -161,7 +163,9 @@ async function loaded() {
   if (loadedWorker === target) return target
   if (!retainedBytes) throw new Error('Import a part first.')
   const bytes = retainedBytes.slice()
-  const response = await send(target, { type: 'load', bytes }, [bytes.buffer as ArrayBuffer])
+  const response = await send(target, { type: 'load', bytes, part: retainedPart }, [
+    bytes.buffer as ArrayBuffer,
+  ])
   if (!response.mesh) throw new Error(response.error ?? 'The core did not return the part.')
   if (worker !== target) throw cancelledError()
   loadedWorker = target
@@ -185,13 +189,15 @@ function arrayBuffers(value: object) {
   return [...buffers]
 }
 
-export async function loadStl(bytes: Uint8Array): Promise<PartMesh> {
+/** With `part`, the core uses this processed part and does not detect faces again. */
+export async function loadStl(bytes: Uint8Array, part?: StoredPart): Promise<PartMesh> {
   const retained = bytes.slice()
   const target = (worker ??= start())
-  const response = await send(target, { type: 'load', bytes }, [bytes.buffer as ArrayBuffer])
+  const response = await send(target, { type: 'load', bytes, part }, [bytes.buffer as ArrayBuffer])
   if (!response.mesh) throw new Error('The core did not return the part.')
   if (worker !== target) throw cancelledError()
   retainedBytes = retained
+  retainedPart = part
   loadedWorker = target
   return response.mesh
 }
@@ -199,7 +205,14 @@ export async function loadStl(bytes: Uint8Array): Promise<PartMesh> {
 export async function simplifyPart(size: number): Promise<PartMesh> {
   const response = await request({ type: 'simplify', size })
   if (!response.mesh) throw new Error('The core did not return the part.')
+  retainedPart = undefined
   return response.mesh
+}
+
+export async function restoreMesh(mesh: StoredMesh): Promise<GeneratedMesh> {
+  const response = await request({ type: 'restoreMesh', mesh })
+  if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
+  return response.volumeMesh
 }
 
 async function volumeMesh(

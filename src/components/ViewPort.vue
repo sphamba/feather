@@ -519,7 +519,7 @@ function drop(e: DragEvent) {
       ref="dialog"
       :style="{ '--x': `${panel.x}px`, '--y': `${panel.y}px` }"
     />
-    <p v-if="!p.part" class="empty">Drop an STL file here</p>
+    <p v-if="!p.part" class="empty">Drop an STL or FEA file here</p>
     <div v-if="p.step === 4 && result" class="legends">
       <div v-for="legend in legends" :key="legend.label" class="legend">
         <b>{{ legend.label }}</b>
