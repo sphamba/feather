@@ -1,19 +1,22 @@
 //! Delaunay refinement with surface encroachment handling.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::Hash;
+use std::ops::Range;
 
 use super::delaunay::Delaunay;
 use super::imprint::Imprint;
 use super::recover::{
     Recovered, feature_edge, inner_triangle, project_face, project_feature, split_recovered_face,
 };
-use super::{Lock, Point, plural, volume};
+use super::{IdMap, Lock, Point, plural, volume};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot, sub};
 
 const FACES: [[usize; 3]; 4] = [[1, 3, 2], [0, 2, 3], [0, 3, 1], [0, 1, 2]];
+const CAVITY: usize = 256;
+const CLAIM: usize = 5;
 
 /// A positively oriented inside mesh with compact node ids.
 #[derive(Clone)]
@@ -245,7 +248,7 @@ struct SurfaceCache {
     keys: BTreeSet<[u32; 3]>,
     circles: Vec<Option<(Point, f64)>>,
     centroids: Vec<Point>,
-    grid: HashMap<[i64; 3], Vec<usize>>,
+    grid: IdMap<[i64; 3], Vec<usize>>,
     large_spheres: Vec<usize>,
     cell_size: f64,
 }
@@ -276,49 +279,73 @@ impl SurfaceCache {
         let cell_size = radii
             .get(radii.len() / 2)
             .map_or(1.0, |radius| (2.0 * radius).max(f64::MIN_POSITIVE));
-        let mut grid = HashMap::new();
-        let mut large_spheres = Vec::new();
-        for (index, circle) in circles.iter().enumerate() {
-            let Some((center, radius2)) = *circle else {
-                continue;
-            };
-            if radius2.is_nan() || radius2 <= 0.0 {
-                continue;
-            }
-            let radius = radius2.sqrt();
-            if !radius.is_finite() || !center.iter().all(|x| x.is_finite()) {
-                large_spheres.push(index);
-                continue;
-            }
-            let padding = radius + cell_size;
-            let cell = |point: Point| point.map(|x| (x / cell_size).floor() as i64);
-            let lo = cell(center.map(|x| x - padding));
-            let hi = cell(center.map(|x| x + padding));
-            let count = (0..3).fold(1_u128, |count, k| {
-                let width = (i128::from(hi[k]) - i128::from(lo[k]) + 1).max(0) as u128;
-                count.saturating_mul(width)
-            });
-            if count > 512 {
-                large_spheres.push(index);
-                continue;
-            }
-            for x in lo[0]..=hi[0] {
-                for y in lo[1]..=hi[1] {
-                    for z in lo[2]..=hi[2] {
-                        grid.entry([x, y, z]).or_insert_with(Vec::new).push(index);
-                    }
-                }
-            }
-        }
-        large_spheres.sort_unstable();
-        SurfaceCache {
+        let mut cache = SurfaceCache {
             keys,
             circles,
             centroids,
-            grid,
-            large_spheres,
+            grid: IdMap::default(),
+            large_spheres: Vec::new(),
             cell_size,
+        };
+        for index in 0..cache.circles.len() {
+            cache.add(index);
         }
+        cache.large_spheres.sort_unstable();
+        cache
+    }
+
+    fn add(&mut self, index: usize) {
+        let Some((center, radius2)) = self.circles[index] else {
+            return;
+        };
+        if radius2.is_nan() || radius2 <= 0.0 {
+            return;
+        }
+        let radius = radius2.sqrt();
+        if !radius.is_finite() || !center.iter().all(|x| x.is_finite()) {
+            self.large_spheres.push(index);
+            return;
+        }
+        let padding = radius + self.cell_size;
+        let lo = self.cell(center.map(|x| x - padding));
+        let hi = self.cell(center.map(|x| x + padding));
+        let count = (0..3).fold(1_u128, |count, k| {
+            let width = (i128::from(hi[k]) - i128::from(lo[k]) + 1).max(0) as u128;
+            count.saturating_mul(width)
+        });
+        if count > 512 {
+            self.large_spheres.push(index);
+            return;
+        }
+        for x in lo[0]..=hi[0] {
+            for y in lo[1]..=hi[1] {
+                for z in lo[2]..=hi[2] {
+                    self.grid.entry([x, y, z]).or_default().push(index);
+                }
+            }
+        }
+    }
+
+    /// Follows `split_recovered_face` of the boundary triangle `t` with the old
+    /// triangle `parent`. Grid cells of the parent keep `t`, which only adds tests.
+    fn split(&mut self, recovered: &Recovered, t: usize, parent: [u32; 3]) {
+        self.keys.remove(&face_key(parent));
+        let nodes = &recovered.delaunay.nodes;
+        for index in std::iter::once(t).chain(self.circles.len()..recovered.boundary.len()) {
+            let tri = recovered.boundary[index];
+            self.keys.insert(face_key(tri));
+            let points = tri.map(|node| nodes[node as usize]);
+            if index == t {
+                self.circles[t] = triangle_circle(points);
+                self.centroids[t] = centroid(&points);
+            } else {
+                self.circles.push(triangle_circle(points));
+                self.centroids.push(centroid(&points));
+            }
+            self.add(index);
+        }
+        self.large_spheres.sort_unstable();
+        self.large_spheres.dedup();
     }
 
     fn cell(&self, center: Point) -> [i64; 3] {
@@ -379,28 +406,35 @@ fn classify_appended(
 ) {
     inside.resize(delaunay.tets.len(), false);
     let mut known = vec![false; delaunay.tets.len() - first_new];
-    let mut queue = VecDeque::new();
-    for id in first_new..delaunay.tets.len() {
-        let tet = delaunay.tets[id];
-        for opposite in 0..4 {
-            let seed = match tet.neighbors[opposite] {
-                None => Some(false),
-                Some(next)
-                    if (next as usize) < first_new && !delaunay.tets[next as usize].removed =>
-                {
-                    Some(inside[next as usize])
+    let (old, new) = inside.split_at_mut(first_new);
+    crate::par::for_chunks_mut2(new, &mut known, 1024, |start, new, known| {
+        for (id, (inside, known)) in (first_new + start..).zip(new.iter_mut().zip(known)) {
+            let tet = delaunay.tets[id];
+            for opposite in 0..4 {
+                let seed = match tet.neighbors[opposite] {
+                    None => Some(false),
+                    Some(next)
+                        if (next as usize) < first_new && !delaunay.tets[next as usize].removed =>
+                    {
+                        Some(old[next as usize])
+                    }
+                    _ => None,
+                };
+                if let Some(seed) = seed {
+                    let key = face_key(FACES[opposite].map(|i| tet.nodes[i]));
+                    *inside = seed != surface_keys.contains(&key);
+                    *known = true;
+                    break;
                 }
-                _ => None,
-            };
-            if let Some(seed) = seed {
-                let key = face_key(FACES[opposite].map(|i| tet.nodes[i]));
-                inside[id] = seed != surface_keys.contains(&key);
-                known[id - first_new] = true;
-                queue.push_back(id as u32);
-                break;
             }
         }
+    });
+    if !known.contains(&false) {
+        return;
     }
+    let mut queue: VecDeque<_> = (first_new as u32..delaunay.tets.len() as u32)
+        .filter(|&id| known[id as usize - first_new])
+        .collect();
     while let Some(id) = queue.pop_front() {
         let tet = delaunay.tets[id as usize];
         for opposite in 0..4 {
@@ -422,39 +456,109 @@ fn classify_appended(
     }
 }
 
+/// Pushes the bad inside tetrahedra of `ids` as one run in queue order.
 fn enqueue(
-    queue: &mut BinaryHeap<QueueEntry>,
+    queue: &mut Vec<QueueEntry>,
     delaunay: &Delaunay,
     inside: &[bool],
-    id: u32,
-    h: &impl Fn(Point) -> f64,
+    ids: Range<usize>,
+    h: &(impl Fn(Point) -> f64 + Sync),
     b: f64,
 ) {
-    let tet = delaunay.tets[id as usize];
-    if tet.removed
-        || !inside[id as usize]
-        || tet
-            .nodes
-            .iter()
-            .any(|&node| Delaunay::is_enclosing_node(node))
-    {
-        return;
+    let first = ids.start;
+    let mut entries = vec![None; ids.len()];
+    crate::par::for_chunks_mut(&mut entries, 1024, |start, entries| {
+        for (id, entry) in (first + start..).zip(entries) {
+            let tet = delaunay.tets[id];
+            if tet.removed
+                || !inside[id]
+                || tet
+                    .nodes
+                    .iter()
+                    .any(|&node| Delaunay::is_enclosing_node(node))
+            {
+                continue;
+            }
+            *entry = tet_metric(&delaunay.nodes, tet.nodes)
+                .filter(|metric| is_bad(metric, h, b))
+                .map(|metric| QueueEntry {
+                    id: id as u32,
+                    nodes: tet.nodes,
+                    radius: metric.radius,
+                });
+        }
+    });
+    let mut entries: Vec<_> = entries.into_iter().flatten().collect();
+    entries.sort_unstable_by(|a, b| b.cmp(a));
+    queue.extend(entries);
+}
+
+enum Step {
+    Skip,
+    Good,
+    Split(usize),
+    Serial(Point),
+    Insert(Point, Vec<u32>, Vec<u32>),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan(
+    entry: &QueueEntry,
+    recovered: &Recovered,
+    surface: &SurfaceCache,
+    h: &impl Fn(Point) -> f64,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    b: f64,
+    lo: Point,
+    hi: Point,
+) -> Step {
+    let nodes = &recovered.delaunay.nodes;
+    let Some(metric) = tet_metric(nodes, entry.nodes) else {
+        return Step::Skip;
+    };
+    if !is_bad(&metric, h, b) {
+        return Step::Good;
     }
-    if let Some(metric) = tet_metric(&delaunay.nodes, tet.nodes)
-        && is_bad(&metric, h, b)
+    let (a, b_node) = metric.shortest;
+    let locked = |node: u32| {
+        matches!(
+            recovered.locks[node as usize],
+            Lock::Corner(_) | Lock::Edge(_) | Lock::Inner
+        )
+    };
+    if locked(a)
+        && locked(b_node)
+        && metric.shortest_length < h(midpoint(nodes[a as usize], nodes[b_node as usize]))
     {
-        queue.push(QueueEntry {
-            id,
-            nodes: tet.nodes,
-            radius: metric.radius,
-        });
+        return Step::Skip;
     }
+    let encroached = encroaching_triangle(surface, metric.center);
+    let finite = metric.center.iter().all(|x| x.is_finite());
+    let in_bbox = finite && (0..3).all(|k| lo[k] <= metric.center[k] && metric.center[k] <= hi[k]);
+    let outside = finite && bvh.winding_number(&geometry.mesh, metric.center) < 0.5;
+    if encroached.is_some() || !in_bbox || outside {
+        return match encroached.or_else(|| {
+            nearest_triangle(recovered, &surface.centroids, geometry, bvh, metric.center)
+        }) {
+            Some(t) if !inner_triangle(&recovered.locks, recovered.boundary[t]) => Step::Split(t),
+            _ => Step::Skip,
+        };
+    }
+    recovered
+        .delaunay
+        .find_cavity(entry.id, metric.center, CAVITY, |face| {
+            !surface.keys.contains(face)
+        })
+        .map_or(Step::Serial(metric.center), |(cavity, shell)| {
+            Step::Insert(metric.center, cavity, shell)
+        })
 }
 
 /// Refines bad inside tetrahedra without crossing recovered surface triangles.
 pub fn refine(
     mut recovered: Recovered,
-    h: impl Fn(Point) -> f64,
+    h: impl Fn(Point) -> f64 + Sync,
     geometry: &Geometry,
     bvh: &Bvh,
     b: f64,
@@ -470,10 +574,9 @@ pub fn refine(
             && initial.contains(&tet_key(tet.nodes));
     }
     let mut surface = SurfaceCache::new(&recovered);
-    let mut queue = BinaryHeap::new();
-    for (id, _) in recovered.delaunay.live_tets() {
-        enqueue(&mut queue, &recovered.delaunay, &inside, id, &h, b);
-    }
+    let mut queue = Vec::new();
+    let all = 0..recovered.delaunay.tets.len();
+    enqueue(&mut queue, &recovered.delaunay, &inside, all, &h, b);
     let mut skipped = BTreeSet::new();
     let mut interior_inserted = 0;
     let mut surface_inserted = 0;
@@ -485,93 +588,145 @@ pub fn refine(
         }
     }
 
-    while let Some(entry) = queue.pop() {
-        let current = &recovered.delaunay.tets[entry.id as usize];
-        if current.removed || current.nodes != entry.nodes || !inside[entry.id as usize] {
-            continue;
-        }
-        let nodes = current.nodes;
-        let key = tet_key(nodes);
-        if skipped.contains(&key) {
-            continue;
-        }
-        let Some(metric) = tet_metric(&recovered.delaunay.nodes, nodes) else {
-            skipped.insert(key);
-            continue;
-        };
-        if !is_bad(&metric, &h, b) {
-            continue;
-        }
-        let (a, b_node) = metric.shortest;
-        let locked = |node: u32| {
-            matches!(
-                recovered.locks[node as usize],
-                Lock::Corner(_) | Lock::Edge(_) | Lock::Inner
-            )
-        };
-        if locked(a)
-            && locked(b_node)
-            && metric.shortest_length
-                < h(midpoint(
-                    recovered.delaunay.nodes[a as usize],
-                    recovered.delaunay.nodes[b_node as usize],
-                ))
-        {
-            skipped.insert(key);
-            continue;
-        }
-        if interior_inserted + surface_inserted >= max_points {
-            recovered.warnings.push(format!(
-                "Refinement stopped at the maximum of {max_points} inserted points; bad tetrahedra remain."
-            ));
+    // Each round takes the bad tetrahedra in queue order. It keeps a tetrahedron when
+    // it and its neighbors are outside the `CLAIM` rings around the earlier picks.
+    // It plans the points in parallel on the same mesh, then inserts them in queue
+    // order. A point whose cavity or cavity neighbors changed waits for the next
+    // round. Thus the mesh does not depend on the thread count.
+    let (mut claims, mut round) = (Vec::new(), 0);
+    let mut full = false;
+    while !full {
+        let tets = &recovered.delaunay.tets;
+        queue.sort_by(|a, b| b.cmp(a));
+        round += 1;
+        claims.resize(tets.len(), 0);
+        let mut batch = Vec::new();
+        let mut frontier = Vec::new();
+        let mut near = vec![[u32::MAX; 5]; queue.len()];
+        crate::par::for_chunks_mut(&mut near, 1024, |start, near| {
+            for (entry, near) in queue[start..].iter().zip(near) {
+                let current = &tets[entry.id as usize];
+                if !current.removed
+                    && current.nodes == entry.nodes
+                    && inside[entry.id as usize]
+                    && !skipped.contains(&tet_key(entry.nodes))
+                {
+                    near[0] = entry.id;
+                    for (slot, id) in near[1..].iter_mut().zip(current.neighbors) {
+                        *slot = id.unwrap_or(entry.id);
+                    }
+                }
+            }
+        });
+        let mut near = near.into_iter();
+        queue.retain(|entry| {
+            let near = near.next().unwrap();
+            if near[0] == u32::MAX {
+                return false;
+            }
+            if near.iter().any(|&id| claims[id as usize] == round) {
+                return true;
+            }
+            frontier.clear();
+            frontier.push(entry.id);
+            claims[entry.id as usize] = round;
+            let mut start = 0;
+            for _ in 0..CLAIM {
+                let end = frontier.len();
+                for k in start..end {
+                    for next in tets[frontier[k] as usize].neighbors.into_iter().flatten() {
+                        if claims[next as usize] != round {
+                            claims[next as usize] = round;
+                            frontier.push(next);
+                        }
+                    }
+                }
+                start = end;
+            }
+            batch.push(*entry);
+            false
+        });
+        if batch.is_empty() {
             break;
         }
-
+        let mut steps: Vec<_> = (0..batch.len()).map(|_| Step::Good).collect();
+        crate::par::for_chunks_mut(&mut steps, 16, |start, steps| {
+            for (entry, step) in batch[start..].iter().zip(steps) {
+                *step = plan(entry, &recovered, &surface, &h, geometry, bvh, b, lo, hi);
+            }
+        });
         let first_new = recovered.delaunay.tets.len();
-        let encroached = encroaching_triangle(&surface, metric.center);
-        let finite = metric.center.iter().all(|x| x.is_finite());
-        let in_bbox =
-            finite && (0..3).all(|k| lo[k] <= metric.center[k] && metric.center[k] <= hi[k]);
-        let outside = finite && bvh.winding_number(&geometry.mesh, metric.center) < 0.5;
-        let must_split = encroached.is_some() || !in_bbox || outside;
-        if must_split {
-            let Some(t) = encroached.or_else(|| {
-                nearest_triangle(&recovered, &surface.centroids, geometry, bvh, metric.center)
-            }) else {
-                skipped.insert(key);
-                continue;
-            };
-            if inner_triangle(&recovered.locks, recovered.boundary[t]) {
-                skipped.insert(key);
-                continue;
+        let mut steps = batch.iter().zip(steps);
+        while let Some((entry, step)) = steps.next() {
+            let key = tet_key(entry.nodes);
+            match step {
+                Step::Good => continue,
+                Step::Skip => {
+                    skipped.insert(key);
+                    continue;
+                }
+                _ if interior_inserted + surface_inserted >= max_points => {
+                    recovered.warnings.push(format!(
+                        "Refinement stopped at the maximum of {max_points} inserted points; bad tetrahedra remain."
+                    ));
+                    full = true;
+                    break;
+                }
+                Step::Split(t) => {
+                    if recovered.delaunay.tets[entry.id as usize].removed {
+                        continue;
+                    }
+                    let remaining = max_points - interior_inserted - surface_inserted;
+                    let parent = recovered.boundary[t];
+                    let Some(inserted) =
+                        split_recovered_face(&mut recovered, t, geometry, &surface.keys, remaining)
+                    else {
+                        skipped.insert(key);
+                        continue;
+                    };
+                    surface_inserted += inserted;
+                    surface.split(&recovered, t, parent);
+                    queue.extend(steps.by_ref().map(|(entry, _)| *entry));
+                }
+                Step::Serial(p) => {
+                    if recovered.delaunay.tets[entry.id as usize].removed {
+                        continue;
+                    }
+                    let expected = recovered.delaunay.nodes.len() as u32;
+                    recovered.delaunay.walk_from(entry.id);
+                    let id = recovered
+                        .delaunay
+                        .try_insert_with_constraints(p, |face| !surface.keys.contains(face));
+                    if id != Some(expected) {
+                        skipped.insert(key);
+                        continue;
+                    }
+                    recovered.locks.push(Lock::Free);
+                    interior_inserted += 1;
+                }
+                Step::Insert(p, cavity, shell) => {
+                    let tets = &recovered.delaunay.tets;
+                    if cavity
+                        .iter()
+                        .chain(&shell)
+                        .any(|&id| tets[id as usize].removed)
+                    {
+                        queue.push(*entry);
+                        continue;
+                    }
+                    let expected = recovered.delaunay.nodes.len() as u32;
+                    if recovered.delaunay.insert_cavity(p, cavity) != Some(expected) {
+                        skipped.insert(key);
+                        continue;
+                    }
+                    recovered.locks.push(Lock::Free);
+                    interior_inserted += 1;
+                }
             }
-            let remaining = max_points - interior_inserted - surface_inserted;
-            let Some(inserted) =
-                split_recovered_face(&mut recovered, t, geometry, &surface.keys, remaining)
-            else {
-                skipped.insert(key);
-                continue;
-            };
-            surface_inserted += inserted;
-            surface = SurfaceCache::new(&recovered);
-            classify_appended(&recovered.delaunay, &mut inside, first_new, &surface.keys);
-        } else {
-            let expected = recovered.delaunay.nodes.len() as u32;
-            recovered.delaunay.walk_from(entry.id);
-            let id = recovered
-                .delaunay
-                .try_insert_with_constraints(metric.center, |face| !surface.keys.contains(face));
-            if id != Some(expected) {
-                skipped.insert(key);
-                continue;
-            }
-            recovered.locks.push(Lock::Free);
-            interior_inserted += 1;
-            classify_appended(&recovered.delaunay, &mut inside, first_new, &surface.keys);
         }
-        for id in first_new as u32..recovered.delaunay.tets.len() as u32 {
-            enqueue(&mut queue, &recovered.delaunay, &inside, id, &h, b);
-        }
+        classify_appended(&recovered.delaunay, &mut inside, first_new, &surface.keys);
+        let new = first_new..recovered.delaunay.tets.len();
+        enqueue(&mut queue, &recovered.delaunay, &inside, new, &h, b);
     }
 
     inside = full_inside(&recovered.delaunay, &surface.keys);

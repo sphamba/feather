@@ -623,7 +623,7 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
     )
     .unwrap();
     const BLOCK_JACOBI_ITERATIONS: usize = 1002;
-    const EXPECTED_ITERATIONS: usize = 97;
+    const EXPECTED_ITERATIONS: usize = 102;
     assert!(5 * iterations < BLOCK_JACOBI_ITERATIONS);
     assert!(
         50 * iterations.abs_diff(EXPECTED_ITERATIONS) <= EXPECTED_ITERATIONS,
@@ -631,7 +631,7 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
     );
     let result = post_process(&fe.nodes, &fe.tets, &displacement, material);
     const DELAUNAY_MAX_DEFORMATION: f64 = 0.5978082152022259;
-    const DELAUNAY_MAX_VON_MISES: f64 = 2.010751269222753;
+    const DELAUNAY_MAX_VON_MISES: f64 = 1.9996998677100875;
     assert!(
         (result.max_deformation - DELAUNAY_MAX_DEFORMATION).abs()
             <= 0.005 * DELAUNAY_MAX_DEFORMATION,

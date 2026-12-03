@@ -3,7 +3,7 @@ use std::collections::hash_map::Entry;
 
 use robust::{Coord3D, insphere, orient3d};
 
-use super::{IdMap, Point};
+use super::{IdMap, IdSet, Point};
 
 const FACES: [[usize; 3]; 4] = [[1, 3, 2], [0, 2, 3], [0, 3, 1], [0, 1, 2]];
 
@@ -197,12 +197,7 @@ impl Delaunay {
         );
         // An even mark is a cavity tetrahedron, the next odd mark is a tetrahedron that
         // does not conflict with `p`.
-        self.cavity_generation = self.cavity_generation.wrapping_add(2);
-        if self.cavity_generation < 2 {
-            self.cavity_marks.fill(0);
-            self.cavity_generation = 2;
-        }
-        let generation = self.cavity_generation;
+        let generation = self.next_generation();
         cavity.push(start);
         self.cavity_marks[start as usize] = generation;
         let mut index = 0;
@@ -233,6 +228,85 @@ impl Delaunay {
             }
         }
 
+        self.replace_cavity(p, cavity)
+    }
+
+    /// Returns the cavity of `p` from the walk that starts at `start`, and the
+    /// tetrahedra next to it, without a change to the mesh. Returns `None` if `p` is
+    /// a node or if the cavity and its neighbors have more than `limit` tetrahedra.
+    pub(crate) fn find_cavity<F>(
+        &self,
+        start: u32,
+        p: Point,
+        limit: usize,
+        mut can_cross: F,
+    ) -> Option<(Vec<u32>, Vec<u32>)>
+    where
+        F: FnMut(&[u32; 3]) -> bool,
+    {
+        if self.point_ids.contains_key(&point_key(p)) {
+            return None;
+        }
+        let start = self.locate_from(start, p);
+        let mut seen = IdSet::default();
+        seen.insert(start);
+        let (mut cavity, mut shell) = (vec![start], Vec::new());
+        let mut index = 0;
+        while let Some(&current) = cavity.get(index) {
+            if cavity.len() + shell.len() > limit {
+                return None;
+            }
+            index += 1;
+            let tet = self.tets[current as usize];
+            for i in 0..4 {
+                let Some(next) = tet.neighbors[i] else {
+                    continue;
+                };
+                if seen.contains(&next) {
+                    continue;
+                }
+                if !self.conflicts(next, p) {
+                    seen.insert(next);
+                    shell.push(next);
+                    continue;
+                }
+                let mut key = face(&tet.nodes, i);
+                key.sort_unstable();
+                if can_cross(&key) {
+                    seen.insert(next);
+                    cavity.push(next);
+                } else {
+                    shell.push(next);
+                }
+            }
+        }
+        Some((cavity, shell))
+    }
+
+    /// Inserts `p` into the cavity from `find_cavity`. The cavity and the
+    /// tetrahedra next to it must not have changed since then.
+    pub(crate) fn insert_cavity(&mut self, p: Point, cavity: Vec<u32>) -> Option<u32> {
+        if self.point_ids.contains_key(&point_key(p)) {
+            return None;
+        }
+        let generation = self.next_generation();
+        for &current in &cavity {
+            self.cavity_marks[current as usize] = generation;
+        }
+        self.replace_cavity(p, cavity)
+    }
+
+    fn next_generation(&mut self) -> u32 {
+        self.cavity_generation = self.cavity_generation.wrapping_add(2);
+        if self.cavity_generation < 2 {
+            self.cavity_marks.fill(0);
+            self.cavity_generation = 2;
+        }
+        self.cavity_generation
+    }
+
+    fn replace_cavity(&mut self, p: Point, cavity: Vec<u32>) -> Option<u32> {
+        let generation = self.cavity_generation;
         let mut boundary = Vec::with_capacity(4 * cavity.len());
         for &current in &cavity {
             let tet = self.tets[current as usize];
@@ -420,7 +494,11 @@ impl Delaunay {
     }
 
     fn locate(&self, p: Point) -> u32 {
-        let mut current = self.last;
+        self.locate_from(self.last, p)
+    }
+
+    fn locate_from(&self, start: u32, p: Point) -> u32 {
+        let mut current = start;
         let mut steps = 0;
         loop {
             assert!(

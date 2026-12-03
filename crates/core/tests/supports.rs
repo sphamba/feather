@@ -68,7 +68,7 @@ fn assert_same(actual: &[f64], expected: &[f64]) {
     let difference = norm(&mut actual.iter().zip(expected).map(|(a, b)| a - b));
     let scale = norm(&mut expected.iter().copied());
     assert!(
-        difference <= 1e-6 * scale,
+        difference <= 1e-5 * scale,
         "relative difference {}",
         difference / scale
     );

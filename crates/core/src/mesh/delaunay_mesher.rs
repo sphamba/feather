@@ -232,7 +232,7 @@ pub fn core(
     surface: surface::SurfaceMesh,
     geometry: &Geometry,
     bvh: &Bvh,
-    h: impl Fn(Point) -> f64,
+    h: impl Fn(Point) -> f64 + Sync,
     params: &Params,
 ) -> Result<TetMesh, FeatureError> {
     let has_inner = surface.locks.contains(&super::Lock::Inner);
@@ -305,7 +305,7 @@ fn core_impl(
     geometry: &Geometry,
     source: Option<&Imprint>,
     bvh: &Bvh,
-    h: &dyn Fn(Point) -> f64,
+    h: &(dyn Fn(Point) -> f64 + Sync),
     params: &Params,
     progress: &mut dyn FnMut(&str, u32),
 ) -> Result<TetMesh, FeatureError> {

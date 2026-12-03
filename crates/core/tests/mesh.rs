@@ -496,7 +496,7 @@ fn delaunay_cylinder() {
 #[test]
 fn delaunay_bracket() {
     let (g, m) = run_delaunay("delaunay bracket", BRACKET);
-    assert_mesh_fingerprint("delaunay bracket", &m, 0x08e52ca1a93e9898);
+    assert_mesh_fingerprint("delaunay bracket", &m, 0xf6aec82377633ce5);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
     let bvh = Bvh::new(&g.mesh);
@@ -553,6 +553,22 @@ fn delaunay_deterministic() {
 fn release_bracket_meshes_have_identical_bits_with_one_two_four_and_eight_threads() {
     let geometry = Geometry::from_mesh(parse(BRACKET).unwrap());
     let params = Params::default();
+    let vertices = &geometry.mesh.vertices;
+    let diagonal = (0..3)
+        .map(|k| {
+            let (lo, hi) = vertices
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                    (lo.min(p[k]), hi.max(p[k]))
+                });
+            (hi - lo).powi(2)
+        })
+        .sum::<f64>()
+        .sqrt();
+    let fine = Params {
+        h_global: diagonal / 30.0,
+        ..Params::default()
+    };
     let make_mesh = |threads| {
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
@@ -562,18 +578,21 @@ fn release_bracket_meshes_have_identical_bits_with_one_two_four_and_eight_thread
                 (
                     mesh(&geometry, &params, None, &mut |_, _| {}).unwrap(),
                     layered_mesh(&geometry, &params, None, 1.2, &mut |_, _| {}).unwrap(),
+                    mesh(&geometry, &fine, None, &mut |_, _| {}).unwrap(),
                 )
             })
     };
     let meshes = [1, 2, 4, 8].map(make_mesh);
-    let (one, one_layered) = &meshes[0];
+    let (one, one_layered, one_fine) = &meshes[0];
     let node_bits = |nodes: &[Point]| {
         nodes
             .iter()
             .map(|point| point.map(f64::to_bits))
             .collect::<Vec<_>>()
     };
-    for (other, layered) in &meshes[1..] {
+    for (other, layered, fine) in &meshes[1..] {
+        assert_eq!(node_bits(&one_fine.nodes), node_bits(&fine.nodes));
+        assert_eq!(one_fine.tets, fine.tets);
         assert_eq!(node_bits(&one.nodes), node_bits(&other.nodes));
         assert_eq!(one.tets, other.tets);
         assert_eq!(one.locks, other.locks);
