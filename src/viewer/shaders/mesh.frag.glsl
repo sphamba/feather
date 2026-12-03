@@ -22,6 +22,7 @@ uniform bool uPlate;
 uniform float uPlateSize;
 uniform sampler2D uLabel;
 uniform bool uXray;
+uniform bool uGhost;
 uniform vec4 uClip;
 uniform bool uClipOn;
 uniform bool uCap;
@@ -121,7 +122,7 @@ void main() {
     : (zone & 4u) != 0u ? vec3(0.890, 0.659, 0.106)
     : vec3(0.95, 0.45, 0.12);
   vec3 shaded = baseState == 0u && zone == 0u ? base : mix(base, tint, 0.45);
-  float opacity = uXray ? 0.35 : 1.0;
+  float opacity = uXray ? 0.35 : uGhost ? 0.3 : 1.0;
   color = vec4((uXray ? tint : shaded) * opacity, opacity);
   normal = vec4(n * 0.5 + 0.5, 1.0);
 }

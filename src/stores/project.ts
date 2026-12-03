@@ -1085,6 +1085,14 @@ export const useProjectStore = defineStore('project', () => {
       : part.value?.mesh,
   )
 
+  const rigidBody = computed(() =>
+    rigidMesh.value ? checkRigidBody(rigidMesh.value, supports.value, rotation.value) : null,
+  )
+  const freeMode = computed(() =>
+    rigidBody.value && !rigidBody.value.held && supports.value.length
+      ? { vector: rigidBody.value.eigenvectors[0]!, center: rigidBody.value.center }
+      : null,
+  )
   const supportChecks = computed(() => {
     const itemChecks = [...supports.value, ...loads.value].map((item) => {
       const problem = validateSupportOrLoad(
@@ -1094,11 +1102,13 @@ export const useProjectStore = defineStore('project', () => {
       const name = isSupport(item)
         ? `${SUPPORT_KINDS[item.kind]} support`
         : `${LOAD_KINDS[item.kind].label} load`
-      return { ok: !problem, text: problem ? `${name}: ${problem}` : `${name} is valid.` }
+      return {
+        ok: !problem,
+        text: problem ? `${name}: ${problem}` : `${name} is valid.`,
+        id: item.id,
+      }
     })
-    const rigid = rigidMesh.value
-      ? checkRigidBody(rigidMesh.value, supports.value, rotation.value)
-      : null
+    const rigid = rigidBody.value
     const fixedFaces = new Set(
       supports.value
         .filter((support) => support.kind === 'fixed' && support.target.type === 'face')
@@ -1121,6 +1131,14 @@ export const useProjectStore = defineStore('project', () => {
       ...itemChecks,
     ]
   })
+  const itemErrors = computed(
+    () =>
+      new Map(
+        supportChecks.value.flatMap((check) =>
+          'id' in check && !check.ok ? [[check.id, check.text] as const] : [],
+        ),
+      ),
+  )
   const canSolve = computed(() => !!part.value && supportChecks.value.every((check) => check.ok))
   const canGo = (i: number) =>
     i === 0 ||
@@ -1935,6 +1953,8 @@ export const useProjectStore = defineStore('project', () => {
     wallThickness,
     partWeight,
     supportChecks,
+    itemErrors,
+    freeMode,
     canSolve,
     canGo,
     stepState,

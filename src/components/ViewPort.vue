@@ -43,6 +43,8 @@ const leader = computed(() => {
   return { x: end.x > x + PANEL_WIDTH / 2 ? x + PANEL_WIDTH : x, y: y + 22, end }
 })
 const dialog = useTemplateRef('dialog')
+const BADGE = -1
+const badgeShown = computed(() => p.step === 2 && !!p.freeMode)
 const labelEls = new Map<number, HTMLElement>()
 let labelAnchors: LabelAnchor[] = []
 let labelCenter: { x: number; y: number } | null = null
@@ -83,27 +85,37 @@ function layout() {
       w: rect.width,
       h: rect.height,
     })
-  const inputs = labelAnchors.map((at) => {
+  const center = labelCenter ?? { x: view.clientWidth / 2, y: view.clientHeight / 2 }
+  const anchors =
+    badgeShown.value && labelCenter
+      ? [...labelAnchors, { id: BADGE, ...center, visible: true, hidden: false }]
+      : labelAnchors
+  const inputs = anchors.map((at) => {
     const element = labelEls.get(at.id)
     const text = items.value.get(at.id)
     return {
       anchor: at,
-      w: element?.offsetWidth || 7 * (text ? valueText(text).length : 4) + 34,
-      h: element?.offsetHeight || 22,
+      w:
+        element?.offsetWidth ||
+        (at.id === BADGE ? 240 : 7 * (text ? valueText(text).length : 4) + 34),
+      h: element?.offsetHeight || (at.id === BADGE ? 64 : 22),
       state: labelStates.get(at.id),
     }
   })
   const bounds = { w: view.clientWidth, h: view.clientHeight }
-  const { states, moving } = layoutLabels(
-    inputs,
-    obstacles,
-    bounds,
-    labelCenter ?? { x: bounds.w / 2, y: bounds.h / 2 },
-    reduce ? 30 : 1,
-  )
-  labelStates = new Map(states.map((state, i) => [labelAnchors[i]!.id, state]))
-  labels.value = states.map(({ x, y }, i) => ({ x, y, ...inputs[i]!, id: labelAnchors[i]!.id }))
+  const { states, moving } = layoutLabels(inputs, obstacles, bounds, center, reduce ? 30 : 1)
+  labelStates = new Map(states.map((state, i) => [anchors[i]!.id, state]))
+  labels.value = states.map(({ x, y }, i) => ({ x, y, ...inputs[i]!, id: anchors[i]!.id }))
   if (moving && !reduce) kickLabels()
+}
+
+const itemLabels = computed(() => labels.value.filter((label) => label.id !== BADGE))
+const badge = computed(() =>
+  badgeShown.value ? labels.value.find((label) => label.id === BADGE) : undefined,
+)
+
+function showMotion() {
+  if (p.freeMode) viewer?.showMotion(p.freeMode.vector, p.freeMode.center)
 }
 
 function kickLabels() {
@@ -329,6 +341,7 @@ watch(
   { deep: true },
 )
 watch(() => p.pick, kickLabels, { deep: true, flush: 'post' })
+watch(badgeShown, kickLabels, { flush: 'post' })
 watch(() => [p.hoverId, p.openId, items.value] as const, updateHighlight, { deep: true })
 watch(displayedMesh, (mesh) => viewer?.setVolumeMesh(mesh))
 watch(() => [p.buckling, p.bucklingMode] as const, updateBuckling)
@@ -432,7 +445,12 @@ function drop(e: DragEvent) {
         <g
           v-for="label in labels"
           :key="label.id"
-          :class="[labelKind(items.get(label.id)!), { behind: label.anchor.hidden }]"
+          :class="[
+            label.id === BADGE || p.itemErrors.has(label.id)
+              ? 'error'
+              : labelKind(items.get(label.id)!),
+            { behind: label.anchor.hidden },
+          ]"
         >
           <line
             :x1="labelEdge(label).x"
@@ -444,8 +462,21 @@ function drop(e: DragEvent) {
         </g>
       </svg>
       <div class="labels" :inert="p.step !== 2">
+        <div
+          v-if="badge"
+          :ref="
+            (element) =>
+              element ? labelEls.set(BADGE, element as HTMLElement) : labelEls.delete(BADGE)
+          "
+          class="badge"
+          role="status"
+          :style="{ left: `${badge.x}px`, top: `${badge.y}px` }"
+        >
+          <b><span class="bang" aria-hidden="true">!</span>{{ p.supportChecks[2]!.text }}</b>
+          <button type="button" @click="showMotion">▶ Show the motion</button>
+        </div>
         <button
-          v-for="label in labels"
+          v-for="label in itemLabels"
           :key="label.id"
           :ref="
             (element) =>
@@ -456,16 +487,19 @@ function drop(e: DragEvent) {
           :class="[
             labelKind(items.get(label.id)!),
             {
+              error: p.itemErrors.has(label.id),
               behind: label.anchor.hidden,
               active: p.openId === label.id || p.hoverId === label.id,
             },
           ]"
           :style="{ left: `${label.x}px`, top: `${label.y}px` }"
+          :title="p.itemErrors.get(label.id)"
           @click="p.openItem(label.id)"
           @mouseenter="p.hoverId = label.id"
           @mouseleave="p.hoverId === label.id && (p.hoverId = null)"
         >
           <KindIcon :kind="iconKind(items.get(label.id)!)" />
+          <template v-if="p.itemErrors.has(label.id)">!</template>
           {{ valueText(items.get(label.id)!) }}
         </button>
       </div>
@@ -599,6 +633,10 @@ canvas {
 .view-label.resting {
   --c: #a87400;
 }
+.label-lines .error,
+.view-label.error {
+  --c: var(--fail);
+}
 .label-lines line {
   stroke: var(--c);
   stroke-width: 1.2;
@@ -641,6 +679,47 @@ canvas {
 }
 .view-label svg {
   font-size: 14px;
+}
+.badge {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  width: max-content;
+  max-width: 260px;
+  padding: 10px 12px;
+  border: 1px solid var(--fail);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 6px 18px rgb(24 33 43 / 14%);
+  color: var(--fail);
+  font-size: 13px;
+}
+.badge b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bang {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--fail);
+  color: #fff;
+  font-size: 12px;
+}
+.badge button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--filament);
+  font: inherit;
+  cursor: pointer;
 }
 .view-label.active {
   background: var(--c);

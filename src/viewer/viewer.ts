@@ -256,6 +256,38 @@ export function modelView(view: Float32Array, rotation: Rotation): Float32Array 
   return result
 }
 
+/** `view` times the rigid motion of a mode: translation from components 0 to 2, rotation from components 3 to 5 around `center`. */
+export function motionView(view: Float32Array, mode: number[], center: number[], scale: number) {
+  const [tx = 0, ty = 0, tz = 0, ...turn] = mode.map((value) => value * scale)
+  const angle = Math.hypot(...turn)
+  const [x, y, z] = angle ? turn.map((value) => value / angle) : [0, 0, 1]
+  const [c, s, k] = [Math.cos(angle), Math.sin(angle), 1 - Math.cos(angle)]
+  const r: Rotation = [
+    c + x! * x! * k,
+    x! * y! * k - z! * s,
+    x! * z! * k + y! * s,
+    y! * x! * k + z! * s,
+    c + y! * y! * k,
+    y! * z! * k - x! * s,
+    z! * x! * k - y! * s,
+    z! * y! * k + x! * s,
+    c + z! * z! * k,
+  ]
+  const result = modelView(view, r)
+  const d = [tx, ty, tz].map(
+    (t, row) =>
+      t +
+      center[row]! -
+      r[row * 3]! * center[0]! -
+      r[row * 3 + 1]! * center[1]! -
+      r[row * 3 + 2]! * center[2]!,
+  )
+  for (let row = 0; row < 4; row++)
+    result[12 + row] =
+      view[12 + row]! + view[row]! * d[0]! + view[4 + row]! * d[1]! + view[8 + row]! * d[2]!
+  return result
+}
+
 export class Viewer {
   private gl: WebGL2RenderingContext
   private camera = new Camera()
@@ -300,6 +332,8 @@ export class Viewer {
   private buckling: ActiveBuckling | null = null
   private bucklingStarted = 0
   private reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+  private motion?: { mode: number[]; center: number[]; start: number }
+  private motionTimer = 0
   private bands = 0
   private colorMap: WebGLTexture
   private resultMarker?: Marker
@@ -1162,6 +1196,29 @@ export class Viewer {
     this.gl.uniform1i(u.uLoadSegmentCount!, this.loadSegmentCount)
   }
 
+  /** Shows a ghost of the part that moves 2 times to and fro along a free mode for 3 s (spec section 5). */
+  showMotion(mode: number[], center: number[]) {
+    this.motion = { mode, center, start: performance.now() }
+    clearTimeout(this.motionTimer)
+    this.motionTimer = window.setTimeout(() => {
+      this.motion = undefined
+      this.request()
+    }, 3000)
+    this.request()
+  }
+
+  private ghostView(partView: Float32Array) {
+    const box = this.partBox
+    if (!this.motion || !box) return null
+    const { mode, center, start } = this.motion
+    const diagonal = Math.hypot(...box[0].map((value, axis) => box[1][axis]! - value))
+    const reach = Math.hypot(...mode.slice(0, 3)) + (Math.hypot(...mode.slice(3)) * diagonal) / 2
+    const phase = this.reducedMotion.matches
+      ? 1
+      : Math.sin((4 * Math.PI * (performance.now() - start)) / 3000)
+    return motionView(partView, mode, center, reach ? (0.1 * diagonal * phase) / reach : 0)
+  }
+
   setSupportsAndLoads(supports: Support[], loads: Load[], rotation: Rotation, unit: Unit) {
     this.supports = supports
     this.loads = loads
@@ -1178,6 +1235,7 @@ export class Viewer {
   dispose() {
     cancelAnimationFrame(this.frame)
     clearTimeout(this.hiddenTimer)
+    clearTimeout(this.motionTimer)
     this.observer.disconnect()
     this.events.abort()
     this.gl.getExtension('WEBGL_lose_context')?.loseContext()
@@ -1777,6 +1835,28 @@ export class Viewer {
           gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.glyphs.count - this.glyphs.fixedCount)
         }
       }
+      const ghost = this.ghostView(partView)
+      if (ghost) {
+        u = use(p.mesh, {
+          uEntityState: this.entityTexture!,
+          uColorMap: this.colorMap,
+          uLabel: this.plateLabel ?? this.colorMap,
+          uLoadMask: this.loadMaskTexture ?? this.entityTexture!,
+          uLoadSegments: this.loadSegmentsTexture ?? this.colorMap,
+        })
+        gl.uniformMatrix4fv(u.uView!, false, ghost)
+        gl.uniform1i(u.uGhost!, 1)
+        gl.uniform1i(u.uPlate!, 0)
+        gl.uniform1i(u.uCap!, 0)
+        gl.uniform1i(u.uResult!, 0)
+        gl.uniform1f(u.uDeformation!, 0)
+        this.layerUniforms(u, false)
+        this.clipUniforms(u, false)
+        gl.bindVertexArray(mesh.vaos[0]!)
+        gl.drawElements(GL.TRIANGLES, mesh.indexCount, GL.UNSIGNED_INT, 0)
+        gl.uniform1i(u.uGhost!, 0)
+        gl.uniformMatrix4fv(u.uView!, false, partView)
+      }
       if (this.highlight.length || (this.picking && (this.hover || this.selected.ids.length))) {
         gl.disable(GL.DEPTH_TEST)
         gl.depthMask(false)
@@ -1927,7 +2007,7 @@ export class Viewer {
       }
       this.options.onOverlay?.({ box, gizmo: gizmoAxes(view) })
     }
-    if (this.buckling && !this.reducedMotion.matches) this.request()
+    if ((this.buckling || this.motion) && !this.reducedMotion.matches) this.request()
   }
 
   /** Label anchors with a throttled ray test for the anchors behind the part (spec section 3). */

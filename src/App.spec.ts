@@ -324,3 +324,34 @@ it('collapses for result picking and sends false when Done picking reopens', asy
   expect(details).toEqual([true, false])
   expect(drawer.classList).toContain('open')
 })
+
+it('shows the mobile status chip in step 2 and opens the drawer at Checks', async () => {
+  const scroll = vi.fn<() => void>()
+  const { p, host, handle } = mountApp(true, (project) => {
+    project.step = 2
+    Object.defineProperty(project, 'part', { configurable: true, value: {} })
+  })
+  const checks = host.appendChild(document.createElement('div'))
+  checks.id = 'checks'
+  checks.scrollIntoView = scroll
+  const chip = host.querySelector<HTMLButtonElement>('.chip')!
+  expect(chip.classList).toContain('fail')
+  expect(chip.textContent!.trim()).toBe('3 problems stop Solve')
+
+  chip.click()
+  await settle()
+  expect(handle.getAttribute('aria-expanded')).toBe('true')
+  expect(scroll).toHaveBeenCalledOnce()
+  expect(host.querySelector('.chip')).toBeNull()
+
+  handle.click()
+  Object.defineProperty(p, 'supportChecks', { configurable: true, value: [{ ok: true }] })
+  p.loads = [
+    { id: 1, kind: 'force', unit: 'N', vector: [0, 0, -206], target: { type: 'face', ids: [0] } },
+  ]
+  await settle()
+  expect(host.querySelector('.chip')!.textContent!.trim()).toBe('✓ Ready · 206 N total')
+  p.select({ type: 'face', id: 0 })
+  await settle()
+  expect(host.querySelector('.chip')).toBeNull()
+})

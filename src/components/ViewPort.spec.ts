@@ -17,6 +17,7 @@ const viewerMocks = vi.hoisted(() => ({
   setHighlight: vi.fn<(...args: unknown[]) => void>(),
   setAnchor: vi.fn<(...args: unknown[]) => void>(),
   turnTo: vi.fn<(...args: unknown[]) => void>(),
+  showMotion: vi.fn<(...args: unknown[]) => void>(),
   onOverlay:
     vi.fn<
       (options: {
@@ -49,6 +50,7 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
             if (key === 'setHighlight') return viewerMocks.setHighlight
             if (key === 'setAnchor') return viewerMocks.setAnchor
             if (key === 'turnTo') return viewerMocks.turnTo
+            if (key === 'showMotion') return viewerMocks.showMotion
             return vi.fn<() => void>()
           },
         },
@@ -79,6 +81,7 @@ afterEach(() => {
   viewerMocks.setHighlight.mockClear()
   viewerMocks.setAnchor.mockClear()
   viewerMocks.turnTo.mockClear()
+  viewerMocks.showMotion.mockClear()
   viewerMocks.onOverlay.mockReset()
 })
 
@@ -577,5 +580,49 @@ it('shows a value label for each item with a leader line and opens its dialog on
   expect(p.openId).toBe(2)
   expect(host.querySelector('[role="dialog"]')).not.toBeNull()
   expect(host.querySelector('.view-label.active')!.textContent!.trim()).toBe('200 N')
+  frame.mockRestore()
+})
+
+it('lays out the free-body badge with the labels, shows the motion and marks failed items', async () => {
+  const frames: FrameRequestCallback[] = []
+  const frame = vi
+    .spyOn(window, 'requestAnimationFrame')
+    .mockImplementation((callback) => frames.push(callback))
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.step = 2
+  p.supports = [{ id: 1, kind: 'rests', target: { type: 'face', ids: [0] } }]
+  const freeMode = { vector: [1, 0, 0, 0, 0, 0], center: [1, 2, 3] }
+  Object.defineProperties(p, {
+    freeMode: { configurable: true, value: freeMode },
+    itemErrors: { configurable: true, value: new Map([[1, 'Resting support: Select one face.']]) },
+  })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(host)
+  const canvas = host.querySelector('canvas')!
+  Object.defineProperties(canvas, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } })
+  viewerMocks.onOverlay.mock.calls[0]![0].onLabels!(
+    [{ id: 1, x: 500, y: 600, visible: true, hidden: false }],
+    { x: 500, y: 400 },
+  )
+  while (frames.length) frames.shift()!(0)
+  await nextTick()
+
+  const badge = host.querySelector<HTMLElement>('.badge')!
+  expect(badge.textContent).toContain(p.supportChecks[2]!.text)
+  expect(host.querySelectorAll('.label-lines .error')).toHaveLength(2)
+  expect(parseFloat(badge.style.top)).toBeLessThan(400)
+  badge.querySelector('button')!.click()
+  expect(viewerMocks.showMotion).toHaveBeenCalledWith(freeMode.vector, freeMode.center)
+
+  const label = host.querySelector<HTMLElement>('.view-label')!
+  expect(label.classList).toContain('error')
+  expect(label.textContent!.trim()).toBe('! Resting')
+  expect(label.title).toBe('Resting support: Select one face.')
   frame.mockRestore()
 })

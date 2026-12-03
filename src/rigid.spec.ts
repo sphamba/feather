@@ -85,6 +85,7 @@ it('leaves three free motions when a cube rests on one face', () => {
   for (const value of result.eigenvalues.slice(0, 3)) expect(Math.abs(value)).toBeLessThan(1e-12)
   expect(result.eigenvectors.slice(0, 3)).toHaveLength(3)
   expect(result.eigenvalues[3]! / result.eigenvalues[5]!).toBeGreaterThan(1e-10)
+  expect(result.center).toEqual([0.5, 0.5, 0.5])
 })
 
 it('holds a cube resting on three orthogonal faces', () => {

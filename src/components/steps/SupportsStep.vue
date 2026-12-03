@@ -36,7 +36,12 @@ onUnmounted(() => (p.hoverId = null))
       <li
         v-for="s in p.supports"
         :key="s.id"
-        :class="{ open: p.openId === s.id, hover: p.hoverId === s.id }"
+        :class="{
+          open: p.openId === s.id,
+          hover: p.hoverId === s.id,
+          error: p.itemErrors.has(s.id),
+        }"
+        :title="p.itemErrors.get(s.id)"
         @mouseenter="p.hoverId = s.id"
         @mouseleave="leave(s.id)"
         @focusin="p.hoverId = s.id"
@@ -65,7 +70,12 @@ onUnmounted(() => (p.hoverId = null))
       <li
         v-for="l in p.loads"
         :key="l.id"
-        :class="{ open: p.openId === l.id, hover: p.hoverId === l.id }"
+        :class="{
+          open: p.openId === l.id,
+          hover: p.hoverId === l.id,
+          error: p.itemErrors.has(l.id),
+        }"
+        :title="p.itemErrors.get(l.id)"
         @mouseenter="p.hoverId = l.id"
         @mouseleave="leave(l.id)"
         @focusin="p.hoverId = l.id"
@@ -100,7 +110,7 @@ onUnmounted(() => (p.hoverId = null))
       <span>({{ fmt((p.partWeight / 9.81) * 1000) }} g) with {{ p.filament }}.</span>
     </p>
   </div>
-  <div class="field">
+  <div id="checks" class="field">
     <span class="label">Checks</span>
     <ul class="checks">
       <li v-for="(c, i) in p.supportChecks" :key="i">
@@ -152,6 +162,10 @@ onUnmounted(() => (p.hoverId = null))
 }
 .items > li.hover {
   background: var(--filament-tint);
+}
+.items > li.error {
+  border-color: var(--fail);
+  color: var(--fail);
 }
 .items > li {
   display: flex;

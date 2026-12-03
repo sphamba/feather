@@ -198,3 +198,20 @@ it('passes live card highlights and viewer selection changes through ViewPort', 
     false,
   )
 })
+
+it('marks a failed item in red with its reason and gives the checks an anchor', async () => {
+  const { host, p } = render((project) => {
+    project.addLoad('pressure', { type: 'face', ids: [1] })
+    project.updateLoad(project.loads[0]!.id, { value: 0 })
+    project.closePick()
+  })
+  const item = host.querySelector<HTMLElement>('.items > li')!
+  expect(item.classList).toContain('error')
+  expect(item.title).toBe('Pressure load: Enter a value greater than zero.')
+
+  p.updateLoad(p.loads[0]!.id, { value: 1 })
+  await nextTick()
+  expect(item.classList).not.toContain('error')
+  expect(item.title).toBe('')
+  expect(host.querySelector('#checks .checks')).not.toBeNull()
+})

@@ -25,6 +25,8 @@ export interface RigidBodyResult {
   held: boolean
   eigenvalues: number[]
   eigenvectors: number[][]
+  /** Point that the rotation part of each eigenvector turns around. */
+  center: Vector3
   message: string
 }
 
@@ -226,6 +228,7 @@ export function checkRigidBody(
     held,
     eigenvalues: values,
     eigenvectors: vectors,
+    center,
     message: held
       ? 'The supports prevent all rigid-body motions.'
       : freeMotion(vectors[0] ?? [1, 0, 0, 0, 0, 0], rotation),

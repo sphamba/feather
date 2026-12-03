@@ -5,11 +5,14 @@ import { useProjectStore } from '@/stores/project'
 withDefaults(defineProps<{ picking?: boolean }>(), {
   picking: false,
 })
-const emit = defineEmits<{ donePicking: [] }>()
+const emit = defineEmits<{ donePicking: []; showChecks: [] }>()
 const p = useProjectStore()
 const running = computed(() => p.solve.running || p.bucklingCheck.running)
 const active = computed(() => (p.bucklingCheck.running ? p.bucklingCheck : p.solve))
 const percent = computed(() => Math.round(active.value.progress * 100))
+const problems = computed(() =>
+  p.step === 2 && p.part ? p.supportChecks.filter((check) => !check.ok).length : 0,
+)
 const runDisabled = computed(
   () => !p.canSolve || p.meshing || p.solve.running || p.bucklingCheck.running,
 )
@@ -27,6 +30,9 @@ function stop() {
     </button>
     <template v-else>
       <button v-if="p.step > 0" class="btn ghost" @click="p.goTo(p.step - 1)">Back</button>
+      <button v-if="problems" type="button" class="reason" @click="emit('showChecks')">
+        {{ problems === 1 ? '1 problem stops' : `${problems} problems stop` }} Solve ▸
+      </button>
       <button
         v-if="p.step < 3"
         class="btn next"
@@ -66,8 +72,22 @@ function stop() {
   background: var(--panel);
 }
 .next,
-.done-picking {
+.done-picking,
+.reason {
   margin-left: auto;
+}
+.reason + .next {
+  margin-left: 0;
+}
+.reason {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fail);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
 }
 .run-status {
   flex-basis: 100%;

@@ -1186,3 +1186,30 @@ it('sends a label anchor per item and marks the anchors behind the part', async 
     [2, true],
   ])
 })
+
+it('moves the ghost along the free mode and removes it after 3 s', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.useFakeTimers()
+  const { motionView, Viewer } = await import('./viewer')
+  const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+  const slide = motionView(identity, [1, 0, 0, 0, 0, 0], [5, 5, 5], 2)
+  expect(Array.from(slide.subarray(12))).toEqual([2, 0, 0, 1])
+  const turn = motionView(identity, [0, 0, 0, 0, 0, Math.PI / 2], [1, 0, 0], 1)
+  const moved = [0, 1, 2].map((row) => turn[row]! * 2 + turn[12 + row]!)
+  expect(moved[0]).toBeCloseTo(1)
+  expect(moved[1]).toBeCloseTo(1)
+
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    partBox: [
+      [0, 0, 0],
+      [3, 4, 0],
+    ],
+    reducedMotion: { matches: true },
+    request: vi.fn<() => void>(),
+  }) as InstanceType<typeof Viewer>
+  viewer.showMotion([0, 1, 0, 0, 0, 0], [0, 0, 0])
+  expect(viewer['ghostView'](identity)![13]).toBeCloseTo(0.5)
+  vi.advanceTimersByTime(3000)
+  expect(viewer['ghostView'](identity)).toBeNull()
+  vi.useRealTimers()
+})

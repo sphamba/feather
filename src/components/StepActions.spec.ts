@@ -148,3 +148,27 @@ it('hands off from static solve progress to buckling progress and Stop', async (
   button(host, 'Stop')!.click()
   expect(stopSolve).toHaveBeenCalledOnce()
 })
+
+it('names the failed checks next to the disabled Next and asks to show them', async () => {
+  const showChecks = vi.fn<() => void>()
+  const { p, host } = mountActions(2, { onShowChecks: showChecks }, (project) => {
+    Object.defineProperty(project, 'part', { configurable: true, value: {} })
+    Object.defineProperty(project, 'supportChecks', {
+      configurable: true,
+      value: [{ ok: false }, { ok: true }],
+    })
+  })
+  const reason = host.querySelector<HTMLButtonElement>('.reason')!
+  expect(reason.textContent!.trim()).toBe('1 problem stops Solve ▸')
+  expect(button(host, 'Next')!.disabled).toBe(true)
+  reason.click()
+  expect(showChecks).toHaveBeenCalledOnce()
+
+  Object.defineProperty(p, 'supportChecks', {
+    configurable: true,
+    value: [{ ok: false }, { ok: false }],
+  })
+  p.step = 1
+  await nextTick()
+  expect(host.querySelector('.reason')).toBeNull()
+})

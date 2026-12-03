@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { useProjectStore } from '@/stores/project'
+import { fmt, useProjectStore } from '@/stores/project'
 import AppDialog from './components/AppDialog.vue'
 import StepTimeline from './components/StepTimeline.vue'
 import StepSection from './components/StepSection.vue'
@@ -17,6 +17,8 @@ const resultsPicking = ref(false)
 const picking = computed(() => p.step === 4 && resultsPicking.value)
 const sheet = computed(() => mobile.value && p.pick !== null)
 const modal = computed(() => mobile.value && open.value && !picking.value && !sheet.value)
+const problems = computed(() => p.supportChecks.filter((check) => !check.ok).length)
+const chip = computed(() => mobile.value && p.step === 2 && !!p.part && !sheet.value && !open.value)
 const drawer = useTemplateRef<HTMLElement>('drawer')
 const handle = useTemplateRef<HTMLButtonElement>('handle')
 
@@ -38,6 +40,11 @@ async function setOpen(value: boolean) {
   dragging.value = false
   await nextTick()
   handle.value?.focus()
+}
+
+async function showChecks() {
+  if (mobile.value) await setOpen(true)
+  document.getElementById('checks')?.scrollIntoView({ block: 'start' })
 }
 
 function finishPicking() {
@@ -211,6 +218,12 @@ onBeforeUnmount(() => {
       </svg>
       <h1>FEAther</h1>
     </div>
+    <button v-if="chip" type="button" class="chip" :class="{ fail: problems }" @click="showChecks">
+      <template v-if="problems">
+        {{ problems === 1 ? '1 problem stops' : `${problems} problems stop` }} Solve
+      </template>
+      <template v-else>✓ Ready · {{ fmt(Math.hypot(...p.totalLoad)) }} N total</template>
+    </button>
     <div v-if="modal" class="backdrop" aria-hidden="true" @click="setOpen(false)" />
     <aside
       v-show="!sheet"
@@ -245,7 +258,11 @@ onBeforeUnmount(() => {
         <StepTimeline :peek="mobile && !open" />
       </nav>
       <div id="drawer-content" class="drawer-content" :inert="mobile && !open ? true : undefined">
-        <StepSection :picking="mobile && picking" @done-picking="finishPicking" />
+        <StepSection
+          :picking="mobile && picking"
+          @done-picking="finishPicking"
+          @show-checks="showChecks"
+        />
       </div>
     </aside>
   </main>
@@ -308,6 +325,27 @@ h1 {
 }
 .backdrop {
   display: none;
+}
+.chip {
+  position: fixed;
+  z-index: 10;
+  bottom: calc(var(--peek-height) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border: 1px solid color-mix(in srgb, var(--safe) 45%, transparent);
+  border-radius: 999px;
+  background: var(--panel);
+  box-shadow: 0 4px 12px rgb(24 33 43 / 12%);
+  color: #157a52;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.chip.fail {
+  border-color: color-mix(in srgb, var(--fail) 45%, transparent);
+  color: var(--fail);
 }
 @media (max-width: 959.98px) {
   .shell {

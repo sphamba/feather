@@ -991,9 +991,10 @@ it('checks each item and reports its first validation problem', () => {
   p.addLoad('pressure', { type: 'face', ids: [] })
   p.updateLoad(p.loads[0]!.id, { value: 0 })
   expect(p.supportChecks.slice(4)).toEqual([
-    { ok: true, text: 'Fixed support is valid.' },
-    { ok: false, text: 'Pressure load: Select at least one face.' },
+    { ok: true, text: 'Fixed support is valid.', id: p.supports[0]!.id },
+    { ok: false, text: 'Pressure load: Select at least one face.', id: p.loads[0]!.id },
   ])
+  expect([...p.itemErrors]).toEqual([[p.loads[0]!.id, 'Pressure load: Select at least one face.']])
 })
 
 it('gates later steps on support checks', async () => {
@@ -1002,8 +1003,13 @@ it('gates later steps on support checks', async () => {
   expect(p.canGo(2)).toBe(true)
   expect(p.canGo(3)).toBe(false)
   expect(p.canSolve).toBe(false)
+  expect(p.freeMode).toBeNull()
 
-  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addSupport('rests', { type: 'face', ids: [0] })
+  expect(p.freeMode?.vector).toHaveLength(6)
+  expect(p.freeMode?.center).toHaveLength(3)
+  p.updateSupport(p.supports[0]!.id, { kind: 'fixed' })
+  expect(p.freeMode).toBeNull()
   p.addLoad('force', { type: 'face', ids: [1] })
   expect(p.canGo(3)).toBe(true)
   expect(p.canGo(4)).toBe(false)
