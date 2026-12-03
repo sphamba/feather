@@ -102,6 +102,7 @@ type EntityTarget = { type: EntityType; id: number }
 type EntitySelection = { type: EntityType; ids: number[] }
 type EntityHighlight = EntityTarget & { color?: 'support' | 'load' }
 type HighlightPosition = { x: number; y: number; visible: boolean; text: string }
+export type LabelAnchor = { id: number; x: number; y: number; visible: boolean; hidden: boolean }
 type Marker = { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; position: Vector3 }
 const ENTITY_TYPES = ['face', 'edge', 'vertex'] as const
 
@@ -321,6 +322,10 @@ export class Viewer {
   private showMeshLines = true
   private picking = false
   private anchor: number[] | null = null
+  private labelAnchors?: { id: number; point: number[] }[]
+  private hidden = new Map<number, boolean>()
+  private hiddenAt = -Infinity
+  private hiddenTimer = 0
   private points: number[] = []
   private sourceMesh?: PartMesh
   private vertexBuffer?: WebGLBuffer
@@ -366,6 +371,7 @@ export class Viewer {
       onHighlightMove?: (position: HighlightPosition | null) => void
       onOverlay?: (overlay: ViewerOverlay | null) => void
       onAnchorMove?: (position: { x: number; y: number; visible: boolean } | null) => void
+      onLabels?: (labels: LabelAnchor[], center: { x: number; y: number } | null) => void
     } = {},
   ) {
     const gl = canvas.getContext('webgl2', {
@@ -868,6 +874,8 @@ export class Viewer {
     vertexPositions.set(mesh.vertexPositions)
     vertexPositions.set(this.points, mesh.vertexPositions.length)
     this.partMesh = { ...mesh, vertexPositions }
+    this.labelAnchors = undefined
+    this.hiddenAt = -Infinity
     gl.bindBuffer(GL.ARRAY_BUFFER, this.vertexBuffer!)
     gl.bufferData(GL.ARRAY_BUFFER, vertexPositions, GL.STATIC_DRAW)
     const vertex = vertexPositions.length / 3
@@ -888,21 +896,33 @@ export class Viewer {
     gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MAG_FILTER, GL.NEAREST)
   }
 
-  private surfacePoint(x: number, y: number) {
-    if (!this.partMesh) return null
-    const [nx, ny] = this.ndc(x, y)
+  private toPart(vector: number[]) {
+    return this.options.plate ? vector : usageToPart(vector as Vector3, this.rotation)
+  }
+
+  private eye() {
     const view = this.camera.view()
-    const [proj] = this.camera.projection()
     const [right, up, back] = [0, 1, 2].map((row) => [view[row]!, view[4 + row]!, view[8 + row]!])
-    const toPart = (vector: number[]) =>
-      this.options.plate ? vector : usageToPart(vector as Vector3, this.rotation)
     const origin = [0, 1, 2].map(
       (axis) => -(right![axis]! * view[12]! + up![axis]! * view[13]! + back![axis]! * view[14]!),
     )
+    return { right: right!, up: up!, back: back!, origin }
+  }
+
+  private surfacePoint(x: number, y: number) {
+    if (!this.partMesh) return null
+    const [nx, ny] = this.ndc(x, y)
+    const [proj] = this.camera.projection()
+    const { right, up, back, origin } = this.eye()
     const direction = [0, 1, 2].map(
-      (axis) => (right![axis]! * nx) / proj[0]! + (up![axis]! * ny) / proj[5]! - back![axis]!,
+      (axis) => (right[axis]! * nx) / proj[0]! + (up[axis]! * ny) / proj[5]! - back[axis]!,
     )
-    return rayHit(this.partMesh.positions, this.partMesh.indices, toPart(origin), toPart(direction))
+    return rayHit(
+      this.partMesh.positions,
+      this.partMesh.indices,
+      this.toPart(origin),
+      this.toPart(direction),
+    )
   }
 
   setPicking(picking: boolean) {
@@ -1059,6 +1079,8 @@ export class Viewer {
   setSupportsAndLoads(supports: Support[], loads: Load[], rotation: Rotation, unit: Unit) {
     this.supports = supports
     this.loads = loads
+    this.labelAnchors = undefined
+    this.hiddenAt = -Infinity
     this.unit = unit
     this.appliedZones = undefined
     this.setRotation(rotation)
@@ -1069,6 +1091,7 @@ export class Viewer {
 
   dispose() {
     cancelAnimationFrame(this.frame)
+    clearTimeout(this.hiddenTimer)
     this.observer.disconnect()
     this.events.abort()
     this.gl.getExtension('WEBGL_lose_context')?.loseContext()
@@ -1793,6 +1816,7 @@ export class Viewer {
           this.canvas.clientHeight,
         ),
       )
+    this.emitLabels()
     if (!this.options.plate) {
       let box = null
       if (this.partBox) {
@@ -1817,6 +1841,53 @@ export class Viewer {
       this.options.onOverlay?.({ box, gizmo: gizmoAxes(view) })
     }
     if (this.buckling && !this.reducedMotion.matches) this.request()
+  }
+
+  /** Label anchors with a throttled ray test for the anchors behind the part (spec section 3). */
+  private emitLabels() {
+    const mesh = this.partMesh
+    if (!this.options.onLabels || !mesh) return
+    this.labelAnchors ??= [...this.supports, ...this.loads].flatMap(({ id, target }) => {
+      const point = highlightCenter(
+        mesh,
+        target.ids.map((entity) => ({ type: target.type, id: entity })),
+      )
+      return point ? [{ id, point }] : []
+    })
+    if (!this.labelAnchors.length) return this.options.onLabels([], null)
+    const now = performance.now()
+    if (now - this.hiddenAt >= 100) {
+      this.hiddenAt = now
+      const eye = this.toPart(this.eye().origin)
+      this.hidden = new Map(
+        this.labelAnchors.map(({ id, point }) => {
+          const direction = point.map((value, axis) => value - eye[axis]!)
+          const hit = rayHit(mesh.positions, mesh.indices, eye, direction)
+          const t = hit ? Math.hypot(...hit.map((value, axis) => value - eye[axis]!)) : Infinity
+          return [id, t < 0.999 * Math.hypot(...direction)]
+        }),
+      )
+    } else
+      this.hiddenTimer ||= window.setTimeout(() => {
+        this.hiddenTimer = 0
+        this.request()
+      }, 100)
+    const { clientWidth: w, clientHeight: h } = this.canvas
+    const box = this.partBox
+    this.options.onLabels(
+      this.labelAnchors.map(({ id, point }) => ({
+        id,
+        ...this.camera.project(partToUsage(point as Vector3, this.rotation), w, h),
+        hidden: this.hidden.get(id) ?? false,
+      })),
+      box
+        ? this.camera.project(
+            box[0].map((value, axis) => (value + box[1][axis]!) / 2),
+            w,
+            h,
+          )
+        : null,
+    )
   }
 
   private updateArrows() {

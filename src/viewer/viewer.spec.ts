@@ -1084,3 +1084,39 @@ it('sends the surface point and screen position of a pick click and keeps the an
   expect(onAnchorMove).toHaveBeenCalledWith(null)
   expect(request).toHaveBeenCalledTimes(3)
 })
+
+it('sends a label anchor per item and marks the anchors behind the part', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  const { Viewer } = await import('./viewer')
+  const { identityRotation } = await import('@/orientation')
+  const onLabels = vi.fn<(...args: unknown[]) => void>()
+  const camera = new Camera()
+  camera.dist = 10
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    canvas: document.createElement('canvas'),
+    camera,
+    rotation: identityRotation(),
+    options: { onLabels },
+    hidden: new Map(),
+    hiddenAt: -Infinity,
+    supports: [{ id: 1, kind: 'fixed', target: { type: 'vertex', ids: [0] } }],
+    loads: [
+      { id: 2, kind: 'force', unit: 'N', vector: [0, 0, -1], target: { type: 'vertex', ids: [1] } },
+    ],
+    partMesh: {
+      positions: new Float32Array([-9, -9, 0, 9, -9, 0, 0, 9, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      faceIds: new Uint32Array(3),
+      edgePositions: new Float32Array(),
+      edgeIds: new Uint32Array(),
+      vertexPositions: new Float32Array([0, 0, 1, 0, 0, -1]),
+    },
+  }) as InstanceType<typeof Viewer>
+  viewer['emitLabels']()
+  expect(onLabels).toHaveBeenCalledOnce()
+  const [labels] = onLabels.mock.calls[0]! as [{ id: number; hidden: boolean }[]]
+  expect(labels.map(({ id, hidden }) => [id, hidden])).toEqual([
+    [1, false],
+    [2, true],
+  ])
+})

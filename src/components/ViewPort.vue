@@ -11,6 +11,7 @@ import {
   type Load,
   type Support,
 } from '@/stores/project'
+import { layoutLabels, type LabelState, type Rect } from '@/viewer/labels'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
   deformedResultPoint,
@@ -21,7 +22,7 @@ import {
   type Result,
   type ResultField,
 } from '@/viewer/result'
-import { normalizedBucklingMode, Viewer } from '@/viewer/viewer'
+import { normalizedBucklingMode, Viewer, type LabelAnchor } from '@/viewer/viewer'
 import PickDialog from './PickDialog.vue'
 
 const p = useProjectStore()
@@ -50,6 +51,74 @@ const leader = computed(() => {
   return { x: end.x > x + PANEL_WIDTH / 2 ? x + PANEL_WIDTH : x, y: y + 22, end }
 })
 const highlight = ref<{ x: number; y: number; visible: boolean; text: string } | null>(null)
+const dialog = useTemplateRef('dialog')
+const labelEls = new Map<number, HTMLElement>()
+let labelAnchors: LabelAnchor[] = []
+let labelCenter: { x: number; y: number } | null = null
+let labelStates = new Map<number, LabelState>()
+let labelFrame = 0
+const labels = ref<
+  { id: number; x: number; y: number; w: number; h: number; anchor: LabelAnchor }[]
+>([])
+const items = computed(() => new Map([...p.supports, ...p.loads].map((item) => [item.id, item])))
+
+function labelText(item: Support | Load) {
+  if (!('unit' in item)) return SUPPORT_KINDS[item.kind]
+  return `${fmt(item.kind === 'force' ? Math.hypot(...item.vector) : item.value)} ${item.unit}`
+}
+
+function labelKind(item: Support | Load) {
+  return 'unit' in item ? 'load' : item.kind === 'fixed' ? 'fixed' : 'resting'
+}
+
+function labelEdge({ x, y, w, h, anchor: at }: (typeof labels.value)[number]) {
+  return {
+    x: Math.max(x - w / 2, Math.min(x + w / 2, at.x)),
+    y: Math.max(y - h / 2, Math.min(y + h / 2, at.y)),
+  }
+}
+
+function layout() {
+  labelFrame = 0
+  const view = canvas.value
+  const box = root.value?.getBoundingClientRect()
+  if (!view || !box) return
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const obstacles: Rect[] = []
+  const rect = (dialog.value?.$el as HTMLElement | undefined)?.getBoundingClientRect()
+  if (rect)
+    obstacles.push({
+      x: rect.left - box.left,
+      y: rect.top - box.top,
+      w: rect.width,
+      h: rect.height,
+    })
+  const inputs = labelAnchors.map((at) => {
+    const element = labelEls.get(at.id)
+    const text = items.value.get(at.id)
+    return {
+      anchor: at,
+      w: element?.offsetWidth || 7 * (text ? labelText(text).length : 4) + 18,
+      h: element?.offsetHeight || 22,
+      state: labelStates.get(at.id),
+    }
+  })
+  const bounds = { w: view.clientWidth, h: view.clientHeight }
+  const { states, moving } = layoutLabels(
+    inputs,
+    obstacles,
+    bounds,
+    labelCenter ?? { x: bounds.w / 2, y: bounds.h / 2 },
+    reduce ? 30 : 1,
+  )
+  labelStates = new Map(states.map((state, i) => [labelAnchors[i]!.id, state]))
+  labels.value = states.map(({ x, y }, i) => ({ x, y, ...inputs[i]!, id: labelAnchors[i]!.id }))
+  if (moving && !reduce) kickLabels()
+}
+
+function kickLabels() {
+  labelFrame ||= requestAnimationFrame(layout)
+}
 const overlay = ref<ViewerOverlay | null>(null)
 const GIZMO_COLORS = ['#dc2626', '#16a34a', '#2563eb']
 const result = computed(() => p.result as Result | null)
@@ -245,6 +314,11 @@ onMounted(() => {
     onHighlightMove: (value) => (highlight.value = value),
     onOverlay: (value) => (overlay.value = value),
     onAnchorMove: (value) => (anchor.value = value),
+    onLabels: (value, center) => {
+      labelAnchors = value
+      labelCenter = center
+      kickLabels()
+    },
   })
   if (p.part) viewer.setMesh(p.part.mesh)
   viewer.setPoints(p.points)
@@ -262,6 +336,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('show-weak-point', showWeakPoint)
   window.removeEventListener('support-highlight', onSupportHighlight)
+  cancelAnimationFrame(labelFrame)
   viewer?.dispose()
 })
 watch(
@@ -279,6 +354,7 @@ watch(
   ([pick, selection]) => viewer?.setAnchor(pick?.point ?? null, pick ? selection : undefined),
   { deep: true },
 )
+watch(() => p.pick, kickLabels, { deep: true, flush: 'post' })
 watch(displayedMesh, (mesh) => viewer?.setVolumeMesh(mesh))
 watch(() => [p.buckling, p.bucklingMode] as const, updateBuckling)
 watch(() => [p.step, p.printDirection, p.lineWidth, p.unit] as const, updateLayers, {
@@ -383,6 +459,43 @@ function drop(e: DragEvent) {
     >
       {{ highlight.text }}
     </div>
+    <template v-if="labels.length">
+      <svg class="label-lines" aria-hidden="true">
+        <g
+          v-for="label in labels"
+          :key="label.id"
+          :class="[labelKind(items.get(label.id)!), { behind: label.anchor.hidden }]"
+        >
+          <line
+            :x1="labelEdge(label).x"
+            :y1="labelEdge(label).y"
+            :x2="label.anchor.x"
+            :y2="label.anchor.y"
+          />
+          <circle :cx="label.anchor.x" :cy="label.anchor.y" r="3" />
+        </g>
+      </svg>
+      <div class="labels" :inert="p.step !== 2">
+        <button
+          v-for="label in labels"
+          :key="label.id"
+          :ref="
+            (element) =>
+              element ? labelEls.set(label.id, element as HTMLElement) : labelEls.delete(label.id)
+          "
+          type="button"
+          class="view-label"
+          :class="[
+            labelKind(items.get(label.id)!),
+            { behind: label.anchor.hidden, active: p.openId === label.id },
+          ]"
+          :style="{ left: `${label.x}px`, top: `${label.y}px` }"
+          @click="p.openItem(label.id)"
+        >
+          {{ labelText(items.get(label.id)!) }}
+        </button>
+      </div>
+    </template>
     <svg v-if="leader" class="leader" aria-hidden="true">
       <line
         :x1="leader.x"
@@ -393,7 +506,11 @@ function drop(e: DragEvent) {
       />
       <circle :cx="leader.end.x" :cy="leader.end.y" r="5" />
     </svg>
-    <PickDialog v-if="p.pick" :style="{ '--x': `${panel.x}px`, '--y': `${panel.y}px` }" />
+    <PickDialog
+      v-if="p.pick"
+      ref="dialog"
+      :style="{ '--x': `${panel.x}px`, '--y': `${panel.y}px` }"
+    />
     <p v-if="!p.part" class="empty">Drop an STL file here</p>
     <div v-if="p.step === 4 && result" class="legends">
       <div v-for="legend in legends" :key="legend.label" class="legend">
@@ -489,6 +606,65 @@ canvas {
   fill: var(--ink);
   stroke: #fff;
   stroke-width: 2;
+}
+.label-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.label-lines g {
+  --c: #2747d8;
+}
+.label-lines .fixed,
+.view-label.fixed {
+  --c: #157a52;
+}
+.label-lines .resting,
+.view-label.resting {
+  --c: #a87400;
+}
+.label-lines line {
+  stroke: var(--c);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 3;
+}
+.label-lines circle {
+  fill: var(--c);
+  stroke: none;
+}
+.behind {
+  opacity: 0.45;
+}
+.labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.view-label {
+  --c: #2747d8;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  background: rgba(255, 255, 255, 0.95);
+  color: var(--c);
+  border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.view-label:hover,
+.view-label:focus-visible {
+  border-color: var(--c);
+}
+.view-label.active {
+  background: var(--c);
+  color: #fff;
 }
 @media (max-width: 959.98px) {
   .vp.sheet {

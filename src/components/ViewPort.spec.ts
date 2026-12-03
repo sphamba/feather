@@ -6,6 +6,7 @@ import type { BucklingData } from '@/core'
 import type { PartMesh } from '@/mesh'
 import { useProjectStore, type Result } from '@/stores/project'
 import type { ResultField } from '@/viewer/result'
+import type { LabelAnchor } from '@/viewer/viewer'
 
 const viewerMocks = vi.hoisted(() => ({
   onMarker:
@@ -20,6 +21,7 @@ const viewerMocks = vi.hoisted(() => ({
       (options: {
         onOverlay?: (overlay: { box: []; gizmo: [] }) => void
         onAnchorMove?: (position: { x: number; y: number; visible: boolean } | null) => void
+        onLabels?: (labels: LabelAnchor[], center: { x: number; y: number } | null) => void
       }) => void
     >(),
 }))
@@ -524,4 +526,53 @@ it('places the pick dialog beside the click and draws the leader to the anchor',
   expect(host.querySelector('[role="dialog"]')).toBeNull()
   expect(host.querySelector('.leader')).toBeNull()
   expect(viewerMocks.setAnchor).toHaveBeenLastCalledWith(null, undefined)
+})
+
+it('shows a value label for each item with a leader line and opens its dialog on click', async () => {
+  const frames: FrameRequestCallback[] = []
+  const frame = vi
+    .spyOn(window, 'requestAnimationFrame')
+    .mockImplementation((callback) => frames.push(callback))
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.step = 2
+  p.supports = [{ id: 1, kind: 'fixed', target: { type: 'face', ids: [0] } }]
+  p.loads = [
+    { id: 2, kind: 'force', unit: 'N', vector: [0, 0, -200], target: { type: 'face', ids: [1] } },
+  ]
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(host)
+  const canvas = host.querySelector('canvas')!
+  Object.defineProperties(canvas, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } })
+  const options = viewerMocks.onOverlay.mock.calls[0]![0]
+
+  options.onLabels!(
+    [
+      { id: 1, x: 300, y: 500, visible: true, hidden: true },
+      { id: 2, x: 700, y: 300, visible: true, hidden: false },
+    ],
+    { x: 500, y: 400 },
+  )
+  while (frames.length) frames.shift()!(0)
+  await nextTick()
+  const labels = [...host.querySelectorAll<HTMLButtonElement>('.view-label')]
+  expect(labels.map((label) => label.textContent!.trim())).toEqual(['Fixed', '200 N'])
+  expect(labels[0]!.classList).toContain('behind')
+  expect(labels[1]!.classList).not.toContain('behind')
+  expect(parseFloat(labels[0]!.style.left)).toBeLessThan(300)
+  expect(parseFloat(labels[1]!.style.left)).toBeGreaterThan(700)
+  const line = host.querySelector('.label-lines .load line')!
+  expect([line.getAttribute('x2'), line.getAttribute('y2')]).toEqual(['700', '300'])
+
+  labels[1]!.click()
+  await nextTick()
+  expect(p.openId).toBe(2)
+  expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+  expect(host.querySelector('.view-label.active')!.textContent!.trim()).toBe('200 N')
+  frame.mockRestore()
 })
