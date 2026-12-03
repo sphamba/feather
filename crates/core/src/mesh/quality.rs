@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::surface::triangle_angle;
-use super::{IdMap, Lock, Params, Point, boundary_triangles, volume};
+use super::{Lock, Params, Point, boundary_triangles, volume};
 use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 
@@ -268,14 +268,12 @@ fn face_key(t: [u32; 4], skip: usize) -> [u32; 3] {
 
 struct Topology {
     node_tets: Vec<Vec<usize>>,
-    faces: IdMap<[u32; 3], Vec<usize>>,
 }
 
 impl Topology {
     fn new(node_count: usize, tets: &[[u32; 4]]) -> Self {
         let mut topology = Topology {
             node_tets: vec![vec![]; node_count],
-            faces: IdMap::default(),
         };
         for (i, &t) in tets.iter().enumerate() {
             topology.insert(i, t);
@@ -290,23 +288,11 @@ impl Topology {
         for v in t {
             self.node_tets[v as usize].push(i);
         }
-        for k in 0..4 {
-            self.faces.entry(face_key(t, k)).or_default().push(i);
-        }
     }
 
     fn remove(&mut self, i: usize, t: [u32; 4]) {
         for v in t {
             self.node_tets[v as usize].retain(|&j| j != i);
-        }
-        for k in 0..4 {
-            let f = face_key(t, k);
-            if let Some(ids) = self.faces.get_mut(&f) {
-                ids.retain(|&j| j != i);
-            }
-            if self.faces.get(&f).is_some_and(Vec::is_empty) {
-                self.faces.remove(&f);
-            }
         }
     }
 
@@ -325,6 +311,14 @@ impl Topology {
             tets[i] = t;
             self.insert(i, t);
         }
+    }
+
+    fn face_cavity(&self, tets: &[[u32; 4]], [a, b, c]: [u32; 3]) -> Vec<usize> {
+        self.node_tets[a as usize]
+            .iter()
+            .copied()
+            .filter(|&i| tets[i].contains(&b) && tets[i].contains(&c))
+            .collect()
     }
 
     fn edge_cavity(&self, tets: &[[u32; 4]], a: u32, b: u32) -> Vec<usize> {
@@ -371,89 +365,151 @@ fn same_cavity_boundary(old: &[[u32; 4]], new: &[[u32; 4]]) -> bool {
     faces(old) == faces(new)
 }
 
+#[derive(Clone, Copy)]
+enum Flip {
+    Face([u32; 3]),
+    Edge(u32, u32),
+}
+
+impl Flip {
+    fn key(self) -> [u32; 3] {
+        match self {
+            Flip::Face(f) => f,
+            Flip::Edge(a, b) => [a, b, b],
+        }
+    }
+
+    fn cavity(self, tets: &[[u32; 4]], topology: &Topology) -> Vec<usize> {
+        match self {
+            Flip::Face(f) => topology.face_cavity(tets, f),
+            Flip::Edge(a, b) => topology.edge_cavity(tets, a, b),
+        }
+    }
+
+    /// The new tetrahedra of the cavity `ids` when the flip improves the quality.
+    fn plan(
+        self,
+        nodes: &[Point],
+        tets: &[[u32; 4]],
+        ids: &[usize],
+        theta: f64,
+    ) -> Option<Vec<[u32; 4]>> {
+        let enough = match self {
+            Flip::Face(_) => ids.len() == 2,
+            Flip::Edge(..) => ids.len() >= 3,
+        };
+        if !enough || !ids.iter().any(|&i| bad(nodes, tets[i], theta)) {
+            return None;
+        }
+        let old: Vec<[u32; 4]> = ids.iter().map(|&i| tets[i]).collect();
+        let old_measure = measure(nodes, old.iter().copied())?;
+        let new = match self {
+            Flip::Face(f) => flip_face(nodes, &[old[0], old[1]], f)?,
+            Flip::Edge(a, b) => flip_edge(nodes, &old, a, b)?,
+        };
+        let new_measure = measure(nodes, new.iter().copied())?;
+        (same_volume(new_measure, old_measure)
+            && better(new_measure, old_measure)
+            && same_cavity_boundary(&old, &new))
+        .then_some(new)
+    }
+}
+
+fn bad_tets(nodes: &[Point], tets: &[[u32; 4]], theta: f64) -> Vec<usize> {
+    crate::par::map_reduce(
+        tets.len(),
+        4096,
+        |range| {
+            range
+                .filter(|&i| tets[i][0] != u32::MAX && bad(nodes, tets[i], theta))
+                .collect::<Vec<_>>()
+        },
+        |mut a, b| {
+            a.extend(b);
+            a
+        },
+    )
+    .unwrap_or_default()
+}
+
+/// Applies the improving flips of `order` one after the other. Each block of flips
+/// is planned in parallel on the same mesh. A flip reads only tetrahedra that
+/// contain a key node, so it is planned again when a key node is in the cavity of
+/// a flip applied earlier in the block. Thus the mesh is the same as in a serial run.
+fn apply_flips(
+    nodes: &[Point],
+    tets: &mut Vec<[u32; 4]>,
+    theta: f64,
+    topology: &mut Topology,
+    order: &[Flip],
+) -> bool {
+    let plan = |tets: &[[u32; 4]], topology: &Topology, flip: Flip| {
+        let ids = flip.cavity(tets, topology);
+        let new = flip.plan(nodes, tets, &ids, theta);
+        (ids, new)
+    };
+    let threads = crate::par::threads();
+    let block = if threads == 1 { 1 } else { 64 * threads };
+    let mut stamps = vec![0_usize; nodes.len()];
+    let mut changed = false;
+    for (index, block) in order.chunks(block).enumerate() {
+        let mut plans = vec![(Vec::new(), None); block.len()];
+        let (current, shared) = (&*tets, &*topology);
+        crate::par::for_chunks_mut(&mut plans, 16, |start, plans| {
+            for (result, &flip) in plans.iter_mut().zip(&block[start..]) {
+                *result = plan(current, shared, flip);
+            }
+        });
+        for (&flip, result) in block.iter().zip(plans) {
+            let stale = flip.key().iter().any(|&v| stamps[v as usize] == index + 1);
+            let (ids, new) = if stale {
+                plan(tets, topology, flip)
+            } else {
+                result
+            };
+            if let Some(new) = new {
+                for &i in &ids {
+                    for v in tets[i] {
+                        stamps[v as usize] = index + 1;
+                    }
+                }
+                topology.replace(tets, &ids, &new);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 fn perform_flips(
     nodes: &[Point],
-    _locks: &[Lock],
     tets: &mut Vec<[u32; 4]>,
     theta: f64,
     topology: &mut Topology,
     boundary_edges: &HashSet<(u32, u32)>,
 ) -> bool {
-    let mut faces = BTreeSet::new();
-    let mut edges = BTreeSet::new();
-    for &t in tets
-        .iter()
-        .filter(|&&t| t[0] != u32::MAX && bad(nodes, t, theta))
-    {
-        for k in 0..4 {
-            let f = face_key(t, k);
-            if topology.faces.get(&f).is_some_and(|ids| ids.len() == 2) {
-                faces.insert(f);
-            }
-        }
+    let mut faces = Vec::new();
+    let mut edges = Vec::new();
+    for i in bad_tets(nodes, tets, theta) {
+        let t = tets[i];
+        faces.extend((0..4).map(|k| face_key(t, k)));
         for i in 0..4 {
             for j in i + 1..4 {
                 let (a, b) = (t[i].min(t[j]), t[i].max(t[j]));
                 if !boundary_edges.contains(&(a, b)) {
-                    edges.insert((a, b));
+                    edges.push((a, b));
                 }
             }
         }
     }
-    let mut changed = false;
-    for f in faces {
-        let Some(ids) = topology.faces.get(&f) else {
-            continue;
-        };
-        if ids.len() != 2 || !ids.iter().any(|&i| bad(nodes, tets[i], theta)) {
-            continue;
-        }
-        let ids = ids.clone();
-        let old_tets = [tets[ids[0]], tets[ids[1]]];
-        let Some(old_measure) = measure(nodes, old_tets) else {
-            continue;
-        };
-        let Some(new_tets) = flip_face(nodes, &old_tets, f) else {
-            continue;
-        };
-        let Some(new_measure) = measure(nodes, new_tets.iter().copied()) else {
-            continue;
-        };
-        if same_volume(new_measure, old_measure)
-            && better(new_measure, old_measure)
-            && same_cavity_boundary(&old_tets, &new_tets)
-        {
-            topology.replace(tets, &ids, &new_tets);
-            changed = true;
-        }
-    }
-    for (a, b) in edges {
-        if boundary_edges.contains(&(a, b)) {
-            continue;
-        }
-        let ids = topology.edge_cavity(tets, a, b);
-        if ids.len() < 3 || !ids.iter().any(|&i| bad(nodes, tets[i], theta)) {
-            continue;
-        }
-        let old_tets: Vec<[u32; 4]> = ids.iter().map(|&i| tets[i]).collect();
-        let Some(old_measure) = measure(nodes, old_tets.iter().copied()) else {
-            continue;
-        };
-        let Some(new_tets) = flip_edge(nodes, &old_tets, a, b) else {
-            continue;
-        };
-        let Some(new_measure) = measure(nodes, new_tets.iter().copied()) else {
-            continue;
-        };
-        if same_volume(new_measure, old_measure)
-            && better(new_measure, old_measure)
-            && same_cavity_boundary(&old_tets, &new_tets)
-        {
-            topology.replace(tets, &ids, &new_tets);
-            changed = true;
-        }
-    }
-    changed
+    faces.sort_unstable();
+    faces.dedup();
+    edges.sort_unstable();
+    edges.dedup();
+    let faces: Vec<_> = faces.into_iter().map(Flip::Face).collect();
+    let edges: Vec<_> = edges.into_iter().map(|(a, b)| Flip::Edge(a, b)).collect();
+    let changed = apply_flips(nodes, tets, theta, topology, &faces);
+    apply_flips(nodes, tets, theta, topology, &edges) || changed
 }
 
 pub(crate) fn project_face(
@@ -777,7 +833,6 @@ pub fn improve_with_smoothing_hook(
         let mut topology = Topology::new(nodes.len(), tets);
         let mut changed = perform_flips(
             nodes,
-            locks,
             tets,
             params.theta_quality,
             &mut topology,
@@ -788,11 +843,8 @@ pub fn improve_with_smoothing_hook(
             topology = Topology::new(nodes.len(), tets);
         }
         let mut smooth = BTreeSet::new();
-        for &t in tets
-            .iter()
-            .filter(|&&t| bad(nodes, t, params.theta_quality))
-        {
-            smooth.extend(t);
+        for i in bad_tets(nodes, tets, params.theta_quality) {
+            smooth.extend(tets[i]);
         }
         let order: Vec<u32> = smooth
             .into_iter()
@@ -914,22 +966,8 @@ mod tests {
         let mut new = old.clone();
         let boundary_edges = surface_edges(&boundary_triangles(&old));
         assert!(!boundary_edges.contains(&(0, 1)));
-        let locks = [
-            Lock::Face(0),
-            Lock::Face(0),
-            Lock::Free,
-            Lock::Free,
-            Lock::Free,
-        ];
         let mut topology = Topology::new(nodes.len(), &new);
-        let changed = perform_flips(
-            &nodes,
-            &locks,
-            &mut new,
-            15.0,
-            &mut topology,
-            &boundary_edges,
-        );
+        let changed = perform_flips(&nodes, &mut new, 15.0, &mut topology, &boundary_edges);
         assert!(changed);
         assert!(same_cavity_boundary(&old, &new));
         assert!(new.iter().all(|t| !t.contains(&0) || !t.contains(&1)));
