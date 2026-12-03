@@ -1,5 +1,5 @@
 use feather_core::geometry::Geometry;
-use feather_core::mesh::layer::layered_mesh;
+use feather_core::mesh::layer::{LayerMesh, layered_mesh};
 use feather_core::mesh::{Params, Point, boundary_triangles, mesh};
 use feather_core::stl::Mesh;
 
@@ -45,10 +45,21 @@ fn cells(
     })
 }
 
+fn layered_faces(mesh: &LayerMesh) -> Vec<[u32; 3]> {
+    mesh.faces
+        .iter()
+        .map(|face| [face[0], face[1], face[2]])
+        .collect()
+}
+
 /// Mean boundary edge length of the triangles whose center satisfies `on`.
 fn mean_edge(nodes: &[Point], tets: &[[u32; 4]], on: impl Fn(Point) -> bool) -> f64 {
+    mean_face_edge(nodes, &boundary_triangles(tets), on)
+}
+
+fn mean_face_edge(nodes: &[Point], faces: &[[u32; 3]], on: impl Fn(Point) -> bool) -> f64 {
     let (mut sum, mut count) = (0.0, 0);
-    for tri in boundary_triangles(tets) {
+    for &tri in faces {
         let p = tri.map(|v| nodes[v as usize]);
         if on([0, 1, 2].map(|k| (p[0][k] + p[1][k] + p[2][k]) / 3.0)) {
             for i in 0..3 {
@@ -90,7 +101,16 @@ fn slot_between_thick_branches_keeps_the_branch_size() {
         c[2] > 10.0 && (near(c[0], 0.0) || near(c[0], 20.5))
     });
     assert_close("slot", slot, outer);
-    layered_mesh(&geometry, &params, None, 0.4, &mut |_, _| {}).expect("U layered mesh");
+    let layered =
+        layered_mesh(&geometry, &params, None, 1.2, &mut |_, _| {}).expect("U layered mesh");
+    let faces = layered_faces(&layered);
+    let slot = mean_face_edge(&layered.nodes, &faces, |c| {
+        c[2] > 10.0 && (near(c[0], 10.0) || near(c[0], 10.5))
+    });
+    let outer = mean_face_edge(&layered.nodes, &faces, |c| {
+        c[2] > 10.0 && (near(c[0], 0.0) || near(c[0], 20.5))
+    });
+    assert_close("layered slot", slot, outer);
 }
 
 #[test]
@@ -106,4 +126,10 @@ fn thin_fin_beside_a_thick_block_keeps_the_block_size() {
     let facing = mean_edge(&tet.nodes, &tet.tets, |c| near(c[0], 20.0));
     let far = mean_edge(&tet.nodes, &tet.tets, |c| near(c[0], 0.0));
     assert_close("block", facing, far);
+    let layered = layered_mesh(&geometry, &Params::default(), None, 1.2, &mut |_, _| {})
+        .expect("fin layered mesh");
+    let faces = layered_faces(&layered);
+    let facing = mean_face_edge(&layered.nodes, &faces, |c| near(c[0], 20.0));
+    let far = mean_face_edge(&layered.nodes, &faces, |c| near(c[0], 0.0));
+    assert_close("layered block", facing, far);
 }

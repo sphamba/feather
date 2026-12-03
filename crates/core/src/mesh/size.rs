@@ -29,7 +29,11 @@ pub struct SizeField {
     pub h_min: f64,
     /// Narrowest gap to an opposite wall below `h_min`, with its position.
     pub narrow_gap: Option<(f64, Point)>,
-    /// Surface samples whose gap to an opposite wall is below their size, with the gap.
+    /// Surface samples whose gap g to an opposite wall is below their size, with the size limit
+    /// there. Without a wall it is g. With a wall thickness t, the inner wall surface across the
+    /// solid of thickness w lies d = max(w - t, w/2) behind the sample. A sphere through a face
+    /// and its matched face across the gap then stays out of that surface if the face size is
+    /// below sqrt(d (d + g)).
     pub gaps: Vec<(Point, f64)>,
     /// Chord sag limit δ, so that the total volume error Σ area·min(full sag, δ) is ε·V.
     /// Infinite when the size follows the curvature radius.
@@ -393,7 +397,16 @@ impl SizeField {
                         field.narrow_gap = Some((gap, q));
                     }
                     if gap < s {
-                        field.gaps.push((q, gap));
+                        let limit = if wall > 0.0 {
+                            let solid = bvh
+                                .ray(mesh, q, normals[t].map(|n| -n))
+                                .map_or(f64::INFINITY, |(distance, _)| distance);
+                            let inner = (solid - wall).max(0.5 * solid);
+                            (inner * (inner + gap)).sqrt()
+                        } else {
+                            gap
+                        };
+                        field.gaps.push((q, limit));
                     }
                     field.deposit(body[t] as usize, q, s);
                 }

@@ -1041,7 +1041,8 @@ pub fn layered_mesh(
             position,
         });
     }
-    // Boundary recovery cannot split the frozen inner wall surface, so it must be finer than the gap.
+    // Boundary recovery cannot split the frozen inner wall surface, so near a narrow gap a face must
+    // be small enough for an empty sphere between that surface and the matched face across the gap.
     let gaps = std::mem::take(&mut size.gaps);
     size.limit(&gaps, params.g);
     progress("size field", 0);
