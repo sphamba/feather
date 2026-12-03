@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { fmt, plural, UNITS, useProjectStore } from '@/stores/project'
+import { resultVtu } from '@/vtu'
 import ConvergenceChart from '../ConvergenceChart.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 
@@ -55,6 +56,17 @@ const needsLargeRotation = computed(() => {
   }
   return maximum > Math.PI / 36
 })
+
+async function exportVtu() {
+  const { result, part } = p
+  if (!result || !part) return
+  const text = await resultVtu(result, p.rotation, UNITS[p.unit])
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([text], { type: 'application/xml' }))
+  link.download = `${part.name.replace(/\.stl$/i, '')}.vtu`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href))
+}
 
 const buckling = computed(() => p.buckling)
 const bucklingCheck = computed(() => p.bucklingCheck)
@@ -284,6 +296,11 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
     <div v-if="p.studyStarted" class="field">
       <span class="label">Convergence study</span>
       <ConvergenceChart :entries="p.study" />
+    </div>
+    <div class="field">
+      <button class="btn ghost small" type="button" :disabled="p.solve.running" @click="exportVtu">
+        Export VTU
+      </button>
     </div>
   </template>
 </template>
