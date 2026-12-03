@@ -337,6 +337,7 @@ export class Viewer {
   private bands = 0
   private colorMap: WebGLTexture
   private resultMarker?: Marker
+  private hoverPoint?: Marker
   private hoverFrame = 0
   private hoverAt: [number, number] = [0, 0]
   private supports: Support[] = []
@@ -529,6 +530,7 @@ export class Viewer {
     }
     this.uploadVertices()
     this.hover = null
+    this.hoverPoint = this.updateMarker(this.hoverPoint, null)
     this.options?.onHover?.(null)
     this.highlight = []
     this.highlightText = ''
@@ -1050,7 +1052,7 @@ export class Viewer {
   setPicking(picking: boolean) {
     if (this.picking === picking) return
     this.picking = picking
-    this.hover = null
+    this.setHover(null)
     this.updateEntityState()
   }
 
@@ -1770,7 +1772,10 @@ export class Viewer {
         gl.bindVertexArray(mesh.vaos[2]!)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
       }
-      for (const [marker, rgb, width] of [[this.resultMarker, [0.85, 0.1, 0.1], 24]] as const) {
+      for (const [marker, rgb, width] of [
+        [this.resultMarker, [0.85, 0.1, 0.1], 24],
+        [this.hoverPoint, [0.08, 0.4, 0.8], 16],
+      ] as const) {
         if (!marker || this.buckling) continue
         const hidden = !!this.slice && dot(marker.position, this.clip) + this.clip[3]! > 0
         if (hidden) {
@@ -2279,11 +2284,12 @@ export class Viewer {
     return { type: ENTITY_TYPES[value >>> 30]!, id: (value & 0x3fffffff) - 1 }
   }
 
-  private setHover(target: EntityTarget | null) {
+  private setHover(target: EntityTarget | null, point: number[] | null = null) {
     if (!target) {
       cancelAnimationFrame(this.hoverFrame)
       this.hoverFrame = 0
     }
+    this.hoverPoint = this.updateMarker(this.hoverPoint, point)
     if (this.hover?.type === target?.type && this.hover?.id === target?.id) return
     this.hover = target
     this.options.onHover?.(target)
@@ -2388,7 +2394,9 @@ export class Viewer {
           this.hoverAt = [e.clientX, e.clientY]
           this.hoverFrame ||= requestAnimationFrame(() => {
             this.hoverFrame = 0
-            this.setHover(this.pick(...this.hoverAt))
+            const target = this.pick(...this.hoverAt)
+            const point = target && !this.options.plate ? this.surfacePoint(...this.hoverAt) : null
+            this.setHover(target, point)
           })
         }
         return

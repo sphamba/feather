@@ -4,12 +4,13 @@ This plan changes the "Supports & loads" step: the viewer symbols, the selection
 
 ## 1. Viewer
 
-| Item           | Decision                                                                                                                                                                                                                                                      |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Vertex size    | The vertex quads get 2 × the current size (`uWidth` 6 → 12 px, 8 → 16 px for hover and selection). The pick pass uses a 20 px quad, so a vertex is easy to hit on a touch screen. The vertex pick wins over the edge and the face below it in the pick radius |
-| Edge pick size | The pick width of the edges increases to 12 px. The drawn width does not change                                                                                                                                                                               |
-| X-ray display  | Selected, hovered and highlighted entities are drawn a second time with no depth test and 35 % opacity, after the opaque pass. Thus an entity behind the part shows through the volume. The normal pass with the depth test stays on top at full opacity      |
-| Highlight      | A new viewer state `highlight` (a list of entities) for the hovered support or load list item. It uses the x-ray pass in the color of the support or the load                                                                                                 |
+| Item           | Decision                                                                                                                                                                                                                                                                   |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vertex size    | The vertex quads get 2 × the current size (`uWidth` 6 → 12 px, 8 → 16 px for hover and selection). The pick pass uses a 20 px quad, so a vertex is easy to hit on a touch screen. The vertex pick wins over the edge and the face below it in the pick radius              |
+| Edge pick size | The pick width of the edges increases to 12 px. The drawn width does not change                                                                                                                                                                                            |
+| X-ray display  | Selected, hovered and highlighted entities are drawn a second time with no depth test and 35 % opacity, after the opaque pass. Thus an entity behind the part shows through the volume. The normal pass with the depth test stays on top at full opacity                   |
+| Highlight      | A new viewer state `highlight` (a list of entities) for the hovered support or load list item. It uses the x-ray pass in the color of the support or the load                                                                                                              |
+| Hover point    | When the cursor is on the part, a dark blue 16 px point (`[0.08, 0.4, 0.8]`) shows the surface point below the cursor, together with the hovered face or edge. The point goes away when the cursor leaves the part, when a drag or a zoom starts, or when the step changes |
 
 ## 2. Symbols
 

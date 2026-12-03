@@ -798,6 +798,7 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
       vertexCount: part.vertexPositions.length / 3,
     },
     partMesh: part,
+    updateMarker: noop,
     programs: { pickFace, pickEdge, pickVertex },
     rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1],
     deformation: 0,
@@ -1149,6 +1150,43 @@ it('sends the surface point and screen position of a pick click and keeps the an
   expect(viewer['anchor']).toBeNull()
   expect(onAnchorMove).toHaveBeenCalledWith(null)
   expect(request).toHaveBeenCalledTimes(3)
+})
+
+it('shows a hover point on the part under the cursor and hides it when the cursor leaves', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.useFakeTimers()
+  const { Viewer } = await import('./viewer')
+  const canvas = document.createElement('canvas')
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    canvas,
+    gl: new Proxy({}, { get: () => noop }),
+    hover: null,
+    picking: true,
+    pointers: new Map(),
+    events: new AbortController(),
+    reducedMotion: { addEventListener: noop },
+    options: {},
+    request: noop,
+    updateEntityState: noop,
+    pick: (x: number) => (x < 100 ? { type: 'face', id: x } : null),
+    surfacePoint: (x: number) => [x, 2, 3],
+  }) as InstanceType<typeof Viewer>
+  viewer['listen']()
+  const move = (clientX: number) => {
+    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX }))
+    vi.advanceTimersToNextFrame()
+  }
+
+  move(3)
+  expect(viewer['hover']).toEqual({ type: 'face', id: 3 })
+  expect(viewer['hoverPoint']?.position).toEqual([3, 2, 3])
+  move(200)
+  expect(viewer['hoverPoint']).toBeUndefined()
+  move(4)
+  canvas.dispatchEvent(new MouseEvent('pointerleave'))
+  expect(viewer['hover']).toBeNull()
+  expect(viewer['hoverPoint']).toBeUndefined()
+  vi.useRealTimers()
 })
 
 it('sends a label anchor per item and marks the anchors behind the part', async () => {
