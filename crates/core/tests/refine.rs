@@ -198,6 +198,7 @@ fn run(name: &str, bytes: &[u8]) {
         h_global,
         params.k_curv,
         true,
+        0.0,
         params.g,
         None,
     );

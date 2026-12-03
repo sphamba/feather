@@ -158,10 +158,18 @@ fn small_hole_keeps_a_triangle() {
         1e9,
         0.5,
         false,
+        0.0,
         1.5,
         None,
     );
-    let (_, segments) = sag_feature_nodes(&geometry, |_| 1e9, 24f64.to_radians(), size.sag);
+    let (_, segments) = sag_feature_nodes(
+        &geometry,
+        |_| 1e9,
+        24f64.to_radians(),
+        size.sag,
+        0.0,
+        |_| false,
+    );
     for (e, edge) in geometry.edges.iter().enumerate() {
         let p = geometry.mesh.vertices[edge.points[0] as usize];
         let count = segments.iter().filter(|s| s.edge == e as u32).count();

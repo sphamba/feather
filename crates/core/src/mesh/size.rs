@@ -136,12 +136,16 @@ impl SizeField {
     /// Each body has its own grid, so a body does not change the size of another body across a gap.
     /// The gap to an opposite wall does not change the size. It only sets `narrow_gap` and `gaps`.
     /// The first mesh and result-driven meshing both use twice the thickness.
+    /// A layered mesh gives its wall thickness t as `wall`. Then the chord sag on curved regions is at
+    /// most t/8, so the size there is at most the wall size sqrt(R·t). Else `wall` is 0.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         geometry: &Geometry,
         bvh: &Bvh,
         h_global: f64,
         k_curv: f64,
         follow_curvature: bool,
+        wall: f64,
         g: f64,
         results: Option<&dyn Fn(Point) -> f64>,
     ) -> Self {
@@ -279,15 +283,25 @@ impl SizeField {
                 let area = area2(t as u32) / 2.0;
                 (budget, rest) = (budget - area * full[t], rest - area);
             }
+            let chord = if wall > 0.0 {
+                wall.min(8.0 * sag)
+            } else {
+                8.0 * sag
+            };
             let limit = (0..n)
                 .map(|t| {
                     if full[t] <= sag {
                         f64::INFINITY
                     } else {
-                        (8.0 * curvature[t] * sag).sqrt().max(curvature[t] * k_curv)
+                        (curvature[t] * chord).sqrt().max(curvature[t] * k_curv)
                     }
                 })
                 .collect();
+            for t in 0..n {
+                if full[t] <= sag {
+                    curvature[t] = f64::INFINITY;
+                }
+            }
             (limit, sag)
         };
         let h_min = dot(ext, ext).sqrt() / 1000.0;
@@ -429,6 +443,7 @@ impl SizeField {
         self.grade(g);
     }
 
+    /// Infinite on flat triangles and on curved regions that the chord sag rule leaves free.
     pub fn curvature_radius(&self, triangle: u32) -> f64 {
         self.curvature[triangle as usize]
     }

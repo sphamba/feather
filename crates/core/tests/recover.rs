@@ -116,6 +116,7 @@ fn run_geometry_with_enclosure(name: &str, geometry: Geometry, enclosure: f64) {
         h_global,
         params.k_curv,
         true,
+        0.0,
         params.g,
         None,
     );
@@ -309,6 +310,7 @@ fn size_field_stops_at_the_smallest_size() {
         10.0,
         0.5,
         true,
+        0.0,
         1.5,
         None,
     );

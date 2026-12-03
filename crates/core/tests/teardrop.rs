@@ -306,6 +306,7 @@ fn free_tip_size_retains_source_sampling() {
         diagonal(&geometry) / 4.0,
         0.5,
         true,
+        0.0,
         1.5,
         None,
     );

@@ -128,22 +128,33 @@ pub fn delaunay_feature_nodes(
     h: impl Fn(Point) -> f64,
     theta_max: f64,
 ) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
-    feature_nodes_impl(geometry, h, |turn, _| turn / theta_max, 2)
+    feature_nodes_impl(geometry, h, |_, turn, _| turn / theta_max, 2)
 }
 
 /// Same as `delaunay_feature_nodes` with a chord sag of at most `sag` when it gives fewer nodes than
 /// the turn limit. A turn τ over a length ℓ has radius ℓ/τ and adds ℓ/sqrt(8·sag·ℓ/τ) to m(s), so an
 /// arc of radius R and turn φ gets φ·sqrt(R/(8·sag)) segments, below one when its full sag is below `sag`.
+/// A turn with a radius below `wall` keeps the turn limit, so the wall around a round tighter than its
+/// thickness turns in steps of at most `theta_max`. The edges where `turn_edge` is true keep the turn limit.
 pub fn sag_feature_nodes(
     geometry: &Geometry,
     h: impl Fn(Point) -> f64,
     theta_max: f64,
     sag: f64,
+    wall: f64,
+    turn_edge: impl Fn(u32) -> bool,
 ) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
     feature_nodes_impl(
         geometry,
         h,
-        |turn, length| (turn * length / (8.0 * sag)).sqrt().min(turn / theta_max),
+        |edge, turn, length| {
+            let turns = turn / theta_max;
+            if turn_edge(edge) || length < turn * wall {
+                turns
+            } else {
+                (turn * length / (8.0 * sag)).sqrt().min(turns)
+            }
+        },
         2,
     )
 }
@@ -151,7 +162,7 @@ pub fn sag_feature_nodes(
 fn feature_nodes_impl(
     geometry: &Geometry,
     h: impl Fn(Point) -> f64,
-    bend: impl Fn(f64, f64) -> f64,
+    bend: impl Fn(u32, f64, f64) -> f64,
     min_open_segments: usize,
 ) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
     let pos = |i: u32| geometry.mesh.vertices[i as usize];
@@ -218,7 +229,7 @@ fn feature_nodes_impl(
             } else {
                 0.0
             };
-            after[i] = before[i] + bend(tau[i], length);
+            after[i] = before[i] + bend(e, tau[i], length);
         }
         let total = after[k - 1];
         let n = (if closed { 3 } else { min_open_segments }).max((total - 1e-9).ceil() as usize);

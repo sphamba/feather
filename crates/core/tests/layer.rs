@@ -366,55 +366,64 @@ fn app_assets_targets() {
     ];
     let thickness = 1.2;
     eprintln!(
-        "| Example | Mesh (s) | Layered (s) | Ratio | Wall (mm^3) | Reference (mm^3) | Error (%) | Sampling (%) | Prisms | Pyramids |"
+        "| Example | Follow curvature | Mesh (s) | Layered (s) | Ratio | Wall (mm^3) | Reference (mm^3) | Error (%) | Sampling (%) | Nodes | Prisms | Pyramids |"
     );
     for (name, bytes) in assets {
         let geometry = Geometry::from_mesh(parse(bytes).unwrap());
-        let (mut mesh_time, mut layered_time, mut total, mut runs) =
-            (f64::INFINITY, f64::INFINITY, 0.0, 0);
-        let mixed = loop {
-            let start = Instant::now();
-            mesh(
-                &geometry,
-                &Params {
-                    follow_curvature: true,
-                    ..Params::default()
-                },
-                None,
-                &mut |_, _| {},
-            )
-            .unwrap_or_else(|error| panic!("{name} tets at default settings: {error}"));
-            let middle = Instant::now();
-            let mixed = layered_mesh(
-                &geometry,
-                &Params::default(),
-                None,
-                thickness,
-                &mut |_, _| {},
-            )
-            .unwrap_or_else(|error| panic!("{name} at default settings: {error}"));
-            mesh_time = mesh_time.min((middle - start).as_secs_f64());
-            layered_time = layered_time.min(middle.elapsed().as_secs_f64());
-            total += start.elapsed().as_secs_f64();
-            runs += 1;
-            if runs >= 3 && total >= 2.0 {
-                break mixed;
-            }
-        };
-        let ratio = layered_time / mesh_time;
         let (reference, sampling_error) = reference_wall_volume(&geometry, thickness);
-        let error = 100.0 * (mixed.wall_volume - reference).abs() / reference;
-        assert!(!mixed.tets.is_empty());
-        assert_eq!(mixed.faces.len(), mixed.face_ids.len());
-        eprintln!(
-            "| {name} | {mesh_time:.3} | {layered_time:.3} | {ratio:.3} | {:.3} | {reference:.3} | {error:.3} | {:.3} | {} | {} |",
-            mixed.wall_volume,
-            100.0 * sampling_error,
-            mixed.prisms.len(),
-            mixed.pyramids.len()
-        );
-        assert!(ratio <= 2.5, "{name}: layered / mesh time ratio {ratio}");
-        assert!(error <= 5.0, "{name}: wall volume error {error} %");
+        let mut on_layered_time = f64::INFINITY;
+        for follow_curvature in [true, false] {
+            let params = Params {
+                follow_curvature,
+                ..Params::default()
+            };
+            let (mut mesh_time, mut layered_time, mut total, mut runs) =
+                (f64::INFINITY, f64::INFINITY, 0.0, 0);
+            let mixed = loop {
+                let start = Instant::now();
+                mesh(&geometry, &params, None, &mut |_, _| {})
+                    .unwrap_or_else(|error| panic!("{name} tets at default settings: {error}"));
+                let middle = Instant::now();
+                let mixed = layered_mesh(&geometry, &params, None, thickness, &mut |_, _| {})
+                    .unwrap_or_else(|error| panic!("{name} at default settings: {error}"));
+                mesh_time = mesh_time.min((middle - start).as_secs_f64());
+                layered_time = layered_time.min(middle.elapsed().as_secs_f64());
+                total += start.elapsed().as_secs_f64();
+                runs += 1;
+                if runs >= 3 && total >= 2.0 {
+                    break mixed;
+                }
+            };
+            let ratio = layered_time / mesh_time;
+            let error = 100.0 * (mixed.wall_volume - reference).abs() / reference;
+            assert!(!mixed.tets.is_empty());
+            assert_eq!(mixed.faces.len(), mixed.face_ids.len());
+            eprintln!(
+                "| {name} | {follow_curvature} | {mesh_time:.3} | {layered_time:.3} | {ratio:.3} | {:.3} | {reference:.3} | {error:.3} | {:.3} | {} | {} | {} |",
+                mixed.wall_volume,
+                100.0 * sampling_error,
+                mixed.nodes.len(),
+                mixed.prisms.len(),
+                mixed.pyramids.len()
+            );
+            if follow_curvature {
+                on_layered_time = layered_time;
+                assert!(
+                    ratio <= 2.5,
+                    "{name}, follow curvature on: layered / mesh time ratio {ratio}"
+                );
+            } else {
+                // The coarse tet-only mesh is no floor for the wall, which needs the size sqrt(R·t).
+                assert!(
+                    ratio <= 2.5 || layered_time <= on_layered_time,
+                    "{name}, follow curvature off: layered / mesh time ratio {ratio}, layered time {layered_time} s, on {on_layered_time} s"
+                );
+            }
+            assert!(
+                error <= 5.0,
+                "{name}, follow curvature {follow_curvature}: wall volume error {error} %"
+            );
+        }
     }
 }
 

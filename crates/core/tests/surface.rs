@@ -137,6 +137,7 @@ fn run(name: &str, bytes: &[u8], volume_limit: f64, angle_limit: Option<f64>) {
         h_global,
         params.k_curv,
         true,
+        0.0,
         params.g,
         None,
     );

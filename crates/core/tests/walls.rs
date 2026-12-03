@@ -1693,6 +1693,23 @@ fn bracket_app_wall_with_pyramids_solves() {
     eprintln!("bracket app wall: {prisms} prisms, solid {solid}, wall {wall}");
     assert!(prisms > 0 && solid > 0 && wall > 0);
     assert!(wall <= 3 * solid);
+    let geometry =
+        Geometry::from_mesh(parse(include_bytes!("../../../assets/bracket.stl")).unwrap());
+    let nodes = |follow_curvature| {
+        let params = Params {
+            follow_curvature,
+            ..Params::default()
+        };
+        layered_mesh(&geometry, &params, None, 1.2, &mut |_, _| {})
+            .unwrap()
+            .nodes
+            .len()
+    };
+    let (coarse, close) = (nodes(false), nodes(true));
+    assert!(
+        coarse < close,
+        "{coarse} nodes with the option off, {close} with it on"
+    );
 }
 
 #[test]

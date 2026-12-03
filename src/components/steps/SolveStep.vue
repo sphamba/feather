@@ -24,7 +24,7 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
       <input v-model="p.followCurvature" type="checkbox" :disabled="p.meshing" />
       Fine mesh on curved surfaces
     </label>
-    <p class="help">Adds nodes on small fillets and curves (meshes without walls).</p>
+    <p class="help">Adds nodes on small fillets and curves.</p>
     <button
       class="btn ghost mesh"
       :disabled="!p.part || p.meshing || p.solve.running"

@@ -102,6 +102,7 @@ pub fn mesh(
         h_global,
         params.k_curv,
         params.follow_curvature,
+        0.0,
         params.g,
         results,
     );
@@ -141,6 +142,8 @@ pub fn mesh(
                 |p| size.at(p),
                 params.delaunay_theta_max.to_radians(),
                 size.sag,
+                0.0,
+                |_| false,
             )
         };
         progress("feature nodes", 0);
@@ -350,25 +353,31 @@ fn core_impl(
     let mut separation =
         improve_and_separate(&mut refined, geometry, source, bvh, params, progress);
     let mut bad_dihedral = count_bad_dihedral(&refined, params.theta_reject);
+    let retry_params = Params {
+        quality_rounds: 20,
+        theta_quality: 20.0,
+        ..params.clone()
+    };
     if bad_dihedral > 0 && refine::split_fixed_slivers(&mut refined, geometry, params.theta_reject)
     {
-        quality::improve(
-            &mut refined.nodes,
-            &mut refined.locks,
-            &mut refined.tets,
-            geometry,
-            bvh,
-            params,
-        );
-        bad_dihedral = count_bad_dihedral(&refined, params.theta_reject);
+        // The node that splits a flat sliver can need the flips and moves of the retry around it.
+        for quality_params in [params, &retry_params] {
+            if bad_dihedral == 0 {
+                break;
+            }
+            quality::improve(
+                &mut refined.nodes,
+                &mut refined.locks,
+                &mut refined.tets,
+                geometry,
+                bvh,
+                quality_params,
+            );
+            bad_dihedral = count_bad_dihedral(&refined, params.theta_reject);
+        }
     }
     if bad_dihedral > 0 {
         refined = retry_refined;
-        let retry_params = Params {
-            quality_rounds: 20,
-            theta_quality: 20.0,
-            ..params.clone()
-        };
         separation =
             improve_and_separate(&mut refined, geometry, source, bvh, &retry_params, progress);
         quality::improve(

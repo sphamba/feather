@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::features::{FeatureError, check, delaunay_feature_nodes};
+use super::features::{FeatureError, check, delaunay_feature_nodes, sag_feature_nodes};
 use super::imprint::imprint;
 use super::quality::{dihedral_angles, project_edge, project_face};
 use super::size::SizeField;
@@ -12,7 +12,10 @@ use super::{
 };
 use crate::fem::element::{det3, jacobian, tet10_det_j};
 use crate::fem::prism::{penta15_derivatives, penta15_det_j};
-use crate::fem::quadrature::{PENTA15_POINTS, PENTA15_WEIGHTS, TET10_POINTS, TET10_WEIGHTS};
+use crate::fem::pyramid::pyra13_det_j;
+use crate::fem::quadrature::{
+    PENTA15_POINTS, PENTA15_WEIGHTS, PYRA13_POINTS, PYRA13_WEIGHTS, TET10_POINTS, TET10_WEIGHTS,
+};
 use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, edge_triangles, sub, unit};
 use crate::stl::Mesh;
@@ -457,18 +460,18 @@ fn linear_pyramid(nodes: &[Point], prism: &[u32; 6]) -> Option<[u32; 5]> {
         prism[a + 3],
         prism[collapsed],
     ];
-    let mut tets = pyramid_tets(nodes, &pyramid);
-    if tets
-        .iter()
-        .any(|tet| volume(tet.map(|node| nodes[node as usize])) <= 0.0)
-    {
+    // The Jacobian is bilinear over the base, so the four corner tets give its sign.
+    let positive = |pyramid: &[u32; 5]| {
+        (0..4).all(|i| {
+            volume([i, (i + 1) % 4, (i + 3) % 4, 4].map(|corner| nodes[pyramid[corner] as usize]))
+                > 0.0
+        })
+    };
+    if !positive(&pyramid) {
         pyramid.swap(0, 1);
         pyramid.swap(2, 3);
-        tets = pyramid_tets(nodes, &pyramid);
     }
-    tets.iter()
-        .all(|tet| volume(tet.map(|node| nodes[node as usize])) > 0.0)
-        .then_some(pyramid)
+    positive(&pyramid).then_some(pyramid)
 }
 
 fn split_prism(nodes: &[Point], prism: &[u32; 6]) -> Vec<[u32; 4]> {
@@ -695,7 +698,8 @@ fn envelope_failures(
                 let valid = collapsed == 3
                     || (collapsed == 0 && valid_prism(&linear_prism_points(nodes, prism), None))
                     || (collapsed > 0
-                        && split_prism(nodes, prism).len() + 3 == distinct_count(prism));
+                        && split_prism(nodes, prism).len() + 3 == distinct_count(prism)
+                        && (collapsed != 1 || linear_pyramid(nodes, prism).is_some()));
                 if !valid {
                     marked.extend(
                         (0..3)
@@ -1025,7 +1029,8 @@ pub fn layered_mesh(
         &bvh,
         h_global,
         params.k_curv,
-        true,
+        params.follow_curvature,
+        thickness,
         params.g,
         results,
     );
@@ -1083,8 +1088,16 @@ pub fn layered_mesh(
         .as_ref()
         .map_or(geometry, |imprinted| &imprinted.geometry);
     let shape_bvh = shape_bvh.as_ref().unwrap_or(&bvh);
-    let (feature_nodes, feature_segments) =
-        delaunay_feature_nodes(shape, target, params.delaunay_theta_max.to_radians());
+    let theta_max = params.delaunay_theta_max.to_radians();
+    let (feature_nodes, feature_segments) = if params.follow_curvature {
+        delaunay_feature_nodes(shape, target, theta_max)
+    } else {
+        sag_feature_nodes(shape, target, theta_max, size.sag, thickness, |edge| {
+            imprinted.as_ref().is_some_and(|imprinted| {
+                matches!(imprinted.edge_root[edge as usize], Lock::Face(_))
+            })
+        })
+    };
     progress("feature nodes", 0);
     let remesh_sizes = std::sync::Mutex::new(IdMap::default());
     let outer = surface::remesh(
@@ -2743,8 +2756,13 @@ fn build_layer_attempt(
     for cell_volume in prism_volumes {
         wall_volume += cell_volume;
     }
-    for tet in pyramid_tets.iter().flatten() {
-        wall_volume += tet_volume(tet);
+    for pyramid in &pyramids {
+        let points = cell_points(&nodes, pyramid);
+        wall_volume += PYRA13_POINTS
+            .iter()
+            .zip(PYRA13_WEIGHTS)
+            .map(|(&natural, weight)| weight * pyra13_det_j(&points, natural))
+            .sum::<f64>();
     }
     for (cell_volume, &raw) in tet_volumes.into_iter().zip(&raw_tets) {
         if raw {

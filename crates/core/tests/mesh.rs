@@ -631,6 +631,7 @@ fn release_mesh_stage_benchmark() {
             h_global,
             params.k_curv,
             true,
+            0.0,
             params.g,
             None,
         );
