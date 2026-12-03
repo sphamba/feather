@@ -165,7 +165,7 @@ import { STEPS, useProjectStore } from '@/stores/project'
 import StepIcon from './StepIcon.vue'
 
 const p = useProjectStore()
-const SHORT = ['Part', 'Material', 'Supports', 'Solve', 'Results']
+const SHORT = ['Part', 'Material', 'Loads', 'Solve', 'Results']
 const STATE_TEXT = { done: 'Done', failed: 'Failed', 'not-done': 'Not done' }
 type StepState = keyof typeof STATE_TEXT
 

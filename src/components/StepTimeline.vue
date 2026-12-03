@@ -8,7 +8,7 @@ const p = useProjectStore()
 const running = computed(() => p.solve.running || p.bucklingCheck.running)
 const active = computed(() => (p.bucklingCheck.running ? p.bucklingCheck : p.solve))
 const percent = computed(() => Math.round(active.value.progress * 100))
-const SHORT = ['Part', 'Material', 'Supports', 'Solve', 'Results']
+const SHORT = ['Part', 'Material', 'Loads', 'Solve', 'Results']
 const STATE_TEXT = { done: 'Done', failed: 'Failed', 'not-done': 'Not done' }
 
 function disabledReason(i: number) {

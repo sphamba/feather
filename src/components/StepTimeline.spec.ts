@@ -75,7 +75,7 @@ it('renders five navigation buttons with short labels, current state, and no pop
   expect(Array.from(host.querySelectorAll('.short-label'), (label) => label.textContent)).toEqual([
     'Part',
     'Material',
-    'Supports',
+    'Loads',
     'Solve',
     'Results',
   ])
