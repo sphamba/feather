@@ -365,3 +365,16 @@ export function surfaceNormal(mesh: PartMesh, position: Vector): Vector {
   const length = Math.hypot(...normal)
   return length > 0 ? normal.map((value) => value / length) : [0, 0, 1]
 }
+
+export function nearestSurfacePoint(mesh: PartMesh, position: Vector): Vector {
+  const corner = (index: number) => [0, 1, 2].map((axis) => mesh.positions[index * 3 + axis]!)
+  let best = position
+  let nearest = Infinity
+  for (let triangle = 0; triangle + 2 < mesh.indices.length; triangle += 3) {
+    const [a, b, c] = [0, 1, 2].map((local) => corner(mesh.indices[triangle + local]!))
+    const q = closestOnTriangle(position, a!, b!, c!)
+    const distance = dot(sub(q, position), sub(q, position))
+    if (distance < nearest) [nearest, best] = [distance, q]
+  }
+  return best
+}

@@ -123,7 +123,7 @@ it('uses a failed support check as the disabled Solve reason', () => {
   const { host } = mountTimeline((p) => {
     setPart(p)
     overrideSupportChecks(p, [
-      { ok: true, text: 'The part is held.' },
+      { ok: true, text: 'At least one support is set.' },
       { ok: true, text: 'At least one load is set.' },
       { ok: false, text: 'The part can turn around Z.' },
       { ok: true, text: 'No load is on a fixed face.' },

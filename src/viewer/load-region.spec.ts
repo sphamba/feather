@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { PartMesh } from '@/mesh'
-import { localizedLoadRegion, rayHit, regionSamples } from './load-region'
+import { localizedLoadRegion, nearestSurfacePoint, rayHit, regionSamples } from './load-region'
 
 function cube(): PartMesh {
   const points = [
@@ -187,4 +187,13 @@ it('finds the nearest surface point on a ray', () => {
   expect(rayHit(positions, indices, [0.75, 0.25, 5], [0, 0, -1])).toEqual([0.75, 0.25, 2])
   expect(rayHit(positions, indices, [0.75, 0.25, 1], [0, 0, -1])).toEqual([0.75, 0.25, 0])
   expect(rayHit(positions, indices, [0.25, 0.75, 5], [0, 0, -1])).toBeNull()
+})
+
+it('moves a point in a hole onto the nearest surface', () => {
+  const mesh = {
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 2, 1, 0, 2, 1, 1, 2]),
+    indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
+  } as PartMesh
+  expect(nearestSurfacePoint(mesh, [0.75, 0.25, 0.5])).toEqual([0.75, 0.25, 0])
+  expect(nearestSurfacePoint(mesh, [0.75, 0.25, 1.6])).toEqual([0.75, 0.25, 2])
 })

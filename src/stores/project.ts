@@ -1118,7 +1118,7 @@ export const useProjectStore = defineStore('project', () => {
       (load) => load.target.type === 'face' && load.target.ids.some((id) => fixedFaces.has(id)),
     )
     return [
-      { ok: supports.value.length > 0, text: 'The part is held.' },
+      { ok: supports.value.length > 0, text: 'At least one support is set.' },
       { ok: loads.value.length > 0 || selfWeight.value, text: 'At least one load is set.' },
       {
         ok: rigid?.held ?? false,

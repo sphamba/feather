@@ -1007,6 +1007,10 @@ it('gates later steps on support checks', async () => {
 
   p.addSupport('rests', { type: 'face', ids: [0] })
   expect(p.freeMode?.vector).toHaveLength(6)
+  const [support, , rigid] = p.supportChecks
+  expect(support).toEqual({ ok: true, text: 'At least one support is set.' })
+  expect(rigid?.ok).toBe(false)
+  expect(rigid?.text).toMatch(/^The part can (slide along|turn around) [XYZ]\.$/)
   expect(p.freeMode?.center).toHaveLength(3)
   p.updateSupport(p.supports[0]!.id, { kind: 'fixed' })
   expect(p.freeMode).toBeNull()

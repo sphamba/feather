@@ -44,7 +44,7 @@ import pickImpostorFrag from './shaders/pick-impostor.frag.glsl?raw'
 import vertexFrag from './shaders/vertex.frag.glsl?raw'
 import vertexVert from './shaders/vertex.vert.glsl?raw'
 import { boxDimensions, gizmoAxes, type ViewerOverlay } from './overlay'
-import { localizedLoadRegion, rayHit } from './load-region'
+import { localizedLoadRegion, nearestSurfacePoint, rayHit } from './load-region'
 
 const GL = WebGL2RenderingContext
 const stacked = window.matchMedia('(max-width: 960px)')
@@ -358,6 +358,7 @@ export class Viewer {
   private anchor: number[] | null = null
   private turn?: { from: number[]; to: number[]; start: number }
   private labelAnchors?: { id: number; point: number[] }[]
+  private surfaceCenter?: number[]
   private hidden = new Map<number, boolean>()
   private hiddenAt = -Infinity
   private hiddenTimer = 0
@@ -995,6 +996,7 @@ export class Viewer {
     vertexPositions.set(this.points, mesh.vertexPositions.length)
     this.partMesh = { ...mesh, vertexPositions }
     this.labelAnchors = undefined
+    this.surfaceCenter = undefined
     this.hiddenAt = -Infinity
     gl.bindBuffer(GL.ARRAY_BUFFER, this.vertexBuffer!)
     gl.bufferData(GL.ARRAY_BUFFER, vertexPositions, GL.STATIC_DRAW)
@@ -1068,6 +1070,7 @@ export class Viewer {
     this.rotation = [...rotation] as Rotation
     if (changed) {
       if (this.partMesh) this.partBox = usageBounds(this.partMesh.positions, this.rotation)
+      this.surfaceCenter = undefined
       this.setBox(false, true)
       if (this.slice) {
         this.slice.rotation = [...rotation] as Rotation
@@ -2049,7 +2052,16 @@ export class Viewer {
       })),
       box
         ? this.camera.project(
-            box[0].map((value, axis) => (value + box[1][axis]!) / 2),
+            partToUsage(
+              (this.surfaceCenter ??= nearestSurfacePoint(
+                mesh,
+                usageToPart(
+                  box[0].map((value, axis) => (value + box[1][axis]!) / 2) as Vector3,
+                  this.rotation,
+                ),
+              )) as Vector3,
+              this.rotation,
+            ),
             w,
             h,
           )
