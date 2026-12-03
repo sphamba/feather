@@ -1,0 +1,74 @@
+# FEAther study file (.fea)
+
+A study file holds the full state of a study: the part, the settings, the supports and loads, the mesh and the results. **Open FEAther study** restores this state, and the results show at once, with no new mesh and no new solve.
+
+## 1. Container
+
+- The file is a zip archive with the extension `.fea`. The name is `<part name>.fea`.
+- The app writes and reads the zip with `fflate`.
+- A user can unzip the file and open `part.vtp` and `results.vtu` in ParaView or PyVista.
+
+| Entry         | Content                                                                         |
+| ------------- | ------------------------------------------------------------------------------- |
+| `study.json`  | Format version, settings, supports, loads, scalar results, convergence study    |
+| `part.stl`    | The STL file as the user imported it, byte for byte                             |
+| `part.vtp`    | The processed part: triangles with face ids, feature edges with edge ids        |
+| `results.vtu` | The volume mesh and the result fields, written by the same writer as Export VTU |
+
+## 2. Frame and units
+
+- `part.vtp` and `results.vtu` use the part frame (the frame of `part.stl`), in mm. Stresses are in MPa.
+- **Export VTU** also writes the part frame.
+- `study.json` keeps the view rotation, the print rotation and the part unit as settings.
+
+## 3. `study.json`
+
+```json
+{
+  "formatVersion": "1.0.0",
+  "app": { "version": "<app version>" },
+  "part": { "name": "bracket.stl", "unit": "mm", "simplify": { "enabled": false, "t": 0.1 } },
+  "orientation": { "rotation": [], "printRotation": [], "printFace": null },
+  "material": { "preset": "PLA", "values": { "E": 0, "nu": 0, "...": 0 } },
+  "print": { "infill": 100, "walls": 3, "lineWidth": 0.4, "followCurvature": false },
+  "points": [],
+  "supports": [],
+  "loads": [],
+  "solve": {
+    "selfWeight": false,
+    "largeRotation": false,
+    "largeStrain": false,
+    "plasticity": false,
+    "buckling": false
+  },
+  "results": { "minSafetyFactor": 0, "maxDeformation": 0, "...": 0 },
+  "buckling": { "factors": [] },
+  "convergence": []
+}
+```
+
+- `material.preset` is the name of a material in the list, or `"custom"`. `material.values` always holds all the values, so a file opens with the same material after a change to the material list.
+- `supports`, `loads` and `points` use the same fields as the store. Their face, edge and vertex ids point to `part.vtp`.
+- `results` holds the scalar results, the warnings and the notes.
+- `formatVersion` is `1.0.0`.
+
+## 4. `part.vtp`
+
+- VTK XML PolyData, the same encoding as the VTU file (binary, base64, zlib).
+- Triangles (`Polys`) with the cell array `face_id`.
+- Feature edges (`Lines`) with the cell array `edge_id`.
+- Open reads the processed part from this file. It does not run the face detection or the simplification again, so the ids stay the same after an app update.
+
+## 5. `results.vtu`
+
+- The cells, the arrays and the region codes of [vtu-export.md](vtu-export.md).
+- The study adds the arrays that the restore needs and that Export VTU does not write, for example the core stress at wall nodes. ParaView shows them as usual arrays.
+- Each buckling mode is a point array `buckling_mode_<n>` (mm, normalized as in the app). The factors are in `study.json`.
+
+## 6. Open
+
+1. Read `study.json`, then set the part, the settings, the supports and the loads.
+2. Read the processed part from `part.vtp`.
+3. Read the mesh and the fields from `results.vtu`.
+4. Compute the derived data again with the same code as after a solve: the surface fields, the safety factor, the failure cause.
+5. Show the results. A new solve with the same setup sends the stored mesh to the worker and does not mesh again. A change to the setup makes the results outdated, as after a solve.
