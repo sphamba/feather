@@ -91,6 +91,11 @@ A study file holds the full state of a study: the part, the settings, the suppor
 2. Read the processed part from `part.vtp`.
 3. Read the mesh and the fields from `results.vtu`.
 4. Compute the derived data again with the same code as after a solve: the surface fields, the safety factor, the failure cause.
-5. Show the results. A new solve with the same setup sends the stored mesh to the worker and does not mesh again. A change to the setup makes the results outdated, as after a solve.
+5. Show the latest step that the state permits, with the same checks as the steps in the app:
+   - Results, if the study has a result and the supports and loads pass the checks.
+   - Else Solve, if the supports and loads pass the checks.
+   - Else Supports and loads.
+
+   A new solve with the same setup sends the stored mesh to the worker and does not mesh again. A change to the setup makes the results outdated, as after a solve.
 
 The app reads and checks all entries before it changes the state. A damaged file, a zip from another app, a missing entry or a newer `formatVersion` shows an error and keeps the current study.

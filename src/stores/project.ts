@@ -1442,7 +1442,7 @@ export const useProjectStore = defineStore('project', () => {
     study.value = json.convergence
     scale.value =
       json.solve.largeRotation || json.solve.largeStrain || json.solve.plasticity ? 1 : 5
-    step.value = 4
+    step.value = [4, 3].find(canGo) ?? 2
   }
 
   async function exportStudy() {

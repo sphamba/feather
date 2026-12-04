@@ -1,12 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { initSync, type Part } from '@wasm'
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { createApp, nextTick } from 'vue'
 import { beamStl, BOX, BOX_TRIANGLES, GROOVE, GROOVE_TRIANGLES } from './beam.fixture'
 import type { SolutionData, StoredMesh, StoredPart } from './core'
 import { useProjectStore } from './stores/project'
 import { unzipSync as unzip, zipSync as zip } from 'fflate'
+import ViewPort from './components/ViewPort.vue'
 
 type Core = typeof import('./core')
 
@@ -24,6 +26,18 @@ const core = vi.hoisted(() => ({
   },
 }))
 
+const view = vi.hoisted(() => ({ mesh: null as unknown, fields: null as unknown }))
+vi.mock('@/viewer/viewer', () => ({
+  normalizedBucklingMode: () => null,
+  Viewer: function () {
+    const calls: Record<string, (value: unknown) => void> = {
+      setMesh: () => Object.assign(view, { mesh: null, fields: null }),
+      setVolumeMesh: (mesh) => Object.assign(view, { mesh, fields: null }),
+      setResult: (fields) => (view.fields = fields),
+    }
+    return new Proxy({}, { get: (_, key: string) => calls[key] ?? (() => {}) })
+  },
+}))
 vi.mock('@/dialog', () => ({ askConfirm: vi.fn<() => Promise<boolean>>(async () => true) }))
 vi.mock('@/core', async () => {
   const wasm = await import('@wasm')
@@ -201,6 +215,7 @@ it.each([
     const bytes = (await store.exportStudy())!
     const opened = await open(bytes)
     expect(opened.error).toBe('')
+    expect(opened.step).toBe(4)
     expect(opened.part!.name).toBe('beam.stl')
     expect([...opened.part!.bytes]).toEqual([...store.part!.bytes])
     expect(differences(state(opened), before)).toEqual([])
@@ -269,3 +284,31 @@ it.each([
   },
   300_000,
 )
+
+it('shows the deformed mesh and the field after an open over a solved study', async () => {
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  const app = createApp(ViewPort).use(getActivePinia()!)
+  app.mount(document.createElement('div'))
+  expect(view).toEqual({ mesh: store.result!.mesh, fields: store.result!.fields })
+  await store.importFile(
+    new File([(await store.exportStudy()) as Uint8Array<ArrayBuffer>], 'part.fea'),
+  )
+  await nextTick()
+  expect(store.step).toBe(4)
+  expect(view.mesh).toBe(store.result!.mesh)
+  expect(view.fields).toBe(store.result!.fields)
+  app.unmount()
+}, 300_000)
+
+it('opens an incomplete setup at the supports and loads step', async () => {
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  const entries = unzip((await store.exportStudy())!)
+  const json = JSON.parse(new TextDecoder().decode(entries['study.json']))
+  json.supports = []
+  const opened = await open(
+    zip({ ...entries, 'study.json': new TextEncoder().encode(JSON.stringify(json)) }),
+  )
+  expect(opened.error).toBe('')
+  expect(opened.result).not.toBeNull()
+  expect(opened.step).toBe(2)
+}, 300_000)

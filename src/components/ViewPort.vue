@@ -343,7 +343,10 @@ watch(
 watch(() => p.pick, kickLabels, { deep: true, flush: 'post' })
 watch(badgeShown, kickLabels, { flush: 'post' })
 watch(() => [p.hoverId, p.openId, items.value] as const, updateHighlight, { deep: true })
-watch(displayedMesh, (mesh) => viewer?.setVolumeMesh(mesh))
+watch(displayedMesh, (mesh) => {
+  viewer?.setVolumeMesh(mesh)
+  updateResults()
+})
 watch(() => [p.buckling, p.bucklingMode] as const, updateBuckling)
 watch(() => [p.step, p.printDirection, p.lineWidth, p.unit] as const, updateLayers, {
   deep: true,
