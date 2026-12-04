@@ -309,6 +309,7 @@ onMounted(() => {
   viewer.setPoints(p.points)
   viewer.setVolumeMesh(displayedMesh.value)
   viewer.setShowMeshLines(p.step === 3 && p.showMeshLines)
+  viewer.setShowEdges(p.step !== 4 || p.showInitialShape)
   viewer.setPicking(p.step === 2)
   viewer.setSelection(p.selection)
   updateSupportsAndLoads()
@@ -376,6 +377,10 @@ watch(
 watch(
   () => [p.step, p.showMeshLines] as const,
   ([step, show]) => viewer?.setShowMeshLines(step === 3 && show),
+)
+watch(
+  () => [p.step, p.showInitialShape] as const,
+  ([step, show]) => viewer?.setShowEdges(step !== 4 || show),
 )
 watch(
   () => p.step,

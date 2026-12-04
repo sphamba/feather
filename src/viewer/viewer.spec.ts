@@ -637,6 +637,7 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
     layerOrigin: 0,
     buckling: null,
     stateOffset: { edge: 0 },
+    showEdges: true,
     picking: false,
     supports: [],
     highlight: [],

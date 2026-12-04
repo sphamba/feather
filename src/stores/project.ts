@@ -974,6 +974,7 @@ export const useProjectStore = defineStore('project', () => {
   const meshProgress = ref(0)
   const meshError = ref('')
   const showMeshLines = ref(true)
+  const showInitialShape = ref(true)
   const meshWarnings = computed(() => volumeMesh.value?.warnings ?? [])
   const solve = reactive({ running: false, progress: 0, stage: '', error: '' })
   const result = ref<Result | null>(null)
@@ -2059,6 +2060,7 @@ export const useProjectStore = defineStore('project', () => {
     meshProgress,
     meshError,
     showMeshLines,
+    showInitialShape,
     meshWarnings,
     solve,
     result,

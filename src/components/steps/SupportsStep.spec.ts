@@ -23,6 +23,7 @@ const viewer = vi.hoisted(() => {
     }
     setVolumeMesh() {}
     setShowMeshLines() {}
+    setShowEdges() {}
     setPicking() {}
     setPoints() {}
     setAnchor() {}

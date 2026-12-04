@@ -355,6 +355,7 @@ export class Viewer {
   private symbolsStale = false
   private symbolBuildDistance = 0
   private showMeshLines = true
+  private showEdges = true
   private picking = false
   private anchor: number[] | null = null
   private turn?: { from: number[]; to: number[]; start: number }
@@ -958,6 +959,12 @@ export class Viewer {
 
   showWeakPoint(point: [number, number, number]) {
     this.camera.focus(partToUsage(point, this.rotation))
+    this.request()
+  }
+
+  setShowEdges(show: boolean) {
+    if (this.showEdges === show) return
+    this.showEdges = show
     this.request()
   }
 
@@ -1757,7 +1764,7 @@ export class Viewer {
       gl.uniform1f(u.uWidth!, lineWidth)
       gl.uniform1ui(u.uStateOffset!, this.stateOffset.edge)
       gl.bindVertexArray(mesh.vaos[1]!)
-      gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
+      if (this.showEdges) gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
       if (this.picking || this.supports.some((support) => support.target.type === 'vertex')) {
         u = use(p.vertex, { uEntityState: this.entityTexture! })
         gl.uniformMatrix4fv(u.uView!, false, partView)

@@ -255,6 +255,9 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
         <input id="scale" v-model.number="p.scale" type="range" min="1" max="20" />
         <output for="scale">{{ p.scale }}×</output>
       </div>
+      <label class="toggle">
+        <input v-model="p.showInitialShape" type="checkbox" /> Show initial shape
+      </label>
     </div>
     <div class="field">
       <label class="toggle">
