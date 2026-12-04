@@ -98,6 +98,8 @@ let worker: Worker | undefined
 let loadedWorker: Worker | undefined
 let retainedBytes: Uint8Array | undefined
 let retainedPart: StoredPart | undefined
+let retainedSize = 0
+let retainedMesh: GeneratedMesh | StoredMesh | undefined
 let nextId = 0
 
 function cancelledError() {
@@ -167,6 +169,18 @@ async function loaded() {
     bytes.buffer as ArrayBuffer,
   ])
   if (!response.mesh) throw new Error(response.error ?? 'The core did not return the part.')
+  if (retainedSize) await send(target, { type: 'simplify', size: retainedSize })
+  if (retainedMesh) {
+    const mesh =
+      'nodes' in retainedMesh
+        ? retainedMesh
+        : {
+            ...retainedMesh,
+            nodes: Float64Array.from(retainedMesh.linePositions),
+            faceIds: retainedMesh.boundaryFaceIds,
+          }
+    await send(target, { type: 'restoreMesh', mesh })
+  }
   if (worker !== target) throw cancelledError()
   loadedWorker = target
   return target
@@ -198,6 +212,8 @@ export async function loadStl(bytes: Uint8Array, part?: StoredPart): Promise<Par
   if (worker !== target) throw cancelledError()
   retainedBytes = retained
   retainedPart = part
+  retainedSize = 0
+  retainedMesh = undefined
   loadedWorker = target
   return response.mesh
 }
@@ -206,12 +222,15 @@ export async function simplifyPart(size: number): Promise<PartMesh> {
   const response = await request({ type: 'simplify', size })
   if (!response.mesh) throw new Error('The core did not return the part.')
   retainedPart = undefined
+  retainedSize = size
+  retainedMesh = undefined
   return response.mesh
 }
 
 export async function restoreMesh(mesh: StoredMesh): Promise<GeneratedMesh> {
   const response = await request({ type: 'restoreMesh', mesh })
   if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
+  retainedMesh = mesh
   return response.volumeMesh
 }
 
@@ -229,6 +248,7 @@ async function volumeMesh(
     if ('pass' in progress) onProgress?.(progress.stage, progress.pass)
   })
   if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
+  retainedMesh = response.volumeMesh
   return response.volumeMesh
 }
 

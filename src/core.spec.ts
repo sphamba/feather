@@ -1,0 +1,77 @@
+import { expect, it, vi } from 'vitest'
+import {
+  cancelSolve,
+  loadStl,
+  meshPart,
+  restoreMesh,
+  simplifyPart,
+  solvePart,
+  type GeneratedMesh,
+  type SolveInput,
+  type StoredMesh,
+  type StoredPart,
+} from './core'
+
+type Message = { id: number; type: string; [key: string]: unknown }
+
+const workers: FakeWorker[] = []
+const generated = {
+  linePositions: new Float32Array([0.5, 1, 2]),
+  boundaryFaceIds: new Uint32Array([3]),
+} as GeneratedMesh
+
+class FakeWorker {
+  messages: Message[] = []
+  listeners: ((event: { data: unknown }) => void)[] = []
+  constructor() {
+    workers.push(this)
+  }
+  addEventListener(type: string, listener: (event: { data: unknown }) => void) {
+    if (type === 'message') this.listeners.push(listener)
+  }
+  postMessage(message: Message) {
+    this.messages.push(message)
+    const reply = {
+      load: { mesh: {} },
+      simplify: { mesh: {} },
+      mesh: { volumeMesh: generated },
+      restoreMesh: { volumeMesh: generated },
+      solve: { solution: {} },
+    }[message.type]
+    queueMicrotask(() =>
+      this.listeners.forEach((listener) => listener({ data: { id: message.id, ...reply } })),
+    )
+  }
+  terminate() {}
+}
+vi.stubGlobal('Worker', FakeWorker)
+
+async function solveInNewWorker() {
+  cancelSolve()
+  await solvePart({} as SolveInput)
+  return workers[workers.length - 1]!.messages
+}
+
+it('sends the opened part and mesh to a new worker before the solve', async () => {
+  const part = {} as StoredPart
+  const mesh = { nodes: new Float64Array([1, 2, 3]) } as StoredMesh
+  await loadStl(new Uint8Array([1]), part)
+  await restoreMesh(mesh)
+  const messages = await solveInNewWorker()
+  expect(messages.map(({ type }) => type)).toEqual(['load', 'restoreMesh', 'solve'])
+  expect(messages[0]!.part).toBe(part)
+  expect(messages[1]!.mesh).toBe(mesh)
+})
+
+it('simplifies and sends the generated mesh to a new worker before the solve', async () => {
+  await loadStl(new Uint8Array([1]))
+  await simplifyPart(0.01)
+  await meshPart()
+  const messages = await solveInNewWorker()
+  expect(messages.map(({ type }) => type)).toEqual(['load', 'simplify', 'restoreMesh', 'solve'])
+  expect(messages[1]!.size).toBe(0.01)
+  expect(messages[2]!.mesh).toMatchObject({
+    nodes: new Float64Array([0.5, 1, 2]),
+    faceIds: generated.boundaryFaceIds,
+  })
+})

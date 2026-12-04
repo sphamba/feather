@@ -223,9 +223,13 @@ it.each([
     mocked.meshPart.mockClear()
     await opened.runSolve()
     expect(mocked.meshPart).not.toHaveBeenCalled()
-    expect(
-      differences(opened.result!.volumeDisplacement, before.result!.volumeDisplacement),
-    ).toEqual([])
+    const fields = ({ volumeDisplacement, fields }: NonNullable<Store['result']>) => ({
+      volumeDisplacement,
+      displacement: fields.displacement,
+      stress: fields.stress,
+    })
+    expect(opened.result!.mesh).toBe(opened.volumeMesh)
+    expect(differences(fields(opened.result!), fields(before.result!))).toEqual([])
   },
   300_000,
 )
