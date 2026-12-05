@@ -35,7 +35,7 @@ FEATHER_THREADS=8 cargo test --release -p feather-core --features threads --test
 
 - Native release build, Intel i7-10700K (8 cores, 16 hardware threads).
 - One run at a time, with no other heavy work on the machine.
-- 1, 2, 4 and 8 threads (the app uses at most 8 cores on desktop).
+- 1, 2, 4 and 8 threads.
 - 3 runs for each thread count (5 runs at 8 threads for the re-checks). The table gives the minimum.
 - The run-to-run noise is 0.4 % at 1 thread and up to 4 % at 8 threads. A change is kept only if its gain is larger than the noise and the results do not change.
 - Each change is measured alone against the state before it.

@@ -1,12 +1,11 @@
 import { expect, it, vi } from 'vitest'
-import { loadCore, type CoreEnvironment } from './parallel'
+import { defaultCores, loadCore, type CoreEnvironment } from './parallel'
 
 type TestCore = { package: string; solve: () => string }
 
 function setup(options: {
   isolated?: boolean
   phone?: boolean
-  hardwareConcurrency?: number
   fail: (maximum: number | undefined) => boolean
 }) {
   const descriptors: WebAssembly.MemoryDescriptor[] = []
@@ -20,7 +19,7 @@ function setup(options: {
   }
   const environment: CoreEnvironment = {
     isolated: options.isolated ?? true,
-    hardwareConcurrency: options.hardwareConcurrency ?? 12,
+    cores: 4,
     userAgent: options.phone ? 'Android' : 'desktop',
     SharedArrayBuffer,
     Memory: Memory as unknown as typeof WebAssembly.Memory,
@@ -88,8 +87,8 @@ it('uses a new module for the next desktop maximum', async () => {
   const selected = await loadCore<TestCore>(environment, loadOrdinary, loadThreaded)
 
   expect(descriptors.map(({ maximum }) => maximum)).toEqual([65_536, 16_384])
-  expect(selected).toEqual({ wasm: threaded, cores: 8 })
-  expect(loadThreaded).toHaveBeenCalledExactlyOnceWith(expect.anything(), 8)
+  expect(selected).toEqual({ wasm: threaded, cores: 4 })
+  expect(loadThreaded).toHaveBeenCalledExactlyOnceWith(expect.anything(), 4)
   expect(loadOrdinary).not.toHaveBeenCalled()
 })
 
@@ -106,21 +105,11 @@ it('selects the ordinary package when pool initialization fails', async () => {
 })
 
 it.each([
-  [1, false, 1],
-  [2, false, 1],
-  [4, false, 3],
-  [8, false, 7],
-  [16, false, 8],
-  [8, true, 4],
-])(
-  'keeps one core free of %i (phone: %s) with %i pool threads',
-  async (hardwareConcurrency, phone, workers) => {
-    const { environment } = setup({ hardwareConcurrency, phone, fail: () => false })
-    const loadThreaded = vi.fn<Threaded>(async () => threaded)
-
-    const selected = await loadCore<TestCore>(environment, async () => ordinary, loadThreaded)
-
-    expect(selected).toEqual({ wasm: threaded, cores: workers })
-    expect(loadThreaded).toHaveBeenCalledExactlyOnceWith(expect.anything(), workers)
-  },
-)
+  [undefined, 1],
+  [1, 1],
+  [2, 1],
+  [16, 15],
+  [64, 63],
+])('keeps one of %s threads free with %i pool threads', (hardwareConcurrency, workers) => {
+  expect(defaultCores(hardwareConcurrency)).toBe(workers)
+})

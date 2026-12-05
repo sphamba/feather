@@ -1,7 +1,42 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
+import { coreCount, setCores } from '@/core'
+import { detectCores } from '@/cores'
 import { plural, useProjectStore } from '@/stores/project'
 
 const p = useProjectStore()
+const isolated = globalThis.crossOriginIsolated === true
+const maxCores = navigator.hardwareConcurrency || 1
+const cores = ref(coreCount())
+const detecting = ref(false)
+const detectError = ref('')
+const coresBusy = computed(
+  () => detecting.value || p.meshing || p.solve.running || p.bucklingCheck.running,
+)
+
+function applyCores(value: number) {
+  const next = Math.min(Math.max(1, Math.round(value) || 1), maxCores)
+  if (next !== cores.value) setCores(next)
+  cores.value = next
+}
+
+function changeCores(event: Event) {
+  const input = event.currentTarget as HTMLInputElement
+  applyCores(Number(input.value))
+  input.value = String(cores.value)
+}
+
+async function detect() {
+  detecting.value = true
+  detectError.value = ''
+  try {
+    applyCores(await detectCores(maxCores))
+  } catch (error) {
+    detectError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    detecting.value = false
+  }
+}
 type SolveMode = 'largeRotation' | 'largeStrain' | 'plasticity' | 'buckling'
 
 async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolean) {
@@ -119,6 +154,29 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
       Buckling
     </label>
     <p class="help">Runs a linear buckling check after the static solve.</p>
+  </div>
+  <div v-if="isolated" class="field" :aria-busy="detecting">
+    <label class="label" for="cores">Cores</label>
+    <div class="row">
+      <input
+        id="cores"
+        :value="cores"
+        type="number"
+        min="1"
+        :max="maxCores"
+        step="1"
+        :disabled="coresBusy"
+        @change="changeCores"
+      />
+      <button class="btn ghost" :disabled="coresBusy" @click="detect">
+        {{ detecting ? 'Detecting…' : 'Detect' }}
+      </button>
+    </div>
+    <p class="help">
+      The number of threads for the mesh and the solve on this device. Detect measures the memory
+      speed and selects the smallest number that gives the full speed. This takes a few seconds.
+    </p>
+    <p v-if="detectError" class="error" role="alert">{{ detectError }}</p>
   </div>
   <div class="field">
     <p v-if="p.solve.error" class="error" role="alert">{{ p.solve.error }}</p>

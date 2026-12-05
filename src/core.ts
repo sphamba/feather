@@ -5,6 +5,8 @@ import {
   type StoredMesh,
   type StoredPart,
 } from './mesh'
+import { defaultCores } from './parallel'
+import { setStoredCores, storedCores } from './storage'
 
 export type { GeneratedMesh, PartMesh, StoredMesh, StoredPart } from './mesh'
 
@@ -122,8 +124,23 @@ function rejectPending(error: Error, source?: Worker) {
   }
 }
 
+export function coreCount() {
+  const max = navigator.hardwareConcurrency || 1
+  const stored = storedCores()
+  return stored ? Math.min(Math.max(1, Math.round(stored)), max) : defaultCores(max)
+}
+
+/** The thread pool starts once per module instance, so a new count needs a new worker. */
+export function setCores(cores: number) {
+  setStoredCores(cores)
+  stop()
+}
+
 function start() {
-  const w = new Worker(new URL('./core.worker.ts', import.meta.url), { type: 'module' })
+  const w = new Worker(new URL('./core.worker.ts', import.meta.url), {
+    type: 'module',
+    name: String(coreCount()),
+  })
   w.addEventListener('message', ({ data }: MessageEvent<Response & { id: number }>) => {
     const p = pending.get(data.id)
     if (data.progress) {
@@ -304,6 +321,10 @@ export function cancelSolve() {
       return
     }
   }
+  stop()
+}
+
+function stop() {
   const target = worker
   worker = undefined
   loadedWorker = undefined

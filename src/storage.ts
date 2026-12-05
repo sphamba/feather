@@ -17,6 +17,7 @@ export interface StudyRecord {
 
 const LEGACY = 'current'
 const OPEN = 'feather-open-study'
+const CORES = 'feather-cores'
 
 function database() {
   return new Promise<IDBDatabase>((resolve, reject) => {
@@ -75,3 +76,6 @@ export const removeStudy = (id: string) =>
 export const openStudyId = () => localStorage.getItem(OPEN)
 export const setOpenStudyId = (id: string | null) =>
   id === null ? localStorage.removeItem(OPEN) : localStorage.setItem(OPEN, id)
+
+export const storedCores = () => Number(localStorage.getItem(CORES)) || undefined
+export const setStoredCores = (cores: number) => localStorage.setItem(CORES, String(cores))

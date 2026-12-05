@@ -14,6 +14,13 @@
 - The "Check buckling" button in the Results step goes. The buckling factor line and the mode field stay.
 - Buckling stays linear (on the stress of the current result).
 
+## 1a. Cores
+
+- The "Cores" field sets the number of threads for the mesh and the solve, from 1 to `navigator.hardwareConcurrency`. It shows only when the page is cross-origin isolated (else the core uses 1 thread).
+- The browser stores the value for each device. The study file does not keep it. With no stored value, the field shows the default of `docs/parallel.md` section 1.
+- A change restarts the core worker with the new pool size. The field and "Detect" are disabled during a mesh, a solve or a buckling check.
+- "Detect" measures the memory throughput and sets the field to the smallest count that gives the full speed (`docs/parallel.md` section 1). It takes a few seconds and shows "Detecting…" until it completes.
+
 ## 2. Result fields
 
 The field select in the Results step:

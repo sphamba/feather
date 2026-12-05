@@ -8,14 +8,14 @@ import type {
   StoredPart,
 } from './core'
 import { restoreMesh, restorePart, toMesh, toVolumeMesh } from './mesh'
-import { loadCore } from './parallel'
+import { defaultCores, loadCore } from './parallel'
 
 type Wasm = Pick<typeof import('@wasm'), 'load_stl'>
 
 const ready = loadCore<Wasm>(
   {
     isolated: crossOriginIsolated,
-    hardwareConcurrency: navigator.hardwareConcurrency,
+    cores: Number(self.name) || defaultCores(navigator.hardwareConcurrency),
     userAgent: navigator.userAgent,
     SharedArrayBuffer: typeof SharedArrayBuffer === 'undefined' ? undefined : SharedArrayBuffer,
     Memory: WebAssembly.Memory,
