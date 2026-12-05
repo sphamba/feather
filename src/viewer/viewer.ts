@@ -1764,8 +1764,10 @@ export class Viewer {
       u = use(p.line, {})
       gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
-      gl.uniform4f(u.uColor!, 0.3, 0.34, 0.38, 1)
-      gl.uniform1f(u.uDeformation!, surface?.resultBuffers.length === 2 ? deformation : 0)
+      const result = surface?.resultBuffers.length === 2
+      if (result) gl.uniform4f(u.uColor!, 0.02, 0.02, 0.03, 1)
+      else gl.uniform4f(u.uColor!, 0.3, 0.34, 0.38, 1)
+      gl.uniform1f(u.uDeformation!, result ? deformation : 0)
       this.clipUniforms(u, !!this.slice)
       gl.bindVertexArray(volumeMesh.vaos[1]!)
       gl.drawElements(GL.LINES, volumeMesh.lineCount, GL.UNSIGNED_INT, 0)
