@@ -10,7 +10,7 @@ use crate::fem::geometric::{
 };
 use crate::fem::loads::{
     Load, follower_moment_vector, follower_pressure_face_tangent, follower_pressure_vector,
-    mixed_dead_load_vector, moment_face_tangent,
+    mixed_dead_load_vector, moment_face_forces, moment_face_tangent,
 };
 use crate::fem::material::{
     ElastoPlastic, MaterialHistory, NeoHookean, PlasticKinematics, neo_hookean_point, plastic_point,
@@ -21,7 +21,7 @@ use crate::fem::quadrature::{
     PENTA15_POINTS, PENTA15_WEIGHTS, PYRA13_POINTS, PYRA13_WEIGHTS, TET10_POINTS, TET10_WEIGHTS,
 };
 use crate::fem::supports::{Supports, project_constraints, resolve};
-use crate::geometry::{Geometry, cross, dot, sub};
+use crate::geometry::Geometry;
 use crate::mesh::{Lock, Point};
 use crate::par::{
     ColoredPtr, color_elements, for_chunks, for_chunks_mut, scatter_colored_with_chunk,
@@ -826,49 +826,20 @@ fn assemble_nonlinear(
         let Load::Moment { faces: selected, m } = load else {
             continue;
         };
-        let area: f64 = faces
-            .iter()
-            .zip(face_ids)
-            .filter(|(_, id)| selected.contains(id))
-            .map(|(face, _)| {
-                let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-                0.5 * dot(
-                    cross(
-                        sub(positions[1], positions[0]),
-                        sub(positions[2], positions[0]),
-                    ),
-                    cross(
-                        sub(positions[1], positions[0]),
-                        sub(positions[2], positions[0]),
-                    ),
-                )
-                .sqrt()
-            })
-            .sum();
-        for (face, &id) in faces.iter().zip(face_ids) {
-            if !selected.contains(&id) {
-                continue;
-            }
+        let forces = moment_face_forces(
+            nodes,
+            &current,
+            faces,
+            face_ids,
+            selected,
+            *m,
+            load_fraction,
+        );
+        for (index, force) in forces {
+            let face = &faces[index];
             let reference: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
             let positions: [Point; 6] = std::array::from_fn(|i| current[face[i] as usize]);
-            let face_area = 0.5
-                * dot(
-                    cross(
-                        sub(reference[1], reference[0]),
-                        sub(reference[2], reference[0]),
-                    ),
-                    cross(
-                        sub(reference[1], reference[0]),
-                        sub(reference[2], reference[0]),
-                    ),
-                )
-                .sqrt();
-            let tangent = moment_face_tangent(
-                &reference,
-                &positions,
-                m.map(|value| face_area / area * value),
-                load_fraction,
-            );
+            let tangent = moment_face_tangent(&reference, &positions, &force);
             let preconditioner = assembly
                 .preconditioner_matrix
                 .get_or_insert_with(|| BsrMatrix {

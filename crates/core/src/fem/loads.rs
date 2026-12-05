@@ -661,59 +661,24 @@ fn orthogonal_rotation(covariance: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
     rotation
 }
 
-pub fn moment_face_vector(
-    reference: &[Point; 6],
-    current: &[Point; 6],
-    moment: [f64; 3],
-    load_fraction: f64,
-) -> [f64; 18] {
-    let (area, reference_normal) = face_area_normal(reference);
-    let (_, current_normal) = face_area_normal(current);
-    let mut center = [0.0; 3];
-    let mut current_center = [0.0; 3];
-    let mut inertia = [[0.0; 3]; 3];
-    let mut covariance = [[0.0; 3]; 3];
-    let samples = face_samples(reference, &[0, 1, 2, 3, 4, 5]);
-    let current_samples = face_samples(current, &[0, 1, 2, 3, 4, 5]);
-    for sample in &samples {
-        for component in 0..3 {
-            center[component] += sample.area * sample.point[component] / area;
-        }
-    }
-    for sample in &current_samples {
-        for component in 0..3 {
-            current_center[component] += sample.area * sample.point[component] / area;
-        }
-    }
-    for sample in &samples {
-        let r = sub(sample.point, center);
-        let length_squared = dot(r, r);
-        for row in 0..3 {
-            for column in 0..3 {
-                inertia[row][column] += sample.area
-                    * (if row == column { length_squared } else { 0.0 } - r[row] * r[column]);
-            }
-        }
-    }
-    let axis_vector = {
-        let inverse = crate::fem::element::inv3(inertia);
-        std::array::from_fn(|row| {
-            (0..3)
-                .map(|column| inverse[row][column] * moment[column])
-                .sum()
+fn area_center(samples: &[Sample], weights: &[Sample]) -> Point {
+    let area: f64 = weights.iter().map(|sample| sample.area).sum();
+    samples
+        .iter()
+        .zip(weights)
+        .fold([0.0; 3], |center, (sample, weight)| {
+            std::array::from_fn(|i| center[i] + weight.area * sample.point[i] / area)
         })
-    };
-    let mut reference_force = [0.0; 18];
-    for sample in &samples {
-        let r = sub(sample.point, center);
-        let traction = cross(axis_vector, r);
-        for node in 0..6 {
-            for component in 0..3 {
-                reference_force[3 * node + component] +=
-                    load_fraction * sample.values[node] * sample.area * traction[component];
-            }
-        }
-    }
+}
+
+/// Best-fit rotation of the current faces to the reference faces: the polar part of the area
+/// covariance about the area centroids, plus a normal term that keeps a planar selection regular.
+fn best_fit_rotation(reference: &[[Point; 6]], current: &[[Point; 6]]) -> [[f64; 3]; 3] {
+    let samples: Vec<Sample> = reference.iter().flat_map(position_samples).collect();
+    let current_samples: Vec<Sample> = current.iter().flat_map(position_samples).collect();
+    let center = area_center(&samples, &samples);
+    let current_center = area_center(&current_samples, &samples);
+    let mut covariance = [[0.0; 3]; 3];
     let mut second_moment = 0.0;
     for (sample, current_sample) in samples.iter().zip(&current_samples) {
         let r = sub(sample.point, center);
@@ -725,23 +690,92 @@ pub fn moment_face_vector(
             }
         }
     }
-    for row in 0..3 {
-        for column in 0..3 {
-            covariance[row][column] +=
-                second_moment * current_normal[row] * reference_normal[column];
-        }
-    }
-    let rotation = orthogonal_rotation(covariance);
-    let mut result = [0.0; 18];
-    for node in 0..6 {
+    let normals: Vec<(f64, Point, Point)> = reference
+        .iter()
+        .zip(current)
+        .map(|(reference, current)| {
+            let (area, reference_normal) = face_area_normal(reference);
+            (area, face_area_normal(current).1, reference_normal)
+        })
+        .collect();
+    let area: f64 = normals.iter().map(|(area, ..)| area).sum();
+    for (face_area, current_normal, reference_normal) in normals {
         for row in 0..3 {
             for column in 0..3 {
-                result[3 * node + row] +=
-                    rotation[row][column] * reference_force[3 * node + column];
+                covariance[row][column] += second_moment * face_area / area
+                    * current_normal[row]
+                    * reference_normal[column];
             }
         }
     }
-    result
+    orthogonal_rotation(covariance)
+}
+
+/// Nodal forces of one moment `m` on the selected faces, one array for each face in the order of
+/// `faces`. The traction is `t = (I⁻¹ m) × r` on the reference faces, with `r` from the area
+/// centroid and `I` the area inertia tensor of the whole selection. The best-fit rotation of the
+/// whole selection turns it (docs/large-rotation.md).
+pub fn moment_face_forces(
+    reference_nodes: &[Point],
+    current_nodes: &[Point],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    selected: &[u32],
+    moment: [f64; 3],
+    load_fraction: f64,
+) -> Vec<(usize, [f64; 18])> {
+    let indices: Vec<usize> = (0..faces.len())
+        .filter(|&index| selected.contains(&face_ids[index]))
+        .collect();
+    let positions = |nodes: &[Point]| -> Vec<[Point; 6]> {
+        indices
+            .iter()
+            .map(|&index| std::array::from_fn(|i| nodes[faces[index][i] as usize]))
+            .collect()
+    };
+    let (reference, current) = (positions(reference_nodes), positions(current_nodes));
+    let samples: Vec<Sample> = reference.iter().flat_map(position_samples).collect();
+    let center = area_center(&samples, &samples);
+    let mut inertia = [[0.0; 3]; 3];
+    for sample in &samples {
+        let r = sub(sample.point, center);
+        let length_squared = dot(r, r);
+        for row in 0..3 {
+            for column in 0..3 {
+                inertia[row][column] += sample.area
+                    * (if row == column { length_squared } else { 0.0 } - r[row] * r[column]);
+            }
+        }
+    }
+    let inverse = crate::fem::element::inv3(inertia);
+    let axis_vector: Point = std::array::from_fn(|row| {
+        (0..3)
+            .map(|column| inverse[row][column] * moment[column])
+            .sum()
+    });
+    let rotation = best_fit_rotation(&reference, &current);
+    indices
+        .into_iter()
+        .zip(samples.chunks(TRI6_POINTS.len()))
+        .map(|(index, samples)| {
+            let mut force = [0.0; 18];
+            for sample in samples {
+                let traction = cross(axis_vector, sub(sample.point, center));
+                for node in 0..6 {
+                    for row in 0..3 {
+                        for column in 0..3 {
+                            force[3 * node + row] += load_fraction
+                                * sample.values[node]
+                                * sample.area
+                                * rotation[row][column]
+                                * traction[column];
+                        }
+                    }
+                }
+            }
+            (index, force)
+        })
+        .collect()
 }
 
 pub fn follower_moment_vector(
@@ -757,30 +791,17 @@ pub fn follower_moment_vector(
         let Load::Moment { faces: selected, m } = load else {
             continue;
         };
-        let area: f64 = faces
-            .iter()
-            .zip(face_ids)
-            .filter(|(_, id)| selected.contains(id))
-            .map(|(face, _)| {
-                let positions: [Point; 6] =
-                    std::array::from_fn(|i| reference_nodes[face[i] as usize]);
-                face_area_normal(&positions).0
-            })
-            .sum();
-        for (face, &id) in faces.iter().zip(face_ids) {
-            if !selected.contains(&id) {
-                continue;
-            }
-            let reference: [Point; 6] = std::array::from_fn(|i| reference_nodes[face[i] as usize]);
-            let current: [Point; 6] = std::array::from_fn(|i| current_nodes[face[i] as usize]);
-            let share = face_area_normal(&reference).0 / area;
-            let local = moment_face_vector(
-                &reference,
-                &current,
-                m.map(|value| share * value),
-                load_fraction,
-            );
-            for (local_node, &node) in face.iter().enumerate() {
+        let forces = moment_face_forces(
+            reference_nodes,
+            current_nodes,
+            faces,
+            face_ids,
+            selected,
+            *m,
+            load_fraction,
+        );
+        for (index, local) in forces {
+            for (local_node, &node) in faces[index].iter().enumerate() {
                 for component in 0..3 {
                     result[3 * node as usize + component] += local[3 * local_node + component];
                 }
@@ -800,23 +821,42 @@ pub fn moment_vector(
     follower_moment_vector(nodes, nodes, faces, face_ids, loads, load_fraction)
 }
 
+/// Load stiffness of one face of a moment selection. It turns the current face force `force` with
+/// the best-fit rotation of this face. This is exact for a rigid rotation of the selection, and it
+/// keeps the matrix pattern of the face.
 pub fn moment_face_tangent(
     reference: &[Point; 6],
     current: &[Point; 6],
-    moment: [f64; 3],
-    load_fraction: f64,
+    force: &[f64; 18],
 ) -> [[f64; 18]; 18] {
     let step = 1e-6;
+    let rotation = |current: &[Point; 6]| {
+        best_fit_rotation(
+            std::slice::from_ref(reference),
+            std::slice::from_ref(current),
+        )
+    };
+    let base = rotation(current);
+    let local: [f64; 18] = std::array::from_fn(|index| {
+        let node = index / 3;
+        (0..3)
+            .map(|k| base[k][index % 3] * force[3 * node + k])
+            .sum()
+    });
     let mut tangent = [[0.0; 18]; 18];
     for column in 0..18 {
         let mut plus = *current;
         let mut minus = *current;
         plus[column / 3][column % 3] += step;
         minus[column / 3][column % 3] -= step;
-        let f_plus = moment_face_vector(reference, &plus, moment, load_fraction);
-        let f_minus = moment_face_vector(reference, &minus, moment, load_fraction);
-        for row in 0..18 {
-            tangent[row][column] = (f_plus[row] - f_minus[row]) / (2.0 * step);
+        let (r_plus, r_minus) = (rotation(&plus), rotation(&minus));
+        for node in 0..6 {
+            for row in 0..3 {
+                tangent[3 * node + row][column] = (0..3)
+                    .map(|k| (r_plus[row][k] - r_minus[row][k]) * local[3 * node + k])
+                    .sum::<f64>()
+                    / (2.0 * step);
+            }
         }
     }
     tangent
@@ -1077,24 +1117,91 @@ mod tests {
 
     #[test]
     fn moment_follows_an_exact_rigid_rotation() {
-        let (nodes, _, faces, _) = one_tet();
-        let reference: [Point; 6] = std::array::from_fn(|i| nodes[faces[0][i] as usize]);
-        let current = reference.map(|p| [-p[1], p[0], p[2]]);
-        let force = moment_face_vector(&reference, &current, [0.0, 0.0, 3.0], 1.0);
+        let (nodes, _, faces, face_ids) = one_tet();
+        let current: Vec<Point> = nodes.iter().map(|p| [-p[1], p[0], p[2]]).collect();
+        let force = follower_moment_vector(
+            &nodes,
+            &current,
+            &faces,
+            &face_ids,
+            &[Load::Moment {
+                faces: vec![7],
+                m: [0.0, 0.0, 3.0],
+            }],
+            1.0,
+        );
         close(resultant(&force), [0.0, 0.0, 0.0]);
-        let center = current.iter().fold([0.0; 3], |sum, p| {
-            std::array::from_fn(|i| sum[i] + p[i] / 6.0)
+        let center = faces[0].iter().fold([0.0; 3], |sum, &node| {
+            std::array::from_fn(|i| sum[i] + current[node as usize][i] / 6.0)
         });
         let mut actual = [0.0; 3];
-        for node in 0..6 {
-            let contribution = cross(
-                sub(current[node], center),
-                [force[3 * node], force[3 * node + 1], force[3 * node + 2]],
-            );
+        for (node, f) in current.iter().zip(force.as_chunks::<3>().0) {
+            let contribution = cross(sub(*node, center), *f);
             for i in 0..3 {
                 actual[i] += contribution[i];
             }
         }
         close(actual, [0.0, 0.0, 3.0]);
+    }
+
+    /// The square `[1, 3] × [−1, 1]` at `z = 5` in `2n²` TRI6 faces, with 2 face ids.
+    fn split_square(n: usize) -> (Vec<Point>, Vec<[u32; 6]>, Vec<u32>) {
+        let side = 2 * n + 1;
+        let nodes = (0..side * side)
+            .map(|k| {
+                let step = 1.0 / n as f64;
+                [
+                    1.0 + step * (k % side) as f64,
+                    -1.0 + step * (k / side) as f64,
+                    5.0,
+                ]
+            })
+            .collect();
+        let id = |i: usize, j: usize| (j * side + i) as u32;
+        let mut faces = Vec::new();
+        for j in (0..2 * n).step_by(2) {
+            for i in (0..2 * n).step_by(2) {
+                let [a, b, c, d] = [id(i, j), id(i + 2, j), id(i + 2, j + 2), id(i, j + 2)];
+                let middle = id(i + 1, j + 1);
+                faces.push([a, b, c, id(i + 1, j), id(i + 2, j + 1), middle]);
+                faces.push([a, c, d, middle, id(i + 1, j + 2), id(i, j + 1)]);
+            }
+        }
+        let face_ids = (0..faces.len()).map(|index| (index % 2) as u32).collect();
+        (nodes, faces, face_ids)
+    }
+
+    #[test]
+    fn moment_is_one_linear_traction_on_the_whole_selection() {
+        let loads = [Load::Moment {
+            faces: vec![0, 1],
+            m: [1.0, 2.0, 3.0],
+        }];
+        let expected = [[0.0, -1.5, 0.0], [1.5, 0.0, 0.0], [-2.0, 1.0, 0.0]];
+        for n in [1, 3] {
+            let (nodes, faces, face_ids) = split_square(n);
+            let force = moment_vector(&nodes, &faces, &face_ids, &loads, 1.0);
+            close(resultant(&force), [0.0; 3]);
+            for (row, expected) in expected.iter().enumerate() {
+                let actual = std::array::from_fn(|column| {
+                    nodes
+                        .iter()
+                        .zip(force.as_chunks::<3>().0)
+                        .map(|(x, f)| f[row] * x[column])
+                        .sum()
+                });
+                close(actual, *expected);
+            }
+            let current: Vec<Point> = nodes.iter().map(|x| [x[0], -x[2], x[1]]).collect();
+            let turned = follower_moment_vector(&nodes, &current, &faces, &face_ids, &loads, 1.0);
+            for (f, turned) in force
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(turned.as_chunks::<3>().0)
+            {
+                close(*turned, [f[0], -f[2], f[1]]);
+            }
+        }
     }
 }
