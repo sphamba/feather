@@ -69,6 +69,11 @@ export type MaterialKey = keyof MaterialValues
 
 export const INFILL_EXPONENT = 1.89
 export const INFILL_MODULUS_EXPONENT = 1.37
+// crypto.randomUUID exists only in secure contexts (HTTPS or localhost), not on a LAN address over HTTP.
+const newId = () =>
+  Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
+    n.toString(16).padStart(8, '0'),
+  ).join('')
 const valuesOf = (
   value: Omit<MaterialValues, 'infillExponent' | 'infillModulusExponent'>,
 ): MaterialValues => ({
@@ -1428,7 +1433,7 @@ export const useProjectStore = defineStore('project', () => {
       step.value = 0
       if (opened) await applyStudy(opened, request)
       if (request !== importId) return
-      studyId.value = id ?? crypto.randomUUID()
+      studyId.value = id ?? newId()
       setOpenStudyId(studyId.value)
     } catch (e) {
       if (request === importId && !(e instanceof Error && e.name === 'AbortError')) {
@@ -2167,7 +2172,7 @@ export const useProjectStore = defineStore('project', () => {
     if (!record || !bytes) return
     const copy = {
       ...toRaw(record),
-      id: crypto.randomUUID(),
+      id: newId(),
       name: `${record.name} copy`,
       date: Date.now(),
     }
