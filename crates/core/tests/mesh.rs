@@ -904,3 +904,15 @@ fn release_mesh_stage_benchmark() {
     #[cfg(not(feature = "threads"))]
     run_pool("serial");
 }
+
+#[test]
+fn volume_sign_of_flat_sliver_is_exact() {
+    let sliver = [
+        [3.750000000000001, 2.0, 0.2],
+        [3.750000000000001, 3.8, 2.0],
+        [3.749999999999999, 0.2, 1.9999999999999998],
+        [3.749999999999999, 1.9999999999999998, 3.8],
+    ];
+    let [a, b, c, d] = sliver;
+    assert!(volume(sliver) > 0.0 && volume([b, a, c, d]) < 0.0);
+}

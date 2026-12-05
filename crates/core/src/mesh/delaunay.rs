@@ -480,7 +480,7 @@ impl Delaunay {
         code
     }
 
-    fn orient(a: Point, b: Point, c: Point, d: Point) -> f64 {
+    pub(super) fn orient(a: Point, b: Point, c: Point, d: Point) -> f64 {
         orient3d(coord(a), coord(b), coord(c), coord(d))
     }
 

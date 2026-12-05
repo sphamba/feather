@@ -142,8 +142,19 @@ pub struct TetMesh {
 pub fn volume(p: [Point; 4]) -> f64 {
     let d = |i: usize| [0, 1, 2].map(|k| p[i][k] - p[0][k]);
     let (a, b, c) = (d(1), d(2), d(3));
-    a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
-        + a[2] * (b[0] * c[1] - b[1] * c[0])
+    let v = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+        + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    // Below the floating-point error bound of the determinant, only the exact predicate gives the sign.
+    let bound = 1e-15
+        * [a, b, c]
+            .iter()
+            .map(|e| e.iter().map(|x| x.abs()).sum::<f64>())
+            .product::<f64>();
+    if v.abs() > bound {
+        v
+    } else {
+        -delaunay::Delaunay::orient(p[0], p[1], p[2], p[3])
+    }
 }
 
 /// Outward boundary triangles in a deterministic order.

@@ -28,7 +28,7 @@ There is no outer pass loop. Each stage runs one time. The surface mesh from sta
 ## 3. Predicates
 
 - [x] Use the `robust` crate (pure Rust, MIT or Apache-2.0, no dependencies, builds for wasm32) for `orient3d` and `insphere`. These are the Shewchuk adaptive exact predicates. This is the only new dependency.
-- [x] Use the exact predicates for all topological decisions (point location, cavity, flips, crossing tests). Use `f64` for the quality measures and the positions.
+- [x] Use the exact predicates for all topological decisions (point location, cavity, flips, crossing tests). Use `f64` for the quality measures and the positions. The signed tet volume uses `orient3d` when its `f64` value is below the error bound of the determinant.
 
 ## 4. Stages 2 and 3: feature sampling and surface remeshing
 
