@@ -9,6 +9,9 @@ const LEAF_SIZE: usize = 4;
 /// Barill et al. 2018 accuracy parameter.
 const BETA: f64 = 2.0;
 const BARY_EPS: f64 = 1e-12;
+/// Largest |cos| between a face normal and the vertex normal for which `local_thickness` also casts
+/// the ray along the face normal.
+const GRAZE: f64 = 0.2;
 
 fn add(a: Point, b: Point) -> Point {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
@@ -420,29 +423,45 @@ impl Bvh {
 }
 
 /// Local thickness per mesh vertex: distance to the first hit of the ray along the inward
-/// area-weighted vertex normal, `f64::INFINITY` if no hit.
+/// area-weighted vertex normal, `f64::INFINITY` if no hit. Where an adjacent face normal is almost
+/// normal to the vertex normal (a concave corner), the rays along the inward face normals also
+/// count and the smallest hit distance is the thickness.
 pub fn local_thickness(mesh: &Mesh, bvh: &Bvh) -> Vec<f64> {
-    let mut normals = vec![[0.0; 3]; mesh.vertices.len()];
-    for (t, tri) in mesh.triangles.iter().enumerate() {
-        let [a, b, c] = corners(mesh, t as u32);
-        let n = cross(sub(b, a), sub(c, a));
-        for &v in tri {
-            normals[v as usize] = add(normals[v as usize], n);
-        }
-    }
+    let faces: Vec<Point> = (0..mesh.triangles.len() as u32)
+        .map(|t| {
+            let [a, b, c] = corners(mesh, t);
+            cross(sub(b, a), sub(c, a))
+        })
+        .collect();
+    let incident = super::simplify::vertex_triangles(mesh);
     crate::par::map_reduce(
         mesh.vertices.len(),
         4096,
         |range| {
             mesh.vertices[range.clone()]
                 .iter()
-                .zip(&normals[range])
-                .map(|(&p, &n)| {
+                .zip(&incident[range])
+                .map(|(&p, at)| {
+                    let n = at.iter().fold([0.0; 3], |n, &t| add(n, faces[t as usize]));
                     if norm2(n) == 0.0 {
                         return f64::INFINITY;
                     }
-                    bvh.ray(mesh, p, scale(unit(n), -1.0))
-                        .map_or(f64::INFINITY, |h| h.0)
+                    let n = unit(n);
+                    let hit = |d: Point| {
+                        bvh.ray(mesh, p, scale(d, -1.0))
+                            .map_or(f64::INFINITY, |h| h.0)
+                    };
+                    let sides: Vec<Point> = at
+                        .iter()
+                        .map(|&t| faces[t as usize])
+                        .filter(|&f| norm2(f) > 0.0)
+                        .map(unit)
+                        .collect();
+                    if sides.iter().any(|&f| dot(f, n).abs() < GRAZE) {
+                        sides.into_iter().map(hit).fold(hit(n), f64::min)
+                    } else {
+                        hit(n)
+                    }
                 })
                 .collect::<Vec<_>>()
         },

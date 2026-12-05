@@ -169,6 +169,7 @@ fn small_hole_keeps_a_triangle() {
         size.sag,
         0.0,
         |_| false,
+        &[],
     );
     for (e, edge) in geometry.edges.iter().enumerate() {
         let p = geometry.mesh.vertices[edge.points[0] as usize];

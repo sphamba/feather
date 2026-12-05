@@ -127,6 +127,9 @@ pub fn mesh(
         Some(imprinted) => (&imprinted.geometry, Bvh::new(&imprinted.geometry.mesh)),
         None => (geometry, bvh),
     };
+    let zone_curve = imprinted
+        .as_ref()
+        .map_or(&[][..], |imprinted| &imprinted.curve);
     let attempt = |size: &SizeField,
                    progress: &mut dyn FnMut(&str, u32)|
      -> Result<(TetMesh, bool), FeatureError> {
@@ -135,6 +138,7 @@ pub fn mesh(
                 geometry,
                 |p| size.at(p),
                 params.delaunay_theta_max.to_radians(),
+                zone_curve,
             )
         } else {
             sag_feature_nodes(
@@ -144,6 +148,7 @@ pub fn mesh(
                 size.sag,
                 0.0,
                 |_| false,
+                zone_curve,
             )
         };
         progress("feature nodes", 0);

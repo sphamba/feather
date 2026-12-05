@@ -206,6 +206,7 @@ fn run(name: &str, bytes: &[u8]) {
         &geometry,
         |p| size.at(p),
         params.delaunay_theta_max.to_radians(),
+        &[],
     );
     let surface = remesh(&geometry, &bvh, |p| size.at(p), &nodes, &segments, 5);
     let max_steiner = 4 * surface.nodes.len();

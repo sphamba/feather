@@ -138,3 +138,53 @@ fn cube_queries() {
         assert!((2.0 - 1e-9..=2.0 * 3f64.sqrt() + 1e-9).contains(&h), "{h}");
     }
 }
+
+/// T-section extruded along z in two layers: a 4 mm wall (x in [-2, 2], y in [-400, 0]) on a
+/// 4 mm plate (x in [-40, 40], y in [0, 4]). At the concave corners the vertex normal grazes the
+/// plate, and its ray runs about 42 mm along the plate.
+#[test]
+fn concave_corner_thickness() {
+    let profile = [
+        [-2.0, -400.0],
+        [2.0, -400.0],
+        [2.0, 0.0],
+        [40.0, 0.0],
+        [40.0, 4.0],
+        [-40.0, 4.0],
+        [-40.0, 0.0],
+        [-2.0, 0.0],
+    ];
+    let vertices = [0.0, 15.0, 30.0]
+        .iter()
+        .flat_map(|&z| profile.map(|[x, y]| [x, y, z]))
+        .collect();
+    let mut triangles = Vec::new();
+    for layer in [0, 8] {
+        for i in 0..8 {
+            let (b0, b1) = (layer + i, layer + (i + 1) % 8);
+            triangles.extend([[b0, b1, b1 + 8], [b0, b1 + 8, b0 + 8]]);
+        }
+    }
+    let cap = [
+        [0, 1, 2],
+        [0, 2, 7],
+        [5, 6, 7],
+        [5, 7, 2],
+        [5, 2, 3],
+        [5, 3, 4],
+    ];
+    triangles.extend(cap.map(|[a, b, c]| [a, c, b]));
+    triangles.extend(cap.map(|t| t.map(|v| v + 16)));
+    let mesh = Mesh {
+        vertices,
+        triangles,
+    };
+    let thickness = local_thickness(&mesh, &Bvh::new(&mesh));
+    for corner in [10, 15] {
+        assert!(
+            (thickness[corner] - 4.0).abs() < 1e-9,
+            "{}",
+            thickness[corner]
+        );
+    }
+}

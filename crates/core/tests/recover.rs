@@ -124,6 +124,7 @@ fn run_geometry_with_enclosure(name: &str, geometry: Geometry, enclosure: f64) {
         &geometry,
         |p| size.at(p),
         params.delaunay_theta_max.to_radians(),
+        &[],
     );
     let surface = remesh(&geometry, &bvh, |p| size.at(p), &nodes, &segments, 5);
     let surface_time = surface_start.elapsed();

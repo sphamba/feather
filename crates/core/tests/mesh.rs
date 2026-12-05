@@ -496,7 +496,7 @@ fn delaunay_cylinder() {
 #[test]
 fn delaunay_bracket() {
     let (g, m) = run_delaunay("delaunay bracket", BRACKET);
-    assert_mesh_fingerprint("delaunay bracket", &m, 0xf6aec82377633ce5);
+    assert_mesh_fingerprint("delaunay bracket", &m, 0xb730783865377f8b);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
     let bvh = Bvh::new(&g.mesh);
@@ -522,7 +522,7 @@ fn delaunay_bracket() {
 #[test]
 fn delaunay_thin_plate() {
     let (g, m) = run_delaunay("delaunay thin plate", THIN_PLATE);
-    assert_mesh_fingerprint("delaunay thin plate", &m, 0xa224eb7c905f3491);
+    assert_mesh_fingerprint("delaunay thin plate", &m, 0x83a9a4709e98b17e);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
 }
@@ -662,6 +662,7 @@ fn release_mesh_stage_benchmark() {
                 &geometry,
                 |point| size.at(point),
                 params.delaunay_theta_max.to_radians(),
+                &[],
             );
         stages.push(("feature_nodes", stage_start.elapsed(), 0));
 

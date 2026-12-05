@@ -41,7 +41,7 @@ fn bounding_diagonal(mesh: &Mesh, points: impl Iterator<Item = u32>) -> f64 {
     }
 }
 
-fn vertex_triangles(mesh: &Mesh) -> Vec<Vec<u32>> {
+pub(crate) fn vertex_triangles(mesh: &Mesh) -> Vec<Vec<u32>> {
     let mut incident = vec![Vec::new(); mesh.vertices.len()];
     for (t, tri) in mesh.triangles.iter().enumerate() {
         for &v in tri {

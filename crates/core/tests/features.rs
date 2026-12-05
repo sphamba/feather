@@ -93,7 +93,7 @@ fn check_assets() {
 #[test]
 fn delaunay_cube_huge_h() {
     let g = geometry(CUBE);
-    let (nodes, segments) = delaunay_feature_nodes(&g, |_| 1e9, THETA);
+    let (nodes, segments) = delaunay_feature_nodes(&g, |_| 1e9, THETA, &[]);
     assert_eq!(nodes.len(), 20);
     assert_eq!(segments.len(), 24);
     assert_consistent(&g, &nodes, &segments);
@@ -120,7 +120,7 @@ fn delaunay_cube_huge_h() {
 #[test]
 fn cube_quarter_h() {
     let g = geometry(CUBE);
-    let (nodes, segments) = delaunay_feature_nodes(&g, |_| 0.5, THETA);
+    let (nodes, segments) = delaunay_feature_nodes(&g, |_| 0.5, THETA, &[]);
     assert_eq!(nodes.len(), 8 + 12 * 3);
     assert_eq!(segments.len(), 12 * 4);
     assert_consistent(&g, &nodes, &segments);
@@ -136,10 +136,29 @@ fn cube_quarter_h() {
     }
 }
 
+/// A size graded from a zone point next to a cube corner. The size at the middle of each long cube
+/// edge does not show the small size near the zone, so the edges near it must be cut first.
+#[test]
+fn zone_grades_feature_nodes() {
+    let g = geometry(CUBE);
+    let (lo, _) = bounds(&g);
+    let q = [lo[0] + 0.1, lo[1], lo[2]];
+    let h = |p| 0.05 + 0.5 * dist(p, q);
+    let (nodes, segments) = delaunay_feature_nodes(&g, h, THETA, &[(q, 0.1)]);
+    assert_consistent(&g, &nodes, &segments);
+    for s in &segments {
+        let [a, b] = s.nodes.map(|n| nodes[n as usize].position);
+        let middle = [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0);
+        if dist(middle, q) < 0.5 {
+            assert!(dist(a, b) < 2.0 * h(middle), "{a:?} {b:?}");
+        }
+    }
+}
+
 #[test]
 fn cylinder_huge_h() {
     let g = geometry(CYLINDER);
-    let (nodes, segments) = delaunay_feature_nodes(&g, |_| 1e9, THETA);
+    let (nodes, segments) = delaunay_feature_nodes(&g, |_| 1e9, THETA, &[]);
     assert_consistent(&g, &nodes, &segments);
     for (e, edge) in g.edges.iter().enumerate() {
         assert_eq!(edge.points[0], *edge.points.last().unwrap());
@@ -151,7 +170,7 @@ fn cylinder_huge_h() {
 fn bracket_consistent() {
     let g = geometry(BRACKET);
     let (lo, hi) = bounds(&g);
-    let (nodes, segments) = delaunay_feature_nodes(&g, |_| dist(lo, hi) / 20.0, THETA);
+    let (nodes, segments) = delaunay_feature_nodes(&g, |_| dist(lo, hi) / 20.0, THETA, &[]);
     assert_consistent(&g, &nodes, &segments);
 }
 

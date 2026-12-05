@@ -127,8 +127,9 @@ pub fn delaunay_feature_nodes(
     geometry: &Geometry,
     h: impl Fn(Point) -> f64,
     theta_max: f64,
+    zone_curve: &[(Point, f64)],
 ) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
-    feature_nodes_impl(geometry, h, |_, turn, _| turn / theta_max, 2)
+    feature_nodes_impl(geometry, h, |_, turn, _| turn / theta_max, 2, zone_curve)
 }
 
 /// Same as `delaunay_feature_nodes` with a chord sag of at most `sag` when it gives fewer nodes than
@@ -143,6 +144,7 @@ pub fn sag_feature_nodes(
     sag: f64,
     wall: f64,
     turn_edge: impl Fn(u32) -> bool,
+    zone_curve: &[(Point, f64)],
 ) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
     feature_nodes_impl(
         geometry,
@@ -156,6 +158,7 @@ pub fn sag_feature_nodes(
             }
         },
         2,
+        zone_curve,
     )
 }
 
@@ -164,6 +167,7 @@ fn feature_nodes_impl(
     h: impl Fn(Point) -> f64,
     bend: impl Fn(u32, f64, f64) -> f64,
     min_open_segments: usize,
+    zone_curve: &[(Point, f64)],
 ) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
     let pos = |i: u32| geometry.mesh.vertices[i as usize];
     let corner: HashMap<u32, u32> = geometry
@@ -216,6 +220,24 @@ fn feature_nodes_impl(
                 .collect();
             (p, t)
         };
+        // Bisect the segments near a zone curve where they are longer than the size, so that m(s)
+        // follows the size graded from the curve and not only the size at the segment middle.
+        let (mut fine, mut fine_tau, mut original) = (vec![pts[0]], vec![tau[0]], vec![true]);
+        for i in 1..pts.len() {
+            let mut pieces = vec![(pts[i - 1], pts[i])];
+            while let Some((a, b)) = pieces.pop() {
+                let (middle, length) = (lerp(a, b, 0.5), dist(a, b));
+                if length > h(middle) && zone_curve.iter().any(|&(q, _)| dist(q, middle) < length) {
+                    pieces.extend([(middle, b), (a, middle)]);
+                } else {
+                    let end = pieces.is_empty();
+                    fine.push(b);
+                    fine_tau.push(if end { tau[i] } else { 0.0 });
+                    original.push(end);
+                }
+            }
+        }
+        let (pts, tau) = (fine, fine_tau);
         let k = pts.len();
         let (mut before, mut after) = (vec![0.0; k], vec![0.0; k]);
         for i in 0..k {
@@ -271,13 +293,17 @@ fn feature_nodes_impl(
             }
         }
         locs.push((k - 1, 0.0));
-        ids_on_edge.push(if closed { start } else { corner[&ids[k - 1]] });
+        ids_on_edge.push(if closed {
+            start
+        } else {
+            corner[ids.last().unwrap()]
+        });
 
         for w in 0..locs.len() - 1 {
             let ((ka, ta), (kb, tb)) = (locs[w], locs[w + 1]);
             let mut polyline = vec![at((ka, ta))];
-            polyline.extend((ka + 1..=kb).map(|i| pts[i]));
-            if tb > 0.0 {
+            polyline.extend((ka + 1..=kb).filter(|&i| original[i]).map(|i| pts[i]));
+            if tb > 0.0 || !original[kb] {
                 polyline.push(at((kb, tb)));
             }
             segments.push(FeatureSegment {

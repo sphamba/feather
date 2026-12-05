@@ -189,6 +189,9 @@ fn valid_triangle(points: [Point; 3]) -> bool {
     orient2d(p[0], p[1], p[2]) != 0.0
 }
 
+/// Smallest barycentric coordinate of a split point. A point on an edge makes a flat child triangle.
+const MIN_BARYCENTRIC: f64 = 1e-6;
+
 fn strictly_inside(points: [Point; 3], center: Point) -> bool {
     let normal = cross(sub(points[1], points[0]), sub(points[2], points[0]));
     let drop = (0..3)
@@ -198,10 +201,7 @@ fn strictly_inside(points: [Point; 3], center: Point) -> bool {
     let q = projected(center, drop);
     let orientation = orient2d(p[0], p[1], p[2]);
     orientation != 0.0
-        && (0..3).all(|k| {
-            let side = orient2d(p[k], p[(k + 1) % 3], q);
-            side != 0.0 && side.is_sign_positive() == orientation.is_sign_positive()
-        })
+        && (0..3).all(|k| orient2d(p[k], p[(k + 1) % 3], q) / orientation > MIN_BARYCENTRIC)
 }
 
 fn circumcenter(points: [Point; 3]) -> Option<Point> {

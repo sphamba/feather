@@ -145,6 +145,7 @@ fn run(name: &str, bytes: &[u8], volume_limit: f64, angle_limit: Option<f64>) {
         &geometry,
         |p| size.at(p),
         params.delaunay_theta_max.to_radians(),
+        &[],
     );
     let mesh = remesh(&geometry, &bvh, |p| size.at(p), &nodes, &segments, 5);
     let elapsed = start.elapsed();

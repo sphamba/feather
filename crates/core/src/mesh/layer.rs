@@ -1107,13 +1107,21 @@ pub fn layered_mesh(
     let shape_bvh = shape_bvh.as_ref().unwrap_or(&bvh);
     let theta_max = params.delaunay_theta_max.to_radians();
     let (feature_nodes, feature_segments) = if params.follow_curvature {
-        delaunay_feature_nodes(shape, target, theta_max)
+        delaunay_feature_nodes(shape, target, theta_max, &[])
     } else {
-        sag_feature_nodes(shape, target, theta_max, size.sag, thickness, |edge| {
-            imprinted.as_ref().is_some_and(|imprinted| {
-                matches!(imprinted.edge_root[edge as usize], Lock::Face(_))
-            })
-        })
+        sag_feature_nodes(
+            shape,
+            target,
+            theta_max,
+            size.sag,
+            thickness,
+            |edge| {
+                imprinted.as_ref().is_some_and(|imprinted| {
+                    matches!(imprinted.edge_root[edge as usize], Lock::Face(_))
+                })
+            },
+            &[],
+        )
     };
     progress("feature nodes", 0);
     let remesh_sizes = std::sync::Mutex::new(IdMap::default());
