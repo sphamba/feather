@@ -106,7 +106,11 @@ vi.mock('@/core', async () => {
       core.plain(core.part!.checkBuckling(modes, undefined)),
     ),
     simplifyPart: vi.fn<Core['simplifyPart']>(),
-    refinePart: vi.fn<Core['refinePart']>(),
+    refinePart: vi.fn<Core['refinePart']>(async (_, wall, infill, constraints, follow) =>
+      mesh.toVolumeMesh(
+        core.part!.refine(wall, infill, undefined, constraints?.points, constraints?.zones, follow),
+      ),
+    ),
     cancelSolve: vi.fn<Core['cancelSolve']>(),
     cancelBuckling: vi.fn<Core['cancelBuckling']>(),
     cancelSimplify: vi.fn<Core['cancelSimplify']>(),
@@ -316,6 +320,33 @@ it('shows the deformed mesh and the field after an open over a solved study', as
   expect(view.mesh).toBe(store.result!.mesh)
   expect(view.fields).toBe(store.result!.fields)
   app.unmount()
+}, 300_000)
+
+it('refines an opened study to the same mesh as before the save', async () => {
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  const bytes = (await store.exportStudy())!
+  await store.refine()
+  expect(store.meshError).toBe('')
+  const { volumeMesh, study } = store
+  expect(study).toHaveLength(2)
+  const opened = await open(bytes)
+  await opened.refine()
+  expect(opened.meshError).toBe('')
+  expect(opened.solve.error).toBe('')
+  expect(opened.refinedFrom).toBe(store.refinedFrom)
+  expect(differences(opened.volumeMesh, volumeMesh)).toEqual([])
+  expect(differences(opened.study, study)).toEqual([])
+}, 300_000)
+
+it('refines after a stopped refine', async () => {
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  mocked.solvePart.mockRejectedValueOnce(Object.assign(new Error(), { name: 'AbortError' }))
+  await store.refine()
+  expect(store.volumeMesh).toBe(store.result!.mesh)
+  await store.refine()
+  expect(store.meshError).toBe('')
+  expect(store.solve.error).toBe('')
+  expect(store.study).toHaveLength(2)
 }, 300_000)
 
 it('opens an incomplete setup at the supports and loads step', async () => {

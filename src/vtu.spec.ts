@@ -90,7 +90,7 @@ it.each([
   async (_, section, triangles, wall, infill) => {
     const { mesh, text } = await solveBeam(beamStl(section, triangles), wall, infill)
     const arrays = readArrays(text.slice(text.indexOf('</CellData>')))
-    const points = new Float32Array(arrays.get('Points')!)
+    const points = new Float64Array(arrays.get('Points')!)
     const connectivity = new Int32Array(arrays.get('connectivity')!)
     const offsets = new Int32Array(arrays.get('offsets')!)
     const types = new Uint8Array(arrays.get('types')!)

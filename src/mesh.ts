@@ -93,6 +93,7 @@ export interface GeneratedSurface {
 }
 
 export interface GeneratedMesh extends GeneratedSurface {
+  nodes: Float64Array
   linePositions: Float32Array
   warnings: string[]
   passes: number
@@ -137,6 +138,11 @@ export type StoredMesh = Pick<
   | 'passes'
 > & { nodes: Float64Array; faceIds: Uint32Array }
 
+export const storedMesh = (mesh: GeneratedMesh | StoredMesh): StoredMesh =>
+  'faceIds' in mesh
+    ? mesh
+    : { ...mesh, faceIds: mesh.boundaryFaceIds.filter((_, i) => i % 4 === 0) }
+
 export function toMesh(part: Part, free = true): PartMesh {
   try {
     const { positions, normals, indices, faceIds, edgePositions, edgeIds, triangleFace } = part
@@ -168,6 +174,7 @@ export function toVolumeMesh(mesh: VolumeMesh): GeneratedMesh {
       normals,
       indices,
       lineIndices: mesh.boundaryEdges,
+      nodes: mesh.nodes,
       linePositions: mesh.positions,
       warnings: mesh.warnings,
       passes: mesh.passes,

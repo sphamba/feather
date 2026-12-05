@@ -168,6 +168,7 @@ pub struct Part {
 
 #[wasm_bindgen]
 pub struct VolumeMesh {
+    nodes: Vec<f64>,
     positions: Vec<f32>,
     surface_positions: Vec<f32>,
     surface_normals: Vec<f32>,
@@ -262,6 +263,7 @@ impl VolumeMesh {
             }
         }
         Self {
+            nodes: mesh.nodes.iter().flatten().copied().collect(),
             positions: mesh.nodes.iter().flatten().map(|&x| x as f32).collect(),
             surface_positions: surface.positions,
             surface_normals: surface.normals,
@@ -299,6 +301,11 @@ impl VolumeMesh {
 
 #[wasm_bindgen]
 impl VolumeMesh {
+    #[wasm_bindgen(getter)]
+    pub fn nodes(&self) -> Vec<f64> {
+        self.nodes.clone()
+    }
+
     #[wasm_bindgen(getter)]
     pub fn positions(&self) -> Vec<f32> {
         self.positions.clone()

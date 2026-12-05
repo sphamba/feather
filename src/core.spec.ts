@@ -16,8 +16,9 @@ type Message = { id: number; type: string; [key: string]: unknown }
 
 const workers: FakeWorker[] = []
 const generated = {
+  nodes: new Float64Array([0.5, 1, 2]),
   linePositions: new Float32Array([0.5, 1, 2]),
-  boundaryFaceIds: new Uint32Array([3]),
+  boundaryFaceIds: new Uint32Array([3, 3, 3, 3]),
 } as GeneratedMesh
 
 class FakeWorker {
@@ -54,7 +55,7 @@ async function solveInNewWorker() {
 
 it('sends the opened part and mesh to a new worker before the solve', async () => {
   const part = {} as StoredPart
-  const mesh = { nodes: new Float64Array([1, 2, 3]) } as StoredMesh
+  const mesh = { nodes: new Float64Array([1, 2, 3]), faceIds: new Uint32Array() } as StoredMesh
   await loadStl(new Uint8Array([1]), part)
   await restoreMesh(mesh)
   const messages = await solveInNewWorker()
@@ -71,7 +72,7 @@ it('simplifies and sends the generated mesh to a new worker before the solve', a
   expect(messages.map(({ type }) => type)).toEqual(['load', 'simplify', 'restoreMesh', 'solve'])
   expect(messages[1]!.size).toBe(0.01)
   expect(messages[2]!.mesh).toMatchObject({
-    nodes: new Float64Array([0.5, 1, 2]),
-    faceIds: generated.boundaryFaceIds,
+    nodes: generated.nodes,
+    faceIds: new Uint32Array([3]),
   })
 })

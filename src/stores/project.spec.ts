@@ -78,6 +78,7 @@ vi.mock('@/core', () => {
     cancelSolve: core.cancelSolve,
     cancelBuckling: core.cancelBuckling,
     cancelSimplify: core.cancelSimplify,
+    restoreMesh: vi.fn<() => Promise<void>>(async () => {}),
   }
 })
 
@@ -110,6 +111,7 @@ const generatedMesh = () => ({
   normals: new Float32Array(12),
   indices: new Uint32Array([0, 1, 2]),
   lineIndices: new Uint32Array([0, 1, 1, 2, 2, 0]),
+  nodes: new Float64Array(12),
   linePositions: new Float32Array(12),
   warnings: ['Small cells remain.'],
   passes: 2,

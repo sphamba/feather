@@ -17,7 +17,7 @@ import {
   type PartMesh,
   type SolveInput,
 } from '@/core'
-import { bounds, faceAreas, meanNormal, surfaceVolume } from '@/mesh'
+import { bounds, faceAreas, meanNormal, storedMesh, surfaceVolume } from '@/mesh'
 import {
   identityRotation,
   multiply,
@@ -1707,7 +1707,8 @@ export const useProjectStore = defineStore('project', () => {
     Object.assign(load, update, { id })
   }
 
-  async function runSolve(addToStudy = false) {
+  /** With `keepResult`, only gives the solve state to the core again, for example after an open. */
+  async function runSolve(addToStudy = false, keepResult = false) {
     if (!canSolve.value || solve.running || meshing.value || bucklingCheck.running) return
     const id = ++solveId
     Object.assign(solve, {
@@ -1753,6 +1754,10 @@ export const useProjectStore = defineStore('project', () => {
         solve.progress = Math.max(solve.progress, p)
       })
       if (id !== solveId) return
+      if (keepResult) {
+        workerHasResult.value = true
+        return
+      }
       const displacement = new Float32Array(solution.displacement.length)
       for (let i = 0; i < displacement.length; i++)
         displacement[i] = solution.displacement[i]! / input.scale
@@ -1870,6 +1875,12 @@ export const useProjectStore = defineStore('project', () => {
       bucklingCheck.running
     )
       return
+    if (!workerHasResult.value) {
+      step.value = 3
+      await runSolve(false, true)
+      if (workerHasResult.value) await refine()
+      return
+    }
     const id = ++meshId
     const oldNodeCount = volumeMesh.value.nodeCount
     step.value = 3
@@ -1910,7 +1921,11 @@ export const useProjectStore = defineStore('project', () => {
     volumeMesh.value = markRaw(mesh)
     await runSolve(true)
     if (solve.stage === 'Done') refinedFrom.value = oldNodeCount
-    else if (result.value) volumeMesh.value = result.value.mesh
+    else if (result.value) {
+      volumeMesh.value = result.value.mesh
+      workerHasResult.value = false
+      await restoreMesh(storedMesh(volumeMesh.value))
+    }
   }
 
   async function checkBuckling() {

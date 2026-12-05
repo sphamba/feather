@@ -144,7 +144,12 @@ ${points.join('')}</PointData>
 <CellData Scalars="region">
 ${await dataArray('region', 'UInt8', 1, regions)}</CellData>
 <Points>
-${await dataArray('Points', 'Float32', 3, scaled(result.nodePositions, scale))}</Points>
+${await dataArray(
+  'Points',
+  'Float64',
+  3,
+  result.mesh.nodes.map((value) => value * scale),
+)}</Points>
 <Cells>
 ${await dataArray('connectivity', 'Int32', 1, connectivity)}${await dataArray('offsets', 'Int32', 1, offsets)}${await dataArray('types', 'UInt8', 1, types)}</Cells>
 </Piece>

@@ -1,4 +1,10 @@
-import type { GeneratedMesh, PartMesh, StoredMesh, StoredPart } from './mesh'
+import {
+  storedMesh,
+  type GeneratedMesh,
+  type PartMesh,
+  type StoredMesh,
+  type StoredPart,
+} from './mesh'
 
 export type { GeneratedMesh, PartMesh, StoredMesh, StoredPart } from './mesh'
 
@@ -170,17 +176,7 @@ async function loaded() {
   ])
   if (!response.mesh) throw new Error(response.error ?? 'The core did not return the part.')
   if (retainedSize) await send(target, { type: 'simplify', size: retainedSize })
-  if (retainedMesh) {
-    const mesh =
-      'nodes' in retainedMesh
-        ? retainedMesh
-        : {
-            ...retainedMesh,
-            nodes: Float64Array.from(retainedMesh.linePositions),
-            faceIds: retainedMesh.boundaryFaceIds,
-          }
-    await send(target, { type: 'restoreMesh', mesh })
-  }
+  if (retainedMesh) await send(target, { type: 'restoreMesh', mesh: storedMesh(retainedMesh) })
   if (worker !== target) throw cancelledError()
   loadedWorker = target
   return target

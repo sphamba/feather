@@ -70,7 +70,7 @@ The app also keeps the current study as a study file in the browser. Refer to [d
 ## 5. `results.vtu`
 
 - The cells, the arrays and the region codes of [vtu-export.md](vtu-export.md).
-- The node positions are Float32. Open gives the mesh with Float32 precision.
+- The node positions are Float64. Open gives the same mesh. Open also accepts Float32 node positions.
 - A missing `plastic_strain` array gives zero plastic strain.
 - The study adds the arrays that the restore needs and that Export VTU does not write. ParaView shows them as usual arrays.
 
