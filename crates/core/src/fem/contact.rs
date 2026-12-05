@@ -9,7 +9,7 @@ use crate::solver::log_progress;
 use crate::solver::pcg;
 use crate::solver::pmg::Multigrid;
 
-pub(crate) const MAX_ACTIVE_SET_STEPS: usize = 20;
+pub(crate) const MAX_ACTIVE_SET_STEPS: usize = 50;
 
 pub struct ContactSolution {
     pub displacement: Vec<f64>,
@@ -190,12 +190,48 @@ impl ActiveSet {
             .zip(face_ids)
             .map(|(contact, id)| contact && supports.lift_faces.contains(id))
             .collect();
+        let mut nodes_active = vec![false; nodes.len()];
+        for ((face, id), &active) in faces.iter().zip(face_ids).zip(&self.active) {
+            if active && supports.lift_faces.contains(id) {
+                for node in face {
+                    nodes_active[*node as usize] = true;
+                }
+            }
+        }
         if next == self.active {
-            return Ok(ActiveSetUpdate::Converged {
-                active: next,
-                gaps,
-                forces,
-            });
+            let (nodal_gaps, nodal_forces) = nodal_contact_values(
+                nodes,
+                faces,
+                face_ids,
+                locks,
+                geometry,
+                supports,
+                displacement,
+                reaction,
+            );
+            if nodes_active
+                .iter()
+                .zip(&nodal_gaps)
+                .zip(&nodal_forces)
+                .all(|((&active, &gap), &force)| if active { force >= 0.0 } else { gap <= 0.0 })
+            {
+                return Ok(ActiveSetUpdate::Converged {
+                    active: next,
+                    gaps,
+                    forces,
+                });
+            }
+            self.nodal_active = Some(nodes_active);
+            return self.update(
+                nodes,
+                faces,
+                face_ids,
+                locks,
+                geometry,
+                supports,
+                displacement,
+                reaction,
+            );
         }
         let changed = self
             .active
@@ -204,14 +240,6 @@ impl ActiveSet {
             .filter(|(active, next)| active != next)
             .count();
         if self.history.contains(&next) {
-            let mut nodes_active = vec![false; nodes.len()];
-            for ((face, id), &active) in faces.iter().zip(face_ids).zip(&self.active) {
-                if active && supports.lift_faces.contains(id) {
-                    for node in face {
-                        nodes_active[*node as usize] = true;
-                    }
-                }
-            }
             self.nodal_active = Some(nodes_active);
             return Ok(ActiveSetUpdate::Continue { changed });
         }

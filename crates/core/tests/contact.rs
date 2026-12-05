@@ -3,7 +3,10 @@ use std::collections::BTreeMap;
 #[cfg(feature = "threads")]
 use feather_core::fem::post::post_process;
 use feather_core::fem::{
-    contact::ContactSolution, loads::Load, solve_linear_contact, supports::Supports,
+    contact::ContactSolution,
+    loads::{Load, load_vector},
+    solve_linear_contact,
+    supports::Supports,
 };
 use feather_core::mesh::{Lock, boundary_triangles};
 
@@ -172,6 +175,49 @@ fn assert_same(actual: &[f64], expected: &[f64]) {
     );
 }
 
+/// No node of the lift face 4 goes into the wall, and the wall does not pull on a closed node.
+fn assert_no_penetration_or_tension(
+    mesh: &Mesh,
+    result: &ContactSolution,
+    density: f64,
+    gravity: [f64; 3],
+    loads: &[Load],
+) {
+    let f = load_vector(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        None,
+        1.0,
+        density,
+        gravity,
+        loads,
+    );
+    let load_norm = f.iter().map(|value| value * value).sum::<f64>().sqrt();
+    let reaction = result.matrix.mat_vec(&result.displacement);
+    for (face, _) in mesh
+        .faces
+        .iter()
+        .zip(&mesh.face_ids)
+        .filter(|(_, id)| **id == 4)
+    {
+        for &node in face
+            .iter()
+            .filter(|&&node| mesh.nodes[node as usize][0] > 0.0)
+        {
+            let z = 3 * node as usize + 2;
+            let (gap, force) = (-result.displacement[z], reaction[z] - f[z]);
+            assert!(gap <= 1e-9 * L, "penetration at node {node}: {gap}");
+            assert!(
+                gap < -1e-9 * L || force >= -1e-6 * load_norm,
+                "tension at node {node}: {force}"
+            );
+        }
+    }
+}
+
 #[test]
 fn lift_face_opens_and_stays_active_with_the_load_direction() {
     let mesh = structured_box(4);
@@ -181,10 +227,6 @@ fn lift_face_opens_and_stays_active_with_the_load_direction() {
     };
     let lift = Supports {
         lift_faces: vec![4],
-        ..fixed.clone()
-    };
-    let resting = Supports {
-        rests_on_faces: vec![4],
         ..fixed.clone()
     };
     let mut stages = Vec::new();
@@ -201,14 +243,17 @@ fn lift_face_opens_and_stays_active_with_the_load_direction() {
     assert!(stages.iter().any(|stage| stage == "Contact 2"));
 
     let touches = solve(&mesh, &lift, [0.0, 0.0, -10.0], &mut stages);
-    let bilateral = solve(&mesh, &resting, [0.0, 0.0, -10.0], &mut stages);
     assert!(
         mesh.face_ids
             .iter()
             .zip(&touches.active)
             .all(|(id, active)| *id != 4 || *active)
     );
-    assert_same(&touches.displacement, &bilateral.displacement);
+    let down = [Load::Force {
+        faces: vec![1],
+        f: [0.0, 0.0, -10.0],
+    }];
+    assert_no_penetration_or_tension(&mesh, &touches, 0.0, [0.0; 3], &down);
 }
 
 #[test]
@@ -275,6 +320,43 @@ fn partial_contact_has_no_penetration_or_tension() {
             })
     );
     eprintln!("partial contact: {active_count} active TRI6 faces, {open_count} open");
+}
+
+#[test]
+fn partial_contact_has_no_nodal_tension_at_three_mesh_sizes() {
+    for nx in [4, 8, 16] {
+        let mut mesh = structured_box(nx);
+        for id in &mut mesh.face_ids {
+            if *id == 6 {
+                *id = 4;
+            }
+        }
+        let supports = Supports {
+            fixed_faces: vec![0],
+            lift_faces: vec![4],
+            ..Supports::default()
+        };
+        let (material, gravity) = ([2000.0, 0.3, 2.4e-7], [0.0, 0.0, -9810.0]);
+        let loads = [Load::Force {
+            faces: vec![1],
+            f: [0.0, 0.0, 10.0],
+        }];
+        let result = solve_linear_contact(
+            &mesh.nodes,
+            &mesh.tets,
+            &mesh.faces,
+            &mesh.face_ids,
+            &mesh.locks,
+            None,
+            material,
+            gravity,
+            &supports,
+            &loads,
+            &mut |_, _, _, _| {},
+        )
+        .unwrap();
+        assert_no_penetration_or_tension(&mesh, &result, material[2], gravity, &loads);
+    }
 }
 
 #[cfg(feature = "threads")]
