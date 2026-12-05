@@ -987,6 +987,7 @@ export const useProjectStore = defineStore('project', () => {
   let meshId = 0
   let solveId = 0
   let bucklingId = 0
+  const defaultSetup = JSON.stringify(setup())
 
   const volumeMesh = ref<GeneratedMesh | null>(null)
   const meshing = ref(false)
@@ -1417,20 +1418,15 @@ export const useProjectStore = defineStore('project', () => {
         bytes: markRaw(retainedBytes),
       }
       clearVolumeMesh()
-      supports.value = []
-      loads.value = []
-      points.value = []
       selection.value = { type: 'face', ids: [] }
       openId.value = null
       pick.value = null
-      simplify.value = false
-      simplifyT.value = 0.1
       simplifyError.value = ''
-      rotation.value = identityRotation()
-      printRotation.value = identityRotation()
-      printFace.value = null
       error.value = ''
+      field.value = 'stress'
+      slice.on = false
       step.value = 0
+      applySetup(opened?.json ?? JSON.parse(defaultSetup))
       if (opened) await applyStudy(opened, request)
       if (request !== importId) return
       studyId.value = id ?? newId()
@@ -1461,8 +1457,7 @@ export const useProjectStore = defineStore('project', () => {
     await importBytes(opened.json.part.name, opened.stl, opened)
   }
 
-  async function applyStudy(opened: OpenedStudy, id: number) {
-    const { json } = opened
+  function applySetup(json: ReturnType<typeof setup>) {
     unit.value = json.part.unit
     simplify.value = json.part.simplify.enabled
     simplifyT.value = json.part.simplify.t
@@ -1485,9 +1480,13 @@ export const useProjectStore = defineStore('project', () => {
     plasticity.value = json.solve.plasticity
     bucklingEnabled.value = json.solve.buckling
     nextId = Math.max(0, ...[...json.supports, ...json.loads].map((item) => item.id)) + 1
-    study.value = json.convergence
     scale.value =
       json.solve.largeRotation || json.solve.largeStrain || json.solve.plasticity ? 1 : 5
+  }
+
+  async function applyStudy(opened: OpenedStudy, id: number) {
+    const { json } = opened
+    study.value = json.convergence
     if (opened.mesh) {
       const mesh = markRaw(await restoreMesh(opened.mesh))
       if (id !== importId) return
@@ -1517,39 +1516,43 @@ export const useProjectStore = defineStore('project', () => {
     step.value = [4, 3, 2].find((i) => i <= reached && canGo(i)) ?? reached
   }
 
+  /** The study settings that a new part starts with, and that a study file holds. */
+  function setup() {
+    return {
+      part: { unit: unit.value, simplify: { enabled: simplify.value, t: simplifyT.value } },
+      orientation: {
+        rotation: rotation.value,
+        printRotation: printRotation.value,
+        printFace: printFace.value,
+      },
+      material: { preset: filament.value, values: { ...active } },
+      print: {
+        infill: infill.value,
+        walls: walls.value,
+        lineWidth: lineWidth.value,
+        followCurvature: followCurvature.value,
+      },
+      points: points.value,
+      supports: supports.value,
+      loads: loads.value,
+      solve: {
+        selfWeight: selfWeight.value,
+        largeRotation: largeRotation.value,
+        largeStrain: largeStrain.value,
+        plasticity: plasticity.value,
+        buckling: bucklingEnabled.value,
+      },
+    }
+  }
+
   async function exportStudy() {
     if (!part.value) return null
     const mesh = result.value?.mesh ?? volumeMesh.value
     return writeStudy({
       json: {
         formatVersion: FORMAT_VERSION,
-        part: {
-          name: part.value.name,
-          unit: unit.value,
-          simplify: { enabled: simplify.value, t: simplifyT.value },
-        },
-        orientation: {
-          rotation: rotation.value,
-          printRotation: printRotation.value,
-          printFace: printFace.value,
-        },
-        material: { preset: filament.value, values: { ...active } },
-        print: {
-          infill: infill.value,
-          walls: walls.value,
-          lineWidth: lineWidth.value,
-          followCurvature: followCurvature.value,
-        },
-        points: points.value,
-        supports: supports.value,
-        loads: loads.value,
-        solve: {
-          selfWeight: selfWeight.value,
-          largeRotation: largeRotation.value,
-          largeStrain: largeStrain.value,
-          plasticity: plasticity.value,
-          buckling: bucklingEnabled.value,
-        },
+        ...setup(),
+        part: { name: part.value.name, ...setup().part },
         mesh: mesh && {
           passes: mesh.passes,
           warnings: mesh.warnings,

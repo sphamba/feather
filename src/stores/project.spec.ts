@@ -1257,24 +1257,64 @@ it('cancels a running simplification when the size changes', async () => {
   expect(p.simplifyError).toBe('')
 })
 
-it('clears supports and loads when a new STL is loaded', async () => {
+it('resets the study settings to the defaults when a new STL is loaded', async () => {
   const p = useProjectStore()
+  const defaults = {
+    unit: p.unit,
+    filament: p.filament,
+    material: { ...p.material },
+    infill: p.infill,
+    walls: p.walls,
+    lineWidth: p.lineWidth,
+    followCurvature: p.followCurvature,
+    selfWeight: p.selfWeight,
+    largeRotation: p.largeRotation,
+    largeStrain: p.largeStrain,
+    plasticity: p.plasticity,
+    bucklingEnabled: p.bucklingEnabled,
+    scale: p.scale,
+    simplify: p.simplify,
+    simplifyT: p.simplifyT,
+    rotation: p.rotation,
+    printRotation: p.printRotation,
+    supports: [],
+    loads: [],
+    points: [],
+    field: p.field,
+    step: 0,
+  }
   await p.importBytes('cube.stl', cube())
   p.addSupport('fixed', { type: 'face', ids: [0] })
   p.addLoad('pressure', { type: 'face', ids: [1] })
   p.select({ type: 'vertex', id: 0 })
-  p.selfWeight = true
-  p.simplify = true
-  p.simplifyT = 0.5
+  Object.assign(p, {
+    unit: 'cm',
+    filament: 'PETG',
+    infill: 20,
+    walls: 2,
+    lineWidth: 0.6,
+    followCurvature: true,
+    selfWeight: true,
+    largeRotation: true,
+    largeStrain: true,
+    plasticity: true,
+    bucklingEnabled: true,
+    scale: 1,
+    simplify: true,
+    simplifyT: 0.5,
+    field: 'displacement',
+    step: 2,
+  })
+  p.editMaterial('E', 1234)
   p.turn(1, -45)
+  p.turnPrint(0, 90)
+  p.slice.on = true
   await p.importBytes('new-cube.stl', cube())
-  expect(p.rotation).toEqual(identityRotation())
-  expect(p.supports).toEqual([])
-  expect(p.loads).toEqual([])
+  expect(p).toMatchObject(defaults)
   expect(p.selection).toEqual({ type: 'face', ids: [] })
-  expect(p.selfWeight).toBe(true)
-  expect(p.simplify).toBe(false)
-  expect(p.simplifyT).toBe(0.1)
+  expect(p.slice.on).toBe(false)
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  expect(p.supports[0]!.id).toBe(1)
 })
 
 it('uses positive right-handed turns and returns to identity after four quarter turns', () => {
