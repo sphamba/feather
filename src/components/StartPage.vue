@@ -363,6 +363,8 @@ label.btn:focus-within {
   margin-left: 6px;
 }
 .list {
+  --row: 77px;
+  max-height: calc(8 * var(--row));
   margin: 0;
   padding: 0;
   list-style: none;
@@ -454,6 +456,9 @@ label.btn:focus-within {
   }
   .studies header {
     padding: 16px 14px 10px;
+  }
+  .list {
+    --row: 129px;
   }
   .studies footer {
     padding: 12px 14px;

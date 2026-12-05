@@ -53,7 +53,7 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 ## 6. Studies in the browser
 
 - The browser keeps a list of studies, not only the current study. Each study is a study file (refer to [study-format.md](study-format.md)) with a name, a date and a thumbnail.
-- The studies panel shows the count, a sort control (newest first, lowest safety factor, name), and one row for each study.
+- The studies panel shows the count, a sort control (newest first, lowest safety factor, name), and one row for each study. The list shows a maximum of 8 rows, and you scroll it to see more studies.
 - A row shows the thumbnail, the name, the material and print settings, the date, the supports and loads (or the cause that blocks the solve), and the minimum safety factor or "Not solved".
 - A click on the row opens the study in the workbench. While the study loads, the row shows a spinner in place of the thumbnail. If the app cannot open the study, the spinner goes away and the drop zone shows the error.
 - The row actions are **Download .fea**, and a menu with **Duplicate**, **Rename**, **Download .fea** and **Delete**. Delete asks for confirmation with the app dialog.
