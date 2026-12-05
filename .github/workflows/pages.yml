@@ -25,6 +25,12 @@ jobs:
           node-version: 24
           cache: pnpm
       - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.rustup/toolchains/nightly-*
+            ~/.rustup/update-hashes/nightly-*
+          key: rustup-nightly-${{ runner.os }}-${{ hashFiles('scripts/build-threads.sh') }}
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack
