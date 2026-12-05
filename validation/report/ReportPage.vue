@@ -1,0 +1,121 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import SegmentedControl from '@/components/SegmentedControl.vue'
+import json from '../results.json'
+import CaseCard from './CaseCard.vue'
+import { label } from './cases'
+import {
+  errorText,
+  FAMILIES,
+  overviewRows,
+  PHYSICS,
+  physicsName,
+  rateText,
+  tabOf,
+  type Results,
+} from './data'
+import MeshPatterns from './MeshPatterns.vue'
+
+const results = json as unknown as Results
+const exact = results.solver.exact_error
+const overview = overviewRows(results.cases)
+const tabs = [
+  ['overview', 'Overview'],
+  ...PHYSICS.map(([id, name]) => [tabOf(id), name] as const),
+  ['meshes', 'Meshes'],
+] as const
+type Tab = (typeof tabs)[number][0]
+
+const read = (): Tab => tabs.find(([id]) => id === location.hash.slice(1))?.[0] ?? 'overview'
+const tab = ref<Tab>(read())
+const sync = () => (tab.value = read())
+onMounted(() => addEventListener('hashchange', sync))
+onUnmounted(() => removeEventListener('hashchange', sync))
+watch(tab, (value) => {
+  if (location.hash.slice(1) !== value) location.hash = value
+})
+const cases = computed(() => results.cases.filter((item) => tabOf(item.physics) === tab.value))
+</script>
+
+<template>
+  <main class="spec">
+    <h1>Validation report</h1>
+    <SegmentedControl v-model="tab" :options="tabs" label="Report section" />
+    <template v-if="tab === 'overview'">
+      <h2>Method</h2>
+      <p>
+        Each case has an analytical reference solution. Each case runs a convergence study on
+        hand-built meshes of 4 element families: TET10, PENTA15, PYRA13 and a conforming mix of the
+        3. The levels have n, 2n, 4n and 8n divisions. The Production series uses the app mesher and
+        the app solve path on some of the cases.
+      </p>
+      <ul>
+        <li>Relative error: e = |value − reference| / |reference|.</li>
+        <li>Mesh size: h = (V / cells)^(1/3).</li>
+        <li>Observed rate between 2 levels: p = ln(e₁/e₂) / ln(h₁/h₂).</li>
+        <li>
+          An error below {{ exact.toExponential(0) }} is at the round-off level. The report shows it
+          as "Exact" and gives no rate.
+        </li>
+      </ul>
+      <p>
+        Linear solve tolerance {{ results.solver.tolerance.toExponential(0) }} (relative residual).
+        {{ results.solver.threads }} threads.
+      </p>
+      <h2>Overview</h2>
+      <p>
+        The error of the finest level and the last observed rate (p) for each family. A number
+        refers to a note below the table.
+      </p>
+      <div class="table">
+        <table>
+          <thead>
+            <tr>
+              <th>Case</th>
+              <th>Value</th>
+              <th v-for="[id, name] in FAMILIES" :key="id">{{ name }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in overview.rows" :key="`${row.id}-${row.quantity}`">
+              <td>
+                <a :href="`#${tabOf(row.physics)}`">{{ row.id }}</a>
+                <small>{{ physicsName(row.physics) }}</small>
+              </td>
+              <td>{{ label(row.quantity) }}</td>
+              <td v-for="(cell, index) in row.cells" :key="index">
+                {{ errorText(cell.error, exact) }}
+                <small v-if="rateText(cell.rate)">p = {{ rateText(cell.rate) }}</small>
+                <sup v-if="cell.note">{{ cell.note }}</sup>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <ol>
+        <li v-for="note in overview.notes" :key="note">{{ note }}</li>
+      </ol>
+    </template>
+    <MeshPatterns v-else-if="tab === 'meshes'" :cases="results.cases" />
+    <CaseCard v-for="item in cases" v-else :key="item.id" :item :exact />
+  </main>
+</template>
+
+<style>
+.spec .seg {
+  margin-top: 16px;
+}
+.spec td {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.spec td small {
+  display: block;
+  color: var(--muted);
+}
+.spec summary {
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+</style>

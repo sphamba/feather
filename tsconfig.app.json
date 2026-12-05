@@ -1,7 +1,7 @@
 {
   "extends": "@vue/tsconfig/tsconfig.dom.json",
-  "include": ["env.d.ts", "src/**/*", "src/**/*.vue"],
-  "exclude": ["src/**/*.spec.ts"],
+  "include": ["env.d.ts", "src/**/*", "src/**/*.vue", "validation/report/**/*"],
+  "exclude": ["src/**/*.spec.ts", "validation/report/**/*.spec.ts"],
   "compilerOptions": {
     "noUncheckedIndexedAccess": true,
     "allowJs": true,

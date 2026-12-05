@@ -83,7 +83,7 @@ validation/
   src/meshes.rs       # structured grids, the 4 cell patterns, the Production STL and mesh, mesh checks
   src/cases/*.rs      # one file per physics: geometry, supports, loads, reference, measured value
   results.json        # committed one time
-  report/             # Vue page: index.html, main.ts, components, schematics
+  report/             # Vue page: main.ts, components, schematics (entry: validation_report.html)
 ```
 
 - `pnpm validation` runs `cargo run --release -p feather-validation -- --out validation/results.json`.
@@ -101,7 +101,7 @@ validation/
 | Cost table | DOF, cells, solve time, PCG iterations, Newton iterations and load steps for each family and level                                                                                                                                          |
 | Meshes tab | SVG drawings of the cell patterns of the 4 hand-built families (exploded hex), and the cell counts of each level                                                                                                                            |
 | Data table | Each chart has a table with the same values (for screen readers and for copying)                                                                                                                                                            |
-| Style      | The CSS variables of `src/styles.css`. Works on a phone width                                                                                                                                                                               |
+| Style      | The page header and the document style of `src/page.css`, as `fea_format_specification.html`. Works on a phone width                                                                                                                        |
 
 ## 7. Waves
 

@@ -42,7 +42,7 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 
 ## 5. Pages in construction
 
-- `/feather/validation_report` and `/feather/fea_format_specification` are static pages. Each page has the brand, a title ("Validation report", ".fea format specification"), the text "This page is in construction." and a link back to the app.
+- `/feather/validation_report` and `/feather/fea_format_specification` are static pages. Each page has the page header (the brand, "Open the app" and "Source").
 - The links in the features section open these pages.
 - The pages work with `pnpm dev`, in the GitHub Pages build and with the service worker. The service worker must not show the app for these URLs.
 

@@ -18,6 +18,7 @@ export interface ChartReference {
 }
 export interface ChartMarker extends ChartPoint {
   label?: string
+  color?: string
   radius?: number
   hollow?: boolean
   attributes?: Record<string, string | undefined>
@@ -165,13 +166,13 @@ const pointsOf = (series: ChartSeries) =>
       <text :x="left + plotWidth / 2" :y="height - 5" text-anchor="middle">
         {{ x.title }}
       </text>
-      <text transform="translate(11 65) rotate(-90)" text-anchor="middle">
+      <text :transform="`translate(11 ${top + plotHeight / 2}) rotate(-90)`" text-anchor="middle">
         {{ y.title }}
       </text>
       <g :clip-path="`url(#${clipId})`">
         <polyline
-          v-for="series in series"
-          :key="series.label ?? series.color"
+          v-for="(series, index) in series"
+          :key="index"
           :points="pointsOf(series)"
           fill="none"
           :stroke="series.color"
@@ -190,14 +191,14 @@ const pointsOf = (series: ChartSeries) =>
         stroke-dasharray="3 3"
       />
       <circle
-        v-for="marker in markers"
-        :key="`${marker.x}:${marker.y}:${marker.label}`"
+        v-for="(marker, index) in markers"
+        :key="index"
         v-bind="marker.attributes"
         :cx="sx(marker.x)"
         :cy="sy(marker.y)"
         :r="marker.radius ?? 3"
-        :fill="marker.hollow ? 'var(--panel)' : 'var(--ink)'"
-        stroke="var(--ink)"
+        :fill="marker.hollow ? 'var(--panel)' : (marker.color ?? 'var(--ink)')"
+        :stroke="marker.color ?? 'var(--ink)'"
         stroke-width="1.5"
       >
         <title v-if="marker.title">{{ marker.title }}</title>
@@ -212,8 +213,8 @@ const pointsOf = (series: ChartSeries) =>
         {{ line.label }}
       </text>
       <text
-        v-for="marker in markers.filter((item) => item.label)"
-        :key="`marker-label-${marker.x}:${marker.y}:${marker.label}`"
+        v-for="(marker, index) in markers.filter((item) => item.label)"
+        :key="`marker-label-${index}`"
         :x="sx(marker.x) + 7"
         :y="sy(marker.y) - 7"
       >
@@ -248,6 +249,9 @@ svg {
   display: block;
   overflow: visible;
   pointer-events: none;
+}
+circle {
+  pointer-events: auto;
 }
 text {
   fill: var(--muted);

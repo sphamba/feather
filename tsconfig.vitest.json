@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.app.json",
-  "include": ["src/**/*.spec.ts", "env.d.ts"],
+  "include": ["src/**/*.spec.ts", "validation/report/**/*.spec.ts", "env.d.ts"],
   "exclude": [],
   "compilerOptions": {
     "lib": [],
