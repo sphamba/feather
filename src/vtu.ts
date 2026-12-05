@@ -1,16 +1,18 @@
 import type { Result } from './stores/project'
 import { stressValues } from './viewer/result'
 
-export type VtuResult = Pick<
-  Result,
-  | 'mesh'
-  | 'nodePositions'
-  | 'volumeDisplacement'
-  | 'stressComponents'
-  | 'nodeRegions'
-  | 'volumePlasticStrain'
-  | 'volumePermanentDisplacement'
->
+/** With no `volumeDisplacement`, the file holds the mesh only. */
+export type VtuResult = Pick<Result, 'mesh' | 'nodePositions'> &
+  Partial<
+    Pick<
+      Result,
+      | 'volumeDisplacement'
+      | 'stressComponents'
+      | 'nodeRegions'
+      | 'volumePlasticStrain'
+      | 'volumePermanentDisplacement'
+    >
+  >
 
 function base64(bytes: Uint8Array) {
   let text = ''
@@ -107,12 +109,16 @@ export async function resultVtu(
       cell++
     }
   const nodeCount = result.nodePositions.length / 3
-  const points = [
-    await dataArray('displacement', 'Float32', 3, scaled(result.volumeDisplacement, scale)),
-    await dataArray('von_mises', 'Float32', 1, stressValues(result.stressComponents)),
-    await dataArray('stress', 'Float32', 6, toVtkStress(result.stressComponents)),
-    await dataArray('region', 'UInt8', 1, result.nodeRegions),
-  ]
+  const { volumeDisplacement, stressComponents, nodeRegions } = result
+  const points =
+    volumeDisplacement && stressComponents && nodeRegions
+      ? [
+          await dataArray('displacement', 'Float32', 3, scaled(volumeDisplacement, scale)),
+          await dataArray('von_mises', 'Float32', 1, stressValues(stressComponents)),
+          await dataArray('stress', 'Float32', 6, toVtkStress(stressComponents)),
+          await dataArray('region', 'UInt8', 1, nodeRegions),
+        ]
+      : []
   if (result.volumePlasticStrain && result.volumePermanentDisplacement)
     points.push(
       await dataArray(

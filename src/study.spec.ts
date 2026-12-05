@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { initSync, type Part } from '@wasm'
 import { createPinia, getActivePinia, setActivePinia } from 'pinia'
-import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import { beamStl, BOX, BOX_TRIANGLES, GROOVE, GROOVE_TRIANGLES } from './beam.fixture'
 import type { SolutionData, StoredMesh, StoredPart } from './core'
@@ -39,6 +39,14 @@ vi.mock('@/viewer/viewer', () => ({
   },
 }))
 vi.mock('@/dialog', () => ({ askConfirm: vi.fn<() => Promise<boolean>>(async () => true) }))
+const records = vi.hoisted(() => new Map<string, Uint8Array>())
+vi.mock('@/storage', () => ({
+  loadStudy: vi.fn<() => Promise<Uint8Array | undefined>>(async () => records.get('current')),
+  saveStudy: vi.fn<(bytes: Uint8Array) => Promise<void>>(
+    async (bytes) => void records.set('current', bytes),
+  ),
+  removeStudy: vi.fn<() => Promise<void>>(async () => void records.delete('current')),
+}))
 vi.mock('@/core', async () => {
   const wasm = await import('@wasm')
   const mesh = await import('./mesh')
@@ -106,9 +114,15 @@ vi.mock('@/core', async () => {
 })
 
 const mocked = vi.mocked(await import('./core'))
+const storage = vi.mocked(await import('./storage'))
 
 beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg.wasm') }))
-beforeEach(() => setActivePinia(createPinia()))
+beforeEach(() => {
+  setActivePinia(createPinia())
+  records.clear()
+  storage.saveStudy.mockClear()
+})
+afterEach(() => vi.useRealTimers())
 
 const SETTINGS = [
   'unit',
@@ -315,4 +329,121 @@ it('opens an incomplete setup at the supports and loads step', async () => {
   expect(opened.error).toBe('')
   expect(opened.result).not.toBeNull()
   expect(opened.step).toBe(2)
+}, 300_000)
+
+function setUp(store: Store) {
+  const [fixed, loaded] = endFaces(store)
+  store.addSupport('fixed', { type: 'face', ids: [fixed!] })
+  store.addLoad('force', { type: 'face', ids: [loaded!] })
+}
+
+it.each<[string, (store: Store) => Promise<unknown> | void, number]>([
+  ['a part only', () => {}, 0],
+  ['a setup with no mesh', setUp, 2],
+  ['a mesh with no result', (store) => (setUp(store), store.generateMesh()), 3],
+  [
+    'an outdated result',
+    async (store) => {
+      setUp(store)
+      await store.runSolve()
+      store.followCurvature = true
+    },
+    4,
+  ],
+  [
+    'a convergence study',
+    async (store) => {
+      setUp(store)
+      await store.runSolve()
+      await store.runSolve(true)
+    },
+    4,
+  ],
+])(
+  'saves and opens %s with the same state',
+  async (_, prepare, step) => {
+    const store = useProjectStore()
+    await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
+    store.infill = 100
+    await prepare(store)
+    const before = state(store)
+    before.settings.step = step
+    const bytes = (await store.exportStudy())!
+    expect('results.vtu' in unzip(bytes)).toBe(!!(store.volumeMesh ?? store.result))
+    const opened = await open(bytes)
+    expect(opened.error).toBe('')
+    expect(differences(state(opened), before)).toEqual([])
+    if (!store.canSolve) return
+
+    mocked.meshPart.mockClear()
+    await opened.runSolve()
+    expect(mocked.meshPart).toHaveBeenCalledTimes(before.volumeMesh ? 0 : 1)
+    await store.runSolve()
+    expect(differences(opened.result?.fields, store.result?.fields)).toEqual([])
+  },
+  300_000,
+)
+
+const saved = () => vi.waitUntil(() => storage.saveStudy.mock.lastCall?.[0], { timeout: 60_000 })
+
+it('restores the saved study on start, and deletes a record that cannot be opened', async () => {
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  const before = state(store)
+  records.set('current', (await store.exportStudy())!)
+  setActivePinia(createPinia())
+  const restored = useProjectStore()
+  await restored.restoreStudy()
+  expect(restored.error).toBe('')
+  expect(differences(state(restored), before)).toEqual([])
+
+  for (const record of [
+    new Uint8Array([1, 2, 3]),
+    zip({
+      ...unzip(records.get('current')!),
+      'study.json': new TextEncoder().encode('{"formatVersion":"0.1.0"}'),
+    }),
+  ]) {
+    records.set('current', record)
+    setActivePinia(createPinia())
+    const broken = useProjectStore()
+    await broken.restoreStudy()
+    expect(records.has('current')).toBe(false)
+    expect(broken.part).toBeNull()
+    expect(broken.error).toBe('')
+  }
+}, 300_000)
+
+it('saves 1 s after the last change, and not while a solve runs', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const store = useProjectStore()
+  await store.restoreStudy()
+  await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
+  expect((await open(await saved())).part!.name).toBe('beam.stl')
+
+  storage.saveStudy.mockClear()
+  store.infill = 50
+  await vi.advanceTimersByTimeAsync(900)
+  store.walls = 4
+  await vi.advanceTimersByTimeAsync(900)
+  expect(vi.getTimerCount()).toBe(1)
+  expect(storage.saveStudy).not.toHaveBeenCalled()
+  const settings = await open(await saved())
+  expect([settings.infill, settings.walls]).toEqual([50, 4])
+  expect(storage.saveStudy).toHaveBeenCalledOnce()
+
+  storage.saveStudy.mockClear()
+  setUp(store)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  const solve = mocked.solvePart.getMockImplementation()!
+  mocked.solvePart.mockImplementationOnce(async (...args) => (await gate, solve(...args)))
+  const solving = store.runSolve()
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(store.solve.running).toBe(true)
+  expect(storage.saveStudy).not.toHaveBeenCalled()
+  release()
+  await solving
+  const result = await open(await saved())
+  expect(result.step).toBe(4)
+  expect(result.result).not.toBeNull()
 }, 300_000)

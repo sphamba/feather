@@ -461,7 +461,7 @@ A filament change resets the active values from the preset or the Custom cache. 
 
 Do not call `confirmStudyDelete` from `editMaterial` or from the filament watch. Do not add a result-clearing action that duplicates `clearResultAndStudy`. The next solve sends the active values and uses the kept mesh.
 
-The current app keeps these settings in the Pinia store for the session. It does not save or restore material settings with browser storage. Store active and Custom values in that same store and add no storage key, database record, or storage migration. Selecting presets and Custom restores their in-memory values as section 2 describes.
+The app keeps these settings in the Pinia store. The autosave of the current study and the `.fea` file save and restore them with the study. Store active and Custom values in that same store and add no other storage key, database record, or storage migration. Selecting presets and Custom restores their in-memory values as section 2 describes.
 
 ## 7. Tests
 

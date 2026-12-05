@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
 import { askConfirm } from './dialog'
+import { useProjectStore } from './stores/project'
 import './styles.css'
 
 let startupFailed = false
@@ -15,10 +16,15 @@ const reportStartupError = (error: unknown) => {
 
 try {
   const app = createApp(App).use(createPinia())
-  app.config.errorHandler = reportStartupError
-  app.mount('#app')
-  app.config.errorHandler = undefined
-  if (!startupFailed) document.getElementById('app-loading')?.remove()
+  void useProjectStore()
+    .restoreStudy()
+    .then(() => {
+      app.config.errorHandler = reportStartupError
+      app.mount('#app')
+      app.config.errorHandler = undefined
+      if (!startupFailed) document.getElementById('app-loading')?.remove()
+    })
+    .catch(reportStartupError)
 } catch (error) {
   reportStartupError(error)
 }
@@ -32,7 +38,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   const offerUpdate = async (worker: ServiceWorker) => {
     updating = await askConfirm({
       title: 'Update available',
-      text: 'A new version of FEAther is available. When you reload, all current work is lost.',
+      text: 'A new version of FEAther is available. When you reload, FEAther keeps the current study, but a mesh or solve that runs now stops.',
       confirm: 'Reload',
       cancel: 'Later',
     })

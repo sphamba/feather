@@ -79,3 +79,14 @@ FEAther is a Progressive Web App. You can install it from the browser, and it op
 - `pnpm dev` does not register the service worker. To test it, use `pnpm build` and `pnpm preview`.
 
 In the GitHub repository settings, set **Pages > Build and deployment > Source** to **GitHub Actions**.
+
+### Current study in the browser
+
+The app keeps the current study in IndexedDB, so that a page reload does not lose it.
+
+- `src/storage.ts` has the IndexedDB calls. The database is `feather`, the object store is `studies`, and the key is `current`. The record is the bytes of a study file (refer to [study-format.md](study-format.md)). There is only one record.
+- The app saves the study 1 s after the last change to the settings, the supports, the loads, the points, the solve switches or the convergence study. It saves at once after an import, an open, a mesh, a solve, a refine or a buckling check.
+- The app does not save while a mesh, a solve, a refine, a buckling check, a simplification or an import runs. It saves when the operation ends.
+- If a save fails, the app writes one error to the console and continues.
+- On page load, the loading screen stays until the app opens the record. The open uses the same code as **Open FEAther study**. If the app cannot open the record, it deletes the record and shows the start screen, with no error.
+- An import of a new part replaces the record.

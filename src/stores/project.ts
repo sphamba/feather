@@ -32,6 +32,7 @@ import { checkRigidBody } from '@/rigid'
 import { localizedLoadRegion, rayHit, regionSamples, surfaceNormal } from '@/viewer/load-region'
 import { askConfirm } from '@/dialog'
 import { FORMAT_VERSION, readStudy, restoreResult, writeStudy, type OpenedStudy } from '@/study'
+import { loadStudy, removeStudy, saveStudy } from '@/storage'
 import type { ResultField } from '@/viewer/result'
 
 export { usageToPart } from '@/orientation'
@@ -962,6 +963,7 @@ export const useProjectStore = defineStore('project', () => {
   const bucklingEnabled = ref(false)
   let nextId = 1
   let importId = 0
+  let importing = false
   let simplifyId = 0
   let meshId = 0
   let solveId = 0
@@ -1352,6 +1354,7 @@ export const useProjectStore = defineStore('project', () => {
       return
     clearResultAndStudy()
     const id = ++importId
+    importing = true
     openId.value = null
     const retainedBytes = bytes.slice()
     simplifyId++
@@ -1387,6 +1390,11 @@ export const useProjectStore = defineStore('project', () => {
     } catch (e) {
       if (id === importId && !(e instanceof Error && e.name === 'AbortError'))
         error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
+    } finally {
+      if (id === importId) {
+        importing = false
+        autosave(true)
+      }
     }
   }
   async function importFile(file: File) {
@@ -1426,29 +1434,41 @@ export const useProjectStore = defineStore('project', () => {
     plasticity.value = json.solve.plasticity
     bucklingEnabled.value = json.solve.buckling
     nextId = Math.max(0, ...[...json.supports, ...json.loads].map((item) => item.id)) + 1
-    const mesh = markRaw(await restoreMesh(opened.mesh))
-    if (id !== importId) return
-    if (json.mesh.current) volumeMesh.value = mesh
-    const restored = restoreResult(opened, mesh)
-    result.value = markRaw(
-      updateSafety(
-        restored.result,
-        printDirection.value,
-        active.strengthXY,
-        active.strengthZ,
-        infill.value / 100,
-        active.infillExponent,
-      ),
-    )
-    buckling.value = restored.buckling && markRaw(restored.buckling)
     study.value = json.convergence
     scale.value =
       json.solve.largeRotation || json.solve.largeStrain || json.solve.plasticity ? 1 : 5
-    step.value = [4, 3].find(canGo) ?? 2
+    if (opened.mesh) {
+      const mesh = markRaw(await restoreMesh(opened.mesh))
+      if (id !== importId) return
+      if (json.mesh?.current) volumeMesh.value = mesh
+      if (json.results) {
+        const restored = restoreResult(opened, mesh)
+        result.value = markRaw(
+          updateSafety(
+            restored.result,
+            printDirection.value,
+            active.strengthXY,
+            active.strengthZ,
+            infill.value / 100,
+            active.infillExponent,
+          ),
+        )
+        buckling.value = restored.buckling && markRaw(restored.buckling)
+      }
+    }
+    const reached = result.value
+      ? 4
+      : volumeMesh.value
+        ? 3
+        : supports.value.length + loads.value.length + points.value.length
+          ? 2
+          : 0
+    step.value = [4, 3, 2].find((i) => i <= reached && canGo(i)) ?? reached
   }
 
   async function exportStudy() {
-    if (!part.value || !result.value) return null
+    if (!part.value) return null
+    const mesh = result.value?.mesh ?? volumeMesh.value
     return writeStudy({
       json: {
         formatVersion: FORMAT_VERSION,
@@ -1479,14 +1499,14 @@ export const useProjectStore = defineStore('project', () => {
           plasticity: plasticity.value,
           buckling: bucklingEnabled.value,
         },
-        mesh: {
-          passes: result.value.mesh.passes,
-          warnings: result.value.mesh.warnings,
-          wallVolume: result.value.mesh.wallVolume,
-          coreVolume: result.value.mesh.coreVolume,
-          current: volumeMesh.value === result.value.mesh,
+        mesh: mesh && {
+          passes: mesh.passes,
+          warnings: mesh.warnings,
+          wallVolume: mesh.wallVolume,
+          coreVolume: mesh.coreVolume,
+          current: volumeMesh.value === mesh,
         },
-        results: {
+        results: result.value && {
           minSafetyFactor: result.value.minSafetyFactor,
           minSafetyFactorAt: result.value.minSafetyFactorAt,
           weakestCause: result.value.weakestCause,
@@ -1508,6 +1528,7 @@ export const useProjectStore = defineStore('project', () => {
       stl: part.value.bytes,
       part: part.value.mesh,
       scale: UNITS[unit.value],
+      mesh,
       result: result.value,
       buckling: buckling.value,
     })
@@ -2017,6 +2038,79 @@ export const useProjectStore = defineStore('project', () => {
     if (step.value > 2 && current.some((check) => !check.ok)) step.value = 2
   })
 
+  /** Opens the saved current study, then starts the autosave. A record that cannot be opened is deleted. */
+  async function restoreStudy() {
+    try {
+      const bytes = await loadStudy()
+      if (!bytes) return
+      const opened = await readStudy(bytes, UNITS).catch(() => null)
+      if (opened) await importBytes(opened.json.part.name, opened.stl, opened)
+      if (opened && !error.value) return
+      error.value = ''
+      part.value = null
+      await removeStudy()
+    } catch (e) {
+      console.error('The saved study cannot be opened', e)
+    } finally {
+      autosaving = true
+    }
+  }
+
+  let autosaving = false
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+  let saveNow = false
+  let saveFailed = false
+  const busy = computed(
+    () => meshing.value || solve.running || bucklingCheck.running || simplifying.value,
+  )
+  function autosave(now = false) {
+    if (!autosaving || (saveNow && !now)) return
+    saveNow = now
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(
+      async () => {
+        saveNow = false
+        if (busy.value || importing) return
+        try {
+          const bytes = await exportStudy()
+          if (bytes) await saveStudy(bytes)
+        } catch (e) {
+          if (!saveFailed) console.error('The study cannot be saved', e)
+          saveFailed = true
+        }
+      },
+      now ? 0 : 1000,
+    )
+  }
+  watch(
+    [
+      unit,
+      simplify,
+      simplifyT,
+      rotation,
+      printRotation,
+      printFace,
+      filament,
+      active,
+      infill,
+      walls,
+      lineWidth,
+      followCurvature,
+      points,
+      supports,
+      loads,
+      selfWeight,
+      largeRotation,
+      largeStrain,
+      plasticity,
+      bucklingEnabled,
+      study,
+    ],
+    () => autosave(),
+    { deep: true },
+  )
+  watch(busy, (running) => running || autosave(true))
+
   return {
     step,
     part,
@@ -2095,6 +2189,7 @@ export const useProjectStore = defineStore('project', () => {
     importBytes,
     importFile,
     exportStudy,
+    restoreStudy,
     applySimplify,
     generateMesh,
     turn,

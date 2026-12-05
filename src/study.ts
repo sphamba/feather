@@ -56,10 +56,12 @@ export interface StudyJson {
     plasticity: boolean
     buckling: boolean
   }
-  mesh: Pick<GeneratedMesh, 'passes' | 'warnings' | 'wallVolume' | 'coreVolume'> & {
-    current: boolean
-  }
-  results: ResultScalars
+  mesh:
+    | (Pick<GeneratedMesh, 'passes' | 'warnings' | 'wallVolume' | 'coreVolume'> & {
+        current: boolean
+      })
+    | null
+  results: ResultScalars | null
   buckling: { factors: Float64Array } | null
   convergence: StudyEntry[]
 }
@@ -69,7 +71,9 @@ export interface SavedStudy {
   stl: Uint8Array
   part: PartMesh
   scale: number
-  result: Result
+  /** The result mesh, else the current mesh. */
+  mesh: GeneratedMesh | null
+  result: Result | null
   buckling: BucklingData | null
 }
 
@@ -77,7 +81,7 @@ export interface OpenedStudy {
   json: StudyJson
   stl: Uint8Array
   part: StoredPart
-  mesh: StoredMesh
+  mesh: StoredMesh | null
   points: Record<string, VtkArray>
   scale: number
 }
@@ -174,26 +178,33 @@ ${await cells(
 `
 }
 
-export async function writeStudy(study: SavedStudy): Promise<Uint8Array> {
-  const { result, scale, buckling } = study
-  const { mesh, surfaceNodes } = result
-  const count = result.nodePositions.length / 3
-  const points = [
-    await dataArray(
-      'surface_von_mises',
-      'Float32',
-      1,
-      scatter(result.fields.stress, surfaceNodes, count, 1),
-    ),
-    await dataArray('node_tag', 'UInt32', 2, mesh.nodeTags),
-  ]
-  const optional: [string, Float32Array | undefined, number][] = [
-    ['core_stress', result.coreStressComponents && toVtkStress(result.coreStressComponents), 6],
-    ['deformation_gradient', result.deformationGradients, 9],
-    ['core_deformation_gradient', result.coreDeformationGradients, 9],
-  ]
-  for (const [name, data, size] of optional)
-    if (data?.length === count * size) points.push(await dataArray(name, 'Float32', size, data))
+/** The mesh and the result fields. With no result, the mesh only. */
+async function studyVtu(
+  mesh: GeneratedMesh,
+  result: Result | null,
+  buckling: BucklingData | null,
+  scale: number,
+) {
+  const count = mesh.nodeCount
+  const surfaceNodes = mesh.surfaceNodes
+  const points = [await dataArray('node_tag', 'UInt32', 2, mesh.nodeTags)]
+  if (result) {
+    points.push(
+      await dataArray(
+        'surface_von_mises',
+        'Float32',
+        1,
+        scatter(result.fields.stress, surfaceNodes, count, 1),
+      ),
+    )
+    const optional: [string, Float32Array | undefined, number][] = [
+      ['core_stress', result.coreStressComponents && toVtkStress(result.coreStressComponents), 6],
+      ['deformation_gradient', result.deformationGradients, 9],
+      ['core_deformation_gradient', result.coreDeformationGradients, 9],
+    ]
+    for (const [name, data, size] of optional)
+      if (data?.length === count * size) points.push(await dataArray(name, 'Float32', size, data))
+  }
   const surface = surfaceNodes.length * 3
   const modes = buckling?.modes ?? new Float32Array()
   for (let mode = 0; mode < modes.length / surface; mode++)
@@ -213,6 +224,11 @@ export async function writeStudy(study: SavedStudy): Promise<Uint8Array> {
       1,
       mesh.boundaryFaceIds.filter((_, i) => i % 4 === 0),
     ))
+  return resultVtu(result ?? { mesh, nodePositions: mesh.linePositions }, scale, points, fieldData)
+}
+
+export async function writeStudy(study: SavedStudy): Promise<Uint8Array> {
+  const { mesh, result, scale, buckling } = study
   const json = JSON.stringify(
     study.json,
     (_, value) =>
@@ -228,7 +244,9 @@ export async function writeStudy(study: SavedStudy): Promise<Uint8Array> {
     'study.json': encoder.encode(json),
     'part.stl': study.stl,
     'part.vtp': encoder.encode(await partVtp(study.part, scale)),
-    'results.vtu': encoder.encode(await resultVtu(result, scale, points, fieldData)),
+    ...(mesh && {
+      'results.vtu': encoder.encode(await studyVtu(mesh, result, buckling, scale)),
+    }),
   })
 }
 
@@ -264,8 +282,9 @@ export async function readStudy(
   const valid =
     typeof json.part.name === 'string' &&
     scale !== undefined &&
-    typeof json.mesh?.passes === 'number' &&
+    (json.mesh === null || typeof json.mesh?.passes === 'number') &&
     typeof json.results === 'object' &&
+    (json.mesh !== null || json.results === null) &&
     [json.points, json.supports, json.loads, json.convergence].every(Array.isArray) &&
     [...json.supports, ...json.loads].every((item) => Array.isArray(item?.target?.ids))
   const invalid = 'the study is not valid'
@@ -273,7 +292,6 @@ export async function readStudy(
   const stl = entries['part.stl']
   if (!stl) throw new Error('the study has no part.stl')
   const vtp = await readVtk(text('part.vtp')).catch(() => ({}) as never)
-  const vtu = await readVtk(text('results.vtu')).catch(() => ({}) as never)
   const required = (section: Record<string, unknown> | undefined, name: string) => {
     const data = section?.[name]
     if (!data) throw new Error(invalid)
@@ -293,6 +311,8 @@ export async function readStudy(
     edgeOffsets: Uint32Array.from(lineOffsets, (_, i) => (i ? lineOffsets[i - 1]! : 0)),
     corners: Uint32Array.from(verts),
   }
+  if (!json.mesh) return { json, stl, part, mesh: null, points: {}, scale }
+  const vtu = await readVtk(text('results.vtu')).catch(() => ({}) as never)
   const connectivity = required(vtu.Cells, 'connectivity') as Int32Array
   const offsets = required(vtu.Cells, 'offsets') as Int32Array
   const types = required(vtu.Cells, 'types') as Uint8Array
@@ -308,8 +328,8 @@ export async function readStudy(
   })
   const field = required(vtu, 'FieldData') as Record<string, Uint32Array>
   const positions = required(vtu.Points, 'Points') as Float32Array
-  for (const name of ['displacement', 'stress', 'region', 'surface_von_mises', 'node_tag'])
-    required(vtu.PointData, name)
+  const arrays = json.results ? ['displacement', 'stress', 'region', 'surface_von_mises'] : []
+  for (const name of [...arrays, 'node_tag']) required(vtu.PointData, name)
   if (Object.values(vtu.PointData!).some((data) => data.length % (positions.length / 3)))
     throw new Error(invalid)
   const mesh: StoredMesh = {
@@ -328,7 +348,8 @@ export async function readStudy(
 
 /** The solve result and the buckling result of an opened study, on the restored mesh. */
 export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
-  const { json, points, scale } = study
+  const { points, scale } = study
+  const json = study.json as StudyJson & { results: ResultScalars }
   const nodes = mesh.surfaceNodes
   const count = mesh.nodeCount
   const array = (name: string) => points[name] as Float32Array | undefined
