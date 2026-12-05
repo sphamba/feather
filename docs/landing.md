@@ -2,13 +2,13 @@
 
 The start page is the first page of the app when no study is open. It shows the drop zone, the studies in the browser and the features of FEAther.
 
-The visual specification is the static design in `design/landing/`:
+The start page is made of these files:
 
-- `a-workbench.html` and `features.css`: layout, text, colours and responsive rules (desktop and mobile at 960 px).
-- `parts/bracket-grey.svg`: the part in the drop zone.
-- `src/assets/landing/bracket-results.webp`, `bracket-mesh.webp` and `bracket-loads.webp`: the three images of the features scene. They are captures of the app viewer with the same crop.
+- `src/components/StartPage.vue`: header, hero, drop zone and studies panel. `StudyRow.vue` is one row of the panel.
+- `src/components/FeaturesSection.vue`: the features section, with the refine demo and the chart.
+- `src/assets/landing/`: the part in the drop zone (`bracket-grey.svg`) and the three images of the features scene (`bracket-results.webp`, `bracket-mesh.webp` and `bracket-loads.webp`). The images are captures of the app viewer with the same crop.
 
-Use the text of the design as it is. Use only the app tokens and fonts in `src/styles.css`.
+The layout changes for mobile at 960 px. Use only the app tokens and fonts in `src/styles.css`.
 
 ## 1. Start page and workbench
 
