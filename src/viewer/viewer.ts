@@ -2,6 +2,7 @@ import type { BucklingData } from '@/core'
 import { bounds, faceAreas, type GeneratedMesh, type PartMesh } from '@/mesh'
 import {
   identityRotation,
+  interpolateRotation,
   partToUsage,
   usageBounds,
   usageToPart,
@@ -16,7 +17,7 @@ import {
   type Support,
   type Unit,
 } from '@/stores/project'
-import { Camera } from './camera'
+import { Camera, tweenView, viewOf, type View } from './camera'
 import {
   resultColorMap,
   stressValues,
@@ -258,7 +259,11 @@ function plateGeometry(size: number) {
   }
 }
 
-export function modelView(view: Float32Array, rotation: Rotation): Float32Array {
+export function modelView(
+  view: Float32Array,
+  rotation: Rotation,
+  offset = [0, 0, 0],
+): Float32Array {
   const result = new Float32Array(16)
   for (let column = 0; column < 3; column++)
     for (let row = 0; row < 4; row++)
@@ -266,7 +271,11 @@ export function modelView(view: Float32Array, rotation: Rotation): Float32Array 
         view[row]! * rotation[column]! +
         view[4 + row]! * rotation[3 + column]! +
         view[8 + row]! * rotation[6 + column]!
-  result.set(view.subarray(12), 12)
+  for (let row = 0; row < 4; row++)
+    result[12 + row] = offset.reduce(
+      (sum, value, axis) => sum + view[axis * 4 + row]! * value,
+      view[12 + row]!,
+    )
   return result
 }
 
@@ -372,7 +381,14 @@ export class Viewer {
   private showEdges = true
   private picking = false
   private anchor: number[] | null = null
-  private turn?: { from: number[]; to: number[]; start: number }
+  private turn?: {
+    start: number
+    duration: number
+    view?: [View, View]
+    rotation: Rotation
+    pivot: Vector3
+    center: number[]
+  }
   private labelAnchors?: { id: number; point: number[] }[]
   private surfaceCenter?: number[]
   private hidden = new Map<number, boolean>()
@@ -969,7 +985,7 @@ export class Viewer {
     const length = Math.hypot(...normal)
     if (!length) return
     const camera = this.camera
-    const { yaw, pitch, target } = camera
+    const { yaw, pitch } = camera
     const { clientWidth: w, clientHeight: h } = this.canvas
     const area = free ?? { x: 0, y: 0, w, h }
     const shown = camera.project(center, w, h)
@@ -1001,28 +1017,57 @@ export class Viewer {
         Math.min(89 * DEG, Math.asin(Math.max(-1, Math.min(1, view[2]!)))),
       )
     }
-    Object.assign(camera, { yaw: newYaw, pitch: newPitch, target: center })
-    camera.pan(((area.x + area.w / 2) * 2) / w - 1, 1 - ((area.y + area.h / 2) * 2) / h)
-    this.turn = {
-      from: [yaw, pitch, ...target],
-      to: [newYaw, newPitch, ...camera.target],
-      start: performance.now(),
-    }
-    Object.assign(camera, { yaw, pitch, target })
+    this.animate(() => {
+      Object.assign(camera, { yaw: newYaw, pitch: newPitch, target: center })
+      camera.pan(((area.x + area.w / 2) * 2) / w - 1, 1 - ((area.y + area.h / 2) * 2) / h)
+    }, 400)
+  }
+
+  /** Applies the final view and part rotation at once, then draws a short tween to them from the shown state. */
+  private animate(apply: () => void, duration = 250) {
+    const view = viewOf(this.camera)
+    const [rotation, offset] = this.shownModel()
+    const [lo, hi] = this.partMesh
+      ? bounds(this.partMesh.positions)
+      : [
+          [0, 0, 0],
+          [0, 0, 0],
+        ]
+    const pivot = lo.map((value, axis) => (value + hi[axis]!) / 2) as Vector3
+    const center = partToUsage(pivot, rotation).map((value, axis) => value + offset[axis]!)
+    apply()
+    const to = viewOf(this.camera)
+    this.turn = { start: performance.now(), duration, view: [view, to], rotation, pivot, center }
     this.request()
   }
 
+  private turnProgress() {
+    if (!this.turn || this.reducedMotion.matches) return 1
+    const t = Math.min(1, (performance.now() - this.turn.start) / this.turn.duration)
+    return t * t * (3 - 2 * t)
+  }
+
+  /** The shown part rotation and usage offset: the part turns about its box center, which moves on a line. */
+  private shownModel(k = this.turnProgress()): [Rotation, number[]] {
+    const turn = this.turn
+    if (!turn || k >= 1) return [this.rotation, [0, 0, 0]]
+    const rotation = interpolateRotation(turn.rotation, this.rotation, k)
+    const end = partToUsage(turn.pivot, this.rotation)
+    const now = partToUsage(turn.pivot, rotation)
+    return [
+      rotation,
+      turn.center.map((value, axis) => value + (end[axis]! - value) * k - now[axis]!),
+    ]
+  }
+
   private stepTurn() {
-    if (!this.turn) return
-    const { from, to, start } = this.turn
-    const t = this.reducedMotion.matches ? 1 : Math.min(1, (performance.now() - start) / 400)
-    const k = t * t * (3 - 2 * t)
-    const [yaw, pitch, ...target] = from.map((value, i) => value + (to[i]! - value) * k)
-    this.camera.yaw = yaw!
-    this.camera.pitch = pitch!
-    this.camera.target = target
-    if (t < 1) this.request()
+    const k = this.turnProgress()
+    const model = this.shownModel(k)
+    if (!this.turn) return model
+    if (this.turn.view) Object.assign(this.camera, tweenView(...this.turn.view, k))
+    if (k < 1) this.request()
     else this.turn = undefined
+    return model
   }
 
   showWeakPoint(point: [number, number, number]) {
@@ -1141,14 +1186,22 @@ export class Viewer {
     this.updateEntityState()
   }
 
-  setRotation(rotation: Rotation) {
+  /** With `animate`, the part and the camera fit turn to the new rotation in a short tween. */
+  setRotation(rotation: Rotation, animate = false) {
     if (this.options.plate) return
     const changed = this.rotation.some((value, axis) => value !== rotation[axis])
-    this.rotation = [...rotation] as Rotation
     if (changed) {
-      if (this.partMesh) this.partBox = usageBounds(this.partMesh.positions, this.rotation)
+      const update = () => {
+        this.rotation = [...rotation] as Rotation
+        if (this.partMesh) this.partBox = usageBounds(this.partMesh.positions, this.rotation)
+        this.setBox(false, true)
+      }
+      if (animate) this.animate(update)
+      else {
+        this.turn = undefined
+        update()
+      }
       this.surfaceCenter = undefined
-      this.setBox(false, true)
       if (this.slice) {
         this.slice.rotation = [...rotation] as Rotation
         this.sliceStale = true
@@ -1299,14 +1352,20 @@ export class Viewer {
     return motionView(partView, mode, center, reach ? (0.1 * diagonal * phase) / reach : 0)
   }
 
-  setSupportsAndLoads(supports: Support[], loads: Load[], rotation: Rotation, unit: Unit) {
+  setSupportsAndLoads(
+    supports: Support[],
+    loads: Load[],
+    rotation: Rotation,
+    unit: Unit,
+    animate = false,
+  ) {
     this.supports = supports
     this.loads = loads
     this.labelAnchors = undefined
     this.hiddenAt = -Infinity
     this.unit = unit
     this.appliedZones = undefined
-    this.setRotation(rotation)
+    this.setRotation(rotation, animate)
     this.updateEntityState()
     this.updateLoadRegion()
     this.request()
@@ -1324,14 +1383,16 @@ export class Viewer {
   private centerAt(x: number, y: number) {
     this.setHover(null)
     const point = this.surfacePoint(x, y)
-    if (!point) return this.fit(!this.options.plate)
-    this.camera.target = this.options.plate ? point : partToUsage(point as Vector3, this.rotation)
-    this.request()
+    this.animate(() => {
+      if (!point) return this.fit(!this.options.plate)
+      this.camera.target = this.options.plate ? point : partToUsage(point as Vector3, this.rotation)
+    })
   }
 
   private fit(preserveRotation = false) {
     const box = this.options.plate ? this.partBox : this.box
     if (!box) return
+    if (this.turn) this.turn.view = undefined
     this.camera.fit(...box, preserveRotation, this.options.plate ? this.box : undefined)
     if (this.options.plate) this.camera.dist *= 1.1
     this.symbolsStale = true
@@ -1686,7 +1747,7 @@ export class Viewer {
     gl.bindFramebuffer(GL.FRAMEBUFFER, null)
     gl.viewport(0, 0, w, h)
     gl.clearColor(0, 0, 0, 0)
-    this.stepTurn()
+    const [rotation, offset] = this.stepTurn()
     if (!mesh) {
       this.options.onHighlightMove?.(null)
       this.options.onOverlay?.(null)
@@ -1701,7 +1762,7 @@ export class Viewer {
     const [color, normal, depth, ao0, ao1] = targets.textures
     const [main, aoFbo0, aoFbo1, msaa] = targets.framebuffers
     const view = this.camera.view()
-    const partView = this.options.plate ? view : modelView(view, this.rotation)
+    const partView = this.options.plate ? view : modelView(view, rotation, offset)
     const [proj, invProj] = this.camera.projection()
     const radius = this.camera.radius * 0.15
     const lineWidth = (stacked.matches ? 2 : 4) * devicePixelRatio
@@ -2407,7 +2468,7 @@ export class Viewer {
       (e) => {
         e.preventDefault()
         this.setHover(null)
-        this.turn = undefined
+        if (this.turn) this.turn.view = undefined
         this.camera.zoom(
           Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015)),
           ...this.ndc(e.clientX, e.clientY),
@@ -2419,7 +2480,7 @@ export class Viewer {
     )
     on('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId)
-      this.turn = undefined
+      if (this.turn) this.turn.view = undefined
       this.pointerType = e.pointerType
       if (e.button === 0) {
         if (this.down) this.down.multiple = true

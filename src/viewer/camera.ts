@@ -3,6 +3,36 @@ const TAN = Math.tan((35 * DEG) / 2)
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
+export interface View {
+  yaw: number
+  pitch: number
+  dist: number
+  target: number[]
+  center: number[]
+}
+
+export const viewOf = ({ yaw, pitch, dist, target, center }: View): View => ({
+  yaw,
+  pitch,
+  dist,
+  target: [...target],
+  center: [...center],
+})
+
+/** The view at the fraction `k` from `from` to `to`, with the shortest yaw path. */
+export function tweenView(from: View, to: View, k: number): View {
+  if (k >= 1) return viewOf(to)
+  const lerp = (a: number, b: number) => a + (b - a) * k
+  const turn = to.yaw - from.yaw
+  return {
+    yaw: from.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * k,
+    pitch: lerp(from.pitch, to.pitch),
+    dist: lerp(from.dist, to.dist),
+    target: from.target.map((value, axis) => lerp(value, to.target[axis]!)),
+    center: from.center.map((value, axis) => lerp(value, to.center[axis]!)),
+  }
+}
+
 export class Camera {
   target = [0, 0, 0]
   center = [0, 0, 0]

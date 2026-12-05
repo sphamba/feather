@@ -263,13 +263,19 @@ function showWeakPoint() {
     viewer?.showWeakPoint(resultPoint(value, value.minSafetyFactorAt, value.minSafetyFactorNode))
 }
 
-function showSupportsAndLoads(v: Viewer | undefined, step: number) {
+let turned: unknown
+p.$onAction(({ name, after }) => {
+  if (name === 'turn') after(() => (turned = p.rotation))
+})
+
+function showSupportsAndLoads(v: Viewer | undefined, step: number, animate = false) {
   const show = step === 2 || step === 3
-  v?.setSupportsAndLoads(show ? p.supports : [], show ? p.loads : [], p.rotation, p.unit)
+  v?.setSupportsAndLoads(show ? p.supports : [], show ? p.loads : [], p.rotation, p.unit, animate)
 }
 
 function updateSupportsAndLoads() {
-  showSupportsAndLoads(viewer, p.step)
+  showSupportsAndLoads(viewer, p.step, turned === p.rotation)
+  turned = undefined
 }
 
 function updateHighlight() {

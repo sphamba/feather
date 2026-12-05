@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { PartMesh } from '@/mesh'
 import { axisRotation, identityRotation } from '@/orientation'
-import { Camera } from './camera'
+import { Camera, tweenView } from './camera'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -214,6 +214,7 @@ async function centeringViewer(plate: boolean) {
     camera,
     fit,
     options: { plate },
+    reducedMotion: { matches: false },
     rotation: axisRotation(2, 90),
     canvas: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) },
     partMesh: {
@@ -254,4 +255,79 @@ it('fits the view on a double click on the background or the print bed', async (
     expect(fit).toHaveBeenCalledExactlyOnceWith(!plate)
     expect(camera.target).toEqual(target)
   }
+})
+
+it('tweens the view on the shortest yaw path and ends on the target view', () => {
+  const from = { yaw: 3, pitch: 0.2, dist: 10, target: [0, 0, 0], center: [0, 0, 0] }
+  const to = { yaw: -3, pitch: 0.6, dist: 20, target: [4, 2, 0], center: [4, 2, 0] }
+
+  const half = tweenView(from, to, 0.5)
+
+  expect(half.yaw).toBeCloseTo(Math.PI)
+  expect([half.pitch, half.dist]).toEqual([0.4, 15])
+  expect(half.target).toEqual([2, 1, 0])
+  expect(half.center).toEqual([2, 1, 0])
+  expect(tweenView(from, to, 1)).toEqual(to)
+})
+
+it('moves the camera to the fit view of a double click in a short tween', async () => {
+  const { viewer, camera, fit } = await centeringViewer(true)
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0)
+  const start = { yaw: camera.yaw, dist: camera.dist, target: [...camera.target] }
+  fit.mockImplementation(() => Object.assign(camera, { yaw: 1, dist: 50, target: [1, 2, 3] }))
+  const turned = viewer as unknown as { stepTurn(): void; turn?: object }
+
+  viewer.centerAt(0, 0)
+  turned.stepTurn()
+  expect([camera.yaw, camera.dist, camera.target]).toEqual([start.yaw, start.dist, start.target])
+
+  now.mockReturnValue(250)
+  turned.stepTurn()
+  expect([camera.yaw, camera.dist, camera.target]).toEqual([1, 50, [1, 2, 3]])
+  expect(turned.turn).toBeUndefined()
+  now.mockRestore()
+})
+
+it('turns the part to a new rotation in a short tween with the final state at once', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer } = await import('./viewer')
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0)
+  const target = axisRotation(2, 90)
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    camera: new Camera(),
+    options: {},
+    rotation: identityRotation(),
+    reducedMotion: { matches: false },
+    partMesh: { positions: new Float32Array([0, 0, 0, 2, 1, 0]) },
+    setBox: vi.fn<() => void>(),
+    updateArrows: vi.fn<() => void>(),
+    request: vi.fn<() => void>(),
+  }) as unknown as {
+    setRotation(rotation: number[], animate: boolean): void
+    stepTurn(): [number[], number[]]
+    partBox: number[][]
+    rotation: number[]
+    turn?: object
+  }
+
+  viewer.setRotation(target, true)
+
+  expect(viewer.rotation).toEqual(target)
+  expect(viewer.partBox[0]![0]).toBeCloseTo(-1)
+  expect(viewer.stepTurn()[0]).toEqual(identityRotation())
+  now.mockReturnValue(125)
+  const [half, offset] = viewer.stepTurn()
+  expect(half[0]).toBeCloseTo(Math.SQRT1_2)
+  expect(half[3]).toBeCloseTo(Math.SQRT1_2)
+  const pivot = [1, 0.5, 0]
+  const shown = [0, 1, 2].map(
+    (row) =>
+      pivot.reduce((sum, value, axis) => sum + half[row * 3 + axis]! * value, 0) + offset[row]!,
+  )
+  shown.forEach((value, axis) => expect(value).toBeCloseTo([0.25, 0.75, 0][axis]!))
+  now.mockReturnValue(250)
+  expect(viewer.stepTurn()).toEqual([target, [0, 0, 0]])
+  expect(viewer.turn).toBeUndefined()
+  now.mockRestore()
 })
