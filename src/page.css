@@ -1,0 +1,44 @@
+@import './styles.css';
+
+@font-face {
+  font-family: 'Schibsted Grotesk';
+  src: url('./assets/fonts/schibsted-grotesk.woff2') format('woff2');
+  font-weight: 400 900;
+  font-display: swap;
+}
+main {
+  display: grid;
+  gap: 16px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 20px 24px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 40px;
+  color: inherit;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+}
+.brand img {
+  width: 24px;
+  height: 24px;
+}
+h1 {
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+p {
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 1.5;
+}
+p a {
+  color: var(--filament);
+  font-weight: 600;
+}

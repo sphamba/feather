@@ -65,6 +65,7 @@ function mountApp(mobile: boolean, setup?: (p: ReturnType<typeof useProjectStore
   const pinia = createPinia()
   setActivePinia(pinia)
   const p = useProjectStore()
+  Object.defineProperty(p, 'part', { configurable: true, value: { name: 'bracket.stl' } })
   setup?.(p)
   const host = document.body.appendChild(document.createElement('div'))
   const app = createApp(AppRoot)
@@ -354,4 +355,31 @@ it('shows the mobile status chip in step 2 and opens the drawer at Checks', asyn
   p.select({ type: 'face', id: 0 })
   await settle()
   expect(host.querySelector('.chip')).toBeNull()
+})
+
+it('shows the start page when no study is open', () => {
+  const { host } = mountApp(false, (p) => {
+    Object.defineProperty(p, 'part', { configurable: true, value: null })
+  })
+
+  expect(host.querySelector('main.shell')).toBeNull()
+  expect(host.querySelector('.hero h1')!.textContent).toBe(
+    'Finite Element Analysis in your browser, lightweight and free',
+  )
+  expect(host.querySelector('.empty strong')!.textContent).toBe('No studies yet')
+})
+
+it('goes back to the start page from the brand and keeps the study', async () => {
+  const { p, host } = mountApp(false)
+  const deleteStudy = vi.spyOn(p, 'deleteStudy')
+
+  host.querySelector<HTMLAnchorElement>('.brand')!.click()
+  await settle()
+  expect(host.querySelector('main.shell')).toBeNull()
+  expect(host.querySelector('.study .name')!.textContent).toBe('bracket')
+
+  host.querySelector<HTMLButtonElement>('.study .name')!.click()
+  await settle()
+  expect(host.querySelector('main.shell')).not.toBeNull()
+  expect(deleteStudy).not.toHaveBeenCalled()
 })

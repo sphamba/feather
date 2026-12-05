@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { download, downloadStudy } from '@/files'
 import { fmt, plural, UNITS, useProjectStore } from '@/stores/project'
 import { resultVtu } from '@/vtu'
 import ConvergenceChart from '../ConvergenceChart.vue'
@@ -57,23 +58,10 @@ const needsLargeRotation = computed(() => {
   return maximum > Math.PI / 36
 })
 
-function download(data: BlobPart, type: string, extension: string) {
-  const link = document.createElement('a')
-  link.href = URL.createObjectURL(new Blob([data], { type }))
-  link.download = `${p.part!.name.replace(/\.stl$/i, '')}.${extension}`
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href))
-}
-
 async function exportVtu() {
   const { result, part } = p
   if (!result || !part) return
-  download(await resultVtu(result, UNITS[p.unit]), 'application/xml', 'vtu')
-}
-
-async function exportStudy() {
-  const bytes = await p.exportStudy()
-  if (bytes) download(bytes as Uint8Array<ArrayBuffer>, 'application/zip', 'fea')
+  download(part.name, await resultVtu(result, UNITS[p.unit]), 'application/xml', 'vtu')
 }
 
 const buckling = computed(() => p.buckling)
@@ -319,7 +307,7 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
         class="btn ghost small"
         type="button"
         :disabled="p.solve.running"
-        @click="exportStudy"
+        @click="downloadStudy(p)"
       >
         Export FEAther study
       </button>

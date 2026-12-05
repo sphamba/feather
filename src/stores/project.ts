@@ -1343,6 +1343,7 @@ export const useProjectStore = defineStore('project', () => {
 
   async function importBytes(name: string, bytes: Uint8Array, opened?: OpenedStudy) {
     if (
+      part.value &&
       [1, 2, 3, 4].some((i) => stepState(i) === 'done') &&
       !(await askConfirm({
         title: 'Replace current part',
@@ -2062,13 +2063,18 @@ export const useProjectStore = defineStore('project', () => {
       if (opened) await importBytes(opened.json.part.name, opened.stl, opened)
       if (opened && !error.value) return
       error.value = ''
-      part.value = null
-      await removeStudy()
+      await deleteStudy()
     } catch (e) {
       console.error('The saved study cannot be opened', e)
     } finally {
       autosaving = true
     }
+  }
+
+  /** Closes the current study and deletes it from the browser. */
+  async function deleteStudy() {
+    part.value = null
+    await removeStudy()
   }
 
   let autosaving = false
@@ -2205,6 +2211,7 @@ export const useProjectStore = defineStore('project', () => {
     importFile,
     exportStudy,
     restoreStudy,
+    deleteStudy,
     applySimplify,
     generateMesh,
     turn,

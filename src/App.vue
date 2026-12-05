@@ -2,11 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { fmt, useProjectStore } from '@/stores/project'
 import AppDialog from './components/AppDialog.vue'
+import StartPage from './components/StartPage.vue'
 import StepTimeline from './components/StepTimeline.vue'
 import StepSection from './components/StepSection.vue'
 import ViewPort from './components/ViewPort.vue'
 
 const p = useProjectStore()
+const base = import.meta.env.BASE_URL
+const home = ref(false)
 const PEEK_HEIGHT = 114
 const media = window.matchMedia('(max-width: 959.98px)')
 const mobile = ref(media.matches)
@@ -159,6 +162,12 @@ function onDrawerKeydown(event: KeyboardEvent) {
   }
 }
 
+watch(
+  () => p.part,
+  (part) => {
+    if (part) home.value = false
+  },
+)
 watch(picking, async (active) => {
   if (!active || !mobile.value) return
   open.value = false
@@ -184,9 +193,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="shell">
+  <StartPage v-if="home || !p.part" @open="home = false" />
+  <main v-else class="shell">
     <ViewPort class="view" :inert="modal ? true : undefined" />
-    <div class="brand" :inert="modal ? true : undefined">
+    <a
+      class="brand"
+      :href="base"
+      title="Start page"
+      :inert="modal ? true : undefined"
+      @click.prevent="home = true"
+    >
       <svg viewBox="-3.5 5 104 104" aria-hidden="true">
         <defs>
           <clipPath id="feather-logo-clip">
@@ -217,7 +233,7 @@ onBeforeUnmount(() => {
         />
       </svg>
       <h1>FEAther</h1>
-    </div>
+    </a>
     <button v-if="chip" type="button" class="chip" :class="{ fail: problems }" @click="showChecks">
       <template v-if="problems">
         {{ problems === 1 ? '1 problem stops' : `${problems} problems stop` }} Solve
@@ -291,7 +307,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  pointer-events: none;
+  color: inherit;
+  text-decoration: none;
 }
 .brand svg {
   width: 24px;

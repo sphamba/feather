@@ -1,0 +1,431 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { askConfirm } from '@/dialog'
+import { downloadStudy, openExample, pickFile, useOnline } from '@/files'
+import { fmt, plural, useProjectStore } from '@/stores/project'
+import logo from '@/assets/logo.svg'
+import part from '@/assets/landing/bracket-grey.svg'
+import FeaturesSection from './FeaturesSection.vue'
+import StudyRow from './StudyRow.vue'
+
+const emit = defineEmits<{ open: [] }>()
+const p = useProjectStore()
+const online = useOnline()
+const over = ref(false)
+let depth = 0
+
+const name = computed(() => p.part?.name.replace(/\.stl$/i, '') ?? '')
+const loads = computed(() =>
+  p.loads.length || p.selfWeight ? `${fmt(Math.hypot(...p.totalLoad))} N` : 'No load',
+)
+
+function dragEnter() {
+  depth++
+  over.value = true
+}
+function dragLeave() {
+  if (--depth <= 0) {
+    depth = 0
+    over.value = false
+  }
+}
+function drop(e: DragEvent) {
+  depth = 0
+  over.value = false
+  const file = e.dataTransfer?.files[0]
+  if (file) void p.importFile(file)
+}
+
+async function remove() {
+  if (
+    await askConfirm({
+      title: `Delete ${name.value}?`,
+      text: 'FEAther removes the study from this browser. To keep a copy, download the .fea file first.',
+      confirm: 'Delete',
+      danger: true,
+    })
+  )
+    await p.deleteStudy()
+}
+</script>
+
+<template>
+  <div
+    class="page"
+    @dragenter.prevent="dragEnter"
+    @dragleave="dragLeave"
+    @dragover.prevent
+    @drop.prevent="drop"
+  >
+    <header class="top">
+      <nav>
+        <a href="#features">Features</a>
+        <a href="https://github.com/sphamba/feather"
+          ><svg viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"
+            /></svg
+          >Source code</a
+        >
+      </nav>
+    </header>
+
+    <div class="hero">
+      <div class="brand"><img :src="logo" alt="" />FEAther</div>
+      <h1>Finite Element Analysis in your browser, lightweight and free</h1>
+    </div>
+
+    <main class="start">
+      <section class="drop" :class="{ over }" aria-labelledby="drop-title">
+        <div class="drop-inner">
+          <img class="ghost-part" :src="part" alt="" />
+          <h2 id="drop-title">
+            <span v-if="over">Release to open the part</span>
+            <template v-else
+              ><span class="idle">Drop an STL file here</span
+              ><span class="mobile">Start a new study</span></template
+            >
+          </h2>
+          <p class="idle">Or select a file on this computer.</p>
+          <div class="actions">
+            <label class="btn go">
+              Select STL file
+              <input type="file" accept=".stl,.fea" class="sr-only" @change="pickFile(p, $event)" />
+            </label>
+            <button v-if="online" class="btn ghost" type="button" @click="openExample(p)">
+              Try an example
+            </button>
+          </div>
+          <p v-if="p.error" class="error" role="alert">{{ p.error }}</p>
+        </div>
+        <span class="hint">STL in mm, cm, m or inches</span>
+      </section>
+
+      <section class="studies" aria-labelledby="studies-title">
+        <header>
+          <h2 id="studies-title">Your studies<small v-if="p.part">1</small></h2>
+        </header>
+        <ul v-if="p.part" class="list">
+          <StudyRow
+            :name="name"
+            :meta="`${p.filament} · ${p.walls} walls, ${p.infill} % infill`"
+            :supports="plural(p.supports.length, 'support')"
+            :loads="loads"
+            :safety="p.result?.minSafetyFactor ?? null"
+            @open="emit('open')"
+            @download="downloadStudy(p)"
+            @delete="remove"
+          />
+        </ul>
+        <div v-else class="empty">
+          <strong>No studies yet</strong>
+          <p>Use the "Open .fea file" button below to load an existing study from your device.</p>
+        </div>
+        <footer>
+          <span>Saved in this browser only</span>
+          <label class="btn ghost small">
+            Open .fea file
+            <input type="file" accept=".fea" class="sr-only" @change="pickFile(p, $event)" />
+          </label>
+        </footer>
+      </section>
+    </main>
+
+    <FeaturesSection />
+
+    <footer class="foot">
+      <span>FEAther, finite element analysis for 3D printed parts</span><span>Open source</span>
+    </footer>
+  </div>
+</template>
+
+<style scoped>
+.page {
+  min-height: 100dvh;
+}
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 20px 24px;
+}
+.top nav {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  font-size: 14px;
+}
+.top nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  text-decoration: none;
+}
+.top nav a:hover {
+  color: var(--ink);
+}
+.top nav svg {
+  width: 16px;
+  height: 16px;
+}
+.hero {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  max-width: 1360px;
+  margin: 8px auto 40px;
+  padding: 0 24px;
+  text-align: center;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 76px;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+.brand img {
+  width: 72px;
+  height: 72px;
+}
+.hero h1 {
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--muted);
+  letter-spacing: -0.01em;
+}
+.start {
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  gap: 20px;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+.drop {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 32px 28px 72px;
+  text-align: center;
+  border: 1.5px dashed #b9c2cc;
+  border-radius: 16px;
+  background-color: var(--paper);
+  background-image: radial-gradient(#cfd6dd 1px, transparent 1px);
+  background-size: 18px 18px;
+  transition:
+    transform 160ms ease-out,
+    background-color 160ms,
+    border-color 160ms;
+}
+.drop.over {
+  border-style: solid;
+  border-color: var(--filament);
+  background-color: var(--filament-tint);
+  background-image: radial-gradient(#b7c3f5 1px, transparent 1px);
+  transform: scale(1.015);
+  outline: 4px solid var(--filament-tint);
+}
+.drop.over h2 {
+  color: var(--filament-dark);
+}
+.drop.over p.idle,
+.mobile {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .drop {
+    transition: none;
+  }
+  .drop.over {
+    transform: none;
+  }
+}
+.drop-inner {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  width: 100%;
+}
+.drop h2 {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.drop p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  max-width: 30ch;
+}
+.drop .error {
+  color: var(--fail);
+}
+.actions {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+}
+.actions .btn {
+  display: flex;
+  justify-content: center;
+  font-size: 15px;
+}
+label.btn {
+  cursor: pointer;
+}
+label.btn:focus-within {
+  outline: 2px solid var(--filament);
+  outline-offset: 2px;
+}
+.ghost-part {
+  width: 104px;
+  height: 120px;
+}
+.hint {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.studies {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.studies header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 20px 20px 12px;
+}
+.studies h2 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.studies h2 small {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 15px;
+  margin-left: 6px;
+}
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+}
+.empty {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 40px;
+  text-align: center;
+  color: var(--muted);
+}
+.empty p {
+  max-width: 34ch;
+  line-height: 1.5;
+}
+.empty strong {
+  color: var(--ink);
+  font-size: 17px;
+}
+.studies footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--soft);
+  background: #fafbfc;
+  font-size: 13px;
+  color: var(--muted);
+}
+.studies footer .btn {
+  color: var(--ink);
+}
+.foot {
+  display: flex;
+  justify-content: space-between;
+  max-width: 1360px;
+  margin: 64px auto 0;
+  padding: 24px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 959.98px) {
+  .top {
+    padding: 14px 16px;
+  }
+  .top nav a {
+    display: none;
+  }
+  .hero {
+    margin: 0 0 24px;
+    padding: 0 16px;
+    gap: 10px;
+  }
+  .brand {
+    font-size: 48px;
+    gap: 10px;
+  }
+  .brand img {
+    width: 44px;
+    height: 44px;
+  }
+  .hero h1 {
+    font-size: 18px;
+    max-width: 24ch;
+  }
+  .idle {
+    display: none;
+  }
+  .mobile {
+    display: inline;
+  }
+  .start {
+    grid-template-columns: 1fr;
+    padding: 0 12px;
+    gap: 14px;
+  }
+  .drop {
+    padding: 24px 20px;
+  }
+  .ghost-part,
+  .hint {
+    display: none;
+  }
+  .actions .btn {
+    padding: 13px 16px;
+  }
+  .studies header {
+    padding: 16px 14px 10px;
+  }
+  .studies footer {
+    padding: 12px 14px;
+    flex-wrap: wrap;
+  }
+  .foot {
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 24px;
+    padding: 20px 16px;
+  }
+}
+</style>

@@ -47,6 +47,11 @@ export default defineConfig({
       ),
     },
   },
+  build: {
+    rolldownOptions: {
+      input: ['index.html', 'validation_report.html', 'fea_format_specification.html'],
+    },
+  },
   server: { host: '0.0.0.0', headers: isolationHeaders },
   preview: { headers: isolationHeaders },
   worker: { format: 'es' },

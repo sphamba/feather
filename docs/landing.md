@@ -6,7 +6,7 @@ The visual specification is the static design in `design/landing/`:
 
 - `a-workbench.html` and `features.css`: layout, text, colours and responsive rules (desktop and mobile at 960 px).
 - `parts/bracket-grey.svg`: the part in the drop zone.
-- `parts/bracket-results.png`, `parts/bracket-mesh.png`, `parts/bracket-loads.png`: the three images of the features scene. They are captures of the app viewer with the same crop.
+- `src/assets/landing/bracket-results.webp`, `bracket-mesh.webp` and `bracket-loads.webp`: the three images of the features scene. They are captures of the app viewer with the same crop.
 
 Use the text of the design as it is. Use only the app tokens and fonts in `src/styles.css`.
 
@@ -50,5 +50,5 @@ Use the text of the design as it is. Use only the app tokens and fonts in `src/s
 
 ## Waves
 
-- [ ] L1: sections 1 to 4. The studies panel shows the current study as its only row (open, download, delete).
+- [x] L1: sections 1 to 4. The studies panel shows the current study as its only row (open, download, delete).
 - [ ] L2: section 5.

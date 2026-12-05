@@ -12,6 +12,8 @@ it('precaches the app and both WebAssembly packages but not the examples', async
   const files: string[] = JSON.parse(String(sw.source).match(/const FILES = (\[.*\])/)![1]!)
 
   expect(files).toContain('index.html')
+  expect(files).toContain('validation_report.html')
+  expect(files).toContain('fea_format_specification.html')
   expect(files).toContain('manifest.webmanifest')
   expect(files.filter((f) => f.endsWith('.wasm'))).toHaveLength(2)
   expect(files.some((f) => f.includes('workerHelpers'))).toBe(true)

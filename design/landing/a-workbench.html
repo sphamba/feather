@@ -1225,7 +1225,7 @@
           <div class="part" style="aspect-ratio: 0.8576">
             <img
               id="view"
-              src="parts/bracket-results.png"
+              src="../../src/assets/landing/bracket-results.webp"
               alt="Bracket coloured by von Mises stress, deformed 5 times, with the weak point"
             />
           </div>
@@ -1519,14 +1519,14 @@
           prog.hidden = false
           for (const [text, img, from, to] of steps) {
             label.textContent = text
-            view.src = `parts/bracket-${img}.png`
+            view.src = `../../src/assets/landing/bracket-${img}.webp`
             for (let v = from; v <= to; v += 5) {
               bar.style.setProperty('--v', v + '%')
               bar.setAttribute('aria-valuenow', v)
               await new Promise((r) => setTimeout(r, 140))
             }
           }
-          view.src = 'parts/bracket-results.png'
+          view.src = '../../src/assets/landing/bracket-results.webp'
           prog.hidden = true
           btn.disabled = false
         })

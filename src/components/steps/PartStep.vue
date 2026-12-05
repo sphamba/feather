@@ -1,31 +1,12 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { openExample, pickFile, useOnline } from '@/files'
 import { fmt, plural, UNITS, useProjectStore, type Unit } from '@/stores/project'
 import SegmentedControl from '../SegmentedControl.vue'
 import TurnControls from '../TurnControls.vue'
-import bracketUrl from '../../../assets/bracket.stl?url'
 
 const p = useProjectStore()
 const units = Object.keys(UNITS).map((u) => [u as Unit, u] as const)
-const online = ref(navigator.onLine)
-const updateOnline = () => (online.value = navigator.onLine)
-onMounted(() => {
-  addEventListener('online', updateOnline)
-  addEventListener('offline', updateOnline)
-})
-onUnmounted(() => {
-  removeEventListener('online', updateOnline)
-  removeEventListener('offline', updateOnline)
-})
-
-function pick(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0]
-  if (file) p.importFile(file)
-}
-async function example() {
-  const res = await fetch(bracketUrl)
-  p.importBytes('bracket.stl', new Uint8Array(await res.arrayBuffer()))
-}
+const online = useOnline()
 </script>
 
 <template>
@@ -41,11 +22,11 @@ async function example() {
       >
       <label class="btn ghost small">
         {{ p.part ? 'Replace' : 'Select file' }}
-        <input type="file" accept=".stl,.fea" class="sr-only" @change="pick" />
+        <input type="file" accept=".stl,.fea" class="sr-only" @change="pickFile(p, $event)" />
       </label>
     </div>
     <p v-if="p.error" class="error" role="alert">{{ p.error }}</p>
-    <button v-if="!p.part && online" class="btn ghost small start" @click="example">
+    <button v-if="!p.part && online" class="btn ghost small start" @click="openExample(p)">
       Try an example
     </button>
   </div>

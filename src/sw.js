@@ -21,10 +21,11 @@ self.addEventListener('message', (event) => {
 
 async function respond(request) {
   const cache = await caches.open(CACHE)
+  const navigate = request.mode === 'navigate'
   const response =
-    (await cache.match(request.mode === 'navigate' ? 'index.html' : request, {
-      ignoreVary: true,
-    })) ?? (await fetch(request))
+    (navigate ? await cache.match(`${new URL(request.url).pathname}.html`) : undefined) ??
+    (await cache.match(navigate ? 'index.html' : request, { ignoreVary: true })) ??
+    (await fetch(request))
   if (response.status === 0) return response
   const headers = new Headers(response.headers)
   headers.set('Cross-Origin-Embedder-Policy', 'require-corp')
