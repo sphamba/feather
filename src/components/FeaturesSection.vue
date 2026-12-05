@@ -48,7 +48,7 @@ const meshes = [52, 142, 232].map((x, i) => ({ x, d: grid(18 / 2 ** i) }))
     </p>
     <div class="grid">
       <figure ref="live" class="scene" aria-label="Live example: simple bracket in FEAther" />
-      <article class="f f2" style="--c: #2747d8">
+      <article class="f f2" style="--c: #0d0887">
         <span class="n" />
         <div>
           <h3>From linear elasticity to buckling</h3>
@@ -67,7 +67,7 @@ const meshes = [52, 142, 232].map((x, i) => ({ x, d: grid(18 / 2 ** i) }))
           </ul>
         </div>
       </article>
-      <article class="f f4" style="--c: #157a52">
+      <article class="f f4" style="--c: #4b03a1">
         <span class="n" />
         <div>
           <h3>Made for 3D printed parts</h3>
@@ -112,7 +112,7 @@ const meshes = [52, 142, 232].map((x, i) => ({ x, d: grid(18 / 2 ** i) }))
           </svg>
         </div>
       </article>
-      <article class="f f3" style="--c: #d33a2c">
+      <article class="f f3" style="--c: #7c03a8">
         <span class="n" />
         <div class="split">
           <div>
@@ -161,7 +161,7 @@ const meshes = [52, 142, 232].map((x, i) => ({ x, d: grid(18 / 2 ** i) }))
           </svg>
         </div>
       </article>
-      <article class="f f1" style="--c: #18212b">
+      <article class="f f1" style="--c: #a62097">
         <span class="n" />
         <div>
           <h3>Light, and local to your computer</h3>
@@ -215,7 +215,7 @@ const meshes = [52, 142, 232].map((x, i) => ({ x, d: grid(18 / 2 ** i) }))
           </ul>
         </div>
       </article>
-      <article class="f f5" style="--c: #b46a00">
+      <article class="f f5" style="--c: #c8437b">
         <span class="n" />
         <div>
           <h3>Validated against analytical results</h3>
@@ -226,7 +226,7 @@ const meshes = [52, 142, 232].map((x, i) => ({ x, d: grid(18 / 2 ** i) }))
           <a class="more" :href="`${base}validation_report`">Read the validation report</a>
         </div>
       </article>
-      <article class="f f6" style="--c: #5b6672">
+      <article class="f f6" style="--c: #e3675f">
         <span class="n" />
         <div>
           <h3>Open data formats</h3>
@@ -420,7 +420,7 @@ h3 {
     grid-template-columns: minmax(0, 1fr);
   }
   .scene {
-    aspect-ratio: 4 / 3;
+    aspect-ratio: 3 / 4;
     min-height: 0;
   }
   .grid {

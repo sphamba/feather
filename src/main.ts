@@ -18,7 +18,15 @@ const reportStartupError = (error: unknown) => {
 try {
   const app = createApp(App).use(createPinia())
   const restored = useProjectStore().restoreStudy()
-  void (openStudyId() ? restored : Promise.resolve())
+  void (
+    openStudyId()
+      ? Promise.all([
+          restored,
+          import('./components/ViewPort.vue'),
+          import('./components/StepSection.vue'),
+        ])
+      : Promise.resolve()
+  )
     .then(() => {
       app.config.errorHandler = reportStartupError
       app.mount('#app')

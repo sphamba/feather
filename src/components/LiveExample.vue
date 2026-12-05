@@ -59,6 +59,7 @@ onMounted(async () => {
 
 <style scoped>
 .view {
+  --viewer-bottom-inset: 72px;
   position: absolute;
   inset: 0;
   min-height: 0;

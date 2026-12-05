@@ -34,10 +34,13 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 - The live example has its own project store. It does not create, save or change a study of the browser, and it does not change the open study. A file dropped on the scene opens as on the rest of the start page.
 - The app loads the viewer, the WebAssembly module and the example study only when the scene comes near the view.
 - On desktop, the scene is as tall as the two panes on its right.
+- The dot of each feature pane has a color of the stress color map. The colors go from the minimum (first pane) to the last color with a contrast of 3:1 on the page background (last pane), in the reading order.
 
 ## 4. Start and footer
 
-- The start page shows at once. The app does not wait for the studies in the browser. While it reads them, the studies panel shows "Loading studies…". When a study was open before the reload, the app shows the loading screen until the study is open.
+- The start page shows at once, without the loading screen. The app does not wait for the studies in the browser. While it reads them, the studies panel shows "Loading studies…".
+- The start page does not load the viewer and the step panels. The app loads them only when a study opens. When a study was open before the reload, the app shows the loading screen until the study, the viewer and the step panels are ready.
+- If the app cannot start, the loading screen shows the cause.
 - The page footer shows "FEAther 2026". When the current year is after 2026, it shows "FEAther 2026-<current year>".
 
 ## 5. Pages in construction

@@ -1,3 +1,10 @@
+<script lang="ts">
+import { defineAsyncComponent } from 'vue'
+
+const StepSection = defineAsyncComponent(() => import('./components/StepSection.vue'))
+const ViewPort = defineAsyncComponent(() => import('./components/ViewPort.vue'))
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { setOpenStudyId } from '@/storage'
@@ -5,8 +12,6 @@ import { fmt, useProjectStore } from '@/stores/project'
 import AppDialog from './components/AppDialog.vue'
 import StartPage from './components/StartPage.vue'
 import StepTimeline from './components/StepTimeline.vue'
-import StepSection from './components/StepSection.vue'
-import ViewPort from './components/ViewPort.vue'
 
 const p = useProjectStore()
 const base = import.meta.env.BASE_URL

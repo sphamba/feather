@@ -27,6 +27,9 @@
         font-family: 'Schibsted Grotesk', 'Helvetica Neue', Arial, sans-serif;
         text-align: center;
       }
+      .app-loading[hidden] {
+        display: none;
+      }
       .app-loading__content {
         width: min(18rem, 100%);
       }
@@ -78,7 +81,14 @@
     </style>
   </head>
   <body>
-    <div id="app-loading" class="app-loading" role="status" aria-live="polite" aria-atomic="true">
+    <div
+      id="app-loading"
+      class="app-loading"
+      hidden
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
       <div class="app-loading__content">
         <p class="app-loading__title">Loading FEAther</p>
         <div class="app-loading__bar" aria-hidden="true"><span></span></div>
@@ -95,6 +105,7 @@
         ]).then(showTitle, showTitle)
         const showStartupError = (event) => {
           if (!loader.isConnected) return
+          loader.hidden = false
           loader.setAttribute('role', 'alert')
           loader.setAttribute('aria-live', 'assertive')
           loader.dataset.error = 'true'
@@ -111,6 +122,7 @@
         window.addEventListener('error', showStartupError, true)
         window.addEventListener('unhandledrejection', showStartupError)
         window.addEventListener('feather-startup-error', showStartupError)
+        loader.hidden = !localStorage.getItem('feather-open-study')
       })()
     </script>
     <script type="module" src="/src/main.ts"></script>

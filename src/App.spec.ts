@@ -6,6 +6,7 @@ import { useProjectStore } from '@/stores/project'
 import AppRoot from './App.vue'
 
 vi.mock('./components/ViewPort.vue', () => ({
+  __esModule: true,
   default: { template: '<section aria-label="3D1 view" />' },
 }))
 vi.mock('./components/steps/PartStep.vue', () => ({
@@ -34,7 +35,7 @@ const media = vi.hoisted(() => ({
 const mounted: { app: App; host: HTMLElement }[] = []
 const cleanups: (() => void)[] = []
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubGlobal(
     'IntersectionObserver',
     class {
@@ -50,6 +51,12 @@ beforeEach(() => {
       removeEventListener: media.removeEventListener,
     } as unknown as MediaQueryList
   })
+  // Loads the lazy workbench components once, so that later mounts render them at once.
+  const { host } = mountApp(false)
+  await vi.dynamicImportSettled()
+  await settle()
+  mounted.pop()!.app.unmount()
+  host.remove()
 })
 
 afterEach(() => {
