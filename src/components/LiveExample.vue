@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { openExample } from '@/files'
 import { openStudyId, setOpenStudyId } from '@/storage'
 import { useProjectStore } from '@/stores/project'
@@ -8,6 +8,16 @@ import ViewPort from './ViewPort.vue'
 const p = useProjectStore()
 const running = computed(() => p.meshing || p.solve.running)
 const progress = computed(() => Math.round(100 * (p.meshing ? p.meshProgress : p.solve.progress)))
+
+watch(
+  () => p.result,
+  (result) => {
+    if (!result) return
+    p.scale = 5
+    p.slice.on = true
+    p.slice.axis = 'y'
+  },
+)
 
 onMounted(async () => {
   const open = openStudyId()
