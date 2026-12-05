@@ -128,6 +128,9 @@ const displayedMesh = computed(() =>
   p.step === 4 && result.value ? result.value.mesh : p.volumeMesh,
 )
 const field = computed(() => p.field as ResultField)
+const meshLines = computed(() =>
+  p.step === 3 ? p.showMeshLines : p.step === 4 && p.showResultMeshLines,
+)
 const stressRegions = computed(() => {
   const value = result.value
   if (
@@ -308,7 +311,7 @@ onMounted(() => {
   if (p.part) viewer.setMesh(p.part.mesh)
   viewer.setPoints(p.points)
   viewer.setVolumeMesh(displayedMesh.value)
-  viewer.setShowMeshLines(p.step === 3 && p.showMeshLines)
+  viewer.setShowMeshLines(meshLines.value)
   viewer.setShowEdges(p.step !== 4 || p.showInitialShape)
   viewer.setPicking(p.step === 2)
   viewer.setSelection(p.selection)
@@ -374,10 +377,7 @@ watch(
     ] as const,
   updateResults,
 )
-watch(
-  () => [p.step, p.showMeshLines] as const,
-  ([step, show]) => viewer?.setShowMeshLines(step === 3 && show),
-)
+watch(meshLines, (show) => viewer?.setShowMeshLines(show))
 watch(
   () => [p.step, p.showInitialShape] as const,
   ([step, show]) => viewer?.setShowEdges(step !== 4 || show),

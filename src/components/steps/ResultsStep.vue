@@ -258,6 +258,9 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       <label class="toggle">
         <input v-model="p.showInitialShape" type="checkbox" /> Show initial shape
       </label>
+      <label class="toggle">
+        <input v-model="p.showResultMeshLines" type="checkbox" /> Show mesh lines
+      </label>
     </div>
     <div class="field">
       <label class="toggle">

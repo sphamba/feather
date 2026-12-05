@@ -890,7 +890,13 @@ it('uses permanent displacement only for plastic warp and preserves buckling war
   const viewer = Object.assign(Object.create(Viewer.prototype), {
     gl,
     resultFields: null,
-    volumeMesh: { vaos: [{}], resultBuffers: [] },
+    volumeMesh: {
+      vaos: [{}],
+      resultBuffers: [],
+      lineDisplacement: {},
+      surfaceNodes: new Uint32Array([0]),
+      nodeCount: 1,
+    },
     buckling: null,
     field: 'plasticStrain',
     fieldMax: 1,
@@ -920,23 +926,23 @@ it('uses permanent displacement only for plastic warp and preserves buckling war
   const uploads = () => gl.bufferData.mock.calls.map((call) => call[1])
 
   viewer.setResult(fields)
-  expect(uploads()).toEqual([permanentDisplacement, plasticStrain])
+  expect(uploads()).toEqual([permanentDisplacement, plasticStrain, permanentDisplacement])
 
   gl.bufferData.mockClear()
   viewer.setField('stress', 0.4)
-  expect(uploads()).toEqual([displacement, stressUsage])
+  expect(uploads()).toEqual([displacement, stressUsage, displacement])
 
   gl.bufferData.mockClear()
   viewer.setField('deformation', 2)
-  expect(uploads()).toEqual([displacement, deformation])
+  expect(uploads()).toEqual([displacement, deformation, displacement])
 
   gl.bufferData.mockClear()
   viewer.setField('safetyFactor', 1.5)
-  expect(uploads()).toEqual([displacement, safetyFactor])
+  expect(uploads()).toEqual([displacement, safetyFactor, displacement])
 
   gl.bufferData.mockClear()
   viewer.setField('plasticStrain', 4)
-  expect(uploads()).toEqual([permanentDisplacement, plasticStrain])
+  expect(uploads()).toEqual([permanentDisplacement, plasticStrain, permanentDisplacement])
 
   gl.bufferData.mockClear()
   viewer.setBuckling({
@@ -945,11 +951,11 @@ it('uses permanent displacement only for plastic warp and preserves buckling war
   })
   const buckling = viewer['buckling']!
   expect(buckling).not.toBeNull()
-  expect(uploads()).toEqual([buckling.displacement, buckling.scalar])
+  expect(uploads()).toEqual([buckling.displacement, buckling.scalar, buckling.displacement])
 
   gl.bufferData.mockClear()
   viewer.setBuckling(null)
-  expect(uploads()).toEqual([permanentDisplacement, plasticStrain])
+  expect(uploads()).toEqual([permanentDisplacement, plasticStrain, permanentDisplacement])
 })
 
 it('builds slice caps with field values and the selected displacement', async () => {
@@ -1251,4 +1257,12 @@ it('moves the ghost along the free mode and removes it after 3 s', async () => {
   vi.advanceTimersByTime(3000)
   expect(viewer['ghostView'](identity)).toBeNull()
   vi.useRealTimers()
+})
+
+it('moves the surface displacement onto the mesh line nodes', async () => {
+  const { nodeDisplacement } = await import('./viewer')
+  const surface = new Float32Array([1, 2, 3, 4, 5, 6, 1, 2, 3])
+  expect([...nodeDisplacement(surface, new Uint32Array([2, 0, 2]), 3)]).toEqual([
+    4, 5, 6, 0, 0, 0, 1, 2, 3,
+  ])
 })

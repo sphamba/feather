@@ -92,6 +92,17 @@ export function normalizedBucklingMode(result: BucklingData, mode: number, diago
   return { displacement, scalar, max: sourceMax * scale }
 }
 
+/** Per-node displacement from per-surface-vertex displacement. */
+export function nodeDisplacement(
+  displacement: Float32Array,
+  surfaceNodes: Uint32Array,
+  count: number,
+) {
+  const nodes = new Float32Array(count * 3)
+  surfaceNodes.forEach((node, i) => nodes.set(displacement.subarray(i * 3, i * 3 + 3), node * 3))
+  return nodes
+}
+
 type ActiveBuckling = NonNullable<ReturnType<typeof normalizedBucklingMode>> & {
   result: BucklingData
   mode: number
@@ -156,6 +167,9 @@ interface GpuVolumeMesh {
   vaos: WebGLVertexArrayObject[]
   buffers: WebGLBuffer[]
   resultBuffers: WebGLBuffer[]
+  lineDisplacement: WebGLBuffer
+  surfaceNodes: Uint32Array
+  nodeCount: number
   indexCount: number
   lineCount: number
 }
@@ -678,12 +692,19 @@ export class Viewer {
     buffer(GL.ARRAY_BUFFER, mesh.linePositions)
     gl.enableVertexAttribArray(0)
     gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
+    buffer(GL.ARRAY_BUFFER, new Float32Array(mesh.linePositions.length))
+    gl.enableVertexAttribArray(3)
+    gl.vertexAttribPointer(3, 3, GL.FLOAT, false, 0, 0)
+    const lineDisplacement = buffers[buffers.length - 1]!
     buffer(GL.ELEMENT_ARRAY_BUFFER, mesh.lineIndices)
     gl.bindVertexArray(null)
     this.volumeMesh = {
       vaos,
       buffers,
       resultBuffers: [],
+      lineDisplacement,
+      surfaceNodes: mesh.surfaceNodes,
+      nodeCount: mesh.linePositions.length / 3,
       indexCount: mesh.indices.length,
       lineCount: mesh.lineIndices.length,
     }
@@ -702,20 +723,42 @@ export class Viewer {
     if (fields && surface) {
       const gl = this.gl
       gl.bindVertexArray(surface.vaos[0]!)
-      for (const [location, data, size] of [
-        [3, this.buckling?.displacement ?? warpDisplacement(fields, this.field), 3],
-        [4, this.buckling?.scalar ?? fieldValues(fields, this.field), 1],
+      for (const [location, size] of [
+        [3, 3],
+        [4, 1],
       ] as const) {
         const buffer = gl.createBuffer()
         gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
-        gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
         gl.enableVertexAttribArray(location)
         gl.vertexAttribPointer(location, size, GL.FLOAT, false, 0, 0)
         surface.resultBuffers.push(buffer)
       }
       gl.bindVertexArray(null)
+      this.uploadResult()
     }
     this.request()
+  }
+
+  private uploadResult() {
+    const surface = this.volumeMesh
+    if (!this.resultFields || surface?.resultBuffers.length !== 2) return
+    const displacement =
+      this.buckling?.displacement ?? warpDisplacement(this.resultFields, this.field)
+    const gl = this.gl
+    for (const [buffer, data] of [
+      [surface.resultBuffers[0]!, displacement],
+      [
+        surface.resultBuffers[1]!,
+        this.buckling?.scalar ?? fieldValues(this.resultFields, this.field),
+      ],
+      [
+        surface.lineDisplacement,
+        nodeDisplacement(displacement, surface.surfaceNodes, surface.nodeCount),
+      ],
+    ] as const) {
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+      gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
+    }
   }
 
   setField(field: ResultField, max: number) {
@@ -737,16 +780,7 @@ export class Viewer {
       GL.UNSIGNED_BYTE,
       resultColorMap(field),
     )
-    const buffers = this.volumeMesh?.resultBuffers
-    if (this.resultFields && buffers?.length === 2) {
-      for (const [buffer, data] of [
-        [buffers[0], this.buckling?.displacement ?? warpDisplacement(this.resultFields, field)],
-        [buffers[1], this.buckling?.scalar ?? fieldValues(this.resultFields, field)],
-      ] as const) {
-        gl.bindBuffer(GL.ARRAY_BUFFER, buffer!)
-        gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
-      }
-    }
+    this.uploadResult()
     this.request()
   }
 
@@ -759,20 +793,7 @@ export class Viewer {
     this.bucklingStarted = performance.now()
     this.fieldMax = this.buckling?.max ?? this.resultMax
     this.capStale = true
-    const buffers = this.volumeMesh?.resultBuffers
-    if (this.resultFields && buffers?.length === 2) {
-      const gl = this.gl
-      for (const [buffer, data] of [
-        [
-          buffers[0],
-          this.buckling?.displacement ?? warpDisplacement(this.resultFields, this.field),
-        ],
-        [buffers[1], this.buckling?.scalar ?? fieldValues(this.resultFields, this.field)],
-      ] as const) {
-        gl.bindBuffer(GL.ARRAY_BUFFER, buffer!)
-        gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
-      }
-    }
+    this.uploadResult()
     this.request()
   }
 
@@ -1744,8 +1765,12 @@ export class Viewer {
       gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniform4f(u.uColor!, 0.3, 0.34, 0.38, 1)
+      gl.uniform1f(u.uDeformation!, surface?.resultBuffers.length === 2 ? deformation : 0)
+      this.clipUniforms(u, !!this.slice)
       gl.bindVertexArray(volumeMesh.vaos[1]!)
       gl.drawElements(GL.LINES, volumeMesh.lineCount, GL.UNSIGNED_INT, 0)
+      gl.uniform1f(u.uDeformation!, 0)
+      this.clipUniforms(u, false)
       gl.disable(GL.BLEND)
       gl.depthFunc(GL.LESS)
     }
