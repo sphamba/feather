@@ -321,6 +321,8 @@ fn invert_dense(mut a: Vec<f64>, n: usize) -> Result<Vec<f64>, String> {
     Ok(inverse)
 }
 
+const MAX_BLOCK_NODES: usize = 16;
+
 impl ColumnJacobi {
     pub fn new(
         matrix: &BsrMatrix,
@@ -363,8 +365,10 @@ impl ColumnJacobi {
                 unique.insert(middle);
             }
         }
-        // Merged inner wall nodes join columns. Such columns form one block.
+        // Merged inner wall nodes join columns into one block. On other meshes the columns can
+        // chain through the mesh, so a union stops at MAX_BLOCK_NODES.
         let mut roots: Vec<u32> = (0..matrix.n_nodes() as u32).collect();
+        let mut sizes = vec![1; matrix.n_nodes()];
         let root = |roots: &[u32], mut node: u32| {
             while roots[node as usize] != node {
                 node = roots[node as usize];
@@ -376,7 +380,11 @@ impl ColumnJacobi {
             for &node in column {
                 grouped[node as usize] = true;
                 let (a, b) = (root(&roots, column[0]), root(&roots, node));
-                roots[a.max(b) as usize] = a.min(b);
+                let (low, high) = (a.min(b) as usize, a.max(b) as usize);
+                if low != high && sizes[low] + sizes[high] <= MAX_BLOCK_NODES {
+                    roots[high] = low as u32;
+                    sizes[low] += sizes[high];
+                }
             }
         }
         let mut groups: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
@@ -977,6 +985,40 @@ mod tests {
             .map(|offsets| offsets[1] - offsets[0])
             .collect();
         assert_eq!(inverse_dimensions, [81, 81, 81, 36, 36, 36, 9]);
+    }
+
+    #[test]
+    fn chained_prism_columns_give_bounded_blocks() {
+        let n = 20;
+        let prisms: Vec<[u32; 15]> = (0..n)
+            .map(|k| [0, 1, 2, 9, 10, 11, 3, 4, 5, 12, 13, 14, 6, 7, 8].map(|i| 9 * k + i))
+            .collect();
+        let mut matrix = BsrMatrix::mixed_pattern(
+            9 * n as usize + 6,
+            &prisms,
+            &[[0u32; 0]; 0],
+            &[] as &[[u32; 13]],
+        );
+        make_diagonally_dominant(&mut matrix);
+        let preconditioner = ColumnJacobi::new(
+            &matrix,
+            &vec![IDENTITY; matrix.n_nodes()],
+            &prisms,
+            &[],
+            true,
+        )
+        .unwrap();
+        let mut coverage = vec![0; matrix.n_nodes()];
+        for &node in &preconditioner.block_nodes {
+            coverage[node as usize] += 1;
+        }
+        assert!(coverage.iter().all(|&count| count == 1));
+        let sizes: Vec<_> = preconditioner
+            .block_offsets
+            .windows(2)
+            .map(|offsets| offsets[1] - offsets[0])
+            .collect();
+        assert_eq!(sizes.iter().max(), Some(&MAX_BLOCK_NODES));
     }
 
     #[test]
