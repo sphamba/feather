@@ -1654,7 +1654,7 @@ export class Viewer {
     const partNormal = usageToPart(normal, rotation)
     const displacement =
       this.field === 'plasticStrain'
-        ? (result.volumePermanentDisplacement ?? result.volumeDisplacement)
+        ? (result.volumePermanentDisplacement ?? new Float32Array(result.volumeDisplacement.length))
         : result.volumeDisplacement
     const cap = sliceCap(
       result.nodePositions,

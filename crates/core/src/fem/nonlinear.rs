@@ -1047,6 +1047,13 @@ pub fn solve_nonlinear_external(
     let mut permanent_step_size: Option<f64> = None;
     let mut permanent_steps = 0;
     let mut loaded: Option<NonlinearSolution> = None;
+    // The nonlinear unload takes about as long as the loading.
+    let unload_share =
+        if plasticity && (large_rotation || large_strain || !supports.lift_faces.is_empty()) {
+            0.5
+        } else {
+            0.0
+        };
     let report = progress;
     let mut maximum_progress = 0.0_f64;
     let progress = &mut |stage: &str, iteration: usize, residual: f64, p: f64| {
@@ -1063,8 +1070,13 @@ pub fn solve_nonlinear_external(
                 (load_fraction + step_size).min(1.0)
             };
             let base = load_fraction;
+            let unload_start = loaded.as_ref().map_or(1.0, |loaded| loaded.load_fraction);
             let overall_progress = |load_progress: f64| {
-                if permanent { 1.0 } else { load_progress }
+                if permanent {
+                    1.0 - unload_share * load_progress / unload_start
+                } else {
+                    (1.0 - unload_share) * load_progress
+                }
             };
             let remaining = if permanent {
                 1

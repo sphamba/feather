@@ -679,6 +679,43 @@ fn sw_4_permanent_deformation_failure_keeps_loaded_results_and_progress_never_de
 }
 
 #[test]
+fn sw_5_nonlinear_unload_gives_permanent_displacement_and_steady_progress() {
+    let mesh = box_mesh();
+    let maximum = |values: &[f64]| values.iter().fold(0.0_f64, |m, value| m.max(value.abs()));
+    for flags in [[true, false, true], [false, true, true]] {
+        let mut progress = Vec::new();
+        let mut unload_start = None;
+        let result = solve_force_with_progress(
+            &mesh,
+            flags,
+            [0.04, 0.0, -0.016],
+            0.005,
+            &mut |stage, _, _, p| {
+                if stage == "Permanent deformation" && unload_start.is_none() {
+                    unload_start = Some(p);
+                }
+                progress.push(p);
+                false
+            },
+        )
+        .unwrap();
+        let permanent = result.permanent_displacement.as_ref().unwrap();
+        let (loaded, unloaded) = (maximum(&result.contact.displacement), maximum(permanent));
+        eprintln!(
+            "SW 5 {flags:?}: loaded {loaded:.6e}, permanent {unloaded:.6e}, unload starts at {unload_start:?}"
+        );
+        assert!(unloaded > 0.0 && unloaded < loaded, "{unloaded} {loaded}");
+        assert_ne!(permanent, &result.contact.displacement);
+        assert!(
+            progress.windows(2).all(|pair| pair[1] >= pair[0]),
+            "{progress:?}"
+        );
+        assert_eq!(progress.last(), Some(&1.0));
+        assert!(unload_start.unwrap() < 1.0, "{progress:?}");
+    }
+}
+
+#[test]
 fn pl_3_very_high_yield_matches_elasticity_for_each_kinematics() {
     let mesh = box_mesh();
     let load = 0.02;

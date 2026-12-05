@@ -122,7 +122,7 @@ export function resultGradient(field: ResultField, bands: number): string {
 
 export function warpDisplacement(fields: ResultFields, field: ResultField): Float32Array {
   return field === 'plasticStrain'
-    ? (fields.permanentDisplacement ?? fields.displacement)
+    ? (fields.permanentDisplacement ?? new Float32Array(fields.displacement.length))
     : fields.displacement
 }
 

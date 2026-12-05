@@ -69,7 +69,7 @@ describe('resultColorMap', () => {
   })
 })
 
-it('uses permanent displacement for plastic warp and loaded displacement when it is missing', () => {
+it('uses permanent displacement for plastic warp and no warp when it is missing', () => {
   const displacement = new Float32Array([1, 2, 3])
   const permanentDisplacement = new Float32Array([4, 5, 6])
   const stress = new Float32Array()
@@ -82,7 +82,7 @@ it('uses permanent displacement for plastic warp and loaded displacement when it
   expect(warpDisplacement(fields, 'deformation')).toBe(displacement)
   expect(
     warpDisplacement({ displacement, stress, safetyFactor, deformation }, 'plasticStrain'),
-  ).toBe(displacement)
+  ).toEqual(new Float32Array(3))
 })
 
 it('moves surface and interior result points by scaled volume displacement', () => {
