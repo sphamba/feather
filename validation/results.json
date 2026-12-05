@@ -1,0 +1,4681 @@
+{
+  "solver": {
+    "tolerance": 1e-10,
+    "exact_error": 1e-8,
+    "threads": 8
+  },
+  "cases": [
+    {
+      "id": "LE-1",
+      "physics": "linear",
+      "title": "Bar in tension",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "a": 10,
+        "L": 50,
+        "P": 1000
+      },
+      "quantities": [
+        {
+          "name": "end_displacement",
+          "reference": 0.25,
+          "expected_rate": null
+        },
+        {
+          "name": "stress",
+          "reference": 10,
+          "expected_rate": null
+        }
+      ],
+      "curve": {
+        "columns": [],
+        "reference": []
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491045,
+              "dofs": 297,
+              "cells": 30,
+              "solve_time": 0.004763247,
+              "pcg_iterations": 12,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.24999999999981123,
+                "stress": 9.999999999986187
+              },
+              "errors": {
+                "end_displacement": 7.55062679047569e-13,
+                "stress": 1.3812950783176348e-12
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.7516060407455214,
+              "dofs": 1575,
+              "cells": 240,
+              "solve_time": 0.023567267,
+              "pcg_iterations": 13,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.24999999999938838,
+                "stress": 9.999999999828761
+              },
+              "errors": {
+                "end_displacement": 2.446487457063995e-12,
+                "stress": 1.7123902296134474e-11
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203727647,
+              "dofs": 9963,
+              "cells": 1920,
+              "solve_time": 0.150247244,
+              "pcg_iterations": 14,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.25000000000006994,
+                "stress": 10.00000000002855
+              },
+              "errors": {
+                "end_displacement": 2.7977620220553945e-13,
+                "stress": 2.8549607122840826e-12
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.687901510186366,
+              "dofs": 70227,
+              "cells": 15360,
+              "solve_time": 1.262983444,
+              "pcg_iterations": 13,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.2500000000000666,
+                "stress": 10.000000000014365
+              },
+              "errors": {
+                "end_displacement": 2.6645352591003757e-13,
+                "stress": 1.4365397760229826e-12
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "end_displacement": [null, null, null],
+            "stress": [null, null, null]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 7.937005259840997,
+              "dofs": 222,
+              "cells": 10,
+              "solve_time": 0.00691445,
+              "pcg_iterations": 11,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.24999999999980205,
+                "stress": 10.000000000004276
+              },
+              "errors": {
+                "end_displacement": 7.918110611626616e-13,
+                "stress": 4.2756909124364027e-13
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.968502629920497,
+              "dofs": 1095,
+              "cells": 80,
+              "solve_time": 0.036165867,
+              "pcg_iterations": 13,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.2500000000001983,
+                "stress": 10.000000000029559
+              },
+              "errors": {
+                "end_displacement": 7.931433287922118e-13,
+                "stress": 2.9558577807620168e-12
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.984251314960241,
+              "dofs": 6603,
+              "cells": 640,
+              "solve_time": 0.506725039,
+              "pcg_iterations": 14,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.2500000000001012,
+                "stress": 10.000000000000016
+              },
+              "errors": {
+                "end_displacement": 4.0478731477833207e-13,
+                "stress": 1.5987211554602255e-15
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.9921256574803081,
+              "dofs": 45267,
+              "cells": 5120,
+              "solve_time": 3.224101742,
+              "pcg_iterations": 15,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.2500000000001556,
+                "stress": 10.000000000008376
+              },
+              "errors": {
+                "end_displacement": 6.223910276048628e-13,
+                "stress": 8.375522497772181e-13
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "end_displacement": [null, null, null],
+            "stress": [null, null, null]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491049,
+              "dofs": 339,
+              "cells": 30,
+              "solve_time": 0.0280871,
+              "pcg_iterations": 13,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.25000000000008143,
+                "stress": 9.999999999945953
+              },
+              "errors": {
+                "end_displacement": 3.2573943542502093e-13,
+                "stress": 5.404743319559202e-12
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.7516060407455134,
+              "dofs": 2043,
+              "cells": 240,
+              "solve_time": 0.176382775,
+              "pcg_iterations": 14,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.25000000000226286,
+                "stress": 10.000000000025743
+              },
+              "errors": {
+                "end_displacement": 9.051426275163976e-12,
+                "stress": 2.574296331658843e-12
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203728449,
+              "dofs": 14235,
+              "cells": 1920,
+              "solve_time": 1.312512296,
+              "pcg_iterations": 15,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.2500000000003216,
+                "stress": 10.000000000019842
+              },
+              "errors": {
+                "end_displacement": 1.2863043963307064e-12,
+                "stress": 1.9841905896100798e-12
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101864129,
+              "dofs": 106515,
+              "cells": 15360,
+              "solve_time": 10.921583184,
+              "pcg_iterations": 15,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.25000000000025735,
+                "stress": 10.00000000001777
+              },
+              "errors": {
+                "end_displacement": 1.0293987884324451e-12,
+                "stress": 1.7770673821360105e-12
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "end_displacement": [null, null, null],
+            "stress": [null, null, null]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491045,
+              "dofs": 297,
+              "cells": 30,
+              "solve_time": 0.005545156,
+              "pcg_iterations": 12,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.24999999999981123,
+                "stress": 9.999999999986187
+              },
+              "errors": {
+                "end_displacement": 7.55062679047569e-13,
+                "stress": 1.3812950783176348e-12
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247371778,
+              "dofs": 1476,
+              "cells": 160,
+              "solve_time": 0.060519282,
+              "pcg_iterations": 14,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.2500000000007044,
+                "stress": 10.000000000086787
+              },
+              "errors": {
+                "end_displacement": 2.8175239918937223e-12,
+                "stress": 8.678746610257803e-12
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.574901312368598,
+              "dofs": 9447,
+              "cells": 1280,
+              "solve_time": 0.42475138,
+              "pcg_iterations": 14,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.25000000000011996,
+                "stress": 9.999999999992934
+              },
+              "errors": {
+                "end_displacement": 4.798383912429927e-13,
+                "stress": 7.066347507134197e-13
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.7874506561841758,
+              "dofs": 67203,
+              "cells": 10240,
+              "solve_time": 8.441066303,
+              "pcg_iterations": 14,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.2500000000005158,
+                "stress": 10.0000000000289
+              },
+              "errors": {
+                "end_displacement": 2.063238468963391e-12,
+                "stress": 2.8899549420202676e-12
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "end_displacement": [null, null, null],
+            "stress": [null, null, null]
+          }
+        }
+      ]
+    },
+    {
+      "id": "LE-2",
+      "physics": "linear",
+      "title": "Cantilever with a tip shear force",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "a": 10,
+        "L": 100,
+        "P": 10,
+        "kappa": 0.8333333333333334
+      },
+      "quantities": [
+        {
+          "name": "tip_deflection",
+          "reference": 2.0156,
+          "expected_rate": null
+        },
+        {
+          "name": "bending_deflection",
+          "reference": 0.27199999999999996,
+          "expected_rate": 2
+        }
+      ],
+      "curve": {
+        "columns": [],
+        "reference": []
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491043,
+              "dofs": 567,
+              "cells": 60,
+              "solve_time": 0.031010958,
+              "pcg_iterations": 32,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.9665094786704407,
+                "bending_deflection": 0.2712277946556756
+              },
+              "errors": {
+                "tip_deflection": 0.024355289407401955,
+                "bending_deflection": 0.0028389902364866645
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.751606040745524,
+              "dofs": 3075,
+              "cells": 480,
+              "solve_time": 0.259673097,
+              "pcg_iterations": 40,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.9932067181044162,
+                "bending_deflection": 0.2715979136689287
+              },
+              "errors": {
+                "tip_deflection": 0.011109983079769731,
+                "bending_deflection": 0.0014782585701148888
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203727538,
+              "dofs": 19683,
+              "cells": 3840,
+              "solve_time": 1.897968504,
+              "pcg_iterations": 92,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.9993250646512468,
+                "bending_deflection": 0.2718780233059066
+              },
+              "errors": {
+                "tip_deflection": 0.008074486678285989,
+                "bending_deflection": 0.00044844372828441913
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101864095,
+              "dofs": 139587,
+              "cells": 30720,
+              "solve_time": 19.323156688,
+              "pcg_iterations": 176,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 2.001079956700023,
+                "bending_deflection": 0.2719687691058952
+              },
+              "errors": {
+                "tip_deflection": 0.007203831762243017,
+                "bending_deflection": 0.00011481946362052726
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "tip_deflection": [1.1323785069005292, 0.46041416858097495, 0.16460605680233564],
+            "bending_deflection": [0.9414792464635167, 1.720899772029614, 1.9655597427388396]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 7.937005259840997,
+              "dofs": 417,
+              "cells": 20,
+              "solve_time": 0.024486218,
+              "pcg_iterations": 19,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.9710012670917214,
+                "bending_deflection": 0.2702454026332253
+              },
+              "errors": {
+                "tip_deflection": 0.02212677758894555,
+                "bending_deflection": 0.006450725613142245
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.968502629920494,
+              "dofs": 2115,
+              "cells": 160,
+              "solve_time": 0.347212168,
+              "pcg_iterations": 34,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.9940770242265426,
+                "bending_deflection": 0.27150329496993575
+              },
+              "errors": {
+                "tip_deflection": 0.010678197942775058,
+                "bending_deflection": 0.0018261214340596144
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.9842513149602419,
+              "dofs": 12963,
+              "cells": 1280,
+              "solve_time": 4.062784553,
+              "pcg_iterations": 101,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.999376058934055,
+                "bending_deflection": 0.2718750033861074
+              },
+              "errors": {
+                "tip_deflection": 0.008049186875344833,
+                "bending_deflection": 0.0004595463746051168
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.9921256574802294,
+              "dofs": 89667,
+              "cells": 10240,
+              "solve_time": 37.428615271,
+              "pcg_iterations": 168,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 2.0010391441242343,
+                "bending_deflection": 0.27196875348249616
+              },
+              "errors": {
+                "tip_deflection": 0.007224080113001449,
+                "bending_deflection": 0.0001148769025875087
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "tip_deflection": [1.051125163253165, 0.4077532423376986, 0.1560291583016898],
+            "bending_deflection": [1.8206787465973746, 1.9905003434302855, 2.000121701226836]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.5032120814910614,
+              "dofs": 654,
+              "cells": 60,
+              "solve_time": 0.046709534,
+              "pcg_iterations": 19,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.9785046474679564,
+                "bending_deflection": 0.2711790500603113
+              },
+              "errors": {
+                "tip_deflection": 0.018404124098056984,
+                "bending_deflection": 0.0030181983076789545
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.751606040745555,
+              "dofs": 4023,
+              "cells": 480,
+              "solve_time": 0.542584952,
+              "pcg_iterations": 36,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.996245936089645,
+                "bending_deflection": 0.27159135898825537
+              },
+              "errors": {
+                "tip_deflection": 0.009602135299838808,
+                "bending_deflection": 0.0015023566608257084
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203730327,
+              "dofs": 28275,
+              "cells": 3840,
+              "solve_time": 6.202988023,
+              "pcg_iterations": 97,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 2.000097897448091,
+                "bending_deflection": 0.2718980521560217
+              },
+              "errors": {
+                "tip_deflection": 0.007691061000153239,
+                "bending_deflection": 0.00037480824992010037
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101857652,
+              "dofs": 212355,
+              "cells": 30720,
+              "solve_time": 34.985982058,
+              "pcg_iterations": 106,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 2.001311235171845,
+                "bending_deflection": 0.2719745124055811
+              },
+              "errors": {
+                "tip_deflection": 0.007089087531333156,
+                "bending_deflection": 9.370439124572864e-5
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "tip_deflection": [0.9386019199148741, 0.320172629449583, 0.1175826915467024],
+            "bending_deflection": [1.0064602491864227, 2.003002736936819, 1.9999641453219938]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491043,
+              "dofs": 567,
+              "cells": 60,
+              "solve_time": 0.019032498,
+              "pcg_iterations": 32,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.9665094786704407,
+                "bending_deflection": 0.2712277946556756
+              },
+              "errors": {
+                "tip_deflection": 0.024355289407401955,
+                "bending_deflection": 0.0028389902364866645
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247372324,
+              "dofs": 2886,
+              "cells": 320,
+              "solve_time": 0.253662112,
+              "pcg_iterations": 27,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.9950450974587215,
+                "bending_deflection": 0.27153021858294557
+              },
+              "errors": {
+                "tip_deflection": 0.010197907591426157,
+                "bending_deflection": 0.0017271375626999761
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.574901312368851,
+              "dofs": 18687,
+              "cells": 2560,
+              "solve_time": 2.7572995110000003,
+              "pcg_iterations": 72,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.9999235227951047,
+                "bending_deflection": 0.27187527803652667
+              },
+              "errors": {
+                "tip_deflection": 0.007777573528922108,
+                "bending_deflection": 0.00045853663041652747
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.7874506561839975,
+              "dofs": 133683,
+              "cells": 20480,
+              "solve_time": 39.160294367,
+              "pcg_iterations": 203,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 2.001280213575152,
+                "bending_deflection": 0.27196909223764765
+              },
+              "errors": {
+                "tip_deflection": 0.007104478281825699,
+                "bending_deflection": 0.00011363147923645901
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "tip_deflection": [1.5601769620859536, 0.39088113599635854, 0.1305914201323458],
+            "bending_deflection": [0.8906630553173962, 1.9132741010083716, 2.012674429952127]
+          }
+        },
+        {
+          "family": "production",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 2.9692416627070526,
+              "dofs": 2097,
+              "cells": 382,
+              "solve_time": 0.067934641,
+              "pcg_iterations": 26,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.9774867927222375,
+                "bending_deflection": 0.2731450422945827
+              },
+              "errors": {
+                "tip_deflection": 0.018909112560906216,
+                "bending_deflection": 0.0042097143183188685
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.8677726230104716,
+              "dofs": 2430,
+              "cells": 424,
+              "solve_time": 0.051961134,
+              "pcg_iterations": 14,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.9877478576922143,
+                "bending_deflection": 0.2717844273551514
+              },
+              "errors": {
+                "tip_deflection": 0.013818288503565075,
+                "bending_deflection": 0.000792546488413826
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 2.2628880453240416,
+              "dofs": 5103,
+              "cells": 863,
+              "solve_time": 0.149801297,
+              "pcg_iterations": 25,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.993265998792952,
+                "bending_deflection": 0.2719486094044542
+              },
+              "errors": {
+                "tip_deflection": 0.011080572140825607,
+                "bending_deflection": 0.0001889360130358966
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 1.2781595059580368,
+              "dofs": 26484,
+              "cells": 4789,
+              "solve_time": 0.818543356,
+              "pcg_iterations": 32,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "tip_deflection": 1.9985208385595863,
+                "bending_deflection": 0.2719456657284648
+              },
+              "errors": {
+                "tip_deflection": 0.00847348751756984,
+                "bending_deflection": 0.0001997583512322517
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "tip_deflection": [9.020489616369522, 0.9320619721794968, 0.4696103043975281],
+            "bending_deflection": [48.02569259756537, 6.052683072746217, -0.09751044783865187]
+          }
+        }
+      ]
+    },
+    {
+      "id": "LE-3",
+      "physics": "linear",
+      "title": "Square shaft in torsion",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "a": 10,
+        "L": 100,
+        "T": 1000,
+        "k1": 0.1405770149714911,
+        "k2": 0.20816525995669669
+      },
+      "quantities": [
+        {
+          "name": "twist",
+          "reference": 0.09247599974033016,
+          "expected_rate": 2
+        },
+        {
+          "name": "shear_stress",
+          "reference": 4.803875537195898,
+          "expected_rate": 2
+        }
+      ],
+      "curve": {
+        "columns": [],
+        "reference": []
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491043,
+              "dofs": 567,
+              "cells": 60,
+              "solve_time": 0.013331679,
+              "pcg_iterations": 27,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07799999348693008,
+                "shear_stress": 3.000000260221487
+              },
+              "errors": {
+                "twist": 0.15653798060089397,
+                "shear_stress": 0.37550416596083647
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.751606040745524,
+              "dofs": 3075,
+              "cells": 480,
+              "solve_time": 0.096759142,
+              "pcg_iterations": 25,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.08917955983682765,
+                "shear_stress": 4.603952022451748
+              },
+              "errors": {
+                "twist": 0.0356464370513302,
+                "shear_stress": 0.04161713041817257
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203727538,
+              "dofs": 19683,
+              "cells": 3840,
+              "solve_time": 1.000039486,
+              "pcg_iterations": 74,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.09213697575310237,
+                "shear_stress": 4.78053499612936
+              },
+              "errors": {
+                "twist": 0.003666075394478163,
+                "shear_stress": 0.004858689798645916
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101864095,
+              "dofs": 139587,
+              "cells": 30720,
+              "solve_time": 9.8415201,
+              "pcg_iterations": 118,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.09244692701675941,
+                "shear_stress": 4.801665243526067
+              },
+              "errors": {
+                "twist": 0.0003143812843590262,
+                "shear_stress": 0.00046010635636109173
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "twist": [2.13468295071207, 3.2814495220097353, 3.5436492166219504],
+            "shear_stress": [3.173579516543828, 3.098538259735759, 3.400528034536682]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 7.937005259840997,
+              "dofs": 417,
+              "cells": 20,
+              "solve_time": 0.014228264,
+              "pcg_iterations": 14,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07799986804767486,
+                "shear_stress": 3.00000905772258
+              },
+              "errors": {
+                "twist": 0.1565393370528985,
+                "shear_stress": 0.3755023346267345
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.968502629920494,
+              "dofs": 2115,
+              "cells": 160,
+              "solve_time": 0.095615913,
+              "pcg_iterations": 16,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.08914282902125872,
+                "shear_stress": 4.607004440940786
+              },
+              "errors": {
+                "twist": 0.03604363000595702,
+                "shear_stress": 0.04098172292990527
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.9842513149602419,
+              "dofs": 12963,
+              "cells": 1280,
+              "solve_time": 0.859843272,
+              "pcg_iterations": 22,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.09213422818764064,
+                "shear_stress": 4.780408345542588
+              },
+              "errors": {
+                "twist": 0.0036957865137896106,
+                "shear_stress": 0.004885054050964948
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.9921256574802294,
+              "dofs": 89667,
+              "cells": 10240,
+              "solve_time": 11.529843112,
+              "pcg_iterations": 47,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.09244673817072846,
+                "shear_stress": 4.801660837415244
+              },
+              "errors": {
+                "twist": 0.00031642339292213545,
+                "shear_stress": 0.00046102355556593106
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "twist": [2.1187090206817, 3.2857909870216844, 3.5459532561045615],
+            "shear_stress": [3.1957693338093063, 3.0685342083972063, 3.4054621542660746]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.5032120814910614,
+              "dofs": 654,
+              "cells": 60,
+              "solve_time": 0.046698449,
+              "pcg_iterations": 17,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07800000000005566,
+                "shear_stress": 3.000000000004864
+              },
+              "errors": {
+                "twist": 0.1565379101704515,
+                "shear_stress": 0.37550422012889745
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.751606040745555,
+              "dofs": 4023,
+              "cells": 480,
+              "solve_time": 0.475231195,
+              "pcg_iterations": 30,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.09080818812284286,
+                "shear_stress": 5.1810182755370695
+              },
+              "errors": {
+                "twist": 0.018035075286241486,
+                "shear_stress": 0.07850801616757037
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203730327,
+              "dofs": 28275,
+              "cells": 3840,
+              "solve_time": 5.45045906,
+              "pcg_iterations": 77,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.09232939116756161,
+                "shear_stress": 4.885959600733397
+              },
+              "errors": {
+                "twist": 0.0015853688868486939,
+                "shear_stress": 0.017087050424585457
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101857652,
+              "dofs": 212355,
+              "cells": 30720,
+              "solve_time": 48.306318152,
+              "pcg_iterations": 119,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.09246428394134887,
+                "shear_stress": 4.82223300711798
+              },
+              "errors": {
+                "twist": 0.00012669015759971108,
+                "shear_stress": 0.0038213874984773665
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "twist": [3.1176347390057386, 3.507914971828436, 3.645442215861211],
+            "shear_stress": [2.257917246680204, 2.1999365901138943, 2.160734916547219]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491043,
+              "dofs": 567,
+              "cells": 60,
+              "solve_time": 0.021442508,
+              "pcg_iterations": 27,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07799999348693008,
+                "shear_stress": 3.000000260221487
+              },
+              "errors": {
+                "twist": 0.15653798060089397,
+                "shear_stress": 0.37550416596083647
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247372324,
+              "dofs": 2886,
+              "cells": 320,
+              "solve_time": 0.239181853,
+              "pcg_iterations": 24,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.09080898375214616,
+                "shear_stress": 5.321956947116245
+              },
+              "errors": {
+                "twist": 0.018026471656050563,
+                "shear_stress": 0.10784655137480097
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.574901312368851,
+              "dofs": 18687,
+              "cells": 2560,
+              "solve_time": 3.079272284,
+              "pcg_iterations": 49,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.09232736938794056,
+                "shear_stress": 4.909620205221154
+              },
+              "errors": {
+                "twist": 0.0016072316363916043,
+                "shear_stress": 0.02201236630851202
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.7874506561839975,
+              "dofs": 133683,
+              "cells": 20480,
+              "solve_time": 23.403826083,
+              "pcg_iterations": 81,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.09246402224162642,
+                "shear_stress": 4.826824209928704
+              },
+              "errors": {
+                "twist": 0.0001295200780459122,
+                "shear_stress": 0.004777116425085691
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "twist": [3.873634000376209, 3.487467271623824, 3.633330201948288],
+            "shear_stress": [2.2358023883036173, 2.292593896934791, 2.2041022990441146]
+          }
+        },
+        {
+          "family": "production",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 2.9692416627070526,
+              "dofs": 2097,
+              "cells": 382,
+              "solve_time": 0.053934676,
+              "pcg_iterations": 21,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.08983270946023456,
+                "shear_stress": 5.454102762298883
+              },
+              "errors": {
+                "twist": 0.028583527482999763,
+                "shear_stress": 0.13535471934448445
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.8677726230104716,
+              "dofs": 2430,
+              "cells": 424,
+              "solve_time": 0.054023371,
+              "pcg_iterations": 13,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.0893762122435659,
+                "shear_stress": 4.930411137396738
+              },
+              "errors": {
+                "twist": 0.0335199133339285,
+                "shear_stress": 0.026340316109584448
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 2.2628880453240416,
+              "dofs": 5103,
+              "cells": 863,
+              "solve_time": 0.095420643,
+              "pcg_iterations": 14,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.09023366146812856,
+                "shear_stress": 4.658615740853205
+              },
+              "errors": {
+                "twist": 0.024247786220187115,
+                "shear_stress": 0.030238043266933582
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 1.2781595059580368,
+              "dofs": 26484,
+              "cells": 4789,
+              "solve_time": 0.74464674,
+              "pcg_iterations": 23,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.09207913943752108,
+                "shear_stress": 4.67908277124279
+              },
+              "errors": {
+                "twist": 0.004291495133044834,
+                "shear_stress": 0.025977518565343992
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "twist": [-4.581672502419312, 1.366918178410004, 3.0315603493271017],
+            "shear_stress": [47.07372788916439, -0.5825402646440692, 0.2658680599968675]
+          }
+        }
+      ]
+    },
+    {
+      "id": "LE-4",
+      "physics": "linear",
+      "title": "Thick hollow sphere with internal pressure",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "a": 10,
+        "b": 20,
+        "p": 10
+      },
+      "quantities": [
+        {
+          "name": "inner_displacement",
+          "reference": 0.04,
+          "expected_rate": 2
+        },
+        {
+          "name": "hoop_stress",
+          "reference": 7.142857142857143,
+          "expected_rate": 2
+        }
+      ],
+      "curve": {
+        "columns": [],
+        "reference": []
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.856969028304129,
+              "dofs": 171,
+              "cells": 18,
+              "solve_time": 0.001643475,
+              "pcg_iterations": 10,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.03853202437110836,
+                "hoop_stress": 11.609033388689067
+              },
+              "errors": {
+                "inner_displacement": 0.036699390722291086,
+                "hoop_stress": 0.6252646744164693
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.9407087078304475,
+              "dofs": 915,
+              "cells": 144,
+              "solve_time": 0.011798116,
+              "pcg_iterations": 12,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.03978915519692624,
+                "hoop_stress": 8.804693855375582
+              },
+              "errors": {
+                "inner_displacement": 0.005271120076844049,
+                "hoop_stress": 0.23265713975258145
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.4707532057836048,
+              "dofs": 5859,
+              "cells": 1152,
+              "solve_time": 0.080698893,
+              "pcg_iterations": 15,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.03998023706325033,
+                "hoop_stress": 7.5955657291293175
+              },
+              "errors": {
+                "inner_displacement": 0.0004940734187417611,
+                "hoop_stress": 0.0633792020781044
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.7353896992196409,
+              "dofs": 41667,
+              "cells": 9216,
+              "solve_time": 0.659017186,
+              "pcg_iterations": 15,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.03999853898366597,
+                "hoop_stress": 7.261682071349097
+              },
+              "errors": {
+                "inner_displacement": 3.6525408350814026e-5,
+                "hoop_stress": 0.0166354899888735
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "inner_displacement": [2.81650074740832, 3.416649132241873, 3.757849682580478],
+            "hoop_stress": [1.4348846614637898, 1.876858466052879, 1.9297947179156967]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 8.447214766989687,
+              "dofs": 135,
+              "cells": 6,
+              "solve_time": 0.002072135,
+              "pcg_iterations": 7,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.038191746874120386,
+                "hoop_stress": 9.28963871352071
+              },
+              "errors": {
+                "inner_displacement": 0.045206328146990375,
+                "hoop_stress": 0.30054941989289924
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 4.241226889280762,
+              "dofs": 663,
+              "cells": 48,
+              "solve_time": 0.015667832,
+              "pcg_iterations": 10,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.039796158073048475,
+                "hoop_stress": 8.384451200853867
+              },
+              "errors": {
+                "inner_displacement": 0.0050960481737881425,
+                "hoop_stress": 0.17382316811954135
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 2.1211927881619665,
+              "dofs": 3987,
+              "cells": 384,
+              "solve_time": 0.110968509,
+              "pcg_iterations": 12,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.039983935505705004,
+                "hoop_stress": 7.525899676566124
+              },
+              "errors": {
+                "inner_displacement": 0.0004016123573749239,
+                "hoop_stress": 0.05362595471925729
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 1.0606154645618142,
+              "dofs": 27267,
+              "cells": 3072,
+              "solve_time": 0.981514464,
+              "pcg_iterations": 14,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.03999892038485421,
+                "hoop_stress": 7.250518301288968
+              },
+              "errors": {
+                "inner_displacement": 2.6990378644738133e-5,
+                "hoop_stress": 0.015072562180455405
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "inner_displacement": [3.168101321408707, 3.666948438983713, 3.895387588576251],
+            "hoop_stress": [0.7947550952533216, 1.6972859275664895, 1.8310542453661107]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.84434402319499,
+              "dofs": 198,
+              "cells": 18,
+              "solve_time": 0.015875346,
+              "pcg_iterations": 14,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.03895437279686922,
+                "hoop_stress": 10.389513777517411
+              },
+              "errors": {
+                "inner_displacement": 0.026140680078269585,
+                "hoop_stress": 0.4545319288524375
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.940097990685517,
+              "dofs": 1203,
+              "cells": 144,
+              "solve_time": 0.098503849,
+              "pcg_iterations": 17,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.0398996308089977,
+                "hoop_stress": 8.10320455716176
+              },
+              "errors": {
+                "inner_displacement": 0.002509229775057506,
+                "hoop_stress": 0.13444863800264636
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.4707325219156988,
+              "dofs": 8451,
+              "cells": 1152,
+              "solve_time": 0.787772516,
+              "pcg_iterations": 18,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.0399922833894327,
+                "hoop_stress": 7.436001529994218
+              },
+              "errors": {
+                "inner_displacement": 0.0001929152641825735,
+                "hoop_stress": 0.04104021419919052
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.7353890399343981,
+              "dofs": 63555,
+              "cells": 9216,
+              "solve_time": 6.180176096,
+              "pcg_iterations": 19,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.03999947933973874,
+                "hoop_stress": 7.226926843110615
+              },
+              "errors": {
+                "inner_displacement": 1.3016506531481065e-5,
+                "hoop_stress": 0.011769758035486024
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "inner_displacement": [3.4110765739451763, 3.7036892691010967, 3.8897269222949236],
+            "hoop_stress": [1.7729696522296137, 1.713093864292012, 1.802034129893714]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.856969028304129,
+              "dofs": 171,
+              "cells": 18,
+              "solve_time": 0.001325519,
+              "pcg_iterations": 10,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.03853202437110836,
+                "hoop_stress": 11.609033388689067
+              },
+              "errors": {
+                "inner_displacement": 0.036699390722291086,
+                "hoop_stress": 0.6252646744164693
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.3661941719153585,
+              "dofs": 852,
+              "cells": 96,
+              "solve_time": 0.031294974,
+              "pcg_iterations": 15,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.039870126696391436,
+                "hoop_stress": 8.324478774288778
+              },
+              "errors": {
+                "inner_displacement": 0.003246832590214112,
+                "hoop_stress": 0.16542702840042886
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.6835801045540826,
+              "dofs": 5535,
+              "cells": 768,
+              "solve_time": 0.241748974,
+              "pcg_iterations": 17,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.039989921897097123,
+                "hoop_stress": 7.519800082999453
+              },
+              "errors": {
+                "inner_displacement": 0.00025195257257193404,
+                "hoop_stress": 0.05277201161992332
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.8418105869643244,
+              "dofs": 39795,
+              "cells": 6144,
+              "solve_time": 1.993942621,
+              "pcg_iterations": 18,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.039999315978824335,
+                "hoop_stress": 7.248114996684637
+              },
+              "errors": {
+                "inner_displacement": 1.7100529391654573e-5,
+                "hoop_stress": 0.014736099535849156
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "inner_displacement": [4.378590935673891, 3.6893361752324254, 3.8811758831220406],
+            "hoop_stress": [2.400733333859653, 1.6490327325375487, 1.8404830391375655]
+          }
+        },
+        {
+          "family": "production",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 1.19713425071341,
+              "dofs": 14847,
+              "cells": 2136,
+              "solve_time": 0.115002134,
+              "pcg_iterations": 8,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.03988304812107406,
+                "hoop_stress": 5.860199711733456
+              },
+              "errors": {
+                "inner_displacement": 0.002923796973148575,
+                "hoop_stress": 0.17957204035731622
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 1.1576815001558265,
+              "dofs": 16170,
+              "cells": 2362,
+              "solve_time": 0.120017833,
+              "pcg_iterations": 7,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.0399013026408656,
+                "hoop_stress": 6.534915633479948
+              },
+              "errors": {
+                "inner_displacement": 0.0024674339783599397,
+                "hoop_stress": 0.08511181131280729
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 0.9223849089769858,
+              "dofs": 28464,
+              "cells": 4670,
+              "solve_time": 0.303423308,
+              "pcg_iterations": 8,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.039976998623988576,
+                "hoop_stress": 6.949498614488634
+              },
+              "errors": {
+                "inner_displacement": 0.0005750344002856261,
+                "hoop_stress": 0.02707019397159124
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.6130654148333575,
+              "dofs": 77316,
+              "cells": 15905,
+              "solve_time": 0.824764041,
+              "pcg_iterations": 6,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "inner_displacement": 0.03999668108074137,
+                "hoop_stress": 7.116552627041077
+              },
+              "errors": {
+                "inner_displacement": 8.297298146574261e-5,
+                "hoop_stress": 0.003682632214249235
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "inner_displacement": [5.064097209209385, 6.410331968866317, 4.739186418991833],
+            "hoop_stress": [22.27938448892532, 5.041691047132213, 4.883352794132527]
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL-1",
+      "physics": "plasticity",
+      "title": "Bar in tension past yield",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "sigma_y": 40,
+        "H": 200,
+        "a": 10,
+        "L": 50,
+        "P": 6000
+      },
+      "quantities": [
+        {
+          "name": "end_displacement",
+          "reference": 6.5,
+          "expected_rate": null
+        },
+        {
+          "name": "end_displacement_at_50_mpa",
+          "reference": 3.7500000000000004,
+          "expected_rate": null
+        }
+      ],
+      "curve": {
+        "columns": ["force", "end_displacement"],
+        "reference": [
+          [0, 0],
+          [4000, 1],
+          [6000, 6.5]
+        ]
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491045,
+              "dofs": 297,
+              "cells": 30,
+              "solve_time": 0.019143821,
+              "pcg_iterations": 39,
+              "newton_iterations": 12,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.500000136495812,
+                "end_displacement_at_50_mpa": 3.7500000546297256
+              },
+              "errors": {
+                "end_displacement": 2.0999355690229585e-8,
+                "end_displacement_at_50_mpa": 1.4567926716798258e-8
+              },
+              "curve": [
+                [1200, 0.3000000002257489],
+                [4200, 1.5499999891368565],
+                [6000, 6.500000136495812]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 2.7516060407455214,
+              "dofs": 1575,
+              "cells": 240,
+              "solve_time": 0.096110988,
+              "pcg_iterations": 45,
+              "newton_iterations": 12,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.499999941250099,
+                "end_displacement_at_50_mpa": 3.749999976036873
+              },
+              "errors": {
+                "end_displacement": 9.038446299095645e-9,
+                "end_displacement_at_50_mpa": 6.390167328618189e-9
+              },
+              "curve": [
+                [1200, 0.30000002802276765],
+                [4200, 1.5500000038662924],
+                [6000, 6.499999941250099]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203727647,
+              "dofs": 9963,
+              "cells": 1920,
+              "solve_time": 0.624720536,
+              "pcg_iterations": 53,
+              "newton_iterations": 13,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.500000000036365,
+                "end_displacement_at_50_mpa": 3.749999993677702
+              },
+              "errors": {
+                "end_displacement": 5.594567544274189e-12,
+                "end_displacement_at_50_mpa": 1.6859461974642422e-9
+              },
+              "curve": [
+                [1200, 0.30000004306257566],
+                [4200, 1.5499999885907725],
+                [6000, 6.500000000036365]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.687901510186366,
+              "dofs": 70227,
+              "cells": 15360,
+              "solve_time": 5.613339121,
+              "pcg_iterations": 59,
+              "newton_iterations": 13,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.4999999999074305,
+                "end_displacement_at_50_mpa": 3.7499999978440446
+              },
+              "errors": {
+                "end_displacement": 1.4241462709973209e-11,
+                "end_displacement_at_50_mpa": 5.749215622093591e-10
+              },
+              "curve": [
+                [1200, 0.30000001360222167],
+                [4200, 1.5499999961933366],
+                [6000, 6.4999999999074305]
+              ]
+            }
+          ],
+          "rates": {
+            "end_displacement": [null, null, null],
+            "end_displacement_at_50_mpa": [null, null, null]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 7.937005259840997,
+              "dofs": 222,
+              "cells": 10,
+              "solve_time": 0.036948634,
+              "pcg_iterations": 32,
+              "newton_iterations": 11,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.500000019750888,
+                "end_displacement_at_50_mpa": 3.7500001401569563
+              },
+              "errors": {
+                "end_displacement": 3.0385981594131057e-9,
+                "end_displacement_at_50_mpa": 3.7375188218409976e-8
+              },
+              "curve": [
+                [1200, 0.2999999989102856],
+                [4200, 1.5500002364818113],
+                [6000, 6.500000019750888]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 3.968502629920497,
+              "dofs": 1095,
+              "cells": 80,
+              "solve_time": 0.149095535,
+              "pcg_iterations": 36,
+              "newton_iterations": 12,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.499999898504714,
+                "end_displacement_at_50_mpa": 3.7499999274798475
+              },
+              "errors": {
+                "end_displacement": 1.5614659377460018e-8,
+                "end_displacement_at_50_mpa": 1.9338707465029374e-8
+              },
+              "curve": [
+                [1200, 0.29999999454335957],
+                [4200, 1.5499999506599547],
+                [6000, 6.499999898504714]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.984251314960241,
+              "dofs": 6603,
+              "cells": 640,
+              "solve_time": 1.002361382,
+              "pcg_iterations": 40,
+              "newton_iterations": 12,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.500000002233574,
+                "end_displacement_at_50_mpa": 3.750000002925404
+              },
+              "errors": {
+                "end_displacement": 3.4362680222644626e-10,
+                "end_displacement_at_50_mpa": 7.801075933381676e-10
+              },
+              "curve": [
+                [1200, 0.299999999831534],
+                [4200, 1.550000003478867],
+                [6000, 6.500000002233574]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.9921256574803081,
+              "dofs": 45267,
+              "cells": 5120,
+              "solve_time": 7.440112891,
+              "pcg_iterations": 38,
+              "newton_iterations": 11,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.4999999973250695,
+                "end_displacement_at_50_mpa": 3.7499999979861496
+              },
+              "errors": {
+                "end_displacement": 4.1152776912685324e-10,
+                "end_displacement_at_50_mpa": 5.370268970258014e-10
+              },
+              "curve": [
+                [1200, 0.29999998035597253],
+                [4200, 1.549999998515014],
+                [6000, 6.4999999973250695]
+              ]
+            }
+          ],
+          "rates": {
+            "end_displacement": [null, null, null],
+            "end_displacement_at_50_mpa": [0.950589471531437, null, null]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491049,
+              "dofs": 339,
+              "cells": 30,
+              "solve_time": 0.09794758,
+              "pcg_iterations": 33,
+              "newton_iterations": 10,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.499999955663925,
+                "end_displacement_at_50_mpa": 3.74999951523971
+              },
+              "errors": {
+                "end_displacement": 6.820934654701187e-9,
+                "end_displacement_at_50_mpa": 1.292694108201431e-7
+              },
+              "curve": [
+                [1200, 0.2999998226880151],
+                [4200, 1.5499991629003387],
+                [6000, 6.499999955663925]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 2.7516060407455134,
+              "dofs": 2043,
+              "cells": 240,
+              "solve_time": 0.589717092,
+              "pcg_iterations": 41,
+              "newton_iterations": 12,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.499999995005199,
+                "end_displacement_at_50_mpa": 3.749999989047497
+              },
+              "errors": {
+                "end_displacement": 7.684309257281432e-10,
+                "end_displacement_at_50_mpa": 2.920667559654551e-9
+              },
+              "curve": [
+                [1200, 0.2999999978473018],
+                [4200, 1.5499999842813363],
+                [6000, 6.499999995005199]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203728449,
+              "dofs": 14235,
+              "cells": 1920,
+              "solve_time": 4.140682912,
+              "pcg_iterations": 41,
+              "newton_iterations": 12,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.500000016135642,
+                "end_displacement_at_50_mpa": 3.750000004636089
+              },
+              "errors": {
+                "end_displacement": 2.4824064854993386e-9,
+                "end_displacement_at_50_mpa": 1.236290240550867e-9
+              },
+              "curve": [
+                [1200, 0.29999999887160983],
+                [4200, 1.5499999954364467],
+                [6000, 6.500000016135642]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101864129,
+              "dofs": 106515,
+              "cells": 15360,
+              "solve_time": 36.949257208,
+              "pcg_iterations": 55,
+              "newton_iterations": 13,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.500000000195513,
+                "end_displacement_at_50_mpa": 3.750000001701537
+              },
+              "errors": {
+                "end_displacement": 3.007891371873064e-11,
+                "end_displacement_at_50_mpa": 4.5374311715325644e-10
+              },
+              "curve": [
+                [1200, 0.30000000028414925],
+                [4200, 1.5500000029063568],
+                [6000, 6.500000000195513]
+              ]
+            }
+          ],
+          "rates": {
+            "end_displacement": [null, null, null],
+            "end_displacement_at_50_mpa": [null, null, null]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491045,
+              "dofs": 297,
+              "cells": 30,
+              "solve_time": 0.019964895,
+              "pcg_iterations": 39,
+              "newton_iterations": 12,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.500000136495812,
+                "end_displacement_at_50_mpa": 3.7500000546297256
+              },
+              "errors": {
+                "end_displacement": 2.0999355690229585e-8,
+                "end_displacement_at_50_mpa": 1.4567926716798258e-8
+              },
+              "curve": [
+                [1200, 0.3000000002257489],
+                [4200, 1.5499999891368565],
+                [6000, 6.500000136495812]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247371778,
+              "dofs": 1476,
+              "cells": 160,
+              "solve_time": 0.271518569,
+              "pcg_iterations": 45,
+              "newton_iterations": 12,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.499999970773238,
+                "end_displacement_at_50_mpa": 3.7499999840102003
+              },
+              "errors": {
+                "end_displacement": 4.4964249759424586e-9,
+                "end_displacement_at_50_mpa": 4.263946706828391e-9
+              },
+              "curve": [
+                [1200, 0.29999993233226147],
+                [4200, 1.5499999945997702],
+                [6000, 6.499999970773238]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.574901312368598,
+              "dofs": 9447,
+              "cells": 1280,
+              "solve_time": 1.800207815,
+              "pcg_iterations": 44,
+              "newton_iterations": 12,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.499999986756191,
+                "end_displacement_at_50_mpa": 3.7499999925091076
+              },
+              "errors": {
+                "end_displacement": 2.037509033287349e-9,
+                "end_displacement_at_50_mpa": 1.9975714119861244e-9
+              },
+              "curve": [
+                [1200, 0.29999997382044946],
+                [4200, 1.5499999971114418],
+                [6000, 6.499999986756191]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.7874506561841758,
+              "dofs": 67203,
+              "cells": 10240,
+              "solve_time": 14.261292462,
+              "pcg_iterations": 51,
+              "newton_iterations": 12,
+              "load_steps": 3,
+              "values": {
+                "end_displacement": 6.4999999888394795,
+                "end_displacement_at_50_mpa": 3.7499999948375082
+              },
+              "errors": {
+                "end_displacement": 1.7170031550397022e-9,
+                "end_displacement_at_50_mpa": 1.3766645897324754e-9
+              },
+              "curve": [
+                [1200, 0.2999999872412959],
+                [4200, 1.5499999996359308],
+                [6000, 6.4999999888394795]
+              ]
+            }
+          ],
+          "rates": {
+            "end_displacement": [null, null, null],
+            "end_displacement_at_50_mpa": [null, null, null]
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL-2",
+      "physics": "plasticity",
+      "title": "Bar in pure bending loaded to collapse",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "sigma_y": 40,
+        "H": 0,
+        "a": 10,
+        "L": 100,
+        "M": 12000
+      },
+      "quantities": [
+        {
+          "name": "limit_moment",
+          "reference": 10000,
+          "expected_rate": null
+        }
+      ],
+      "curve": {
+        "columns": ["moment", "end_rotation"],
+        "reference": [
+          [0, 0],
+          [666.6666666666667, 0.04],
+          [1333.3333333333335, 0.08],
+          [2000, 0.12],
+          [2666.666666666667, 0.16],
+          [3333.3333333333335, 0.2],
+          [4000, 0.24],
+          [4666.666666666667, 0.27999999999999997],
+          [5333.333333333334, 0.32],
+          [6000, 0.36],
+          [6666.666666666667, 0.4],
+          [8027.613412228796, 0.52],
+          [8697.916666666668, 0.64],
+          [9076.638965835642, 0.76],
+          [9311.29476584022, 0.88],
+          [9466.666666666666, 1],
+          [9574.82993197279, 1.1199999999999999],
+          [9653.139091224419, 1.24],
+          [9711.649365628604, 1.3599999999999999],
+          [9756.513270026784, 1.48],
+          [9791.666666666668, 1.6],
+          [9819.72237245358, 1.72],
+          [9842.47006931317, 1.8399999999999999],
+          [9861.16895737887, 1.96],
+          [9876.725838264301, 2.08],
+          [9889.807162534436, 2.1999999999999997],
+          [9900.911613158938, 2.32],
+          [9910.418346322675, 2.44],
+          [9918.619791666668, 2.5599999999999996],
+          [9925.744412267024, 2.68],
+          [9931.972789115647, 2.8000000000000003],
+          [9937.449177456683, 2.92],
+          [9942.289935364728, 3.04],
+          [9946.589755915185, 3.16],
+          [9950.426333531628, 3.2800000000000002],
+          [9953.863898500576, 3.4000000000000004],
+          [9956.955922865014, 3.52],
+          [9959.747212494465, 3.64],
+          [9962.275539459786, 3.7600000000000002],
+          [9964.572926630532, 3.88],
+          [9966.666666666668, 4]
+        ]
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "The finest level is not run. It is out of the time budget.",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491043,
+              "dofs": 567,
+              "cells": 60,
+              "solve_time": 1.3459498540000001,
+              "pcg_iterations": 2273,
+              "newton_iterations": 31,
+              "load_steps": 5,
+              "values": {
+                "limit_moment": 9139.16015625
+              },
+              "errors": {
+                "limit_moment": 0.086083984375
+              },
+              "curve": [
+                [2400, 0.132627214561025],
+                [8400, 0.5886508612734043],
+                [8850, 0.9654068183273241],
+                [9046.875, 1.759322268446232],
+                [9139.16015625, 2.922497932084453]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 2.751606040745524,
+              "dofs": 3075,
+              "cells": 480,
+              "solve_time": 11.500798362,
+              "pcg_iterations": 3200,
+              "newton_iterations": 27,
+              "load_steps": 4,
+              "values": {
+                "limit_moment": 9975
+              },
+              "errors": {
+                "limit_moment": 0.0025
+              },
+              "curve": [
+                [2400, 0.14399999999544147],
+                [8400, 0.5557389604793366],
+                [9299.999999999998, 1.0429422833478355],
+                [9975, 2.7067816726496425]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203727538,
+              "dofs": 19683,
+              "cells": 3840,
+              "solve_time": 91.69856221,
+              "pcg_iterations": 7107,
+              "newton_iterations": 33,
+              "load_steps": 4,
+              "values": {
+                "limit_moment": 9975
+              },
+              "errors": {
+                "limit_moment": 0.0025
+              },
+              "curve": [
+                [2400, 0.14399999960428905],
+                [8400, 0.5790884178885203],
+                [9299.999999999998, 0.8505671171120905],
+                [9975, 4.793281158010781]
+              ]
+            }
+          ],
+          "rates": {
+            "limit_moment": [5.105744854207551, 0]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "The finest level is not run. It is out of the time budget.",
+          "levels": [
+            {
+              "n": 1,
+              "h": 7.937005259840997,
+              "dofs": 417,
+              "cells": 20,
+              "solve_time": 1.096722875,
+              "pcg_iterations": 886,
+              "newton_iterations": 18,
+              "load_steps": 4,
+              "values": {
+                "limit_moment": 9046.875
+              },
+              "errors": {
+                "limit_moment": 0.0953125
+              },
+              "curve": [
+                [2400, 0.14130454213289625],
+                [8400, 0.5436805296616913],
+                [8850, 0.6958153888120421],
+                [9046.875, 0.7635028707905651]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 3.968502629920494,
+              "dofs": 2115,
+              "cells": 160,
+              "solve_time": 19.788677644,
+              "pcg_iterations": 2330,
+              "newton_iterations": 23,
+              "load_steps": 4,
+              "values": {
+                "limit_moment": 9975
+              },
+              "errors": {
+                "limit_moment": 0.0025
+              },
+              "curve": [
+                [2400, 0.14400560497644227],
+                [8400, 0.5561379227986275],
+                [9299.999999999998, 1.0849418581550447],
+                [9975, 2.2840418031519913]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.9842513149602419,
+              "dofs": 12963,
+              "cells": 1280,
+              "solve_time": 211.693771784,
+              "pcg_iterations": 6020,
+              "newton_iterations": 33,
+              "load_steps": 4,
+              "values": {
+                "limit_moment": 9975
+              },
+              "errors": {
+                "limit_moment": 0.0025
+              },
+              "curve": [
+                [2400, 0.1440001679967519],
+                [8400, 0.5794463915275302],
+                [9299.999999999998, 0.8498861267072869],
+                [9975, 4.244540875928725]
+              ]
+            }
+          ],
+          "rates": {
+            "limit_moment": [5.25266543245024, 0]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "The finest level is not run. It is out of the time budget.",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.5032120814910614,
+              "dofs": 654,
+              "cells": 60,
+              "solve_time": 2.756235922,
+              "pcg_iterations": 1867,
+              "newton_iterations": 29,
+              "load_steps": 5,
+              "values": {
+                "limit_moment": 9626.953125
+              },
+              "errors": {
+                "limit_moment": 0.0373046875
+              },
+              "curve": [
+                [2400, 0.12393546239421775],
+                [8400, 0.6372759145827352],
+                [9299.999999999998, 0.9367503263469092],
+                [9468.749999999998, 1.0300910673033972],
+                [9626.953125, 2.6309887959458416]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 2.751606040745555,
+              "dofs": 4023,
+              "cells": 480,
+              "solve_time": 35.178367052,
+              "pcg_iterations": 3563,
+              "newton_iterations": 31,
+              "load_steps": 4,
+              "values": {
+                "limit_moment": 9975
+              },
+              "errors": {
+                "limit_moment": 0.0025
+              },
+              "curve": [
+                [2400, 0.1439999988382094],
+                [8400, 0.5829234273743291],
+                [9299.999999999998, 0.7759185803509968],
+                [9975, 6.141644257709855]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203730327,
+              "dofs": 28275,
+              "cells": 3840,
+              "solve_time": 361.495055149,
+              "pcg_iterations": 7376,
+              "newton_iterations": 34,
+              "load_steps": 4,
+              "values": {
+                "limit_moment": 9975
+              },
+              "errors": {
+                "limit_moment": 0.0025
+              },
+              "curve": [
+                [2400, 0.14399999972356922],
+                [8400, 0.5748114764743507],
+                [9299.999999999998, 0.8591716950838355],
+                [9975, 4.478525131292294]
+              ]
+            }
+          ],
+          "rates": {
+            "limit_moment": [3.899356922923161, 0]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "The finest level is not run. It is out of the time budget.",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491043,
+              "dofs": 567,
+              "cells": 60,
+              "solve_time": 1.269618769,
+              "pcg_iterations": 2273,
+              "newton_iterations": 31,
+              "load_steps": 5,
+              "values": {
+                "limit_moment": 9139.16015625
+              },
+              "errors": {
+                "limit_moment": 0.086083984375
+              },
+              "curve": [
+                [2400, 0.132627214561025],
+                [8400, 0.5886508612734043],
+                [8850, 0.9654068183273241],
+                [9046.875, 1.759322268446232],
+                [9139.16015625, 2.922497932084453]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247372324,
+              "dofs": 2886,
+              "cells": 320,
+              "solve_time": 18.14399192,
+              "pcg_iterations": 2794,
+              "newton_iterations": 27,
+              "load_steps": 4,
+              "values": {
+                "limit_moment": 9975
+              },
+              "errors": {
+                "limit_moment": 0.0025
+              },
+              "curve": [
+                [2400, 0.1440000000036721],
+                [8400, 0.5755247138563244],
+                [9299.999999999998, 0.9065424731401914],
+                [9975, 3.257927868307003]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.574901312368851,
+              "dofs": 18687,
+              "cells": 2560,
+              "solve_time": 183.562580758,
+              "pcg_iterations": 6102,
+              "newton_iterations": 39,
+              "load_steps": 4,
+              "values": {
+                "limit_moment": 9975
+              },
+              "errors": {
+                "limit_moment": 0.0025
+              },
+              "curve": [
+                [2400, 0.14399999981565365],
+                [8400, 0.5777368105635229],
+                [9299.999999999998, 0.8524225693970592],
+                [9975, 4.969519037366786]
+              ]
+            }
+          ],
+          "rates": {
+            "limit_moment": [6.342441708336604, 0]
+          }
+        },
+        {
+          "family": "production",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 2.9692416627070526,
+              "dofs": 2097,
+              "cells": 382,
+              "solve_time": 12.220484505,
+              "pcg_iterations": 4745,
+              "newton_iterations": 34,
+              "load_steps": 5,
+              "values": {
+                "limit_moment": 9932.812499999998
+              },
+              "errors": {
+                "limit_moment": 0.006718750000000182
+              },
+              "curve": [
+                [2400, 0.14400000000525373],
+                [8400, 0.5634630042138642],
+                [9299.999999999998, 0.9784188210791654],
+                [9637.499999999998, 1.4293030496930053],
+                [9932.812499999998, 2.9975734011334754]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 2.8677726230104716,
+              "dofs": 2430,
+              "cells": 424,
+              "solve_time": 13.008967975,
+              "pcg_iterations": 4457,
+              "newton_iterations": 40,
+              "load_steps": 5,
+              "values": {
+                "limit_moment": 9932.812499999998
+              },
+              "errors": {
+                "limit_moment": 0.006718750000000182
+              },
+              "curve": [
+                [2400, 0.14399999991843335],
+                [8400, 0.5602782443746],
+                [9299.999999999998, 1.007946899803688],
+                [9637.499999999998, 1.4784619057250015],
+                [9932.812499999998, 3.8726104331145086]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 2.2628880453240416,
+              "dofs": 5103,
+              "cells": 863,
+              "solve_time": 27.953952821,
+              "pcg_iterations": 6273,
+              "newton_iterations": 54,
+              "load_steps": 6,
+              "values": {
+                "limit_moment": 9854.3701171875
+              },
+              "errors": {
+                "limit_moment": 0.01456298828125
+              },
+              "curve": [
+                [2400, 0.14423022776172362],
+                [8400, 0.5712548873024581],
+                [9299.999999999998, 0.9736559063681083],
+                [9637.499999999998, 1.5085123826196334],
+                [9785.156249999998, 2.2752656938910465],
+                [9854.3701171875, 4.643871484949881]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 1.2781595059580368,
+              "dofs": 26484,
+              "cells": 4789,
+              "solve_time": 126.320999631,
+              "pcg_iterations": 6565,
+              "newton_iterations": 47,
+              "load_steps": 4,
+              "values": {
+                "limit_moment": 9975
+              },
+              "errors": {
+                "limit_moment": 0.0025
+              },
+              "curve": [
+                [2400, 0.14399931274747588],
+                [8400, 0.5777754082531882],
+                [9299.999999999998, 0.8590286104748728],
+                [9975, 3.7317179182514657]
+              ]
+            }
+          ],
+          "rates": {
+            "limit_moment": [0, -3.2655194612754452, 3.0849589599592466]
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL-3",
+      "physics": "plasticity",
+      "title": "Thick hollow sphere loaded to collapse",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "sigma_y": 40,
+        "H": 0,
+        "a": 10,
+        "b": 20,
+        "p": 71.29513857188009
+      },
+      "quantities": [
+        {
+          "name": "limit_pressure",
+          "reference": 55.451774444795625,
+          "expected_rate": null
+        },
+        {
+          "name": "inner_displacement_at_0_9_limit",
+          "reference": 0.44408617546439955,
+          "expected_rate": null
+        }
+      ],
+      "curve": {
+        "columns": ["pressure", "inner_displacement"],
+        "reference": [
+          [0, 0],
+          [23.333333333333336, 0.09333333333333332],
+          [25.052440257229716, 0.10065980698554056],
+          [26.71112980022123, 0.10864524039955753],
+          [28.311330009703422, 0.11729890248059316],
+          [29.854814384345996, 0.126630371231308],
+          [31.343215769177345, 0.1366495059616453],
+          [32.77803872334603, 0.14736642255330795],
+          [34.160670557689784, 0.1587914713846204],
+          [35.49239121018304, 0.17093521757963395],
+          [36.77438210306856, 0.18380842329386288],
+          [38.00773410513678, 0.19742203178972645],
+          [39.19345470549782, 0.21178715308900437],
+          [40.332474490732615, 0.22691505101853474],
+          [41.42565300505484, 0.24281713148989031],
+          [42.473784062693724, 0.25950493187461254],
+          [43.4776005728161, 0.2769901113543678],
+          [44.43777892969703, 0.29528444214060595],
+          [45.35494301431578, 0.3143998014713684],
+          [46.22966784793198, 0.33434816430413605],
+          [47.06248293334266, 0.3551415966333147],
+          [47.853875315319826, 0.3767922493693604],
+          [48.60429238808332, 0.3993123527238333],
+          [49.31414447449242, 0.4227142110510151],
+          [49.98380719887438, 0.4470101981022513],
+          [50.613623672992176, 0.4722127526540156],
+          [51.203906512536065, 0.4983343744749278],
+          [51.754939699665805, 0.5253876206006685],
+          [52.26698030549572, 0.5533851018890086],
+          [52.74026008497363, 0.5823394798300526],
+          [53.17498695533251, 0.6122634635893349],
+          [53.57134636816715, 0.6431698072636657],
+          [53.92950258419033, 0.6750713073316195],
+          [54.24959985883619, 0.7079808002823276],
+          [54.53176354608972, 0.7419111604078205],
+          [54.77610112721868, 0.7768752977455624],
+          [54.982703170456595, 0.8128861561590868],
+          [55.15164422712491, 0.84995671154575],
+          [55.2829836691798, 0.88809997016164],
+          [55.376766472719105, 0.9273289670545618],
+          [55.433023951580154, 0.9676567645968396],
+          [55.451774444795625, 1.0090964511104088]
+        ]
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.856969028304129,
+              "dofs": 171,
+              "cells": 18,
+              "solve_time": 0.038163016,
+              "pcg_iterations": 207,
+              "newton_iterations": 19,
+              "load_steps": 4,
+              "values": {
+                "limit_pressure": 55.7550263362906,
+                "inner_displacement_at_0_9_limit": 0.4533433559019275
+              },
+              "errors": {
+                "limit_pressure": 0.005468749999999951,
+                "inner_displacement_at_0_9_limit": 0.020845459617938596
+              },
+              "curve": [
+                [14.259027714376018, 0.05494292042909959],
+                [49.90659700031606, 0.4533433559019275],
+                [55.25373239320706, 0.7369489499410627],
+                [55.7550263362906, 0.8517131931098815]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 2.9407087078304475,
+              "dofs": 915,
+              "cells": 144,
+              "solve_time": 0.14711012,
+              "pcg_iterations": 168,
+              "newton_iterations": 14,
+              "load_steps": 3,
+              "values": {
+                "limit_pressure": 55.25373239320706,
+                "inner_displacement_at_0_9_limit": 0.4315994967248111
+              },
+              "errors": {
+                "limit_pressure": 0.0035714285714287457,
+                "inner_displacement_at_0_9_limit": 0.028117692982742765
+              },
+              "curve": [
+                [14.259027714376018, 0.05673545351329188],
+                [49.90659700031606, 0.4315994967248111],
+                [55.25373239320706, 0.8318324889093357]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.4707532057836048,
+              "dofs": 5859,
+              "cells": 1152,
+              "solve_time": 0.863639753,
+              "pcg_iterations": 183,
+              "newton_iterations": 16,
+              "load_steps": 3,
+              "values": {
+                "limit_pressure": 55.25373239320706,
+                "inner_displacement_at_0_9_limit": 0.44182329873364223
+              },
+              "errors": {
+                "limit_pressure": 0.0035714285714287457,
+                "inner_displacement_at_0_9_limit": 0.005095580217940645
+              },
+              "curve": [
+                [14.259027714376018, 0.05700791901067156],
+                [49.90659700031606, 0.44182329873364223],
+                [55.25373239320706, 0.876545348846974]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.7353896992196409,
+              "dofs": 41667,
+              "cells": 9216,
+              "solve_time": 8.668592232,
+              "pcg_iterations": 215,
+              "newton_iterations": 19,
+              "load_steps": 3,
+              "values": {
+                "limit_pressure": 55.25373239320706,
+                "inner_displacement_at_0_9_limit": 0.4445714998970439
+              },
+              "errors": {
+                "limit_pressure": 0.0035714285714287457,
+                "inner_displacement_at_0_9_limit": 0.0010928609343374624
+              },
+              "curve": [
+                [14.259027714376018, 0.05703402733130882],
+                [49.90659700031606, 0.4445714998970439],
+                [55.25373239320706, 0.8777340416858533]
+              ]
+            }
+          ],
+          "rates": {
+            "limit_pressure": [0.6184263511917747, 0, 0],
+            "inner_displacement_at_0_9_limit": [
+              -0.43435535636327965, 2.4651244851106977, 2.2211936685883704
+            ]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 8.447214766989687,
+              "dofs": 135,
+              "cells": 6,
+              "solve_time": 0.025115374,
+              "pcg_iterations": 62,
+              "newton_iterations": 16,
+              "load_steps": 3,
+              "values": {
+                "limit_pressure": 71.29513857188009,
+                "inner_displacement_at_0_9_limit": 0.2524848267104728
+              },
+              "errors": {
+                "limit_pressure": 0.2857142857142857,
+                "inner_displacement_at_0_9_limit": 0.4314508294557046
+              },
+              "curve": [
+                [14.259027714376018, 0.054457716238734584],
+                [49.90659700031606, 0.2524848267104728],
+                [71.29513857188009, 1.9694413087531155]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 4.241226889280762,
+              "dofs": 663,
+              "cells": 48,
+              "solve_time": 0.116294727,
+              "pcg_iterations": 77,
+              "newton_iterations": 16,
+              "load_steps": 3,
+              "values": {
+                "limit_pressure": 60.60086778609807,
+                "inner_displacement_at_0_9_limit": 0.421905202120484
+              },
+              "errors": {
+                "limit_pressure": 0.09285714285714278,
+                "inner_displacement_at_0_9_limit": 0.04994745292559486
+              },
+              "curve": [
+                [14.259027714376018, 0.05674545246187445],
+                [49.90659700031606, 0.421905202120484],
+                [60.60086778609807, 5.987466396196116]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 2.1211927881619665,
+              "dofs": 3987,
+              "cells": 384,
+              "solve_time": 1.170227754,
+              "pcg_iterations": 169,
+              "newton_iterations": 22,
+              "load_steps": 4,
+              "values": {
+                "limit_pressure": 55.7550263362906,
+                "inner_displacement_at_0_9_limit": 0.44205023905452656
+              },
+              "errors": {
+                "limit_pressure": 0.005468749999999951,
+                "inner_displacement_at_0_9_limit": 0.0045845525538909665
+              },
+              "curve": [
+                [14.259027714376018, 0.05701320516287287],
+                [49.90659700031606, 0.44205023905452656],
+                [55.25373239320706, 0.8748031085222923],
+                [55.7550263362906, 4.417748462558453]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 1.0606154645618142,
+              "dofs": 27267,
+              "cells": 3072,
+              "solve_time": 10.046314302,
+              "pcg_iterations": 153,
+              "newton_iterations": 18,
+              "load_steps": 3,
+              "values": {
+                "limit_pressure": 55.25373239320706,
+                "inner_displacement_at_0_9_limit": 0.4443290221554098
+              },
+              "errors": {
+                "limit_pressure": 0.0035714285714287457,
+                "inner_displacement_at_0_9_limit": 0.0005468458700753582
+              },
+              "curve": [
+                [14.259027714376018, 0.057034571393863254],
+                [49.90659700031606, 0.4443290221554098],
+                [55.25373239320706, 0.8758902556145851]
+              ]
+            }
+          ],
+          "rates": {
+            "limit_pressure": [1.6312857684582007, 4.0873406335171, 0.6147257905486061],
+            "inner_displacement_at_0_9_limit": [
+              3.1295087539105197, 3.4469166468446786, 3.067654344703456
+            ]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.84434402319499,
+              "dofs": 198,
+              "cells": 18,
+              "solve_time": 0.237906535,
+              "pcg_iterations": 128,
+              "newton_iterations": 22,
+              "load_steps": 5,
+              "values": {
+                "limit_pressure": 61.582568424636655,
+                "inner_displacement_at_0_9_limit": 0.3975646808466825
+              },
+              "errors": {
+                "limit_pressure": 0.11056082589285707,
+                "inner_displacement_at_0_9_limit": 0.10475780870473521
+              },
+              "curve": [
+                [14.259027714376018, 0.05554515703112725],
+                [49.90659700031606, 0.3975646808466825],
+                [60.60086778609807, 3.9806384948655804],
+                [61.269259710209454, 4.5998904660626785],
+                [61.582568424636655, 4.894068893297465]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 2.940097990685517,
+              "dofs": 1203,
+              "cells": 144,
+              "solve_time": 1.157067434,
+              "pcg_iterations": 207,
+              "newton_iterations": 23,
+              "load_steps": 4,
+              "values": {
+                "limit_pressure": 55.7550263362906,
+                "inner_displacement_at_0_9_limit": 0.4365598752333342
+              },
+              "errors": {
+                "limit_pressure": 0.005468749999999951,
+                "inner_displacement_at_0_9_limit": 0.01694783725972724
+              },
+              "curve": [
+                [14.259027714376018, 0.05689299410841851],
+                [49.90659700031606, 0.4365598752333342],
+                [55.25373239320706, 0.8453159922303854],
+                [55.7550263362906, 1.7390012903388412]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.4707325219156988,
+              "dofs": 8451,
+              "cells": 1152,
+              "solve_time": 5.821622603,
+              "pcg_iterations": 156,
+              "newton_iterations": 16,
+              "load_steps": 3,
+              "values": {
+                "limit_pressure": 55.25373239320706,
+                "inner_displacement_at_0_9_limit": 0.4435427066260529
+              },
+              "errors": {
+                "limit_pressure": 0.0035714285714287457,
+                "inner_displacement_at_0_9_limit": 0.0012237913908901422
+              },
+              "curve": [
+                [14.259027714376018, 0.057025105455923764],
+                [49.90659700031606, 0.4435427066260529],
+                [55.25373239320706, 0.881758619616195]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.7353890399343981,
+              "dofs": 63555,
+              "cells": 9216,
+              "solve_time": 52.010416409,
+              "pcg_iterations": 205,
+              "newton_iterations": 19,
+              "load_steps": 3,
+              "values": {
+                "limit_pressure": 55.25373239320706,
+                "inner_displacement_at_0_9_limit": 0.444287583522358
+              },
+              "errors": {
+                "limit_pressure": 0.0035714285714287457,
+                "inner_displacement_at_0_9_limit": 0.00045353372630392965
+              },
+              "curve": [
+                [14.259027714376018, 0.057035367631114726],
+                [49.90659700031606, 0.444287583522358],
+                [55.25373239320706, 0.8779161593009263]
+              ]
+            }
+          ],
+          "rates": {
+            "limit_pressure": [4.37609626680353, 0.6151223771306944, 0],
+            "inner_displacement_at_0_9_limit": [
+              2.651277280695972, 3.79421621859969, 1.4321399122850287
+            ]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.856969028304129,
+              "dofs": 171,
+              "cells": 18,
+              "solve_time": 0.041261913,
+              "pcg_iterations": 207,
+              "newton_iterations": 19,
+              "load_steps": 4,
+              "values": {
+                "limit_pressure": 55.7550263362906,
+                "inner_displacement_at_0_9_limit": 0.4533433559019275
+              },
+              "errors": {
+                "limit_pressure": 0.005468749999999951,
+                "inner_displacement_at_0_9_limit": 0.020845459617938596
+              },
+              "curve": [
+                [14.259027714376018, 0.05494292042909959],
+                [49.90659700031606, 0.4533433559019275],
+                [55.25373239320706, 0.7369489499410627],
+                [55.7550263362906, 0.8517131931098815]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 3.3661941719153585,
+              "dofs": 852,
+              "cells": 96,
+              "solve_time": 0.463426184,
+              "pcg_iterations": 169,
+              "newton_iterations": 15,
+              "load_steps": 3,
+              "values": {
+                "limit_pressure": 55.25373239320706,
+                "inner_displacement_at_0_9_limit": 0.4341134646351212
+              },
+              "errors": {
+                "limit_pressure": 0.0035714285714287457,
+                "inner_displacement_at_0_9_limit": 0.022456701830110972
+              },
+              "curve": [
+                [14.259027714376018, 0.05685092428917122],
+                [49.90659700031606, 0.4341134646351212],
+                [55.25373239320706, 0.8422724836641601]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.6835801045540826,
+              "dofs": 5535,
+              "cells": 768,
+              "solve_time": 2.696478142,
+              "pcg_iterations": 189,
+              "newton_iterations": 16,
+              "load_steps": 3,
+              "values": {
+                "limit_pressure": 55.25373239320706,
+                "inner_displacement_at_0_9_limit": 0.4430245343662268
+              },
+              "errors": {
+                "limit_pressure": 0.0035714285714287457,
+                "inner_displacement_at_0_9_limit": 0.002390619561760839
+              },
+              "curve": [
+                [14.259027714376018, 0.05702174041421644],
+                [49.90659700031606, 0.4430245343662268],
+                [55.25373239320706, 0.8800432111270142]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.8418105869643244,
+              "dofs": 39795,
+              "cells": 6144,
+              "solve_time": 21.548610774,
+              "pcg_iterations": 214,
+              "newton_iterations": 19,
+              "load_steps": 3,
+              "values": {
+                "limit_pressure": 55.25373239320706,
+                "inner_displacement_at_0_9_limit": 0.4445864137980338
+              },
+              "errors": {
+                "limit_pressure": 0.0035714285714287457,
+                "inner_displacement_at_0_9_limit": 0.0011264442832771204
+              },
+              "curve": [
+                [14.259027714376018, 0.05703513176991421],
+                [49.90659700031606, 0.4445864137980338],
+                [55.25373239320706, 0.8787130573708618]
+              ]
+            }
+          ],
+          "rates": {
+            "limit_pressure": [0.7693144564315451, 0, 0],
+            "inner_displacement_at_0_9_limit": [
+              -0.1344281023624019, 3.2330279622490066, 1.085646811675909
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "LR-1",
+      "physics": "large_rotation",
+      "title": "Slender cantilever bent by a tip moment",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "a": 10,
+        "L": 200,
+        "M": 13089.96938995747,
+        "theta": 1.5707963267948966
+      },
+      "quantities": [
+        {
+          "name": "tip_x",
+          "reference": -72.67604552648372,
+          "expected_rate": null
+        },
+        {
+          "name": "tip_z",
+          "reference": 127.32395447351625,
+          "expected_rate": null
+        }
+      ],
+      "curve": {
+        "columns": ["moment", "tip_x", "tip_z"],
+        "reference": [
+          [0, 0, 0],
+          [654.4984694978735, -0.20555335029230903, 7.84994518840519],
+          [1308.996938995747, -0.8214529512877267, 15.67569161558117],
+          [1963.495408493621, -1.8454208023817475, 23.453139982572406],
+          [2617.993877991494, -3.2736713833068087, 31.158389455055783],
+          [3272.4923474893676, -5.1009283191134625, 38.767835748142815],
+          [3926.990816987242, -7.320447599176827, 46.25826784050181],
+          [4581.489286485115, -9.924047238939826, 53.60696287144117],
+          [5235.987755982988, -12.90214324227219, 60.791778783548736],
+          [5890.486225480862, -16.24379169220822, 67.79124428459501],
+          [6544.984694978735, -19.93673676857879, 74.58464571561132],
+          [7199.483164476609, -23.967464462820875, 81.15211042729085],
+          [7853.981633974484, -28.321261733172044, 87.47468628404191],
+          [8508.480103472357, -32.982280817674045, 93.53441693406954],
+          [9162.97857297023, -37.93360839804898, 99.31441250467046],
+          [9817.477042468105, -43.15733928469256, 104.79891540439284],
+          [10471.975511965977, -48.63465427186859, 109.97336093772205],
+          [11126.47398146385, -54.34590179278776, 114.8244324633806],
+          [11780.972450961724, -60.27068298671316, 119.34011085405005],
+          [12435.470920459598, -66.38793977463577, 123.50971804319039],
+          [13089.96938995747, -72.67604552648372, 127.32395447351625]
+        ]
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "The finest level is not run. It is out of the time budget.",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491046,
+              "dofs": 1107,
+              "cells": 120,
+              "solve_time": 4.047452003,
+              "pcg_iterations": 140,
+              "newton_iterations": 35,
+              "load_steps": 5,
+              "values": {
+                "tip_x": -73.09531648455673,
+                "tip_z": 127.44290040646197
+              },
+              "errors": {
+                "tip_x": 0.005769039234808507,
+                "tip_z": 0.0009341991727916514
+              },
+              "curve": [
+                [2617.993877991494, -3.279102713799731, 31.160622882086436],
+                [5235.987755982988, -12.930968046206925, 60.80981531425202],
+                [7853.981633974483, -28.41061248985835, 87.52708539490455],
+                [10471.975511965979, -48.846782903658635, 110.06871303699864],
+                [13089.96938995747, -73.09531648455673, 127.44290040646197]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 2.7516060407455187,
+              "dofs": 6075,
+              "cells": 960,
+              "solve_time": 13.252441512,
+              "pcg_iterations": 2590,
+              "newton_iterations": 93,
+              "load_steps": 5,
+              "values": {
+                "tip_x": -73.11662640869835,
+                "tip_z": 127.45073612071084
+              },
+              "errors": {
+                "tip_x": 0.006062257226888901,
+                "tip_z": 0.0009957407285913474
+              },
+              "curve": [
+                [2617.993877991494, -3.2792513125050378, 31.161042393484195],
+                [5235.987755982988, -12.932003118810456, 60.811331122424455],
+                [7853.981633974483, -28.414451791349276, 87.53074296668075],
+                [10471.975511965979, -48.85690637227655, 110.07502381135228],
+                [13089.96938995747, -73.11662640869835, 127.45073612071084]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203727756,
+              "dofs": 39123,
+              "cells": 7680,
+              "solve_time": 249.488621993,
+              "pcg_iterations": 9007,
+              "newton_iterations": 107,
+              "load_steps": 5,
+              "values": {
+                "tip_x": -73.1336569368483,
+                "tip_z": 127.46017801012188
+              },
+              "errors": {
+                "tip_x": 0.006296592048308692,
+                "tip_z": 0.0010698971546156438
+              },
+              "curve": [
+                [2617.993877991494, -3.2792938902730975, 31.16122977486868],
+                [5235.987755982988, -12.932565840900823, 60.81255707630154],
+                [7853.981633974483, -28.417066756346703, 87.53425573637597],
+                [10471.975511965979, -48.86454217086604, 110.08171381878405],
+                [13089.96938995747, -73.1336569368483, 127.46017801012188]
+              ]
+            }
+          ],
+          "rates": {
+            "tip_x": [-0.0715239931419299, -0.05471613096376345],
+            "tip_z": [-0.09203997395094209, -0.10363007544609099]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "The finest level is not run. It is out of the time budget.",
+          "levels": [
+            {
+              "n": 1,
+              "h": 7.937005259840991,
+              "dofs": 807,
+              "cells": 40,
+              "solve_time": 1.912784704,
+              "pcg_iterations": 156,
+              "newton_iterations": 37,
+              "load_steps": 5,
+              "values": {
+                "tip_x": -73.02353338456713,
+                "tip_z": 127.39808776306239
+              },
+              "errors": {
+                "tip_x": 0.004781325890341464,
+                "tip_z": 0.0005822414945614941
+              },
+              "curve": [
+                [2617.993877991494, -3.279073442582607, 31.1601950076073],
+                [5235.987755982988, -12.929125161850793, 60.80486004188158],
+                [7853.981633974483, -28.40042483933405, 87.51150265097428],
+                [10471.975511965979, -48.8153019136714, 110.03790539222916],
+                [13089.96938995747, -73.02353338456713, 127.39808776306239]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 3.968502629920458,
+              "dofs": 4155,
+              "cells": 320,
+              "solve_time": 197.598563353,
+              "pcg_iterations": 16197,
+              "newton_iterations": 115,
+              "load_steps": 5,
+              "values": {
+                "tip_x": -73.12065654936077,
+                "tip_z": 127.4528574621752
+              },
+              "errors": {
+                "tip_x": 0.006117710720997268,
+                "tip_z": 0.001012401705491817
+              },
+              "curve": [
+                [2617.993877991494, -3.27926917857972, 31.16111318318136],
+                [5235.987755982988, -12.932171324139063, 60.811673579107484],
+                [7853.981633974483, -28.415139083175404, 87.53161974261897],
+                [10471.975511965979, -48.858786089457055, 110.07659483696705],
+                [13089.96938995747, -73.12065654936077, 127.4528574621752]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.9842513149604153,
+              "dofs": 25683,
+              "cells": 2560,
+              "solve_time": 648.604000132,
+              "pcg_iterations": 9455,
+              "newton_iterations": 123,
+              "load_steps": 5,
+              "values": {
+                "tip_x": -73.13527216777804,
+                "tip_z": 127.46107984457686
+              },
+              "errors": {
+                "tip_x": 0.006318817128361449,
+                "tip_z": 0.0010769801458619319
+              },
+              "curve": [
+                [2617.993877991494, -3.2792978549243883, 31.16124763274154],
+                [5235.987755982988, -12.932618956233135, 60.81267418163596],
+                [7853.981633974483, -28.41731359089285, 87.53459008926406],
+                [10471.975511965979, -48.86526338102316, 110.08235015140703],
+                [13089.96938995747, -73.13527216777804, 127.46107984457686]
+              ]
+            }
+          ],
+          "rates": {
+            "tip_x": [-0.3555811482812393, -0.046662623706552164],
+            "tip_z": [-0.7980922782493163, -0.08920981110482712]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "The end face has QUAD8 faces. The follower moment of the solver integrates only on TRI6 faces.",
+          "levels": [],
+          "rates": {
+            "tip_x": [],
+            "tip_z": []
+          }
+        },
+        {
+          "family": "mix",
+          "note": "The end face has QUAD8 faces. The follower moment of the solver integrates only on TRI6 faces.",
+          "levels": [],
+          "rates": {
+            "tip_x": [],
+            "tip_z": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "LS-1",
+      "physics": "large_strain",
+      "title": "Block in uniaxial stretch",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "a": 10,
+        "lambda": 2,
+        "P": 104383.26228564337
+      },
+      "quantities": [
+        {
+          "name": "stretch",
+          "reference": 2,
+          "expected_rate": null
+        }
+      ],
+      "curve": {
+        "columns": ["force", "stretch"],
+        "reference": [
+          [0, 1],
+          [9495.468765594593, 1.05],
+          [18092.695603240794, 1.1],
+          [25932.458493948274, 1.15],
+          [33128.0137243103, 1.2],
+          [39771.346869344285, 1.25],
+          [45937.82986188298, 1.3],
+          [51689.73094279065, 1.35],
+          [57078.88861082221, 1.4],
+          [62148.76915362687, 1.45],
+          [66936.06469464007, 1.5],
+          [71471.94523959151, 1.55],
+          [75783.04769016585, 1.6],
+          [79892.26310796374, 1.65],
+          [83819.36793303968, 1.7],
+          [87581.53355271046, 1.75],
+          [91193.74032740513, 1.8],
+          [94669.11604887676, 1.85],
+          [98019.21423122546, 1.9],
+          [101254.24419373741, 1.95],
+          [104383.26228564337, 2]
+        ]
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491044,
+              "dofs": 81,
+              "cells": 6,
+              "solve_time": 0.010323509,
+              "pcg_iterations": 87,
+              "newton_iterations": 27,
+              "load_steps": 5,
+              "values": {
+                "stretch": 1.9999999999498068
+              },
+              "errors": {
+                "stretch": 2.5096591471651664e-11
+              },
+              "curve": [
+                [20876.652457128675, 1.1172493644577268],
+                [41753.30491425735, 1.2656799526609015],
+                [62629.95737138603, 1.4549008855612091],
+                [83506.60982851472, 1.6959368137321726],
+                [104383.26228564337, 1.9999999999498068]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 2.7516060407455245,
+              "dofs": 375,
+              "cells": 48,
+              "solve_time": 0.049198572,
+              "pcg_iterations": 75,
+              "newton_iterations": 25,
+              "load_steps": 5,
+              "values": {
+                "stretch": 2.0000000000041758
+              },
+              "errors": {
+                "stretch": 2.0878854201100694e-12
+              },
+              "curve": [
+                [20876.652457128675, 1.1172493644593227],
+                [41753.30491425735, 1.2656799526670928],
+                [62629.95737138603, 1.4549008855615377],
+                [83506.60982851472, 1.695936813732415],
+                [104383.26228564337, 2.0000000000041758]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203727507,
+              "dofs": 2187,
+              "cells": 384,
+              "solve_time": 0.227366135,
+              "pcg_iterations": 91,
+              "newton_iterations": 27,
+              "load_steps": 5,
+              "values": {
+                "stretch": 1.9999999999999925
+              },
+              "errors": {
+                "stretch": 3.774758283725532e-15
+              },
+              "curve": [
+                [20876.652457128675, 1.1172493644585346],
+                [41753.30491425735, 1.2656799526660298],
+                [62629.95737138603, 1.4549008855563124],
+                [83506.60982851472, 1.6959368137321726],
+                [104383.26228564337, 1.9999999999999925]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101864218,
+              "dofs": 14739,
+              "cells": 3072,
+              "solve_time": 1.403150506,
+              "pcg_iterations": 94,
+              "newton_iterations": 27,
+              "load_steps": 5,
+              "values": {
+                "stretch": 2.0000000000000084
+              },
+              "errors": {
+                "stretch": 4.218847493575595e-15
+              },
+              "curve": [
+                [20876.652457128675, 1.1172493644591537],
+                [41753.30491425735, 1.2656799526658855],
+                [62629.95737138603, 1.4549008855612096],
+                [83506.60982851472, 1.6959368137329338],
+                [104383.26228564337, 2.0000000000000084]
+              ]
+            }
+          ],
+          "rates": {
+            "stretch": [null, null, null]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 7.937005259840998,
+              "dofs": 66,
+              "cells": 2,
+              "solve_time": 0.014890431,
+              "pcg_iterations": 87,
+              "newton_iterations": 27,
+              "load_steps": 5,
+              "values": {
+                "stretch": 1.9999999999282179
+              },
+              "errors": {
+                "stretch": 3.5891067895477136e-11
+              },
+              "curve": [
+                [20876.652457128675, 1.11724936445914],
+                [41753.30491425735, 1.2656799526668343],
+                [62629.95737138603, 1.4549008856247132],
+                [83506.60982851472, 1.6959368136480433],
+                [104383.26228564337, 1.9999999999282179]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 3.9685026299204997,
+              "dofs": 279,
+              "cells": 16,
+              "solve_time": 0.07335626,
+              "pcg_iterations": 82,
+              "newton_iterations": 26,
+              "load_steps": 5,
+              "values": {
+                "stretch": 1.9999999999999856
+              },
+              "errors": {
+                "stretch": 7.216449660063518e-15
+              },
+              "curve": [
+                [20876.652457128675, 1.1172493644537065],
+                [41753.30491425735, 1.2656799526685067],
+                [62629.95737138603, 1.454900885559581],
+                [83506.60982851472, 1.6959368137758455],
+                [104383.26228564337, 1.9999999999999856]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.984251314960256,
+              "dofs": 1515,
+              "cells": 128,
+              "solve_time": 0.327202096,
+              "pcg_iterations": 98,
+              "newton_iterations": 28,
+              "load_steps": 5,
+              "values": {
+                "stretch": 2
+              },
+              "errors": {
+                "stretch": 0
+              },
+              "curve": [
+                [20876.652457128675, 1.1172493644570187],
+                [41753.30491425735, 1.2656799527154008],
+                [62629.95737138603, 1.4549008855612136],
+                [83506.60982851472, 1.6959368137321933],
+                [104383.26228564337, 2]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.9921256574801365,
+              "dofs": 9747,
+              "cells": 1024,
+              "solve_time": 2.429256677,
+              "pcg_iterations": 101,
+              "newton_iterations": 27,
+              "load_steps": 5,
+              "values": {
+                "stretch": 2.0000000000002354
+              },
+              "errors": {
+                "stretch": 1.176836406102666e-13
+              },
+              "curve": [
+                [20876.652457128675, 1.1172493644589498],
+                [41753.30491425735, 1.2656799526662823],
+                [62629.95737138603, 1.4549008855625465],
+                [83506.60982851472, 1.6959368137321968],
+                [104383.26228564337, 2.0000000000002354]
+              ]
+            }
+          ],
+          "rates": {
+            "stretch": [null, null, null]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491044,
+              "dofs": 87,
+              "cells": 6,
+              "solve_time": 0.094581821,
+              "pcg_iterations": 77,
+              "newton_iterations": 25,
+              "load_steps": 5,
+              "values": {
+                "stretch": 1.9999999999533942
+              },
+              "errors": {
+                "stretch": 2.330291515306726e-11
+              },
+              "curve": [
+                [20876.652457128675, 1.1172493644581434],
+                [41753.30491425735, 1.2656799526655678],
+                [62629.95737138603, 1.4549008855592314],
+                [83506.60982851472, 1.6959368137279245],
+                [104383.26228564337, 1.9999999999533942]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 2.7516060407455374,
+              "dofs": 459,
+              "cells": 48,
+              "solve_time": 0.218437604,
+              "pcg_iterations": 77,
+              "newton_iterations": 25,
+              "load_steps": 5,
+              "values": {
+                "stretch": 2.0000000000341642
+              },
+              "errors": {
+                "stretch": 1.7082113501487584e-11
+              },
+              "curve": [
+                [20876.652457128675, 1.117249364460441],
+                [41753.30491425735, 1.2656799526685247],
+                [62629.95737138603, 1.4549008855611636],
+                [83506.60982851472, 1.695936813733248],
+                [104383.26228564337, 2.0000000000341642]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203727631,
+              "dofs": 3003,
+              "cells": 384,
+              "solve_time": 1.423464424,
+              "pcg_iterations": 84,
+              "newton_iterations": 26,
+              "load_steps": 5,
+              "values": {
+                "stretch": 1.9999999999987552
+              },
+              "errors": {
+                "stretch": 6.223910276048628e-13
+              },
+              "curve": [
+                [20876.652457128675, 1.1172493644612957],
+                [41753.30491425735, 1.2656799526628737],
+                [62629.95737138603, 1.4549008855676386],
+                [83506.60982851472, 1.6959368137485722],
+                [104383.26228564337, 1.9999999999987552]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101864169,
+              "dofs": 21843,
+              "cells": 3072,
+              "solve_time": 11.305531036,
+              "pcg_iterations": 108,
+              "newton_iterations": 29,
+              "load_steps": 5,
+              "values": {
+                "stretch": 1.999999999996771
+              },
+              "errors": {
+                "stretch": 1.6144863224099026e-12
+              },
+              "curve": [
+                [20876.652457128675, 1.117249364459154],
+                [41753.30491425735, 1.2656799526668376],
+                [62629.95737138603, 1.4549008855686063],
+                [83506.60982851472, 1.69593681373218],
+                [104383.26228564337, 1.999999999996771]
+              ]
+            }
+          ],
+          "rates": {
+            "stretch": [null, null, null]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491044,
+              "dofs": 81,
+              "cells": 6,
+              "solve_time": 0.010117635,
+              "pcg_iterations": 87,
+              "newton_iterations": 27,
+              "load_steps": 5,
+              "values": {
+                "stretch": 1.9999999999498068
+              },
+              "errors": {
+                "stretch": 2.5096591471651664e-11
+              },
+              "curve": [
+                [20876.652457128675, 1.1172493644577268],
+                [41753.30491425735, 1.2656799526609015],
+                [62629.95737138603, 1.4549008855612091],
+                [83506.60982851472, 1.6959368137321726],
+                [104383.26228564337, 1.9999999999498068]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247371937,
+              "dofs": 348,
+              "cells": 32,
+              "solve_time": 0.231488089,
+              "pcg_iterations": 85,
+              "newton_iterations": 26,
+              "load_steps": 5,
+              "values": {
+                "stretch": 1.9999999999999984
+              },
+              "errors": {
+                "stretch": 7.771561172376096e-16
+              },
+              "curve": [
+                [20876.652457128675, 1.117249364462502],
+                [41753.30491425735, 1.2656799526779454],
+                [62629.95737138603, 1.4549008855658896],
+                [83506.60982851472, 1.6959368137372328],
+                [104383.26228564337, 1.9999999999999984]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.5749013123685944,
+              "dofs": 2055,
+              "cells": 256,
+              "solve_time": 0.663280048,
+              "pcg_iterations": 90,
+              "newton_iterations": 27,
+              "load_steps": 5,
+              "values": {
+                "stretch": 1.999999999999987
+              },
+              "errors": {
+                "stretch": 6.5503158452884236e-15
+              },
+              "curve": [
+                [20876.652457128675, 1.1172493644574821],
+                [41753.30491425735, 1.2656799526654965],
+                [62629.95737138603, 1.4549008855612087],
+                [83506.60982851472, 1.6959368137454622],
+                [104383.26228564337, 1.999999999999987]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.7874506561843096,
+              "dofs": 14019,
+              "cells": 2048,
+              "solve_time": 4.311986955,
+              "pcg_iterations": 100,
+              "newton_iterations": 28,
+              "load_steps": 5,
+              "values": {
+                "stretch": 2.0000000000000075
+              },
+              "errors": {
+                "stretch": 3.774758283725532e-15
+              },
+              "curve": [
+                [20876.652457128675, 1.1172493644566042],
+                [41753.30491425735, 1.2656799526613032],
+                [62629.95737138603, 1.4549008855612124],
+                [83506.60982851472, 1.6959368137321753],
+                [104383.26228564337, 2.0000000000000075]
+              ]
+            }
+          ],
+          "rates": {
+            "stretch": [null, null, null]
+          }
+        }
+      ]
+    },
+    {
+      "id": "LS-2",
+      "physics": "large_strain",
+      "title": "Block in simple shear",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "a": 10,
+        "gamma": 1
+      },
+      "quantities": [
+        {
+          "name": "shear_strain",
+          "reference": 1,
+          "expected_rate": null
+        }
+      ],
+      "curve": {
+        "columns": ["shear_force", "shear_strain"],
+        "reference": [
+          [0, 0],
+          [76923.07692307692, 1]
+        ]
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491044,
+              "dofs": 81,
+              "cells": 6,
+              "solve_time": 0.036858461999999995,
+              "pcg_iterations": 264,
+              "newton_iterations": 87,
+              "load_steps": 19,
+              "values": {
+                "shear_strain": 0.9999999999939597
+              },
+              "errors": {
+                "shear_strain": 6.040279387775627e-12
+              },
+              "curve": [
+                [19230.76923076923, 0.24999999999999467],
+                [38461.53846153846, 0.5000000000013742],
+                [57692.30769230769, 0.7500000000188942],
+                [76923.07692307692, 0.9999999999939597]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 2.7516060407455245,
+              "dofs": 375,
+              "cells": 48,
+              "solve_time": 0.191888436,
+              "pcg_iterations": 341,
+              "newton_iterations": 103,
+              "load_steps": 20,
+              "values": {
+                "shear_strain": 0.9999999999961616
+              },
+              "errors": {
+                "shear_strain": 3.838374063036554e-12
+              },
+              "curve": [
+                [19230.76923076923, 0.24999999999989933],
+                [38461.53846153846, 0.5000000000016097],
+                [57692.30769230769, 0.7499999999999986],
+                [76923.07692307692, 0.9999999999961616]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203727507,
+              "dofs": 2187,
+              "cells": 384,
+              "solve_time": 0.841152523,
+              "pcg_iterations": 337,
+              "newton_iterations": 97,
+              "load_steps": 19,
+              "values": {
+                "shear_strain": 1.0000000000000133
+              },
+              "errors": {
+                "shear_strain": 1.3322676295501878e-14
+              },
+              "curve": [
+                [19230.76923076923, 0.2499999999920257],
+                [38461.53846153846, 0.49999999999999567],
+                [57692.30769230769, 0.7499999999990535],
+                [76923.07692307692, 1.0000000000000133]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101864218,
+              "dofs": 14739,
+              "cells": 3072,
+              "solve_time": 5.354261071,
+              "pcg_iterations": 337,
+              "newton_iterations": 95,
+              "load_steps": 19,
+              "values": {
+                "shear_strain": 1.000000000000189
+              },
+              "errors": {
+                "shear_strain": 1.8895995879120164e-13
+              },
+              "curve": [
+                [19230.76923076923, 0.2499999999936248],
+                [38461.53846153846, 0.4999999999999922],
+                [57692.30769230769, 0.7499999999995148],
+                [76923.07692307692, 1.000000000000189]
+              ]
+            }
+          ],
+          "rates": {
+            "shear_strain": [null, null, null]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 7.937005259840998,
+              "dofs": 66,
+              "cells": 2,
+              "solve_time": 0.036125631,
+              "pcg_iterations": 191,
+              "newton_iterations": 67,
+              "load_steps": 16,
+              "values": {
+                "shear_strain": 0.9999999999998938
+              },
+              "errors": {
+                "shear_strain": 1.0624834345662748e-13
+              },
+              "curve": [
+                [19230.76923076923, 0.24999999999999725],
+                [38461.53846153846, 0.499999998507613],
+                [57692.30769230769, 0.7499999999999847],
+                [76923.07692307692, 0.9999999999998938]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 3.9685026299204997,
+              "dofs": 279,
+              "cells": 16,
+              "solve_time": 0.278022243,
+              "pcg_iterations": 294,
+              "newton_iterations": 96,
+              "load_steps": 19,
+              "values": {
+                "shear_strain": 1.0000000000044091
+              },
+              "errors": {
+                "shear_strain": 4.409139719996347e-12
+              },
+              "curve": [
+                [19230.76923076923, 0.2500000000005416],
+                [38461.53846153846, 0.4999999999992957],
+                [57692.30769230769, 0.7500000000014528],
+                [76923.07692307692, 1.0000000000044091]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.984251314960256,
+              "dofs": 1515,
+              "cells": 128,
+              "solve_time": 1.1934534540000001,
+              "pcg_iterations": 319,
+              "newton_iterations": 102,
+              "load_steps": 20,
+              "values": {
+                "shear_strain": 0.9999999999986457
+              },
+              "errors": {
+                "shear_strain": 1.354250045437766e-12
+              },
+              "curve": [
+                [19230.76923076923, 0.2500000000000068],
+                [38461.53846153846, 0.5000000000002185],
+                [57692.30769230769, 0.7500000000493261],
+                [76923.07692307692, 0.9999999999986457]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.9921256574801365,
+              "dofs": 9747,
+              "cells": 1024,
+              "solve_time": 8.942512615999998,
+              "pcg_iterations": 333,
+              "newton_iterations": 103,
+              "load_steps": 20,
+              "values": {
+                "shear_strain": 1.0000000000000466
+              },
+              "errors": {
+                "shear_strain": 4.6629367034256575e-14
+              },
+              "curve": [
+                [19230.76923076923, 0.2499999999999757],
+                [38461.53846153846, 0.4999999999999135],
+                [57692.30769230769, 0.7499999999990961],
+                [76923.07692307692, 1.0000000000000466]
+              ]
+            }
+          ],
+          "rates": {
+            "shear_strain": [null, null, null]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491044,
+              "dofs": 87,
+              "cells": 6,
+              "solve_time": 0.368070275,
+              "pcg_iterations": 315,
+              "newton_iterations": 99,
+              "load_steps": 20,
+              "values": {
+                "shear_strain": 0.9999999999033247
+              },
+              "errors": {
+                "shear_strain": 9.66753344044946e-11
+              },
+              "curve": [
+                [19230.76923076923, 0.2500000000000268],
+                [38461.53846153846, 0.5000000003417486],
+                [57692.30769230769, 0.7499999999999107],
+                [76923.07692307692, 0.9999999999033247]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 2.7516060407455374,
+              "dofs": 459,
+              "cells": 48,
+              "solve_time": 0.8925825570000001,
+              "pcg_iterations": 355,
+              "newton_iterations": 102,
+              "load_steps": 20,
+              "values": {
+                "shear_strain": 0.9999999999999994
+              },
+              "errors": {
+                "shear_strain": 5.551115123125783e-16
+              },
+              "curve": [
+                [19230.76923076923, 0.24999999999999684],
+                [38461.53846153846, 0.4999999999999748],
+                [57692.30769230769, 0.7500000000007467],
+                [76923.07692307692, 0.9999999999999994]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203727631,
+              "dofs": 3003,
+              "cells": 384,
+              "solve_time": 5.222745701,
+              "pcg_iterations": 337,
+              "newton_iterations": 97,
+              "load_steps": 19,
+              "values": {
+                "shear_strain": 0.9999999999998487
+              },
+              "errors": {
+                "shear_strain": 1.5132339825640884e-13
+              },
+              "curve": [
+                [19230.76923076923, 0.2500000000294945],
+                [38461.53846153846, 0.5000000000002027],
+                [57692.30769230769, 0.749999999998175],
+                [76923.07692307692, 0.9999999999998487]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101864169,
+              "dofs": 21843,
+              "cells": 3072,
+              "solve_time": 41.611009885,
+              "pcg_iterations": 388,
+              "newton_iterations": 106,
+              "load_steps": 20,
+              "values": {
+                "shear_strain": 0.9999999999999651
+              },
+              "errors": {
+                "shear_strain": 3.4861002973229915e-14
+              },
+              "curve": [
+                [19230.76923076923, 0.2500000000000169],
+                [38461.53846153846, 0.49999999999995454],
+                [57692.30769230769, 0.749999999993961],
+                [76923.07692307692, 0.9999999999999651]
+              ]
+            }
+          ],
+          "rates": {
+            "shear_strain": [null, null, null]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491044,
+              "dofs": 81,
+              "cells": 6,
+              "solve_time": 0.032582315,
+              "pcg_iterations": 264,
+              "newton_iterations": 87,
+              "load_steps": 19,
+              "values": {
+                "shear_strain": 0.9999999999939597
+              },
+              "errors": {
+                "shear_strain": 6.040279387775627e-12
+              },
+              "curve": [
+                [19230.76923076923, 0.24999999999999467],
+                [38461.53846153846, 0.5000000000013742],
+                [57692.30769230769, 0.7500000000188942],
+                [76923.07692307692, 0.9999999999939597]
+              ]
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247371937,
+              "dofs": 348,
+              "cells": 32,
+              "solve_time": 0.82681512,
+              "pcg_iterations": 323,
+              "newton_iterations": 96,
+              "load_steps": 19,
+              "values": {
+                "shear_strain": 1
+              },
+              "errors": {
+                "shear_strain": 0
+              },
+              "curve": [
+                [19230.76923076923, 0.25000000000000183],
+                [38461.53846153846, 0.4999999999006676],
+                [57692.30769230769, 0.7499999999978955],
+                [76923.07692307692, 1]
+              ]
+            },
+            {
+              "n": 4,
+              "h": 1.5749013123685944,
+              "dofs": 2055,
+              "cells": 256,
+              "solve_time": 2.2659949800000003,
+              "pcg_iterations": 301,
+              "newton_iterations": 89,
+              "load_steps": 18,
+              "values": {
+                "shear_strain": 0.9999999999999986
+              },
+              "errors": {
+                "shear_strain": 1.4432899320127035e-15
+              },
+              "curve": [
+                [19230.76923076923, 0.2500000000185887],
+                [38461.53846153846, 0.5000000000000647],
+                [57692.30769230769, 0.7500000000004692],
+                [76923.07692307692, 0.9999999999999986]
+              ]
+            },
+            {
+              "n": 8,
+              "h": 0.7874506561843096,
+              "dofs": 14019,
+              "cells": 2048,
+              "solve_time": 15.20416231,
+              "pcg_iterations": 341,
+              "newton_iterations": 98,
+              "load_steps": 19,
+              "values": {
+                "shear_strain": 1.0000000000001008
+              },
+              "errors": {
+                "shear_strain": 1.0080825063596421e-13
+              },
+              "curve": [
+                [19230.76923076923, 0.2500000000000039],
+                [38461.53846153846, 0.5000000000000391],
+                [57692.30769230769, 0.7499999999998276],
+                [76923.07692307692, 1.0000000000001008]
+              ]
+            }
+          ],
+          "rates": {
+            "shear_strain": [null, null, null]
+          }
+        }
+      ]
+    },
+    {
+      "id": "BK-1",
+      "physics": "buckling",
+      "title": "Fixed-free column under an axial force",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "b": 10,
+        "h": 15,
+        "L": 200,
+        "kappa": 0.8333333333333334
+      },
+      "quantities": [
+        {
+          "name": "critical_load",
+          "reference": 153.96563702858572,
+          "expected_rate": null
+        }
+      ],
+      "curve": {
+        "columns": [],
+        "reference": []
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 6.299605249474366,
+              "dofs": 1107,
+              "cells": 120,
+              "solve_time": 0.155321538,
+              "pcg_iterations": 46,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 155.4315525377406
+              },
+              "errors": {
+                "critical_load": 0.009521056369758118
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247371826,
+              "dofs": 6075,
+              "cells": 960,
+              "solve_time": 0.9281439,
+              "pcg_iterations": 126,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.6421379397067
+              },
+              "errors": {
+                "critical_load": 0.004393843484669213
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.5749013123685915,
+              "dofs": 39123,
+              "cells": 7680,
+              "solve_time": 12.648108126,
+              "pcg_iterations": 331,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.47250080688508
+              },
+              "errors": {
+                "critical_load": 0.0032920578129083185
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.7874506561842958,
+              "dofs": 278307,
+              "cells": 61440,
+              "solve_time": 143.10243916,
+              "pcg_iterations": 631,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.42550067369967
+              },
+              "errors": {
+                "critical_load": 0.002986794027478845
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "critical_load": [1.1156381710211107, 0.41649380808017766, 0.14039192034249506]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 9.085602964160703,
+              "dofs": 807,
+              "cells": 40,
+              "solve_time": 0.192855553,
+              "pcg_iterations": 21,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 155.11312553632217
+              },
+              "errors": {
+                "critical_load": 0.007452887084950057
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 4.542801482080328,
+              "dofs": 4155,
+              "cells": 320,
+              "solve_time": 0.784712501,
+              "pcg_iterations": 22,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.59923505123228
+              },
+              "errors": {
+                "critical_load": 0.004115191122347195
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 2.2714007410402695,
+              "dofs": 25683,
+              "cells": 2560,
+              "solve_time": 8.278959227,
+              "pcg_iterations": 19,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.46785178221472
+              },
+              "errors": {
+                "critical_load": 0.003261862603379235
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 1.1357003705197082,
+              "dofs": 178467,
+              "cells": 20480,
+              "solve_time": 85.997132689,
+              "pcg_iterations": 32,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.42563966297826
+              },
+              "errors": {
+                "critical_load": 0.002987696756693394
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "critical_load": [0.8568399667844003, 0.33526342154038724, 0.1266622880998799]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "The finest level is not run. It is out of the time budget.",
+          "levels": [
+            {
+              "n": 1,
+              "h": 6.2996052494744035,
+              "dofs": 1284,
+              "cells": 120,
+              "solve_time": 0.451290945,
+              "pcg_iterations": 55,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 155.0080311982714
+              },
+              "errors": {
+                "critical_load": 0.006770304009407922
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247373407,
+              "dofs": 7983,
+              "cells": 960,
+              "solve_time": 3.002787874,
+              "pcg_iterations": 121,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.5541420639467
+              },
+              "errors": {
+                "critical_load": 0.0038223141651517844
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.5749013123682685,
+              "dofs": 56355,
+              "cells": 7680,
+              "solve_time": 38.003131836,
+              "pcg_iterations": 266,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.45103134616747
+              },
+              "errors": {
+                "critical_load": 0.0031526146155043074
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "critical_load": [0.8247742553637224, 0.2778975400559543]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 6.299605249474366,
+              "dofs": 1107,
+              "cells": 120,
+              "solve_time": 0.176842579,
+              "pcg_iterations": 46,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 155.4315525377406
+              },
+              "errors": {
+                "critical_load": 0.009521056369758118
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.6056239257685703,
+              "dofs": 5706,
+              "cells": 640,
+              "solve_time": 1.587657951,
+              "pcg_iterations": 106,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.59172386827746
+              },
+              "errors": {
+                "critical_load": 0.004066406321402069
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.8028119628843369,
+              "dofs": 37167,
+              "cells": 5120,
+              "solve_time": 35.093665379,
+              "pcg_iterations": 591,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.45673782043707
+              },
+              "errors": {
+                "critical_load": 0.003189677913391627
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.9014059814423843,
+              "dofs": 266643,
+              "cells": 40960,
+              "solve_time": 274.526776948,
+              "pcg_iterations": 581,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.4203774572122
+              },
+              "errors": {
+                "critical_load": 0.0029535189630790857
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "critical_load": [1.5246561667793843, 0.3503436274355208, 0.11097587637720716]
+          }
+        },
+        {
+          "family": "production",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 3.5652316649207725,
+              "dofs": 3633,
+              "cells": 662,
+              "solve_time": 0.40222716,
+              "pcg_iterations": 27,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 155.03217995567883
+              },
+              "errors": {
+                "critical_load": 0.006927149120261766
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.5652316649207725,
+              "dofs": 3633,
+              "cells": 662,
+              "solve_time": 0.398163061,
+              "pcg_iterations": 27,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 155.03217995567883
+              },
+              "errors": {
+                "critical_load": 0.006927149120261766
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 2.9111364357780394,
+              "dofs": 6417,
+              "cells": 1216,
+              "solve_time": 0.59228578,
+              "pcg_iterations": 23,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.8154370658765
+              },
+              "errors": {
+                "critical_load": 0.0055194136411944985
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 2.1121077261154553,
+              "dofs": 18027,
+              "cells": 3184,
+              "solve_time": 1.433197992,
+              "pcg_iterations": 12,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "critical_load": 154.59823647157143
+              },
+              "errors": {
+                "critical_load": 0.004108705391633961
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "critical_load": [null, 1.1208335747549758, 0.919922247788552]
+          }
+        }
+      ]
+    }
+  ]
+}
