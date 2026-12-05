@@ -9,12 +9,13 @@ use std::time::Instant;
 use feather_core::fem::assembly::{BsrMatrix, assemble_mixed};
 use feather_core::fem::loads::Load;
 use feather_core::fem::nonlinear::solve_nonlinear_external;
-use feather_core::fem::supports::{Supports, projectors};
+use feather_core::fem::solve_linear_contact;
+use feather_core::fem::supports::{Supports, SurfacePoint, projectors};
 use feather_core::mesh::Point;
 use feather_core::solver::pcg::solve_from_with_tolerance;
 use feather_core::solver::pmg::Multigrid;
 
-use crate::meshes::{Family, Mesh, Sample};
+use crate::meshes::{Family, Mesh, Sample, X0};
 
 pub const YOUNG: f64 = 2000.0;
 pub const POISSON: f64 = 0.3;
@@ -51,12 +52,11 @@ pub struct Case {
     pub quantities: Vec<Quantity>,
     /// Divisions of the first level. The levels use `n`, `2n`, `4n`, `8n`.
     pub base: usize,
-    /// Levels of each family, in the order of `Family::ALL`. The preconditioner joins the prism
-    /// and pyramid columns into dense blocks that grow with the mesh, so the finer levels of these
-    /// families are out of the time and memory budget.
-    pub levels: [usize; 4],
-    /// The reason for the missing levels of each family. `None` is the preconditioner limit.
-    pub notes: [Option<&'static str>; 4],
+    /// Levels of each family, in the order of `Family::ALL`. A family with no level and no note
+    /// is not in the results.
+    pub levels: [usize; 5],
+    /// The reason for the missing levels of each family. `None` is the time budget.
+    pub notes: [Option<&'static str>; 5],
     /// Column names of the load-response curve: the load, then the measured values.
     pub curve: &'static [&'static str],
     pub reference_curve: Vec<Vec<f64>>,
@@ -73,6 +73,37 @@ pub struct Solution {
     pub curve: Vec<Vec<f64>>,
     pub matrix: Option<BsrMatrix>,
     pub projectors: Vec<[[f64; 3]; 3]>,
+}
+
+/// Face ids of the root nodes that hold the rigid body modes of a beam with a sliding root.
+const LATERAL: u32 = 100;
+const VERTICAL: u32 = 101;
+
+/// The root face `x = 0` of a bar with the square section `side` slides on its plane. The 2 root
+/// nodes on `y = side/2`, at `z = 0` and `z = side`, have `u_y = 0` in pure bending. They also
+/// hold `u_z` at `z = 0`.
+pub fn sliding_root(mesh: &mut Mesh, side: f64) -> [(u32, Point); 3] {
+    let root = |z: f64| {
+        (0..mesh.nodes.len() as u32)
+            .min_by(|&i, &j| {
+                let distance = |node: u32| {
+                    let [x, y, w] = mesh.nodes[node as usize];
+                    x.abs() + (y - 0.5 * side).abs() + (w - z).abs()
+                };
+                distance(i).total_cmp(&distance(j))
+            })
+            .unwrap()
+    };
+    let (bottom, top) = (root(0.0), root(side));
+    for (node, id) in [(bottom, LATERAL), (top, LATERAL), (bottom, VERTICAL)] {
+        mesh.faces.push(vec![node; 6]);
+        mesh.face_ids.push(id);
+    }
+    [
+        (X0, [1.0, 0.0, 0.0]),
+        (LATERAL, [0.0, 1.0, 0.0]),
+        (VERTICAL, [0.0, 0.0, 1.0]),
+    ]
 }
 
 /// Clamps and sliding faces. A sliding face holds each of its nodes on the plane normal with a
@@ -99,14 +130,77 @@ fn constraints(
     (supports, faces, face_ids)
 }
 
+/// The supports of the app on a Production mesh: the clamps and the sliding faces on the STL face
+/// ids, and a resting point with radius 0 on each node of a sliding id with no STL face.
+fn app_supports(mesh: &Mesh, fixed: &[u32], sliding: &[(u32, Point)]) -> Supports {
+    let mut supports = Supports {
+        fixed_faces: fixed.iter().flat_map(|&id| mesh.app_ids(id)).collect(),
+        ..Supports::default()
+    };
+    for &(id, normal) in sliding {
+        let faces = mesh.app_ids(id);
+        if faces.is_empty() {
+            let points = mesh.nodes_on(id).into_iter().map(|node| SurfacePoint {
+                point: mesh.nodes[node as usize],
+                normal,
+                radius: 0.0,
+            });
+            supports.rest_points.extend(points);
+        } else {
+            supports.rests_on_faces.extend(faces);
+        }
+    }
+    supports
+}
+
+/// The linear solve of `Part::solve` on a Production mesh. The loads use the STL face ids.
+fn solve_app(
+    mesh: &Mesh,
+    fixed: &[u32],
+    sliding: &[(u32, Point)],
+    loads: &[Load],
+) -> Result<Solution, String> {
+    let started = Instant::now();
+    let app = mesh
+        .app
+        .as_ref()
+        .ok_or("The mesh is not a Production mesh.")?;
+    let mut iterations = 0;
+    let solution = solve_linear_contact(
+        &mesh.nodes,
+        &mesh.tets,
+        &app.faces,
+        &app.face_ids,
+        &app.locks,
+        Some(&app.geometry),
+        [YOUNG, POISSON, 0.0],
+        [0.0; 3],
+        &app_supports(mesh, fixed, sliding),
+        loads,
+        &mut |_, iteration, _, _| iterations = iterations.max(iteration),
+    )?;
+    Ok(Solution {
+        displacement: solution.displacement,
+        iterations,
+        seconds: started.elapsed().as_secs_f64(),
+        matrix: Some(solution.matrix),
+        projectors: solution.projectors,
+        ..Solution::default()
+    })
+}
+
 /// The linear solve path of `feather_core::fem::solve_linear_mixed` with a load vector from
-/// TRI6 and QUAD8 faces.
+/// TRI6 and QUAD8 faces. A Production mesh uses the app solve with `loads` in place of `f`.
 pub fn solve(
     mesh: &Mesh,
     fixed: &[u32],
     sliding: &[(u32, Point)],
     f: &[f64],
+    loads: &[Load],
 ) -> Result<Solution, String> {
+    if mesh.app.is_some() {
+        return solve_app(mesh, fixed, sliding, loads);
+    }
     let started = Instant::now();
     let (supports, faces, face_ids) = constraints(mesh, fixed, sliding);
     let projectors = projectors(&mesh.nodes, &faces, &face_ids, &[], None, &supports);
@@ -153,7 +247,8 @@ pub struct Nonlinear {
 }
 
 /// The nonlinear solve of `feather_core::fem::nonlinear` with the dead load vector `f` and the
-/// follower loads on the TRI6 faces of the mesh. Each converged load step adds a curve row: the
+/// follower loads on the TRI6 faces of the mesh. A Production mesh uses the app faces, supports
+/// and geometry, with no follower load. Each converged load step adds a curve row: the
 /// load fraction times `load`, then the values of `measure`.
 #[allow(clippy::too_many_arguments)]
 pub fn solve_nonlinear(
@@ -167,7 +262,7 @@ pub fn solve_nonlinear(
     measure: &dyn Fn(&[f64]) -> Vec<f64>,
 ) -> Result<Solution, String> {
     let started = Instant::now();
-    let (supports, mut faces, mut face_ids) = constraints(mesh, fixed, sliding);
+    let (mut supports, mut faces, mut face_ids) = constraints(mesh, fixed, sliding);
     let loaded: Vec<u32> = follower
         .iter()
         .flat_map(|load| match load {
@@ -185,6 +280,14 @@ pub fn solve_nonlinear(
             face_ids.push(id);
         }
     }
+    let (locks, geometry) = match &mesh.app {
+        Some(app) => {
+            supports = app_supports(mesh, fixed, sliding);
+            (faces, face_ids) = (app.faces.clone(), app.face_ids.clone());
+            (app.locks.as_slice(), Some(&app.geometry))
+        }
+        None => (&[][..], None),
+    };
     let (mut stage, mut stage_iterations, mut pcg) = (String::new(), 0, 0);
     let (mut newton, mut steps, mut curve) = (0, 0, Vec::new());
     let result = solve_nonlinear_external(
@@ -195,8 +298,8 @@ pub fn solve_nonlinear(
         &vec![true; mesh.tets.len()],
         &faces,
         &face_ids,
-        &[],
-        None,
+        locks,
+        geometry,
         1.0,
         [
             YOUNG,

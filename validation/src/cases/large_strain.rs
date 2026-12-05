@@ -60,8 +60,8 @@ pub fn cases() -> Vec<Case> {
                 expected_rate: None,
             }],
             base: 1,
-            levels: [4, 4, 2, 4],
-            notes: [None; 4],
+            levels: [4, 4, 4, 4, 0],
+            notes: [None; 5],
             curve: &["force", "stretch"],
             reference_curve: (0..=20)
                 .map(|i| {
@@ -82,8 +82,8 @@ pub fn cases() -> Vec<Case> {
                 expected_rate: None,
             }],
             base: 1,
-            levels: [4, 4, 2, 4],
-            notes: [None; 4],
+            levels: [4, 4, 4, 4, 0],
+            notes: [None; 5],
             curve: &["shear_force", "shear_strain"],
             reference_curve: [0.0, GAMMA]
                 .map(|gamma| vec![SHEAR * gamma * AREA, gamma])

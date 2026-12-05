@@ -4,7 +4,8 @@ use feather_core::fem::loads::Load;
 
 use super::linear::SIDE;
 use super::{
-    Case, Level, Nonlinear, POISSON, Quantity, YOUNG, level, solve_nonlinear, surface_mean,
+    Case, Level, Nonlinear, POISSON, Quantity, YOUNG, level, sliding_root, solve_nonlinear,
+    surface_mean,
 };
 use crate::meshes::{Family, X0, X1, bar};
 
@@ -12,9 +13,6 @@ const SLENDERNESS: f64 = 20.0;
 const LENGTH: f64 = SLENDERNESS * SIDE;
 /// Tip rotation at the full load: a quarter circle.
 const ANGLE: f64 = PI / 2.0;
-/// Face ids of the root nodes that hold the rigid body modes.
-const LATERAL: u32 = 100;
-const VERTICAL: u32 = 101;
 const QUAD8_END: &str = "The end face has QUAD8 faces. The follower moment of the solver \
                          integrates only on TRI6 faces.";
 
@@ -61,8 +59,8 @@ pub fn cases() -> Vec<Case> {
             },
         ],
         base: 1,
-        levels: [3, 2, 0, 0],
-        notes: [None, None, Some(QUAD8_END), Some(QUAD8_END)],
+        levels: [3, 3, 0, 0, 0],
+        notes: [None, None, Some(QUAD8_END), Some(QUAD8_END), None],
         curve: &["moment", "tip_x", "tip_z"],
         reference_curve: (0..=20)
             .map(|i| {
@@ -78,37 +76,14 @@ pub fn cases() -> Vec<Case> {
     }]
 }
 
-/// The moment about `−y` turns the tip face toward `+z`. The root face slides on `x = 0`, so it
-/// is free to take the Poisson and anticlastic strains of pure bending. The 2 root nodes on
-/// `y = a/2`, at `z = 0` and `z = a`, have `u_y = 0` in pure bending. They also hold `u_z` at
-/// `z = 0`. The tip position is relative to the root.
+/// The moment about `−y` turns the tip face toward `+z`. The tip position is relative to the root.
 fn cantilever(family: Family, n: usize) -> Result<Level, String> {
     let mut mesh = bar(
         family,
         [LENGTH, SIDE, SIDE],
         [SLENDERNESS as usize * n, n, n],
     )?;
-    let root = |z: f64| {
-        (0..mesh.nodes.len() as u32)
-            .min_by(|&i, &j| {
-                let distance = |node: u32| {
-                    let [x, y, w] = mesh.nodes[node as usize];
-                    x.abs() + (y - 0.5 * SIDE).abs() + (w - z).abs()
-                };
-                distance(i).total_cmp(&distance(j))
-            })
-            .unwrap()
-    };
-    let (bottom, top) = (root(0.0), root(SIDE));
-    for (node, id) in [(bottom, LATERAL), (top, LATERAL), (bottom, VERTICAL)] {
-        mesh.faces.push(vec![node; 6]);
-        mesh.face_ids.push(id);
-    }
-    let sliding = [
-        (X0, [1.0, 0.0, 0.0]),
-        (LATERAL, [0.0, 1.0, 0.0]),
-        (VERTICAL, [0.0, 0.0, 1.0]),
-    ];
+    let sliding = sliding_root(&mut mesh, SIDE);
     let moment = ANGLE * bending_stiffness() / LENGTH;
     let loads = [Load::Moment {
         faces: vec![X1],

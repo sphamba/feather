@@ -1,7 +1,7 @@
-use super::linear::{AREA, BAR_LENGTH, BEAM_LENGTH, INNER_RADIUS, OUTER_RADIUS, SHEAR, SIDE};
+use super::linear::{AREA, BAR_LENGTH, BEAM_LENGTH, INNER_RADIUS, OUTER_RADIUS, SIDE};
 use super::{
     Case, Level, Nonlinear, POISSON, Quantity, YIELD, YOUNG, add_traction, at_load, level,
-    solve_nonlinear, surface_mean,
+    sliding_root, solve_nonlinear, surface_mean,
 };
 use crate::meshes::{Family, INNER, X0, X1, Y0, Z0, bar, dot, sphere};
 
@@ -23,28 +23,18 @@ fn bar_displacement(stress: f64) -> f64 {
     BAR_LENGTH * (stress / YOUNG + (stress - YIELD).max(0.0) / BAR_HARDENING)
 }
 
-/// Bernoulli tip deflection of the elastic-perfectly plastic cantilever, with the elastic shear
-/// term. The curvature is `M/(EI)` below `M_y` and `κ_y / √(3 − 2M/M_y)` above it. The
-/// substitution `s = L(1 − t²)` removes the singular curvature at the clamp at the limit load.
-fn beam_deflection(force: f64) -> f64 {
-    let inertia = SIDE.powi(4) / 12.0;
+/// Bernoulli end rotation of the elastic-perfectly plastic bar in pure bending at the curvature
+/// `κ`: the moment is `M_y (3 − (κ_y/κ)²)/2` above the yield curvature `κ_y`.
+fn bending_state(curvature: f64) -> [f64; 2] {
     let yield_moment = YIELD * SIDE.powi(3) / 6.0;
-    let curvature = |moment: f64| {
-        if moment <= yield_moment {
-            moment / (YOUNG * inertia)
-        } else {
-            yield_moment / (YOUNG * inertia) / (3.0 - 2.0 * moment / yield_moment).max(0.0).sqrt()
-        }
+    let yield_curvature = 2.0 * YIELD / (YOUNG * SIDE);
+    let ratio = curvature / yield_curvature;
+    let moment = if ratio <= 1.0 {
+        yield_moment * ratio
+    } else {
+        yield_moment * (3.0 - ratio.powi(-2)) / 2.0
     };
-    let count = 4000;
-    let bending: f64 = (0..count)
-        .map(|i| {
-            let t = (i as f64 + 0.5) / count as f64;
-            let s = BEAM_LENGTH * (1.0 - t * t);
-            curvature(force * s) * s * 2.0 * BEAM_LENGTH * t / count as f64
-        })
-        .sum();
-    bending + force * BEAM_LENGTH / (5.0 / 6.0 * SHEAR * AREA)
+    [moment, curvature * BEAM_LENGTH]
 }
 
 /// Hill: the pressure and the inner displacement of the sphere with the plastic front at `c`.
@@ -77,9 +67,8 @@ fn sphere_displacement(pressure: f64) -> f64 {
 }
 
 pub fn cases() -> Vec<Case> {
-    let beam_limit = YIELD * SIDE.powi(3) / 4.0 / BEAM_LENGTH;
+    let plastic_moment = YIELD * SIDE.powi(3) / 4.0;
     let sphere_limit = 2.0 * YIELD * (OUTER_RADIUS / INNER_RADIUS).ln();
-    let yield_force = YIELD * SIDE.powi(3) / 6.0 / BEAM_LENGTH;
     vec![
         Case {
             id: "PL-1",
@@ -107,8 +96,8 @@ pub fn cases() -> Vec<Case> {
                 },
             ],
             base: 1,
-            levels: [4, 3, 2, 3],
-            notes: [None; 4],
+            levels: [4, 4, 4, 4, 0],
+            notes: [None; 5],
             curve: &["force", "end_displacement"],
             reference_curve: [0.0, YIELD, BAR_STRESS]
                 .map(|stress| vec![stress * AREA, bar_displacement(stress)])
@@ -118,7 +107,7 @@ pub fn cases() -> Vec<Case> {
         Case {
             id: "PL-2",
             physics: "plasticity",
-            title: "Cantilever loaded to collapse",
+            title: "Bar in pure bending loaded to collapse",
             parameters: vec![
                 ("E", YOUNG),
                 ("nu", POISSON),
@@ -126,28 +115,28 @@ pub fn cases() -> Vec<Case> {
                 ("H", 0.0),
                 ("a", SIDE),
                 ("L", BEAM_LENGTH),
-                ("P", OVERLOAD * beam_limit),
+                ("M", OVERLOAD * plastic_moment),
             ],
             quantities: vec![Quantity {
-                name: "limit_force",
-                reference: beam_limit,
+                name: "limit_moment",
+                reference: plastic_moment,
                 expected_rate: None,
             }],
             base: 1,
-            levels: [3, 2, 1, 2],
-            notes: [None; 4],
-            curve: &["force", "tip_deflection"],
+            levels: [3, 3, 3, 3, 4],
+            notes: [None; 5],
+            curve: &["moment", "end_rotation"],
             reference_curve: (0..=40)
                 .map(|i| {
-                    let force = if i <= 10 {
-                        yield_force * i as f64 / 10.0
+                    let ratio = if i <= 10 {
+                        i as f64 / 10.0
                     } else {
-                        yield_force + (beam_limit - yield_force) * (i - 10) as f64 / 30.0
+                        1.0 + (i - 10) as f64 * 0.3
                     };
-                    vec![force, beam_deflection(force)]
+                    bending_state(ratio * 2.0 * YIELD / (YOUNG * SIDE)).to_vec()
                 })
                 .collect(),
-            run: cantilever,
+            run: bending,
         },
         Case {
             id: "PL-3",
@@ -175,8 +164,8 @@ pub fn cases() -> Vec<Case> {
                 },
             ],
             base: 1,
-            levels: [4, 4, 2, 4],
-            notes: [None; 4],
+            levels: [4, 4, 4, 4, 0],
+            notes: [None; 5],
             curve: &["pressure", "inner_displacement"],
             reference_curve: [vec![0.0, 0.0]]
                 .into_iter()
@@ -224,18 +213,27 @@ fn tension(family: Family, n: usize) -> Result<Level, String> {
     Ok(level(&mesh, n, &solution, vec![end, point]))
 }
 
-fn cantilever(family: Family, n: usize) -> Result<Level, String> {
-    let mesh = bar(family, [BEAM_LENGTH, SIDE, SIDE], [10 * n, n, n])?;
-    let force = OVERLOAD * YIELD * SIDE.powi(3) / 4.0 / BEAM_LENGTH;
+/// The end traction is the plastic stress block `σ_xx = ±s`, tension below the centroid. Its
+/// moment is `s a³/4` about `−y`. Thus the uniaxial stress `±σ_y` is the collapse state of the full
+/// bar, and the limit moment is `M_p`. The end rotation is the slope of `u_x` on the end face.
+fn bending(family: Family, n: usize) -> Result<Level, String> {
+    let mut mesh = bar(family, [BEAM_LENGTH, SIDE, SIDE], [10 * n, n, n])?;
+    let sliding = sliding_root(&mut mesh, SIDE);
+    let moment = OVERLOAD * YIELD * SIDE.powi(3) / 4.0;
+    let middle = SIDE / 2.0;
     let mut f = vec![0.0; 3 * mesh.nodes.len()];
-    add_traction(&mesh, X1, &mut f, |_, _| [0.0, 0.0, force / AREA]);
+    add_traction(&mesh, X1, &mut f, |x, _| {
+        [OVERLOAD * YIELD * (middle - x[2]).signum(), 0.0, 0.0]
+    });
     let kind = Nonlinear {
         large_rotation: false,
         large_strain: false,
         hardening: Some(0.0),
     };
-    let measure = |u: &[f64]| vec![surface_mean(&mesh, X1, u, |_, _, u| u[2])];
-    let solution = solve_nonlinear(&mesh, &[X0], &[], &f, &[], &kind, force, &measure)?;
+    let measure = |u: &[f64]| {
+        vec![-12.0 / (SIDE * SIDE) * surface_mean(&mesh, X1, u, |x, _, u| u[0] * (x[2] - middle))]
+    };
+    let solution = solve_nonlinear(&mesh, &[], &sliding, &f, &[], &kind, moment, &measure)?;
     let limit = last_load(&solution.curve);
     Ok(level(&mesh, n, &solution, vec![limit]))
 }

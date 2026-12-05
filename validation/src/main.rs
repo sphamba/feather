@@ -126,14 +126,10 @@ fn family_json(case: &Case, family: Family, levels: &[Level], skipped: usize) ->
         String::new()
     } else if let Some(note) = case.notes[family as usize] {
         note.to_string()
-    } else if family == Family::Tet10 {
-        format!("The {skipped} finest levels are not run. They are out of the time budget.")
+    } else if skipped == 1 {
+        "The finest level is not run. It is out of the time budget.".to_string()
     } else {
-        format!(
-            "The {skipped} finest levels are not run. The preconditioner joins the prism and \
-             pyramid columns of this mesh into dense blocks that grow with the mesh, so these \
-             levels are out of the time and memory budget."
-        )
+        format!("The {skipped} finest levels are not run. They are out of the time budget.")
     };
     Json::object([
         ("family", Json::Text(family.name().into())),
@@ -301,6 +297,9 @@ fn main() -> Result<(), String> {
         let started = std::time::Instant::now();
         let mut family_results = Vec::new();
         for &family in &families {
+            if case.levels[family as usize] == 0 && case.notes[family as usize].is_none() {
+                continue;
+            }
             let mut levels: Vec<Level> = Vec::new();
             let count = level_count.min(case.levels[family as usize]);
             for k in 0..count {

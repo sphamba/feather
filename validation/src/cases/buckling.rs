@@ -2,6 +2,7 @@ use std::f64::consts::PI;
 use std::time::Instant;
 
 use feather_core::fem::buckling::check;
+use feather_core::fem::loads::Load;
 
 use super::linear::SHEAR;
 use super::{Case, Level, POISSON, Quantity, YOUNG, add_traction, level, solve};
@@ -36,8 +37,8 @@ pub fn cases() -> Vec<Case> {
             expected_rate: None,
         }],
         base: 1,
-        levels: [3, 3, 2, 2],
-        notes: [None; 4],
+        levels: [4, 4, 3, 4, 4],
+        notes: [None; 5],
         curve: &[],
         reference_curve: Vec::new(),
         run: column,
@@ -50,7 +51,11 @@ fn column(family: Family, n: usize) -> Result<Level, String> {
     let mesh = bar(family, [LENGTH, WIDTH, DEPTH], [20 * n, n, n])?;
     let mut f = vec![0.0; 3 * mesh.nodes.len()];
     add_traction(&mesh, X1, &mut f, |_, _| [-1.0 / (WIDTH * DEPTH), 0.0, 0.0]);
-    let mut solution = solve(&mesh, &[X0], &[], &f)?;
+    let force = Load::Force {
+        faces: mesh.app_ids(X1),
+        f: [-1.0, 0.0, 0.0],
+    };
+    let mut solution = solve(&mesh, &[X0], &[], &f, &[force])?;
     let buckling = check(
         &mesh.nodes,
         &mesh.tets,

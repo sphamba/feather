@@ -1,5 +1,7 @@
 use std::f64::consts::PI;
 
+use feather_core::fem::loads::Load;
+
 use super::{
     Case, Level, POISSON, Quantity, YOUNG, add_traction, level, sample, solve, stress, surface_mean,
 };
@@ -51,8 +53,8 @@ pub fn cases() -> Vec<Case> {
                 },
             ],
             base: 1,
-            levels: [4, 3, 2, 3],
-            notes: [None; 4],
+            levels: [4, 4, 4, 4, 0],
+            notes: [None; 5],
             curve: &[],
             reference_curve: Vec::new(),
             run: tension,
@@ -88,8 +90,8 @@ pub fn cases() -> Vec<Case> {
                 },
             ],
             base: 1,
-            levels: [4, 3, 2, 3],
-            notes: [None; 4],
+            levels: [4, 4, 4, 4, 4],
+            notes: [None; 5],
             curve: &[],
             reference_curve: Vec::new(),
             run: cantilever,
@@ -120,8 +122,8 @@ pub fn cases() -> Vec<Case> {
                 },
             ],
             base: 1,
-            levels: [4, 3, 2, 3],
-            notes: [None; 4],
+            levels: [4, 4, 4, 4, 4],
+            notes: [None; 5],
             curve: &[],
             reference_curve: Vec::new(),
             run: torsion,
@@ -153,8 +155,8 @@ pub fn cases() -> Vec<Case> {
                 },
             ],
             base: 1,
-            levels: [4, 4, 3, 4],
-            notes: [None; 4],
+            levels: [4, 4, 4, 4, 4],
+            notes: [None; 5],
             curve: &[],
             reference_curve: Vec::new(),
             run: sphere_pressure,
@@ -189,7 +191,7 @@ fn tension(family: Family, n: usize) -> Result<Level, String> {
         (Y0, [0.0, 1.0, 0.0]),
         (Z0, [0.0, 0.0, 1.0]),
     ];
-    let solution = solve(&mesh, &[], &sliding, &f)?;
+    let solution = solve(&mesh, &[], &sliding, &f, &[])?;
     let u = &solution.displacement;
     let end = surface_mean(&mesh, X1, u, |_, _, u| u[0]);
     let center = sample(&mesh, u, [BAR_LENGTH / 2.0, SIDE / 2.0, 0.0])?;
@@ -200,7 +202,11 @@ fn cantilever(family: Family, n: usize) -> Result<Level, String> {
     let mesh = bar(family, [BEAM_LENGTH, SIDE, SIDE], [10 * n, n, n])?;
     let mut f = vec![0.0; 3 * mesh.nodes.len()];
     add_traction(&mesh, X1, &mut f, |_, _| [0.0, 0.0, BEAM_FORCE / AREA]);
-    let solution = solve(&mesh, &[X0], &[], &f)?;
+    let force = Load::Force {
+        faces: mesh.app_ids(X1),
+        f: [0.0, 0.0, BEAM_FORCE],
+    };
+    let solution = solve(&mesh, &[X0], &[], &f, &[force])?;
     let u = &solution.displacement;
     let tip = surface_mean(&mesh, X1, u, |_, _, u| u[2]);
     // The curvature of the centroid line is M/(EI) in the 3D flexure solution, so the deflection
@@ -222,7 +228,11 @@ fn torsion(family: Family, n: usize) -> Result<Level, String> {
     add_traction(&mesh, X1, &mut f, |x, _| {
         [0.0, -(x[2] - middle), x[1] - middle].map(|value| TORQUE / polar * value)
     });
-    let solution = solve(&mesh, &[X0], &[], &f)?;
+    let moment = Load::Moment {
+        faces: mesh.app_ids(X1),
+        m: [TORQUE, 0.0, 0.0],
+    };
+    let solution = solve(&mesh, &[X0], &[], &f, &[moment])?;
     let u = &solution.displacement;
     let rotation = |x: f64| -> Result<f64, String> {
         let at = |y, z| sample(&mesh, u, [x, y, z]).map(|sample| sample.displacement);
@@ -248,7 +258,11 @@ fn sphere_pressure(family: Family, n: usize) -> Result<Level, String> {
         (Y0, [0.0, 1.0, 0.0]),
         (Z0, [0.0, 0.0, 1.0]),
     ];
-    let solution = solve(&mesh, &[], &sliding, &f)?;
+    let pressure = Load::Pressure {
+        faces: mesh.app_ids(INNER),
+        p: -PRESSURE,
+    };
+    let solution = solve(&mesh, &[], &sliding, &f, &[pressure])?;
     let u = &solution.displacement;
     let radial = surface_mean(&mesh, INNER, u, |x, _, u| dot(u, x) / dot(x, x).sqrt());
     // The corner of the 3 blocks is a node of each level, on the true inner surface.
