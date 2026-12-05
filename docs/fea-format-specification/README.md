@@ -324,7 +324,7 @@ Each cell array has one value for each cell. The cells are in the VTK order: all
 
 ## 6. results.vtu
 
-`results.vtu` is a VTK XML UnstructuredGrid file. Refer to section 8.1 for the encoding. It holds the volume mesh and, if the study has a result, the result fields. **Export VTU** in the app uses the same writer, with fewer arrays.
+`results.vtu` is a VTK XML UnstructuredGrid file. Refer to section 8.1 for the encoding. It holds the volume mesh and, if the study has a result, the result fields. **Export .vtu** in the app uses the same writer, with fewer arrays.
 
 ### 6.1 Cells
 

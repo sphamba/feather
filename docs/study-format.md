@@ -9,7 +9,7 @@ The app also keeps the studies as study files in the browser. Refer to [developm
 ## 1. Write
 
 - `writeStudy` in `src/study.ts` writes the zip with `fflate`. `exportStudy` in the project store collects the state.
-- `results.vtu` uses the same writer as **Export VTU** (`resultVtu` in `src/vtu.ts`, refer to [vtu-export.md](vtu-export.md)), with the extra arrays that the restore needs.
+- `results.vtu` uses the same writer as **Export .vtu** (`resultVtu` in `src/vtu.ts`, refer to [vtu-export.md](vtu-export.md)), with the extra arrays that the restore needs.
 - With an outdated result, the file holds the mesh of the result.
 - `part.vtp` holds the processed part. Open does not run the face detection or the simplification again, so the ids stay the same after an app update.
 

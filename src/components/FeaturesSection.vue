@@ -242,7 +242,7 @@ const meshes = [52, 142, 232].map((x, i) => ({ x, d: grid(18 / 2 ** i) }))
                   stroke-width="1.8"
                   stroke-linejoin="round"
                 /></svg
-              >Export VTU, save the study as .fea
+              >Export .vtu, save the study as .fea
             </li>
           </ul>
         </div>

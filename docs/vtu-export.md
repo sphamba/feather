@@ -1,6 +1,6 @@
 # VTU export
 
-The **Export VTU** button at the end of the results section writes the result as `<part name>.vtu`. ParaView and PyVista can open this file. The button is disabled while a solve runs.
+The **Export .vtu** button at the end of the results section writes the result as `<part name>.vtu`. ParaView and PyVista can open this file. The button is disabled while a solve runs.
 
 ## 1. File
 

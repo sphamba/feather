@@ -301,7 +301,7 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
     </div>
     <div class="field">
       <button class="btn ghost small" type="button" :disabled="p.solve.running" @click="exportVtu">
-        Export VTU
+        Export .vtu
       </button>
       <button
         class="btn ghost small"
