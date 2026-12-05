@@ -585,6 +585,7 @@ const SPLIT_ROUNDS: usize = 3;
 const NEEDLE_ANGLE: f64 = 3.0;
 
 /// Stops a split cycle next to a frozen boundary. Such a cycle does not end, and the layer repairs the remaining constraints.
+/// A cycle at one fault can double the missing count in each round, so a count above twice the minimum also stops it.
 struct Stall {
     frozen: bool,
     fewest: usize,
@@ -606,7 +607,7 @@ impl Stall {
         } else {
             self.rounds += 1;
         }
-        self.frozen && self.rounds > 8
+        self.frozen && (self.rounds > 8 || missing > 2 * self.fewest + 100)
     }
 }
 

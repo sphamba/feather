@@ -240,8 +240,20 @@ pub fn core(
     h: impl Fn(Point) -> f64 + Sync,
     params: &Params,
 ) -> Result<TetMesh, FeatureError> {
-    let has_inner = surface.locks.contains(&super::Lock::Inner);
-    let mut mesh = core_impl(surface, geometry, None, bvh, &h, params, &mut |_, _| {})?;
+    let recovered = recover_surface(surface, geometry, bvh, params);
+    core_recovered(recovered, geometry, bvh, h, params)
+}
+
+/// Continues `core` after its boundary recovery.
+pub(crate) fn core_recovered(
+    recovered: recover::Recovered,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    h: impl Fn(Point) -> f64 + Sync,
+    params: &Params,
+) -> Result<TetMesh, FeatureError> {
+    let has_inner = recovered.locks.contains(&super::Lock::Inner);
+    let mut mesh = finish(recovered, geometry, None, bvh, &h, params, &mut |_, _| {})?;
     if !has_inner {
         mesh.warnings.extend(volume_warning(geometry, &mesh));
     }
@@ -314,22 +326,42 @@ fn core_impl(
     params: &Params,
     progress: &mut dyn FnMut(&str, u32),
 ) -> Result<TetMesh, FeatureError> {
-    let has_inner = surface.locks.contains(&super::Lock::Inner);
+    let recovered = recover_surface(surface, geometry, bvh, params);
+    finish(recovered, geometry, source, bvh, h, params, progress)
+}
+
+pub(crate) fn recover_surface(
+    surface: surface::SurfaceMesh,
+    geometry: &Geometry,
+    bvh: &Bvh,
+    params: &Params,
+) -> recover::Recovered {
     let max_steiner = params
         .max_steiner_factor
         .saturating_mul(surface.nodes.len());
-    let recovered = if has_inner {
-        recover::recover_with_enclosure(surface, geometry, bvh, max_steiner, 16.0)
+    if surface.locks.contains(&super::Lock::Inner) {
+        return recover::recover_with_enclosure(surface, geometry, bvh, max_steiner, 16.0);
+    }
+    let retry_surface = surface.clone();
+    let recovered = recover::recover(surface, geometry, bvh, max_steiner);
+    // Retry a clean flat-hull failure. Do not repeat a divergent split sequence.
+    if recovered.tets.is_empty() && recovered.warnings.len() == 2 {
+        recover::recover_with_enclosure(retry_surface, geometry, bvh, max_steiner, 16.0)
     } else {
-        let retry_surface = surface.clone();
-        let recovered = recover::recover(surface, geometry, bvh, max_steiner);
-        // Retry a clean flat-hull failure. Do not repeat a divergent split sequence.
-        if recovered.tets.is_empty() && recovered.warnings.len() == 2 {
-            recover::recover_with_enclosure(retry_surface, geometry, bvh, max_steiner, 16.0)
-        } else {
-            recovered
-        }
-    };
+        recovered
+    }
+}
+
+fn finish(
+    recovered: recover::Recovered,
+    geometry: &Geometry,
+    source: Option<&Imprint>,
+    bvh: &Bvh,
+    h: &(dyn Fn(Point) -> f64 + Sync),
+    params: &Params,
+    progress: &mut dyn FnMut(&str, u32),
+) -> Result<TetMesh, FeatureError> {
+    let has_inner = recovered.locks.contains(&super::Lock::Inner);
     progress("boundary recovery", 1);
     if has_inner && (recovered.missing_edges > 0 || recovered.missing_faces > 0) {
         return Err(FeatureError::UnrecoveredInner {

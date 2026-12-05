@@ -83,7 +83,7 @@ The PYRA13 quad base shares four corner and four mid-edge nodes with the next PE
 
 A failed envelope check collapses only the vertices that cause it. The neighbour cells change to pyramids, and the cells farther away keep their prisms. Thus one failure does not spread over a full face.
 
-If core recovery fails, rebuild only the affected outer surface. Flip outer diagonals, split outer edges locally at most two times at one position, then collapse the failing vertices. Keep the heights of the vertices that do not collapse. If recovery still fails, stop with an error that gives the cause and position.
+If core recovery fails, rebuild only the affected outer surface. Flip outer diagonals, split outer edges locally at most two times at one position, then collapse the failing vertices. If the core misses more faces than the outer surface has nodes, go directly to the collapse stage. On the separated surface, the collapse stage stops after four attempts without progress, because the unseparated surface follows. Recovery next to the frozen wall stops when the missing count becomes more than two times its minimum. Keep the heights of the vertices that do not collapse. If recovery still fails, stop with an error that gives the cause and position.
 
 ### 3.5 Thin areas, small rounds and local failures
 

@@ -1428,33 +1428,6 @@ fn freeze_wall_faces(surface: &mut SurfaceMesh) {
     }
 }
 
-fn frozen_with_interior_seeds(mut surface: SurfaceMesh, h: &dyn Fn(Point) -> f64) -> SurfaceMesh {
-    freeze_wall_faces(&mut surface);
-    let (lo, hi) = bounds(&surface.nodes);
-    let mesh = Mesh {
-        vertices: surface.nodes.clone(),
-        triangles: surface.triangles.clone(),
-    };
-    let seed_bvh = Bvh::new(&mesh);
-    for i in 1..4 {
-        for j in 1..4 {
-            for k in 1..4 {
-                let fractions = [i, j, k].map(|value| value as f64 / 4.0);
-                let point =
-                    [0, 1, 2].map(|axis| lo[axis] + fractions[axis] * (hi[axis] - lo[axis]));
-                if seed_bvh.winding_number(&mesh, point) > 0.5
-                    && seed_bvh.closest(&mesh, point).0 > 0.25 * h(point)
-                    && !surface.nodes.contains(&point)
-                {
-                    surface.nodes.push(point);
-                    surface.locks.push(Lock::Free);
-                }
-            }
-        }
-    }
-    surface
-}
-
 type EnvelopeMemo = HashMap<
     (Vec<[u64; 3]>, Vec<[u32; 3]>, Vec<Lock>, BTreeSet<[u64; 3]>),
     (OffsetField, BTreeSet<[u64; 3]>, Vec<[u32; 3]>),
@@ -1484,16 +1457,7 @@ struct LayerRetry {
 
 type AcceptedLayer = (SurfaceMesh, usize, BTreeSet<[u64; 3]>, Vec<String>);
 
-fn missing_frozen_nodes(
-    surface: SurfaceMesh,
-    geometry: &Geometry,
-    bvh: &Bvh,
-    h: &dyn Fn(Point) -> f64,
-    max_steiner_factor: usize,
-) -> RecoveryFailure {
-    let surface = frozen_with_interior_seeds(surface, h);
-    let max_steiner = max_steiner_factor.saturating_mul(surface.nodes.len());
-    let recovered = recover::recover_with_enclosure(surface, geometry, bvh, max_steiner, 16.0);
+fn recovery_failure(recovered: &recover::Recovered) -> RecoveryFailure {
     let mut present = IdSet::default();
     let mut present_edges = IdSet::default();
     for (_, tet) in recovered.delaunay.live_tets() {
@@ -1900,12 +1864,17 @@ fn build_layer_retry(
                 let retry_limit: usize = if evaluating { 128 } else { 256 };
                 // Work budget on a large surface: stop a stage when it stalls, or when its
                 // recent progress can not remove the missing constraints in the retry limit.
+                // More missing faces than surface nodes come from a split cascade in the recovery.
+                // Flips and splits do not remove it, thus go to the collapse stage. A collapse stage
+                // with a fallback surface also stops early.
                 history.push(best);
                 let recent = history
                     .len()
                     .checked_sub(PROGRESS_WINDOW + 1)
                     .map(|index| history[index] - best);
                 let stalled_out = stalled * input.nodes.len() > 100_000
+                    || best > input.nodes.len() && !nearest_collapse
+                    || stalled > 3 && nearest_collapse && fallback
                     || PROGRESS_WINDOW * input.nodes.len() > 100_000
                         && recent.is_some_and(|drop| {
                             best * PROGRESS_WINDOW > drop * retry_limit.saturating_sub(retries)
@@ -2181,22 +2150,33 @@ fn build_layer_attempt(
             );
             let (core_result, (missing, encroached, face_encroached)) = match cores.get(&key) {
                 Some((error, failure)) => (Err(error.clone()), failure.clone()),
-                None => match crate::par::phase("volume mesh", || {
-                    delaunay_mesher::core(frozen, geometry, bvh, h, &component_params)
-                }) {
-                    Err(error @ FeatureError::UnrecoveredInner { .. }) => {
-                        let failure = missing_frozen_nodes(
-                            component.clone(),
+                None => {
+                    let mut failure = RecoveryFailure::default();
+                    let result = crate::par::phase("volume mesh", || {
+                        let recovered = delaunay_mesher::recover_surface(
+                            frozen,
+                            geometry,
+                            bvh,
+                            &component_params,
+                        );
+                        if recovered.locks.contains(&Lock::Inner)
+                            && recovered.missing_edges + recovered.missing_faces > 0
+                        {
+                            failure = recovery_failure(&recovered);
+                        }
+                        delaunay_mesher::core_recovered(
+                            recovered,
                             geometry,
                             bvh,
                             h,
-                            component_params.max_steiner_factor,
-                        );
+                            &component_params,
+                        )
+                    });
+                    if let Err(error @ FeatureError::UnrecoveredInner { .. }) = &result {
                         cores.insert(key, (error.clone(), failure.clone()));
-                        (Err(error), failure)
                     }
-                    result => (result, Default::default()),
-                },
+                    (result, failure)
+                }
             };
             let core = match core_result {
                 Ok(core) => core,
