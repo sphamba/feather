@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
+import { openStudyId } from '@/storage'
 import { useProjectStore } from '@/stores/project'
 import AppRoot from './App.vue'
 
@@ -396,8 +397,10 @@ it('goes back to the start page from the brand and keeps the study', async () =>
   await settle()
   expect(host.querySelector('main.shell')).toBeNull()
   expect(host.querySelector('.study .name')!.textContent!.trim()).toBe('bracket')
+  expect(openStudyId()).toBeNull()
 
   host.querySelector<HTMLButtonElement>('.study .name')!.click()
   await vi.waitFor(() => expect(host.querySelector('main.shell')).not.toBeNull())
+  expect(openStudyId()).toBe('a')
   expect(deleteStudy).not.toHaveBeenCalled()
 })

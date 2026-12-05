@@ -35,15 +35,15 @@ Remove `PREVIEW`, `summary`, `pop`, `showPop`, the popover `<dl>`, popover event
 
 | Current step              | Full sticky bar                                          | Closed mobile peek                                        |
 | ------------------------- | -------------------------------------------------------- | --------------------------------------------------------- |
-| Part                      | Next                                                     | Next                                                      |
+| Part                      | Back to studies (left) and Next (right)                  | Back to studies and Next                                  |
 | Material and print        | Back and Next                                            | Back and Next                                             |
 | Supports and loads        | Back and Next                                            | Back and Next                                             |
-| Solve, idle               | Back and Run simulation                                  | Back and Run simulation                                   |
-| Solve, running            | Back, Run simulation disabled, Stop, stage, and progress | Run simulation disabled, Stop, and a compact progress bar |
-| Results                   | Back                                                     | Back                                                      |
+| Solve, idle               | Back and Run simulation (right)                          | Back and Run simulation                                   |
+| Solve, running            | Back, Stop, Run simulation disabled, stage, and progress | Run simulation disabled, Stop, and a compact progress bar |
+| Results                   | Back and Back to studies (right)                         | Back and Back to studies                                  |
 | Support or result picking | Keep the desktop bar unchanged                           | Replace the other actions with Done picking               |
 
-`Next` uses `canGo(step + 1)`. `Back` uses `goTo(step - 1)`, including the existing confirmation in `goTo`. `Run simulation` keeps the current disabled rule. During buckling, `StepActions` shows buckling progress and calls `stopBuckling`. Otherwise it shows solve progress and calls `stopSolve`.
+`Next` uses `canGo(step + 1)`. `Back` uses `goTo(step - 1)`, including the existing confirmation in `goTo`. `Run simulation` keeps the current disabled rule. During buckling, `StepActions` shows buckling progress and calls `stopBuckling`. Otherwise it shows solve progress and calls `stopSolve`. `Back to studies` shows the start page, as the brand does. The stage and the progress bar are on the full lines below the buttons.
 
 ## 4. Step icons
 

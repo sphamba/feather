@@ -5,7 +5,7 @@ import { useProjectStore } from '@/stores/project'
 withDefaults(defineProps<{ picking?: boolean }>(), {
   picking: false,
 })
-const emit = defineEmits<{ donePicking: []; showChecks: [] }>()
+const emit = defineEmits<{ donePicking: []; showChecks: []; home: [] }>()
 const p = useProjectStore()
 const running = computed(() => p.solve.running || p.bucklingCheck.running)
 const active = computed(() => (p.bucklingCheck.running ? p.bucklingCheck : p.solve))
@@ -30,6 +30,7 @@ function stop() {
     </button>
     <template v-else>
       <button v-if="p.step > 0" class="btn ghost" @click="p.goTo(p.step - 1)">Back</button>
+      <button v-else class="btn ghost" @click="emit('home')">Back to studies</button>
       <button v-if="problems" type="button" class="reason" @click="emit('showChecks')">
         {{ problems === 1 ? '1 problem stops' : `${problems} problems stop` }} Solve ▸
       </button>
@@ -42,8 +43,10 @@ function stop() {
         Next
       </button>
       <template v-else-if="p.step === 3">
-        <button class="btn go" :disabled="runDisabled" @click="p.runSolve()">Run simulation</button>
-        <button v-if="running" class="btn ghost" @click="stop">Stop</button>
+        <button v-if="running" class="btn ghost stop" @click="stop">Stop</button>
+        <button class="btn go run" :disabled="runDisabled" @click="p.runSolve()">
+          Run simulation
+        </button>
         <p v-if="running" class="run-status">{{ active.stage }}</p>
         <div
           v-if="running"
@@ -57,6 +60,7 @@ function stop() {
           <i :style="{ width: `${percent}%` }" />
         </div>
       </template>
+      <button v-else class="btn ghost studies" @click="emit('home')">Back to studies</button>
     </template>
   </div>
 </template>
@@ -73,10 +77,14 @@ function stop() {
 }
 .next,
 .done-picking,
-.reason {
+.reason,
+.stop,
+.run,
+.studies {
   margin-left: auto;
 }
-.reason + .next {
+.reason + .next,
+.stop + .run {
   margin-left: 0;
 }
 .reason {

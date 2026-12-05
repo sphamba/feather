@@ -14,8 +14,8 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 ## 1. Start page and workbench
 
 - When no study is open, the app shows the start page. When a study is open, the app shows the workbench (the current layout).
-- A reload keeps the current study open (refer to [development.md](development.md#studies-in-the-browser)).
-- In the workbench, a click on the brand (logo and name) shows the start page. The study stays saved in the browser.
+- A reload shows the last screen: the open study or the start page (refer to [development.md](development.md#studies-in-the-browser)).
+- In the workbench, a click on the brand (logo and name) or on **Back to studies** (Part and Results steps) shows the start page. The study stays saved in the browser.
 - A drop of an STL file or a `.fea` file on the drop zone opens the workbench with that file. The drop zone shows the "Release to open the part" state while a file is over it.
 - **Select STL file** opens the file picker (STL and `.fea`, as the Part step).
 - **Try an example** opens the example study `assets/simple_bracket.fea` as a new study. It shows only when the app is online.

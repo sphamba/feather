@@ -5,7 +5,7 @@ The specification tells a human how a FEAther study file (`.fea`) is made, so th
 ## 1. Source and page
 
 - The source is Markdown in `docs/fea-format-specification/`. Figures are SVG files in the same directory. GitHub shows the Markdown and the figures.
-- The build makes the page `/feather/fea_format_specification` from this Markdown. The page replaces the page in construction. It uses the header, the fonts and the tokens of the start page, with a table of contents.
+- The build makes the page `/feather/fea_format_specification` from this Markdown. The page replaces the page in construction. It uses the header, the fonts and the tokens of the start page, with a table of contents. The header stays at the top of the window when the page scrolls.
 - The converter is a small build-time script in the repo, with no new dependency. It supports only the Markdown that the specification uses: headings, paragraphs, lists, tables, code blocks, inline code, links, emphasis and images. The page works with `pnpm dev`, in the build and with the service worker.
 - `docs/study-format.md` keeps the app internals (open steps, restore, autosave) and links to the specification for the format.
 

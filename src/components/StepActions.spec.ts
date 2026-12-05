@@ -44,11 +44,11 @@ function enableSolve(p: ReturnType<typeof useProjectStore>) {
 }
 
 it.each([
-  { step: 0, labels: ['Next'] },
+  { step: 0, labels: ['Back to studies', 'Next'] },
   { step: 1, labels: ['Back', 'Next'] },
   { step: 2, labels: ['Back', 'Next'] },
   { step: 3, labels: ['Back', 'Run simulation'] },
-  { step: 4, labels: ['Back'] },
+  { step: 4, labels: ['Back', 'Back to studies'] },
 ])('shows the correct actions for step $step', ({ step, labels }) => {
   const { host } = mountActions(step)
 
@@ -63,7 +63,7 @@ it.each([false, true])('disables Next when canGo is $enabled', (enabled) => {
   expect(button(host, 'Next')!.disabled).toBe(!enabled)
 })
 
-it('clicks Back, Next, Run simulation, and Done picking', () => {
+it('clicks Back, Next, Run simulation, Back to studies, and Done picking', () => {
   const { p, host } = mountActions(1, {}, (project) =>
     vi.spyOn(project, 'canGo').mockReturnValue(true),
   )
@@ -78,6 +78,11 @@ it('clicks Back, Next, Run simulation, and Done picking', () => {
   const runSolve = vi.spyOn(solve.p, 'runSolve').mockResolvedValue()
   button(solve.host, 'Run simulation')!.click()
   expect(runSolve).toHaveBeenCalledOnce()
+
+  const home = vi.fn<() => void>()
+  button(mountActions(0, { onHome: home }).host, 'Back to studies')!.click()
+  button(mountActions(4, { onHome: home }).host, 'Back to studies')!.click()
+  expect(home).toHaveBeenCalledTimes(2)
 
   const donePicking = vi.fn<() => void>()
   const picking = mountActions(2, { picking: true, onDonePicking: donePicking })

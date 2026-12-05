@@ -9,7 +9,7 @@ import ResultsStep from './steps/ResultsStep.vue'
 import StepActions from './StepActions.vue'
 
 defineProps<{ picking: boolean }>()
-const emit = defineEmits<{ donePicking: []; showChecks: [] }>()
+const emit = defineEmits<{ donePicking: []; showChecks: []; home: [] }>()
 const p = useProjectStore()
 const stepScroll = useTemplateRef<HTMLDivElement>('stepScroll')
 const scrolled = ref(false)
@@ -65,6 +65,7 @@ const status = computed(() => {
       :picking="picking"
       @done-picking="emit('donePicking')"
       @show-checks="emit('showChecks')"
+      @home="emit('home')"
     />
   </section>
 </template>

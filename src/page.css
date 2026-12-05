@@ -44,12 +44,15 @@ p a {
 }
 
 .doc .top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 20px 24px;
+  padding: 20px max(24px, calc(50% - 576px));
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
 }
 .doc .brand {
   margin: 0;
@@ -83,9 +86,9 @@ p a {
 }
 .toc {
   position: sticky;
-  top: 20px;
+  top: 86px;
   align-self: start;
-  max-height: calc(100vh - 40px);
+  max-height: calc(100vh - 106px);
   overflow-y: auto;
   font-size: 14px;
 }
@@ -131,7 +134,7 @@ p a {
   font-size: 18px;
 }
 .spec :is(h2, h3) {
-  scroll-margin-top: 16px;
+  scroll-margin-top: 82px;
 }
 .spec p {
   margin: 0 0 12px;

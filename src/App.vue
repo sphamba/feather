@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { setOpenStudyId } from '@/storage'
 import { fmt, useProjectStore } from '@/stores/project'
 import AppDialog from './components/AppDialog.vue'
 import StartPage from './components/StartPage.vue'
@@ -168,6 +169,10 @@ watch(
     if (part) home.value = false
   },
 )
+watch(home, (value) => {
+  if (value) setOpenStudyId(null)
+  else if (p.studyId) setOpenStudyId(p.studyId)
+})
 watch(picking, async (active) => {
   if (!active || !mobile.value) return
   open.value = false
@@ -278,6 +283,7 @@ onBeforeUnmount(() => {
           :picking="mobile && picking"
           @done-picking="finishPicking"
           @show-checks="showChecks"
+          @home="home = true"
         />
       </div>
     </aside>
