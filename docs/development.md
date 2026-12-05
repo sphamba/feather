@@ -62,6 +62,19 @@ docs: update development guide
 
 `ci.yml` runs on each pull request and on each push to `main`. It does the lint, format, type check, Rust checks, tests and build.
 
+CI compiles the Rust tests with optimization (`CARGO_PROFILE_TEST_OPT_LEVEL=3`). The debug assertions stay on. CI runs all the tests of `feather-core` without the `threads` feature. With the `threads` feature, it runs only the tests that have `thread` in their name.
+
+### Full local test set
+
+| Command                                                     | Tests                                                                 |
+| ----------------------------------------------------------- | --------------------------------------------------------------------- |
+| `CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test`                 | All the Rust tests, with `threads` (`feather-validation` enables it)  |
+| `CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test -p feather-core` | All the tests of `feather-core`, without `threads`                    |
+| `cargo test --release -- --ignored`                         | The benchmarks and the long tests (`#[ignore]`). CI does not run them |
+| `pnpm build`, then `pnpm test`                              | The Vitest tests, with the release WebAssembly packages               |
+
+Without `CARGO_PROFILE_TEST_OPT_LEVEL=3`, the Rust tests take approximately 15 times longer.
+
 ## Deployment
 
 `pages.yml` runs on each push to `main`. It builds the application and deploys `dist/` to GitHub Pages. The base path is `/feather/` (refer to `vite.config.ts`).
