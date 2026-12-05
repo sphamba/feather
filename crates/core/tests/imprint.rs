@@ -1,9 +1,10 @@
 use feather_core::geometry::Geometry;
+use feather_core::mesh::imprint::imprint;
 use feather_core::mesh::layer::layered_mesh;
 use feather_core::mesh::{
     Constraints, Lock, Params, Point, TetMesh, Zone, boundary_triangles, mesh, quality,
 };
-use feather_core::stl::parse;
+use feather_core::stl::{Mesh, parse};
 
 const RADIUS: f64 = 0.5;
 
@@ -184,4 +185,81 @@ fn layered_mesh_keeps_the_point_and_the_zone() {
         "{:?}",
         layered.warnings
     );
+}
+
+/// I-beam with a 46 x 38 profile, 3 mm web and 4 mm flanges, 200 mm long along z.
+fn beam() -> Geometry {
+    let profile = [
+        [-23.0, -19.0],
+        [23.0, -19.0],
+        [23.0, -15.0],
+        [1.5, -15.0],
+        [1.5, 15.0],
+        [23.0, 15.0],
+        [23.0, 19.0],
+        [-23.0, 19.0],
+        [-23.0, 15.0],
+        [-1.5, 15.0],
+        [-1.5, -15.0],
+        [-23.0, -15.0],
+    ];
+    let vertices = [0.0, 200.0]
+        .into_iter()
+        .flat_map(|z| profile.map(|[x, y]| [x, y, z]))
+        .collect();
+    let mut triangles = Vec::new();
+    for i in 0..12 {
+        let j = (i + 1) % 12;
+        triangles.extend([[i, j, j + 12], [i, j + 12, i + 12]]);
+    }
+    for [a, b, c] in [
+        [0, 1, 2],
+        [0, 2, 3],
+        [0, 3, 10],
+        [0, 10, 11],
+        [10, 3, 4],
+        [10, 4, 9],
+        [7, 8, 9],
+        [7, 9, 4],
+        [7, 4, 5],
+        [7, 5, 6],
+    ] {
+        triangles.extend([[a + 12, b + 12, c + 12], [a, c, b]]);
+    }
+    Geometry::from_mesh(Mesh {
+        vertices,
+        triangles,
+    })
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn beam_zone_cuts_only_its_face() {
+    let geometry = beam();
+    let zone = Zone {
+        polylines: vec![vec![[0.0, 19.0, 100.0]]],
+        radius: 10.0,
+        clip: false,
+    };
+    let constraints = Constraints {
+        points: vec![],
+        zones: vec![zone.clone()],
+    };
+    let curve = imprint(&geometry, &constraints, |_| 5.0).unwrap().curve;
+    assert!(!curve.is_empty());
+    assert!(
+        curve.iter().all(|(p, _)| (p[1] - 19.0).abs() < 1e-9),
+        "{curve:?}"
+    );
+    let params = |zones| Params {
+        constraints: Constraints {
+            points: vec![],
+            zones,
+        },
+        ..Params::default()
+    };
+    let free = mesh(&geometry, &params(vec![]), None, &mut |_, _| {}).unwrap();
+    let zoned = mesh(&geometry, &params(vec![zone]), None, &mut |_, _| {}).unwrap();
+    let (free, zoned) = (free.tets.len() as f64, zoned.tets.len() as f64);
+    assert!((zoned / free - 1.0).abs() < 0.1, "{free} {zoned}");
 }

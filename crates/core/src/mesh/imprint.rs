@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use super::layer::segment_distance2;
 use super::{Constraints, Lock, Point, Zone};
 use crate::geometry::bvh::closest_on_triangle;
 use crate::geometry::{Geometry, dot, sub};
@@ -194,13 +195,17 @@ impl Cut {
     fn zone(&mut self, id: u32, zone: &Zone, h: &dyn Fn(Point) -> f64) {
         let radius = zone.radius;
         let tolerance = 1e-6 * radius;
+        let segments: Vec<(Point, Point)> = zone
+            .polylines
+            .iter()
+            .filter(|polyline| !polyline.is_empty())
+            .flat_map(|polyline| polyline.windows(polyline.len().min(2)))
+            .map(|segment| (segment[0], segment[segment.len() - 1]))
+            .collect();
         let closest = |p: Point| {
-            zone.polylines
+            segments
                 .iter()
-                .filter(|polyline| !polyline.is_empty())
-                .flat_map(|polyline| polyline.windows(polyline.len().min(2)))
-                .map(|segment| {
-                    let (a, b) = (segment[0], segment[segment.len() - 1]);
+                .map(|&(a, b)| {
                     let along = sub(b, a);
                     let length = dot(along, along);
                     let t = if length > 0.0 {
@@ -261,11 +266,16 @@ impl Cut {
                 .then(|| bisect(cut.vertices[a as usize], cut.vertices[b as usize]))
         };
         self.region = self.flood(&seeds(self, &d), |t| {
-            let near = self.triangles[t as usize]
-                .iter()
-                .map(|&v| d[v as usize])
-                .fold(f64::INFINITY, f64::min);
-            on_face(self, t) && near - self.longest(t).0 <= radius
+            let [a, b, c] = self.triangles[t as usize].map(|v| self.vertices[v as usize]);
+            on_face(self, t)
+                && segments.iter().any(|&(p, q)| {
+                    [p, q]
+                        .iter()
+                        .any(|&x| distance(x, closest_on_triangle(x, a, b, c)) <= radius)
+                        || [(a, b), (b, c), (c, a)]
+                            .iter()
+                            .any(|&(x, y)| segment_distance2(p, q, x, y) <= radius * radius)
+                })
         });
 
         let mut dips = BTreeMap::new();

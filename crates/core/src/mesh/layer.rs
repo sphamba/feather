@@ -604,7 +604,7 @@ fn triangles_intersect(a: [Point; 3], b: [Point; 3], epsilon: f64) -> bool {
     })
 }
 
-fn segment_distance2(a: Point, b: Point, c: Point, d: Point) -> f64 {
+pub(crate) fn segment_distance2(a: Point, b: Point, c: Point, d: Point) -> f64 {
     let (u, v, w) = (sub(b, a), sub(d, c), sub(a, c));
     let (aa, bb, cc) = (dot(u, u), dot(u, v), dot(v, v));
     let (dd, ee) = (dot(u, w), dot(v, w));
