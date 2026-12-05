@@ -5,12 +5,12 @@ use super::{
 };
 use crate::meshes::{Family, INNER, X0, X1, Y0, Z0, bar, dot, sphere, unit};
 
-const SHEAR: f64 = YOUNG / (2.0 * (1.0 + POISSON));
-const SIDE: f64 = 10.0;
-const AREA: f64 = SIDE * SIDE;
-const BAR_LENGTH: f64 = 50.0;
+pub const SHEAR: f64 = YOUNG / (2.0 * (1.0 + POISSON));
+pub const SIDE: f64 = 10.0;
+pub const AREA: f64 = SIDE * SIDE;
+pub const BAR_LENGTH: f64 = 50.0;
 const BAR_FORCE: f64 = 1000.0;
-const BEAM_LENGTH: f64 = 100.0;
+pub const BEAM_LENGTH: f64 = 100.0;
 const BEAM_FORCE: f64 = 10.0;
 /// Sections of the centroid line far from the clamp and the loaded end. Each level has hex faces
 /// there.
@@ -18,8 +18,8 @@ const BEND_START: f64 = 0.3 * BEAM_LENGTH;
 const BEND_END: f64 = 0.7 * BEAM_LENGTH;
 const SHAFT_LENGTH: f64 = 100.0;
 const TORQUE: f64 = 1000.0;
-const INNER_RADIUS: f64 = 10.0;
-const OUTER_RADIUS: f64 = 20.0;
+pub const INNER_RADIUS: f64 = 10.0;
+pub const OUTER_RADIUS: f64 = 20.0;
 const PRESSURE: f64 = 10.0;
 
 pub fn cases() -> Vec<Case> {
@@ -52,6 +52,9 @@ pub fn cases() -> Vec<Case> {
             ],
             base: 1,
             levels: [4, 3, 2, 3],
+            notes: [None; 4],
+            curve: &[],
+            reference_curve: Vec::new(),
             run: tension,
         },
         Case {
@@ -86,6 +89,9 @@ pub fn cases() -> Vec<Case> {
             ],
             base: 1,
             levels: [4, 3, 2, 3],
+            notes: [None; 4],
+            curve: &[],
+            reference_curve: Vec::new(),
             run: cantilever,
         },
         Case {
@@ -115,6 +121,9 @@ pub fn cases() -> Vec<Case> {
             ],
             base: 1,
             levels: [4, 3, 2, 3],
+            notes: [None; 4],
+            curve: &[],
+            reference_curve: Vec::new(),
             run: torsion,
         },
         Case {
@@ -145,6 +154,9 @@ pub fn cases() -> Vec<Case> {
             ],
             base: 1,
             levels: [4, 4, 3, 4],
+            notes: [None; 4],
+            curve: &[],
+            reference_curve: Vec::new(),
             run: sphere_pressure,
         },
     ]

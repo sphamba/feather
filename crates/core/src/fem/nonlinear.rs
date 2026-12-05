@@ -949,6 +949,55 @@ pub fn solve_nonlinear_mixed(
     plasticity: bool,
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
 ) -> Result<NonlinearSolution, String> {
+    solve_nonlinear_external(
+        nodes,
+        tets,
+        prisms,
+        pyramids,
+        raw_tets,
+        faces,
+        face_ids,
+        locks,
+        geometry,
+        infill,
+        material,
+        gravity,
+        supports,
+        loads,
+        &[],
+        large_rotation,
+        large_strain,
+        plasticity,
+        progress,
+        &mut |_, _, _| {},
+    )
+}
+
+/// `solve_nonlinear_mixed` with a dead load vector `external` added to the loads. `on_step` gets
+/// the load fraction, the displacement and the Newton iterations of each converged load step.
+#[allow(clippy::too_many_arguments)]
+pub fn solve_nonlinear_external(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
+    raw_tets: &[bool],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    infill: f64,
+    material: [f64; 7],
+    gravity: [f64; 3],
+    supports: &Supports,
+    loads: &[Load],
+    external: &[f64],
+    large_rotation: bool,
+    large_strain: bool,
+    plasticity: bool,
+    progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
+    on_step: &mut dyn FnMut(f64, &[f64], usize),
+) -> Result<NonlinearSolution, String> {
     let (supports, support_faces, support_face_ids) =
         resolve(nodes, faces, face_ids, locks, geometry, supports);
     let supports = &supports;
@@ -976,6 +1025,9 @@ pub fn solve_nonlinear_mixed(
         gravity,
         loads,
     );
+    for (value, external) in dead.iter_mut().zip(external) {
+        *value += external;
+    }
     let diagonal = {
         let mut low = [f64::INFINITY; 3];
         let mut high = [f64::NEG_INFINITY; 3];
@@ -1512,6 +1564,7 @@ pub fn solve_nonlinear_mixed(
                         cached = Some(solution);
                         break;
                     }
+                    on_step(load_fraction, &solution.contact.displacement, iterations);
                     let remaining = 1.0 - load_fraction;
                     let step = target - base;
                     if plasticity && remaining > 0.0 {
@@ -1836,6 +1889,84 @@ mod tests {
                     assert!((actual - expected).abs() < 1e-9);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn external_dead_load_matches_the_same_face_force() {
+        let nodes = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.5, 0.0, 0.0],
+            [0.5, 0.5, 0.0],
+            [0.0, 0.5, 0.0],
+            [0.0, 0.0, 0.5],
+            [0.5, 0.0, 0.5],
+            [0.0, 0.5, 0.5],
+        ];
+        let tets = [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]];
+        let faces = [[1, 2, 3, 5, 9, 8]];
+        let supports = Supports {
+            fixed_nodes: vec![0, 1, 2, 4, 5, 6],
+            ..Supports::default()
+        };
+        let material = [2000.0, 0.3, 0.0, 40.0, 0.0, 1.0, 1.0];
+        let loads = [Load::Force {
+            faces: vec![1],
+            f: [20.0, -10.0, 30.0],
+        }];
+        let external = mixed_dead_load_vector(
+            &nodes,
+            &tets,
+            &[],
+            &[],
+            &[true],
+            &faces,
+            &[1],
+            &[],
+            None,
+            1.0,
+            0.0,
+            1.0,
+            [0.0; 3],
+            &loads,
+        );
+        let solve = |loads: &[Load], external: &[f64], steps: &mut Vec<f64>| {
+            solve_nonlinear_external(
+                &nodes,
+                &tets,
+                &[],
+                &[],
+                &[true],
+                &faces,
+                &[1],
+                &[],
+                None,
+                1.0,
+                material,
+                [0.0; 3],
+                &supports,
+                loads,
+                external,
+                true,
+                false,
+                false,
+                &mut |_, _, _, _| false,
+                &mut |fraction, _, _| steps.push(fraction),
+            )
+            .unwrap()
+            .contact
+            .displacement
+        };
+        let mut steps = Vec::new();
+        let reference = solve(&loads, &[], &mut Vec::new());
+        let displacement = solve(&[], &external, &mut steps);
+        assert_eq!(steps.last(), Some(&1.0));
+        assert!(steps.windows(2).all(|pair| pair[0] < pair[1]));
+        for (value, reference) in displacement.iter().zip(&reference) {
+            assert!((value - reference).abs() < 1e-9, "{value} {reference}");
         }
     }
 }

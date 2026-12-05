@@ -80,6 +80,14 @@ impl Display for Json {
     }
 }
 
+fn rows(rows: &[Vec<f64>]) -> Json {
+    Json::Array(
+        rows.iter()
+            .map(|row| Json::Array(row.iter().map(|&value| Json::Number(value)).collect()))
+            .collect(),
+    )
+}
+
 fn error(value: f64, reference: f64) -> f64 {
     (value - reference).abs() / reference.abs()
 }
@@ -114,14 +122,18 @@ fn family_json(case: &Case, family: Family, levels: &[Level], skipped: usize) ->
             })
             .collect()
     };
-    let note = if skipped > 0 {
+    let note = if skipped == 0 {
+        String::new()
+    } else if let Some(note) = case.notes[family as usize] {
+        note.to_string()
+    } else if family == Family::Tet10 {
+        format!("The {skipped} finest levels are not run. They are out of the time budget.")
+    } else {
         format!(
             "The {skipped} finest levels are not run. The preconditioner joins the prism and \
              pyramid columns of this mesh into dense blocks that grow with the mesh, so these \
              levels are out of the time and memory budget."
         )
-    } else {
-        String::new()
     };
     Json::object([
         ("family", Json::Text(family.name().into())),
@@ -150,6 +162,8 @@ fn family_json(case: &Case, family: Family, levels: &[Level], skipped: usize) ->
                             ("cells", Json::Number(level.cells as f64)),
                             ("solve_time", Json::Number(level.seconds)),
                             ("pcg_iterations", Json::Number(level.iterations as f64)),
+                            ("newton_iterations", Json::Number(level.newton as f64)),
+                            ("load_steps", Json::Number(level.steps as f64)),
                             ("values", quantity(level.values.clone())),
                             (
                                 "errors",
@@ -161,6 +175,7 @@ fn family_json(case: &Case, family: Family, levels: &[Level], skipped: usize) ->
                                         .collect(),
                                 ),
                             ),
+                            ("curve", rows(&level.curve)),
                         ])
                     })
                     .collect(),
@@ -212,6 +227,21 @@ fn case_json(case: &Case, families: Vec<Json>) -> Json {
                     .collect(),
             ),
         ),
+        (
+            "curve",
+            Json::object([
+                (
+                    "columns",
+                    Json::Array(
+                        case.curve
+                            .iter()
+                            .map(|&name| Json::Text(name.into()))
+                            .collect(),
+                    ),
+                ),
+                ("reference", rows(&case.reference_curve)),
+            ]),
+        ),
         ("families", Json::Array(families)),
     ])
 }
@@ -247,10 +277,17 @@ fn main() -> Result<(), String> {
             _ => return Err(format!("Unknown option {flag}.")),
         }
     }
-    let cases: Vec<Case> = cases::linear::cases()
-        .into_iter()
-        .filter(|case| selected_case.as_ref().is_none_or(|id| case.id == id))
-        .collect();
+    let cases: Vec<Case> = [
+        cases::linear::cases(),
+        cases::plasticity::cases(),
+        cases::large_rotation::cases(),
+        cases::large_strain::cases(),
+        cases::buckling::cases(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|case| selected_case.as_ref().is_none_or(|id| case.id == id))
+    .collect();
     if cases.is_empty() {
         return Err("No case has this id.".to_string());
     }
@@ -291,7 +328,7 @@ fn main() -> Result<(), String> {
                     })
                     .unwrap_or_default();
                 println!(
-                    "{} {:8} n={:3} cells={:8} dofs={:8} {:7.2}s pcg={:4} errors={errors:?} rates={rates:?}",
+                    "{} {:8} n={:3} cells={:8} dofs={:8} {:7.2}s pcg={:4} newton={:3} steps={:3} errors={errors:?} rates={rates:?}",
                     case.id,
                     family.name(),
                     level.n,
@@ -299,6 +336,8 @@ fn main() -> Result<(), String> {
                     level.dofs,
                     level.seconds,
                     level.iterations,
+                    level.newton,
+                    level.steps,
                 );
                 levels.push(level);
             }
