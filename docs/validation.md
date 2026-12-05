@@ -25,7 +25,7 @@ All cases use consistent units (mm, N, MPa). `E = 2000 MPa`, `ν = 0.3` unless t
 | Id   | Physics        | Case                                                                                           | Reference                                                                                                        | Measured value                                       |
 | ---- | -------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | LE-1 | Linear         | Bar in tension, square section, one end on a sliding support, force on the other end           | `δ = PL/(EA)`, `σ = P/A`. Exact for each mesh (patch test)                                                       | End displacement, stress                             |
-| LE-2 | Linear         | Cantilever, square section `a`, `L/a = 10`, tip shear force                                    | `δ = PL³/(3EI) + PL/(κGA)`, `κ = 5/6`                                                                            | Tip deflection (mean on the tip face)                |
+| LE-2 | Linear         | Cantilever, square section `a`, `L/a = 10`, tip shear force                                    | `δ = PL³/(3EI) + PL/(κGA)`, `κ = 5/6`. Bending deflection `Δ = P/(EI)(l²c/2 − l³/6)`, `l = 0.4L`, `c = 0.7L`     | Tip deflection (mean on the tip face), `Δ`           |
 | LE-3 | Linear         | Square shaft in torsion, moment on the end face                                                | Saint-Venant: `θ = TL/(0.1406 G a⁴)`, `τ_max = T/(0.208 a³)`                                                     | Twist at mid-length band, `τ` at mid-side            |
 | LE-4 | Linear         | Thick hollow sphere, internal pressure, 1/8 model with 3 symmetry planes, `b/a = 2`            | Lamé: `u(r)`, `σ_r(r)`, `σ_θ(r)`                                                                                 | Inner radial displacement, `σ_θ` at the inner radius |
 | PL-1 | Plasticity     | LE-1 bar loaded past yield, with hardening `H`                                                 | Exact bilinear curve                                                                                             | Force against displacement                           |
@@ -40,30 +40,33 @@ Notes:
 
 - LE-1, PL-1, LS-1 and LS-2 have a homogeneous solution. The error must be at the round-off level for each mesh. The report shows them as "exact for each mesh", with the load-response curve.
 - LR-1 needs a moment that turns with the end face. If the `Moment` load of the large rotation solve is a dead load, add LR-2: the cantilever with a large tip force (dead load), against the elliptic integral solution (Bisshopp and Drucker). Use LR-2 in place of LR-1 in that case.
+- LE-2: the clamped solid is stiffer than the shear term of `δ`. Each family converges to a value 0.7 % below `δ`, so `δ` has no expected rate. `Δ` is the deflection of the centroid line at `0.7L` from the tangent at `0.3L`. The curvature of the centroid line is `M/(EI)` in the 3D flexure solution, so `Δ` is exact far from the 2 ends and has the expected rate 2.
 - Do not measure the stress at a clamped face. The stress there is singular in a 3D solid. Measure the values that the table gives.
 - The Production series runs LE-2, LE-3, LE-4, PL-2 and BK-1.
 
 ## 3. Hand-built meshes
 
-| Family  | Cell pattern                                                                                                                                                                                                                                                         |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TET10   | Each hex of a structured grid splits into 6 tetrahedra along one main diagonal (Kuhn split). The face diagonals agree between neighbours                                                                                                                             |
-| PENTA15 | Each hex splits into 2 prisms. The triangles are on the faces normal to the prism axis, with the same diagonal in each layer                                                                                                                                         |
-| PYRA13  | Each hex splits into 6 pyramids with a new node at the hex center. All the hex faces stay quadrilaterals                                                                                                                                                             |
-| Mix     | Bands of hex cells with different patterns. Pyramid hexes touch prism hexes only through quadrilateral faces. Tetrahedron hexes touch prism hexes only through triangle faces with the same diagonal. Each family has at least 20 % of the cells of the finest level |
+| Family  | Cell pattern                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TET10   | Each hex of a structured grid splits into 6 tetrahedra along one main diagonal (Kuhn split). The face diagonals agree between neighbours                                                                                                                                                                                                                                                                |
+| PENTA15 | Each hex splits into 2 prisms. The triangles are on the faces normal to the prism axis, with the same diagonal in each layer                                                                                                                                                                                                                                                                            |
+| PYRA13  | Each hex splits into 6 pyramids with a new node at the hex center. All the hex faces stay quadrilaterals                                                                                                                                                                                                                                                                                                |
+| Mix     | A 2 × 2 pattern of hex columns: (even, even) TET10, (odd, odd) PYRA13, (even, odd) and (odd, even) PENTA15. Pyramid hexes touch prism hexes only through quadrilateral faces. Tetrahedron hexes touch prism hexes only through triangle faces with the same diagonal. The pattern is symmetric, so the 3 sphere blocks agree. The finest levels have 37.5 % TET10, 25 % PENTA15 and 37.5 % PYRA13 cells |
 
 - The midside nodes of the quadratic cells are on the true geometry. On the sphere, the grid is a mapped block of the 1/8 shell (for example 3 blocks of a cubed-sphere patch), and the midside nodes are on the mapped surfaces.
 - Each mesh goes through a check before the solve: each interior face has exactly 2 cells with the same node set, each boundary face has 1 cell, and the Jacobian determinant is positive at each quadrature point.
 - The boundary faces get face ids for the supports and the loads (end faces, symmetry planes, inner and outer surfaces).
-- Symmetry planes and sliding supports block only the normal displacement. Check whether the Rust `Supports` (`rests_on_faces`, `lift_faces`, projectors) can give a two-sided normal constraint. If not, add the minimum internal support type for it, without a change in the app UI.
+- Symmetry planes and sliding supports block only the normal displacement. `rests_on_faces` gives this two-sided constraint through the projectors. Each node of the plane is a one-node face with the face id of the plane, and `point_normals` gives the plane normal, as for a resting point. Clamps use `fixed_nodes`.
+- The core loads integrate only on TRI6 faces. The validation crate adds the consistent nodal forces of the tractions on the TRI6 and QUAD8 faces itself, and then uses the linear solve path of the core (`assemble_mixed`, `projectors`, `Multigrid::new_mixed`, PCG) with a relative residual of `1e-10`.
 - Level sizes: choose `n` for each case so that the finest level of the slowest family keeps the case inside the 1-hour budget.
+- The PENTA15 and PYRA13 preconditioner (`ColumnJacobi`) joins the prism and pyramid columns into dense blocks. In the 6-pyramid hex, the base edges chain through the mesh, so one block has 35 % to 60 % of the nodes (11 GB at `n = 8` on the LE-1 bar). The prism columns of the bars go along the bar axis. Thus each case gives a level count for each family, and `results.json` gives the reason for a missing level. The linear cases run in about 200 s.
 
 ## 4. Error and rate
 
 - Relative error: `e = |value − reference| / |reference|`.
 - Mesh size: `h = (V / cells)^(1/3)`, and also the DOF count.
 - Observed rate between 2 levels: `p = ln(e₁/e₂) / ln(h₁/h₂)`. The report shows each pair and the expected rate (about 2 for displacement-type values of smooth TET10 solutions, lower for stresses).
-- Errors at the round-off level are shown as "exact" and get no rate.
+- Errors below `1e-8` are at the round-off level. They are shown as "exact" and get no rate.
 - For the load-response cases, the error is at the given load points (for example the limit load, `λ = 2`, `M = 2πEI/L`), and the curve of the finest level is shown with the reference curve.
 
 ## 5. Code layout
@@ -79,7 +82,7 @@ validation/
 ```
 
 - `pnpm validation` runs `cargo run --release -p feather-validation -- --out validation/results.json`.
-- `results.json` has, for each case: the id, physics, parameters, reference values and curves, and for each family and level: `h`, DOF, cells, solve time, PCG iterations, Newton iterations, load steps, the measured values, the errors and the load-response curve.
+- `results.json` has, for each case: the id, physics, parameters, reference values and curves, and for each family a note on missing levels, and for each family and level: `h`, DOF, cells, solve time, PCG iterations, Newton iterations, load steps, the measured values, the errors and the load-response curve.
 - The report page imports `results.json` at build time.
 
 ## 6. Report page

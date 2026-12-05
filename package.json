@@ -13,7 +13,8 @@
     "typecheck": "vue-tsc --build",
     "lint": "oxlint",
     "format": "oxfmt",
-    "format:check": "oxfmt --check"
+    "format:check": "oxfmt --check",
+    "validation": "cargo run --release -p feather-validation -- --out validation/results.json"
   },
   "dependencies": {
     "fflate": "^0.8.3",
