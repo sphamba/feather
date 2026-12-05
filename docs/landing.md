@@ -5,8 +5,9 @@ The start page is the first page of the app when no study is open. It shows the 
 The start page is made of these files:
 
 - `src/components/StartPage.vue`: header, hero, drop zone and studies panel. `StudyRow.vue` is one row of the panel.
-- `src/components/FeaturesSection.vue`: the features section, with the refine demo and the chart.
-- `src/assets/landing/`: the part in the drop zone (`bracket-grey.svg`) and the three images of the features scene (`bracket-results.webp`, `bracket-mesh.webp` and `bracket-loads.webp`). The images are captures of the app viewer with the same crop.
+- `src/components/FeaturesSection.vue`: the features section, with the live example and the chart.
+- `src/components/LiveExample.vue`: the live example. It is a separate Vue app with its own project store and the app viewer (`ViewPort.vue`).
+- `src/assets/landing/bracket-grey.svg`: the part in the drop zone.
 
 The layout changes for mobile at 960 px. Use only the app tokens and fonts in `src/styles.css`.
 
@@ -17,7 +18,7 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 - In the workbench, a click on the brand (logo and name) shows the start page. The study stays saved in the browser.
 - A drop of an STL file or a `.fea` file on the drop zone opens the workbench with that file. The drop zone shows the "Release to open the part" state while a file is over it.
 - **Select STL file** opens the file picker (STL and `.fea`, as the Part step).
-- **Try an example** uses the current example action. It shows only when the app is online.
+- **Try an example** opens the example study `assets/simple_bracket.fea` as a new study. It shows only when the app is online.
 - The hint under the drop zone gives the STL units.
 
 ## 2. Header and hero
@@ -28,17 +29,24 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 ## 3. Features section
 
 - Six panes in the grid of the design: the scene, "From linear elasticity to buckling", "Made for 3D printed parts", "Refine until the result converges" (with the chart), "Light, and local to your computer", "Validated against analytical results" and "Open data formats".
-- The scene shows the results image, the von Mises legend and the **Refine simulation** button. A click shows a progress bar: "Meshing" with the mesh image, then "Solving" with the loads image, then the results image again. The button is disabled during the demo.
+- The scene is a live example. It shows the example study of **Try an example** in the app viewer: the von Mises stresses, the initial shape, the mesh lines and the legend. If the study file has no results, the example runs the app solve.
+- **Refine simulation** runs the refinement and the solve of the app (`refine` of the project store). During the refinement and the solve, the scene shows a progress bar ("Meshing", then "Solving"), the refined mesh and the loads. Then it shows the new stresses. The button is disabled while the example runs.
+- The live example has its own project store. It does not create, save or change a study of the browser, and it does not change the open study. A file dropped on the scene opens as on the rest of the start page.
+- The app loads the viewer, the WebAssembly module and the example study only when the scene comes near the view.
 - On desktop, the scene is as tall as the two panes on its right.
-- The images are app assets. Use a compressed format if the size is smaller and the quality is the same.
 
-## 4. Pages in construction
+## 4. Start and footer
+
+- The start page shows at once. The app does not wait for the studies in the browser. While it reads them, the studies panel shows "Loading studies…". When a study was open before the reload, the app shows the loading screen until the study is open.
+- The page footer shows "FEAther 2026". When the current year is after 2026, it shows "FEAther 2026-<current year>".
+
+## 5. Pages in construction
 
 - `/feather/validation_report` and `/feather/fea_format_specification` are static pages. Each page has the brand, a title ("Validation report", ".fea format specification"), the text "This page is in construction." and a link back to the app.
 - The links in the features section open these pages.
 - The pages work with `pnpm dev`, in the GitHub Pages build and with the service worker. The service worker must not show the app for these URLs.
 
-## 5. Studies in the browser
+## 6. Studies in the browser
 
 - The browser keeps a list of studies, not only the current study. Each study is a study file (refer to [study-format.md](study-format.md)) with a name, a date and a thumbnail.
 - The studies panel shows the count, a sort control (newest first, lowest safety factor, name), and one row for each study.
@@ -47,8 +55,10 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 - The row actions are **Download .fea**, and a menu with **Duplicate**, **Rename**, **Download .fea** and **Delete**. Delete asks for confirmation with the app dialog.
 - The panel footer has "Saved in this browser only" and **Open .fea file**. With no study, the panel shows the empty state of the design.
 - A new STL file makes a new study. The autosave writes to the open study.
+- The thumbnail shows the last step of the study: the results when they exist, else the mesh, else the part with the supports and loads. It uses the display of the app for that step, the default camera and a zoom to fit, in a 500 px square view. The camera, the panel size and the step of the user have no effect.
 
 ## Waves
 
-- [x] L1: sections 1 to 4. The studies panel shows the current study as its only row (open, download, delete).
-- [x] L2: section 5.
+- [x] L1: sections 1 to 3 and 5. The studies panel shows the current study as its only row (open, download, delete).
+- [x] L2: section 6.
+- [x] LP: the live example (section 3), section 4 and the thumbnails (section 6).

@@ -14,6 +14,8 @@ const p = useProjectStore()
 const online = useOnline()
 const over = ref(false)
 const sort = ref<'date' | 'safety' | 'name'>('date')
+const year = new Date().getFullYear()
+const years = year > 2026 ? `2026-${year}` : '2026'
 let depth = 0
 
 const sorted = computed(() =>
@@ -130,7 +132,8 @@ async function remove(study: StudyRecord) {
             <option value="name">Name</option>
           </select>
         </header>
-        <ul v-if="p.studies.length" class="list">
+        <p v-if="p.studiesLoading" class="empty" role="status">Loading studies…</p>
+        <ul v-else-if="p.studies.length" class="list">
           <StudyRow
             v-for="study in sorted"
             :key="study.id"
@@ -158,9 +161,7 @@ async function remove(study: StudyRecord) {
 
     <FeaturesSection />
 
-    <footer class="foot">
-      <span>FEAther, finite element analysis for 3D printed parts</span><span>Open source</span>
-    </footer>
+    <footer class="foot">FEAther {{ years }}</footer>
   </div>
 </template>
 
@@ -392,8 +393,6 @@ label.btn:focus-within {
   color: var(--ink);
 }
 .foot {
-  display: flex;
-  justify-content: space-between;
   max-width: 1360px;
   margin: 64px auto 0;
   padding: 24px;
@@ -454,8 +453,6 @@ label.btn:focus-within {
     flex-wrap: wrap;
   }
   .foot {
-    flex-direction: column;
-    gap: 6px;
     margin-top: 24px;
     padding: 20px 16px;
   }

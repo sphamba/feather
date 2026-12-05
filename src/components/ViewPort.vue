@@ -20,8 +20,10 @@ import PickDialog from './PickDialog.vue'
 const p = useProjectStore()
 const over = ref(false)
 const canvas = useTemplateRef('canvas')
+const thumb = useTemplateRef('thumb')
 const root = useTemplateRef('root')
 let viewer: Viewer | undefined
+let thumbViewer: Viewer | undefined
 const marker = ref<{ x: number; y: number; visible: boolean } | null>(null)
 const anchor = ref<{ x: number; y: number; visible: boolean } | null>(null)
 const PANEL_WIDTH = 296
@@ -124,13 +126,12 @@ function kickLabels() {
 const overlay = ref<ViewerOverlay | null>(null)
 const GIZMO_COLORS = ['#dc2626', '#16a34a', '#2563eb']
 const result = computed(() => p.result as Result | null)
-const displayedMesh = computed(() =>
-  p.step === 4 && result.value ? result.value.mesh : p.volumeMesh,
-)
+const meshAt = (step: number) => (step === 4 && result.value ? result.value.mesh : p.volumeMesh)
+const displayedMesh = computed(() => meshAt(p.step))
 const field = computed(() => p.field as ResultField)
-const meshLines = computed(() =>
-  p.step === 3 ? p.showMeshLines : p.step === 4 && p.showResultMeshLines,
-)
+const linesAt = (step: number) =>
+  step === 3 ? p.showMeshLines : step === 4 && p.showResultMeshLines
+const meshLines = computed(() => linesAt(p.step))
 const stressRegions = computed(() => {
   const value = result.value
   if (
@@ -227,23 +228,22 @@ function resultPoint(value: Result, position: [number, number, number], node: nu
   return deformedResultPoint(value, position, node, currentDeformation.value)
 }
 
-function updateResults() {
+function showResults(v: Viewer, step: number) {
   const value = result.value
-  viewer?.setOpenFaces(p.step === 4 && value ? value.openFaces : [])
-  if (p.step !== 4 || !value?.fields) {
-    marker.value = null
-    viewer?.setResult(null)
-    viewer?.setDeformation(0)
-    viewer?.setSlice(null, value, p.rotation)
-    viewer?.setResultMarker(null)
+  v.setOpenFaces(step === 4 && value ? value.openFaces : [])
+  if (step !== 4 || !value?.fields) {
+    v.setResult(null)
+    v.setDeformation(0)
+    v.setSlice(null, value, p.rotation)
+    v.setResultMarker(null)
     return
   }
-  viewer?.setResult(value.fields)
-  viewer?.setField(field.value, maximum.value)
-  viewer?.setBands(p.bands)
-  viewer?.setDeformation(currentDeformation.value)
-  viewer?.setSlice(p.step === 4 && value?.fields ? p.slice : null, value, p.rotation)
-  viewer?.setResultMarker(
+  v.setResult(value.fields)
+  v.setField(field.value, maximum.value)
+  v.setBands(p.bands)
+  v.setDeformation(currentDeformation.value)
+  v.setSlice(v === viewer ? p.slice : null, value, p.rotation)
+  v.setResultMarker(
     field.value === 'plasticStrain'
       ? null
       : field.value === 'deformation'
@@ -252,15 +252,24 @@ function updateResults() {
   )
 }
 
+function updateResults() {
+  if (p.step !== 4 || !result.value?.fields) marker.value = null
+  if (viewer) showResults(viewer, p.step)
+}
+
 function showWeakPoint() {
   const value = result.value
   if (value)
     viewer?.showWeakPoint(resultPoint(value, value.minSafetyFactorAt, value.minSafetyFactorNode))
 }
 
+function showSupportsAndLoads(v: Viewer | undefined, step: number) {
+  const show = step === 2 || step === 3
+  v?.setSupportsAndLoads(show ? p.supports : [], show ? p.loads : [], p.rotation, p.unit)
+}
+
 function updateSupportsAndLoads() {
-  const show = p.step === 2 || p.step === 3
-  viewer?.setSupportsAndLoads(show ? p.supports : [], show ? p.loads : [], p.rotation, p.unit)
+  showSupportsAndLoads(viewer, p.step)
 }
 
 function updateHighlight() {
@@ -294,8 +303,32 @@ function updateBuckling() {
   viewer?.setBuckling(p.bucklingMode === null ? null : p.buckling, p.bucklingMode ?? 0)
 }
 
+function showLayers(v: Viewer | undefined, step: number) {
+  v?.setLayers(step, p.printDirection, p.lineWidth / UNITS[p.unit])
+}
+
 function updateLayers() {
-  viewer?.setLayers(p.step, p.printDirection, p.lineWidth / UNITS[p.unit])
+  showLayers(viewer, p.step)
+}
+
+/** Renders the last step of the study with the default camera in a 500 px square view. */
+function thumbnail() {
+  if (!p.part || !thumb.value) return ''
+  const v = (thumbViewer ??= new Viewer(
+    thumb.value,
+    () => {},
+    () => {},
+  ))
+  const step = p.result ? 4 : p.volumeMesh ? 3 : 2
+  v.setMesh(p.part.mesh)
+  v.setPoints(p.points)
+  v.setVolumeMesh(meshAt(step))
+  v.setShowMeshLines(linesAt(step))
+  v.setShowEdges(step !== 4 || p.showInitialShape)
+  showSupportsAndLoads(v, step)
+  showLayers(v, step)
+  showResults(v, step)
+  return v.snapshot()
 }
 
 onMounted(() => {
@@ -320,7 +353,7 @@ onMounted(() => {
   updateResults()
   updateBuckling()
   updateLayers()
-  p.setThumbnailCapture(() => viewer?.snapshot() ?? '')
+  p.setThumbnailCapture(thumbnail)
   window.addEventListener('show-weak-point', showWeakPoint)
   window.addEventListener('show-item', showItem)
 })
@@ -330,6 +363,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('show-item', showItem)
   cancelAnimationFrame(labelFrame)
   viewer?.dispose()
+  thumbViewer?.dispose()
 })
 watch(
   () => p.part?.mesh,
@@ -418,6 +452,7 @@ function drop(e: DragEvent) {
     @drop.prevent="drop"
   >
     <canvas ref="canvas" aria-hidden="true" />
+    <canvas ref="thumb" class="thumb" aria-hidden="true" />
     <svg v-if="p.step === 0 && p.part && overlay?.box" class="bbox" aria-hidden="true">
       <text
         v-for="(line, axis) in overlay.box"
@@ -568,6 +603,12 @@ canvas {
   width: 100%;
   height: calc(100% - var(--viewer-bottom-inset, 0px));
   touch-action: none;
+}
+.thumb {
+  width: 500px;
+  height: 500px;
+  visibility: hidden;
+  pointer-events: none;
 }
 .bbox {
   position: absolute;

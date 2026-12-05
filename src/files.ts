@@ -1,6 +1,6 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import type { useProjectStore } from '@/stores/project'
-import bracketUrl from '../assets/bracket.stl?url'
+import exampleUrl from '../assets/simple_bracket.fea?url'
 
 type Project = ReturnType<typeof useProjectStore>
 
@@ -19,8 +19,8 @@ export function useOnline() {
 }
 
 export async function openExample(p: Project) {
-  const res = await fetch(bracketUrl)
-  await p.importBytes('bracket.stl', new Uint8Array(await res.arrayBuffer()))
+  const res = await fetch(exampleUrl)
+  await p.importFile(new File([await res.arrayBuffer()], 'simple_bracket.fea'))
 }
 
 export function pickFile(p: Project, e: Event) {

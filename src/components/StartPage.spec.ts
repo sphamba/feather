@@ -16,10 +16,18 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function mount(part: { name: string } | null = null) {
+function mount(part: { name: string } | null = null, loading = false) {
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
   setActivePinia(createPinia())
   const p = useProjectStore()
   Object.defineProperty(p, 'part', { configurable: true, value: part })
+  p.studiesLoading = loading
   const onOpen = vi.fn<() => void>()
   const host = document.body.appendChild(document.createElement('div'))
   const app = createApp(StartPage, { onOpen })
@@ -63,30 +71,17 @@ it('opens the selected file', () => {
   expect(importFile).toHaveBeenCalledWith(file)
 })
 
-it('runs the refine demo with a progress bar', async () => {
-  vi.useFakeTimers()
-  const { host } = mount()
-  const button = host.querySelector<HTMLButtonElement>('.refine button')!
-  const image = host.querySelector<HTMLImageElement>('.scene img')!
-  expect(image.src).toContain('bracket-results')
+it('shows the studies loading state, a live example host and the footer', async () => {
+  vi.useFakeTimers({ now: new Date(2028, 0, 1) })
+  const { p, host } = mount(null, true)
+  expect(host.querySelector('.studies [role="status"]')!.textContent).toBe('Loading studies…')
+  expect(host.querySelector('.scene img')).toBeNull()
+  expect(host.querySelector('.foot')!.textContent).toBe('FEAther 2026-2028')
 
-  button.click()
+  p.studiesLoading = false
   await nextTick()
-  const bar = host.querySelector('[role="progressbar"]')!
-  expect(button.disabled).toBe(true)
-  expect(host.querySelector('.progress span')!.textContent).toBe('Meshing')
-  expect(bar.getAttribute('aria-valuenow')).toBe('0')
-  expect(image.src).toContain('bracket-mesh')
-
-  await vi.advanceTimersByTimeAsync(140 * 10)
-  expect(host.querySelector('.progress span')!.textContent).toBe('Solving')
-  expect(bar.getAttribute('aria-valuenow')).toBe('45')
-  expect(image.src).toContain('bracket-loads')
-
-  await vi.runAllTimersAsync()
-  expect(host.querySelector('[role="progressbar"]')).toBeNull()
-  expect(button.disabled).toBe(false)
-  expect(image.src).toContain('bracket-results')
+  expect(host.querySelector('.studies [role="status"]')).toBeNull()
+  expect(host.querySelector('.empty')!.textContent).toContain('No studies yet')
 })
 
 it('shows the empty state with no saved study', () => {

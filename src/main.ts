@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
 import { askConfirm } from './dialog'
+import { openStudyId } from './storage'
 import { useProjectStore } from './stores/project'
 import './styles.css'
 
@@ -16,8 +17,8 @@ const reportStartupError = (error: unknown) => {
 
 try {
   const app = createApp(App).use(createPinia())
-  void useProjectStore()
-    .restoreStudy()
+  const restored = useProjectStore().restoreStudy()
+  void (openStudyId() ? restored : Promise.resolve())
     .then(() => {
       app.config.errorHandler = reportStartupError
       app.mount('#app')

@@ -34,6 +34,13 @@ const mounted: { app: App; host: HTMLElement }[] = []
 const cleanups: (() => void)[] = []
 
 beforeEach(() => {
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
   vi.stubGlobal('matchMedia', (query: string) => {
     return {
       matches: media.matches,
@@ -66,6 +73,7 @@ function mountApp(mobile: boolean, setup?: (p: ReturnType<typeof useProjectStore
   setActivePinia(pinia)
   const p = useProjectStore()
   Object.defineProperty(p, 'part', { configurable: true, value: { name: 'bracket.stl' } })
+  p.studiesLoading = false
   setup?.(p)
   const host = document.body.appendChild(document.createElement('div'))
   const app = createApp(AppRoot)

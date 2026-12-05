@@ -922,6 +922,7 @@ export const useProjectStore = defineStore('project', () => {
   } | null>(null)
   const error = ref('')
   const studies = ref<StudyRecord[]>([])
+  const studiesLoading = ref(true)
   const studyId = ref<string | null>(null)
   const simplify = ref(false)
   const simplifyT = ref(0.1)
@@ -2121,6 +2122,7 @@ export const useProjectStore = defineStore('project', () => {
       part.value = null
     } finally {
       autosaving = true
+      studiesLoading.value = false
     }
   }
 
@@ -2357,6 +2359,7 @@ export const useProjectStore = defineStore('project', () => {
     importFile,
     exportStudy,
     restoreStudy,
+    studiesLoading,
     studies,
     studyId,
     openStudy,

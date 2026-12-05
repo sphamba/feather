@@ -1,32 +1,30 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import results from '@/assets/landing/bracket-results.webp'
-import mesh from '@/assets/landing/bracket-mesh.webp'
-import loads from '@/assets/landing/bracket-loads.webp'
+import { createPinia, getActivePinia, setActivePinia } from 'pinia'
+import { createApp, onBeforeUnmount, onMounted, useTemplateRef, type App } from 'vue'
 
 const base = import.meta.env.BASE_URL
-const STEPS = [
-  ['Meshing', mesh, 0, 45],
-  ['Solving', loads, 45, 100],
-] as const
-const view = ref<string>(results)
-const stage = ref('')
-const progress = ref(0)
-const running = ref(false)
-
-async function refine() {
-  running.value = true
-  for (const [text, image, from, to] of STEPS) {
-    stage.value = text
-    view.value = image
-    for (let v = from; v <= to; v += 5) {
-      progress.value = v
-      await new Promise((resolve) => setTimeout(resolve, 140))
-    }
-  }
-  view.value = results
-  running.value = false
-}
+const live = useTemplateRef('live')
+let example: App | undefined
+let gone = false
+const observer = new IntersectionObserver(
+  async ([entry]) => {
+    if (!entry?.isIntersecting) return
+    observer.disconnect()
+    const { default: LiveExample } = await import('./LiveExample.vue')
+    if (gone) return
+    const main = getActivePinia()
+    example = createApp(LiveExample).use(createPinia())
+    if (main) setActivePinia(main)
+    example.mount(live.value!)
+  },
+  { rootMargin: '300px' },
+)
+onMounted(() => observer.observe(live.value!))
+onBeforeUnmount(() => {
+  gone = true
+  observer.disconnect()
+  example?.unmount()
+})
 
 const grid = (step: number) =>
   Array.from({ length: 36 / step - 1 }, (_, i) => {
@@ -49,37 +47,7 @@ const meshes = [52, 142, 232].map((x, i) => ({ x, d: grid(18 / 2 ** i) }))
       your files on this computer.
     </p>
     <div class="grid">
-      <figure class="scene" aria-label="Simple bracket in the FEAther results view">
-        <div class="part">
-          <img
-            :src="view"
-            alt="Bracket coloured by von Mises stress, deformed 5 times, with the weak point"
-          />
-        </div>
-        <div class="legend">
-          <b>Von Mises stress (MPa)</b>
-          <div class="ramp" />
-          <div class="ticks"><span>0</span><span>12.8</span><span>25.7</span></div>
-        </div>
-        <div class="refine">
-          <div v-if="running" class="progress">
-            <span>{{ stage }}</span>
-            <div
-              class="bar"
-              role="progressbar"
-              aria-label="Refinement progress"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              :aria-valuenow="progress"
-            >
-              <i :style="{ width: `${progress}%` }" />
-            </div>
-          </div>
-          <button class="btn go" type="button" :disabled="running" @click="refine">
-            Refine simulation
-          </button>
-        </div>
-      </figure>
+      <figure ref="live" class="scene" aria-label="Live example: simple bracket in FEAther" />
       <article class="f f2" style="--c: #2747d8">
         <span class="n" />
         <div>
@@ -336,94 +304,14 @@ ul {
   grid-area: scene;
   position: relative;
   display: grid;
-  place-items: center;
   min-height: 420px;
   margin: 0;
+  overflow: hidden;
   border-radius: 16px;
   border: 1px solid var(--line);
   background-color: var(--paper);
   background-image: radial-gradient(#cfd6dd 1px, transparent 1px);
   background-size: 18px 18px;
-}
-.part {
-  position: absolute;
-  top: 3%;
-  bottom: 64px;
-  left: 50%;
-  transform: translateX(-50%);
-  aspect-ratio: 0.8576;
-}
-.part img {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.legend {
-  position: absolute;
-  right: 18px;
-  top: 16px;
-  width: 170px;
-  font-size: 12px;
-}
-.legend b {
-  display: block;
-  margin-bottom: 4px;
-}
-.ramp {
-  height: 10px;
-  border-radius: 3px;
-  background: linear-gradient(
-    90deg,
-    #0d0887,
-    #46039f,
-    #7201a8,
-    #9c179e,
-    #bd3786,
-    #d8576b,
-    #ed7953,
-    #fb9f3a,
-    #fdca26,
-    #f0f921
-  );
-}
-.ticks {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 3px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.refine {
-  position: absolute;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-}
-.refine .btn {
-  font-size: 15px;
-}
-.progress {
-  display: grid;
-  gap: 4px;
-  width: 220px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-  text-align: center;
-}
-.bar {
-  height: 6px;
-  border-radius: 3px;
-  background: var(--soft);
-  overflow: hidden;
-}
-.bar i {
-  display: block;
-  height: 100%;
-  background: var(--filament);
 }
 .f {
   display: grid;
@@ -527,12 +415,6 @@ h3 {
   }
   .lede {
     font-size: 15px;
-  }
-  .legend {
-    width: 110px;
-    right: 10px;
-    top: 10px;
-    font-size: 10px;
   }
   .split {
     grid-template-columns: minmax(0, 1fr);
