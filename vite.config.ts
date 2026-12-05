@@ -72,7 +72,11 @@ export default defineConfig({
       input: ['index.html', 'validation_report.html', 'fea_format_specification.html'],
     },
   },
-  server: { host: '0.0.0.0', headers: isolationHeaders },
+  server: {
+    host: '0.0.0.0',
+    headers: isolationHeaders,
+    watch: { ignored: [`${import.meta.dirname}/target*/**`, `${import.meta.dirname}/.claude/**`] },
+  },
   preview: { headers: isolationHeaders },
   worker: { format: 'es' },
   test: { environment: 'jsdom' },
