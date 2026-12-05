@@ -466,9 +466,14 @@ export class Viewer {
       resultColorMap('stress'),
     )
 
-    this.observer = new ResizeObserver(([entry]) =>
-      this.setSize(entry!.contentRect.width, entry!.contentRect.height),
-    )
+    // A resize clears the canvas. The draw here comes before the paint, so the view never shows empty.
+    this.observer = new ResizeObserver(([entry]) => {
+      this.setSize(entry!.contentRect.width, entry!.contentRect.height)
+      if (this.lost) return
+      cancelAnimationFrame(this.frame)
+      this.frame = 0
+      this.draw()
+    })
     this.observer.observe(canvas)
     this.listen()
   }

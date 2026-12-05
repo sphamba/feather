@@ -861,6 +861,23 @@ it('shows an error for an invalid file', async () => {
   expect(p.error).not.toBe('')
 })
 
+it('shows the loading state while a file or a study opens', async () => {
+  const p = useProjectStore()
+  for (const [request, name] of [
+    [() => p.importFile(new File([cube() as Uint8Array<ArrayBuffer>], 'cube.stl')), 'cube.stl'],
+    [() => p.importFile(new File(['bad'], 'bad.stl')), undefined],
+    [() => p.importFile(new File(['bad'], 'bad.fea')), undefined],
+    [() => p.openStudy('missing'), undefined],
+  ] as const) {
+    p.error = ''
+    const opening = request()
+    expect(p.loading).toBe(true)
+    await opening
+    expect(p.loading).toBe(false)
+    expect([p.part?.name, p.error === '']).toEqual([name, !!name])
+  }
+})
+
 it('makes a volume mesh and shows its warnings', async () => {
   const p = useProjectStore()
   const mesh = generatedMesh()

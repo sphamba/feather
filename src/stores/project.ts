@@ -983,6 +983,8 @@ export const useProjectStore = defineStore('project', () => {
   let nextId = 1
   let importId = 0
   let importing = false
+  const reading = ref(0)
+  const loading = computed(() => reading.value > 0)
   let simplifyId = 0
   let meshId = 0
   let solveId = 0
@@ -1445,16 +1447,21 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
   async function importFile(file: File) {
-    const bytes = new Uint8Array(await file.arrayBuffer())
-    if (!/\.fea$/i.test(file.name)) return importBytes(file.name, bytes)
-    let opened: OpenedStudy
+    reading.value++
     try {
-      opened = await readStudy(bytes, UNITS)
-    } catch (e) {
-      error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
-      return
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      if (!/\.fea$/i.test(file.name)) return await importBytes(file.name, bytes)
+      let opened: OpenedStudy
+      try {
+        opened = await readStudy(bytes, UNITS)
+      } catch (e) {
+        error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
+        return
+      }
+      await importBytes(opened.json.part.name, opened.stl, opened)
+    } finally {
+      reading.value--
     }
-    await importBytes(opened.json.part.name, opened.stl, opened)
   }
 
   function applySetup(json: ReturnType<typeof setup>) {
@@ -2137,6 +2144,7 @@ export const useProjectStore = defineStore('project', () => {
   /** Opens a study of the list. A study that cannot be opened stays in the browser. */
   async function openStudy(id: string) {
     if (id === studyId.value && part.value) return
+    reading.value++
     try {
       const bytes = await loadStudy(id)
       if (!bytes) throw new Error('the study file is missing')
@@ -2144,6 +2152,8 @@ export const useProjectStore = defineStore('project', () => {
       await importBytes(opened.json.part.name, opened.stl, opened, id)
     } catch (e) {
       error.value = `This study cannot be opened: ${e instanceof Error ? e.message : e}.`
+    } finally {
+      reading.value--
     }
   }
 
@@ -2365,6 +2375,7 @@ export const useProjectStore = defineStore('project', () => {
     totalLoad,
     importBytes,
     importFile,
+    loading,
     exportStudy,
     restoreStudy,
     studiesLoading,

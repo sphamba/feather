@@ -162,29 +162,21 @@ button:hover:enabled .short-label {
   place-items: center;
   width: 16px;
   height: 16px;
-  border: 2px solid var(--panel);
   border-radius: 50%;
   color: var(--panel);
   font-size: 11px;
   font-weight: 800;
   line-height: 1;
 }
+.badge.done,
+.badge.failed {
+  border: 2px solid var(--panel);
+}
 .badge.done {
   background: var(--safe);
 }
 .badge.failed {
   background: var(--fail);
-}
-.spinner {
-  background: var(--panel);
-  border: 2px solid var(--filament);
-  border-right-color: transparent;
-  animation: spin 0.8s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 .peek-progress {
   position: absolute;
@@ -203,11 +195,6 @@ button:hover:enabled .short-label {
 @media (prefers-reduced-motion: no-preference) {
   .peek-progress i {
     transition: width 240ms ease-out;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation: none;
   }
 }
 </style>

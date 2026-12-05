@@ -13,6 +13,7 @@ const emit = defineEmits<{ open: [] }>()
 const p = useProjectStore()
 const online = useOnline()
 const over = ref(false)
+const opening = ref('')
 const sort = ref<'date' | 'safety' | 'name'>('date')
 const year = new Date().getFullYear()
 const years = year > 2026 ? `2026-${year}` : '2026'
@@ -46,7 +47,9 @@ function drop(e: DragEvent) {
 }
 
 async function open(id: string) {
+  opening.value = id
   await p.openStudy(id)
+  opening.value = ''
   if (p.studyId === id) emit('open')
 }
 
@@ -119,6 +122,9 @@ async function remove(study: StudyRecord) {
           <p v-if="p.error" class="error" role="alert">{{ p.error }}</p>
         </div>
         <span class="hint">STL in mm, cm, m or inches</span>
+        <div v-if="p.loading && !opening" class="busy" role="status">
+          <span class="spinner" /><span class="sr-only">Loading the file</span>
+        </div>
       </section>
 
       <section class="studies" aria-labelledby="studies-title">
@@ -138,6 +144,7 @@ async function remove(study: StudyRecord) {
             v-for="study in sorted"
             :key="study.id"
             :study="study"
+            :loading="p.loading && opening === study.id"
             @open="open(study.id)"
             @download="save(study)"
             @duplicate="p.duplicateStudy(study.id)"

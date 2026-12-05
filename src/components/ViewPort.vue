@@ -564,7 +564,7 @@ function drop(e: DragEvent) {
       ref="dialog"
       :style="{ '--x': `${panel.x}px`, '--y': `${panel.y}px` }"
     />
-    <p v-if="!p.part" class="empty">Drop an STL or FEA file here</p>
+    <p v-if="!p.part && !p.loading" class="empty">Drop an STL or FEA file here</p>
     <div v-if="p.step === 4 && result" class="legends">
       <div v-for="legend in legends" :key="legend.label" class="legend">
         <b>{{ legend.label }}</b>
@@ -580,6 +580,9 @@ function drop(e: DragEvent) {
           </template>
         </div>
       </div>
+    </div>
+    <div v-if="p.loading" class="busy" role="status">
+      <span class="spinner" /><span class="sr-only">Loading the file</span>
     </div>
   </section>
 </template>

@@ -1,8 +1,17 @@
 <script lang="ts">
 import { defineAsyncComponent } from 'vue'
 
-const StepSection = defineAsyncComponent(() => import('./components/StepSection.vue'))
-const ViewPort = defineAsyncComponent(() => import('./components/ViewPort.vue'))
+const importChunks = () =>
+  Promise.all([import('./components/ViewPort.vue'), import('./components/StepSection.vue')])
+// A second import() of a loaded chunk can resolve after a paint. A resolved promise does not.
+let chunks: ReturnType<typeof importChunks> | undefined
+const loadChunks = () =>
+  (chunks ??= importChunks().catch((error) => {
+    chunks = undefined
+    throw error
+  }))
+const ViewPort = defineAsyncComponent(async () => (await loadChunks())[0])
+const StepSection = defineAsyncComponent(async () => (await loadChunks())[1])
 </script>
 
 <script setup lang="ts">
@@ -173,6 +182,10 @@ watch(
   (part) => {
     if (part) home.value = false
   },
+)
+watch(
+  () => p.loading,
+  (loading) => loading && void loadChunks().catch(console.error),
 )
 watch(home, (value) => {
   if (value) setOpenStudyId(null)

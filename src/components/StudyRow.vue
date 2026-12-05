@@ -4,7 +4,7 @@ import { fmt } from '@/stores/project'
 import type { StudyRecord } from '@/storage'
 import { resultColorMap } from '@/viewer/result'
 
-const props = defineProps<{ study: StudyRecord }>()
+const props = defineProps<{ study: StudyRecord; loading?: boolean }>()
 const emit = defineEmits<{
   open: []
   download: []
@@ -100,8 +100,10 @@ async function endRename(save: boolean) {
 <template>
   <li class="study">
     <span class="thumb"
+      ><span v-if="loading" class="spinner" role="status"
+        ><span class="sr-only">Loading the study</span></span
       ><img
-        v-if="study.thumbnail"
+        v-else-if="study.thumbnail"
         :class="{ raw: summary.safety === null }"
         :src="study.thumbnail"
         alt=""
