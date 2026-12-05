@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 300" width="640" height="300" font-family="'Schibsted Grotesk', 'Helvetica Neue', Arial, sans-serif" role="img" aria-labelledby="title">
+  <title id="title">A .fea file is a zip archive with study.json, part.stl, part.vtp and, with a mesh, results.vtu</title>
+  <rect width="640" height="300" rx="12" fill="#f3f5f7"/>
+  <rect x="20" y="20" width="600" height="260" rx="10" fill="#fff" stroke="#2747d8" stroke-width="2"/>
+  <text x="40" y="50" font-size="18" font-weight="700" fill="#18212b">study.fea</text>
+  <text x="140" y="50" font-size="14" fill="#5b6672">zip archive, Deflate</text>
+  <g font-size="15">
+    <rect x="40" y="70" width="270" height="90" rx="8" fill="#e6ebff" stroke="#2747d8"/>
+    <text x="56" y="98" font-weight="700" fill="#1a33a6">study.json</text>
+    <text x="56" y="122" font-size="13" fill="#18212b">Settings, supports, loads,</text>
+    <text x="56" y="142" font-size="13" fill="#18212b">scalar results</text>
+    <rect x="330" y="70" width="270" height="90" rx="8" fill="#e9edf1" stroke="#d5dbe1"/>
+    <text x="346" y="98" font-weight="700" fill="#18212b">part.stl</text>
+    <text x="346" y="122" font-size="13" fill="#18212b">The imported STL file,</text>
+    <text x="346" y="142" font-size="13" fill="#18212b">byte for byte</text>
+    <rect x="40" y="172" width="270" height="90" rx="8" fill="#e9edf1" stroke="#d5dbe1"/>
+    <text x="56" y="200" font-weight="700" fill="#18212b">part.vtp</text>
+    <text x="56" y="224" font-size="13" fill="#18212b">VTK PolyData: corners, edges,</text>
+    <text x="56" y="244" font-size="13" fill="#18212b">triangles with face ids</text>
+    <rect x="330" y="172" width="270" height="90" rx="8" fill="#fff" stroke="#5b6672" stroke-dasharray="6 4"/>
+    <text x="346" y="200" font-weight="700" fill="#18212b">results.vtu</text>
+    <text x="346" y="224" font-size="13" fill="#18212b">VTK UnstructuredGrid: mesh,</text>
+    <text x="346" y="244" font-size="13" fill="#18212b">result fields. Only with a mesh</text>
+  </g>
+</svg>

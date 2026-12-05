@@ -4,6 +4,7 @@
   "exclude": ["src/**/*.spec.ts"],
   "compilerOptions": {
     "noUncheckedIndexedAccess": true,
+    "allowJs": true,
     "paths": {
       "@/*": ["./src/*"],
       "@wasm": ["./crates/core/pkg/feather_core"],

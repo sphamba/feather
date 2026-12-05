@@ -1,0 +1,245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sphamba.github.io/feather/study.schema.json",
+  "$comment": "SPDX-License-Identifier: MIT",
+  "title": "FEAther study.json, format version 1.0.0",
+  "description": "The settings, the supports, the loads and the scalar results of a FEAther study file (.fea). Refer to README.md in this directory.",
+  "type": "object",
+  "required": [
+    "formatVersion",
+    "part",
+    "orientation",
+    "material",
+    "print",
+    "points",
+    "supports",
+    "loads",
+    "solve",
+    "mesh",
+    "results",
+    "buckling",
+    "convergence"
+  ],
+  "properties": {
+    "formatVersion": { "const": "1.0.0" },
+    "part": {
+      "type": "object",
+      "required": ["name", "unit", "simplify"],
+      "properties": {
+        "name": { "type": "string" },
+        "unit": { "enum": ["mm", "cm", "m", "inch"] },
+        "simplify": {
+          "type": "object",
+          "required": ["enabled", "t"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "t": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        }
+      }
+    },
+    "orientation": {
+      "type": "object",
+      "required": ["rotation", "printRotation", "printFace"],
+      "properties": {
+        "rotation": { "$ref": "#/$defs/rotation" },
+        "printRotation": { "$ref": "#/$defs/rotation" },
+        "printFace": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "material": {
+      "type": "object",
+      "required": ["preset", "values"],
+      "properties": {
+        "preset": { "type": "string" },
+        "values": {
+          "type": "object",
+          "required": [
+            "E",
+            "nu",
+            "density",
+            "yield",
+            "hardening",
+            "strengthXY",
+            "strengthZ",
+            "infillExponent",
+            "infillModulusExponent"
+          ],
+          "properties": {
+            "id": { "type": "string" },
+            "color": { "type": "string" },
+            "note": { "type": "string" },
+            "source": { "type": "string" },
+            "plasticitySource": { "type": "string" },
+            "E": { "type": "number", "exclusiveMinimum": 0 },
+            "nu": { "type": "number", "minimum": 0, "maximum": 0.5 },
+            "density": { "type": "number", "minimum": 0 },
+            "yield": { "type": "number", "exclusiveMinimum": 0 },
+            "hardening": { "type": "number", "minimum": 0 },
+            "strengthXY": { "type": "number", "exclusiveMinimum": 0 },
+            "strengthZ": { "type": "number", "exclusiveMinimum": 0 },
+            "infillExponent": { "type": "number" },
+            "infillModulusExponent": { "type": "number" }
+          }
+        }
+      }
+    },
+    "print": {
+      "type": "object",
+      "required": ["infill", "walls", "lineWidth", "followCurvature"],
+      "properties": {
+        "infill": { "type": "number", "minimum": 5, "maximum": 100 },
+        "walls": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "lineWidth": { "type": "number", "exclusiveMinimum": 0 },
+        "followCurvature": { "type": "boolean" }
+      }
+    },
+    "points": { "type": "array", "items": { "type": "number" } },
+    "supports": { "type": "array", "items": { "$ref": "#/$defs/support" } },
+    "loads": {
+      "type": "array",
+      "items": { "anyOf": [{ "$ref": "#/$defs/force" }, { "$ref": "#/$defs/pressure" }] }
+    },
+    "solve": {
+      "type": "object",
+      "required": ["selfWeight", "largeRotation", "largeStrain", "plasticity", "buckling"],
+      "properties": {
+        "selfWeight": { "type": "boolean" },
+        "largeRotation": { "type": "boolean" },
+        "largeStrain": { "type": "boolean" },
+        "plasticity": { "type": "boolean" },
+        "buckling": { "type": "boolean" }
+      }
+    },
+    "mesh": {
+      "type": ["object", "null"],
+      "required": ["passes", "warnings", "wallVolume", "coreVolume", "current"],
+      "properties": {
+        "passes": { "type": "integer", "minimum": 0 },
+        "warnings": { "$ref": "#/$defs/texts" },
+        "wallVolume": { "$ref": "#/$defs/number" },
+        "coreVolume": { "$ref": "#/$defs/number" },
+        "current": { "type": "boolean" }
+      }
+    },
+    "results": {
+      "type": ["object", "null"],
+      "required": [
+        "minSafetyFactor",
+        "minSafetyFactorAt",
+        "weakestCause",
+        "maxDeformation",
+        "maxDeformationAt",
+        "maxDeformationNode",
+        "maxVonMises",
+        "maxVonMisesAt",
+        "loadFraction",
+        "warnings",
+        "maxStrain",
+        "maxPlasticStrain",
+        "openFaces"
+      ],
+      "properties": {
+        "minSafetyFactor": { "$ref": "#/$defs/number" },
+        "minSafetyFactorAt": { "$ref": "#/$defs/point" },
+        "weakestCause": { "enum": ["material", "layers", "infill"] },
+        "maxDeformation": { "$ref": "#/$defs/number" },
+        "maxDeformationAt": { "$ref": "#/$defs/point" },
+        "maxDeformationNode": { "type": "integer", "minimum": 0 },
+        "maxVonMises": { "$ref": "#/$defs/number" },
+        "maxVonMisesAt": { "$ref": "#/$defs/point" },
+        "loadFraction": { "$ref": "#/$defs/number" },
+        "note": { "type": "string" },
+        "warnings": { "$ref": "#/$defs/texts" },
+        "maxStrain": { "$ref": "#/$defs/number" },
+        "maxPlasticStrain": { "$ref": "#/$defs/number" },
+        "openFaces": { "$ref": "#/$defs/ids" }
+      }
+    },
+    "buckling": {
+      "type": ["object", "null"],
+      "required": ["factors"],
+      "properties": {
+        "factors": { "type": "array", "items": { "$ref": "#/$defs/number" } }
+      }
+    },
+    "convergence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["elements", "nodes", "stress", "safetyFactor", "at"],
+        "properties": {
+          "elements": { "type": "integer", "minimum": 0 },
+          "nodes": { "type": "integer", "minimum": 0 },
+          "stress": { "$ref": "#/$defs/number" },
+          "safetyFactor": { "$ref": "#/$defs/number" },
+          "at": { "$ref": "#/$defs/point" },
+          "moved": { "type": "boolean" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "number": {
+      "description": "A number. JSON has no NaN and no infinity, thus these values are the strings NaN, Infinity and -Infinity.",
+      "anyOf": [{ "type": "number" }, { "enum": ["NaN", "Infinity", "-Infinity"] }]
+    },
+    "point": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "rotation": {
+      "description": "3 x 3 rotation matrix, row by row.",
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 9,
+      "maxItems": 9
+    },
+    "texts": { "type": "array", "items": { "type": "string" } },
+    "ids": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+    "target": {
+      "type": "object",
+      "required": ["type", "ids"],
+      "properties": {
+        "type": { "enum": ["face", "edge", "vertex"] },
+        "ids": { "$ref": "#/$defs/ids" }
+      }
+    },
+    "support": {
+      "type": "object",
+      "required": ["id", "kind", "target"],
+      "properties": {
+        "id": { "type": "integer" },
+        "kind": { "enum": ["fixed", "rests", "lift"] },
+        "target": { "$ref": "#/$defs/target" },
+        "radius": { "$ref": "#/$defs/number" }
+      }
+    },
+    "force": {
+      "type": "object",
+      "required": ["id", "kind", "target", "unit", "vector"],
+      "properties": {
+        "id": { "type": "integer" },
+        "kind": { "const": "force" },
+        "target": { "$ref": "#/$defs/target" },
+        "unit": { "enum": ["N", "kg"] },
+        "vector": { "$ref": "#/$defs/point" },
+        "radius": { "$ref": "#/$defs/number" }
+      }
+    },
+    "pressure": {
+      "type": "object",
+      "required": ["id", "kind", "target", "value", "unit", "sense"],
+      "properties": {
+        "id": { "type": "integer" },
+        "kind": { "const": "pressure" },
+        "target": { "$ref": "#/$defs/target" },
+        "value": { "$ref": "#/$defs/number" },
+        "unit": { "enum": ["kPa", "MPa"] },
+        "sense": { "enum": ["push", "pull"] }
+      }
+    }
+  }
+}

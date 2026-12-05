@@ -2059,13 +2059,13 @@ export const useProjectStore = defineStore('project', () => {
     try {
       const bytes = await loadStudy()
       if (!bytes) return
-      const opened = await readStudy(bytes, UNITS).catch(() => null)
-      if (opened) await importBytes(opened.json.part.name, opened.stl, opened)
-      if (opened && !error.value) return
-      error.value = ''
-      await deleteStudy()
+      const opened = await readStudy(bytes, UNITS)
+      await importBytes(opened.json.part.name, opened.stl, opened)
+      if (error.value) throw new Error(error.value)
     } catch (e) {
       console.error('The saved study cannot be opened', e)
+      error.value = ''
+      part.value = null
     } finally {
       autosaving = true
     }

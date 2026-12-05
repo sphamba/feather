@@ -9,6 +9,9 @@ import type { SolutionData, StoredMesh, StoredPart } from './core'
 import { useProjectStore } from './stores/project'
 import { unzipSync as unzip, zipSync as zip } from 'fflate'
 import ViewPort from './components/ViewPort.vue'
+import { dataArray } from './vtu'
+import schema from '../docs/fea-format-specification/study.schema.json'
+import { validateStudy } from '../docs/fea-format-specification/validate.js'
 
 type Core = typeof import('./core')
 
@@ -215,6 +218,13 @@ async function solved(name: string, bytes: Uint8Array, setup: Partial<Store>) {
   return store
 }
 
+async function validate(bytes: Uint8Array) {
+  const { errors, warnings } = await validateStudy(unzip(bytes), schema)
+  return { errors, warnings }
+}
+
+const VALID = { errors: [], warnings: [] }
+
 async function open(bytes: Uint8Array) {
   setActivePinia(createPinia())
   const store = useProjectStore()
@@ -231,6 +241,7 @@ it.each([
     const store = await solved('beam.stl', beamStl(section, triangles), setup)
     const before = state(store)
     const bytes = (await store.exportStudy())!
+    expect(await validate(bytes)).toEqual(VALID)
     const opened = await open(bytes)
     expect(opened.error).toBe('')
     expect(opened.step).toBe(4)
@@ -258,7 +269,9 @@ it('saves and opens the bracket with buckling modes', async () => {
   })
   expect(store.buckling?.modes.length).toBeGreaterThan(0)
   const before = state(store)
-  const opened = await open((await store.exportStudy())!)
+  const bytes = (await store.exportStudy())!
+  expect(await validate(bytes)).toEqual(VALID)
+  const opened = await open(bytes)
   expect(opened.error).toBe('')
   expect(differences(state(opened), before)).toEqual([])
 }, 300_000)
@@ -287,6 +300,11 @@ it.each([
       return zip({ ...entries, 'study.json': new TextEncoder().encode(JSON.stringify(json)) })
     },
     'format version 2.0.0',
+  ],
+  [
+    'a support on a face that does not exist',
+    async (bytes: Uint8Array) => edit(bytes, (json) => (json.supports[0].target.ids = [9999])),
+    'study.json /supports/0/target/ids: item 0 is not a face of part.vtp',
   ],
 ])(
   'shows an error for %s and keeps the current study',
@@ -362,6 +380,20 @@ it('opens an incomplete setup at the supports and loads step', async () => {
   expect(opened.step).toBe(2)
 }, 300_000)
 
+it('keeps a part named NaN, and reads NaN numbers', async () => {
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  const entries = unzip((await store.exportStudy())!)
+  const json = JSON.parse(new TextDecoder().decode(entries['study.json']))
+  json.part.name = 'NaN'
+  json.results.maxStrain = 'NaN'
+  const opened = await open(
+    zip({ ...entries, 'study.json': new TextEncoder().encode(JSON.stringify(json)) }),
+  )
+  expect(opened.error).toBe('')
+  expect(opened.part!.name).toBe('NaN')
+  expect(opened.result!.maxStrain).toBeNaN()
+}, 300_000)
+
 function setUp(store: Store) {
   const [fixed, loaded] = endFaces(store)
   store.addSupport('fixed', { type: 'face', ids: [fixed!] })
@@ -401,6 +433,7 @@ it.each<[string, (store: Store) => Promise<unknown> | void, number]>([
     before.settings.step = step
     const bytes = (await store.exportStudy())!
     expect('results.vtu' in unzip(bytes)).toBe(!!(store.volumeMesh ?? store.result))
+    expect(await validate(bytes)).toEqual(VALID)
     const opened = await open(bytes)
     expect(opened.error).toBe('')
     expect(differences(state(opened), before)).toEqual([])
@@ -415,9 +448,96 @@ it.each<[string, (store: Store) => Promise<unknown> | void, number]>([
   300_000,
 )
 
+type Json = Record<string, any>
+
+function edit(bytes: Uint8Array, change: (json: Json) => unknown, vtu?: (text: string) => string) {
+  const entries = unzip(bytes)
+  const json = JSON.parse(new TextDecoder().decode(entries['study.json']))
+  change(json)
+  entries['study.json'] = new TextEncoder().encode(JSON.stringify(json))
+  if (vtu)
+    entries['results.vtu'] = new TextEncoder().encode(
+      vtu(new TextDecoder().decode(entries['results.vtu'])),
+    )
+  return zip(entries)
+}
+
+const withoutArray = (name: string) => (text: string) =>
+  text.replace(new RegExp(`<DataArray[^>]*Name="${name}"[^>]*>[^<]*</DataArray>\\n`), '')
+
+it('gives errors for damaged files, and warnings only for extra data', async () => {
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  const bytes = (await store.exportStudy())!
+  const errors = async (damaged: Uint8Array) => (await validate(damaged)).errors
+  const { 'part.vtp': _, ...noPart } = unzip(bytes)
+  expect(await errors(zip(noPart))).toEqual(['the study has no part.vtp'])
+  expect(await errors(edit(bytes, (json) => (json.print.infill = 'full')))).toEqual([
+    'study.json /print/infill: the value is not of type number',
+  ])
+  expect(await errors(edit(bytes, (json) => delete json.solve))).toEqual([
+    'study.json /: the required property solve is missing',
+  ])
+  expect(await errors(edit(bytes, (json) => (json.loads[0].vector = [1, 2])))).toEqual([
+    'study.json /loads/0/vector: the array has fewer than 3 items',
+  ])
+  expect(await errors(edit(bytes, (json) => (json.mesh = null)))).toEqual([
+    'study.json /results: a result needs a mesh',
+  ])
+  expect(await errors(edit(bytes, () => {}, withoutArray('stress')))).toEqual([
+    'results.vtu: the array PointData stress is missing',
+  ])
+  const short = await dataArray('displacement', 'Float32', 3, new Float32Array(3))
+  expect(
+    await errors(
+      edit(
+        bytes,
+        () => {},
+        (text) =>
+          withoutArray('displacement')(text).replace('</PointData>', `${short}</PointData>`),
+      ),
+    ),
+  ).toEqual([
+    'results.vtu PointData displacement: the number of tuples is not the number of points',
+  ])
+  expect(
+    await errors(
+      edit(
+        bytes,
+        () => {},
+        (text) => text.replace('vtkZLibDataCompressor', 'vtkLZ4DataCompressor'),
+      ),
+    ),
+  ).toEqual(['results.vtu: compressor is not vtkZLibDataCompressor'])
+
+  const temperature = await dataArray(
+    'temperature',
+    'Float32',
+    1,
+    new Float32Array(store.result!.mesh.nodeCount),
+  )
+  const extra = edit(
+    bytes,
+    (json) => ((json.comment = 'from another tool'), (json.print.nozzle = 0.4)),
+    (text) => text.replace('</PointData>', `${temperature}</PointData>`),
+  )
+  const entries = { ...unzip(extra), 'notes.txt': new TextEncoder().encode('hello') }
+  expect(await validate(zip(entries))).toEqual({
+    errors: [],
+    warnings: [
+      'notes.txt: FEAther does not use this entry',
+      'study.json /print/nozzle: FEAther does not use this property',
+      'study.json /comment: FEAther does not use this property',
+      'results.vtu PointData temperature: FEAther does not use this array',
+    ],
+  })
+  const opened = await open(zip(entries))
+  expect(opened.error).toBe('')
+  expect(opened.step).toBe(4)
+}, 300_000)
+
 const saved = () => vi.waitUntil(() => storage.saveStudy.mock.lastCall?.[0], { timeout: 60_000 })
 
-it('restores the saved study on start, and deletes a record that cannot be opened', async () => {
+it('restores the saved study on start, and keeps a record that cannot be opened', async () => {
   const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
   const before = state(store)
   records.set('current', (await store.exportStudy())!)
@@ -437,10 +557,13 @@ it('restores the saved study on start, and deletes a record that cannot be opene
     records.set('current', record)
     setActivePinia(createPinia())
     const broken = useProjectStore()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     await broken.restoreStudy()
-    expect(records.has('current')).toBe(false)
+    expect(records.get('current')).toBe(record)
     expect(broken.part).toBeNull()
     expect(broken.error).toBe('')
+    expect(logged).toHaveBeenCalledWith('The saved study cannot be opened', expect.any(Error))
+    logged.mockRestore()
   }
 }, 300_000)
 

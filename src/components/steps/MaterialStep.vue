@@ -106,6 +106,12 @@ function changeMaterial(key: MaterialKey, event: Event) {
   p.editMaterial(key, value)
 }
 
+function changeLineWidth(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (input.valueAsNumber > 0) p.lineWidth = input.valueAsNumber
+  else if (event.type === 'change') input.value = String(p.lineWidth)
+}
+
 const canvas = useTemplateRef('canvas')
 const hover = ref<number | null>(null)
 const hoverText = computed(() => {
@@ -261,7 +267,16 @@ watch(
         <button aria-label="More walls" :disabled="p.walls >= 10" @click="p.walls++">+</button>
       </div>
       <label class="help" for="line">walls of</label>
-      <input id="line" v-model.number="p.lineWidth" type="number" min="0.1" max="2" step="0.05" />
+      <input
+        id="line"
+        :value="p.lineWidth"
+        type="number"
+        min="0.1"
+        max="2"
+        step="0.05"
+        @input="changeLineWidth"
+        @change="changeLineWidth"
+      />
       <span class="help">mm</span>
       <b class="total">{{ fmt(p.wallThickness) }} mm</b>
     </div>

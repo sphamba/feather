@@ -14,13 +14,14 @@ import {
   dataArray,
   fromVtkStress,
   PRISM15_ORDER,
-  readVtk,
   resultVtu,
   toVtkStress,
 } from './vtu'
 import { unzipSync, zipSync } from 'fflate'
+import schema from '../docs/fea-format-specification/study.schema.json'
+import { type VtkFile, validateStudy } from '../docs/fea-format-specification/validate.js'
 
-export const FORMAT_VERSION = '1.0.0'
+export { FORMAT_VERSION } from '../docs/fea-format-specification/validate.js'
 
 type ResultScalars = Pick<
   Result,
@@ -91,7 +92,28 @@ const NUMBERS = new Map<unknown, number>([
   ['Infinity', Infinity],
   ['-Infinity', -Infinity],
 ])
-const CELL_SIZES: Record<number, number> = { 24: 10, 26: 15, 27: 13 }
+const NUMBER_KEYS = new Set([
+  'wallVolume',
+  'coreVolume',
+  'minSafetyFactor',
+  'minSafetyFactorAt',
+  'maxDeformation',
+  'maxDeformationAt',
+  'maxVonMises',
+  'maxVonMisesAt',
+  'loadFraction',
+  'maxStrain',
+  'maxPlasticStrain',
+  'factors',
+  'stress',
+  'safetyFactor',
+  'at',
+  'radius',
+  'vector',
+  'value',
+])
+const reviveNumber = (value: unknown): unknown =>
+  Array.isArray(value) ? value.map(reviveNumber) : NUMBERS.has(value) ? NUMBERS.get(value) : value
 
 const scatter = (values: Float32Array, nodes: Uint32Array, count: number, size: number) => {
   const out = new Float32Array(count * size)
@@ -250,100 +272,76 @@ export async function writeStudy(study: SavedStudy): Promise<Uint8Array> {
   })
 }
 
+const vtkData = (file: VtkFile, section: string, name: string) =>
+  file.arrays[section]![name]!.data as never
+
 /** Throws an error with a message for the user if the file is not a valid study. */
 export async function readStudy(
   bytes: Uint8Array,
   units: Record<Unit, number>,
 ): Promise<OpenedStudy> {
-  const foreign = 'this is not a FEAther study'
   let entries: Record<string, Uint8Array>
   try {
     entries = unzipSync(bytes)
   } catch {
-    throw new Error(foreign)
+    throw new Error('this is not a FEAther study')
   }
-  const text = (name: string) => {
-    if (!entries[name]) throw new Error(`the study has no ${name}`)
-    return new TextDecoder().decode(entries[name])
-  }
-  const raw = text('study.json')
-  let json: StudyJson
-  try {
-    json = JSON.parse(raw, (_, value) => (NUMBERS.has(value) ? NUMBERS.get(value) : value))
-  } catch {
-    throw new Error(foreign)
-  }
-  if (typeof json?.formatVersion !== 'string') throw new Error(foreign)
-  if (json.formatVersion !== FORMAT_VERSION)
-    throw new Error(
-      `the study has format version ${json.formatVersion}, and this FEAther opens version ${FORMAT_VERSION}`,
-    )
-  const scale = units[json.part?.unit]
-  const valid =
-    typeof json.part.name === 'string' &&
-    scale !== undefined &&
-    (json.mesh === null || typeof json.mesh?.passes === 'number') &&
-    typeof json.results === 'object' &&
-    (json.mesh !== null || json.results === null) &&
-    [json.points, json.supports, json.loads, json.convergence].every(Array.isArray) &&
-    [...json.supports, ...json.loads].every((item) => Array.isArray(item?.target?.ids))
-  const invalid = 'the study is not valid'
-  if (!valid) throw new Error(invalid)
-  const stl = entries['part.stl']
-  if (!stl) throw new Error('the study has no part.stl')
-  const vtp = await readVtk(text('part.vtp')).catch(() => ({}) as never)
-  const required = (section: Record<string, unknown> | undefined, name: string) => {
-    const data = section?.[name]
-    if (!data) throw new Error(invalid)
-    return data as never
-  }
-  const verts = required(vtp.Verts, 'connectivity') as Int32Array
-  const lineOffsets = required(vtp.Lines, 'offsets') as Int32Array
-  const faceIds = required(vtp.CellData, 'face_id') as Int32Array
+  const { errors, files } = await validateStudy(entries, schema)
+  if (errors.length) throw new Error(errors.slice(0, 3).join(', '))
+  const json: StudyJson = JSON.parse(
+    new TextDecoder().decode(entries['study.json']),
+    (key, value) => (NUMBER_KEYS.has(key) ? reviveNumber(value) : value),
+  )
+  const scale = units[json.part.unit]
+  const stl = entries['part.stl']!
+  const vtp = files['part.vtp']!
+  const verts: Int32Array = vtkData(vtp, 'Verts', 'connectivity')
+  const lineOffsets: Int32Array = vtkData(vtp, 'Lines', 'offsets')
+  const faceIds: Int32Array = vtkData(vtp, 'CellData', 'face_id')
   const part: StoredPart = {
     vertices: Float64Array.from(
-      required(vtp.Points, 'Points') as Float64Array,
+      vtkData(vtp, 'Points', 'Points') as Float64Array,
       (value) => value / scale,
     ),
-    triangles: Uint32Array.from(required(vtp.Polys, 'connectivity') as Int32Array),
+    triangles: Uint32Array.from(vtkData(vtp, 'Polys', 'connectivity') as Int32Array),
     triangleFace: Uint32Array.from(faceIds.subarray(verts.length + lineOffsets.length)),
-    edgePoints: Uint32Array.from(required(vtp.Lines, 'connectivity') as Int32Array),
+    edgePoints: Uint32Array.from(vtkData(vtp, 'Lines', 'connectivity') as Int32Array),
     edgeOffsets: Uint32Array.from(lineOffsets, (_, i) => (i ? lineOffsets[i - 1]! : 0)),
     corners: Uint32Array.from(verts),
   }
   if (!json.mesh) return { json, stl, part, mesh: null, points: {}, scale }
-  const vtu = await readVtk(text('results.vtu')).catch(() => ({}) as never)
-  const connectivity = required(vtu.Cells, 'connectivity') as Int32Array
-  const offsets = required(vtu.Cells, 'offsets') as Int32Array
-  const types = required(vtu.Cells, 'types') as Uint8Array
-  const regions = required(vtu.CellData, 'region') as Uint8Array
+  const vtu = files['results.vtu']!
+  const connectivity: Int32Array = vtkData(vtu, 'Cells', 'connectivity')
+  const offsets: Int32Array = vtkData(vtu, 'Cells', 'offsets')
+  const types: Uint8Array = vtkData(vtu, 'Cells', 'types')
+  const regions: Uint8Array = vtkData(vtu, 'CellData', 'region')
   const groups: Record<number, number[]> = { 24: [], 26: [], 27: [] }
   const rawTets: number[] = []
   types.forEach((type, cell) => {
     const vtk = connectivity.subarray(cell ? offsets[cell - 1]! : 0, offsets[cell]!)
-    const group = groups[type]
-    if (!group || vtk.length !== CELL_SIZES[type]) throw new Error(invalid)
-    group.push(...(type === 26 ? PRISM15_ORDER.map((_, i) => vtk[PRISM15_ORDER.indexOf(i)]!) : vtk))
+    groups[type]!.push(
+      ...(type === 26 ? PRISM15_ORDER.map((_, i) => vtk[PRISM15_ORDER.indexOf(i)]!) : vtk),
+    )
     if (type === 24) rawTets.push(regions[cell] ? 0 : 1)
   })
-  const field = required(vtu, 'FieldData') as Record<string, Uint32Array>
-  const positions = required(vtu.Points, 'Points') as Float32Array
-  const arrays = json.results ? ['displacement', 'stress', 'region', 'surface_von_mises'] : []
-  for (const name of [...arrays, 'node_tag']) required(vtu.PointData, name)
-  if (Object.values(vtu.PointData!).some((data) => data.length % (positions.length / 3)))
-    throw new Error(invalid)
+  const points = Object.fromEntries(
+    Object.entries(vtu.arrays.PointData!).map(([name, { data }]) => [name, data]),
+  )
   const mesh: StoredMesh = {
     ...json.mesh,
-    nodes: Float64Array.from(positions, (value) => value / scale),
+    nodes: Float64Array.from(
+      vtkData(vtu, 'Points', 'Points') as Float64Array,
+      (value) => value / scale,
+    ),
     tets: Uint32Array.from(groups[24]!),
     prisms: Uint32Array.from(groups[26]!),
     pyramids: Uint32Array.from(groups[27]!),
     rawTets: Uint8Array.from(rawTets),
-    nodeTags: required(vtu.PointData, 'node_tag'),
-    boundaryTriangles: required(field, 'boundary_faces'),
-    faceIds: required(field, 'boundary_face_id'),
+    nodeTags: vtkData(vtu, 'PointData', 'node_tag'),
+    boundaryTriangles: vtkData(vtu, 'FieldData', 'boundary_faces'),
+    faceIds: vtkData(vtu, 'FieldData', 'boundary_face_id'),
   }
-  return { json, stl, part, mesh, points: vtu.PointData!, scale }
+  return { json, stl, part, mesh, points, scale }
 }
 
 /** The solve result and the buckling result of an opened study, on the restored mesh. */

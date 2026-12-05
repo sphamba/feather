@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, type Plugin } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
+import { contents, markdown } from './scripts/markdown.ts'
 
 const isolationHeaders = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
@@ -35,9 +36,28 @@ function serviceWorker(): Plugin {
   }
 }
 
+function specification(): Plugin {
+  return {
+    name: 'feather:specification',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html, { filename }) {
+        if (!filename.endsWith('fea_format_specification.html')) return
+        const spec = markdown(
+          'docs/fea-format-specification/README.md',
+          'https://github.com/sphamba/feather/blob/main',
+        )
+        return html
+          .replace('<!-- contents -->', contents(spec.headings))
+          .replace('<!-- specification -->', spec.html)
+      },
+    },
+  }
+}
+
 export default defineConfig({
   base: '/feather/',
-  plugins: [vue(), serviceWorker()],
+  plugins: [vue(), specification(), serviceWorker()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

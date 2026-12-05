@@ -192,6 +192,19 @@ it.each([
   expect(p.filament).toBe('PLA')
 })
 
+it('keeps the last valid line width when the field is empty', () => {
+  const { host, p } = render()
+  const input = host.querySelector<HTMLInputElement>('#line')!
+  input.value = '0.5'
+  input.dispatchEvent(new Event('input'))
+  expect(p.lineWidth).toBe(0.5)
+  input.value = ''
+  input.dispatchEvent(new Event('input'))
+  input.dispatchEvent(new Event('change'))
+  expect(p.lineWidth).toBe(0.5)
+  expect(input.value).toBe('0.5')
+})
+
 it('restores every field when a preset is selected', async () => {
   const { host, p } = render()
   p.editMaterial('E', 3100)

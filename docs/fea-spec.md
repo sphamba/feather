@@ -36,4 +36,4 @@ The specification tells a human how a FEAther study file (`.fea`) is made, so th
 
 ## Waves
 
-- [ ] FS: sections 1 to 3.
+- [x] FS: sections 1 to 3.

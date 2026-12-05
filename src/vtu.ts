@@ -46,28 +46,6 @@ export async function dataArray(
   return `<DataArray type="${type}" Name="${name}" NumberOfComponents="${components}" NumberOfTuples="${data.length / components}" format="binary">${base64(new Uint8Array(header.buffer))}${base64(compressed)}</DataArray>\n`
 }
 
-async function inflate(text: string) {
-  const bytes = Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
-  const stream = new Response(bytes).body!.pipeThrough(new DecompressionStream('deflate'))
-  return new Uint8Array(await new Response(stream).arrayBuffer())
-}
-
-/** Arrays of a file that `dataArray` wrote, by XML section and name. Throws on other encodings. */
-export async function readVtk(text: string) {
-  const sections: Record<string, Record<string, VtkArray>> = {}
-  for (const [, section, body] of text.matchAll(/<(\w+)[^>]*>\s*(<DataArray[\s\S]*?)<\/\1>/g)) {
-    const arrays: Record<string, VtkArray> = (sections[section!] = {})
-    for (const [, attributes, data] of body!.matchAll(/<DataArray([^>]*)>([^<]*)<\/DataArray>/g)) {
-      const attribute = (key: string) => new RegExp(`${key}="([^"]*)"`).exec(attributes!)?.[1]
-      const Type = TYPES[attribute('type') as keyof typeof TYPES]
-      if (!Type || attribute('format') !== 'binary') throw new Error('unknown data array')
-      const raw = await inflate(data!.trim().slice(44))
-      arrays[attribute('Name')!] = new Type(raw.buffer, 0, raw.length / Type.BYTES_PER_ELEMENT)
-    }
-  }
-  return sections
-}
-
 const scaled = (data: Float32Array, scale: number) => data.map((value) => value * scale)
 
 /** VTK symmetric order XX, YY, ZZ, XY, YZ, XZ. Input order is XX, YY, ZZ, YZ, ZX, XY. */
