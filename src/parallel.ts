@@ -29,7 +29,7 @@ export async function loadCore<T>(
   if (!isolated || !SharedBuffer) return ordinary()
 
   const phone = /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent ?? '')
-  const workers = Math.max(1, Math.min(hardwareConcurrency || 1, phone ? 4 : 8) - 1)
+  const workers = Math.max(1, Math.min((hardwareConcurrency || 1) - 1, phone ? 4 : 8))
   const maxima = phone ? [16_384, 8192] : [65_536, 16_384]
   for (const maximum of maxima) {
     let memory: WebAssembly.Memory
@@ -39,7 +39,7 @@ export async function loadCore<T>(
       continue
     }
     try {
-      return { wasm: await loadThreaded(memory, workers), cores: workers + 1 }
+      return { wasm: await loadThreaded(memory, workers), cores: workers }
     } catch {
       return ordinary()
     }
