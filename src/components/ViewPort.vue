@@ -320,10 +320,12 @@ onMounted(() => {
   updateResults()
   updateBuckling()
   updateLayers()
+  p.setThumbnailCapture(() => viewer?.snapshot() ?? '')
   window.addEventListener('show-weak-point', showWeakPoint)
   window.addEventListener('show-item', showItem)
 })
 onBeforeUnmount(() => {
+  p.setThumbnailCapture(() => '')
   window.removeEventListener('show-weak-point', showWeakPoint)
   window.removeEventListener('show-item', showItem)
   cancelAnimationFrame(labelFrame)

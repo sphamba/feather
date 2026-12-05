@@ -98,12 +98,6 @@ beforeEach(() => {
 })
 
 const cube = () => new Uint8Array(readFileSync('crates/core/tests/data/cube_ascii.stl'))
-const replacePartConfirm = {
-  title: 'Replace current part',
-  text: 'All current work will be lost: the part, material edits, supports and loads, mesh, result and convergence study.',
-  confirm: 'Import new part',
-  danger: true,
-}
 const RZ90: Rotation = [0, -1, 0, 1, 0, 0, 0, 0, 1]
 const RX_NEG90: Rotation = [1, 0, 0, 0, 0, 1, 0, -1, 0]
 const generatedMesh = () => ({
@@ -1198,7 +1192,6 @@ it('opens the pick dialog from a click in step 2 and edits the open item', async
   expect(p.pick).toBeNull()
   p.step = 2
   p.select({ type: 'face', id: 0 })
-  core.askConfirm.mockResolvedValueOnce(true)
   await p.importBytes('new-cube.stl', cube())
   expect(p.pick).toBeNull()
   expect(p.step).toBe(0)
@@ -1274,7 +1267,6 @@ it('clears supports and loads when a new STL is loaded', async () => {
   p.simplify = true
   p.simplifyT = 0.5
   p.turn(1, -45)
-  core.askConfirm.mockResolvedValueOnce(true)
   await p.importBytes('new-cube.stl', cube())
   expect(p.rotation).toEqual(identityRotation())
   expect(p.supports).toEqual([])
@@ -2433,35 +2425,13 @@ it('regenerates the mesh without asking or clearing the result and study', async
   expect(p.study).toBe(study)
 })
 
-it('asks before an STL replacement once and leaves core and store untouched on cancel', async () => {
+it('imports a replacement with no dialog and clears the old result and study', async () => {
   const p = await startedStudy()
-  const part = p.part
-  const result = p.result
-  const study = p.study
-  const mesh = p.volumeMesh
-  core.askConfirm.mockResolvedValueOnce(false)
   core.loadStl.mockClear()
 
   await p.importBytes('replacement.stl', cube())
 
-  expect(core.askConfirm).toHaveBeenCalledOnce()
-  expect(core.askConfirm).toHaveBeenCalledWith(replacePartConfirm)
-  expect(core.loadStl).not.toHaveBeenCalled()
-  expect(p.part).toBe(part)
-  expect(p.result).toBe(result)
-  expect(p.study).toBe(study)
-  expect(p.volumeMesh).toBe(mesh)
-})
-
-it('imports a replacement after one confirmation and clears the old result and study', async () => {
-  const p = await startedStudy()
-  core.askConfirm.mockResolvedValueOnce(true)
-  core.loadStl.mockClear()
-
-  await p.importBytes('replacement.stl', cube())
-
-  expect(core.askConfirm).toHaveBeenCalledOnce()
-  expect(core.askConfirm).toHaveBeenCalledWith(replacePartConfirm)
+  expect(core.askConfirm).not.toHaveBeenCalled()
   expect(core.loadStl).toHaveBeenCalledOnce()
   expect(p.part?.name).toBe('replacement.stl')
   expect(p.result).toBeNull()

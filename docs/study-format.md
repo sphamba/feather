@@ -4,7 +4,7 @@ A study file holds the full state of a study: the part, the settings, the suppor
 
 The format is in the [.fea format specification](fea-format-specification/README.md). This page tells how the app writes, checks and opens a study file.
 
-The app also keeps the current study as a study file in the browser. Refer to [development.md](development.md#current-study-in-the-browser).
+The app also keeps the studies as study files in the browser. Refer to [development.md](development.md#studies-in-the-browser).
 
 ## 1. Write
 

@@ -466,19 +466,61 @@ export class Viewer {
       resultColorMap('stress'),
     )
 
-    this.observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry!.contentRect
-      const nextWidth = Math.max(1, Math.round(width * devicePixelRatio))
-      const nextHeight = Math.max(1, Math.round(height * devicePixelRatio))
-      const changed = canvas.width !== nextWidth || canvas.height !== nextHeight
-      canvas.width = nextWidth
-      canvas.height = nextHeight
-      this.camera.aspect = canvas.width / canvas.height
-      if (changed) this.fit(true)
-      this.resize()
-    })
+    this.observer = new ResizeObserver(([entry]) =>
+      this.setSize(entry!.contentRect.width, entry!.contentRect.height),
+    )
     this.observer.observe(canvas)
     this.listen()
+  }
+
+  private setSize(width: number, height: number) {
+    const canvas = this.canvas
+    const nextWidth = Math.max(1, Math.round(width * devicePixelRatio))
+    const nextHeight = Math.max(1, Math.round(height * devicePixelRatio))
+    const changed = canvas.width !== nextWidth || canvas.height !== nextHeight
+    canvas.width = nextWidth
+    canvas.height = nextHeight
+    this.camera.aspect = canvas.width / canvas.height
+    if (changed) this.fit(true)
+    this.resize()
+  }
+
+  /** Draws the view now and returns a WebP image of the part box, with the `width` and `height` in pixels. */
+  snapshot(width = 200, height = 176) {
+    const { canvas, partBox: box } = this
+    const { clientWidth: cw, clientHeight: ch } = canvas
+    if (!box || this.lost || !cw || !ch) return ''
+    if (!this.targets) this.setSize(cw, ch)
+    this.draw()
+    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) =>
+      this.camera.project(
+        [0, 1, 2].map((axis) => box[(i >> axis) & 1]![axis]!),
+        cw,
+        ch,
+      ),
+    )
+    const xs = corners.map((corner) => corner.x)
+    const ys = corners.map((corner) => corner.y)
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+    const size = Math.max(x1 - x0, ((y1 - y0) * width) / height) * 1.1
+    const k = canvas.width / cw
+    const out = document.createElement('canvas')
+    out.width = width
+    out.height = height
+    out
+      .getContext('2d')
+      ?.drawImage(
+        canvas,
+        ((x0 + x1) / 2 - size / 2) * k,
+        ((y0 + y1) / 2 - (size * height) / width / 2) * k,
+        size * k,
+        ((size * height) / width) * k,
+        0,
+        0,
+        width,
+        height,
+      )
+    return out.toDataURL('image/webp', 0.8)
   }
 
   setMesh(mesh: PartMesh, preserveCamera = false) {

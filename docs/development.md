@@ -80,13 +80,17 @@ FEAther is a Progressive Web App. You can install it from the browser, and it op
 
 In the GitHub repository settings, set **Pages > Build and deployment > Source** to **GitHub Actions**.
 
-### Current study in the browser
+### Studies in the browser
 
-The app keeps the current study in IndexedDB, so that a page reload does not lose it.
+The app keeps many studies in IndexedDB, so that a page reload does not lose them.
 
-- `src/storage.ts` has the IndexedDB calls. The database is `feather`, the object store is `studies`, and the key is `current`. The record is the bytes of a study file (refer to [study-format.md](study-format.md)). There is only one record.
-- The app saves the study 1 s after the last change to the settings, the supports, the loads, the points, the solve switches or the convergence study. It saves at once after an import, an open, a mesh, a solve, a refine or a buckling check.
+- `src/storage.ts` has the IndexedDB calls. The database is `feather`, version 2. The object store `studies` has one record for each study: the id, the name, the date of the last change, the thumbnail and the summary for the row of the start page. The object store `files` has the bytes of the study file for each id (refer to [study-format.md](study-format.md)). The list does not read the bytes.
+- The local storage key `feather-open-study` has the id of the open study. On page load, the loading screen stays until the app opens this study. The open uses the same code as **Open FEAther study**.
+- Version 1 had one record with the key `current` in `studies`. On the first start, the app opens this record as a new study and saves it. The same transaction deletes the old record. If the app cannot open the old record, the old record stays, and the app shows the start page with no error.
+- An import of a new part, an example or a `.fea` file makes a new study. A click on a row of the start page opens that study. If the app cannot open a study, it shows an error and keeps the record.
+- The app saves the open study 1 s after the last change to the settings, the supports, the loads, the points, the solve switches or the convergence study. It saves at once after an import, an open, a mesh, a solve, a refine or a buckling check. A save writes to the open study only.
+- An open of a study does not change its date.
 - The app does not save while a mesh, a solve, a refine, a buckling check, a simplification or an import runs. It saves when the operation ends.
-- If a save fails, the app writes one error to the console and continues.
-- On page load, the loading screen stays until the app opens the record. The open uses the same code as **Open FEAther study**. If the app cannot open the record, it deletes the record and shows the start screen, with no error.
-- An import of a new part replaces the record.
+- At each save, the viewer gives a thumbnail of the part (WebP, 200 × 176 px). If the viewer is not visible, the study keeps its last thumbnail.
+- If a save fails (for example, the browser has no more space), the app keeps the last saved bytes and shows an error with a **Download .fea** button. It shows this error one time until a save is correct again.
+- The name in the record is the name of the study. **Rename** changes only the record. **Duplicate** copies the record and the bytes with a new id. **Delete** removes the record and the bytes. The delete of the open study closes it and shows the start page.

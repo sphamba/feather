@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, markRaw, reactive, ref, watch } from 'vue'
+import { computed, markRaw, reactive, ref, toRaw, watch } from 'vue'
 import {
   cancelBuckling,
   cancelSimplify,
@@ -32,7 +32,18 @@ import { checkRigidBody } from '@/rigid'
 import { localizedLoadRegion, rayHit, regionSamples, surfaceNormal } from '@/viewer/load-region'
 import { askConfirm } from '@/dialog'
 import { FORMAT_VERSION, readStudy, restoreResult, writeStudy, type OpenedStudy } from '@/study'
-import { loadStudy, removeStudy, saveStudy } from '@/storage'
+import { download } from '@/files'
+import {
+  listStudies,
+  loadLegacyStudy,
+  loadStudy,
+  openStudyId,
+  removeStudy,
+  saveStudy,
+  setOpenStudyId,
+  type StudyRecord,
+  type StudySummary,
+} from '@/storage'
 import type { ResultField } from '@/viewer/result'
 
 export { usageToPart } from '@/orientation'
@@ -910,6 +921,8 @@ export const useProjectStore = defineStore('project', () => {
     bytes: Uint8Array
   } | null>(null)
   const error = ref('')
+  const studies = ref<StudyRecord[]>([])
+  const studyId = ref<string | null>(null)
   const simplify = ref(false)
   const simplifyT = ref(0.1)
   const simplifying = ref(false)
@@ -1143,6 +1156,39 @@ export const useProjectStore = defineStore('project', () => {
       ),
   )
   const canSolve = computed(() => !!part.value && supportChecks.value.every((check) => check.ok))
+  const studySummary = computed<StudySummary>(() => {
+    const solved = outdated.value ? null : result.value
+    const blocked = supportChecks.value.findIndex((check) => !check.ok)
+    const mode =
+      solved?.weakestCause === 'infill'
+        ? 'infill fails'
+        : solved?.weakestCause === 'layers'
+          ? 'layers separate'
+          : 'material yields'
+    const failed = !!solved && solved.minSafetyFactor < 1
+    return {
+      meta: `${filament.value} · ${infill.value === 100 ? '' : `${walls.value} walls, `}${infill.value} % infill`,
+      supports: plural(supports.value.length, 'support'),
+      loads:
+        loads.value.length || selfWeight.value
+          ? `${fmt(Math.hypot(...totalLoad.value))} N`
+          : 'No load',
+      cause:
+        blocked === 0
+          ? 'Add a support to solve'
+          : blocked === 1
+            ? 'Add a load to solve'
+            : blocked > 1
+              ? supportChecks.value[blocked]!.text.replace(/\.$/, '')
+              : !solved
+                ? ''
+                : failed
+                  ? `The ${mode}`
+                  : `${mode[0]!.toUpperCase()}${mode.slice(1)} first`,
+      failed,
+      safety: solved?.minSafetyFactor ?? null,
+    }
+  })
   const canGo = (i: number) =>
     i === 0 ||
     (!!part.value &&
@@ -1341,20 +1387,12 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
-  async function importBytes(name: string, bytes: Uint8Array, opened?: OpenedStudy) {
-    if (
-      part.value &&
-      [1, 2, 3, 4].some((i) => stepState(i) === 'done') &&
-      !(await askConfirm({
-        title: 'Replace current part',
-        text: 'All current work will be lost: the part, material edits, supports and loads, mesh, result and convergence study.',
-        confirm: 'Import new part',
-        danger: true,
-      }))
-    )
-      return
+  /** Opens a part or a study file. With `id`, it opens that study of the list, else it makes a new study. */
+  async function importBytes(name: string, bytes: Uint8Array, opened?: OpenedStudy, id?: string) {
+    if (saveTimer !== undefined) await writeNow()
     clearResultAndStudy()
-    const id = ++importId
+    studyId.value = null
+    const request = ++importId
     importing = true
     openId.value = null
     const retainedBytes = bytes.slice()
@@ -1362,7 +1400,7 @@ export const useProjectStore = defineStore('project', () => {
     simplifying.value = false
     try {
       const mesh = await loadStl(bytes, opened?.part)
-      if (id !== importId) return
+      if (request !== importId) return
       const [lo, hi] = bounds(mesh.positions)
       const size = hi.map((h, i) => h - lo[i]!)
       part.value = {
@@ -1387,14 +1425,20 @@ export const useProjectStore = defineStore('project', () => {
       printFace.value = null
       error.value = ''
       step.value = 0
-      if (opened) await applyStudy(opened, id)
+      if (opened) await applyStudy(opened, request)
+      if (request !== importId) return
+      studyId.value = id ?? crypto.randomUUID()
+      setOpenStudyId(studyId.value)
     } catch (e) {
-      if (id === importId && !(e instanceof Error && e.name === 'AbortError'))
+      if (request === importId && !(e instanceof Error && e.name === 'AbortError')) {
         error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
+        part.value = null
+      }
     } finally {
-      if (id === importId) {
+      if (request === importId) {
         importing = false
         autosave(true)
+        touched = !id
       }
     }
   }
@@ -2054,13 +2098,22 @@ export const useProjectStore = defineStore('project', () => {
     if (step.value > 2 && current.some((check) => !check.ok)) step.value = 2
   })
 
-  /** Opens the saved current study, then starts the autosave. A record that cannot be opened is deleted. */
+  /**
+   * Moves the record of the first storage version into the list, reads the list and opens the last
+   * open study, then starts the autosave. A record that cannot be opened stays in the browser.
+   */
   async function restoreStudy() {
     try {
-      const bytes = await loadStudy()
-      if (!bytes) return
-      const opened = await readStudy(bytes, UNITS)
-      await importBytes(opened.json.part.name, opened.stl, opened)
+      const legacy = await loadLegacyStudy()
+      if (legacy) {
+        const opened = await readStudy(legacy, UNITS)
+        await importBytes(opened.json.part.name, opened.stl, opened)
+        if (error.value) throw new Error(error.value)
+        await save(true)
+      }
+      studies.value = await listStudies()
+      const id = openStudyId()
+      if (!part.value && id && studies.value.some((record) => record.id === id)) await openStudy(id)
       if (error.value) throw new Error(error.value)
     } catch (e) {
       console.error('The saved study cannot be opened', e)
@@ -2071,37 +2124,130 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
-  /** Closes the current study and deletes it from the browser. */
-  async function deleteStudy() {
+  /** Opens a study of the list. A study that cannot be opened stays in the browser. */
+  async function openStudy(id: string) {
+    if (id === studyId.value && part.value) return
+    try {
+      const bytes = await loadStudy(id)
+      if (!bytes) throw new Error('the study file is missing')
+      const opened = await readStudy(bytes, UNITS)
+      await importBytes(opened.json.part.name, opened.stl, opened, id)
+    } catch (e) {
+      error.value = `This study cannot be opened: ${e instanceof Error ? e.message : e}.`
+    }
+  }
+
+  function closeStudy() {
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    clearResultAndStudy()
     part.value = null
-    await removeStudy()
+    studyId.value = null
+    setOpenStudyId(null)
+  }
+
+  /** Deletes a study from the browser. The delete of the open study closes it. */
+  async function deleteStudy(id: string) {
+    if (id === studyId.value) closeStudy()
+    await removeStudy(id)
+    studies.value = studies.value.filter((record) => record.id !== id)
+  }
+
+  /** The bytes of a study file in the list, with the last changes of the open study. */
+  async function studyFile(id: string) {
+    if (id === studyId.value && saveTimer !== undefined) await writeNow()
+    return loadStudy(id)
+  }
+
+  async function duplicateStudy(id: string) {
+    const record = studies.value.find((item) => item.id === id)
+    const bytes = await studyFile(id)
+    if (!record || !bytes) return
+    const copy = {
+      ...toRaw(record),
+      id: crypto.randomUUID(),
+      name: `${record.name} copy`,
+      date: Date.now(),
+    }
+    await saveStudy(copy, bytes)
+    studies.value = [copy, ...studies.value]
+  }
+
+  async function renameStudy(id: string, name: string) {
+    const record = studies.value.find((item) => item.id === id)
+    if (!record || !name.trim() || name.trim() === record.name) return
+    const renamed = { ...toRaw(record), name: name.trim() }
+    await saveStudy(renamed)
+    studies.value = studies.value.map((item) => (item.id === id ? renamed : item))
+  }
+
+  let capture = () => ''
+  /** Sets the function that returns the thumbnail image of the open study. */
+  function setThumbnailCapture(take: () => string) {
+    capture = take
+  }
+
+  /** Writes the open study to its record. `legacy` also deletes the record of the first storage version. */
+  async function save(legacy = false) {
+    const id = studyId.value
+    if (!id || !part.value) return
+    const thumbnail = capture()
+    const summary = studySummary.value
+    const changed = touched
+    touched = false
+    const bytes = await exportStudy()
+    const previous = studies.value.find((record) => record.id === id)
+    if (!bytes || !part.value || id !== studyId.value) return
+    const record: StudyRecord = {
+      id,
+      name: previous?.name ?? part.value.name.replace(/\.stl$/i, ''),
+      date: changed || !previous ? Date.now() : previous.date,
+      thumbnail: thumbnail || previous?.thumbnail || '',
+      summary,
+    }
+    await saveStudy(record, bytes, legacy)
+    studies.value = [record, ...studies.value.filter((item) => item.id !== id)]
   }
 
   let autosaving = false
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let saveNow = false
   let saveFailed = false
+  let touched = false
   const busy = computed(
     () => meshing.value || solve.running || bucklingCheck.running || simplifying.value,
   )
+  async function writeNow() {
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    saveNow = false
+    if (busy.value || importing) return
+    try {
+      await save()
+      saveFailed = false
+    } catch (e) {
+      if (saveFailed) return
+      saveFailed = true
+      console.error('The study cannot be saved', e)
+      const name = part.value?.name ?? ''
+      void askConfirm({
+        title: 'The study is not saved',
+        text: 'The browser cannot save the study, for example because it has no more space. The browser keeps the last saved version. To keep the changes, download the .fea file.',
+        confirm: 'Download .fea',
+        cancel: 'Close',
+      }).then(async (answer) => {
+        const bytes = answer && (await exportStudy())
+        if (bytes) download(name, bytes as Uint8Array<ArrayBuffer>, 'application/zip', 'fea')
+      })
+    }
+  }
+  /** Saves the open study 1 s after the last change, or at once. */
   function autosave(now = false) {
     if (!autosaving || (saveNow && !now)) return
+    touched = true
     saveNow = now
     clearTimeout(saveTimer)
-    saveTimer = setTimeout(
-      async () => {
-        saveNow = false
-        if (busy.value || importing) return
-        try {
-          const bytes = await exportStudy()
-          if (bytes) await saveStudy(bytes)
-        } catch (e) {
-          if (!saveFailed) console.error('The study cannot be saved', e)
-          saveFailed = true
-        }
-      },
-      now ? 0 : 1000,
-    )
+    saveTimer = setTimeout(writeNow, now ? 0 : 1000)
   }
   watch(
     [
@@ -2211,7 +2357,14 @@ export const useProjectStore = defineStore('project', () => {
     importFile,
     exportStudy,
     restoreStudy,
+    studies,
+    studyId,
+    openStudy,
     deleteStudy,
+    studyFile,
+    duplicateStudy,
+    renameStudy,
+    setThumbnailCapture,
     applySimplify,
     generateMesh,
     turn,

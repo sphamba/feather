@@ -1,22 +1,45 @@
-// One record only (the current study). A list of studies can use more keys in the same store.
-const KEY = 'current'
+export interface StudySummary {
+  meta: string
+  supports: string
+  loads: string
+  cause: string
+  failed: boolean
+  safety: number | null
+}
+
+export interface StudyRecord {
+  id: string
+  name: string
+  date: number
+  thumbnail: string
+  summary: StudySummary
+}
+
+const LEGACY = 'current'
+const OPEN = 'feather-open-study'
 
 function database() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('feather', 1)
-    request.addEventListener('upgradeneeded', () => request.result.createObjectStore('studies'))
+    const request = indexedDB.open('feather', 2)
+    request.addEventListener('upgradeneeded', () => {
+      for (const name of ['studies', 'files'])
+        if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name)
+    })
     request.addEventListener('success', () => resolve(request.result))
     request.addEventListener('error', () => reject(request.error))
   })
 }
 
-async function run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>) {
+async function run<T>(
+  mode: IDBTransactionMode,
+  action: (studies: IDBObjectStore, files: IDBObjectStore) => IDBRequest<T> | void,
+) {
   const db = await database()
   try {
-    return await new Promise<T>((resolve, reject) => {
-      const transaction = db.transaction('studies', mode)
-      const request = action(transaction.objectStore('studies'))
-      transaction.addEventListener('complete', () => resolve(request.result))
+    return await new Promise<T | undefined>((resolve, reject) => {
+      const transaction = db.transaction(['studies', 'files'], mode)
+      const request = action(transaction.objectStore('studies'), transaction.objectStore('files'))
+      transaction.addEventListener('complete', () => resolve(request?.result))
       transaction.addEventListener('error', () => reject(transaction.error))
       transaction.addEventListener('abort', () => reject(transaction.error))
     })
@@ -25,6 +48,30 @@ async function run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) 
   }
 }
 
-export const loadStudy = () => run<Uint8Array | undefined>('readonly', (store) => store.get(KEY))
-export const saveStudy = (bytes: Uint8Array) => run('readwrite', (store) => store.put(bytes, KEY))
-export const removeStudy = () => run('readwrite', (store) => store.delete(KEY))
+/** The single record of the first storage version, before the list of studies. */
+export const loadLegacyStudy = () => run<Uint8Array>('readonly', (studies) => studies.get(LEGACY))
+
+export const listStudies = async () =>
+  ((await run<unknown[]>('readonly', (studies) => studies.getAll())) ?? []).filter(
+    (record): record is StudyRecord => typeof (record as StudyRecord).id === 'string',
+  )
+
+export const loadStudy = (id: string) => run<Uint8Array>('readonly', (_, files) => files.get(id))
+
+/** Writes the record, and the bytes if given, in one transaction. `legacy` also deletes the old single record. */
+export const saveStudy = (record: StudyRecord, bytes?: Uint8Array, legacy = false) =>
+  run('readwrite', (studies, files) => {
+    studies.put(record, record.id)
+    if (bytes) files.put(bytes, record.id)
+    if (legacy) studies.delete(LEGACY)
+  })
+
+export const removeStudy = (id: string) =>
+  run('readwrite', (studies, files) => {
+    studies.delete(id)
+    files.delete(id)
+  })
+
+export const openStudyId = () => localStorage.getItem(OPEN)
+export const setOpenStudyId = (id: string | null) =>
+  id === null ? localStorage.removeItem(OPEN) : localStorage.setItem(OPEN, id)

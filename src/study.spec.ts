@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import { beamStl, BOX, BOX_TRIANGLES, GROOVE, GROOVE_TRIANGLES } from './beam.fixture'
 import type { SolutionData, StoredMesh, StoredPart } from './core'
+import type { StudyRecord } from './storage'
 import { useProjectStore } from './stores/project'
 import { unzipSync as unzip, zipSync as zip } from 'fflate'
 import ViewPort from './components/ViewPort.vue'
@@ -42,13 +43,31 @@ vi.mock('@/viewer/viewer', () => ({
   },
 }))
 vi.mock('@/dialog', () => ({ askConfirm: vi.fn<() => Promise<boolean>>(async () => true) }))
-const records = vi.hoisted(() => new Map<string, Uint8Array>())
+const db = vi.hoisted(() => ({
+  legacy: undefined as Uint8Array | undefined,
+  records: new Map<string, StudyRecord>(),
+  files: new Map<string, Uint8Array>(),
+  open: null as string | null,
+}))
 vi.mock('@/storage', () => ({
-  loadStudy: vi.fn<() => Promise<Uint8Array | undefined>>(async () => records.get('current')),
-  saveStudy: vi.fn<(bytes: Uint8Array) => Promise<void>>(
-    async (bytes) => void records.set('current', bytes),
+  loadLegacyStudy: vi.fn<() => Promise<Uint8Array | undefined>>(async () => db.legacy),
+  listStudies: vi.fn<() => Promise<StudyRecord[]>>(async () => [...db.records.values()]),
+  loadStudy: vi.fn<(id: string) => Promise<Uint8Array | undefined>>(async (id: string) =>
+    db.files.get(id),
   ),
-  removeStudy: vi.fn<() => Promise<void>>(async () => void records.delete('current')),
+  saveStudy: vi.fn<(record: StudyRecord, bytes?: Uint8Array, legacy?: boolean) => Promise<void>>(
+    async (record: StudyRecord, bytes?: Uint8Array, legacy = false) => {
+      db.records.set(record.id, record)
+      if (bytes) db.files.set(record.id, bytes)
+      if (legacy) db.legacy = undefined
+    },
+  ),
+  removeStudy: vi.fn<(id: string) => Promise<void>>(async (id: string) => {
+    db.records.delete(id)
+    db.files.delete(id)
+  }),
+  openStudyId: () => db.open,
+  setOpenStudyId: (id: string | null) => (db.open = id),
 }))
 vi.mock('@/core', async () => {
   const wasm = await import('@wasm')
@@ -126,7 +145,9 @@ const storage = vi.mocked(await import('./storage'))
 beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg.wasm') }))
 beforeEach(() => {
   setActivePinia(createPinia())
-  records.clear()
+  Object.assign(db, { legacy: undefined, open: null })
+  db.records.clear()
+  db.files.clear()
   storage.saveStudy.mockClear()
 })
 afterEach(() => vi.useRealTimers())
@@ -535,36 +556,112 @@ it('gives errors for damaged files, and warnings only for extra data', async () 
   expect(opened.step).toBe(4)
 }, 300_000)
 
-const saved = () => vi.waitUntil(() => storage.saveStudy.mock.lastCall?.[0], { timeout: 60_000 })
+const saved = () => vi.waitUntil(() => storage.saveStudy.mock.lastCall?.[1], { timeout: 60_000 })
 
-it('restores the saved study on start, and keeps a record that cannot be opened', async () => {
+it('moves the old single record into the list, and keeps a record that cannot be opened', async () => {
   const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
   const before = state(store)
-  records.set('current', (await store.exportStudy())!)
-  setActivePinia(createPinia())
-  const restored = useProjectStore()
-  await restored.restoreStudy()
-  expect(restored.error).toBe('')
-  expect(differences(state(restored), before)).toEqual([])
-
+  const legacy = (await store.exportStudy())!
   for (const record of [
     new Uint8Array([1, 2, 3]),
     zip({
-      ...unzip(records.get('current')!),
+      ...unzip(legacy),
       'study.json': new TextEncoder().encode('{"formatVersion":"0.1.0"}'),
     }),
   ]) {
-    records.set('current', record)
+    db.legacy = record
     setActivePinia(createPinia())
     const broken = useProjectStore()
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     await broken.restoreStudy()
-    expect(records.get('current')).toBe(record)
+    expect(db.legacy).toBe(record)
+    expect(db.records.size).toBe(0)
     expect(broken.part).toBeNull()
     expect(broken.error).toBe('')
     expect(logged).toHaveBeenCalledWith('The saved study cannot be opened', expect.any(Error))
     logged.mockRestore()
   }
+
+  db.legacy = legacy
+  setActivePinia(createPinia())
+  const restored = useProjectStore()
+  await restored.restoreStudy()
+  expect(restored.error).toBe('')
+  expect(differences(state(restored), before)).toEqual([])
+  expect(db.legacy).toBeUndefined()
+  expect(db.open).toBe(restored.studyId)
+  expect(restored.studies).toEqual([db.records.get(restored.studyId!)])
+  expect(restored.studies[0]).toMatchObject({ name: 'beam', summary: { failed: false } })
+  expect(restored.studies[0]!.summary.safety).toBeGreaterThan(0)
+}, 300_000)
+
+it('makes a study for each new part, saves to the open study only and opens the last study after a reload', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const store = useProjectStore()
+  await store.restoreStudy()
+  await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
+  await saved()
+  const first = store.studyId!
+  const beam = db.files.get(first)
+  storage.saveStudy.mockClear()
+  await store.importBytes('groove.stl', beamStl(GROOVE, GROOVE_TRIANGLES))
+  await saved()
+  const second = store.studyId!
+  expect(second).not.toBe(first)
+  expect(store.studies.map((study) => study.name)).toEqual(['groove', 'beam'])
+
+  storage.saveStudy.mockClear()
+  store.infill = 50
+  await saved()
+  expect(storage.saveStudy.mock.calls.map(([record]) => record.id)).toEqual([second])
+  expect(db.files.get(first)).toBe(beam)
+  expect((await open(db.files.get(second)!)).infill).toBe(50)
+
+  const date = db.records.get(first)!.date
+  storage.saveStudy.mockClear()
+  await store.openStudy(first)
+  await saved()
+  expect([store.studyId, db.open, store.part!.name]).toEqual([first, first, 'beam.stl'])
+  expect(db.records.get(first)!.date).toBe(date)
+  expect(store.studies.map((study) => study.name)).toEqual(['beam', 'groove'])
+
+  setActivePinia(createPinia())
+  const reloaded = useProjectStore()
+  await reloaded.restoreStudy()
+  expect([reloaded.studyId, reloaded.part!.name]).toEqual([first, 'beam.stl'])
+  expect(reloaded.studies).toHaveLength(2)
+}, 300_000)
+
+it('duplicates, renames and deletes studies, and closes the open study at its delete', async () => {
+  const store = useProjectStore()
+  await store.restoreStudy()
+  await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
+  await saved()
+  const id = store.studyId!
+
+  await store.duplicateStudy(id)
+  const copy = store.studies[0]!
+  expect(copy).toMatchObject({ name: 'beam copy', summary: db.records.get(id)!.summary })
+  expect(copy.id).not.toBe(id)
+  expect(db.files.get(copy.id)).toBe(db.files.get(id))
+  expect(store.studyId).toBe(id)
+
+  await store.renameStudy(copy.id, '  bracket ')
+  await store.renameStudy(copy.id, ' ')
+  expect([store.studies[0]!.name, db.records.get(copy.id)!.name]).toEqual(['bracket', 'bracket'])
+
+  await store.deleteStudy(copy.id)
+  expect(db.records.has(copy.id) || db.files.has(copy.id)).toBe(false)
+  expect([store.studyId, store.part!.name]).toEqual([id, 'beam.stl'])
+
+  await store.deleteStudy(id)
+  expect([store.studyId, store.part, db.open, store.studies, db.records.size]).toEqual([
+    null,
+    null,
+    null,
+    [],
+    0,
+  ])
 }, 300_000)
 
 it('saves 1 s after the last change, and not while a solve runs', async () => {

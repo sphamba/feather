@@ -370,16 +370,26 @@ it('shows the start page when no study is open', () => {
 })
 
 it('goes back to the start page from the brand and keeps the study', async () => {
-  const { p, host } = mountApp(false)
+  const { p, host } = mountApp(false, (p) => {
+    p.studies = [
+      {
+        id: 'a',
+        name: 'bracket',
+        date: Date.now(),
+        thumbnail: '',
+        summary: { meta: '', supports: '', loads: '', cause: '', failed: false, safety: null },
+      },
+    ]
+    p.studyId = 'a'
+  })
   const deleteStudy = vi.spyOn(p, 'deleteStudy')
 
   host.querySelector<HTMLAnchorElement>('.brand')!.click()
   await settle()
   expect(host.querySelector('main.shell')).toBeNull()
-  expect(host.querySelector('.study .name')!.textContent).toBe('bracket')
+  expect(host.querySelector('.study .name')!.textContent!.trim()).toBe('bracket')
 
   host.querySelector<HTMLButtonElement>('.study .name')!.click()
-  await settle()
-  expect(host.querySelector('main.shell')).not.toBeNull()
+  await vi.waitFor(() => expect(host.querySelector('main.shell')).not.toBeNull())
   expect(deleteStudy).not.toHaveBeenCalled()
 })

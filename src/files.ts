@@ -38,5 +38,11 @@ export function download(name: string, data: BlobPart, type: string, extension: 
 
 export async function downloadStudy(p: Project) {
   const bytes = await p.exportStudy()
-  if (bytes) download(p.part!.name, bytes as Uint8Array<ArrayBuffer>, 'application/zip', 'fea')
+  if (bytes)
+    download(
+      p.studies.find((study) => study.id === p.studyId)?.name ?? p.part!.name,
+      bytes as Uint8Array<ArrayBuffer>,
+      'application/zip',
+      'fea',
+    )
 }

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { askConfirm } from '@/dialog'
-import { downloadStudy, openExample, pickFile, useOnline } from '@/files'
-import { fmt, plural, useProjectStore } from '@/stores/project'
+import { download, openExample, pickFile, useOnline } from '@/files'
+import type { StudyRecord } from '@/storage'
+import { useProjectStore } from '@/stores/project'
 import logo from '@/assets/logo.svg'
 import part from '@/assets/landing/bracket-grey.svg'
 import FeaturesSection from './FeaturesSection.vue'
@@ -12,11 +13,17 @@ const emit = defineEmits<{ open: [] }>()
 const p = useProjectStore()
 const online = useOnline()
 const over = ref(false)
+const sort = ref<'date' | 'safety' | 'name'>('date')
 let depth = 0
 
-const name = computed(() => p.part?.name.replace(/\.stl$/i, '') ?? '')
-const loads = computed(() =>
-  p.loads.length || p.selfWeight ? `${fmt(Math.hypot(...p.totalLoad))} N` : 'No load',
+const sorted = computed(() =>
+  [...p.studies].sort((a, b) =>
+    sort.value === 'name'
+      ? a.name.localeCompare(b.name)
+      : sort.value === 'safety'
+        ? (a.summary.safety ?? Infinity) - (b.summary.safety ?? Infinity)
+        : b.date - a.date,
+  ),
 )
 
 function dragEnter() {
@@ -36,16 +43,26 @@ function drop(e: DragEvent) {
   if (file) void p.importFile(file)
 }
 
-async function remove() {
+async function open(id: string) {
+  await p.openStudy(id)
+  if (p.studyId === id) emit('open')
+}
+
+async function save(study: StudyRecord) {
+  const bytes = await p.studyFile(study.id)
+  if (bytes) download(study.name, bytes as Uint8Array<ArrayBuffer>, 'application/zip', 'fea')
+}
+
+async function remove(study: StudyRecord) {
   if (
     await askConfirm({
-      title: `Delete ${name.value}?`,
+      title: `Delete ${study.name}?`,
       text: 'FEAther removes the study from this browser. To keep a copy, download the .fea file first.',
       confirm: 'Delete',
       danger: true,
     })
   )
-    await p.deleteStudy()
+    await p.deleteStudy(study.id)
 }
 </script>
 
@@ -104,18 +121,25 @@ async function remove() {
 
       <section class="studies" aria-labelledby="studies-title">
         <header>
-          <h2 id="studies-title">Your studies<small v-if="p.part">1</small></h2>
+          <h2 id="studies-title">
+            Your studies<small v-if="p.studies.length">{{ p.studies.length }}</small>
+          </h2>
+          <select v-if="p.studies.length" v-model="sort" aria-label="Sort studies">
+            <option value="date">Newest first</option>
+            <option value="safety">Lowest safety factor</option>
+            <option value="name">Name</option>
+          </select>
         </header>
-        <ul v-if="p.part" class="list">
+        <ul v-if="p.studies.length" class="list">
           <StudyRow
-            :name="name"
-            :meta="`${p.filament} · ${p.walls} walls, ${p.infill} % infill`"
-            :supports="plural(p.supports.length, 'support')"
-            :loads="loads"
-            :safety="p.result?.minSafetyFactor ?? null"
-            @open="emit('open')"
-            @download="downloadStudy(p)"
-            @delete="remove"
+            v-for="study in sorted"
+            :key="study.id"
+            :study="study"
+            @open="open(study.id)"
+            @download="save(study)"
+            @duplicate="p.duplicateStudy(study.id)"
+            @rename="p.renameStudy(study.id, $event)"
+            @delete="remove(study)"
           />
         </ul>
         <div v-else class="empty">
@@ -315,6 +339,14 @@ label.btn:focus-within {
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.01em;
+}
+.studies select {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 8px;
+  background: var(--panel);
+  font: inherit;
+  font-size: 13px;
 }
 .studies h2 small {
   color: var(--muted);

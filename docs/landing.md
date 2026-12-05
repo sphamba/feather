@@ -13,7 +13,7 @@ Use the text of the design as it is. Use only the app tokens and fonts in `src/s
 ## 1. Start page and workbench
 
 - When no study is open, the app shows the start page. When a study is open, the app shows the workbench (the current layout).
-- A reload keeps the current study open (refer to [development.md](development.md#current-study-in-the-browser)).
+- A reload keeps the current study open (refer to [development.md](development.md#studies-in-the-browser)).
 - In the workbench, a click on the brand (logo and name) shows the start page. The study stays saved in the browser.
 - A drop of an STL file or a `.fea` file on the drop zone opens the workbench with that file. The drop zone shows the "Release to open the part" state while a file is over it.
 - **Select STL file** opens the file picker (STL and `.fea`, as the Part step).
@@ -51,4 +51,4 @@ Use the text of the design as it is. Use only the app tokens and fonts in `src/s
 ## Waves
 
 - [x] L1: sections 1 to 4. The studies panel shows the current study as its only row (open, download, delete).
-- [ ] L2: section 5.
+- [x] L2: section 5.
