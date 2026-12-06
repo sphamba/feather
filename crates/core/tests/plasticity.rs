@@ -576,9 +576,9 @@ fn sw_4_follower_load_has_one_bounded_permanent_deformation_solve_and_keeps_load
         false,
         true,
         &mut |stage, _iteration, _, _| {
-            if stage == "Permanent deformation" {
+            if stage == "Unloading" {
                 permanent_started = true;
-            } else if permanent_started && stage.starts_with("Newton") {
+            } else if permanent_started && stage.starts_with("Unloading, Newton") {
                 permanent_newton_callbacks += 1;
             }
             false
@@ -635,7 +635,7 @@ fn sw_4_permanent_deformation_failure_keeps_loaded_results_and_progress_never_de
         [false, false, true],
         [0.135, 0.0, 0.0],
         0.005,
-        &mut |stage, _, _, _| stage == "Permanent deformation",
+        &mut |stage, _, _, _| stage == "Unloading",
     )
     .unwrap();
     assert!(loaded.permanent_displacement.is_none());
@@ -644,8 +644,7 @@ fn sw_4_permanent_deformation_failure_keeps_loaded_results_and_progress_never_de
         Some("The permanent deformation is not available.")
     );
     assert!(completed.permanent_displacement.is_some());
-    assert!(stages.iter().any(|stage| stage == "Permanent deformation"));
-    assert!(!stages.iter().any(|stage| stage.starts_with("Unload")));
+    assert!(stages.iter().any(|stage| stage == "Unloading"));
     assert_eq!(completed.load_fraction, 1.0);
     assert_eq!(completed.contact.displacement, loaded.contact.displacement);
     assert_eq!(completed.tet_history, loaded.tet_history);
@@ -691,7 +690,7 @@ fn sw_5_nonlinear_unload_gives_permanent_displacement_and_steady_progress() {
             [0.04, 0.0, -0.016],
             0.005,
             &mut |stage, _, _, p| {
-                if stage == "Permanent deformation" && unload_start.is_none() {
+                if stage == "Unloading" && unload_start.is_none() {
                     unload_start = Some(p);
                 }
                 progress.push(p);
@@ -898,7 +897,11 @@ fn pl_6_cantilever_converges_for_all_eight_switch_combinations() {
     }
 }
 
-fn solve_with_stop_at(mesh: &TestMesh, stop_fraction: f64) -> Result<NonlinearSolution, String> {
+fn solve_with_stop_at(
+    mesh: &TestMesh,
+    stop_fraction: f64,
+    stages: &mut Vec<String>,
+) -> Result<NonlinearSolution, String> {
     solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
@@ -929,7 +932,11 @@ fn solve_with_stop_at(mesh: &TestMesh, stop_fraction: f64) -> Result<NonlinearSo
         true,
         true,
         &mut |stage, _, _, p| {
-            stage.starts_with("Load step") && stop_fraction > 0.0 && p == stop_fraction
+            stages.push(stage.to_string());
+            stage.starts_with("Step")
+                && !stage.contains(',')
+                && stop_fraction > 0.0
+                && p == stop_fraction
         },
     )
 }
@@ -937,7 +944,23 @@ fn solve_with_stop_at(mesh: &TestMesh, stop_fraction: f64) -> Result<NonlinearSo
 #[test]
 fn pl_7_failed_and_halved_steps_restore_committed_history() {
     let mesh = box_mesh();
-    let cut = solve_with_stop_at(&mesh, -1.0).unwrap();
+    let mut stages = Vec::new();
+    let cut = solve_with_stop_at(&mesh, -1.0, &mut stages).unwrap();
+    stages.dedup();
+    eprintln!("PL 7 stages: {stages:?}");
+    let cut_step = stages
+        .iter()
+        .find_map(|stage| stage.strip_suffix(" (smaller step)"))
+        .unwrap();
+    for text in [
+        format!("{cut_step}, Newton iteration 1"),
+        format!("{cut_step} (smaller step), Newton iteration 1"),
+        format!("{cut_step} (smaller step), Newton iteration 2"),
+        "Unloading".to_string(),
+        "Unloading, Newton iteration 1".to_string(),
+    ] {
+        assert!(stages.contains(&text), "missing stage {text}");
+    }
     eprintln!(
         "PL 7: cut solve load fraction {}, note {:?}, histories {}",
         cut.load_fraction,
@@ -945,7 +968,7 @@ fn pl_7_failed_and_halved_steps_restore_committed_history() {
         cut.tet_history.len()
     );
     assert!(cut.load_fraction > 0.0 && cut.load_fraction < 1.0);
-    let restored = solve_with_stop_at(&mesh, cut.load_fraction).unwrap();
+    let restored = solve_with_stop_at(&mesh, cut.load_fraction, &mut Vec::new()).unwrap();
     let maximum_equivalent = cut
         .tet_history
         .iter()

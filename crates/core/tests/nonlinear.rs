@@ -425,7 +425,25 @@ fn nonlinear_beam_contacts_lift_face_without_penetration() {
         faces: vec![1],
         f: [0.0, 0.0, -0.01],
     }];
-    let result = solve_with_supports(&mesh, &loads, &supports, &mut |_, _, _, _| false).unwrap();
+    let mut stages = Vec::new();
+    let result = solve_with_supports(&mesh, &loads, &supports, &mut |stage, _, _, _| {
+        stages.push(stage.to_string());
+        false
+    })
+    .unwrap();
+    stages.dedup();
+    eprintln!("contact stages: {stages:?}");
+    for text in [
+        "Step 1",
+        "Step 1, contact 1",
+        "Step 1, contact 1, Newton iteration 1",
+        "Step 1, contact 2, Newton iteration 1",
+    ] {
+        assert!(
+            stages.iter().any(|stage| stage == text),
+            "missing stage {text}"
+        );
+    }
     assert_eq!(result.load_fraction, 1.0);
     let contact_nodes = mesh
         .faces
@@ -464,8 +482,8 @@ fn progress_stop_returns_cached_complete_load_step() {
         f: [2.0e-3, 0.0, -1.0e-3],
     }];
     let mut load_step_calls = 0;
-    let result = solve_with_supports(&mesh, &loads, &supports(), &mut |stage, iteration, _, _| {
-        if stage.starts_with("Load step") && iteration == 0 {
+    let result = solve_with_supports(&mesh, &loads, &supports(), &mut |stage, _, _, _| {
+        if stage == format!("Step {}", load_step_calls + 1) {
             load_step_calls += 1;
             return load_step_calls > 1;
         }
@@ -510,18 +528,29 @@ fn nonlinear_progress_is_monotone_and_reaches_one() {
     }];
     let mut maximum = 0.0_f64;
     let mut adjusted = Vec::new();
-    let mut load_step_calls = 0;
-    solve_with_supports(&mesh, &loads, &supports(), &mut |stage, iteration, _, p| {
+    let mut stages = Vec::new();
+    solve_with_supports(&mesh, &loads, &supports(), &mut |stage, _, _, p| {
         assert!(p.is_finite() && (0.0..=1.0).contains(&p), "invalid p {p}");
         maximum = maximum.max(p);
         adjusted.push(maximum);
-        if stage.starts_with("Load step") && iteration == 0 {
-            load_step_calls += 1;
-        }
+        stages.push(stage.to_string());
         false
     })
     .unwrap();
-    assert!(load_step_calls > 1);
+    stages.dedup();
+    eprintln!("stages: {stages:?}");
+    for text in [
+        "Step 1",
+        "Step 2",
+        "Step 2, Newton iteration 1",
+        "Step 2, Newton iteration 2",
+    ] {
+        assert!(
+            stages.iter().any(|stage| stage == text),
+            "missing stage {text}"
+        );
+    }
+    assert!(!stages.iter().any(|stage| stage.contains("contact")));
     assert!(adjusted.windows(2).all(|pair| pair[0] <= pair[1]));
     assert_eq!(adjusted.last(), Some(&1.0));
     eprintln!("adjusted p: {adjusted:?}");

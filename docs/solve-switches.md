@@ -34,7 +34,7 @@ The field select in the Results step:
 
 ## 3. Permanent displacement
 
-- After the last converged load step with Plasticity on, one final stage named "Permanent deformation" runs. The loaded displacement, stress, failure index and plastic strain do not change.
+- After the last converged load step with Plasticity on, one final stage named "Unloading" runs. The loaded displacement, stress, failure index and plastic strain do not change.
 - With small strain and no lift supports, one linear elastic solve uses the same load, supports and regions. The permanent displacement is `u_perm = u_loaded - u_lin`.
 - With large rotations, large strain or lift supports, one Newton solve first runs at load 0. It starts from the loaded displacement and committed loaded history. Its tolerance uses the full external load norm at load 1. It has at most 8 iterations.
 - If the direct solve fails, at most 4 unload sub-steps run from the same loaded material history. Each sub-step starts from the latest converged displacement and has at most 40 iterations. A correction can be halved 16 times. A failed sub-step can be halved 2 times. The solver tries load 0 after each converged nonzero sub-step. Permanent displacement is available only after a sub-step converges at load 0.

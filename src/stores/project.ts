@@ -1979,7 +1979,7 @@ export const useProjectStore = defineStore('project', () => {
       const solution = await solvePart(input, (stage, iteration, _residual, p) => {
         if (id !== solveId) return
         solve.stage =
-          stage === 'Solve' || (iteration > 0 && !stage.startsWith('Newton iteration'))
+          stage === 'Solve' || (iteration > 0 && !stage.includes('Newton'))
             ? `${stage} iteration ${iteration}`
             : stage
         solve.progress = Math.max(solve.progress, p)

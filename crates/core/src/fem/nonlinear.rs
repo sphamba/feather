@@ -1083,16 +1083,13 @@ pub fn solve_nonlinear_external(
                     (1.0 - unload_share) * load_progress
                 }
             };
-            let remaining = if permanent {
-                1
-            } else {
-                ((1.0 - load_fraction) / (target - load_fraction)).ceil() as usize
-            };
             step_number += 1;
             let stage = if permanent {
-                "Permanent deformation".to_string()
+                "Unloading".to_string()
+            } else if cuts > 0 {
+                format!("Step {step_number} (smaller step)")
             } else {
-                format!("Load step {step_number} of {}", step_number + remaining - 1)
+                format!("Step {step_number}")
             };
             outer_iterations = 0;
             if progress(&stage, 0, f64::NAN, overall_progress(base)) {
@@ -1153,7 +1150,7 @@ pub fn solve_nonlinear_external(
                     &external,
                     supports,
                     &mut |_, iteration, residual, _| {
-                        let _ = progress("Permanent deformation", iteration, residual, 1.0);
+                        let _ = progress(&stage, iteration, residual, 1.0);
                     },
                 );
                 match linear {
@@ -1252,10 +1249,14 @@ pub fn solve_nonlinear_external(
                         };
                         overall_progress(base + (target - base) * step_p)
                     };
-                    let stage = format!("Contact {contact_step}");
+                    let pass_stage = if contact {
+                        format!("{stage}, contact {contact_step}")
+                    } else {
+                        stage.clone()
+                    };
                     if contact {
                         outer_iterations = 0;
-                        if progress(&stage, 0, f64::NAN, map_progress(0.0)) {
+                        if progress(&pass_stage, 0, f64::NAN, map_progress(0.0)) {
                             stopped = true;
                             return Err("The nonlinear solve was stopped.".to_string());
                         }
@@ -1340,7 +1341,8 @@ pub fn solve_nonlinear_external(
                             if residual_norm <= newton_tolerance
                                 && correction_norm <= displacement_tolerance
                             {
-                                let newton_stage = format!("Newton iteration {iteration}");
+                                let newton_stage =
+                                    format!("{pass_stage}, Newton iteration {iteration}");
                                 let _ = progress(
                                     &newton_stage,
                                     iteration,
@@ -1383,7 +1385,8 @@ pub fn solve_nonlinear_external(
                                 log_progress(first_residual, residual_norm, newton_tolerance)
                                     .min(1.0 - 1e-12);
                             let newton_iteration = iteration + 1;
-                            let newton_stage = format!("Newton iteration {newton_iteration}");
+                            let newton_stage =
+                                format!("{pass_stage}, Newton iteration {newton_iteration}");
                             outer_iterations = newton_iteration as u32;
                             if progress(
                                 &newton_stage,
@@ -1484,7 +1487,7 @@ pub fn solve_nonlinear_external(
                         } => {
                             if contact {
                                 let _ = progress(
-                                    &stage,
+                                    &format!("{pass_stage}, Newton iteration {iterations}"),
                                     iterations,
                                     f64::NAN,
                                     overall_progress(target),
@@ -1566,7 +1569,7 @@ pub fn solve_nonlinear_external(
                     }
                     if remaining == 0.0 {
                         if !contact {
-                            let stage = format!("Newton iteration {iterations}");
+                            let stage = format!("{stage}, Newton iteration {iterations}");
                             let _ =
                                 progress(&stage, iterations, f64::NAN, overall_progress(target));
                         }

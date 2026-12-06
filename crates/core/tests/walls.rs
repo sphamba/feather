@@ -1241,7 +1241,10 @@ fn mixed_plastic_failed_and_stopped_steps_restore_committed_history() {
             true,
             true,
             &mut |stage, _, _, p| {
-                stage.starts_with("Load step") && stop_fraction > 0.0 && p == stop_fraction
+                stage.starts_with("Step")
+                    && !stage.contains(',')
+                    && stop_fraction > 0.0
+                    && p == stop_fraction
             },
         )
         .unwrap()

@@ -1384,11 +1384,12 @@ it('keeps a linear result until a large-rotation solve replaces it', async () =>
   expect(p.result).toBe(result)
 
   core.solvePart.mockImplementationOnce(async (_input, onProgress) => {
-    onProgress?.('Load step 2 of 5', 0, Number.NaN, 0)
-    expect(p.solve.stage).toBe('Load step 2 of 5')
-    onProgress?.('Newton iteration 3', 3, 0.01, 0.5)
-    expect(p.solve.stage).toBe('Newton iteration 3')
-    expect(p.solve.stage).not.toContain('iteration iteration')
+    onProgress?.('Step 2', 0, Number.NaN, 0)
+    expect(p.solve.stage).toBe('Step 2')
+    onProgress?.('Step 2, contact 1, Newton iteration 3', 12, 0.01, 0.5)
+    expect(p.solve.stage).toBe('Step 2, contact 1, Newton iteration 3')
+    onProgress?.('Unloading', 7, 0.01, 0.9)
+    expect(p.solve.stage).toBe('Unloading iteration 7')
     return { ...solution(), loadFraction: 0.625, maxStrain: 0.04 }
   })
   await p.runSolve()
