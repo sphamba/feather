@@ -411,6 +411,137 @@ fn tangent_fillet_becomes_sharp_edge() {
     assert_sharp_cube_edge(&prism(&profile));
 }
 
+fn rounded_edge(r: f64, segments: usize) -> Geometry {
+    let pi = std::f64::consts::PI;
+    let mut profile = vec![[r, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, r]];
+    profile.extend(arc([r, r], r, pi, 1.5 * pi, segments));
+    prism(&profile)
+}
+
+#[test]
+fn rounded_edge_becomes_sharp_edge() {
+    for segments in [3, 12] {
+        assert_sharp_cube_edge(&rounded_edge(0.005, segments));
+    }
+}
+
+#[test]
+fn wide_fillet_stays() {
+    let original = rounded_edge(0.05, 12);
+    let simplified = simplify(&original, 0.01).unwrap();
+    assert_eq!(counts(&simplified), counts(&original));
+    assert!(
+        simplified
+            .mesh
+            .vertices
+            .iter()
+            .all(|p| p[0].hypot(p[1]) > 0.01)
+    );
+}
+
+#[test]
+fn chamfer_and_fillet_chain_becomes_sharp_edge() {
+    let (r, w) = (0.004, 0.003);
+    let c = w + r / 2f64.sqrt();
+    let b = c + r - r * 2f64.sqrt();
+    let pi = std::f64::consts::PI;
+    let mut profile = vec![[c, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, b]];
+    profile.push([w, b - w]);
+    profile.extend(arc([c, r], r, 1.25 * pi, 1.5 * pi, 4));
+    let original = prism(&profile);
+    assert!(original.faces.len() >= 7);
+    assert_sharp_cube_edge(&original);
+}
+
+#[test]
+fn rounded_corner_becomes_sharp_corner() {
+    let (r, n) = (0.004, 4);
+    let sphere = |u: [usize; 3]| {
+        let u = u.map(|x| x as f64);
+        u.map(|x| r - r * x / dot(u, u).sqrt())
+    };
+    let mut faces = Vec::new();
+    for a in 0..n {
+        for b in 0..n - a {
+            let c = n - 1 - a - b;
+            faces.push(vec![
+                sphere([a + 1, b, c]),
+                sphere([a, b + 1, c]),
+                sphere([a, b, c + 1]),
+            ]);
+            if c > 0 {
+                faces.push(vec![
+                    sphere([a + 1, b + 1, c - 1]),
+                    sphere([a + 1, b, c]),
+                    sphere([a, b + 1, c]),
+                ]);
+            }
+        }
+    }
+    for k in 0..3 {
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+        let at = |mut p: [f64; 3], x: f64| {
+            p[k] = x;
+            p
+        };
+        let plane = |x: f64, pi: f64, pj: f64| {
+            let mut p = [x; 3];
+            (p[i], p[j]) = (pi, pj);
+            p
+        };
+        let ring: Vec<_> = (0..=n)
+            .map(|m| {
+                let mut u = [0; 3];
+                (u[i], u[j]) = (m, n - m);
+                sphere(u)
+            })
+            .collect();
+        for m in 0..n {
+            let (p, q) = (ring[m], ring[m + 1]);
+            faces.push(vec![p, q, at(q, 1.0), at(p, 1.0)]);
+        }
+        faces.push(vec![
+            plane(0.0, r, r),
+            plane(0.0, 1.0, r),
+            plane(0.0, 1.0, 1.0),
+            plane(0.0, r, 1.0),
+        ]);
+        let mut far = vec![plane(1.0, 1.0, 1.0), plane(1.0, 1.0, 0.0)];
+        far.extend(ring.iter().map(|&p| at(p, 1.0)));
+        far.push(plane(1.0, 0.0, 1.0));
+        faces.push(far);
+    }
+    let original = polyhedron(faces);
+    assert!(check(&original).is_ok());
+    let simplified = simplify(&original, 0.01).unwrap();
+    for f in &simplified.faces {
+        let c: Vec<_> = f
+            .triangles
+            .iter()
+            .flat_map(|&t| simplified.mesh.triangles[t as usize])
+            .map(|v| simplified.mesh.vertices[v as usize])
+            .collect();
+        let n = c.len() as f64;
+        eprintln!(
+            "face tris={} c={:?}",
+            f.triangles.len(),
+            [0, 1, 2].map(|k| c.iter().map(|p| p[k]).sum::<f64>() / n)
+        );
+    }
+    assert_eq!(counts(&simplified), (6, 12, 8));
+    assert!(check(&simplified).is_ok());
+    assert_sharp(
+        &simplified,
+        |p| p.iter().filter(|&&x| x < 0.1).count() >= 2,
+        |p| {
+            let mut sorted = p;
+            sorted.sort_by(f64::total_cmp);
+            sorted[1].abs()
+        },
+    );
+    assert!((volume(&simplified) - 1.0).abs() < 1e-6);
+}
+
 #[test]
 fn concave_tangent_fillet_becomes_sharp_corner() {
     let r = 0.006;

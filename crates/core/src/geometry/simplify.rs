@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::{Edge, Geometry, cross, dot, edge_triangles, sub, unit};
+use super::{
+    Edge, FACE_ANGLE_DEG, Geometry, cross, dot, edge_triangles, sub, triangle_normals, unit,
+};
 use crate::stl::Mesh;
 
 fn norm(a: [f64; 3]) -> f64 {
@@ -164,7 +166,7 @@ fn can_collapse(
         return false;
     }
     for &t in incident[a as usize].iter().chain(&incident[b as usize]) {
-        if removed.contains(&t) || Some(triangle_face[t as usize]) == closed_face {
+        if removed.contains(&t) {
             continue;
         }
         let tri = mesh.triangles[t as usize];
@@ -182,7 +184,12 @@ fn can_collapse(
         if l1 <= scale * scale * 1e-12 {
             continue;
         }
-        if l0 == 0.0 || dot(n0, n1) < 0.5 * l0 * l1 {
+        let limit = if Some(triangle_face[t as usize]) == closed_face {
+            0.0
+        } else {
+            0.5
+        };
+        if l0 == 0.0 || dot(n0, n1) < limit * l0 * l1 {
             return false;
         }
     }
@@ -630,22 +637,20 @@ fn boundaries(edges: &BTreeMap<(u32, u32), Vec<u32>>, labels: &[u32], count: usi
     boundaries
 }
 
-/// Each point on the boundary with one of the two neighbours with the longest common boundary
-/// is nearer than `size` to the boundary with the other.
+/// Each vertex on the boundary with one neighbour is nearer than `size` to the boundary with
+/// an other neighbour. The segments at that vertex do not count.
 fn thin(mesh: &Mesh, boundary: &BTreeMap<u32, Vec<(u32, u32)>>, size: f64) -> bool {
     let p = |v: u32| mesh.vertices[v as usize];
-    let length = |s: &[(u32, u32)]| s.iter().map(|&(a, b)| dist(p(a), p(b))).sum::<f64>();
-    let mut sides: Vec<_> = boundary.values().collect();
-    if sides.len() < 2 {
-        return false;
-    }
-    sides.sort_by(|a, b| length(b).total_cmp(&length(a)));
-    [(sides[0], sides[1]), (sides[1], sides[0])]
-        .iter()
-        .all(|(from, to)| {
+    let sides: Vec<_> = boundary.values().collect();
+    sides.len() >= 2
+        && sides.iter().enumerate().all(|(i, from)| {
             from.iter().flat_map(|&(a, b)| [a, b]).all(|v| {
-                to.iter()
-                    .any(|&(a, b)| segment_distance(p(v), p(a), p(b)) < size)
+                sides.iter().enumerate().any(|(j, to)| {
+                    j != i
+                        && to.iter().any(|&(a, b)| {
+                            a != v && b != v && segment_distance(p(v), p(a), p(b)) < size
+                        })
+                })
             })
         })
 }
@@ -677,19 +682,26 @@ fn sharpen(
     let p = |mesh: &Mesh, v: u32| mesh.vertices[v as usize];
     let mut targets = BTreeMap::new();
     for &v in &points {
-        let mut nearest = BTreeMap::<u32, (f64, u32)>::new();
+        let mut nearest = BTreeMap::<u32, ((f64, f64), u32)>::new();
         let mut seen = BTreeSet::from([v]);
         let mut stack = vec![v];
         while let Some(w) = stack.pop() {
-            let d = dist(p(mesh, v), p(mesh, w));
             for &t in &incident[w as usize] {
                 let l = labels[t as usize];
-                if !thin[l as usize] && nearest.get(&l).is_none_or(|&(e, _)| d < e) {
-                    nearest.insert(l, (d, w));
+                let tri = mesh.triangles[t as usize].map(|i| p(mesh, i));
+                let d = (0..3)
+                    .map(|k| segment_distance(p(mesh, v), tri[k], tri[(k + 1) % 3]))
+                    .fold(f64::INFINITY, f64::min);
+                if !thin[l as usize] && d < size {
+                    let e = nearest.entry(l).or_insert(((d, f64::INFINITY), w));
+                    e.0.0 = e.0.0.min(d);
+                    if dist(p(mesh, v), p(mesh, w)) < e.0.1 {
+                        (e.0.1, e.1) = (dist(p(mesh, v), p(mesh, w)), w);
+                    }
                 }
             }
             for &x in &links[&w] {
-                if dist(p(mesh, v), p(mesh, x)) < size && seen.insert(x) {
+                if segment_distance(p(mesh, v), p(mesh, w), p(mesh, x)) < size && seen.insert(x) {
                     stack.push(x);
                 }
             }
@@ -702,8 +714,17 @@ fn sharpen(
                     .map(|&n| (d, (n, p(mesh, w))))
             })
             .collect();
-        planes.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let planes: Vec<_> = planes.into_iter().map(|(_, plane)| plane).collect();
+        planes.sort_by(|a, b| a.0.0.total_cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)));
+        let mut kept: Vec<([f64; 3], [f64; 3])> = Vec::new();
+        for (_, plane) in planes {
+            if kept
+                .iter()
+                .all(|k| dot(k.0, plane.0) < 20f64.to_radians().cos())
+            {
+                kept.push(plane);
+            }
+        }
+        let planes = kept;
         let Some(target) = (2..=planes.len()).rev().find_map(|n| {
             plane_point(&planes[..n], p(mesh, v), 1e-3 * size)
                 .filter(|&(x, rank)| rank >= 2 && dist(x, p(mesh, v)) <= size)
@@ -784,7 +805,12 @@ fn sharpen(
                             break 'weld false;
                         };
                         if !collapse(mesh, incident, labels, scale, m, c, position, Some(closed)) {
-                            break 'weld false;
+                            break 'weld (0..labels.len() as u32).all(|t| {
+                                let tri = mesh.triangles[t as usize];
+                                !strip.contains(&labels[t as usize])
+                                    || dead(tri)
+                                    || (0..3).any(|k| p(mesh, tri[k]) == p(mesh, tri[(k + 1) % 3]))
+                            });
                         }
                         c
                     }
@@ -799,6 +825,9 @@ fn sharpen(
                     incident[v as usize]
                         .iter()
                         .all(|&t| !strip.contains(&labels[t as usize]) && area(mesh, t) > epsilon)
+                })
+                && (0..labels.len() as u32).all(|t| {
+                    !strip.contains(&labels[t as usize]) || dead(mesh.triangles[t as usize])
                 })
         };
     if !welded {
@@ -825,10 +854,15 @@ fn collapse_round(geometry: &Geometry, size: f64) -> Option<(Mesh, bool)> {
         .map(|b| thin(&mesh, b, size))
         .collect();
     let mut parent: Vec<u32> = (0..thin.len() as u32).collect();
+    let triangle_normals = triangle_normals(&mesh.vertices, &mesh.triangles);
     for triangles in edges.values() {
         if let &[s, t] = &triangles[..] {
             let (l, m) = (labels[s as usize], labels[t as usize]);
-            if thin[l as usize] && thin[m as usize] {
+            if thin[l as usize]
+                && thin[m as usize]
+                && dot(triangle_normals[s as usize], triangle_normals[t as usize])
+                    >= FACE_ANGLE_DEG.to_radians().cos()
+            {
                 merge(&mut parent, l, m);
             }
         }
@@ -849,7 +883,23 @@ fn collapse_round(geometry: &Geometry, size: f64) -> Option<(Mesh, bool)> {
             &incident,
             triangles.iter().flat_map(|&t| mesh.triangles[t as usize]),
         );
-        if !used.is_disjoint(&around) {
+        let points: BTreeSet<u32> = triangles
+            .iter()
+            .flat_map(|&t| mesh.triangles[t as usize])
+            .collect();
+        let points = &points;
+        let near: BTreeSet<u32> = around
+            .iter()
+            .flat_map(|&t| {
+                let tri = mesh.triangles[t as usize];
+                let p = |v: u32| mesh.vertices[v as usize];
+                tri.into_iter().filter(move |&u| {
+                    tri.iter()
+                        .any(|&q| points.contains(&q) && dist(p(u), p(q)) < size)
+                })
+            })
+            .collect();
+        if !used.is_disjoint(&near) {
             continue;
         }
         if sharpen(
@@ -861,7 +911,7 @@ fn collapse_round(geometry: &Geometry, size: f64) -> Option<(Mesh, bool)> {
             scale,
             size,
         ) {
-            used.extend(around);
+            used.extend(near);
             strips = true;
         } else {
             kept.extend(around);
