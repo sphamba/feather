@@ -147,7 +147,7 @@ fn run(name: &str, bytes: &[u8], volume_limit: f64, angle_limit: Option<f64>) {
         params.delaunay_theta_max.to_radians(),
         &[],
     );
-    let mesh = remesh(&geometry, &bvh, |p| size.at(p), &nodes, &segments, 5);
+    let mesh = remesh(&geometry, &bvh, |p| size.at(p), &nodes, &segments, 5).unwrap();
     let elapsed = start.elapsed();
     let tolerance = h_global * 1e-8;
 

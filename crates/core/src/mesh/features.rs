@@ -38,6 +38,9 @@ pub enum FeatureError {
         min: f64,
         position: Point,
     },
+    CloseFeatures {
+        position: Point,
+    },
 }
 
 impl fmt::Display for FeatureError {
@@ -84,6 +87,11 @@ impl fmt::Display for FeatureError {
             FeatureError::NarrowGap { gap, min, position } => write!(
                 f,
                 "The part has a gap of {gap:.4} near ({:.3}, {:.3}, {:.3}). This gap is narrower than the smallest element size ({min:.4}). Close the gap or make it wider in the CAD model, then import the part again",
+                position[0], position[1], position[2]
+            ),
+            FeatureError::CloseFeatures { position } => write!(
+                f,
+                "The feature edges near ({:.3}, {:.3}, {:.3}) are too close together for the size of the part. Repair the STL file or make the part smaller",
                 position[0], position[1], position[2]
             ),
         }

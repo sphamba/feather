@@ -674,7 +674,8 @@ fn release_mesh_stage_benchmark() {
             &feature_nodes,
             &feature_segments,
             params.remesh_rounds,
-        );
+        )
+        .unwrap();
         stages.push(("surface", stage_start.elapsed(), 0));
 
         let max_steiner = params

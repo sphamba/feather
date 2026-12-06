@@ -159,7 +159,7 @@ pub fn mesh(
             &feature_nodes,
             &feature_segments,
             params.remesh_rounds,
-        );
+        )?;
         progress("surface remeshing", 1);
         let has_inner = surface.locks.contains(&super::Lock::Inner);
         let labels = bodies(&surface.nodes, &surface.triangles);

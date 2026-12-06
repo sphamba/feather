@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
-use super::features::{FeatureNode, FeatureSegment};
+use super::features::{FeatureError, FeatureNode, FeatureSegment};
 use super::{Lock, Point};
 use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, edge_triangles, sub, unit};
@@ -749,7 +749,7 @@ pub fn remesh(
     nodes: &[FeatureNode],
     segments: &[FeatureSegment],
     rounds: u32,
-) -> SurfaceMesh {
+) -> Result<SurfaceMesh, FeatureError> {
     let stl = &geometry.mesh;
     let diag = stl.vertices.iter().fold([f64::INFINITY; 3], |mut lo, p| {
         for k in 0..3 {
@@ -835,11 +835,13 @@ pub fn remesh(
                 ids.push(i);
             }
         }
-        for w in ids.windows(2) {
-            let k = key(w[0], w[1]);
-            work.feature
-                .get(&k)
-                .expect("feature segment must be a chain of STL edges");
+        if let Some(w) = ids
+            .windows(2)
+            .find(|w| !work.feature.contains_key(&key(w[0], w[1])))
+        {
+            return Err(FeatureError::CloseFeatures {
+                position: work.nodes[w[0] as usize],
+            });
         }
     }
 
@@ -874,7 +876,7 @@ pub fn remesh(
             .then_with(|| a.0.cmp(&b.0))
     });
     let faces = ordered_map(faces, |(face, work)| (face, remesh_face(work, rounds, &h)));
-    join_faces(match_gaps(faces, &h))
+    Ok(join_faces(match_gaps(faces, &h)))
 }
 
 fn remesh_face<'a>(mut work: Work<'a>, rounds: u32, h: &(dyn Fn(Point) -> f64 + Sync)) -> Work<'a> {

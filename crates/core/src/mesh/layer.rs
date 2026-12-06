@@ -1160,7 +1160,7 @@ pub fn layered_mesh(
         &feature_nodes,
         &feature_segments,
         params.remesh_rounds,
-    );
+    )?;
     let unseparated = outer.clone();
     let mut separated = refine::Refined {
         nodes: outer.nodes,

@@ -126,7 +126,7 @@ fn run_geometry_with_enclosure(name: &str, geometry: Geometry, enclosure: f64) {
         params.delaunay_theta_max.to_radians(),
         &[],
     );
-    let surface = remesh(&geometry, &bvh, |p| size.at(p), &nodes, &segments, 5);
+    let surface = remesh(&geometry, &bvh, |p| size.at(p), &nodes, &segments, 5).unwrap();
     let surface_time = surface_start.elapsed();
     let max_steiner = 4 * surface.nodes.len();
 

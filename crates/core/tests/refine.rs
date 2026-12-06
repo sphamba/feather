@@ -208,7 +208,7 @@ fn run(name: &str, bytes: &[u8]) {
         params.delaunay_theta_max.to_radians(),
         &[],
     );
-    let surface = remesh(&geometry, &bvh, |p| size.at(p), &nodes, &segments, 5);
+    let surface = remesh(&geometry, &bvh, |p| size.at(p), &nodes, &segments, 5).unwrap();
     let max_steiner = 4 * surface.nodes.len();
     let recovered = recover(surface, &geometry, &bvh, max_steiner);
     let start = Instant::now();
