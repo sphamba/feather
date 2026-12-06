@@ -1763,6 +1763,891 @@
       ]
     },
     {
+      "id": "OR-1",
+      "physics": "linear",
+      "title": "Layered bar in off-axis tension",
+      "parameters": {
+        "E_xy": 2900,
+        "nu_xy": 0.36,
+        "E_z": 2500,
+        "nu_z": 0.36,
+        "G_xz": 920,
+        "phi": 30,
+        "a": 10,
+        "L": 50,
+        "P": 1000
+      },
+      "quantities": [
+        {
+          "name": "end_displacement",
+          "reference": 0.198178035982009,
+          "expected_rate": null
+        },
+        {
+          "name": "coupling_shear_strain",
+          "reference": 0.0001217109765378602,
+          "expected_rate": null
+        },
+        {
+          "name": "lateral_strain",
+          "reference": -0.001390344827586207,
+          "expected_rate": null
+        }
+      ],
+      "curve": {
+        "columns": [],
+        "reference": []
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491045,
+              "dofs": 297,
+              "cells": 30,
+              "solve_time": 0.008876298,
+              "pcg_iterations": 27,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.198178035982484,
+                "coupling_shear_strain": 0.00012171097653484845,
+                "lateral_strain": -0.0013903448275490442
+              },
+              "errors": {
+                "end_displacement": 2.3968797487174383e-12,
+                "coupling_shear_strain": 2.4745105909999858e-11,
+                "lateral_strain": 2.6729170669074467e-11
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.7516060407455214,
+              "dofs": 1575,
+              "cells": 240,
+              "solve_time": 0.048875933,
+              "pcg_iterations": 20,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.1981780359813837,
+                "coupling_shear_strain": 0.00012171097652459396,
+                "lateral_strain": -0.001390344827571829
+              },
+              "errors": {
+                "end_displacement": 3.155270764219655e-12,
+                "coupling_shear_strain": 1.0899792237142493e-10,
+                "lateral_strain": 1.0341347272216736e-11
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203727647,
+              "dofs": 9963,
+              "cells": 1920,
+              "solve_time": 0.2908109,
+              "pcg_iterations": 27,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.19817803598272982,
+                "coupling_shear_strain": 0.00012171097657297067,
+                "lateral_strain": -0.001390344827575616
+              },
+              "errors": {
+                "end_displacement": 3.637195692076188e-12,
+                "coupling_shear_strain": 2.8847409937319815e-10,
+                "lateral_strain": 7.61747754339074e-12
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.687901510186366,
+              "dofs": 70227,
+              "cells": 15360,
+              "solve_time": 3.5367640160000002,
+              "pcg_iterations": 63,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.19817803598219053,
+                "coupling_shear_strain": 0.00012171097656211148,
+                "lateral_strain": -0.0013903448276006264
+              },
+              "errors": {
+                "end_displacement": 9.159514757866102e-13,
+                "coupling_shear_strain": 1.9925295362564225e-10,
+                "lateral_strain": 1.0371135942025254e-11
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "end_displacement": [null, null, null],
+            "coupling_shear_strain": [null, null, null],
+            "lateral_strain": [null, null, null]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 7.937005259840997,
+              "dofs": 222,
+              "cells": 10,
+              "solve_time": 0.007551026,
+              "pcg_iterations": 15,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.198178035981702,
+                "coupling_shear_strain": 0.00012171097655062248,
+                "lateral_strain": -0.001390344827588022
+              },
+              "errors": {
+                "end_displacement": 1.5491344455161615e-12,
+                "coupling_shear_strain": 1.0485725824103068e-10,
+                "lateral_strain": 1.3053987764256274e-12
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.968502629920497,
+              "dofs": 1095,
+              "cells": 80,
+              "solve_time": 0.077551919,
+              "pcg_iterations": 19,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.1981780359820114,
+                "coupling_shear_strain": 0.0001217109765580642,
+                "lateral_strain": -0.0013903448275788095
+              },
+              "errors": {
+                "end_displacement": 1.2044621852851449e-14,
+                "coupling_shear_strain": 1.6599981068893436e-10,
+                "lateral_strain": 5.320630735694179e-12
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.984251314960241,
+              "dofs": 6603,
+              "cells": 640,
+              "solve_time": 0.622410932,
+              "pcg_iterations": 27,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.1981780359821456,
+                "coupling_shear_strain": 0.00012171097655965967,
+                "lateral_strain": -0.0013903448275711982
+              },
+              "errors": {
+                "end_displacement": 6.892044667195579e-13,
+                "coupling_shear_strain": 1.7910849903268372e-10,
+                "lateral_strain": 1.0795039630714005e-11
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.9921256574803081,
+              "dofs": 45267,
+              "cells": 5120,
+              "solve_time": 7.42899654,
+              "pcg_iterations": 59,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.19817803598204042,
+                "coupling_shear_strain": 0.00012171097660901653,
+                "lateral_strain": -0.0013903448276201022
+              },
+              "errors": {
+                "end_displacement": 1.5854083648171909e-13,
+                "coupling_shear_strain": 5.846335813710349e-10,
+                "lateral_strain": 2.4378984986642235e-11
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "end_displacement": [null, null, null],
+            "coupling_shear_strain": [null, null, null],
+            "lateral_strain": [null, null, null]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491049,
+              "dofs": 339,
+              "cells": 30,
+              "solve_time": 0.021878764,
+              "pcg_iterations": 17,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.1981780359824064,
+                "coupling_shear_strain": 0.00012171097648421155,
+                "lateral_strain": -0.0013903448276687703
+              },
+              "errors": {
+                "end_displacement": 2.005289484757291e-12,
+                "coupling_shear_strain": 4.407873147954351e-10,
+                "lateral_strain": 5.938332335922535e-11
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.7516060407455134,
+              "dofs": 2043,
+              "cells": 240,
+              "solve_time": 0.19213289,
+              "pcg_iterations": 20,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.19817803598246025,
+                "coupling_shear_strain": 0.00012171097654269992,
+                "lateral_strain": -0.001390344827564745
+              },
+              "errors": {
+                "end_displacement": 2.2769937451588242e-12,
+                "coupling_shear_strain": 3.976400490175958e-11,
+                "lateral_strain": 1.543645750244957e-11
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203728449,
+              "dofs": 14235,
+              "cells": 1920,
+              "solve_time": 1.5856190209999999,
+              "pcg_iterations": 29,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.19817803598389144,
+                "coupling_shear_strain": 0.00012171097645391464,
+                "lateral_strain": -0.0013903448275829307
+              },
+              "errors": {
+                "end_displacement": 9.498724922140593e-12,
+                "coupling_shear_strain": 6.897123149241549e-10,
+                "lateral_strain": 2.3564241473135966e-12
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101864129,
+              "dofs": 106515,
+              "cells": 15360,
+              "solve_time": 17.155484205,
+              "pcg_iterations": 65,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.19817803598247585,
+                "coupling_shear_strain": 0.00012171097649908552,
+                "lateral_strain": -0.0013903448275960372
+              },
+              "errors": {
+                "end_displacement": 2.3557039484297834e-12,
+                "coupling_shear_strain": 3.1858004360659125e-10,
+                "lateral_strain": 7.070364173295029e-12
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "end_displacement": [null, null, null],
+            "coupling_shear_strain": [null, null, null],
+            "lateral_strain": [null, null, null]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491045,
+              "dofs": 297,
+              "cells": 30,
+              "solve_time": 0.00877597,
+              "pcg_iterations": 27,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.198178035982484,
+                "coupling_shear_strain": 0.00012171097653484845,
+                "lateral_strain": -0.0013903448275490442
+              },
+              "errors": {
+                "end_displacement": 2.3968797487174383e-12,
+                "coupling_shear_strain": 2.4745105909999858e-11,
+                "lateral_strain": 2.6729170669074467e-11
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247371778,
+              "dofs": 1476,
+              "cells": 160,
+              "solve_time": 0.087166105,
+              "pcg_iterations": 20,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.1981780359815692,
+                "coupling_shear_strain": 0.00012171097653081988,
+                "lateral_strain": -0.0013903448275862079
+              },
+              "errors": {
+                "end_displacement": 2.219291603259117e-12,
+                "coupling_shear_strain": 5.784458573424756e-11,
+                "lateral_strain": 6.238464881365005e-16
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.574901312368598,
+              "dofs": 9447,
+              "cells": 1280,
+              "solve_time": 0.716763768,
+              "pcg_iterations": 25,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.1981780359830432,
+                "coupling_shear_strain": 0.00012171097655589167,
+                "lateral_strain": -0.0013903448276088737
+              },
+              "errors": {
+                "end_displacement": 5.218542498361603e-12,
+                "coupling_shear_strain": 1.4814983587521816e-10,
+                "lateral_strain": 1.6302980274471167e-11
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.7874506561841758,
+              "dofs": 67203,
+              "cells": 10240,
+              "solve_time": 6.35483413,
+              "pcg_iterations": 46,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.198178035981004,
+                "coupling_shear_strain": 0.00012171097659247499,
+                "lateral_strain": -0.001390344827598229
+              },
+              "errors": {
+                "end_displacement": 5.071205961277885e-12,
+                "coupling_shear_strain": 4.487252394048996e-10,
+                "lateral_strain": 8.646824248815966e-12
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "end_displacement": [null, null, null],
+            "coupling_shear_strain": [null, null, null],
+            "lateral_strain": [null, null, null]
+          }
+        }
+      ]
+    },
+    {
+      "id": "OR-2",
+      "physics": "linear",
+      "title": "Layered square shaft in torsion",
+      "parameters": {
+        "E_xy": 2900,
+        "nu_xy": 0.36,
+        "E_z": 2500,
+        "nu_z": 0.36,
+        "G_xz": 920,
+        "phi": 90,
+        "a": 10,
+        "L": 100,
+        "T": 1000,
+        "k1": 0.1509515837558936,
+        "k2": 0.21265514864585788
+      },
+      "quantities": [
+        {
+          "name": "twist",
+          "reference": 0.07200696373592651,
+          "expected_rate": 2
+        },
+        {
+          "name": "shear_stress",
+          "reference": 4.702449041877351,
+          "expected_rate": 2
+        }
+      ],
+      "curve": {
+        "columns": [],
+        "reference": []
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491043,
+              "dofs": 567,
+              "cells": 60,
+              "solve_time": 0.020905651,
+              "pcg_iterations": 32,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.06074650802415629,
+                "shear_stress": 2.9999480910298835
+              },
+              "errors": {
+                "twist": 0.1563800933624427,
+                "shear_stress": 0.36204559277218257
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.751606040745524,
+              "dofs": 3075,
+              "cells": 480,
+              "solve_time": 0.173908514,
+              "pcg_iterations": 35,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.06942505502061028,
+                "shear_stress": 4.559133960394686
+              },
+              "errors": {
+                "twist": 0.03585637529149193,
+                "shear_stress": 0.030476689955889435
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203727538,
+              "dofs": 19683,
+              "cells": 3840,
+              "solve_time": 1.162583727,
+              "pcg_iterations": 81,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07174090843442911,
+                "shear_stress": 4.69402747466358
+              },
+              "errors": {
+                "twist": 0.003694855159746923,
+                "shear_stress": 0.0017908896276756182
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101864095,
+              "dofs": 139587,
+              "cells": 30720,
+              "solve_time": 11.31784709,
+              "pcg_iterations": 134,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.0719841417510335,
+                "shear_stress": 4.704301773247535
+              },
+              "errors": {
+                "twist": 0.00031694135829282423,
+                "shear_stress": 0.00039399286492740316
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "twist": [2.124755315163186, 3.27863993784435, 3.543229973888312],
+            "shear_stress": [3.570393262087243, 4.088957889568015, 2.1844350186025534]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 7.937005259840997,
+              "dofs": 417,
+              "cells": 20,
+              "solve_time": 0.018821675,
+              "pcg_iterations": 17,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.06074660097560866,
+                "shear_stress": 2.999945736928718
+              },
+              "errors": {
+                "twist": 0.15637880249489955,
+                "shear_stress": 0.36204609338391586
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.968502629920494,
+              "dofs": 2115,
+              "cells": 160,
+              "solve_time": 0.168691836,
+              "pcg_iterations": 22,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.06940315120692812,
+                "shear_stress": 4.5611042568544296
+              },
+              "errors": {
+                "twist": 0.036160565505128514,
+                "shear_stress": 0.03005769626936619
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.9842513149602419,
+              "dofs": 12963,
+              "cells": 1280,
+              "solve_time": 0.965012736,
+              "pcg_iterations": 25,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07173923671891724,
+                "shear_stress": 4.693896265496886
+              },
+              "errors": {
+                "twist": 0.0037180711853246366,
+                "shear_stress": 0.001818791932522503
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.9921256574802294,
+              "dofs": 89667,
+              "cells": 10240,
+              "solve_time": 10.365676376,
+              "pcg_iterations": 43,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.0719840264907809,
+                "shear_stress": 4.704293653346293
+              },
+              "errors": {
+                "twist": 0.0003185420403189239,
+                "shear_stress": 0.00039226612612178446
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "twist": [2.1125558203262274, 3.281790942702493, 3.544998698867224],
+            "shear_stress": [3.5903670384362822, 4.046682025052855, 2.213075847012724]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.5032120814910614,
+              "dofs": 654,
+              "cells": 60,
+              "solve_time": 0.053488582,
+              "pcg_iterations": 19,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.0607466376082225,
+                "shear_stress": 2.9999939023183333
+              },
+              "errors": {
+                "twist": 0.15637829375780057,
+                "shear_stress": 0.3620358507658276
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.751606040745555,
+              "dofs": 4023,
+              "cells": 480,
+              "solve_time": 0.590801395,
+              "pcg_iterations": 36,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.0706311102417032,
+                "shear_stress": 5.099000367237595
+              },
+              "errors": {
+                "twist": 0.019107228285156194,
+                "shear_stress": 0.08432868104019467
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.3758030203730327,
+              "dofs": 28275,
+              "cells": 3840,
+              "solve_time": 5.248582756,
+              "pcg_iterations": 70,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07188394815047613,
+                "shear_stress": 4.788084730854913
+              },
+              "errors": {
+                "twist": 0.0017083845654360863,
+                "shear_stress": 0.018210870168913904
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101857652,
+              "dofs": 212355,
+              "cells": 30720,
+              "solve_time": 34.871665856,
+              "pcg_iterations": 111,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07199705857222957,
+                "shear_stress": 4.721878290071285
+              },
+              "errors": {
+                "twist": 0.00013755841356206927,
+                "shear_stress": 0.004131729662758204
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "twist": [3.0328498521147753, 3.4834138405201522, 3.6345164811514885],
+            "shear_stress": [2.1020372729545906, 2.2112235296805016, 2.1399820926627195]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 5.503212081491043,
+              "dofs": 567,
+              "cells": 60,
+              "solve_time": 0.020780447,
+              "pcg_iterations": 32,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.06074650802415629,
+                "shear_stress": 2.9999480910298835
+              },
+              "errors": {
+                "twist": 0.1563800933624427,
+                "shear_stress": 0.36204559277218257
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247372324,
+              "dofs": 2886,
+              "cells": 320,
+              "solve_time": 0.299401033,
+              "pcg_iterations": 32,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07068487839077003,
+                "shear_stress": 5.236953635723259
+              },
+              "errors": {
+                "twist": 0.018360520657488076,
+                "shear_stress": 0.11366515385619538
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.574901312368851,
+              "dofs": 18687,
+              "cells": 2560,
+              "solve_time": 2.737363943,
+              "pcg_iterations": 69,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07188833660817265,
+                "shear_stress": 4.808782196973879
+              },
+              "errors": {
+                "twist": 0.0016474396585989147,
+                "shear_stress": 0.02261229290303519
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.7874506561839975,
+              "dofs": 133683,
+              "cells": 20480,
+              "solve_time": 25.700126871,
+              "pcg_iterations": 149,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07199737349285029,
+                "shear_stress": 4.72568771585534
+              },
+              "errors": {
+                "twist": 0.00013318493904820527,
+                "shear_stress": 0.004941823669121894
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "twist": [3.8389192709973825, 3.478309441308603, 3.6287227715868937],
+            "shear_stress": [2.076217887304387, 2.3296108423570128, 2.1939918504282194]
+          }
+        },
+        {
+          "family": "production",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 2.9692416627070526,
+              "dofs": 2097,
+              "cells": 382,
+              "solve_time": 0.068674945,
+              "pcg_iterations": 25,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.06985209091860636,
+                "shear_stress": 5.311023545145727
+              },
+              "errors": {
+                "twist": 0.02992589474016402,
+                "shear_stress": 0.12941650145461567
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.8677726230104716,
+              "dofs": 2430,
+              "cells": 424,
+              "solve_time": 0.061330087,
+              "pcg_iterations": 15,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.06943552492993345,
+                "shear_stress": 4.824147143957816
+              },
+              "errors": {
+                "twist": 0.03571097394723351,
+                "shear_stress": 0.025879727987840127
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 2.2628880453240416,
+              "dofs": 5103,
+              "cells": 863,
+              "solve_time": 0.137665352,
+              "pcg_iterations": 19,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07005624858047046,
+                "shear_stress": 4.5550593048182675
+              },
+              "errors": {
+                "twist": 0.027090645879889675,
+                "shear_stress": 0.03134318644317331
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 1.2781595059580368,
+              "dofs": 26484,
+              "cells": 4789,
+              "solve_time": 0.543828736,
+              "pcg_iterations": 17,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "twist": 0.07165521554955326,
+                "shear_stress": 4.589873585663217
+              },
+              "errors": {
+                "twist": 0.004884919015100077,
+                "shear_stress": 0.02393975037509186
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "twist": [-5.082803039019713, 1.1662171024481505, 2.998903368734181],
+            "shear_stress": [46.29082581234652, -0.8085352605280051, 0.4717206763899676]
+          }
+        }
+      ]
+    },
+    {
       "id": "PL-1",
       "physics": "plasticity",
       "title": "Bar in tension past yield",

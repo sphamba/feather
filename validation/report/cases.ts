@@ -21,6 +21,8 @@ export const LABELS: Record<string, [string, string]> = {
   end_rotation: ['End rotation', 'rad'],
   pressure: ['Pressure', 'MPa'],
   shear_force: ['Shear force', 'N'],
+  coupling_shear_strain: ['Shear strain γ_xz', ''],
+  lateral_strain: ['Lateral strain ε_yy', ''],
 }
 
 export const label = (name: string) => {
@@ -87,6 +89,34 @@ export const CASES: Record<string, CaseText> = {
       'σ_θ(r) = p a³ / (b³ − a³) (1 + b³ / (2r³))',
     ],
     notes: ['The reference is the Lamé solution at r = a.'],
+  },
+  'OR-1': {
+    shape: 'bar',
+    description:
+      'The bar of LE-1 with the layered PLA material. The print direction d is in the x-z plane at φ = 30° from the bar axis. The root face slides on x = 0. 2 root points stop the rigid body motion. A force P pulls the other end.',
+    formula: [
+      '1 / E_φ = cos⁴φ / E_z + (1 / G_xz − 2ν_z / E_z) sin²φ cos²φ + sin⁴φ / E_xy',
+      'δ = PL / (E_φ A), σ = P / A',
+      'γ_xz = σ sinφ cosφ (2cos²φ (1 + ν_z) / E_z − 2sin²φ (1 / E_xy + ν_z / E_z) − (cos²φ − sin²φ) / G_xz)',
+      'ε_yy = −σ (ν_z cos²φ / E_z + ν_xy sin²φ / E_xy)',
+    ],
+    notes: [
+      HOMOGENEOUS,
+      'The supports hold no strain. Thus the ends are free and the bar shears in the x-z plane. The reference is the compliance of the material, turned by φ. γ_xz and ε_yy are at a point in the bar.',
+    ],
+  },
+  'OR-2': {
+    shape: 'torsion',
+    description:
+      'The shaft of LE-3 with the layered PLA material. The print direction d is along z, across the shaft axis. One end is clamped. A moment T is on the other end face.',
+    formula: [
+      'θ = TL / (k1 G_xz a⁴), τ_xz = T / (k2 a³)',
+      'k1 = (1 − 192 / (π⁵ r) Σ tanh(nπr/2) / n⁵) / 3, n = 1, 3, 5, …',
+      'r = √(G_xy / G_xz), G_xy = E_xy / (2 (1 + ν_xy))',
+    ],
+    notes: [
+      'The reference is the Saint-Venant solution of an orthotropic rectangular shaft. The scale z′ = rz gives the isotropic stress function equation with G_xz on the rectangle a × ra. θ is the twist of a band at mid-length. τ_xz is at the middle of the side y = a.',
+    ],
   },
   'PL-1': {
     shape: 'bar',

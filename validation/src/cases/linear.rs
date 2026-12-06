@@ -1,9 +1,11 @@
 use std::f64::consts::PI;
 
+use feather_core::fem::elastic::Layered;
 use feather_core::fem::loads::Load;
 
 use super::{
-    Case, Level, POISSON, Quantity, YOUNG, add_traction, level, sample, solve, stress, surface_mean,
+    Case, Level, Material, POISSON, Quantity, YOUNG, add_traction, level, sample, sliding_root,
+    solve, solve_material, stress, surface_mean,
 };
 use crate::meshes::{Family, INNER, X0, X1, Y0, Z0, bar, dot, sphere, unit};
 
@@ -23,10 +25,48 @@ const TORQUE: f64 = 1000.0;
 pub const INNER_RADIUS: f64 = 10.0;
 pub const OUTER_RADIUS: f64 = 20.0;
 const PRESSURE: f64 = 10.0;
+/// PLA preset of docs/materials/README.md: E_xy, nu_xy, E_z, nu_z, G_xz.
+const PLA: [f64; 5] = [2900.0, 0.36, 2500.0, 0.36, 920.0];
+/// Angle in degrees from the bar axis x to the print direction, in the x-z plane. At 30°,
+/// cos²θ ≠ sin²θ, thus all the terms of the transformed compliance are in the values.
+const OFF_AXIS: f64 = 30.0;
+
+/// The PLA preset with the print direction in the x-z plane at `angle` degrees from x.
+fn pla(angle: f64) -> Material {
+    let [young, poisson, young_z, poisson_z, shear_z] = PLA;
+    let (s, c) = angle.to_radians().sin_cos();
+    let layered = Layered {
+        young_z,
+        poisson_z,
+        shear_z,
+        axis: [c, 0.0, s],
+    };
+    (young, poisson, Some(layered))
+}
+
+fn pla_parameters(angle: f64) -> Vec<(&'static str, f64)> {
+    let [young, poisson, young_z, poisson_z, shear_z] = PLA;
+    vec![
+        ("E_xy", young),
+        ("nu_xy", poisson),
+        ("E_z", young_z),
+        ("nu_z", poisson_z),
+        ("G_xz", shear_z),
+        ("phi", angle),
+    ]
+}
 
 pub fn cases() -> Vec<Case> {
     let inertia = SIDE.powi(4) / 12.0;
-    let (k1, k2) = torsion_factors();
+    let (k1, k2) = torsion_factors(1.0);
+    let [young, poisson, young_z, poisson_z, shear_z] = PLA;
+    let shear_xy = young / (2.0 * (1.0 + poisson));
+    let (or_k1, or_k2) = torsion_factors((shear_xy / shear_z).sqrt());
+    let (s, c) = OFF_AXIS.to_radians().sin_cos();
+    let bar_stress = BAR_FORCE / AREA;
+    let compliance = c.powi(4) / young_z
+        + (1.0 / shear_z - 2.0 * poisson_z / young_z) * s * s * c * c
+        + s.powi(4) / young;
     let shell = PRESSURE * INNER_RADIUS.powi(3) / (OUTER_RADIUS.powi(3) - INNER_RADIUS.powi(3));
     vec![
         Case {
@@ -161,23 +201,99 @@ pub fn cases() -> Vec<Case> {
             reference_curve: Vec::new(),
             run: sphere_pressure,
         },
+        Case {
+            id: "OR-1",
+            physics: "linear",
+            title: "Layered bar in off-axis tension",
+            parameters: [
+                pla_parameters(OFF_AXIS),
+                vec![("a", SIDE), ("L", BAR_LENGTH), ("P", BAR_FORCE)],
+            ]
+            .concat(),
+            quantities: vec![
+                Quantity {
+                    name: "end_displacement",
+                    reference: bar_stress * BAR_LENGTH * compliance,
+                    expected_rate: None,
+                },
+                Quantity {
+                    name: "coupling_shear_strain",
+                    reference: bar_stress
+                        * s
+                        * c
+                        * (2.0 * c * c * (1.0 + poisson_z) / young_z
+                            - 2.0 * s * s * (1.0 / young + poisson_z / young_z)
+                            - (c * c - s * s) / shear_z),
+                    expected_rate: None,
+                },
+                Quantity {
+                    name: "lateral_strain",
+                    reference: -bar_stress
+                        * (poisson_z * c * c / young_z + poisson * s * s / young),
+                    expected_rate: None,
+                },
+            ],
+            base: 1,
+            levels: [4, 4, 4, 4, 0],
+            notes: [None; 5],
+            curve: &[],
+            reference_curve: Vec::new(),
+            run: off_axis,
+        },
+        Case {
+            id: "OR-2",
+            physics: "linear",
+            title: "Layered square shaft in torsion",
+            parameters: [
+                pla_parameters(90.0),
+                vec![
+                    ("a", SIDE),
+                    ("L", SHAFT_LENGTH),
+                    ("T", TORQUE),
+                    ("k1", or_k1),
+                    ("k2", or_k2),
+                ],
+            ]
+            .concat(),
+            quantities: vec![
+                Quantity {
+                    name: "twist",
+                    reference: TORQUE * SHAFT_LENGTH / (or_k1 * shear_z * SIDE.powi(4)),
+                    expected_rate: Some(2.0),
+                },
+                Quantity {
+                    name: "shear_stress",
+                    reference: TORQUE / (or_k2 * SIDE.powi(3)),
+                    expected_rate: Some(2.0),
+                },
+            ],
+            base: 1,
+            levels: [4, 4, 4, 4, 4],
+            notes: [None; 5],
+            curve: &[],
+            reference_curve: Vec::new(),
+            run: layered_torsion,
+        },
     ]
 }
 
-/// Saint-Venant factors of the square section: `J = k1 a⁴` and `τ_max = T / (k2 a³)`.
-fn torsion_factors() -> (f64, f64) {
+/// Saint-Venant factors of the square section with the shaft axis x and the shear moduli `G_xy`
+/// and `G_xz`, with `r = √(G_xy / G_xz)`: `T = k1 G_xz a⁴ θ'` and `τ_xz = T / (k2 a³)` at the
+/// middle of the sides `y = 0` and `y = a`. The scale `z' = r z` makes the stress function
+/// equation isotropic with `G_xz` on the rectangle `a × ra`.
+fn torsion_factors(r: f64) -> (f64, f64) {
     let odd = (1..200).step_by(2).map(|n| n as f64);
     let k1 = (1.0
-        - 192.0 / PI.powi(5)
+        - 192.0 / (PI.powi(5) * r)
             * odd
                 .clone()
-                .map(|n| (n * PI / 2.0).tanh() / n.powi(5))
+                .map(|n| (n * PI * r / 2.0).tanh() / n.powi(5))
                 .sum::<f64>())
         / 3.0;
     let stress = 1.0
         - 8.0 / (PI * PI)
             * odd
-                .map(|n| 1.0 / ((n * PI / 2.0).cosh() * n * n))
+                .map(|n| 1.0 / ((n * PI * r / 2.0).cosh() * n * n))
                 .sum::<f64>();
     (k1, k1 / stress)
 }
@@ -219,8 +335,48 @@ fn cantilever(family: Family, n: usize) -> Result<Level, String> {
     Ok(level(&mesh, n, &solution, vec![tip, bending]))
 }
 
-/// The twist is the rate of the section rotation on the band from 3L/8 to 5L/8, times L.
+/// A homogeneous state: the uniaxial stress P/A with the strains of the compliance rotated by θ.
+/// The supports of `sliding_root` hold no strain, thus the free ends let the bar shear.
+fn off_axis(family: Family, n: usize) -> Result<Level, String> {
+    let mut mesh = bar(family, [BAR_LENGTH, SIDE, SIDE], [5 * n, n, n])?;
+    let sliding = sliding_root(&mut mesh, SIDE);
+    let mut f = vec![0.0; 3 * mesh.nodes.len()];
+    add_traction(&mesh, X1, &mut f, |_, _| [BAR_FORCE / AREA, 0.0, 0.0]);
+    let force = Load::Force {
+        faces: mesh.app_ids(X1),
+        f: [BAR_FORCE, 0.0, 0.0],
+    };
+    let solution = solve_material(&mesh, &[], &sliding, &f, &[force], pla(OFF_AXIS))?;
+    let u = &solution.displacement;
+    let end = surface_mean(&mesh, X1, u, |_, _, u| u[0]);
+    // Off the hex centres, which are the singular apexes of the pyramids.
+    let h = sample(&mesh, u, [0.45 * BAR_LENGTH, 0.35 * SIDE, 0.3 * SIDE])?.gradient;
+    Ok(level(
+        &mesh,
+        n,
+        &solution,
+        vec![end, h[0][2] + h[2][0], h[1][1]],
+    ))
+}
+
 fn torsion(family: Family, n: usize) -> Result<Level, String> {
+    shaft(family, n, (YOUNG, POISSON, None), [SHEAR; 2])
+}
+
+fn layered_torsion(family: Family, n: usize) -> Result<Level, String> {
+    let [young, poisson, .., shear_z] = PLA;
+    let shear_xy = young / (2.0 * (1.0 + poisson));
+    shaft(family, n, pla(90.0), [shear_xy, shear_z])
+}
+
+/// The twist is the rate of the section rotation on the band from 3L/8 to 5L/8, times L. The
+/// shear moduli `G_xy` and `G_xz` give the shear stress on the side `y = a`.
+fn shaft(
+    family: Family,
+    n: usize,
+    material: Material,
+    [shear_xy, shear_xz]: [f64; 2],
+) -> Result<Level, String> {
     let mesh = bar(family, [SHAFT_LENGTH, SIDE, SIDE], [10 * n, n, n])?;
     let mut f = vec![0.0; 3 * mesh.nodes.len()];
     let polar = SIDE.powi(4) / 6.0;
@@ -232,7 +388,7 @@ fn torsion(family: Family, n: usize) -> Result<Level, String> {
         faces: mesh.app_ids(X1),
         m: [TORQUE, 0.0, 0.0],
     };
-    let solution = solve(&mesh, &[X0], &[], &f, &[moment])?;
+    let solution = solve_material(&mesh, &[X0], &[], &f, &[moment], material)?;
     let u = &solution.displacement;
     let rotation = |x: f64| -> Result<f64, String> {
         let at = |y, z| sample(&mesh, u, [x, y, z]).map(|sample| sample.displacement);
@@ -242,8 +398,8 @@ fn torsion(family: Family, n: usize) -> Result<Level, String> {
     };
     let (start, end) = (3.0 * SHAFT_LENGTH / 8.0, 5.0 * SHAFT_LENGTH / 8.0);
     let twist = (rotation(end)? - rotation(start)?) / (end - start) * SHAFT_LENGTH;
-    let side = stress(&sample(&mesh, u, [SHAFT_LENGTH / 2.0, SIDE, middle])?);
-    let shear = side[0][1].hypot(side[0][2]);
+    let h = sample(&mesh, u, [SHAFT_LENGTH / 2.0, SIDE, middle])?.gradient;
+    let shear = (shear_xy * (h[0][1] + h[1][0])).hypot(shear_xz * (h[0][2] + h[2][0]));
     Ok(level(&mesh, n, &solution, vec![twist, shear]))
 }
 

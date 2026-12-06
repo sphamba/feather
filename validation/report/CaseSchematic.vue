@@ -53,6 +53,17 @@ const arrow = `url(#${id}-arrow)`
         <path d="M 272 50 A 26 26 0 0 1 272 100" class="load" :marker-end="arrow" />
         <text x="302" y="80">M</text>
       </template>
+      <template v-if="parameters.phi !== undefined">
+        <line
+          x1="110"
+          y1="40"
+          :x2="110 + 26 * Math.cos((parameters.phi * Math.PI) / 180)"
+          :y2="40 - 26 * Math.sin((parameters.phi * Math.PI) / 180)"
+          class="edge"
+          :marker-end="arrow"
+        />
+        <text x="146" y="26">d, φ = {{ parameters.phi }}°</text>
+      </template>
       <line x1="60" x2="260" y1="132" y2="132" class="dim" />
       <text x="160" y="148" text-anchor="middle">L = {{ parameters.L }}</text>
       <text x="160" y="80" text-anchor="middle">a × a, a = {{ parameters.a }}</text>

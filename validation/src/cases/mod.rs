@@ -7,6 +7,7 @@ pub mod plasticity;
 use std::time::Instant;
 
 use feather_core::fem::assembly::{BsrMatrix, assemble_mixed};
+use feather_core::fem::elastic::Layered;
 use feather_core::fem::loads::Load;
 use feather_core::fem::nonlinear::solve_nonlinear_external;
 use feather_core::fem::solve_linear_contact;
@@ -159,6 +160,7 @@ fn solve_app(
     fixed: &[u32],
     sliding: &[(u32, Point)],
     loads: &[Load],
+    (young, poisson, layered): Material,
 ) -> Result<Solution, String> {
     let started = Instant::now();
     let app = mesh
@@ -173,8 +175,8 @@ fn solve_app(
         &app.face_ids,
         &app.locks,
         Some(&app.geometry),
-        [YOUNG, POISSON, 0.0],
-        None,
+        [young, poisson, 0.0],
+        layered,
         [0.0; 3],
         &app_supports(mesh, fixed, sliding),
         loads,
@@ -190,8 +192,9 @@ fn solve_app(
     })
 }
 
-/// The linear solve path of `feather_core::fem::solve_linear_mixed` with a load vector from
-/// TRI6 and QUAD8 faces. A Production mesh uses the app solve with `loads` in place of `f`.
+/// Young's modulus, Poisson's ratio and the layered values of a linear elastic material.
+pub type Material = (f64, f64, Option<Layered>);
+
 pub fn solve(
     mesh: &Mesh,
     fixed: &[u32],
@@ -199,8 +202,21 @@ pub fn solve(
     f: &[f64],
     loads: &[Load],
 ) -> Result<Solution, String> {
+    solve_material(mesh, fixed, sliding, f, loads, (YOUNG, POISSON, None))
+}
+
+/// The linear solve path of `feather_core::fem::solve_linear_mixed` with a load vector from
+/// TRI6 and QUAD8 faces. A Production mesh uses the app solve with `loads` in place of `f`.
+pub fn solve_material(
+    mesh: &Mesh,
+    fixed: &[u32],
+    sliding: &[(u32, Point)],
+    f: &[f64],
+    loads: &[Load],
+    material: Material,
+) -> Result<Solution, String> {
     if mesh.app.is_some() {
-        return solve_app(mesh, fixed, sliding, loads);
+        return solve_app(mesh, fixed, sliding, loads, material);
     }
     let started = Instant::now();
     let (supports, faces, face_ids) = constraints(mesh, fixed, sliding);
@@ -212,8 +228,8 @@ pub fn solve(
         &mesh.pyramids,
         &vec![true; mesh.tets.len()],
         1.0,
-        [YOUNG, POISSON, 0.0, 1.0],
-        None,
+        [material.0, material.1, 0.0, 1.0],
+        material.2,
     );
     let mut preconditioner = Multigrid::new_mixed(
         &matrix,
