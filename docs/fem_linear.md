@@ -210,6 +210,14 @@ The solver uses a primal-dual active set loop around the linear solve. Each step
 - [x] Tests:
   - A clamped cantilever with a "Resting (can lift)" face under its free end. An upward load: the face opens and the result is the same as with no face. A downward load: the face stays active, no node goes into the wall and the wall does not pull on a node that touches it.
   - A partial contact case: at the end, `g ≤ 1e-9 · size` at all nodes and `λ_f ≥ 0` on all active faces. With 3 mesh sizes, `λ ≥ 0` at all nodes that touch the wall.
+- [x] Tests with more than one "Resting (can lift)" face. Each part has a linear test and a large-rotation test. The checks: `g ≤ 1e-9 · size` at all nodes, `λ ≥ 0` at all nodes that touch a wall, and the support reactions balance the load.
+  - A beam on 3 lift pads.
+  - A block between 2 opposite lift walls.
+  - A plate with 2 pin holes. Each hole has 2 half-cylinder lift faces.
+  - An L-part on 2 perpendicular lift walls, with a diagonal load.
+- [ ] One contact state for each node and each lift face. At a node on 2 lift faces (for example the corner of 2 walls), each face opens and closes on its own. The force of a face at the node is its multiplier in the support reaction.
+- [ ] One normal for each node and each lift face: the area-weighted mean of the face normals at the node. Do not split a lift face at the 30° face angle. On a curved face with coarse facets (for example a hole with 8 facets), 2 normals of one face also hold the node along the face.
+- [ ] Solve each contact step to a PCG tolerance of 1e-8. With 1e-4, the solve from the last `u` can stop at iteration 0, and the residual at a node that is free is larger than its contact force.
 
 Friction (sticking up to `μ λ`) and a gap at the start are later items.
 

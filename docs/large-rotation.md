@@ -51,6 +51,10 @@ An opt-in solve mode for parts that turn a lot but stay at a small strain, for e
 - [x] Cantilever with a large tip force: the tip deflection agrees with the elastica table (for example `F L² / (E I) = 2` gives a vertical deflection of 0.493 L) within 2 %.
 - [x] Pressure on a deformed face: the resultant follows the deformed normal.
 - [x] Contact: a beam that bends down to a resting face gets no penetration, and the contact force balances the load.
+- [x] Contact with more than one "Resting (can lift)" face: the 4 parts of section 16 of `docs/fem_linear.md`, with `large_rotation` on.
+- [ ] Contact fix: the 3 open fixes of section 16 of `docs/fem_linear.md` (the active set is the same for the nonlinear path).
+- [ ] Contact fix: at each contact step, the normal at a node is the normal of the rigid wall at the point nearest to the deformed node. Get it from the node normals of the undeformed wall face at that point. Use it for the gap, the sign of the force and the constraint direction. On a flat wall it is the undeformed normal. On a hole face it turns as the node slides along the hole. Do not use the normal of the deformed part face, because the wall does not turn with the part.
+- [ ] Contact test: measure the penetration of a large-rotation result along the same wall normal.
 - [x] Stop and failure: a load beyond a snap-through gives a partial result with `loadFraction` less than 1.
 - [x] Store: the toggle keeps the result and study. The advice shows for a linear result with a rotation of 10°, and its button starts a solve with the toggle on.
 

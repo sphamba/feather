@@ -1,5 +1,8 @@
 use std::collections::BTreeMap;
+use std::f64::consts::PI;
 
+use feather_core::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N, isotropic_d};
+use feather_core::fem::nonlinear::{solve_nonlinear, tet10_nonlinear};
 #[cfg(feature = "threads")]
 use feather_core::fem::post::post_process;
 use feather_core::fem::{
@@ -23,66 +26,105 @@ struct Mesh {
     locks: Vec<Lock>,
 }
 
-fn structured_box(nx: usize) -> Mesh {
-    let ny: usize = 1;
-    let nz: usize = 1;
+const HEX_TETS: [[usize; 4]; 6] = [
+    [0, 1, 3, 7],
+    [0, 3, 2, 7],
+    [0, 2, 6, 7],
+    [0, 6, 4, 7],
+    [0, 4, 5, 7],
+    [0, 5, 1, 7],
+];
+
+/// Hexahedra of a structured grid, each cut into 6 TET4. Only the cells with a kept center stay.
+fn grid(
+    size: [f64; 3],
+    counts: [usize; 3],
+    keep: impl Fn([f64; 3]) -> bool,
+) -> (Vec<[f64; 3]>, Vec<[u32; 4]>) {
+    let [nx, ny, nz] = counts;
     let corner = |i, j, k| (i + (nx + 1) * (j + (ny + 1) * k)) as u32;
     let mut nodes = Vec::new();
     for k in 0..=nz {
         for j in 0..=ny {
             for i in 0..=nx {
-                nodes.push([L * i as f64 / nx as f64, B * j as f64, H * k as f64]);
+                nodes.push([
+                    size[0] * i as f64 / nx as f64,
+                    size[1] * j as f64 / ny as f64,
+                    size[2] * k as f64 / nz as f64,
+                ]);
             }
         }
     }
-    let hex_tets = [
-        [0, 1, 3, 7],
-        [0, 3, 2, 7],
-        [0, 2, 6, 7],
-        [0, 6, 4, 7],
-        [0, 4, 5, 7],
-        [0, 5, 1, 7],
-    ];
     let mut tets4 = Vec::new();
-    for i in 0..nx {
-        let hex = [
-            corner(i, 0, 0),
-            corner(i + 1, 0, 0),
-            corner(i, 1, 0),
-            corner(i + 1, 1, 0),
-            corner(i, 0, 1),
-            corner(i + 1, 0, 1),
-            corner(i, 1, 1),
-            corner(i + 1, 1, 1),
-        ];
-        tets4.extend(hex_tets.iter().map(|tet| tet.map(|index| hex[index])));
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
+                let center = [
+                    size[0] * (i as f64 + 0.5) / nx as f64,
+                    size[1] * (j as f64 + 0.5) / ny as f64,
+                    size[2] * (k as f64 + 0.5) / nz as f64,
+                ];
+                if keep(center) {
+                    let hex: [u32; 8] =
+                        std::array::from_fn(|v| corner(i + v % 2, j + v / 2 % 2, k + v / 4));
+                    tets4.extend(HEX_TETS.iter().map(|tet| tet.map(|index| hex[index])));
+                }
+            }
+        }
+    }
+    (nodes, tets4)
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|axis| a[axis] - b[axis])
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|axis| a[axis] * b[axis]).sum()
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// TET10 mesh from TET4 cells: merges the nodes at the same position, removes the unused nodes,
+/// gives each TET4 a positive volume and gives each boundary face the id of its center.
+fn part(nodes: Vec<[f64; 3]>, mut tets4: Vec<[u32; 4]>, face_id: impl Fn([f64; 3]) -> u32) -> Mesh {
+    let mut used = vec![false; nodes.len()];
+    for node in tets4.iter().flatten() {
+        used[*node as usize] = true;
+    }
+    let mut positions = BTreeMap::new();
+    let mut index = vec![u32::MAX; nodes.len()];
+    let mut merged = Vec::new();
+    for (old, node) in nodes.iter().enumerate().filter(|(old, _)| used[*old]) {
+        let key = node.map(|value| (value * 1e6).round() as i64);
+        index[old] = *positions.entry(key).or_insert_with(|| {
+            merged.push(*node);
+            merged.len() as u32 - 1
+        });
+    }
+    let mut nodes = merged;
+    for tet in &mut tets4 {
+        *tet = tet.map(|node| index[node as usize]);
+        let [a, b, c, d] = tet.map(|node| nodes[node as usize]);
+        let (u, v, w) = (sub(b, a), sub(c, a), sub(d, a));
+        if dot(cross(u, v), w) < 0.0 {
+            tet.swap(1, 2);
+        }
     }
     let boundary = boundary_triangles(&tets4);
     let face_ids = boundary
         .iter()
         .map(|face| {
-            let center = face.map(|node| nodes[node as usize]);
-            let center: [f64; 3] = std::array::from_fn(|axis| {
-                center.iter().map(|point| point[axis]).sum::<f64>() / 3.0
-            });
-            if center[0].abs() < 1e-10 {
-                0
-            } else if (center[0] - L).abs() < 1e-10 {
-                1
-            } else if center[1].abs() < 1e-10 {
-                2
-            } else if (center[1] - B).abs() < 1e-10 {
-                3
-            } else if center[2].abs() < 1e-10 {
-                if center[0] > L * (nx - 1) as f64 / nx as f64 {
-                    4
-                } else {
-                    6
-                }
-            } else {
-                assert!((center[2] - H).abs() < 1e-10);
-                5
-            }
+            let corners = face.map(|node| nodes[node as usize]);
+            face_id(std::array::from_fn(|axis| {
+                corners.iter().map(|point| point[axis]).sum::<f64>() / 3.0
+            }))
         })
         .collect::<Vec<u32>>();
 
@@ -129,6 +171,30 @@ fn structured_box(nx: usize) -> Mesh {
         face_ids,
         locks,
     }
+}
+
+fn structured_box(nx: usize) -> Mesh {
+    let (nodes, tets4) = grid([L, B, H], [nx, 1, 1], |_| true);
+    part(nodes, tets4, |center| {
+        if center[0].abs() < 1e-10 {
+            0
+        } else if (center[0] - L).abs() < 1e-10 {
+            1
+        } else if center[1].abs() < 1e-10 {
+            2
+        } else if (center[1] - B).abs() < 1e-10 {
+            3
+        } else if center[2].abs() < 1e-10 {
+            if center[0] > L * (nx - 1) as f64 / nx as f64 {
+                4
+            } else {
+                6
+            }
+        } else {
+            assert!((center[2] - H).abs() < 1e-10);
+            5
+        }
+    })
 }
 
 fn solve(
@@ -429,4 +495,417 @@ fn solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
         assert_eq!(parallel_post.max_von_mises, serial_post.max_von_mises);
         assert_eq!(parallel_post.max_von_mises_at, serial_post.max_von_mises_at);
     }
+}
+
+/// Beam on 3 lift pads (ids 10, 11, 12) with a load (id 20) on the top between the first two pads.
+/// The side y = 0 (id 2) rests and one node at the middle of the end x = 0 is fixed.
+fn beam_on_pads(nx: usize, pad: f64, load_at: [f64; 2]) -> Mesh {
+    let (nodes, tets4) = grid([L, B, H], [nx, 1, 1], |_| true);
+    part(nodes, tets4, |center| {
+        if center[2].abs() < 1e-10 {
+            if center[0] < pad {
+                10
+            } else if (center[0] - 0.5 * L).abs() < 0.5 * pad {
+                11
+            } else if center[0] > L - pad {
+                12
+            } else {
+                6
+            }
+        } else if (center[2] - H).abs() < 1e-10 && (load_at[0]..load_at[1]).contains(&center[0]) {
+            20
+        } else if center[1].abs() < 1e-10 {
+            2
+        } else {
+            5
+        }
+    })
+}
+
+/// Block between 2 walls: lift faces x = 0 (id 10) and x = size (id 11). The bottom (id 4) and
+/// the side y = 0 (id 2) rest. The load is on the top (id 20).
+fn block_between_walls(size: [f64; 3], counts: [usize; 3]) -> Mesh {
+    let (nodes, tets4) = grid(size, counts, |_| true);
+    part(nodes, tets4, |center| {
+        if center[0].abs() < 1e-10 {
+            10
+        } else if (center[0] - size[0]).abs() < 1e-10 {
+            11
+        } else if center[2].abs() < 1e-10 {
+            4
+        } else if (center[2] - size[2]).abs() < 1e-10 {
+            20
+        } else if center[1].abs() < 1e-10 {
+            2
+        } else {
+            5
+        }
+    })
+}
+
+/// Plate of 2 squares with side `width`, each with a pin hole of radius `radius` at its center.
+/// Each hole is 2 half-cylinder lift faces: x < center (ids 10, 12) and x > center (ids 11, 13).
+/// The bottom (id 4) rests. The load is on the end x = 2 width (id 20).
+fn plate_with_pin_holes(width: f64, radius: f64, thickness: f64, counts: [usize; 3]) -> Mesh {
+    let [around, radial, layers] = counts;
+    let index =
+        |s: usize, a: usize, k: usize| (s + (radial + 1) * (a % around + around * k)) as u32;
+    let mut nodes = Vec::new();
+    for k in 0..=layers {
+        for a in 0..around {
+            for s in 0..=radial {
+                let angle = 2.0 * PI * a as f64 / around as f64;
+                let (sin, cos) = angle.sin_cos();
+                let outer = 0.5 * width / cos.abs().max(sin.abs());
+                let distance = radius + (outer - radius) * s as f64 / radial as f64;
+                nodes.push([
+                    0.5 * width + distance * cos,
+                    0.5 * width + distance * sin,
+                    thickness * k as f64 / layers as f64,
+                ]);
+            }
+        }
+    }
+    let mut tets4 = Vec::new();
+    for k in 0..layers {
+        for a in 0..around {
+            for s in 0..radial {
+                let hex: [u32; 8] =
+                    std::array::from_fn(|v| index(s + v % 2, a + v / 2 % 2, k + v / 4));
+                tets4.extend(HEX_TETS.iter().map(|tet| tet.map(|index| hex[index])));
+            }
+        }
+    }
+    let count = nodes.len() as u32;
+    nodes.extend(
+        nodes
+            .clone()
+            .iter()
+            .map(|node| [2.0 * width - node[0], node[1], node[2]]),
+    );
+    tets4.extend(tets4.clone().iter().map(|tet| tet.map(|node| node + count)));
+    part(nodes, tets4, |center| {
+        let hole = if center[0] < width { 0.5 } else { 1.5 } * width;
+        if center[2].abs() < 1e-10 {
+            4
+        } else if (center[2] - thickness).abs() < 1e-10 {
+            5
+        } else if (center[0] - hole).hypot(center[1] - 0.5 * width) < 1.001 * radius {
+            10 + 2 * u32::from(hole > width) + u32::from(center[0] > hole)
+        } else if (center[0] - 2.0 * width).abs() < 1e-10 {
+            20
+        } else {
+            6
+        }
+    })
+}
+
+/// L-part with legs of thickness `thickness` on 2 walls: lift faces z = 0 (id 10) and x = 0
+/// (id 11). The side y = 0 (id 2) rests. The load is on the top of the vertical leg (id 20).
+fn l_part(size: f64, width: f64, thickness: f64, counts: [usize; 3]) -> Mesh {
+    let (nodes, tets4) = grid([size, width, size], counts, |center| {
+        center[0] < thickness || center[2] < thickness
+    });
+    part(nodes, tets4, |center| {
+        if center[2].abs() < 1e-10 {
+            10
+        } else if center[0].abs() < 1e-10 {
+            11
+        } else if (center[2] - size).abs() < 1e-10 {
+            20
+        } else if center[1].abs() < 1e-10 {
+            2
+        } else {
+            5
+        }
+    })
+}
+
+/// No node of a lift face goes into its wall, no wall pulls on a node that touches it, and the
+/// support reactions balance the applied load.
+fn assert_contact_equilibrium(
+    mesh: &Mesh,
+    supports: &Supports,
+    loads: &[Load],
+    displacement: &[f64],
+    reaction: &[f64],
+    projectors: &[[[f64; 3]; 3]],
+) {
+    let f = load_vector(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        None,
+        1.0,
+        0.0,
+        [0.0; 3],
+        loads,
+    );
+    let size = mesh
+        .nodes
+        .iter()
+        .map(|node| dot(*node, *node).sqrt())
+        .fold(0.0, f64::max);
+    let load_norm = f.iter().map(|value| value * value).sum::<f64>().sqrt();
+    let mut normals = BTreeMap::<(u32, u32), [f64; 3]>::new();
+    for (face, id) in mesh.faces.iter().zip(&mesh.face_ids) {
+        if supports.lift_faces.contains(id) {
+            let [a, b, c] = [0, 1, 2].map(|local| mesh.nodes[face[local] as usize]);
+            let normal = cross(sub(b, a), sub(c, a));
+            for &node in face {
+                let sum = normals.entry((node, *id)).or_default();
+                *sum = std::array::from_fn(|axis| sum[axis] + normal[axis]);
+            }
+        }
+    }
+    let mut nodal = BTreeMap::<u32, (f64, f64)>::new();
+    for ((node, _), normal) in normals {
+        let normal = normal.map(|value| value / dot(normal, normal).sqrt());
+        let at = |values: &[f64]| std::array::from_fn(|axis| values[3 * node as usize + axis]);
+        let (gap, force) = nodal
+            .entry(node)
+            .or_insert((f64::NEG_INFINITY, f64::INFINITY));
+        *gap = gap.max(dot(at(displacement), normal));
+        *force = force.min(-dot(at(reaction), normal));
+    }
+    for (node, (gap, force)) in nodal {
+        assert!(gap <= 1e-9 * size, "penetration at node {node}: {gap}");
+        assert!(
+            gap < -1e-9 * size || force >= -1e-6 * load_norm,
+            "tension at node {node}: {force} N, gap {gap}, load norm {load_norm}, at {:?}, residual {:?}",
+            mesh.nodes[node as usize],
+            (0..3)
+                .map(|axis| {
+                    let r = &reaction[3 * node as usize..3 * node as usize + 3];
+                    r[axis] - dot(projectors[node as usize][axis], [r[0], r[1], r[2]])
+                })
+                .collect::<Vec<_>>()
+        );
+    }
+    let mut total = [0.0; 3];
+    for ((projector, f), r) in projectors.iter().zip(f.chunks(3)).zip(reaction.chunks(3)) {
+        for (axis, row) in projector.iter().enumerate() {
+            total[axis] += f[axis] + r[axis] - dot(*row, [r[0], r[1], r[2]]);
+        }
+    }
+    let applied = [0, 1, 2].map(|axis| f.iter().skip(axis).step_by(3).sum::<f64>());
+    assert!(
+        dot(total, total).sqrt() <= 1e-3 * dot(applied, applied).sqrt(),
+        "reactions {total:?} do not balance the load {applied:?}"
+    );
+}
+
+fn check_linear(mesh: &Mesh, supports: &Supports, loads: &[Load]) {
+    let result = solve_linear_contact(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        None,
+        [2000.0, 0.3, 0.0],
+        None,
+        [0.0; 3],
+        supports,
+        loads,
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    let f = load_vector(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        None,
+        1.0,
+        0.0,
+        [0.0; 3],
+        loads,
+    );
+    let mut reaction = result.matrix.mat_vec(&result.displacement);
+    for (value, load) in reaction.iter_mut().zip(&f) {
+        *value -= load;
+    }
+    assert_contact_equilibrium(
+        mesh,
+        supports,
+        loads,
+        &result.displacement,
+        &reaction,
+        &result.projectors,
+    );
+}
+
+fn check_large_rotation(mesh: &Mesh, supports: &Supports, loads: &[Load]) {
+    let result = solve_nonlinear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        None,
+        1.0,
+        [
+            2000.0,
+            0.3,
+            0.0,
+            1.0e300,
+            0.0,
+            INFILL_STRENGTH_N,
+            INFILL_MODULUS_N,
+        ],
+        [0.0; 3],
+        supports,
+        loads,
+        true,
+        false,
+        false,
+        &mut |_, _, _, _| false,
+    )
+    .unwrap();
+    assert_eq!(result.load_fraction, 1.0, "{:?}", result.note);
+    let displacement = &result.contact.displacement;
+    let d = isotropic_d(2000.0, 0.3);
+    let mut reaction = load_vector(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &mesh.locks,
+        None,
+        1.0,
+        0.0,
+        [0.0; 3],
+        loads,
+    )
+    .iter()
+    .map(|value| -value)
+    .collect::<Vec<_>>();
+    for tet in &mesh.tets {
+        let reference = tet.map(|node| mesh.nodes[node as usize]);
+        let element =
+            std::array::from_fn(|index| displacement[3 * tet[index / 3] as usize + index % 3]);
+        let internal = tet10_nonlinear(&reference, &element, &d)
+            .unwrap()
+            .internal_force;
+        for (index, value) in internal.iter().enumerate() {
+            reaction[3 * tet[index / 3] as usize + index % 3] += value;
+        }
+    }
+    assert_contact_equilibrium(
+        mesh,
+        supports,
+        loads,
+        displacement,
+        &reaction,
+        &result.contact.projectors,
+    );
+}
+
+fn beam_case() -> (Mesh, Supports, Vec<Load>) {
+    let mesh = beam_on_pads(10, 10.0, [20.0, 30.0]);
+    let supports = Supports {
+        rests_on_faces: vec![2],
+        lift_faces: vec![10, 11, 12],
+        fixed_points: vec![[0.0, 0.5 * B, 0.5 * H]],
+        ..Supports::default()
+    };
+    let loads = vec![Load::Force {
+        faces: vec![20],
+        f: [0.0, 0.0, -100.0],
+    }];
+    (mesh, supports, loads)
+}
+
+fn block_case(counts: [usize; 3]) -> (Mesh, Supports, Vec<Load>) {
+    let mesh = block_between_walls([40.0, 20.0, 20.0], counts);
+    let supports = Supports {
+        rests_on_faces: vec![2, 4],
+        lift_faces: vec![10, 11],
+        ..Supports::default()
+    };
+    let loads = vec![Load::Force {
+        faces: vec![20],
+        f: [100.0, 100.0, -30.0],
+    }];
+    (mesh, supports, loads)
+}
+
+fn plate_case() -> (Mesh, Supports, Vec<Load>) {
+    let mesh = plate_with_pin_holes(20.0, 5.0, 4.0, [8, 1, 1]);
+    let supports = Supports {
+        rests_on_faces: vec![4],
+        lift_faces: vec![10, 11, 12, 13],
+        ..Supports::default()
+    };
+    let loads = vec![Load::Force {
+        faces: vec![20],
+        f: [100.0, 50.0, 0.0],
+    }];
+    (mesh, supports, loads)
+}
+
+fn l_case() -> (Mesh, Supports, Vec<Load>) {
+    let mesh = l_part(20.0, 10.0, 10.0, [2, 1, 2]);
+    let supports = Supports {
+        rests_on_faces: vec![2],
+        lift_faces: vec![10, 11],
+        ..Supports::default()
+    };
+    let loads = vec![Load::Force {
+        faces: vec![20],
+        f: [-100.0, 0.0, -100.0],
+    }];
+    (mesh, supports, loads)
+}
+
+#[test]
+fn beam_on_three_lift_pads_linear() {
+    let (mesh, supports, loads) = beam_case();
+    check_linear(&mesh, &supports, &loads);
+}
+
+#[test]
+fn beam_on_three_lift_pads_large_rotation() {
+    let (mesh, supports, loads) = beam_case();
+    check_large_rotation(&mesh, &supports, &loads);
+}
+
+#[test]
+fn block_between_two_lift_walls_linear() {
+    let (mesh, supports, loads) = block_case([3, 8, 8]);
+    check_linear(&mesh, &supports, &loads);
+}
+
+#[test]
+fn block_between_two_lift_walls_large_rotation() {
+    let (mesh, supports, loads) = block_case([2, 4, 4]);
+    check_large_rotation(&mesh, &supports, &loads);
+}
+
+#[test]
+fn plate_on_two_pins_linear() {
+    let (mesh, supports, loads) = plate_case();
+    check_linear(&mesh, &supports, &loads);
+}
+
+#[test]
+fn plate_on_two_pins_large_rotation() {
+    let (mesh, supports, loads) = plate_case();
+    check_large_rotation(&mesh, &supports, &loads);
+}
+
+#[test]
+fn l_part_on_two_lift_walls_linear() {
+    let (mesh, supports, loads) = l_case();
+    check_linear(&mesh, &supports, &loads);
+}
+
+#[test]
+fn l_part_on_two_lift_walls_large_rotation() {
+    let (mesh, supports, loads) = l_case();
+    check_large_rotation(&mesh, &supports, &loads);
 }
