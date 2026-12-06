@@ -1,11 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import {
-  cancelSolve,
-  loadStl,
-  meshPart,
-  restoreMesh,
-  simplifyPart,
-  solvePart,
+  createCore,
   type GeneratedMesh,
   type SolveInput,
   type StoredMesh,
@@ -46,6 +41,8 @@ class FakeWorker {
   terminate() {}
 }
 vi.stubGlobal('Worker', FakeWorker)
+
+const { cancelSolve, loadStl, meshPart, restoreMesh, simplifyPart, solvePart } = createCore()
 
 async function solveInNewWorker() {
   cancelSolve()

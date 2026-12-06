@@ -1,16 +1,7 @@
 import { defineStore } from 'pinia'
-import { computed, markRaw, reactive, ref, toRaw, watch } from 'vue'
+import { computed, markRaw, onScopeDispose, reactive, ref, toRaw, watch } from 'vue'
 import {
-  cancelBuckling,
-  cancelSimplify,
-  cancelSolve,
-  checkBuckling as checkBucklingPart,
-  loadStl,
-  meshPart,
-  refinePart,
-  restoreMesh,
-  simplifyPart,
-  solvePart,
+  createCore,
   type BucklingData,
   type GeneratedMesh,
   type MeshConstraints,
@@ -916,6 +907,20 @@ function makeSolveInput(
 }
 
 export const useProjectStore = defineStore('project', () => {
+  const {
+    cancelBuckling,
+    cancelSimplify,
+    cancelSolve,
+    checkBuckling: checkBucklingPart,
+    dispose,
+    loadStl,
+    meshPart,
+    refinePart,
+    restoreMesh,
+    simplifyPart,
+    solvePart,
+  } = createCore()
+  onScopeDispose(dispose)
   const step = ref(0)
 
   const part = ref<{

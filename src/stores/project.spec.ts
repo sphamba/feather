@@ -67,8 +67,8 @@ const core = vi.hoisted(() => ({
 
 vi.mock('@/dialog', () => ({ askConfirm: core.askConfirm }))
 
-vi.mock('@/core', () => {
-  return {
+vi.mock('@/core', () => ({
+  createCore: () => ({
     loadStl: core.loadStl,
     meshPart: core.meshPart,
     refinePart: core.refinePart,
@@ -79,8 +79,9 @@ vi.mock('@/core', () => {
     cancelBuckling: core.cancelBuckling,
     cancelSimplify: core.cancelSimplify,
     restoreMesh: vi.fn<() => Promise<void>>(async () => {}),
-  }
-})
+    dispose: () => {},
+  }),
+}))
 
 beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg.wasm') }))
 beforeEach(() => {

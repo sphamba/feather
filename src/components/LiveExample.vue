@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { openExample } from '@/files'
 import { openStudyId, setOpenStudyId } from '@/storage'
 import { useProjectStore } from '@/stores/project'
@@ -18,6 +18,8 @@ watch(
     p.slice.axis = 'y'
   },
 )
+
+onBeforeUnmount(p.$dispose)
 
 onMounted(async () => {
   const open = openStudyId()

@@ -12,7 +12,7 @@
 | `crates/core/pkg/`   | Generated WebAssembly package (not in Git) |
 | `.github/workflows/` | CI and deployment                          |
 
-The application imports the WebAssembly package with the `@wasm` alias. The Web Worker `src/core.worker.ts` loads the module. `src/core.ts` sends the requests to the worker.
+The application imports the WebAssembly package with the `@wasm` alias. The Web Worker `src/core.worker.ts` loads the module. Each project store has its own worker, which starts at the first request. `src/core.ts` sends the requests to the worker.
 
 ## Toolchain
 

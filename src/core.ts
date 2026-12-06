@@ -101,28 +101,20 @@ type Request =
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
 
-const pending = new Map<number, Pending>()
-let worker: Worker | undefined
-let loadedWorker: Worker | undefined
-let retainedBytes: Uint8Array | undefined
-let retainedPart: StoredPart | undefined
-let retainedSize = 0
-let retainedMesh: GeneratedMesh | StoredMesh | undefined
-let nextId = 0
-
 function cancelledError() {
   const error = new Error('The operation was cancelled.')
   error.name = 'AbortError'
   return error
 }
 
-function rejectPending(error: Error, source?: Worker) {
-  for (const [id, p] of pending) {
-    if (source && p.worker !== source) continue
-    pending.delete(id)
-    p.reject(error)
-  }
+function arrayBuffers(value: object) {
+  const buffers = new Set<ArrayBuffer>()
+  for (const item of Object.values(value))
+    if (ArrayBuffer.isView(item)) buffers.add(item.buffer as ArrayBuffer)
+  return [...buffers]
 }
+
+const instances = new Set<() => void>()
 
 export function coreCount() {
   const max = navigator.hardwareConcurrency || 1
@@ -133,204 +125,237 @@ export function coreCount() {
 /** The thread pool starts once per module instance, so a new count needs a new worker. */
 export function setCores(cores: number) {
   setStoredCores(cores)
-  stop()
+  for (const stop of instances) stop()
 }
 
-function start() {
-  const w = new Worker(new URL('./core.worker.ts', import.meta.url), {
-    type: 'module',
-    name: String(coreCount()),
-  })
-  w.addEventListener('message', ({ data }: MessageEvent<Response & { id: number }>) => {
-    const p = pending.get(data.id)
-    if (data.progress) {
-      p?.onProgress?.(data.progress)
-      return
-    }
-    pending.delete(data.id)
-    if (data.error) p?.reject(new Error(data.error))
-    else p?.resolve(data)
-  })
-  w.addEventListener('error', (e) => {
-    if (worker === w) worker = undefined
-    if (loadedWorker === w) loadedWorker = undefined
-    rejectPending(new Error(e.message || 'The core did not start'), w)
-  })
-  return w
-}
+/** Each app gets its own core, so two apps on one page do not share the loaded part. */
+export function createCore() {
+  const pending = new Map<number, Pending>()
+  let worker: Worker | undefined
+  let loadedWorker: Worker | undefined
+  let retainedBytes: Uint8Array | undefined
+  let retainedPart: StoredPart | undefined
+  let retainedSize = 0
+  let retainedMesh: GeneratedMesh | StoredMesh | undefined
+  let nextId = 0
 
-function send(
-  target: Worker,
-  message: Request,
-  transfer: Transferable[] = [],
-  onProgress?: (progress: Progress) => void,
-): Promise<Response> {
-  const id = nextId++
-  return new Promise((resolve, reject) => {
-    pending.set(id, {
-      worker: target,
-      resolve,
-      reject,
-      onProgress,
-      sharedStop: message.type === 'solve' ? message.sharedStop : undefined,
-    })
-    try {
-      target.postMessage({ ...message, id }, transfer)
-    } catch (error) {
+  function rejectPending(error: Error, source?: Worker) {
+    for (const [id, p] of pending) {
+      if (source && p.worker !== source) continue
       pending.delete(id)
-      reject(error instanceof Error ? error : new Error(String(error)))
-    }
-  })
-}
-
-async function loaded() {
-  const target = (worker ??= start())
-  if (loadedWorker === target) return target
-  if (!retainedBytes) throw new Error('Import a part first.')
-  const bytes = retainedBytes.slice()
-  const response = await send(target, { type: 'load', bytes, part: retainedPart }, [
-    bytes.buffer as ArrayBuffer,
-  ])
-  if (!response.mesh) throw new Error(response.error ?? 'The core did not return the part.')
-  if (retainedSize) await send(target, { type: 'simplify', size: retainedSize })
-  if (retainedMesh) await send(target, { type: 'restoreMesh', mesh: storedMesh(retainedMesh) })
-  if (worker !== target) throw cancelledError()
-  loadedWorker = target
-  return target
-}
-
-async function request(
-  message: Exclude<Request, { type: 'load' }>,
-  transfer: Transferable[] = [],
-  onProgress?: (progress: Progress) => void,
-): Promise<Response> {
-  const target = await loaded()
-  if (worker !== target) throw cancelledError()
-  return send(target, message, transfer, onProgress)
-}
-
-function arrayBuffers(value: object) {
-  const buffers = new Set<ArrayBuffer>()
-  for (const item of Object.values(value))
-    if (ArrayBuffer.isView(item)) buffers.add(item.buffer as ArrayBuffer)
-  return [...buffers]
-}
-
-/** With `part`, the core uses this processed part and does not detect faces again. */
-export async function loadStl(bytes: Uint8Array, part?: StoredPart): Promise<PartMesh> {
-  const retained = bytes.slice()
-  const target = (worker ??= start())
-  const response = await send(target, { type: 'load', bytes, part }, [bytes.buffer as ArrayBuffer])
-  if (!response.mesh) throw new Error('The core did not return the part.')
-  if (worker !== target) throw cancelledError()
-  retainedBytes = retained
-  retainedPart = part
-  retainedSize = 0
-  retainedMesh = undefined
-  loadedWorker = target
-  return response.mesh
-}
-
-export async function simplifyPart(size: number): Promise<PartMesh> {
-  const response = await request({ type: 'simplify', size })
-  if (!response.mesh) throw new Error('The core did not return the part.')
-  retainedPart = undefined
-  retainedSize = size
-  retainedMesh = undefined
-  return response.mesh
-}
-
-export async function restoreMesh(mesh: StoredMesh): Promise<GeneratedMesh> {
-  const response = await request({ type: 'restoreMesh', mesh })
-  if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
-  retainedMesh = mesh
-  return response.volumeMesh
-}
-
-async function volumeMesh(
-  type: 'mesh' | 'refine',
-  onProgress: ((stage: string, pass: number) => void) | undefined,
-  wallThickness: number,
-  infill: number,
-  constraints?: MeshConstraints,
-  followCurvature = false,
-): Promise<GeneratedMesh> {
-  const { points, zones } = constraints ?? { points: new Float64Array(), zones: new Float64Array() }
-  const message = { type, wallThickness, infill, points, zones, followCurvature }
-  const response = await request(message, [], (progress) => {
-    if ('pass' in progress) onProgress?.(progress.stage, progress.pass)
-  })
-  if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
-  retainedMesh = response.volumeMesh
-  return response.volumeMesh
-}
-
-export const meshPart = (
-  onProgress?: (stage: string, pass: number) => void,
-  wallThickness = 0,
-  infill = 1,
-  constraints?: MeshConstraints,
-  followCurvature?: boolean,
-) => volumeMesh('mesh', onProgress, wallThickness, infill, constraints, followCurvature)
-export const refinePart = (
-  onProgress?: (stage: string, pass: number) => void,
-  wallThickness = 0,
-  infill = 1,
-  constraints?: MeshConstraints,
-  followCurvature?: boolean,
-) => volumeMesh('refine', onProgress, wallThickness, infill, constraints, followCurvature)
-
-export async function solvePart(
-  input: SolveInput,
-  onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
-): Promise<SolutionData> {
-  const sharedStop =
-    (input.largeRotation || input.largeStrain || input.plasticity) &&
-    globalThis.crossOriginIsolated &&
-    typeof SharedArrayBuffer !== 'undefined'
-      ? new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
-      : undefined
-  const response = await request(
-    { type: 'solve', ...input, sharedStop },
-    arrayBuffers(input),
-    (progress) => {
-      if ('iteration' in progress)
-        onProgress?.(progress.stage, progress.iteration, progress.residual, progress.p)
-    },
-  )
-  if (!response.solution) throw new Error('The core did not return a solution.')
-  return response.solution
-}
-
-export async function checkBuckling(
-  modes: number,
-  onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
-): Promise<BucklingData> {
-  const response = await request({ type: 'checkBuckling', modes }, [], (progress) => {
-    if ('iteration' in progress)
-      onProgress?.(progress.stage, progress.iteration, progress.residual, progress.p)
-  })
-  if (!response.buckling) throw new Error('The core did not return a buckling result.')
-  return response.buckling
-}
-
-export function cancelSolve() {
-  for (const p of pending.values()) {
-    if (p.sharedStop) {
-      Atomics.store(p.sharedStop, 0, 1)
-      return
+      p.reject(error)
     }
   }
-  stop()
-}
 
-function stop() {
-  const target = worker
-  worker = undefined
-  loadedWorker = undefined
-  target?.terminate()
-  rejectPending(cancelledError())
-}
+  function start() {
+    const w = new Worker(new URL('./core.worker.ts', import.meta.url), {
+      type: 'module',
+      name: String(coreCount()),
+    })
+    w.addEventListener('message', ({ data }: MessageEvent<Response & { id: number }>) => {
+      const p = pending.get(data.id)
+      if (data.progress) {
+        p?.onProgress?.(data.progress)
+        return
+      }
+      pending.delete(data.id)
+      if (data.error) p?.reject(new Error(data.error))
+      else p?.resolve(data)
+    })
+    w.addEventListener('error', (e) => {
+      if (worker === w) worker = undefined
+      if (loadedWorker === w) loadedWorker = undefined
+      rejectPending(new Error(e.message || 'The core did not start'), w)
+    })
+    return w
+  }
 
-export const cancelBuckling = cancelSolve
-export const cancelSimplify = cancelSolve
+  function send(
+    target: Worker,
+    message: Request,
+    transfer: Transferable[] = [],
+    onProgress?: (progress: Progress) => void,
+  ): Promise<Response> {
+    const id = nextId++
+    return new Promise((resolve, reject) => {
+      pending.set(id, {
+        worker: target,
+        resolve,
+        reject,
+        onProgress,
+        sharedStop: message.type === 'solve' ? message.sharedStop : undefined,
+      })
+      try {
+        target.postMessage({ ...message, id }, transfer)
+      } catch (error) {
+        pending.delete(id)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+  }
+
+  async function loaded() {
+    const target = (worker ??= start())
+    if (loadedWorker === target) return target
+    if (!retainedBytes) throw new Error('Import a part first.')
+    const bytes = retainedBytes.slice()
+    const response = await send(target, { type: 'load', bytes, part: retainedPart }, [
+      bytes.buffer as ArrayBuffer,
+    ])
+    if (!response.mesh) throw new Error(response.error ?? 'The core did not return the part.')
+    if (retainedSize) await send(target, { type: 'simplify', size: retainedSize })
+    if (retainedMesh) await send(target, { type: 'restoreMesh', mesh: storedMesh(retainedMesh) })
+    if (worker !== target) throw cancelledError()
+    loadedWorker = target
+    return target
+  }
+
+  async function request(
+    message: Exclude<Request, { type: 'load' }>,
+    transfer: Transferable[] = [],
+    onProgress?: (progress: Progress) => void,
+  ): Promise<Response> {
+    const target = await loaded()
+    if (worker !== target) throw cancelledError()
+    return send(target, message, transfer, onProgress)
+  }
+
+  /** With `part`, the core uses this processed part and does not detect faces again. */
+  async function loadStl(bytes: Uint8Array, part?: StoredPart): Promise<PartMesh> {
+    const retained = bytes.slice()
+    const target = (worker ??= start())
+    const response = await send(target, { type: 'load', bytes, part }, [
+      bytes.buffer as ArrayBuffer,
+    ])
+    if (!response.mesh) throw new Error('The core did not return the part.')
+    if (worker !== target) throw cancelledError()
+    retainedBytes = retained
+    retainedPart = part
+    retainedSize = 0
+    retainedMesh = undefined
+    loadedWorker = target
+    return response.mesh
+  }
+
+  async function simplifyPart(size: number): Promise<PartMesh> {
+    const response = await request({ type: 'simplify', size })
+    if (!response.mesh) throw new Error('The core did not return the part.')
+    retainedPart = undefined
+    retainedSize = size
+    retainedMesh = undefined
+    return response.mesh
+  }
+
+  async function restoreMesh(mesh: StoredMesh): Promise<GeneratedMesh> {
+    const response = await request({ type: 'restoreMesh', mesh })
+    if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
+    retainedMesh = mesh
+    return response.volumeMesh
+  }
+
+  async function volumeMesh(
+    type: 'mesh' | 'refine',
+    onProgress: ((stage: string, pass: number) => void) | undefined,
+    wallThickness: number,
+    infill: number,
+    constraints?: MeshConstraints,
+    followCurvature = false,
+  ): Promise<GeneratedMesh> {
+    const { points, zones } = constraints ?? {
+      points: new Float64Array(),
+      zones: new Float64Array(),
+    }
+    const message = { type, wallThickness, infill, points, zones, followCurvature }
+    const response = await request(message, [], (progress) => {
+      if ('pass' in progress) onProgress?.(progress.stage, progress.pass)
+    })
+    if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
+    retainedMesh = response.volumeMesh
+    return response.volumeMesh
+  }
+
+  const meshPart = (
+    onProgress?: (stage: string, pass: number) => void,
+    wallThickness = 0,
+    infill = 1,
+    constraints?: MeshConstraints,
+    followCurvature?: boolean,
+  ) => volumeMesh('mesh', onProgress, wallThickness, infill, constraints, followCurvature)
+  const refinePart = (
+    onProgress?: (stage: string, pass: number) => void,
+    wallThickness = 0,
+    infill = 1,
+    constraints?: MeshConstraints,
+    followCurvature?: boolean,
+  ) => volumeMesh('refine', onProgress, wallThickness, infill, constraints, followCurvature)
+
+  async function solvePart(
+    input: SolveInput,
+    onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
+  ): Promise<SolutionData> {
+    const sharedStop =
+      (input.largeRotation || input.largeStrain || input.plasticity) &&
+      globalThis.crossOriginIsolated &&
+      typeof SharedArrayBuffer !== 'undefined'
+        ? new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+        : undefined
+    const response = await request(
+      { type: 'solve', ...input, sharedStop },
+      arrayBuffers(input),
+      (progress) => {
+        if ('iteration' in progress)
+          onProgress?.(progress.stage, progress.iteration, progress.residual, progress.p)
+      },
+    )
+    if (!response.solution) throw new Error('The core did not return a solution.')
+    return response.solution
+  }
+
+  async function checkBuckling(
+    modes: number,
+    onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
+  ): Promise<BucklingData> {
+    const response = await request({ type: 'checkBuckling', modes }, [], (progress) => {
+      if ('iteration' in progress)
+        onProgress?.(progress.stage, progress.iteration, progress.residual, progress.p)
+    })
+    if (!response.buckling) throw new Error('The core did not return a buckling result.')
+    return response.buckling
+  }
+
+  function cancelSolve() {
+    for (const p of pending.values()) {
+      if (p.sharedStop) {
+        Atomics.store(p.sharedStop, 0, 1)
+        return
+      }
+    }
+    stop()
+  }
+
+  function stop() {
+    const target = worker
+    worker = undefined
+    loadedWorker = undefined
+    target?.terminate()
+    rejectPending(cancelledError())
+  }
+
+  instances.add(stop)
+  return {
+    loadStl,
+    simplifyPart,
+    restoreMesh,
+    meshPart,
+    refinePart,
+    solvePart,
+    checkBuckling,
+    cancelSolve,
+    cancelBuckling: cancelSolve,
+    cancelSimplify: cancelSolve,
+    dispose() {
+      instances.delete(stop)
+      stop()
+    },
+  }
+}

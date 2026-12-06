@@ -14,7 +14,7 @@ import { dataArray } from './vtu'
 import schema from '../docs/fea-format-specification/study.schema.json'
 import { validateStudy } from '../docs/fea-format-specification/validate.js'
 
-type Core = typeof import('./core')
+type Core = ReturnType<typeof import('./core').createCore>
 
 const core = vi.hoisted(() => ({
   part: undefined as Part | undefined,
@@ -72,7 +72,7 @@ vi.mock('@/storage', () => ({
 vi.mock('@/core', async () => {
   const wasm = await import('@wasm')
   const mesh = await import('./mesh')
-  return {
+  const api = {
     loadStl: vi.fn<Core['loadStl']>(async (bytes: Uint8Array, stored?: StoredPart) => {
       const part = wasm.load_stl(bytes)
       const surface = stored ? mesh.restorePart(part, stored) : mesh.toMesh(part, false)
@@ -136,10 +136,12 @@ vi.mock('@/core', async () => {
     cancelSolve: vi.fn<Core['cancelSolve']>(),
     cancelBuckling: vi.fn<Core['cancelBuckling']>(),
     cancelSimplify: vi.fn<Core['cancelSimplify']>(),
+    dispose: vi.fn<Core['dispose']>(),
   }
+  return { createCore: () => api }
 })
 
-const mocked = vi.mocked(await import('./core'))
+const mocked = vi.mocked((await import('./core')).createCore())
 const storage = vi.mocked(await import('./storage'))
 
 beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg.wasm') }))
