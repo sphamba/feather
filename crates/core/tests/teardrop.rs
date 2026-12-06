@@ -14,8 +14,29 @@ use feather_core::mesh::tet10::{Tet10Mesh, tet10};
 use feather_core::mesh::{Lock, Params, Point, TetMesh, boundary_triangles, mesh};
 use feather_core::stl::parse;
 
+/// The import gives 2 planes their own faces. Joined again to their tangent curved faces, the
+/// faces touch themselves at a sharp edge.
 fn geometry() -> Geometry {
-    Geometry::from_mesh(parse(include_bytes!("../../../assets/teardrop.stl")).unwrap())
+    let split = Geometry::from_mesh(parse(include_bytes!("../../../assets/teardrop.stl")).unwrap());
+    let mut face = split.triangle_face.clone();
+    let unit = |t: u32| {
+        let n =
+            point_normal(split.mesh.triangles[t as usize].map(|v| split.mesh.vertices[v as usize]));
+        n.map(|c| c / n.iter().map(|c| c * c).sum::<f64>().sqrt())
+    };
+    for triangles in stl_edges(&split).values() {
+        let &[a, b] = &triangles[..] else { continue };
+        let (fa, fb) = (face[a as usize], face[b as usize]);
+        if fa != fb
+            && (0..3).map(|i| unit(a)[i] * unit(b)[i]).sum::<f64>()
+                >= FACE_ANGLE_DEG.to_radians().cos()
+        {
+            face.iter_mut()
+                .filter(|f| **f == fa.max(fb))
+                .for_each(|f| *f = fa.min(fb));
+        }
+    }
+    Geometry::from_faces(split.mesh, face)
 }
 
 fn point_normal(points: [Point; 3]) -> Point {
@@ -56,6 +77,11 @@ fn polyline_length(geometry: &Geometry, edge: usize) -> f64 {
 
 #[test]
 fn geometry_contains_sharp_edges_inside_faces() {
+    let split = Geometry::from_mesh(parse(include_bytes!("../../../assets/teardrop.stl")).unwrap());
+    assert_eq!(
+        (split.faces.len(), split.edges.len(), split.vertices.len()),
+        (5, 8, 5)
+    );
     let geometry = geometry();
     assert_eq!(geometry.mesh.triangles.len(), 174);
     assert_eq!(

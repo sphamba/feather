@@ -1,6 +1,17 @@
 # Sharp edges inside one face
 
-A face is a set of STL triangles that touch with a normal angle below `FACE_ANGLE_DEG` (section 10.1 of `PLAN.md`). A curved face can go around and touch itself at a sharp edge (the side of `assets/teardrop.stl`). A sharp edge can also stop inside a face at a free end (the top of `assets/teardrop.stl`). Both sides of these edges are on the same face. `Geometry::from_mesh` finds an edge only between two different faces, so it does not find them.
+A face is a set of STL triangles that touch with a normal angle below `FACE_ANGLE_DEG` (section 10.1 of `PLAN.md`), divided into planes and curved faces (see "Planes and curved faces"). A curved face can go around and touch itself at a sharp edge. A sharp edge can also stop inside a face at a free end. Both sides of these edges are on the same face. `Geometry::from_mesh` finds an edge only between two different faces, so it does not find them. The teardrop tests join the planes of `assets/teardrop.stl` to their curved faces, which gives the two edges of this type (the side edge and the top edge with its free end).
+
+## Planes and curved faces
+
+`Geometry::from_mesh` divides each group of triangles that touch with a normal angle below `FACE_ANGLE_DEG` into planes and curved faces:
+
+1. A flat region grows over the STL edges of the group from a seed triangle. A triangle joins if its normal is within `FLAT_ANGLE_DEG` (1°) of the area-weighted mean normal of the region. Thus a slow turn on a large radius does not join a plane.
+2. The width of a flat region is `2 A / L` (`A` = area, `L` = boundary length). It is the width of a long strip and half the side of a square. It does not change with the scale of the part.
+3. A flat region is a plane if the group has 1 or 2 flat regions, or if its width is more than `PLANE_WIDTH_RATIO` (5) times the lower median width of the other flat regions of the group. Each plane is one face. The facets of a curve from a CAD export can differ in width by up to 4 times, so the ratio is more than 4.
+4. The other flat regions (the facets of a curve) that touch at a normal angle below `FACE_ANGLE_DEG` are one curved face.
+
+Thus two planes with a tangent fillet are 3 faces, and two planes at a crease below 30° are 2 faces. A cylinder side or a sphere stays one face. Two curved faces that touch tangentially stay one face. The edge between a plane and its fillet is a feature edge like the others. `FACE_ANGLE_DEG` and `EDGE_ANGLE_DEG` have a margin of 1e-6°, so an angle of exactly 30° (a 3-segment fillet on a right angle) stays in the face. A saved study keeps its face ids (`part.vtp`), so only a new import uses this rule.
 
 | `teardrop.stl`             | Now      | After this task                         |
 | -------------------------- | -------- | --------------------------------------- |

@@ -98,24 +98,28 @@ fn stl_volume(mesh: &Mesh) -> f64 {
 #[test]
 fn small_fillet_stays_coarse_and_large_cylinder_keeps_the_volume() {
     // 50 mm box with a 0.5 mm fillet at (0, 50) and a half cylinder of radius 25 on the side x = 50.
-    let mut profile = vec![[0.0, 0.0]];
-    profile.extend(arc([50.0, 25.0], 25.0, -FRAC_PI_2, FRAC_PI_2, 48));
-    profile.extend(arc([0.5, 49.5], 0.5, FRAC_PI_2, PI, 8));
-    let stl = extrude(&[profile], 20.0);
+    let box_with = |corner: Vec<[f64; 2]>| {
+        let mut profile = vec![[0.0, 0.0]];
+        profile.extend(arc([50.0, 25.0], 25.0, -FRAC_PI_2, FRAC_PI_2, 48));
+        profile.extend(corner);
+        extrude(&[profile], 20.0)
+    };
+    let stl = box_with(arc([0.5, 49.5], 0.5, FRAC_PI_2, PI, 8));
     let reference = stl_volume(&stl);
     let geometry = Geometry::from_mesh(stl);
+    let chamfered = Geometry::from_mesh(box_with(vec![[0.5, 50.0], [0.0, 49.5]]));
     let near = |nodes: &[[f64; 3]], x: f64, y: f64| {
         nodes
             .iter()
             .filter(|p| (p[0] - x).hypot(p[1] - y) < 2.0)
             .count()
     };
-    let run = |follow_curvature| {
+    let run = |geometry: &Geometry, follow_curvature| {
         let params = Params {
             follow_curvature,
             ..Params::default()
         };
-        let m = mesh(&geometry, &params, None, &mut |_, _| {}).unwrap();
+        let m = mesh(geometry, &params, None, &mut |_, _| {}).unwrap();
         let v: f64 = m
             .tets
             .iter()
@@ -127,13 +131,15 @@ fn small_fillet_stays_coarse_and_large_cylinder_keeps_the_volume() {
             m.nodes.len(),
             100.0 * (v - reference).abs() / reference
         );
-        (fillet, corner, (v - reference).abs() / reference)
+        (fillet, (v - reference).abs() / reference)
     };
-    let (fillet, corner, error) = run(false);
-    let (fine_fillet, _, _) = run(true);
+    let (fillet, error) = run(&geometry, false);
+    let (chamfer, _) = run(&chamfered, false);
+    let (fine_fillet, _) = run(&geometry, true);
+    // The fillet is a face between two planes, so it meshes like a chamfer of the same width.
     assert!(
-        fillet <= 4 * corner,
-        "{fillet} nodes at the fillet, {corner} at a sharp corner"
+        fillet <= 2 * chamfer,
+        "{fillet} nodes at the fillet, {chamfer} at a chamfer"
     );
     assert!(error <= SAG_VOLUME, "volume error {error}");
     assert!(

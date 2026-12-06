@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::{Edge, Geometry, cross, dot, edge_triangles, sub, triangle_normals, unit};
+use super::{Edge, Geometry, cross, dot, edge_triangles, sub, unit};
 use crate::stl::Mesh;
 
 fn norm(a: [f64; 3]) -> f64 {
@@ -650,108 +650,6 @@ fn thin(mesh: &Mesh, boundary: &BTreeMap<u32, Vec<(u32, u32)>>, size: f64) -> bo
         })
 }
 
-/// Splits each face that has thin flat regions and flat regions wider than `size` into its flat
-/// regions, and joins its adjacent thin regions, so that a tangent fillet becomes one label
-/// between the flat parts. Returns a label per triangle and whether each label is a thin strip.
-fn strip_labels(
-    geometry: &Geometry,
-    edges: &BTreeMap<(u32, u32), Vec<u32>>,
-    size: f64,
-) -> (Vec<u32>, Vec<bool>) {
-    let mesh = &geometry.mesh;
-    let face = &geometry.triangle_face;
-    let normals = triangle_normals(&mesh.vertices, &mesh.triangles);
-    let flat = 1f64.to_radians().cos();
-    let mut region = vec![u32::MAX; mesh.triangles.len()];
-    let mut count = 0;
-    for seed in 0..region.len() {
-        if region[seed] != u32::MAX {
-            continue;
-        }
-        region[seed] = count;
-        let mut stack = vec![seed];
-        while let Some(t) = stack.pop() {
-            let tri = mesh.triangles[t];
-            for k in 0..3 {
-                for &s in &edges[&key(tri[k], tri[(k + 1) % 3])] {
-                    let s = s as usize;
-                    if region[s] == u32::MAX
-                        && face[s] == face[seed]
-                        && dot(normals[s], normals[seed]) >= flat
-                    {
-                        region[s] = count;
-                        stack.push(s);
-                    }
-                }
-            }
-        }
-        count += 1;
-    }
-    let region_boundaries = boundaries(edges, &region, count as usize);
-    let mut regions = vec![BTreeSet::new(); geometry.faces.len()];
-    for (t, &r) in region.iter().enumerate() {
-        regions[face[t] as usize].insert(r);
-    }
-    let region_thin: Vec<bool> = region_boundaries
-        .iter()
-        .map(|b| thin(mesh, b, size))
-        .collect();
-    let split: Vec<bool> = regions
-        .iter()
-        .map(|r| {
-            r.iter()
-                .map(|&r| region_thin[r as usize])
-                .collect::<BTreeSet<_>>()
-                .len()
-                == 2
-        })
-        .collect();
-    let mut parent: Vec<u32> = (0..count).collect();
-    for triangles in edges.values() {
-        if let &[s, t] = &triangles[..] {
-            let (l, m) = (region[s as usize], region[t as usize]);
-            if face[s as usize] == face[t as usize]
-                && region_thin[l as usize]
-                && region_thin[m as usize]
-            {
-                merge(&mut parent, l, m);
-            }
-        }
-    }
-    let labels: Vec<u32> = (0..region.len())
-        .map(|t| {
-            if split[face[t] as usize] {
-                root(&mut parent, region[t])
-            } else {
-                count + face[t]
-            }
-        })
-        .collect();
-    let mut sides = BTreeMap::<u32, Vec<[f64; 3]>>::new();
-    for triangles in edges.values() {
-        if let &[s, t] = &triangles[..] {
-            let (s, t) = (s as usize, t as usize);
-            if face[s] == face[t] && labels[s] != labels[t] {
-                sides.entry(labels[s]).or_default().push(normals[t]);
-                sides.entry(labels[t]).or_default().push(normals[s]);
-            }
-        }
-    }
-    let turn = 30f64.to_radians().cos();
-    let thin = boundaries(edges, &labels, (count as usize) + geometry.faces.len())
-        .iter()
-        .zip(0..)
-        .map(|(b, l)| {
-            thin(mesh, b, size)
-                && (l >= count
-                    || sides
-                        .get(&l)
-                        .is_some_and(|n| n.iter().any(|&a| n.iter().any(|&b| dot(a, b) < turn))))
-        })
-        .collect();
-    (labels, thin)
-}
-
 /// Moves the vertices of a thin strip to the planes of the faces around it, then removes the
 /// flat strip triangles. Returns false, with no change, if this is not possible.
 fn sharpen(
@@ -921,7 +819,11 @@ fn collapse_round(geometry: &Geometry, size: f64) -> Option<(Mesh, bool)> {
     let scale = diagonal(&mesh).max(1.0);
     let mut used = BTreeSet::new();
     let edges = edge_triangles(&mesh.triangles);
-    let (mut labels, thin) = strip_labels(geometry, &edges, size);
+    let mut labels = geometry.triangle_face.clone();
+    let thin: Vec<bool> = boundaries(&edges, &labels, geometry.faces.len())
+        .iter()
+        .map(|b| thin(&mesh, b, size))
+        .collect();
     let mut parent: Vec<u32> = (0..thin.len() as u32).collect();
     for triangles in edges.values() {
         if let &[s, t] = &triangles[..] {
@@ -941,29 +843,34 @@ fn collapse_round(geometry: &Geometry, size: f64) -> Option<(Mesh, bool)> {
         }
     }
     let mut strips = false;
+    let mut kept = BTreeSet::new();
     for triangles in components.values() {
         let around = touched(
             &incident,
             triangles.iter().flat_map(|&t| mesh.triangles[t as usize]),
         );
-        if used.is_disjoint(&around)
-            && sharpen(
-                &mut mesh,
-                &mut incident,
-                &mut labels,
-                triangles,
-                &thin,
-                scale,
-                size,
-            )
-        {
+        if !used.is_disjoint(&around) {
+            continue;
+        }
+        if sharpen(
+            &mut mesh,
+            &mut incident,
+            &mut labels,
+            triangles,
+            &thin,
+            scale,
+            size,
+        ) {
             used.extend(around);
             strips = true;
+        } else {
+            kept.extend(around);
         }
     }
     if strips {
         return Some((compact(mesh), true));
     }
+    let mut used = kept;
     let mut triangle_face = geometry.triangle_face.clone();
     let mut changed = false;
     let position = |mesh: &Mesh,

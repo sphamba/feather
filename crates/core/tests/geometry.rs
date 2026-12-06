@@ -150,12 +150,13 @@ fn assets_oriented() {
     }
 }
 
-fn cylinder_mesh(n: u32) -> Mesh {
-    let mut vertices = vec![[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
-    for i in 0..n {
-        let a = i as f64 * std::f64::consts::TAU / n as f64;
-        vertices.push([a.cos(), a.sin(), 0.0]);
-        vertices.push([a.cos(), a.sin(), 1.0]);
+/// Convex `profile` (counterclockwise in xy) extruded from z = 0 to z = `length`.
+fn prism(profile: &[[f64; 2]], length: f64) -> Mesh {
+    let n = profile.len() as u32;
+    let c = [0, 1].map(|k| profile.iter().map(|p| p[k]).sum::<f64>() / n as f64);
+    let mut vertices = vec![[c[0], c[1], 0.0], [c[0], c[1], length]];
+    for p in profile {
+        vertices.extend([[p[0], p[1], 0.0], [p[0], p[1], length]]);
     }
     let mut triangles = Vec::new();
     for i in 0..n {
@@ -167,6 +168,90 @@ fn cylinder_mesh(n: u32) -> Mesh {
         vertices,
         triangles,
     }
+}
+
+/// `segments` + 1 points from `from` to `to` degrees.
+fn arc(center: [f64; 2], radius: f64, from: f64, to: f64, segments: u32) -> Vec<[f64; 2]> {
+    (0..=segments)
+        .map(|i| {
+            let a = (from + (to - from) * i as f64 / segments as f64).to_radians();
+            [center[0] + radius * a.cos(), center[1] + radius * a.sin()]
+        })
+        .collect()
+}
+
+fn cylinder_mesh(n: u32) -> Mesh {
+    let mut profile = arc([0.0, 0.0], 1.0, 0.0, 360.0, n);
+    profile.pop();
+    prism(&profile, 1.0)
+}
+
+#[test]
+fn tangent_fillet_is_its_own_face() {
+    for segments in [3, 12] {
+        let mut profile = vec![[0.0, 0.0], [1.0, 0.0]];
+        profile.extend(arc([0.9, 0.9], 0.1, 0.0, 90.0, segments));
+        profile.push([0.0, 1.0]);
+        let g = Geometry::from_mesh(prism(&profile, 1.0));
+        assert_eq!(topology(&g), (7, 15, 10), "{segments} segments");
+        let fillet = g.triangle_face[4 * 2 + 2] as usize;
+        assert_eq!(g.faces[fillet].triangles.len(), 2 * segments as usize);
+    }
+}
+
+#[test]
+fn curved_surfaces_stay_one_face() {
+    for n in [16, 64] {
+        assert_eq!(topology(&Geometry::from_mesh(cylinder_mesh(n))), (3, 2, 0));
+    }
+    let (around, rings) = (32, 16);
+    let mut vertices = vec![[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]];
+    for k in 1..rings {
+        let polar = std::f64::consts::PI * k as f64 / rings as f64;
+        for i in 0..around {
+            let a = std::f64::consts::TAU * i as f64 / around as f64;
+            vertices.push([polar.sin() * a.cos(), polar.sin() * a.sin(), polar.cos()]);
+        }
+    }
+    let at = |k: u32, i: u32| 2 + (k - 1) * around + i % around;
+    let mut triangles = Vec::new();
+    for i in 0..around {
+        triangles.push([0, at(1, i), at(1, i + 1)]);
+        triangles.push([1, at(rings - 1, i + 1), at(rings - 1, i)]);
+        for k in 1..rings - 1 {
+            triangles.push([at(k, i), at(k + 1, i), at(k + 1, i + 1)]);
+            triangles.push([at(k, i), at(k + 1, i + 1), at(k, i + 1)]);
+        }
+    }
+    let sphere = Geometry::from_mesh(Mesh {
+        vertices,
+        triangles,
+    });
+    assert_eq!(topology(&sphere), (1, 0, 0));
+}
+
+#[test]
+fn planes_split_from_shallow_crease_and_large_radius() {
+    let crease = [
+        [0.0, 0.0],
+        [2.0, 0.0],
+        [2.0, 1.0],
+        [1.0, 1.0 + 5f64.to_radians().tan()],
+        [0.0, 1.0],
+    ];
+    assert_eq!(
+        topology(&Geometry::from_mesh(prism(&crease, 1.0))),
+        (7, 15, 10)
+    );
+    // Facets 0.5° apart on a radius of 5, tangent to a plane of width 2.
+    let plate = arc([2.0, -2.0], 5.0, 70.0, 90.0, 40);
+    let mut profile = vec![[0.0, 0.0], [plate[0][0], 0.0]];
+    profile.extend(plate);
+    profile.push([0.0, 3.0]);
+    assert_eq!(
+        topology(&Geometry::from_mesh(prism(&profile, 4.0))),
+        (7, 15, 10)
+    );
 }
 
 #[test]

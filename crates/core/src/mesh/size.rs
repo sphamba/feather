@@ -141,7 +141,8 @@ impl SizeField {
     /// The gap to an opposite wall does not change the size. It only sets `narrow_gap` and `gaps`.
     /// The first mesh and result-driven meshing both use twice the thickness.
     /// A layered mesh gives its wall thickness t as `wall`. Then the chord sag on curved regions is at
-    /// most t/8, so the size there is at most the wall size sqrt(R·t). Else `wall` is 0.
+    /// most t/8, so the size there is at most the wall size sqrt(R·t). A round with R < t is never
+    /// free and its size is at most R. Else `wall` is 0.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         geometry: &Geometry,
@@ -287,22 +288,27 @@ impl SizeField {
                 let area = area2(t as u32) / 2.0;
                 (budget, rest) = (budget - area * full[t], rest - area);
             }
-            let chord = if wall > 0.0 {
-                wall.min(8.0 * sag)
-            } else {
-                8.0 * sag
+            let chord = |t: usize| {
+                if wall > 0.0 {
+                    wall.min(8.0 * sag).min(curvature[t])
+                } else {
+                    8.0 * sag
+                }
             };
+            let free: Vec<bool> = (0..n)
+                .map(|t| full[t] <= sag && curvature[t] >= wall)
+                .collect();
             let limit = (0..n)
                 .map(|t| {
-                    if full[t] <= sag {
+                    if free[t] {
                         f64::INFINITY
                     } else {
-                        (curvature[t] * chord).sqrt().max(curvature[t] * k_curv)
+                        (curvature[t] * chord(t)).sqrt().max(curvature[t] * k_curv)
                     }
                 })
                 .collect();
             for t in 0..n {
-                if full[t] <= sag {
+                if free[t] {
                     curvature[t] = f64::INFINITY;
                 }
             }

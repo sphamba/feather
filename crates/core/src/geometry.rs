@@ -6,10 +6,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::stl::Mesh;
 
 /// Maximum angle between the normals of two adjacent triangles of the same face
-/// (30° between normals = 150° dihedral angle).
-pub const FACE_ANGLE_DEG: f64 = 30.0;
-/// Maximum turning angle between two consecutive segments of the same edge.
-pub const EDGE_ANGLE_DEG: f64 = 30.0;
+/// (30° between normals = 150° dihedral angle). The margin keeps an angle of exactly 30° (the
+/// segments of a 3-segment fillet on a right angle) in the face, independent of rounding errors.
+pub const FACE_ANGLE_DEG: f64 = 30.0 + 1e-6;
+/// Maximum turning angle between two consecutive segments of the same edge, with the same margin.
+pub const EDGE_ANGLE_DEG: f64 = 30.0 + 1e-6;
+/// Maximum angle between a triangle normal and the area-weighted mean normal of its flat region.
+pub const FLAT_ANGLE_DEG: f64 = 1.0;
+/// A flat region is a plane if its width is more than this times the median width of the other
+/// flat regions of its face group.
+pub const PLANE_WIDTH_RATIO: f64 = 5.0;
 
 #[derive(Clone)]
 pub struct Face {
@@ -244,6 +250,104 @@ pub fn render_surface(
     out
 }
 
+/// Splits each face group (`neighbours`: the adjacent triangles with a normal angle below
+/// `FACE_ANGLE_DEG`) into its planes and its curved faces (docs/seams.md). A flat region grows
+/// over the neighbours while the triangle normal is within `FLAT_ANGLE_DEG` of the
+/// area-weighted mean normal of the region. Its width is 2 × area / boundary length (the width of a
+/// long strip, half the side of a square). A region is a plane if the group has at most 2 regions
+/// or if its width is more than `PLANE_WIDTH_RATIO` times the lower median width of the other
+/// regions. The other regions that touch at an angle below `FACE_ANGLE_DEG` are one curved face.
+fn split_planes(
+    mesh: &Mesh,
+    edges: &BTreeMap<(u32, u32), Vec<u32>>,
+    normals: &[[f64; 3]],
+    neighbours: &[Vec<u32>],
+    group: &[u32],
+) -> Vec<u32> {
+    let p = |i: u32| mesh.vertices[i as usize];
+    let area_normal = |t: u32| {
+        let [a, b, c] = mesh.triangles[t as usize].map(p);
+        cross(sub(b, a), sub(c, a)).map(|x| x / 2.0)
+    };
+    let cos_flat = FLAT_ANGLE_DEG.to_radians().cos();
+    let mut region = vec![u32::MAX; group.len()];
+    let mut area = Vec::new();
+    for seed in 0..group.len() as u32 {
+        if region[seed as usize] != u32::MAX {
+            continue;
+        }
+        let id = area.len() as u32;
+        region[seed as usize] = id;
+        let mut sum = area_normal(seed);
+        let mut triangles = vec![seed];
+        let mut i = 0;
+        while i < triangles.len() {
+            for &n in &neighbours[triangles[i] as usize] {
+                if region[n as usize] == u32::MAX && dot(normals[n as usize], unit(sum)) >= cos_flat
+                {
+                    region[n as usize] = id;
+                    let a = area_normal(n);
+                    sum = [0, 1, 2].map(|k| sum[k] + a[k]);
+                    triangles.push(n);
+                }
+            }
+            i += 1;
+        }
+        area.push(
+            triangles
+                .iter()
+                .map(|&t| dot(area_normal(t), area_normal(t)).sqrt())
+                .sum::<f64>(),
+        );
+    }
+    let mut perimeter = vec![0.0; area.len()];
+    for (&(a, b), tris) in edges {
+        for &t in tris {
+            let r = region[t as usize];
+            if tris.len() != 2 || tris.iter().any(|&s| region[s as usize] != r) {
+                perimeter[r as usize] += dot(sub(p(a), p(b)), sub(p(a), p(b))).sqrt();
+            }
+        }
+    }
+    let width: Vec<f64> = (0..area.len())
+        .map(|r| 2.0 * area[r] / perimeter[r])
+        .collect();
+    let mut members: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    for (t, &r) in region.iter().enumerate() {
+        members.entry(group[t]).or_default().insert(r);
+    }
+    let mut plane = vec![false; area.len()];
+    for regions in members.values() {
+        for &r in regions {
+            let mut others: Vec<f64> = regions
+                .iter()
+                .filter(|&&o| o != r)
+                .map(|&o| width[o as usize])
+                .collect();
+            others.sort_by(f64::total_cmp);
+            plane[r as usize] = others.len() < 2
+                || width[r as usize] > PLANE_WIDTH_RATIO * others[(others.len() - 1) / 2];
+        }
+    }
+    let mut parent: Vec<u32> = (0..area.len() as u32).collect();
+    for (a, others) in neighbours.iter().enumerate() {
+        for &b in others {
+            let (l, m) = (region[a], region[b as usize]);
+            if !plane[l as usize] && !plane[m as usize] {
+                simplify::merge(&mut parent, l, m);
+            }
+        }
+    }
+    let mut dense = BTreeMap::new();
+    region
+        .iter()
+        .map(|&r| {
+            let next = dense.len() as u32;
+            *dense.entry(simplify::root(&mut parent, r)).or_insert(next)
+        })
+        .collect()
+}
+
 impl Geometry {
     pub fn from_mesh(mesh: Mesh) -> Self {
         let normals = triangle_normals(&mesh.vertices, &mesh.triangles);
@@ -280,6 +384,13 @@ impl Geometry {
                 i += 1;
             }
         }
+        let triangle_face = split_planes(
+            &mesh,
+            &edge_triangles,
+            &normals,
+            &neighbours,
+            &triangle_face,
+        );
         Self::from_faces(mesh, triangle_face)
     }
 
