@@ -48,6 +48,12 @@ export type Unit = keyof typeof UNITS
 export interface MaterialValues {
   E: number
   nu: number
+  /** Young's modulus across the layers. */
+  Ez: number
+  /** Poisson's ratio nu_zx: the contraction in the layer plane for a load across the layers. */
+  nuZ: number
+  /** Shear modulus of the planes that contain the print direction. */
+  Gxz: number
   density: number
   yield: number
   hardening: number
@@ -93,6 +99,9 @@ export const FILAMENTS = [
     note: 'Stiff and easy to print. It gets soft above 55 °C.',
     E: 2900,
     nu: 0.36,
+    Ez: 2500,
+    nuZ: 0.36,
+    Gxz: 920,
     density: 1240,
     yield: 45,
     hardening: 20,
@@ -108,6 +117,9 @@ export const FILAMENTS = [
     note: 'Tougher than PLA. Good layer adhesion.',
     E: 1600,
     nu: 0.38,
+    Ez: 1400,
+    nuZ: 0.38,
+    Gxz: 500,
     density: 1270,
     yield: 35,
     hardening: 20,
@@ -123,6 +135,9 @@ export const FILAMENTS = [
     note: 'Resists heat up to 90 °C. Can warp during the print.',
     E: 1900,
     nu: 0.35,
+    Ez: 1600,
+    nuZ: 0.32,
+    Gxz: 600,
     density: 1040,
     yield: 29,
     hardening: 50,
@@ -138,6 +153,9 @@ export const FILAMENTS = [
     note: 'Tough and flexible. Absorbs water from the air.',
     E: 1200,
     nu: 0.4,
+    Ez: 950,
+    nuZ: 0.4,
+    Gxz: 340,
     density: 1040,
     yield: 40,
     hardening: 150,
@@ -153,6 +171,9 @@ export const FILAMENTS = [
     note: 'Very strong and resists heat. Difficult to print.',
     E: 2000,
     nu: 0.37,
+    Ez: 1600,
+    nuZ: 0.33,
+    Gxz: 600,
     density: 1200,
     yield: 45,
     hardening: 200,
@@ -168,6 +189,9 @@ export const FILAMENTS = [
     note: 'Rubber-like. Deforms a lot before it breaks.',
     E: 30,
     nu: 0.49,
+    Ez: 24,
+    nuZ: 0.39,
+    Gxz: 10,
     density: 1220,
     yield: 6.75,
     hardening: 5,
@@ -925,6 +949,7 @@ function makeSolveInput(
   rotation: Rotation,
   unit: Unit,
   values: MaterialValues,
+  printDirection: number[] | null,
   selfWeight: boolean,
   wallThickness: number,
   infill: number,
@@ -1023,6 +1048,9 @@ function makeSolveInput(
     largeRotation: largeRotation || largeStrain,
     largeStrain,
     plasticity,
+    ...(printDirection && {
+      layered: new Float64Array([values.Ez, values.nuZ, values.Gxz, ...printDirection]),
+    }),
   }
 }
 
@@ -1062,6 +1090,7 @@ export const useProjectStore = defineStore('project', () => {
   const rotation = ref<Rotation>(identityRotation())
 
   const filament = ref('PLA')
+  const layered = ref(true)
   const active = reactive<MaterialValues>(valuesOf(FILAMENTS[0]!))
   const custom = reactive<MaterialValues>(valuesOf(FILAMENTS[0]!))
   const material = computed<MaterialValues>(() => ({ ...active }))
@@ -1605,9 +1634,14 @@ export const useProjectStore = defineStore('project', () => {
     printRotation.value = json.orientation.printRotation
     printFace.value = json.orientation.printFace
     const values = storedMaterial(json.material.preset, json.material.values)
-    Object.assign(custom, values)
+    const preset = FILAMENTS.find((item) => item.id === json.material.preset)
+    const transverse = preset
+      ? { Ez: preset.Ez, nuZ: preset.nuZ, Gxz: preset.Gxz }
+      : { Ez: values.E, nuZ: values.nu, Gxz: values.E / (2 * (1 + values.nu)) }
+    Object.assign(custom, transverse, values)
     filament.value = json.material.preset
-    Object.assign(active, values)
+    Object.assign(active, transverse, values)
+    layered.value = json.material.layered ?? false
     infill.value = json.print.infill
     walls.value = json.print.walls
     lineWidth.value = json.print.lineWidth
@@ -1667,7 +1701,7 @@ export const useProjectStore = defineStore('project', () => {
         printRotation: printRotation.value,
         printFace: printFace.value,
       },
-      material: { preset: filament.value, values: { ...active } },
+      material: { preset: filament.value, values: { ...active }, layered: layered.value },
       print: {
         infill: infill.value,
         walls: walls.value,
@@ -1931,6 +1965,7 @@ export const useProjectStore = defineStore('project', () => {
         rotation.value,
         unit.value,
         material.value,
+        layered.value ? printDirection.value : null,
         selfWeight.value,
         wallThickness.value,
         infill.value / 100,
@@ -2221,6 +2256,14 @@ export const useProjectStore = defineStore('project', () => {
   )
 
   watch(
+    printDirection,
+    () => {
+      if (layered.value && result.value) outdated.value = true
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
     [printDirection, strengthXY, strengthZ, shearZ, infill, () => active.infillExponent],
     () => {
       if (result.value)
@@ -2416,6 +2459,7 @@ export const useProjectStore = defineStore('project', () => {
       printFace,
       filament,
       active,
+      layered,
       infill,
       walls,
       lineWidth,
@@ -2446,6 +2490,7 @@ export const useProjectStore = defineStore('project', () => {
     unit,
     rotation,
     filament,
+    layered,
     material,
     editMaterial,
     printRotation,

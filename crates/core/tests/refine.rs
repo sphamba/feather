@@ -399,7 +399,7 @@ fn zz_cantilever_refinement_reduces_tip_error() {
     let fe = tet10(&linear, &geometry, &bvh);
     let (displacement, _) = solve_case(&geometry, &fe, fixed, loaded, [0.0, 0.0, -10.0]);
     let initial_tip = tip_displacement(&fe, &displacement, loaded);
-    let (h, error) = indicator(&fe, &displacement, [2000.0, 0.3, 0.0], None);
+    let (h, error) = indicator(&fe, &displacement, [2000.0, 0.3, 0.0], None, None);
     let largest = error
         .iter()
         .enumerate()
@@ -488,7 +488,7 @@ fn zz_bracket_refinement_is_local_and_converges() {
 
     for step in 0..3 {
         let (displacement, result) = solve_case(&geometry, &fe, fixed, loaded, force);
-        let (h, error) = indicator(&fe, &displacement, [2000.0, 0.3, 0.0], None);
+        let (h, error) = indicator(&fe, &displacement, [2000.0, 0.3, 0.0], None, None);
         centers.push(fe.tets.iter().map(|tet| centroid(&fe, tet)).collect());
         maximum_stress.push(result.max_von_mises);
         stress_positions.push(result.max_von_mises_at);
@@ -647,7 +647,7 @@ fn asset_meshes_stay_unchanged_through_two_refinements() {
             if level < 2 {
                 let fe = tet10(&linear, &geometry, &bvh);
                 let displacement = vec![0.0; 3 * fe.nodes.len()];
-                let (h, error) = indicator(&fe, &displacement, [2000.0, 0.3, 0.0], None);
+                let (h, error) = indicator(&fe, &displacement, [2000.0, 0.3, 0.0], None, None);
                 (linear, _) =
                     refine_mesh(&geometry, &fe, &h, &error, &params, &mut |_, _| {}).unwrap();
             }

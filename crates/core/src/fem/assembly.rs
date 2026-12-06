@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::fem::elastic::{core_material, isotropic_d};
+use crate::fem::elastic::{Layered, core_material, part_d};
 use crate::fem::element::tet10_stiffness;
 use crate::fem::prism::penta15_stiffness;
 use crate::fem::pyramid::pyra13_stiffness;
@@ -226,6 +226,7 @@ pub fn assemble(nodes: &[Point], tets: &[[u32; 10]], d: &D) -> BsrMatrix {
     matrix
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn assemble_mixed(
     nodes: &[Point],
     tets: &[[u32; 10]],
@@ -234,10 +235,11 @@ pub fn assemble_mixed(
     raw_tets: &[bool],
     infill: f64,
     material: [f64; 4],
+    layered: Option<Layered>,
 ) -> BsrMatrix {
     assert_eq!(raw_tets.len(), tets.len());
-    let raw = isotropic_d(material[0], material[1]);
-    let core = core_material(material[0], material[1], infill, material[3]);
+    let raw = part_d(material[0], material[1], layered);
+    let core = core_material(material[0], material[1], infill, material[3], layered);
     let mut matrix = BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids);
     add_computed_elements(&mut matrix, tets, |index| {
         let positions = tets[index].map(|node| nodes[node as usize]);

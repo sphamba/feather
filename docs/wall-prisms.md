@@ -29,7 +29,7 @@ The model has two materials and no corrections. The walls are one layer of PENTA
 | `t > 0`, `r < 1` | PENTA15, PYRA13 and TET10     | Prisms, pyramids and layer tets are raw. A core tet is raw if the distance from its centroid to the STL is less than `t` (section 2.2). All other core tets are reduced. |
 
 - **Raw material:** `E`, `nu`, the full density, the full yield stress and the full hardening.
-- **Reduced material:** `E_core = E * r^m`, the same `nu`, the density `r * rho`, the strengths multiplied by `min(1, 1.32 * r^n)`, and the same hardening. `m` and `n` are the infill stiffness and strength exponents of the material values (defaults 1.37 and 1.89).
+- **Reduced material:** `E_core = E * r^m` (for a layered material, `D_core = D * r^m`, refer to `docs/layered-material.md`), the same `nu`, the density `r * rho`, the strengths multiplied by `min(1, 1.32 * r^n)`, and the same hardening. `m` and `n` are the infill stiffness and strength exponents of the material values (defaults 1.37 and 1.89).
 
 Each cell has one material for its full volume and its full history. All solve paths (linear, large rotation, neo-Hookean, plasticity, contact, buckling) use this cell-to-material map.
 

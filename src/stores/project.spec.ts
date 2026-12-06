@@ -1463,6 +1463,34 @@ it('solves independently with plasticity and maps the plastic strain result', as
   expect(p.field).toBe('plasticStrain')
 })
 
+it('solves a layered material by default and the old isotropic input when it is off', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  expect(p.layered).toBe(true)
+
+  await p.runSolve()
+  const { layered, ...isotropic } = core.solvePart.mock.calls[0]![0]
+  expect(layered).toEqual(new Float64Array([2500, 0.36, 920, ...p.printDirection]))
+
+  p.layered = false
+  await p.runSolve()
+  expect(core.solvePart.mock.calls[1]![0]).toEqual(isotropic)
+})
+
+it('makes the result outdated at a print direction change only for a layered material', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+
+  p.layered = false
+  p.turnPrint(0, 90)
+  expect(p.outdated).toBe(false)
+
+  p.layered = true
+  p.turnPrint(0, 90)
+  expect(p.outdated).toBe(true)
+})
+
 it('uses active Custom values in the solve request and self-weight', async () => {
   const p = await readyForSolve()
   p.editMaterial('E', 4000)

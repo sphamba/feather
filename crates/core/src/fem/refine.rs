@@ -1,4 +1,4 @@
-use crate::fem::elastic::isotropic_d;
+use crate::fem::elastic::{Layered, part_d};
 use crate::fem::element::{tet10_det_j, tet10_stresses};
 use crate::fem::nonlinear::{NonlinearQuadratureState, tensor_voigt};
 use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
@@ -16,10 +16,11 @@ pub fn indicator(
     mesh: &Tet10Mesh,
     displacement: &[f64],
     material: [f64; 3],
+    layered: Option<Layered>,
     nonlinear: Option<&[[NonlinearQuadratureState; 4]]>,
 ) -> (Vec<f64>, Vec<f64>) {
     assert_eq!(displacement.len(), 3 * mesh.nodes.len());
-    let d = isotropic_d(material[0], material[1]);
+    let d = part_d(material[0], material[1], layered);
     let mut sums = vec![[0.0; 6]; mesh.nodes.len()];
     let mut weights = vec![0.0; mesh.nodes.len()];
     let stresses: Vec<_> = mesh
@@ -392,7 +393,7 @@ mod tests {
                 ]
             })
             .collect::<Vec<_>>();
-        let (h, error) = indicator(&mesh, &displacement, [2000.0, 0.3, 0.0], None);
+        let (h, error) = indicator(&mesh, &displacement, [2000.0, 0.3, 0.0], None, None);
         assert!((h[0] - (3.0 + 3.0 * 2.0_f64.sqrt()) / 6.0).abs() < 1e-14);
         assert!(error.iter().all(|error| error.abs() < 1e-10), "{error:?}");
 

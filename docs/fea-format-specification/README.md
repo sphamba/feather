@@ -137,10 +137,11 @@ All the fields are required. Refer to section 9 for the frames.
 
 ### 3.5 material
 
-| Field    | Type   | Allowed values                                       | Default | Content                      |
-| -------- | ------ | ---------------------------------------------------- | ------- | ---------------------------- |
-| `preset` | string | `PLA`, `PETG`, `ABS`, `Nylon`, `PC`, `TPU`, `Custom` | `PLA`   | The material in the app list |
-| `values` | object |                                                      |         | The material values          |
+| Field     | Type    | Allowed values                                       | Default | Content                                                                     |
+| --------- | ------- | ---------------------------------------------------- | ------- | --------------------------------------------------------------------------- |
+| `preset`  | string  | `PLA`, `PETG`, `ABS`, `Nylon`, `PC`, `TPU`, `Custom` | `PLA`   | The material in the app list                                                |
+| `values`  | object  |                                                      |         | The material values                                                         |
+| `layered` | boolean | `true`, `false`                                      | `false` | Optional. The stiffness is transversely isotropic along the print direction |
 
 `values` always holds all the values. Thus a study opens with the same material after a change to the material list of the app. A reader must use `values` and not `preset`.
 
@@ -156,13 +157,16 @@ All the fields are required. Refer to section 9 for the frames.
 | `shearZ`                | number | MPa   | more than 0    | Optional. Shear strength of the layer bond. If it is not there, the app uses the value of `preset`, else `0.64 strengthZ` |
 | `infillExponent`        | number |       |                | Exponent of the infill strength law                                                                                       |
 | `infillModulusExponent` | number |       |                | Exponent of the infill stiffness law                                                                                      |
+| `Ez`                    | number | MPa   | more than 0    | Optional. Young's modulus across the layers                                                                               |
+| `nuZ`                   | number |       | 0 to 0.5       | Optional. Poisson's ratio `nu_zx` across the layers                                                                       |
+| `Gxz`                   | number | MPa   | more than 0    | Optional. Shear modulus across the layers                                                                                 |
 | `id`                    | string |       |                | Optional. The name of the preset                                                                                          |
 | `color`                 | string |       |                | Optional. The colour of the preset in the app                                                                             |
 | `note`                  | string |       |                | Optional. A note about the material                                                                                       |
 | `source`                | string |       |                | Optional. The source of the values                                                                                        |
 | `plasticitySource`      | string |       |                | Optional. The source of the plasticity values                                                                             |
 
-The first 9 fields are required. FEAther writes the optional fields for a preset.
+The first 9 fields are required. FEAther writes the optional fields for a preset, and always writes `Ez`, `nuZ` and `Gxz`. A reader uses these 3 values only when `layered` is `true`. Refer to `docs/layered-material.md` for the stiffness and for the values of a file without these fields.
 
 ### 3.6 print
 

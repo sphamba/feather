@@ -45,7 +45,7 @@ export interface StudyJson {
   formatVersion: string
   part: { name: string; unit: Unit; simplify: { enabled: boolean; t: number } }
   orientation: { rotation: Rotation; printRotation: Rotation; printFace: number | null }
-  material: { preset: string; values: MaterialValues }
+  material: { preset: string; values: MaterialValues; layered?: boolean }
   print: { infill: number; walls: number; lineWidth: number; followCurvature: boolean }
   points: number[]
   supports: Support[]

@@ -21,6 +21,9 @@ const FILAMENT_BUTTONS = [
 const MATERIAL_FIELDS = [
   { key: 'E' as MaterialKey, label: 'Elastic modulus (MPa)', min: 1, max: 100000 },
   { key: 'nu' as MaterialKey, label: 'Poisson ratio', min: 0, max: 0.5 },
+  { key: 'Ez' as MaterialKey, label: 'Modulus across layers (MPa)', min: 1, max: 100000 },
+  { key: 'nuZ' as MaterialKey, label: 'Poisson ratio across layers', min: 0, max: 0.5 },
+  { key: 'Gxz' as MaterialKey, label: 'Shear modulus across layers (MPa)', min: 1, max: 100000 },
   { key: 'density' as MaterialKey, label: 'Density (kg/m³)', min: 1, max: 25000 },
   { key: 'yield' as MaterialKey, label: 'Yield stress (MPa)', min: 0.1, max: 10000 },
   { key: 'hardening' as MaterialKey, label: 'Hardening modulus (MPa)', min: 0, max: 100000 },
@@ -35,6 +38,10 @@ const MATERIAL_FIELDS = [
     max: 5,
   },
 ] as const
+const LAYERED_KEYS: MaterialKey[] = ['Ez', 'nuZ', 'Gxz']
+const fields = computed(() =>
+  MATERIAL_FIELDS.filter((field) => p.layered || !LAYERED_KEYS.includes(field.key)),
+)
 const selected = computed(() => FILAMENT_BUTTONS.find((f) => f.id === p.filament))
 const factorText = (factor: number) => fmt(factor >= 10 ? Math.round(factor) : factor)
 const weaker = computed(() => factorText(1 / p.coreStrength))
@@ -95,7 +102,7 @@ function changeMaterial(key: MaterialKey, event: Event) {
   const input = event.target as HTMLInputElement
   const value = input.valueAsNumber
   input.setCustomValidity(
-    key === 'nu' && Number.isFinite(value) && value >= 0.5
+    (key === 'nu' || key === 'nuZ') && Number.isFinite(value) && value >= 0.5
       ? 'Poisson ratio must be less than 0.5.'
       : '',
   )
@@ -224,8 +231,16 @@ watch(
         Solid filament model. Infill is not included. The plastic branch is used only when the
         Plasticity switch in the Solve step is on.
       </p>
+      <label class="layered">
+        <input v-model="p.layered" type="checkbox" />
+        Layered material (stiffer in the layer plane)
+      </label>
+      <p v-if="p.layered && (p.plasticity || p.largeStrain)" class="help">
+        Plasticity and Large strain use the same stiffness in all directions, with the values in the
+        layer plane.
+      </p>
       <div class="material-grid">
-        <label v-for="field in MATERIAL_FIELDS" :key="field.key">
+        <label v-for="field in fields" :key="field.key">
           <span>{{ field.label }}</span>
           <input
             :value="p.material[field.key]"
@@ -355,6 +370,16 @@ watch(
   gap: 8px;
   color: var(--muted);
   font-size: 13px;
+}
+.layered {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  font-size: 14px;
+}
+.layered input {
+  accent-color: var(--filament);
 }
 .material-fields .help {
   margin-top: 10px;

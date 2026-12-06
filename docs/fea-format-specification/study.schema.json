@@ -52,6 +52,7 @@
       "required": ["preset", "values"],
       "properties": {
         "preset": { "type": "string" },
+        "layered": { "type": "boolean" },
         "values": {
           "type": "object",
           "required": [
@@ -73,6 +74,9 @@
             "plasticitySource": { "type": "string" },
             "E": { "type": "number", "exclusiveMinimum": 0 },
             "nu": { "type": "number", "minimum": 0, "maximum": 0.5 },
+            "Ez": { "type": "number", "exclusiveMinimum": 0 },
+            "nuZ": { "type": "number", "minimum": 0, "maximum": 0.5 },
+            "Gxz": { "type": "number", "exclusiveMinimum": 0 },
             "density": { "type": "number", "minimum": 0 },
             "yield": { "type": "number", "exclusiveMinimum": 0 },
             "hardening": { "type": "number", "minimum": 0 },

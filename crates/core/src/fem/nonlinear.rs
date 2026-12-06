@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::contact::{ActiveSet, ActiveSetUpdate, ContactSolution, MAX_ACTIVE_SET_STEPS};
-use crate::fem::elastic::{core_material, core_modulus, core_strength_scale};
+use crate::fem::elastic::{Layered, core_material, core_modulus, core_strength_scale, part_d};
 use crate::fem::element::{det3, tet10_gradients};
 use crate::fem::geometric::{
     add_element, penta15_geometric_stiffness, pyra13_geometric_stiffness, tet10_geometric_stiffness,
@@ -586,6 +586,7 @@ fn assemble_nonlinear(
     face_ids: &[u32],
     infill: f64,
     material: [f64; 7],
+    layered: Option<Layered>,
     large_rotation: bool,
     large_strain: bool,
     plasticity: bool,
@@ -599,8 +600,8 @@ fn assemble_nonlinear(
 ) -> Result<NonlinearAssembly, String> {
     assert_eq!(raw_tets.len(), tets.len());
     let current = deformed_nodes(nodes, displacement);
-    let core = core_material(material[0], material[1], infill, material[6]);
-    let raw = crate::fem::elastic::isotropic_d(material[0], material[1]);
+    let core = core_material(material[0], material[1], infill, material[6], layered);
+    let raw = part_d(material[0], material[1], layered);
     let core_law = NeoHookean {
         young: core_modulus(material[0], infill, material[6]),
         poisson: material[1],
@@ -889,6 +890,7 @@ pub fn solve_nonlinear(
         geometry,
         infill,
         material,
+        None,
         gravity,
         supports,
         loads,
@@ -912,6 +914,7 @@ pub fn solve_nonlinear_mixed(
     geometry: Option<&Geometry>,
     infill: f64,
     material: [f64; 7],
+    layered: Option<Layered>,
     gravity: [f64; 3],
     supports: &Supports,
     loads: &[Load],
@@ -932,6 +935,7 @@ pub fn solve_nonlinear_mixed(
         geometry,
         infill,
         material,
+        layered,
         gravity,
         supports,
         loads,
@@ -959,6 +963,7 @@ pub fn solve_nonlinear_external(
     geometry: Option<&Geometry>,
     infill: f64,
     material: [f64; 7],
+    layered: Option<Layered>,
     gravity: [f64; 3],
     supports: &Supports,
     loads: &[Load],
@@ -1129,6 +1134,7 @@ pub fn solve_nonlinear_external(
                     raw_tets,
                     infill,
                     [material[0], material[1], material[2], material[6]],
+                    None,
                 );
                 let external = dead
                     .iter()
@@ -1281,6 +1287,7 @@ pub fn solve_nonlinear_external(
                                     face_ids,
                                     infill,
                                     material,
+                                    layered,
                                     large_rotation,
                                     large_strain,
                                     plasticity,
@@ -1929,6 +1936,7 @@ mod tests {
                 None,
                 1.0,
                 material,
+                None,
                 [0.0; 3],
                 &supports,
                 loads,

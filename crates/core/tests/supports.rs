@@ -48,6 +48,7 @@ fn solve(
         &fe.locks,
         Some(geometry),
         [2000.0, 0.3, 0.0],
+        None,
         [0.0; 3],
         supports,
         &[Load::Force {

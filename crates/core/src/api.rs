@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use wasm_bindgen::prelude::*;
 
 use crate::fem::assembly::BsrMatrix;
-use crate::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N};
+use crate::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N, Layered};
 use crate::fem::loads::{Load, Target, target_polylines};
 use crate::fem::post::{post_process_mixed, post_process_nonlinear};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
@@ -140,12 +140,37 @@ fn solve_material(material: &[f64], plasticity: bool) -> Result<[f64; 7], &'stat
     Ok(values)
 }
 
+/// `values` are E_z, nu_z, G_xz and the unit print direction in part coordinates.
+fn solve_layered(
+    values: Option<&[f64]>,
+    young: f64,
+    poisson: f64,
+) -> Result<Option<Layered>, &'static str> {
+    let Some(values) = values else {
+        return Ok(None);
+    };
+    let &[young_z, poisson_z, shear_z, x, y, z] = values else {
+        return Err(
+            "The layered material must have 6 values: E_z, nu_z, G_xz and the print direction.",
+        );
+    };
+    let layered = Layered {
+        young_z,
+        poisson_z,
+        shear_z,
+        axis: [x, y, z],
+    };
+    layered.check(young, poisson)?;
+    Ok(Some(layered))
+}
+
 struct LastSolve {
     matrix: BsrMatrix,
     displacement: Vec<f64>,
     projectors: Vec<[[f64; 3]; 3]>,
     infill: f64,
     material: [f64; 4],
+    layered: Option<Layered>,
     scale: f64,
     surface_nodes: Vec<u32>,
     large_rotation: bool,
@@ -995,6 +1020,7 @@ impl Part {
         fixed_radii: Option<Vec<f64>>,
         rest_points: Option<Vec<f64>>,
         lift_points: Option<Vec<f64>>,
+        layered: Option<Vec<f64>>,
     ) -> Result<Solution, JsError> {
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
@@ -1130,6 +1156,13 @@ impl Part {
         };
         let large_rotation = large_rotation.unwrap_or(false);
         let large_strain = large_strain.unwrap_or(false);
+        // The plastic and neo-Hookean laws are isotropic. They use E_xy and nu_xy.
+        let layered = solve_layered(
+            layered.as_deref().filter(|_| !plasticity && !large_strain),
+            material[0],
+            material[1],
+        )
+        .map_err(JsError::new)?;
         let generated = if self.fe.is_none() {
             Some(self.mesh(
                 Some(wall_thickness / scale),
@@ -1182,6 +1215,7 @@ impl Part {
                 Some(solve_geometry),
                 infill,
                 material,
+                layered,
                 [gravity[0], gravity[1], gravity[2]],
                 &supports,
                 &loads,
@@ -1204,6 +1238,7 @@ impl Part {
                 &fe.raw_tets,
                 infill,
                 [material[0], material[1], material[2], material[6]],
+                layered,
                 [gravity[0], gravity[1], gravity[2]],
                 &supports,
                 &loads,
@@ -1221,6 +1256,7 @@ impl Part {
                 &fe.locks,
                 Some(solve_geometry),
                 [material[0], material[1], material[2]],
+                layered,
                 [gravity[0], gravity[1], gravity[2]],
                 &supports,
                 &loads,
@@ -1255,6 +1291,7 @@ impl Part {
                         &fe.raw_tets,
                         &solution.displacement,
                         [material[0], material[1], material[2], material[6]],
+                        layered,
                         infill,
                     );
                     (solution, post, 1.0, 0.0, None, None, iterations)
@@ -1329,6 +1366,7 @@ impl Part {
             fe,
             &unscaled,
             [material[0], material[1], material[2]],
+            layered,
             tet_quadrature.as_deref(),
         );
         self.h_e = Some(h_e);
@@ -1363,6 +1401,7 @@ impl Part {
             projectors,
             infill,
             material: [material[0], material[1], material[2], material[6]],
+            layered,
             scale,
             surface_nodes: surface_nodes.clone(),
             large_rotation: large_rotation || large_strain,
@@ -1480,6 +1519,7 @@ impl Part {
             &fe.raw_tets,
             state.infill,
             state.material,
+            state.layered,
             &state.matrix,
             &state.displacement,
             &state.projectors,
@@ -1766,6 +1806,7 @@ mod tests {
                     None,
                     None,
                     None,
+                    None,
                 )
                 .unwrap();
             assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
@@ -1850,6 +1891,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap();
 
@@ -1876,6 +1918,7 @@ mod tests {
                 None,
                 Some(1.0),
                 Some(0.2),
+                None,
                 None,
                 None,
                 None,

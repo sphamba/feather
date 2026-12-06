@@ -162,6 +162,7 @@ const SETTINGS = [
   'printRotation',
   'filament',
   'material',
+  'layered',
   'infill',
   'walls',
   'lineWidth',
@@ -285,6 +286,27 @@ it.each([
   },
   300_000,
 )
+
+it('opens an old study with the isotropic solve and the preset or isotropic layer values', async () => {
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  const files = unzip((await store.exportStudy())!)
+  const json = JSON.parse(new TextDecoder().decode(files['study.json']))
+  delete json.material.layered
+  for (const key of ['Ez', 'nuZ', 'Gxz']) delete json.material.values[key]
+  for (const [preset, layer] of [
+    ['PLA', { Ez: 2500, nuZ: 0.36, Gxz: 920 }],
+    ['Custom', { Ez: 2900, nuZ: 0.36, Gxz: 2900 / (2 * (1 + 0.36)) }],
+  ] as const) {
+    json.material.preset = preset
+    const opened = await open(
+      zip({ ...files, 'study.json': new TextEncoder().encode(JSON.stringify(json)) }),
+    )
+    expect(opened.error).toBe('')
+    expect(opened.layered).toBe(false)
+    expect(opened.result).not.toBeNull()
+    expect(opened.material).toMatchObject(layer)
+  }
+}, 300_000)
 
 it('saves and opens the bracket with buckling modes', async () => {
   const store = await solved('bracket.stl', new Uint8Array(readFileSync('assets/bracket.stl')), {

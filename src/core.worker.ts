@@ -196,6 +196,7 @@ async function handle(request: Request) {
             request.fixedRadii,
             request.restPoints,
             request.liftPoints,
+            request.layered,
           ]),
         ),
       }

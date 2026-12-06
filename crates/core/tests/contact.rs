@@ -145,6 +145,7 @@ fn solve(
         &mesh.locks,
         None,
         [2000.0, 0.3, 0.0],
+        None,
         [0.0; 3],
         supports,
         &[Load::Force {
@@ -278,6 +279,7 @@ fn partial_contact_has_no_penetration_or_tension() {
         &mesh.locks,
         None,
         [2000.0, 0.3, 2.4e-7],
+        None,
         [0.0, 0.0, -9810.0],
         &supports,
         &[Load::Force {
@@ -349,6 +351,7 @@ fn partial_contact_has_no_nodal_tension_at_three_mesh_sizes() {
             &mesh.locks,
             None,
             material,
+            None,
             gravity,
             &supports,
             &loads,
@@ -383,6 +386,7 @@ fn solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
             &mesh.locks,
             None,
             material,
+            None,
             [0.0, 0.0, -9810.0],
             &supports,
             &[Load::Force {

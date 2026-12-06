@@ -31,6 +31,8 @@ export interface SolveInput {
   fixedRadii?: Float64Array
   restPoints?: Float64Array
   liftPoints?: Float64Array
+  /** E_z, nu_z, G_xz and the print direction. */
+  layered?: Float64Array
 }
 
 export interface MeshConstraints {

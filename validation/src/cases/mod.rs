@@ -174,6 +174,7 @@ fn solve_app(
         &app.locks,
         Some(&app.geometry),
         [YOUNG, POISSON, 0.0],
+        None,
         [0.0; 3],
         &app_supports(mesh, fixed, sliding),
         loads,
@@ -212,6 +213,7 @@ pub fn solve(
         &vec![true; mesh.tets.len()],
         1.0,
         [YOUNG, POISSON, 0.0, 1.0],
+        None,
     );
     let mut preconditioner = Multigrid::new_mixed(
         &matrix,
@@ -310,6 +312,7 @@ pub fn solve_nonlinear(
             1.0,
             1.0,
         ],
+        None,
         [0.0; 3],
         &supports,
         follower,

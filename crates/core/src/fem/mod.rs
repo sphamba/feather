@@ -18,7 +18,7 @@ pub mod supports;
 use crate::geometry::Geometry;
 use crate::mesh::{Lock, Point};
 use assembly::{assemble, assemble_mixed};
-use elastic::isotropic_d;
+use elastic::{Layered, part_d};
 use loads::{Load, load_vector, mixed_load_vector};
 use supports::Supports;
 
@@ -31,12 +31,13 @@ pub fn solve_linear_contact(
     locks: &[Lock],
     geometry: Option<&Geometry>,
     material: [f64; 3],
+    layered: Option<Layered>,
     gravity: [f64; 3],
     supports: &Supports,
     loads: &[Load],
     progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<contact::ContactSolution, String> {
-    let matrix = assemble(nodes, tets, &isotropic_d(material[0], material[1]));
+    let matrix = assemble(nodes, tets, &part_d(material[0], material[1], layered));
     let f = load_vector(
         nodes,
         tets,
@@ -67,12 +68,15 @@ pub fn solve_linear_contact_mixed(
     raw_tets: &[bool],
     infill: f64,
     material: [f64; 4],
+    layered: Option<Layered>,
     gravity: [f64; 3],
     supports: &Supports,
     loads: &[Load],
     progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<contact::ContactSolution, String> {
-    let matrix = assemble_mixed(nodes, tets, prisms, pyramids, raw_tets, infill, material);
+    let matrix = assemble_mixed(
+        nodes, tets, prisms, pyramids, raw_tets, infill, material, layered,
+    );
     let f = mixed_load_vector(
         nodes,
         tets,
@@ -125,6 +129,7 @@ pub fn solve_linear_mixed(
         raw_tets,
         infill,
         material,
+        None,
         gravity,
         supports,
         loads,
@@ -155,6 +160,7 @@ pub fn solve_linear(
         locks,
         geometry,
         material,
+        None,
         gravity,
         supports,
         loads,

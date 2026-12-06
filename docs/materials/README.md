@@ -19,7 +19,7 @@ These files give the property ranges of the printed materials, with sources. Eac
 | E_xy              | MPa    | 2900 | 1900 | 1600 | 1200  | 2000 | 30      |
 | E_z               | MPa    | 2500 | 1600 | 1400 | 950   | 1600 | 24      |
 | nu_xy             | -      | 0.36 | 0.35 | 0.38 | 0.40  | 0.37 | 0.49    |
-| nu_z              | -      | 0.36 | 0.32 | 0.38 | 0.40  | 0.33 | 0.49    |
+| nu_z              | -      | 0.36 | 0.32 | 0.38 | 0.40  | 0.33 | 0.39    |
 | G_xz              | MPa    | 920  | 600  | 500  | 340   | 600  | 10      |
 | yield_xy          | MPa    | 45   | 29   | 35   | 40    | 45   | 6.75    |
 | yield_z           | MPa    | 24   | 20   | 25   | 22    | 28   | -       |
@@ -29,6 +29,8 @@ These files give the property ranges of the printed materials, with sources. Eac
 | shear strength    | MPa    | 14   | 18   | 14   | 13    | 16   | 5       |
 | mu                | MPa    | -    | -    | -    | -     | -    | 10      |
 | K                 | MPa    | -    | -    | -    | -     | -    | 500     |
+
+nu_z is nu_zx: the strain in the layer plane divided by the strain along Z, for a load along Z. The reverse ratio is nu_xz = nu_z E_xy / E_z.
 
 The nylon values are between the dry and the conditioned values. Moisture decreases the stiffness and the strength of nylon by a large amount (refer to [nylon.md](nylon.md)).
 

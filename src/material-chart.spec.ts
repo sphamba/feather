@@ -5,6 +5,9 @@ import { materialCurves } from './material-chart'
 const material = (values: Partial<MaterialValues> = {}): MaterialValues => ({
   E: 100,
   nu: 0.3,
+  Ez: 100,
+  nuZ: 0.3,
+  Gxz: 38,
   density: 1000,
   yield: 10,
   hardening: 100,

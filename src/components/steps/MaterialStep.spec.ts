@@ -116,6 +116,9 @@ it('shows all fields with units, ranges and the Plasticity hint', () => {
   const fields = [
     ['Elastic modulus (MPa)', '1', '100000'],
     ['Poisson ratio', '0', '0.5'],
+    ['Modulus across layers (MPa)', '1', '100000'],
+    ['Poisson ratio across layers', '0', '0.5'],
+    ['Shear modulus across layers (MPa)', '1', '100000'],
     ['Density (kg/m³)', '1', '25000'],
     ['Yield stress (MPa)', '0.1', '10000'],
     ['Hardening modulus (MPa)', '0', '100000'],
@@ -146,6 +149,23 @@ it('shows all fields with units, ranges and the Plasticity hint', () => {
   expect(label).toContain('Yield stress 45 MPa')
   expect(label).toContain('In-plane strength 45 MPa')
   expect(label).toContain('Layer strength 26 MPa')
+})
+
+it('shows the layer fields only for a layered material, with a note for isotropic laws', async () => {
+  const { host, p } = render()
+  const box = host.querySelector<HTMLInputElement>('.layered input')!
+  expect(box.checked).toBe(true)
+  expect(materialInput(host, 'Modulus across layers (MPa)').value).toBe('2500')
+  expect(host.textContent).not.toContain('Plasticity and Large strain use')
+  p.plasticity = true
+  await nextTick()
+  expect(host.textContent).toContain('Plasticity and Large strain use')
+
+  box.click()
+  await nextTick()
+  expect(p.layered).toBe(false)
+  expect(host.querySelectorAll('.material-grid input')).toHaveLength(10)
+  expect(host.textContent).not.toContain('Plasticity and Large strain use')
 })
 
 it('sends every valid field edit to the store action', () => {

@@ -3,12 +3,12 @@ use std::time::{Duration, Instant};
 
 use feather_core::fem::{
     assembly::BsrMatrix,
-    elastic::isotropic_d,
+    elastic::{Layered, isotropic_d},
     loads::{Load, load_vector},
     post::{Post, post_process},
     quadrature::{TRI6_POINTS, TRI6_WEIGHTS},
     shape::{tri6_derivatives, tri6_values},
-    solve_linear,
+    solve_linear, solve_linear_contact,
     supports::{Supports, projectors},
 };
 use feather_core::geometry::{Edge, Geometry, Vertex};
@@ -1116,4 +1116,62 @@ fn timoshenko_cantilever_convergence_and_reactions() {
         errors[2]
     );
     eprintln!("cantilever runtime: {:?}", started.elapsed());
+}
+
+#[test]
+fn layered_cantilever_bends_with_the_modulus_along_the_bar() {
+    let [young, poisson, young_z, poisson_z, shear_z] = [1900.0, 0.35, 1600.0, 0.32, 600.0];
+    let mesh = structured_box(4);
+    let supports = Supports {
+        fixed_faces: vec![0],
+        ..Supports::default()
+    };
+    let loads = [Load::Force {
+        faces: vec![1],
+        f: FORCE,
+    }];
+    let inertia = B * H.powi(3) / 12.0;
+    for (axis, axial) in [([1.0, 0.0, 0.0], young_z), ([0.0, 0.0, 1.0], young)] {
+        let u = solve_linear_contact(
+            &mesh.nodes,
+            &mesh.tets,
+            &mesh.faces,
+            &mesh.face_ids,
+            &mesh.locks,
+            Some(&mesh.geometry),
+            [young, poisson, 0.0],
+            Some(Layered {
+                young_z,
+                poisson_z,
+                shear_z,
+                axis,
+            }),
+            [0.0; 3],
+            &supports,
+            &loads,
+            &mut |_, _, _, _| {},
+        )
+        .unwrap()
+        .displacement;
+        let tip_nodes = mesh
+            .faces
+            .iter()
+            .zip(&mesh.face_ids)
+            .filter(|(_, id)| **id == 1)
+            .flat_map(|(face, _)| face.iter().copied())
+            .collect::<BTreeSet<_>>();
+        let tip = -tip_nodes
+            .iter()
+            .map(|&node| u[3 * node as usize + 2])
+            .sum::<f64>()
+            / tip_nodes.len() as f64;
+        let reference =
+            10.0 * L.powi(3) / (3.0 * axial * inertia) + 10.0 * L / ((5.0 / 6.0) * shear_z * B * H);
+        let error = (tip - reference).abs() / reference;
+        assert!(
+            error < 0.02,
+            "axis {axis:?}: tip {tip} differs from {reference} by {:.3}%",
+            100.0 * error
+        );
+    }
 }

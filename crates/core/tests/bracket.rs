@@ -327,6 +327,7 @@ fn buckling_time() {
         &case.fe.locks,
         Some(&case.geometry),
         [2000.0, 0.3, 0.0],
+        None,
         [0.0; 3],
         &supports,
         &[Load::Force {
@@ -345,6 +346,7 @@ fn buckling_time() {
         &vec![true; case.fe.tets.len()],
         1.0,
         [2000.0, 0.3, 0.0, INFILL_MODULUS_N],
+        None,
         &solution.matrix,
         &solution.displacement,
         &solution.projectors,
@@ -425,6 +427,7 @@ fn bracket_back_contact_converges_without_penetration_or_tension() {
         &case.fe.locks,
         Some(&case.geometry),
         [2000.0, 0.3, 0.0],
+        None,
         [0.0; 3],
         &supports,
         &[Load::Pressure {

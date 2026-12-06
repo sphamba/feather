@@ -1,5 +1,5 @@
 use crate::fem::assembly::BsrMatrix;
-use crate::fem::elastic::{core_material, isotropic_d};
+use crate::fem::elastic::{Layered, core_material, part_d};
 use crate::fem::element::tet10_stresses;
 use crate::fem::geometric::assemble_geometric;
 use crate::fem::prism::penta15_stresses;
@@ -73,6 +73,7 @@ pub fn check(
     raw_tets: &[bool],
     infill: f64,
     material: [f64; 4],
+    layered: Option<Layered>,
     stiffness: &BsrMatrix,
     displacement: &[f64],
     projectors: &[[[f64; 3]; 3]],
@@ -81,8 +82,8 @@ pub fn check(
 ) -> Result<Buckling, String> {
     assert_eq!(raw_tets.len(), tets.len());
     progress("Assembly", 0, f64::NAN, 0.0);
-    let core = core_material(material[0], material[1], infill, material[3]);
-    let raw = isotropic_d(material[0], material[1]);
+    let core = core_material(material[0], material[1], infill, material[3], layered);
+    let raw = part_d(material[0], material[1], layered);
     let tet_stresses: Vec<_> = tets
         .iter()
         .zip(raw_tets)

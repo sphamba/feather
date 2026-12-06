@@ -64,6 +64,7 @@ fn column(family: Family, n: usize) -> Result<Level, String> {
         &vec![true; mesh.tets.len()],
         1.0,
         [YOUNG, POISSON, 0.0, 1.0],
+        None,
         solution.matrix.as_ref().ok_or("No stiffness matrix.")?,
         &solution.displacement,
         &solution.projectors,
