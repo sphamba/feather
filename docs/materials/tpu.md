@@ -175,6 +175,8 @@ Notes:
 
 The values are conservative because mu and tensile_z come from the low half of the measured ranges, K is well below the measured bulk modulus, and the Z direction controls the shear strength.
 
+Note on the implementation: the measured TPU is almost incompressible, with a Poisson's ratio near 0.49 in all directions. The layered material of the app (`docs/layered-material.md`) uses nu_z = 0.39, because E_z is less than E_xy and nu_z = 0.49 gives a stiffness matrix that is not positive definite. Thus with the layered material on, a linear solve gives a TPU part that is a little more compressible across the layers than the real part. The Large strain (neo-Hookean) solve does not use E_z, nu_z and G_xz. It uses mu and K, the same in all directions.
+
 ## 7. Sources
 
 1. Prusa Polymers, Prusament TPU 95A technical data sheet, v1.0, 2025. https://assets.prusa3d.com/media/file/69448e85-3569-4b68-a033-0fe9d36d0a61.pdf

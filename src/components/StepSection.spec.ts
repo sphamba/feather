@@ -104,7 +104,19 @@ it('shows the Results outdated status', () => {
   })
 
   expect(host.querySelector('[role="status"]')!.textContent).toBe(
-    'Outdated: a new simulation is in progress.',
+    'Outdated: run the simulation again in the Solve step.',
   )
   expect(host.querySelector('[role="status"]')!.closest('.step-scroll')).not.toBeNull()
+})
+
+it('shows the Results outdated status while a new simulation runs', () => {
+  const host = mountSection((p) => {
+    p.step = 4
+    p.outdated = true
+    p.solve.running = true
+  })
+
+  expect(host.querySelector('[role="status"]')!.textContent).toBe(
+    'Outdated: a new simulation is in progress.',
+  )
 })

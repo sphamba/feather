@@ -390,7 +390,10 @@ const HELP = [
 ]
 const status = computed(() => {
   if (p.step === 3 && (p.meshing || p.solve.running)) return p.summaries[3]
-  if (p.step === 4 && p.outdated) return 'Outdated: a new simulation is in progress.'
+  if (p.step === 4 && p.outdated)
+    return p.solve.running
+      ? 'Outdated: a new simulation is in progress.'
+      : 'Outdated: run the simulation again in the Solve step.'
   return ''
 })
 </script>
