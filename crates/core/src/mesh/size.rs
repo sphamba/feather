@@ -4,7 +4,7 @@ use std::collections::BinaryHeap;
 use super::Point;
 use crate::geometry::bodies;
 use crate::geometry::bvh::{Bvh, local_thickness};
-use crate::geometry::simplify::{merge, root};
+use crate::geometry::simplify::{merge, polyline_length, root};
 use crate::geometry::{
     FACE_ANGLE_DEG, Geometry, cross, dot, edge_triangles, sub, triangle_normals,
 };
@@ -324,34 +324,29 @@ impl SizeField {
             gaps: Vec::new(),
             sag,
         };
-        let mut sharp_ends = vec![0_usize; mesh.vertices.len()];
+        let mut sharp_ends = vec![(0, 0.0); mesh.vertices.len()];
         for edge in &geometry.edges {
             let tangent = edge.points.windows(2).all(|pair| {
                 let tris = &stl_edges[&(pair[0].min(pair[1]), pair[0].max(pair[1]))];
                 tris.len() == 2
                     && dot(normals[tris[0] as usize], normals[tris[1] as usize]) >= cos_face
             });
-            if edge.points.first() == edge.points.last() || tangent {
+            if tangent {
                 continue;
             }
+            let length = polyline_length(mesh, &edge.points);
             for &point in [edge.points.first().unwrap(), edge.points.last().unwrap()] {
-                sharp_ends[point as usize] += 1;
+                sharp_ends[point as usize].0 += 1;
+                sharp_ends[point as usize].1 = length;
             }
         }
-        for (point, &ends) in sharp_ends.iter().enumerate() {
-            if ends != 1 {
-                continue;
+        for (point, &(ends, length)) in sharp_ends.iter().enumerate() {
+            // At the free end of a sharp edge (no other sharp edge, only tangent edges), the faces
+            // turn sharply around one point, as at the tip of a cone. 1/18 of the edge length
+            // keeps the volume error there small.
+            if ends == 1 {
+                field.deposit(vertex_body[point], p(point as u32), length / 18.0);
             }
-            // The free end of a sharp edge (no other sharp edge, only tangent edges) retains nearby
-            // source sampling.
-            let shortest = mesh
-                .triangles
-                .iter()
-                .filter(|tri| tri.contains(&(point as u32)))
-                .flat_map(|tri| [[tri[0], tri[1]], [tri[1], tri[2]], [tri[2], tri[0]]])
-                .map(|[a, b]| dot(sub(p(a), p(b)), sub(p(a), p(b))).sqrt())
-                .fold(f64::INFINITY, f64::min);
-            field.deposit(vertex_body[point], p(point as u32), shortest);
         }
         for (t, &tri) in mesh.triangles.iter().enumerate() {
             let points = tri.map(p);

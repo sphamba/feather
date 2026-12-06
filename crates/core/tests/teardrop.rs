@@ -303,42 +303,102 @@ fn release_mesh_is_closed_manifold_and_accurate() {
     );
 }
 
-#[test]
-fn free_tip_size_retains_source_sampling() {
-    let geometry = geometry();
-    let tip = geometry.vertices[1].point;
-    let position = geometry.mesh.vertices[tip as usize];
-    let shortest = geometry
-        .mesh
-        .triangles
-        .iter()
-        .filter(|triangle| triangle.contains(&tip))
-        .flat_map(|triangle| {
-            [
-                [triangle[0], triangle[1]],
-                [triangle[1], triangle[2]],
-                [triangle[2], triangle[0]],
-            ]
-        })
-        .map(|[a, b]| {
-            let a = geometry.mesh.vertices[a as usize];
-            let b = geometry.mesh.vertices[b as usize];
-            (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
-        })
-        .fold(f64::INFINITY, f64::min);
-    let size = SizeField::new(
-        &geometry,
+fn size_field(geometry: &Geometry) -> SizeField {
+    SizeField::new(
+        geometry,
         &Bvh::new(&geometry.mesh),
-        diagonal(&geometry) / 4.0,
+        diagonal(geometry) / 4.0,
         0.5,
         true,
         0.0,
         1.5,
         None,
-    );
-    assert!((size.at(position) - shortest).abs() < 1e-9);
+    )
+}
+
+#[test]
+fn free_tip_size_is_a_fraction_of_the_sharp_edge_length() {
+    let geometry = geometry();
+    let tip = geometry.vertices[1].point;
+    let position = geometry.mesh.vertices[tip as usize];
+    let edge = geometry
+        .edges
+        .iter()
+        .position(|edge| edge.points.first() == Some(&tip) || edge.points.last() == Some(&tip))
+        .unwrap();
+    let expected = polyline_length(&geometry, edge) / 18.0;
+    let size = size_field(&geometry);
+    assert!((size.at(position) - expected).abs() < 1e-9);
     let junction = geometry.mesh.vertices[geometry.vertices[0].point as usize];
-    assert!(size.at(junction) > 4.0 * shortest);
+    assert!(size.at(junction) > 4.0 * expected);
+}
+
+/// The shape of `assets/teardrop.stl` with `segments` STL segments on the arc: a cylinder of
+/// radius 25 and height 10 with two side planes to a tip at y = 40, and a cone to an apex at
+/// z = 25. The two top planes meet at a sharp edge from the tip to the apex, which is a free end.
+fn generated_teardrop(segments: usize) -> Geometry {
+    let start = 0.625_f64.asin();
+    let mut ring: Vec<[f64; 2]> = (0..=segments)
+        .map(|i| {
+            let angle = start - i as f64 * (std::f64::consts::PI + 2.0 * start) / segments as f64;
+            [25.0 * angle.cos(), 25.0 * angle.sin()]
+        })
+        .collect();
+    ring.push([0.0, 40.0]);
+    let n = ring.len() as u32;
+    let mut vertices: Vec<Point> = ring.iter().map(|&[x, y]| [x, y, 0.0]).collect();
+    vertices.extend(ring.iter().map(|&[x, y]| [x, y, 10.0]));
+    vertices.push([0.0, 0.0, 25.0]);
+    let mut triangles = Vec::new();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        if i + 2 < n {
+            triangles.push([n - 1, i, j]);
+        }
+        triangles.push([i, n + j, j]);
+        triangles.push([i, n + i, n + j]);
+        triangles.push([2 * n, n + j, n + i]);
+    }
+    Geometry::from_mesh(feather_core::stl::Mesh {
+        vertices,
+        triangles,
+    })
+}
+
+#[test]
+fn free_tip_size_does_not_depend_on_the_stl_resolution() {
+    let (coarse, fine) = (generated_teardrop(12), generated_teardrop(96));
+    assert!(stl_volume(&coarse) > 0.0 && stl_volume(&fine) > 0.0);
+    let expected = (40.0_f64.powi(2) + 15.0_f64.powi(2)).sqrt() / 18.0;
+    for geometry in [&coarse, &fine] {
+        assert!((size_field(geometry).at([0.0, 0.0, 25.0]) - expected).abs() < 1e-9);
+    }
+}
+
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn release_free_tip_mesh_does_not_depend_on_the_stl_resolution() {
+    let counts = [12, 24].map(|segments| {
+        let geometry = generated_teardrop(segments);
+        assert_eq!((geometry.faces.len(), geometry.edges.len()), (3, 4));
+        let params = Params::default();
+        let linear = mesh(&geometry, &params, None, &mut |_, _| {}).unwrap();
+        let quality = report(&linear.nodes, &linear.tets);
+        assert!(quality.min_dihedral > params.theta_reject);
+        assert!(linear.warnings.is_empty(), "{:?}", linear.warnings);
+        linear
+            .tets
+            .iter()
+            .filter(|tet| {
+                tet.iter().any(|&node| {
+                    let p = linear.nodes[node as usize];
+                    p[0].powi(2) + p[1].powi(2) + (p[2] - 25.0).powi(2) < 5.0_f64.powi(2)
+                })
+            })
+            .count()
+    });
+    eprintln!("tets near the free tip: {counts:?}");
+    assert!(counts[0].abs_diff(counts[1]) * 5 <= counts[0].max(counts[1]));
 }
 
 #[cfg_attr(debug_assertions, ignore = "run with --release")]

@@ -424,7 +424,7 @@ struct Close {
     touched: BTreeSet<u32>,
 }
 
-fn polyline_length(mesh: &Mesh, points: &[u32]) -> f64 {
+pub(crate) fn polyline_length(mesh: &Mesh, points: &[u32]) -> f64 {
     points
         .windows(2)
         .map(|w| dist(mesh.vertices[w[0] as usize], mesh.vertices[w[1] as usize]))
