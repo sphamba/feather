@@ -1079,9 +1079,15 @@ export class Viewer {
     const k = this.turnProgress()
     const model = this.shownModel(k)
     if (!this.turn) return model
-    if (this.turn.view) Object.assign(this.camera, tweenView(...this.turn.view, k))
+    if (this.turn.view) {
+      Object.assign(this.camera, tweenView(...this.turn.view, k))
+      this.symbolsStale = true
+    }
     if (k < 1) this.request()
-    else this.turn = undefined
+    else {
+      if (this.turn.view) this.updateArrows()
+      this.turn = undefined
+    }
     return model
   }
 

@@ -276,6 +276,7 @@ it('turns the camera the least toward the target normal and pans the anchor into
       vertexPositions: new Float32Array([2, 2, 1]),
     },
     request: noop,
+    updateArrows: vi.fn<() => void>(),
   }) as InstanceType<typeof Viewer>
   const angle = (normal: number[]) => {
     const { yaw: y, pitch: p } = camera
@@ -296,6 +297,7 @@ it('turns the camera the least toward the target normal and pans the anchor into
   anchor([1 / 3, 1 / 3, 0]).forEach((value, axis) => expect(value).toBeCloseTo([200, 300][axis]!))
   expect(camera.dist).toBe(dist)
   expect(viewer['turn']).toBeUndefined()
+  expect(viewer['updateArrows']).toHaveBeenCalledTimes(1)
 
   camera.yaw = -Math.PI / 4
   camera.pitch = Math.PI / 6
