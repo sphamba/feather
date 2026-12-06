@@ -192,7 +192,7 @@ it('caps the stress colour range and legend without changing the maximum marker'
   setActivePinia(pinia)
   const p = useProjectStore()
   p.result = stressResult(90)
-  p.strengthXY = 45
+  p.strengthXY = 40
   p.step = 4
   p.bands = 5
   viewerMocks.onMarker.mockImplementation((marker) => marker({ x: 10, y: 20, visible: true }))
@@ -204,13 +204,13 @@ it('caps the stress colour range and legend without changing the maximum marker'
   app.mount(host)
   await nextTick()
 
-  expect(viewerMocks.setField).toHaveBeenLastCalledWith('stress', 45)
-  expect(host.querySelector('.ends')!.textContent).toBe('0≥ 45')
+  expect(viewerMocks.setField).toHaveBeenLastCalledWith('stress', 40)
+  expect(host.querySelector('.ends')!.textContent).toBe('0≥ 40')
   expect(host.querySelector('.marker-label')!.textContent).toBe('SF ∞, 0 MPa')
 
   p.bands = 0
   await nextTick()
-  expect(host.querySelector('.ends')!.textContent).toBe('022.5≥ 45')
+  expect(host.querySelector('.ends')!.textContent).toBe('020≥ 40')
 
   p.strengthXY = 100
   await nextTick()

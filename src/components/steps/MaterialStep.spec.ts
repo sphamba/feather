@@ -143,8 +143,8 @@ it('shows all nine fields with units, ranges and the Plasticity hint', () => {
   expect(label).toContain('PLA')
   expect(label).toContain('Elastic modulus 2,900 MPa')
   expect(label).toContain('Yield stress 45 MPa')
-  expect(label).toContain('In-plane strength 51 MPa')
-  expect(label).toContain('Layer strength 17 MPa')
+  expect(label).toContain('In-plane strength 45 MPa')
+  expect(label).toContain('Layer strength 26 MPa')
 })
 
 it('sends every valid field edit to the store action', () => {
@@ -226,8 +226,8 @@ it('restores every field when a preset is selected', async () => {
     ['Density (kg/m³)', '1270'],
     ['Yield stress (MPa)', '35'],
     ['Hardening modulus (MPa)', '20'],
-    ['In-plane strength (MPa)', '47'],
-    ['Layer strength (MPa)', '18'],
+    ['In-plane strength (MPa)', '38'],
+    ['Layer strength (MPa)', '25'],
     ['Infill strength exponent', '1.89'],
     ['Infill stiffness exponent', '1.37'],
   ]

@@ -40,8 +40,8 @@ This is a short `study.json`. The part is a beam in mm. One face is fixed, and a
       "density": 1240,
       "yield": 45,
       "hardening": 20,
-      "strengthXY": 51,
-      "strengthZ": 17,
+      "strengthXY": 45,
+      "strengthZ": 26,
       "infillExponent": 1.89,
       "infillModulusExponent": 1.37
     }

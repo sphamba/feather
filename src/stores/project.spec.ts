@@ -381,8 +381,8 @@ it('resets all active values from each picked preset', () => {
     density: 1270,
     yield: 35,
     hardening: 20,
-    strengthXY: 47,
-    strengthZ: 18,
+    strengthXY: 38,
+    strengthZ: 25,
     infillExponent: 1.89,
     infillModulusExponent: 1.37,
   })
@@ -403,8 +403,8 @@ it('copies preset values to Custom on the first edit and retains later edits', (
     density: 1300,
     yield: 45,
     hardening: 20,
-    strengthXY: 51,
-    strengthZ: 17,
+    strengthXY: 45,
+    strengthZ: 26,
   })
   p.editMaterial('yield', 50)
   p.filament = 'PLA'
@@ -431,8 +431,8 @@ it('replaces the Custom cache on an edit from another preset', () => {
     density: 1040,
     yield: 29,
     hardening: 50,
-    strengthXY: 33,
-    strengthZ: 28,
+    strengthXY: 31,
+    strengthZ: 21,
   })
   expect(FILAMENTS[2]!.nu).toBe(0.35)
 })
@@ -2022,13 +2022,13 @@ it('recomputes safety after a direction change without a solve', async () => {
   const components = p.result!.stressComponents
   const previousField = p.result!.fields.safetyFactor
 
-  expect(previousField[0]).toBeCloseTo(40 / 17)
+  expect(previousField[0]).toBeCloseTo(40 / 26)
   p.turnPrint(1, 90)
 
   expect(p.result).not.toBe(previous)
-  expect(p.result!.minSafetyFactor).toBeCloseTo(51 / 40)
+  expect(p.result!.minSafetyFactor).toBeCloseTo(45 / 40)
   expect(p.result!.weakestCause).toBe('material')
-  expect(p.result!.fields.safetyFactor[0]).toBeCloseTo(40 / 51)
+  expect(p.result!.fields.safetyFactor[0]).toBeCloseTo(40 / 45)
   expect(p.result!.fields.safetyFactor).not.toEqual(previousField)
   expect(p.result!.fi[p.result!.minSafetyFactorNode]).toBeCloseTo(1 / p.result!.minSafetyFactor)
   expect(p.result!.stressComponents).toBe(components)
@@ -2230,7 +2230,7 @@ it('records initial and refined results and detects a moved weak point', async (
     at: [0, 0, 0],
     moved: false,
   })
-  expect(p.study[0]!.safetyFactor).toBeCloseTo(51 / (40 * Math.sqrt(3)))
+  expect(p.study[0]!.safetyFactor).toBeCloseTo(45 / (40 * Math.sqrt(3)))
   expect(p.study[1]).toMatchObject({ at: [2, 0, 0], moved: true })
 
   core.refinePart.mockResolvedValueOnce({ ...generatedMesh(), nodeCount: 16, tetCount: 4 })

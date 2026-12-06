@@ -4,22 +4,20 @@ The Results step shows the minimum safety factor and the location of the highest
 
 ## 1. Strength data
 
-| Item                      | Decision                                                                                                                                                                                 |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| New fields in `FILAMENTS` | `strengthXY` (tensile yield strength in the layer plane, MPa), `strengthZ` (tensile strength across the layers, MPa), `source` (the data sheet)                                          |
-| Values                    | From the manufacturer data sheets (Prusament, Bambu Lab, Polymaker). If a data sheet gives no Z value, use a value from a published test and give it as the source. Do not guess a value |
-| Custom material           | The user can change `strengthXY` and `strengthZ`                                                                                                                                         |
+| Item                      | Decision                                                                                                                                     |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| New fields in `FILAMENTS` | `strengthXY` (tensile strength in the layer plane, MPa), `strengthZ` (tensile strength across the layers, MPa), `source` (the material file) |
+| Values                    | `tensile_xy` and `tensile_z` of the preset table in [docs/materials](materials/README.md) (100 % infill)                                     |
+| Custom material           | The user can change `strengthXY` and `strengthZ`                                                                                             |
 
-| Preset | `strengthXY` (MPa) | `strengthZ` (MPa) | Source                                                                                                                                                                                           |
-| ------ | -----------------: | ----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| PLA    |                 51 |                17 | [Prusament PLA TDS v1.1](https://prusament.com/wp-content/uploads/2022/10/PLA_Prusament_TDS_2021_10_EN.pdf), horizontal tensile yield and interlayer adhesion                                    |
-| PETG   |                 47 |                18 | [Prusament PETG TDS v1.1](https://prusament.com/wp-content/uploads/2022/10/PETG_Prusament_TDS_2021_10_EN.pdf), horizontal tensile yield and interlayer adhesion                                  |
-| ABS    |                 33 |                28 | [Bambu Lab ABS TDS v3.0](https://wiki.bambulab.com/filament-acc/abs-asa-pc/bambu_abs_technical_data_sheet_v3.pdf), X-Y and Z tensile strength                                                    |
-| Nylon  |                 78 |              45.8 | [Polymaker PolyMide CoPA TDS v5.4](https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/nylon/polymide-tm-copa), dry X-Y and Z tensile strength |
-| PC     |              53.44 |             41.43 | [Polymaker PolyMax PC TDS v5.5](https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/polycarbonate/polymax-tm-pc), X-Y and Z tensile strength   |
-| TPU    |               29.6 |              23.2 | [Bambu Lab TPU 95A TDS v2.0](https://3dstore.ch/shop/ProdukteDetails/Bambu_TPU_95A_Technical_Data_Sheet.pdf), dry X-Y and Z tensile strength                                                     |
-
-The Prusament vertical XZ specimens are in-plane specimens. Their interlayer adhesion values give the Z strength. ABS, Nylon, PC and TPU sheets report tensile strength, not a separate yield value.
+| Preset | `strengthXY` (MPa) | `strengthZ` (MPa) | Source                                   |
+| ------ | -----------------: | ----------------: | ---------------------------------------- |
+| PLA    |                 45 |                26 | [pla.md](materials/pla.md) section 6     |
+| PETG   |                 38 |                25 | [petg.md](materials/petg.md) section 6   |
+| ABS    |                 31 |                21 | [abs.md](materials/abs.md) section 6     |
+| Nylon  |                 42 |                22 | [nylon.md](materials/nylon.md) section 6 |
+| PC     |                 52 |                30 | [pc.md](materials/pc.md) section 6       |
+| TPU    |                 25 |                 9 | [tpu.md](materials/tpu.md) section 6     |
 
 ## 2. Failure index
 
