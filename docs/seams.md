@@ -13,6 +13,8 @@ A face is a set of STL triangles that touch with a normal angle below `FACE_ANGL
 
 Thus two planes with a tangent fillet are 3 faces, and two planes at a crease below 30° are 2 faces. A cylinder side or a sphere stays one face. Two curved faces that touch tangentially stay one face. The edge between a plane and its fillet is a feature edge like the others. `FACE_ANGLE_DEG` and `EDGE_ANGLE_DEG` have a margin of 1e-6°, so an angle of exactly 30° (a 3-segment fillet on a right angle) stays in the face. A saved study keeps its face ids (`part.vtp`), so only a new import uses this rule.
 
+The size field reads the curvature at each STL edge with a normal angle below `FACE_ANGLE_DEG`, also at a tangent edge between two faces. Thus a narrow plane or fillet next to a curve gets the size of the curve. A free end is the end of one sharp edge where no other sharp edge stops. Tangent edges at this point do not count. The size near a free end keeps the source sampling.
+
 | `teardrop.stl`             | Now      | After this task                         |
 | -------------------------- | -------- | --------------------------------------- |
 | Faces                      | 3        | 3                                       |

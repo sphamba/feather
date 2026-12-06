@@ -204,12 +204,12 @@ impl SizeField {
             dot(cross(sub(b, a), sub(c, a)), cross(sub(b, a), sub(c, a))).sqrt()
         };
         let mut links = Vec::new();
-        for (&(a, b), tris) in &edge_triangles(&mesh.triangles) {
+        let stl_edges = edge_triangles(&mesh.triangles);
+        let cos_face = FACE_ANGLE_DEG.to_radians().cos();
+        for (&(a, b), tris) in &stl_edges {
             let &[t0, t1] = &tris[..] else { continue };
             let alignment = dot(normals[t0 as usize], normals[t1 as usize]);
-            if geometry.triangle_face[t0 as usize] != geometry.triangle_face[t1 as usize]
-                || alignment < FACE_ANGLE_DEG.to_radians().cos()
-            {
+            if alignment < cos_face {
                 continue;
             }
             let angle = alignment.clamp(-1.0, 1.0).acos();
@@ -324,24 +324,26 @@ impl SizeField {
             gaps: Vec::new(),
             sag,
         };
-        let mut feature_ends = vec![0_usize; mesh.vertices.len()];
-        let mut same_face_ends = vec![0_usize; mesh.vertices.len()];
+        let mut sharp_ends = vec![0_usize; mesh.vertices.len()];
         for edge in &geometry.edges {
-            if edge.points.first() == edge.points.last() {
+            let tangent = edge.points.windows(2).all(|pair| {
+                let tris = &stl_edges[&(pair[0].min(pair[1]), pair[0].max(pair[1]))];
+                tris.len() == 2
+                    && dot(normals[tris[0] as usize], normals[tris[1] as usize]) >= cos_face
+            });
+            if edge.points.first() == edge.points.last() || tangent {
                 continue;
             }
             for &point in [edge.points.first().unwrap(), edge.points.last().unwrap()] {
-                feature_ends[point as usize] += 1;
-                if edge.faces.len() == 2 && edge.faces[0] == edge.faces[1] {
-                    same_face_ends[point as usize] += 1;
-                }
+                sharp_ends[point as usize] += 1;
             }
         }
-        for (point, &ends) in same_face_ends.iter().enumerate() {
-            if ends != 1 || feature_ends[point] != 1 {
+        for (point, &ends) in sharp_ends.iter().enumerate() {
+            if ends != 1 {
                 continue;
             }
-            // The free end of a sharp edge inside one face retains nearby source sampling.
+            // The free end of a sharp edge (no other sharp edge, only tangent edges) retains nearby
+            // source sampling.
             let shortest = mesh
                 .triangles
                 .iter()
