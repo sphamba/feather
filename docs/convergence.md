@@ -37,6 +37,8 @@ A custom inline SVG in a new component `src/components/ConvergenceChart.vue`, wi
 | An entry has `moved: true`                                                          | "The weak point moved. Refine again to check the new point."                                                     |
 | Other                                                                               | "Refine again to check the convergence."                                                                         |
 
+If the stress increases with each refinement, the chart also shows: "Add a fillet at this corner in the design." If Plasticity is off, it adds: "Also turn on Plasticity in the Solve step, so that the material can yield at the corner."
+
 ## 4. Clearing and confirmation
 
 | Item          | Decision                                                                                                                                                                                                                                                                                                                                                       |

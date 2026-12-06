@@ -1,5 +1,10 @@
 import { bounds } from '@/mesh'
-import { fmt, type Result, type ResultFields as StoreResultFields } from '@/stores/project'
+import {
+  fmt,
+  type Result,
+  type ResultFields as StoreResultFields,
+  type WeakPoint,
+} from '@/stores/project'
 
 export type { Result } from '@/stores/project'
 export interface ResultFields extends StoreResultFields {
@@ -29,8 +34,8 @@ export function stressScaleTops(
   return { k, wall: k * wallStrength, infill: k * infillStrength }
 }
 
-export const safetyMarkerLabel = (result: Pick<Result, 'minSafetyFactor' | 'minSafetyStress'>) =>
-  `SF ${fmt(result.minSafetyFactor)}, ${fmt(result.minSafetyStress)} MPa`
+export const safetyMarkerLabel = (point: Pick<WeakPoint, 'safetyFactor' | 'text'>) =>
+  `SF ${fmt(point.safetyFactor)}, ${point.text}`
 
 const PLASMA = [
   [0.050383, 0.029803, 0.527975],

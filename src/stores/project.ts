@@ -53,6 +53,7 @@ export interface MaterialValues {
   hardening: number
   strengthXY: number
   strengthZ: number
+  shearZ: number
   infillExponent: number
   infillModulusExponent: number
 }
@@ -73,6 +74,18 @@ const valuesOf = (
   infillModulusExponent: INFILL_MODULUS_EXPONENT,
 })
 
+/** Study files without `shearZ` get the preset value, else the lowest published ratio to `strengthZ`. */
+export const storedMaterial = (
+  preset: string,
+  values: Omit<MaterialValues, 'shearZ'> & { shearZ?: number },
+): MaterialValues => ({
+  ...values,
+  shearZ:
+    values.shearZ ??
+    FILAMENTS.find((item) => item.id === preset)?.shearZ ??
+    0.64 * values.strengthZ,
+})
+
 export const FILAMENTS = [
   {
     id: 'PLA',
@@ -86,6 +99,7 @@ export const FILAMENTS = [
     plasticitySource: 'docs/materials/pla.md section 6',
     strengthXY: 45,
     strengthZ: 26,
+    shearZ: 14,
     source: 'docs/materials/pla.md section 6',
   },
   {
@@ -100,6 +114,7 @@ export const FILAMENTS = [
     plasticitySource: 'docs/materials/petg.md section 6',
     strengthXY: 38,
     strengthZ: 25,
+    shearZ: 14,
     source: 'docs/materials/petg.md section 6',
   },
   {
@@ -114,6 +129,7 @@ export const FILAMENTS = [
     plasticitySource: 'docs/materials/abs.md section 6',
     strengthXY: 31,
     strengthZ: 21,
+    shearZ: 18,
     source: 'docs/materials/abs.md section 6',
   },
   {
@@ -128,6 +144,7 @@ export const FILAMENTS = [
     plasticitySource: 'docs/materials/nylon.md section 6',
     strengthXY: 42,
     strengthZ: 22,
+    shearZ: 13,
     source: 'docs/materials/nylon.md section 6',
   },
   {
@@ -142,6 +159,7 @@ export const FILAMENTS = [
     plasticitySource: 'docs/materials/pc.md section 6',
     strengthXY: 52,
     strengthZ: 30,
+    shearZ: 16,
     source: 'docs/materials/pc.md section 6',
   },
   {
@@ -156,6 +174,7 @@ export const FILAMENTS = [
     plasticitySource: 'docs/materials/tpu.md section 6, low-strain approximation',
     strengthXY: 25,
     strengthZ: 9,
+    shearZ: 5,
     source: 'docs/materials/tpu.md section 6',
   },
 ]
@@ -259,6 +278,7 @@ export interface Result {
   wallFI: Float32Array
   coreFI: Float32Array
   cause: Uint8Array
+  detail: Uint8Array
   minSafetyFactor: number
   minSafetyFactorAt: [number, number, number]
   minSafetyFactorNode: number
@@ -287,6 +307,7 @@ export type StressResult = Omit<
   | 'wallFI'
   | 'coreFI'
   | 'cause'
+  | 'detail'
   | 'minSafetyFactor'
   | 'minSafetyFactorAt'
   | 'minSafetyFactorNode'
@@ -328,7 +349,57 @@ export function loadResultant(
   return vector
 }
 
-const SHEAR_Z_RATIO = 0.64
+const FAILURE_TEXT = {
+  material: [
+    'material yields in tension',
+    'material yields in compression',
+    'material yields in shear',
+  ],
+  layers: ['layers pull apart', 'layers shear apart'],
+  infill: ['infill fails in the core', 'infill fails at the walls'],
+}
+const CAUSES = ['material', 'layers', 'infill'] as const
+
+/** The failure text of a cause and its detail, for example "layers pull apart". */
+export const failureMode = (cause: Result['weakestCause'], detail: number) =>
+  FAILURE_TEXT[cause][detail] ?? FAILURE_TEXT[cause][0]!
+
+/**
+ * 0 tension, 1 compression or 2 shear, from the largest and smallest principal stresses.
+ * Shear when they have opposite signs and the smaller magnitude is at least half of the larger.
+ */
+export function stressState(
+  xx: number,
+  yy: number,
+  zz: number,
+  yz: number,
+  zx: number,
+  xy: number,
+) {
+  const mean = (xx + yy + zz) / 3
+  const p = Math.sqrt(
+    ((xx - mean) ** 2 + (yy - mean) ** 2 + (zz - mean) ** 2 + 2 * (xy ** 2 + yz ** 2 + zx ** 2)) /
+      6,
+  )
+  let s1 = mean
+  let s3 = mean
+  if (p > 0) {
+    const [a, b, c, d, e, f] = [
+      (xx - mean) / p,
+      (yy - mean) / p,
+      (zz - mean) / p,
+      xy / p,
+      yz / p,
+      zx / p,
+    ]
+    const r = (a * (b * c - e * e) - d * (d * c - e * f) + f * (d * e - b * f)) / 2
+    const phi = Math.acos(Math.min(1, Math.max(-1, r))) / 3
+    s1 = mean + 2 * p * Math.cos(phi)
+    s3 = mean + 2 * p * Math.cos(phi + (2 * Math.PI) / 3)
+  }
+  if (s1 > 0 && s3 < 0 && Math.min(s1, -s3) >= 0.5 * Math.max(s1, -s3)) return 2
+  return s1 >= -s3 ? 0 : 1
+}
 
 export function safetyVerdict(sf: number) {
   return sf >= 2 ? 'Strong enough' : sf >= 1 ? 'Near the limit' : 'Will break'
@@ -340,7 +411,8 @@ function nodeFailure(
   d: [number, number, number],
   strengthXY: number,
   strengthZ: number,
-): [number, number, number] {
+  shearZ: number,
+): [number, number, number, number] {
   const i = node * 6
   const [xx, yy, zz, yz, zx, xy] = [
     stress[i]!,
@@ -361,9 +433,11 @@ function nodeFailure(
     0.5 * ((xx - yy) ** 2 + (yy - zz) ** 2 + (zz - xx) ** 2) + 3 * (yz ** 2 + zx ** 2 + xy ** 2),
   )
   const material = vm / strengthXY
-  const shearZ = SHEAR_Z_RATIO * strengthZ
-  const layers = Math.hypot(Math.max(normal, 0) / strengthZ, shear / shearZ)
-  return [Math.max(material, layers), Number(layers > material), vm]
+  const pull = Math.max(normal, 0) / strengthZ
+  const layers = Math.hypot(pull, shear / shearZ)
+  return layers > material
+    ? [layers, 1, vm, Number(shear / shearZ > pull)]
+    : [material, 0, vm, stressState(xx, yy, zz, yz, zx, xy)]
 }
 
 export const infillStrength = (infill: number, exponent: number) =>
@@ -374,6 +448,7 @@ export function updateSafety(
   d: [number, number, number],
   strengthXY: number,
   strengthZ: number,
+  shearZ: number,
   infill = 1,
   infillExponent = INFILL_EXPONENT,
 ): Result {
@@ -386,6 +461,7 @@ export function updateSafety(
   const allWallFI = new Float32Array(count)
   const allCoreFI = new Float32Array(count)
   const allCause = new Uint8Array(count)
+  const allDetail = new Uint8Array(count)
   let maxFI = 0
   let weakest = 0
   let weakestStress = 0
@@ -401,12 +477,13 @@ export function updateSafety(
       if (length > 0)
         nodeDirection = mapped.map((value) => value / length) as [number, number, number]
     }
-    const [solidFI, solidCause, vm] = nodeFailure(
+    const [solidFI, solidCause, vm, solidDetail] = nodeFailure(
       result.stressComponents,
       node,
       nodeDirection,
       strengthXY,
       strengthZ,
+      shearZ,
     )
     const coreGradients = result.coreDeformationGradients
     let coreNodeDirection = nodeDirection
@@ -428,6 +505,7 @@ export function updateSafety(
       coreNodeDirection,
       strengthXY * coreStrength,
       strengthZ * coreStrength,
+      shearZ * coreStrength,
     )
     const core = result.nodeRegions[node] === 1
     const wall = result.nodeRegions[node] === 0 && result.coreStressComponents !== undefined
@@ -442,6 +520,7 @@ export function updateSafety(
     allWallFI[node] = solidFI
     allCoreFI[node] = coreFI
     allCause[node] = cause
+    allDetail[node] = cause === 2 ? Number(!core) : solidDetail
     if (fi > maxFI) {
       maxFI = fi
       weakest = node
@@ -465,6 +544,7 @@ export function updateSafety(
     wallFI: allWallFI,
     coreFI: allCoreFI,
     cause: allCause,
+    detail: allDetail,
     fields: { ...result.fields, safetyFactor, stressUsage },
     minSafetyFactor: 1 / maxFI,
     minSafetyFactorAt: Array.from(result.nodePositions.subarray(weakest * 3, weakest * 3 + 3)) as [
@@ -474,8 +554,48 @@ export function updateSafety(
     ],
     minSafetyFactorNode: weakest,
     minSafetyStress: weakestStress,
-    weakestCause: allCause[weakest] === 2 ? 'infill' : allCause[weakest] ? 'layers' : 'material',
+    weakestCause: CAUSES[allCause[weakest]!]!,
   }
+}
+
+export interface WeakPoint {
+  node: number
+  at: [number, number, number]
+  safetyFactor: number
+  text: string
+}
+
+/**
+ * The `count` most critical separate regions: the node of the highest `FI`, then the next highest
+ * `FI` farther than `spacing` from all the points before it.
+ */
+export function findWeakPoints(result: Result, count: number, spacing: number): WeakPoint[] {
+  const positions = result.nodePositions
+  const at = (node: number) =>
+    Array.from(positions.subarray(node * 3, node * 3 + 3)) as [number, number, number]
+  const kept: number[] = []
+  const far = (node: number) =>
+    kept.every(
+      (other) =>
+        Math.hypot(
+          positions[node * 3]! - positions[other * 3]!,
+          positions[node * 3 + 1]! - positions[other * 3 + 1]!,
+          positions[node * 3 + 2]! - positions[other * 3 + 2]!,
+        ) > spacing,
+    )
+  while (kept.length < count) {
+    let best = -1
+    for (let node = 0; node < result.fi.length; node++)
+      if ((best < 0 || result.fi[node]! > result.fi[best]!) && far(node)) best = node
+    if (best < 0) break
+    kept.push(best)
+  }
+  return kept.map((node) => ({
+    node,
+    at: at(node),
+    safetyFactor: 1 / result.fi[node]!,
+    text: failureMode(CAUSES[result.cause[node]!]!, result.detail[node]!),
+  }))
 }
 
 const ARROW_CAP = 16
@@ -964,6 +1084,10 @@ export const useProjectStore = defineStore('project', () => {
     get: () => active.strengthZ,
     set: (value: number) => editMaterial('strengthZ', value),
   })
+  const shearZ = computed({
+    get: () => active.shearZ,
+    set: (value: number) => editMaterial('shearZ', value),
+  })
   const printRotation = ref<Rotation>(identityRotation())
   const printDirection = computed(() => usageToPart([0, 0, 1], printRotation.value))
   const printFace = ref<number | null>(null)
@@ -1044,6 +1168,13 @@ export const useProjectStore = defineStore('project', () => {
   const refinedFrom = ref<number | null>(null)
   const field = ref<ResultField>('stress')
   const bands = ref(0)
+  const weakPointCount = ref(1)
+  const weakPointSpacing = computed(() =>
+    part.value ? Math.hypot(...part.value.size) * 0.1 : Infinity,
+  )
+  const weakPoints = computed(() =>
+    result.value ? findWeakPoints(result.value, weakPointCount.value, weakPointSpacing.value) : [],
+  )
   const scale = ref(5)
   const slice = reactive({ on: false, axis: 'x' as SliceAxis, offset: 0, flip: false })
   const resultBounds = (value: Result | null) =>
@@ -1068,12 +1199,10 @@ export const useProjectStore = defineStore('project', () => {
     const lambda = buckling.value?.factors[0]
     if (lambda !== undefined && lambda > 0 && lambda < result.value.minSafetyFactor)
       return `. At ${fmt(lambda)}× the load, the part buckles first.`
-    const mode =
-      result.value.weakestCause === 'infill'
-        ? 'the infill fails'
-        : result.value.weakestCause === 'layers'
-          ? 'the layers separate'
-          : 'the material yields'
+    const mode = `the ${failureMode(
+      result.value.weakestCause,
+      result.value.detail[result.value.minSafetyFactorNode]!,
+    )}`
     return result.value.minSafetyFactor < 1
       ? `: ${mode}.`
       : `. At ${fmt(result.value.minSafetyFactor)}× the load, ${mode} first.`
@@ -1320,11 +1449,10 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   function studyEntry(solved: Result, previous?: StudyEntry): StudyEntry {
-    const diagonal = part.value ? Math.hypot(...part.value.size) : Infinity
     const moved =
       previous !== undefined &&
       Math.hypot(...solved.minSafetyFactorAt.map((value, axis) => value - previous.at[axis]!)) >
-        diagonal * 0.1
+        weakPointSpacing.value
     return {
       elements: solved.mesh.tetCount + solved.mesh.prismCount + solved.mesh.pyramidCount,
       nodes: solved.mesh.nodeCount,
@@ -1476,9 +1604,10 @@ export const useProjectStore = defineStore('project', () => {
     rotation.value = json.orientation.rotation
     printRotation.value = json.orientation.printRotation
     printFace.value = json.orientation.printFace
-    Object.assign(custom, json.material.values)
+    const values = storedMaterial(json.material.preset, json.material.values)
+    Object.assign(custom, values)
     filament.value = json.material.preset
-    Object.assign(active, json.material.values)
+    Object.assign(active, values)
     infill.value = json.print.infill
     walls.value = json.print.walls
     lineWidth.value = json.print.lineWidth
@@ -1511,6 +1640,7 @@ export const useProjectStore = defineStore('project', () => {
             printDirection.value,
             active.strengthXY,
             active.strengthZ,
+            active.shearZ,
             infill.value / 100,
             active.infillExponent,
           ),
@@ -1889,6 +2019,7 @@ export const useProjectStore = defineStore('project', () => {
           printDirection.value,
           active.strengthXY,
           active.strengthZ,
+          active.shearZ,
           infill.value / 100,
           active.infillExponent,
         ),
@@ -2090,7 +2221,7 @@ export const useProjectStore = defineStore('project', () => {
   )
 
   watch(
-    [printDirection, strengthXY, strengthZ, infill, () => active.infillExponent],
+    [printDirection, strengthXY, strengthZ, shearZ, infill, () => active.infillExponent],
     () => {
       if (result.value)
         result.value = markRaw(
@@ -2099,6 +2230,7 @@ export const useProjectStore = defineStore('project', () => {
             printDirection.value,
             active.strengthXY,
             active.strengthZ,
+            active.shearZ,
             infill.value / 100,
             active.infillExponent,
           ),
@@ -2324,6 +2456,7 @@ export const useProjectStore = defineStore('project', () => {
     lineWidth,
     strengthXY,
     strengthZ,
+    shearZ,
     coreStrength,
     verdict,
     failureText,
@@ -2362,6 +2495,8 @@ export const useProjectStore = defineStore('project', () => {
     refinedFrom,
     field,
     bands,
+    weakPointCount,
+    weakPoints,
     scale,
     slice,
     sliceRange,

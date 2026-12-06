@@ -78,6 +78,7 @@
             "hardening": { "type": "number", "minimum": 0 },
             "strengthXY": { "type": "number", "exclusiveMinimum": 0 },
             "strengthZ": { "type": "number", "exclusiveMinimum": 0 },
+            "shearZ": { "type": "number", "exclusiveMinimum": 0 },
             "infillExponent": { "type": "number" },
             "infillModulusExponent": { "type": "number" }
           }

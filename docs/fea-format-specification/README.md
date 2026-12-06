@@ -42,6 +42,7 @@ This is a short `study.json`. The part is a beam in mm. One face is fixed, and a
       "hardening": 20,
       "strengthXY": 45,
       "strengthZ": 26,
+      "shearZ": 14,
       "infillExponent": 1.89,
       "infillModulusExponent": 1.37
     }
@@ -143,22 +144,23 @@ All the fields are required. Refer to section 9 for the frames.
 
 `values` always holds all the values. Thus a study opens with the same material after a change to the material list of the app. A reader must use `values` and not `preset`.
 
-| Field in `values`       | Type   | Unit  | Allowed values | Content                                       |
-| ----------------------- | ------ | ----- | -------------- | --------------------------------------------- |
-| `E`                     | number | MPa   | more than 0    | Young's modulus                               |
-| `nu`                    | number |       | 0 to 0.5       | Poisson's ratio                               |
-| `density`               | number | kg/m³ | 0 or more      | Density                                       |
-| `yield`                 | number | MPa   | more than 0    | Yield stress                                  |
-| `hardening`             | number | MPa   | 0 or more      | Linear hardening modulus                      |
-| `strengthXY`            | number | MPa   | more than 0    | Strength in the layer plane                   |
-| `strengthZ`             | number | MPa   | more than 0    | Strength across the layers                    |
-| `infillExponent`        | number |       |                | Exponent of the infill strength law           |
-| `infillModulusExponent` | number |       |                | Exponent of the infill stiffness law          |
-| `id`                    | string |       |                | Optional. The name of the preset              |
-| `color`                 | string |       |                | Optional. The colour of the preset in the app |
-| `note`                  | string |       |                | Optional. A note about the material           |
-| `source`                | string |       |                | Optional. The source of the values            |
-| `plasticitySource`      | string |       |                | Optional. The source of the plasticity values |
+| Field in `values`       | Type   | Unit  | Allowed values | Content                                                                                                                   |
+| ----------------------- | ------ | ----- | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `E`                     | number | MPa   | more than 0    | Young's modulus                                                                                                           |
+| `nu`                    | number |       | 0 to 0.5       | Poisson's ratio                                                                                                           |
+| `density`               | number | kg/m³ | 0 or more      | Density                                                                                                                   |
+| `yield`                 | number | MPa   | more than 0    | Yield stress                                                                                                              |
+| `hardening`             | number | MPa   | 0 or more      | Linear hardening modulus                                                                                                  |
+| `strengthXY`            | number | MPa   | more than 0    | Strength in the layer plane                                                                                               |
+| `strengthZ`             | number | MPa   | more than 0    | Strength across the layers                                                                                                |
+| `shearZ`                | number | MPa   | more than 0    | Optional. Shear strength of the layer bond. If it is not there, the app uses the value of `preset`, else `0.64 strengthZ` |
+| `infillExponent`        | number |       |                | Exponent of the infill strength law                                                                                       |
+| `infillModulusExponent` | number |       |                | Exponent of the infill stiffness law                                                                                      |
+| `id`                    | string |       |                | Optional. The name of the preset                                                                                          |
+| `color`                 | string |       |                | Optional. The colour of the preset in the app                                                                             |
+| `note`                  | string |       |                | Optional. A note about the material                                                                                       |
+| `source`                | string |       |                | Optional. The source of the values                                                                                        |
+| `plasticitySource`      | string |       |                | Optional. The source of the plasticity values                                                                             |
 
 The first 9 fields are required. FEAther writes the optional fields for a preset.
 

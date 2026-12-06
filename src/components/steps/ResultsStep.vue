@@ -162,6 +162,18 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
         </div>
         <p><b>{{ p.verdict }}</b>{{ p.failureText }}</p>
       </div>
+      <div class="row">
+        <label class="help" for="weak-points">Weak points</label>
+        <input
+          id="weak-points"
+          v-model.number="p.weakPointCount"
+          type="range"
+          min="0"
+          max="5"
+          step="1"
+        />
+        <output for="weak-points">{{ p.weakPointCount }}</output>
+      </div>
       <p v-if="buckling" class="buckling-result" :class="bucklingClass" role="status">
         <template v-if="bucklingFactor !== null">
           Buckling at {{ fmt(bucklingFactor) }}× the load.
@@ -297,7 +309,7 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
     </div>
     <div v-if="p.studyStarted" class="field">
       <span class="label">Convergence study</span>
-      <ConvergenceChart :entries="p.study" />
+      <ConvergenceChart :entries="p.study" :plasticity="p.plasticity" />
     </div>
     <div class="field">
       <button class="btn ghost small" type="button" :disabled="p.solve.running" @click="exportVtu">

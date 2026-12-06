@@ -10,7 +10,7 @@ import type { LabelAnchor } from '@/viewer/viewer'
 
 const viewerMocks = vi.hoisted(() => ({
   onMarker:
-    vi.fn<(marker: (position: { x: number; y: number; visible: boolean }) => void) => void>(),
+    vi.fn<(marker: (positions: { x: number; y: number; visible: boolean }[]) => void) => void>(),
   setBuckling: vi.fn<(result: BucklingData | null, mode: number) => void>(),
   setField: vi.fn<(field: ResultField, max: number) => void>(),
   setDeformation: vi.fn<(scale: number) => void>(),
@@ -35,7 +35,7 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
     Viewer: function (
       _canvas: HTMLCanvasElement,
       _select: unknown,
-      marker: (position: { x: number; y: number; visible: boolean }) => void,
+      marker: (positions: { x: number; y: number; visible: boolean }[]) => void,
       options: { onOverlay?: (overlay: { box: []; gizmo: [] }) => void },
     ) {
       viewerMocks.onMarker(marker)
@@ -103,6 +103,9 @@ function stressResult(maxVonMises: number): Result {
     minSafetyFactorAt: [0, 0, 0],
     minSafetyFactorNode: 0,
     minSafetyStress: maxVonMises,
+    fi: new Float32Array([2]),
+    cause: new Uint8Array([1]),
+    detail: new Uint8Array([0]),
     maxDeformationAt: [0, 0, 0],
     maxDeformationNode: 0,
     maxVonMises,
@@ -195,7 +198,7 @@ it('caps the stress colour range and legend without changing the maximum marker'
   p.strengthXY = 40
   p.step = 4
   p.bands = 5
-  viewerMocks.onMarker.mockImplementation((marker) => marker({ x: 10, y: 20, visible: true }))
+  viewerMocks.onMarker.mockImplementation((marker) => marker([{ x: 10, y: 20, visible: true }]))
 
   const host = document.createElement('div')
   const app = createApp((await import('./ViewPort.vue')).default)
@@ -206,7 +209,7 @@ it('caps the stress colour range and legend without changing the maximum marker'
 
   expect(viewerMocks.setField).toHaveBeenLastCalledWith('stress', 40)
   expect(host.querySelector('.ends')!.textContent).toBe('0≥ 40')
-  expect(host.querySelector('.marker-label')!.textContent).toBe('SF ∞, 0 MPa')
+  expect(host.querySelector('.marker-label')!.textContent).toBe('SF ∞, material yields in tension')
 
   p.bands = 0
   await nextTick()
@@ -216,7 +219,7 @@ it('caps the stress colour range and legend without changing the maximum marker'
   await nextTick()
   expect(viewerMocks.setField).toHaveBeenLastCalledWith('stress', 90)
   expect(host.querySelector('.ends')!.textContent).toBe('04590')
-  expect(host.querySelector('.marker-label')!.textContent).toBe('SF ∞, 0 MPa')
+  expect(host.querySelector('.marker-label')!.textContent).toBe('SF ∞, material yields in tension')
 })
 
 it('shows safety factor with a fixed range, SF labels and the weak-point label', async () => {
@@ -227,7 +230,7 @@ it('shows safety factor with a fixed range, SF labels and the weak-point label',
   p.step = 4
   p.field = 'safetyFactor'
   p.bands = 3
-  viewerMocks.onMarker.mockImplementation((marker) => marker({ x: 10, y: 20, visible: true }))
+  viewerMocks.onMarker.mockImplementation((marker) => marker([{ x: 10, y: 20, visible: true }]))
 
   const host = document.createElement('div')
   const app = createApp((await import('./ViewPort.vue')).default)
@@ -243,7 +246,7 @@ it('shows safety factor with a fixed range, SF labels and the weak-point label',
     Array.from(host.querySelectorAll<HTMLElement>('.ends span'), (tick) => tick.style.left)
   const positions = ['0%', '33.3333%', '66.6667%', '100%']
   expect(tickPositions()).toEqual(positions)
-  expect(host.querySelector('.marker-label')!.textContent).toBe('SF 0.5, 90 MPa')
+  expect(host.querySelector('.marker-label')!.textContent).toBe('SF 0.5, layers pull apart')
 
   p.bands = 0
   await nextTick()
@@ -273,6 +276,9 @@ it('shows the normalized phi legend only for an available buckling mode', async 
       plasticStrain: new Float32Array([0.05]),
     },
     nodePositions: new Float32Array(3),
+    fi: new Float32Array(1),
+    cause: new Uint8Array(1),
+    detail: new Uint8Array(1),
     volumeDisplacement: new Float32Array(3),
     minSafetyFactorAt: [0, 0, 0],
     minSafetyFactorNode: 0,
@@ -398,6 +404,9 @@ it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
         stress: new Float32Array(2),
       },
       nodePositions: new Float32Array(6),
+      fi: new Float32Array(2),
+      cause: new Uint8Array(2),
+      detail: new Uint8Array(2),
       volumeDisplacement: new Float32Array(6),
       minSafetyFactorAt: [0, 0, 0],
       minSafetyFactorNode: 0,
@@ -465,6 +474,9 @@ it('applies the viewer bottom inset to the canvas and overlays', async () => {
       stress: new Float32Array(2),
     },
     nodePositions: new Float32Array(6),
+    fi: new Float32Array(2),
+    cause: new Uint8Array(2),
+    detail: new Uint8Array(2),
     volumeDisplacement: new Float32Array(6),
     minSafetyFactorAt: [0, 0, 0],
     minSafetyFactorNode: 0,

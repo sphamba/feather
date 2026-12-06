@@ -24,7 +24,7 @@ const thumb = useTemplateRef('thumb')
 const root = useTemplateRef('root')
 let viewer: Viewer | undefined
 let thumbViewer: Viewer | undefined
-const marker = ref<{ x: number; y: number; visible: boolean } | null>(null)
+const markers = ref<{ x: number; y: number; visible: boolean }[]>([])
 const anchor = ref<{ x: number; y: number; visible: boolean } | null>(null)
 const PANEL_WIDTH = 296
 const panel = computed(() => {
@@ -214,7 +214,6 @@ const legends = computed(() => {
   return [{ label: legendLabel.value, maximum: legendMaximum.value, capped: stressCapped.value }]
 })
 const ramp = computed(() => resultGradient(field.value, p.bands))
-const markerText = computed(() => (result.value ? safetyMarkerLabel(result.value) : ''))
 const currentDeformation = computed(() => {
   const value = result.value
   return value?.fields
@@ -235,7 +234,7 @@ function showResults(v: Viewer, step: number) {
     v.setResult(null)
     v.setDeformation(0)
     v.setSlice(null, value, p.rotation)
-    v.setResultMarker(null)
+    v.setResultMarkers([])
     return
   }
   v.setResult(value.fields)
@@ -243,17 +242,17 @@ function showResults(v: Viewer, step: number) {
   v.setBands(p.bands)
   v.setDeformation(currentDeformation.value)
   v.setSlice(v === viewer ? p.slice : null, value, p.rotation)
-  v.setResultMarker(
+  v.setResultMarkers(
     field.value === 'plasticStrain'
-      ? null
+      ? []
       : field.value === 'deformation'
-        ? resultPoint(value, value.maxDeformationAt, value.maxDeformationNode)
-        : resultPoint(value, value.minSafetyFactorAt, value.minSafetyFactorNode),
+        ? [resultPoint(value, value.maxDeformationAt, value.maxDeformationNode)]
+        : p.weakPoints.map((point) => resultPoint(value, point.at, point.node)),
   )
 }
 
 function updateResults() {
-  if (p.step !== 4 || !result.value?.fields) marker.value = null
+  if (p.step !== 4 || !result.value?.fields) markers.value = []
   if (viewer) showResults(viewer, p.step)
 }
 
@@ -338,7 +337,7 @@ function thumbnail() {
 }
 
 onMounted(() => {
-  viewer = new Viewer(canvas.value!, p.select, (position) => (marker.value = position), {
+  viewer = new Viewer(canvas.value!, p.select, (positions) => (markers.value = positions), {
     onOverlay: (value) => (overlay.value = value),
     onAnchorMove: (value) => (anchor.value = value),
     onLabels: (value, center) => {
@@ -402,6 +401,7 @@ watch(
     [
       p.step,
       p.result,
+      p.weakPointCount,
       p.strengthXY,
       p.infill,
       p.field,
@@ -479,18 +479,17 @@ function drop(e: DragEvent) {
         </text>
       </g>
     </svg>
-    <div
-      v-if="
-        p.step === 4 &&
-        (field === 'stress' || field === 'safetyFactor') &&
-        result &&
-        marker?.visible
-      "
-      class="marker-label"
-      :style="{ left: `${marker.x}px`, top: `${marker.y}px` }"
-    >
-      {{ markerText }}
-    </div>
+    <template v-if="p.step === 4 && (field === 'stress' || field === 'safetyFactor') && result">
+      <template v-for="(marker, index) in markers" :key="index">
+        <div
+          v-if="marker.visible && p.weakPoints[index]"
+          class="marker-label"
+          :style="{ left: `${marker.x}px`, top: `${marker.y}px` }"
+        >
+          {{ safetyMarkerLabel(p.weakPoints[index]) }}
+        </div>
+      </template>
+    </template>
     <template v-if="labels.length">
       <svg class="label-lines" aria-hidden="true">
         <g

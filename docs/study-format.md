@@ -21,7 +21,7 @@ The app also keeps the studies as study files in the browser. Refer to [developm
 
 ## 3. Open
 
-1. Read `study.json`, then set the part, the settings, the supports and the loads.
+1. Read `study.json`, then set the part, the settings, the supports and the loads. A material with no `shearZ` gets the `shearZ` of its preset, else `0.64 strengthZ`.
 2. Read the processed part from `part.vtp`.
 3. If the study has a mesh, read the mesh and the fields from `results.vtu`. Open also accepts Float32 node positions. A missing `plastic_strain` array gives zero plastic strain.
 4. If the study has a result, compute the derived data again with the same code as after a solve: the surface fields, the safety factor, the failure cause.

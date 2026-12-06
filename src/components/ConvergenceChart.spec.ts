@@ -1,7 +1,12 @@
 import { afterEach, expect, it } from 'vitest'
 import { createApp, type App } from 'vue'
 import type { StudyEntry } from '@/stores/project'
-import ConvergenceChart, { chartTicks, convergenceVerdict, logTicks } from './ConvergenceChart.vue'
+import ConvergenceChart, {
+  chartTicks,
+  convergenceAdvice,
+  convergenceVerdict,
+  logTicks,
+} from './ConvergenceChart.vue'
 
 const apps: App[] = []
 const hosts: HTMLElement[] = []
@@ -49,6 +54,22 @@ it('reports a sharp corner for increasing stress and increasing changes', () => 
   const text =
     'The stress increases with each refinement. The weak point is probably a sharp corner. The real value is lower.'
   expect(convergenceVerdict([entry(1000, 10), entry(2000, 12), entry(4000, 15)])).toBe(text)
+})
+
+it('gives the fillet advice only for increasing stress, and Plasticity only when it is off', () => {
+  const increasing = [entry(1000, 10), entry(2000, 12), entry(4000, 15)]
+  const fillet = 'Add a fillet at this corner in the design.'
+  expect(convergenceAdvice(increasing, true)).toBe(fillet)
+  expect(convergenceAdvice(increasing, false)).toBe(
+    `${fillet} Also turn on Plasticity in the Solve step, so that the material can yield at the corner.`,
+  )
+  expect(convergenceAdvice([entry(1000, 10), entry(2000, 12)], false)).toBe('')
+  expect(convergenceAdvice([entry(1000, 10), entry(2000, 10.1), entry(4000, 10.2)], false)).toBe('')
+  expect(convergenceAdvice([entry(1000, 10), entry(2000, 15), entry(4000, 17)], false)).toBe('')
+  expect(convergenceAdvice([entry(1000, 10), entry(2000, 12, true), entry(4000, 15)], false)).toBe(
+    '',
+  )
+  expect(render(increasing).textContent).toContain(fillet)
 })
 
 it('shows moved markers, titles, a summary and an accessible table', () => {

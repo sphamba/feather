@@ -35,7 +35,7 @@ const viewer = vi.hoisted(() => {
     setLayers = vi.fn<(...args: unknown[]) => void>()
     setBuckling() {}
     setDeformation() {}
-    setResultMarker() {}
+    setResultMarkers() {}
     setSlice() {}
     dispose() {}
   }

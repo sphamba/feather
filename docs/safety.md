@@ -4,20 +4,20 @@ The Results step shows the minimum safety factor and the location of the highest
 
 ## 1. Strength data
 
-| Item                      | Decision                                                                                                                                     |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| New fields in `FILAMENTS` | `strengthXY` (tensile strength in the layer plane, MPa), `strengthZ` (tensile strength across the layers, MPa), `source` (the material file) |
-| Values                    | `tensile_xy` and `tensile_z` of the preset table in [docs/materials](materials/README.md) (100 % infill)                                     |
-| Custom material           | The user can change `strengthXY` and `strengthZ`                                                                                             |
+| Item                      | Decision                                                                                                                                                                                       |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New fields in `FILAMENTS` | `strengthXY` (tensile strength in the layer plane, MPa), `strengthZ` (tensile strength across the layers, MPa), `shearZ` (shear strength of the layer bond, MPa), `source` (the material file) |
+| Values                    | `tensile_xy`, `tensile_z` and the shear strength row of the preset table in [docs/materials](materials/README.md) (100 % infill)                                                               |
+| Custom material           | The user can change `strengthXY`, `strengthZ` and `shearZ`                                                                                                                                     |
 
-| Preset | `strengthXY` (MPa) | `strengthZ` (MPa) | Source                                   |
-| ------ | -----------------: | ----------------: | ---------------------------------------- |
-| PLA    |                 45 |                26 | [pla.md](materials/pla.md) section 6     |
-| PETG   |                 38 |                25 | [petg.md](materials/petg.md) section 6   |
-| ABS    |                 31 |                21 | [abs.md](materials/abs.md) section 6     |
-| Nylon  |                 42 |                22 | [nylon.md](materials/nylon.md) section 6 |
-| PC     |                 52 |                30 | [pc.md](materials/pc.md) section 6       |
-| TPU    |                 25 |                 9 | [tpu.md](materials/tpu.md) section 6     |
+| Preset | `strengthXY` (MPa) | `strengthZ` (MPa) | `shearZ` (MPa) | Source                                   |
+| ------ | -----------------: | ----------------: | -------------: | ---------------------------------------- |
+| PLA    |                 45 |                26 |             14 | [pla.md](materials/pla.md) section 6     |
+| PETG   |                 38 |                25 |             14 | [petg.md](materials/petg.md) section 6   |
+| ABS    |                 31 |                21 |             18 | [abs.md](materials/abs.md) section 6     |
+| Nylon  |                 42 |                22 |             13 | [nylon.md](materials/nylon.md) section 6 |
+| PC     |                 52 |                30 |             16 | [pc.md](materials/pc.md) section 6       |
+| TPU    |                 25 |                 9 |              5 | [tpu.md](materials/tpu.md) section 6     |
 
 ## 2. Failure index
 
@@ -26,9 +26,17 @@ At each node, with the print direction `d` (the "Material & print" step) and the
 | Index         | Equation                                                                                                                 | Meaning             |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------- |
 | Material      | `FI_m = σ_vM / strengthXY`                                                                                               | The material yields |
-| Layers        | `FI_z = √((max(σ_n, 0) / strengthZ)² + (τ / shearZ)²)`, with `σ_n = d·σ·d`, `τ = ‖σd - σ_n d‖` and `shearZ` of section 6 | The layers separate |
-| Node          | `FI = max(FI_m, FI_z)`, and the cause (material or layers)                                                               |                     |
+| Layers        | `FI_z = √((max(σ_n, 0) / strengthZ)² + (τ / shearZ)²)`, with `σ_n = d·σ·d`, `τ = ‖σd - σ_n d‖` and `shearZ` of section 1 | The layers separate |
+| Node          | `FI = max(FI_m, FI_z)`, the cause (material or layers) and the detail of the cause                                       |                     |
 | Safety factor | `SF = 1 / max FI`                                                                                                        |                     |
+
+| Cause    | Detail                                                                                                                                                                            | Text                                                       |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Layers   | Shear if `τ / shearZ > max(σ_n, 0) / strengthZ`, else pull                                                                                                                        | "layers shear apart", "layers pull apart"                  |
+| Material | With the principal stresses `σ1 ≥ σ2 ≥ σ3`: shear if `σ1 > 0 > σ3` and the smaller of `σ1` and `-σ3` is at least half of the larger. Else tension if `σ1 ≥ -σ3`, else compression | "material yields in tension", "in compression", "in shear" |
+| Infill   | A node in the core, or a node at the wall to infill interface where the infill index is the larger                                                                                | "infill fails in the core", "infill fails at the walls"    |
+
+The infill strengths, `shearZ` included, are the solid strengths times the infill factor. The result text and the weak point label show the detail.
 
 - [x] `post.rs` keeps the 6 stress components at each node (it has them before the von Mises step). It returns `stressComponents` for all nodes and `surfaceNodes` for the display fields.
 - [x] The store computes `FI`, the cause, `minSafetyFactor` and its position from the components. The solve input and the core result have no strength or direction fields.
@@ -58,11 +66,11 @@ At each node, with the print direction `d` (the "Material & print" step) and the
 | Item                      | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Layer rule                | `FI_z = √((max(σ_n, 0) / strengthZ)² + (τ / shearZ)²)` replaces the linear sum `(max(σ_n, 0) + τ) / strengthZ`. The layers separate when the traction on the layer plane gets to the interface strength. Compression across the layers does not separate them. FDM PLA tests at 0 to 90° agree with this rule ([Yao et al. 2020](https://doi.org/10.1016/j.compositesb.2020.107894)). It is also the usual rule for the start of delamination in composites ([Camanho and Dávila, NASA/TM-2002-211737](https://ntrs.nasa.gov/citations/20020053651)) |
-| Interlayer shear strength | `shearZ = 0.64 · strengthZ`: the lowest published ratio (ABS, [Cantrell et al. 2017](https://doi.org/10.1108/RPJ-03-2016-0042)). Other published ratios: PC 0.71 (same source), PLA about 3.6 ([Gonabadi et al. 2020](https://doi.org/10.1007/s00170-020-06138-4)). Ceiling: one ratio for all filaments, on the safe side. Upgrade: a `shearZ` field for each filament when a data sheet gives a value                                                                                                                                              |
+| Interlayer shear strength | `shearZ` of each preset (section 1). A study file with no `shearZ` gets the value of its preset, else `0.64 · strengthZ`: the lowest published ratio (ABS, [Cantrell et al. 2017](https://doi.org/10.1108/RPJ-03-2016-0042))                                                                                                                                                                                                                                                                                                                         |
 | 1st principal stress      | Not used. `σ1` does not depend on the print direction, so it cannot predict the measured change of the interlayer strength with the angle. No display field for `σ1`                                                                                                                                                                                                                                                                                                                                                                                 |
 
-- [x] `src/stores/project.ts`: the layer rule in `nodeFailure`, with the constant `SHEAR_Z_RATIO = 0.64`.
-- [x] Tests (`src/stores/project.spec.ts`): a bar in tension along `d` gives `FI_z = σ / strengthZ`. Pure shear `τ` on the layer plane gives `FI_z = τ / (0.64 strengthZ)`. A pull of `strengthZ / √2` and a shear of `0.64 strengthZ / √2` give `FI_z = 1`. Compression across the layers gives `FI_z = τ / (0.64 strengthZ)`.
+- [x] `src/stores/project.ts`: the layer rule in `nodeFailure`, with `shearZ` of the material.
+- [x] Tests (`src/stores/project.spec.ts`): a bar in tension along `d` gives `FI_z = σ / strengthZ`. Pure shear `τ` on the layer plane gives `FI_z = τ / shearZ`. A pull of `strengthZ / √2` and a shear of `shearZ / √2` give `FI_z = 1`. Compression across the layers gives `FI_z = τ / shearZ`.
 
 ## 7. Waves
 
@@ -90,3 +98,11 @@ The "Show" control gets the field "Safety factor", next to "Stress" and "Deforma
 - [ ] Field, color map, bands default and legend.
 - [ ] Slice cap with the field, with no value mixing at a wall and infill interface.
 - [ ] Tests: the color map end points and middle (`#006837`, `#ffffbf`, `#a50026`), the 3-band limits at `SF = 2` and `SF = 1`, the default of 3 bands, a node value equal to `1 / minSafetyFactor` at the weak point, and a print direction change that changes the field with no solve.
+
+## 9. Weak points
+
+The "Weak points" slider (0 to 5, default 1) in the Results step sets the number `N` of weak points on the stress and safety factor fields. Each point has a marker and a label with the safety factor and the cause.
+
+- The first point is the node with the highest `FI`. Each next point is the node with the highest `FI` that is more than 10 % of the bounding box diagonal from all the points before it. The convergence study uses the same distance for `moved`.
+- `N = 0` hides all the markers.
+- A change of the print direction or of a strength moves the points, with no new solve.

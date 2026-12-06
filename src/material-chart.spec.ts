@@ -10,6 +10,7 @@ const material = (values: Partial<MaterialValues> = {}): MaterialValues => ({
   hardening: 100,
   strengthXY: 20,
   strengthZ: 10,
+  shearZ: 6.4,
   infillExponent: 1.89,
   infillModulusExponent: 1.37,
   ...values,

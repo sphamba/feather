@@ -59,7 +59,9 @@ function render(
   p.plasticity = plasticity
   p.result = {
     minSafetyFactor: safetyFactor,
+    minSafetyFactorNode: 0,
     weakestCause,
+    detail: new Uint8Array([1]),
     maxDeformation: 1,
     maxVonMises: 2,
     loadFraction: 1,
@@ -79,18 +81,18 @@ function render(
 }
 
 it.each([
-  ['layers', 'Will break: the layers separate.'],
-  ['infill', 'Will break: the infill fails.'],
-  ['material', 'Will break: the material yields.'],
+  ['layers', 'Will break: the layers shear apart.'],
+  ['infill', 'Will break: the infill fails at the walls.'],
+  ['material', 'Will break: the material yields in compression.'],
 ] as const)('describes future failure below the safety limit for %s', (cause, expected) => {
   const host = render(0.5, cause)
   expect(host.querySelector('.safety p')!.textContent).toBe(expected)
 })
 
 it.each([
-  ['layers', 2.5, 'Strong enough. At 2.5× the load, the layers separate first.'],
-  ['infill', 1.5, 'Near the limit. At 1.5× the load, the infill fails first.'],
-  ['material', 3, 'Strong enough. At 3× the load, the material yields first.'],
+  ['layers', 2.5, 'Strong enough. At 2.5× the load, the layers shear apart first.'],
+  ['infill', 1.5, 'Near the limit. At 1.5× the load, the infill fails at the walls first.'],
+  ['material', 3, 'Strong enough. At 3× the load, the material yields in compression first.'],
 ] as const)('describes the first failure above the safety limit for %s', (cause, sf, expected) => {
   const host = render(sf, cause)
   expect(host.querySelector('.safety p')!.textContent).toBe(expected)
@@ -362,5 +364,6 @@ it('groups the safety card and stats without an inline outdated note', () => {
   expect(host.firstElementChild).toBe(field)
   expect(field.classList).toContain('field')
   expect(host.textContent).not.toContain('Outdated: a new simulation is in progress.')
-  expect(Array.from(field.children).map((child) => child.tagName)).toEqual(['DIV', 'DL'])
+  expect(Array.from(field.children).map((child) => child.tagName)).toEqual(['DIV', 'DIV', 'DL'])
+  expect(field.querySelector<HTMLInputElement>('#weak-points')!.value).toBe('1')
 })

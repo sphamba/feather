@@ -111,7 +111,7 @@ it('keeps the source, chart and solid filament notice inside the disclosure', as
   expect(notice.textContent).toContain('Plasticity switch in the Solve step')
 })
 
-it('shows all nine fields with units, ranges and the Plasticity hint', () => {
+it('shows all fields with units, ranges and the Plasticity hint', () => {
   const { host } = render()
   const fields = [
     ['Elastic modulus (MPa)', '1', '100000'],
@@ -121,11 +121,12 @@ it('shows all nine fields with units, ranges and the Plasticity hint', () => {
     ['Hardening modulus (MPa)', '0', '100000'],
     ['In-plane strength (MPa)', '0.1', '10000'],
     ['Layer strength (MPa)', '0.1', '10000'],
+    ['Layer shear strength (MPa)', '0.1', '10000'],
     ['Infill strength exponent', '0.1', '5'],
     ['Infill stiffness exponent', '0.1', '5'],
   ]
 
-  expect(host.querySelectorAll('.material-grid input')).toHaveLength(9)
+  expect(host.querySelectorAll('.material-grid input')).toHaveLength(fields.length)
   for (const [label, min, max] of fields) {
     const input = materialInput(host, label!)
     expect(input.type).toBe('number')
@@ -158,6 +159,7 @@ it('sends every valid field edit to the store action', () => {
     ['Hardening modulus (MPa)', 'hardening', 0],
     ['In-plane strength (MPa)', 'strengthXY', 55],
     ['Layer strength (MPa)', 'strengthZ', 20],
+    ['Layer shear strength (MPa)', 'shearZ', 12],
     ['Infill strength exponent', 'infillExponent', 2],
     ['Infill stiffness exponent', 'infillModulusExponent', 1.5],
   ]
@@ -168,7 +170,7 @@ it('sends every valid field edit to the store action', () => {
     input.dispatchEvent(new Event('change'))
     expect(action).toHaveBeenLastCalledWith(key, value)
   }
-  expect(action).toHaveBeenCalledTimes(9)
+  expect(action).toHaveBeenCalledTimes(edits.length)
   expect(p.filament).toBe('Custom')
 })
 
@@ -228,6 +230,7 @@ it('restores every field when a preset is selected', async () => {
     ['Hardening modulus (MPa)', '20'],
     ['In-plane strength (MPa)', '38'],
     ['Layer strength (MPa)', '25'],
+    ['Layer shear strength (MPa)', '14'],
     ['Infill strength exponent', '1.89'],
     ['Infill stiffness exponent', '1.37'],
   ]

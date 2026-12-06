@@ -14,8 +14,10 @@ it('uses the largest regional usage for both stress scale tops', () => {
   expect(stressScaleTops(20 / 50, 3 / 10, 50, 10)).toEqual({ k: 0.4, wall: 20, infill: 4 })
 })
 
-it('labels the weak point with safety factor and stress', () => {
-  expect(safetyMarkerLabel({ minSafetyFactor: 1.55, minSafetyStress: 31 })).toBe('SF 1.6, 31 MPa')
+it('labels the weak point with safety factor and cause', () => {
+  expect(safetyMarkerLabel({ safetyFactor: 1.55, text: 'layers pull apart' })).toBe(
+    'SF 1.6, layers pull apart',
+  )
 })
 
 describe('resultColorMap', () => {

@@ -11,6 +11,9 @@ function change(entry: ConvergenceEntry, previous: ConvergenceEntry) {
     : ((entry.stress - previous.stress) / Math.abs(previous.stress)) * 100
 }
 
+const INCREASES =
+  'The stress increases with each refinement. The weak point is probably a sharp corner. The real value is lower.'
+
 export function convergenceVerdict(entries: ConvergenceEntry[]) {
   if (entries.some((entry) => entry.moved))
     return 'The weak point moved. Refine again to check the new point.'
@@ -24,8 +27,16 @@ export function convergenceVerdict(entries: ConvergenceEntry[]) {
     (value, index) => index === 0 || value >= changes[index - 1]!,
   )
   return entries.length >= 3 && increases && changeDoesNotDecrease
-    ? 'The stress increases with each refinement. The weak point is probably a sharp corner. The real value is lower.'
+    ? INCREASES
     : 'Refine again to check the convergence.'
+}
+
+export function convergenceAdvice(entries: ConvergenceEntry[], plasticity = false) {
+  if (convergenceVerdict(entries) !== INCREASES) return ''
+  const fillet = 'Add a fillet at this corner in the design.'
+  return plasticity
+    ? fillet
+    : `${fillet} Also turn on Plasticity in the Solve step, so that the material can yield at the corner.`
 }
 </script>
 
@@ -34,7 +45,7 @@ import { computed } from 'vue'
 import LineChart, { chartTicks, logTicks } from './LineChart.vue'
 import { fmt, plural, type StudyEntry } from '@/stores/project'
 
-const props = defineProps<{ entries: StudyEntry[] }>()
+const props = defineProps<{ entries: StudyEntry[]; plasticity?: boolean }>()
 const lastEntry = () => props.entries[props.entries.length - 1]!
 const xTicks = computed(() => logTicks(props.entries[0]!.nodes, lastEntry().nodes))
 const yTicks = computed(() =>
@@ -46,6 +57,7 @@ const changeText = computed(
 )
 const summary = computed(() => `Change from the previous mesh: ${changeText.value} %.`)
 const verdict = computed(() => convergenceVerdict(props.entries))
+const advice = computed(() => convergenceAdvice(props.entries, props.plasticity))
 const short = (value: number) =>
   value >= 1e6 ? `${fmt(value / 1e6)}M` : value >= 1e3 ? `${fmt(value / 1e3)}k` : fmt(value)
 const chart = computed(() => ({
@@ -87,6 +99,7 @@ const chart = computed(() => ({
     <LineChart v-bind="chart" />
     <p class="help">{{ summary }}</p>
     <p class="verdict">{{ verdict }}</p>
+    <p v-if="advice" class="help">{{ advice }}</p>
     <table class="sr-only" aria-label="Convergence study">
       <thead>
         <tr>

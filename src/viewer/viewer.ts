@@ -359,7 +359,7 @@ export class Viewer {
   private motionTimer = 0
   private bands = 0
   private colorMap: WebGLTexture
-  private resultMarker?: Marker
+  private resultMarkers: Marker[] = []
   private hoverPoint?: Marker
   private hoverFrame = 0
   private hoverAt: [number, number] = [0, 0]
@@ -432,7 +432,7 @@ export class Viewer {
       toggle: boolean,
       hit: { point: number[] | null; screen: [number, number] },
     ) => void,
-    private onMarkerMove: (position: { x: number; y: number; visible: boolean } | null) => void,
+    private onMarkerMove: (positions: { x: number; y: number; visible: boolean }[]) => void,
     private options: {
       plate?: boolean
       onHover?: (target: EntityTarget | null) => void
@@ -933,8 +933,12 @@ export class Viewer {
     this.request()
   }
 
-  setResultMarker(position: number[] | null) {
-    this.resultMarker = this.updateMarker(this.resultMarker, position)
+  setResultMarkers(positions: number[][]) {
+    if (this.resultMarkers.length > positions.length) this.request()
+    this.resultMarkers.slice(positions.length).forEach((marker) => this.freeMarker(marker))
+    this.resultMarkers = positions.map((position, index) =>
+      this.updateMarker(this.resultMarkers[index], position)!,
+    )
   }
 
   private updateMarker(marker: Marker | undefined, position: number[] | null) {
@@ -1915,9 +1919,9 @@ export class Viewer {
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
       }
       for (const [marker, rgb, width] of [
-        [this.resultMarker, [0.85, 0.1, 0.1], 24],
-        [this.hoverPoint, [0.08, 0.4, 0.8], 16],
-      ] as const) {
+        ...this.resultMarkers.map((item) => [item, [0.85, 0.1, 0.1], 24] as const),
+        [this.hoverPoint, [0.08, 0.4, 0.8], 16] as const,
+      ]) {
         if (!marker || this.buckling) continue
         const hidden = !!this.slice && dot(marker.position, this.clip) + this.clip[3]! > 0
         if (hidden) {
@@ -2102,14 +2106,16 @@ export class Viewer {
     gl.viewport(0, 0, w, h)
     use(p.composite, { uColor: color!, uAo: ao0! })
     gl.drawArrays(GL.TRIANGLES, 0, 3)
-    const markerPosition =
-      this.resultMarker && !this.buckling
-        ? partToUsage(this.resultMarker.position, this.rotation)
-        : null
     this.onMarkerMove(
-      markerPosition
-        ? this.camera.project(markerPosition, this.canvas.clientWidth, this.canvas.clientHeight)
-        : null,
+      this.buckling
+        ? []
+        : this.resultMarkers.map((marker) =>
+            this.camera.project(
+              partToUsage(marker.position, this.rotation),
+              this.canvas.clientWidth,
+              this.canvas.clientHeight,
+            ),
+          ),
     )
     const center =
       this.partMesh && this.highlightText ? highlightCenter(this.partMesh, this.highlight) : null
@@ -2336,8 +2342,8 @@ export class Viewer {
 
   private freeVolumeMesh() {
     this.resultFields = null
-    this.freeMarker(this.resultMarker)
-    this.resultMarker = undefined
+    this.resultMarkers.forEach((marker) => this.freeMarker(marker))
+    this.resultMarkers = []
     this.volumeMesh?.vaos.forEach((v) => this.gl.deleteVertexArray(v))
     this.volumeMesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
     this.volumeMesh?.resultBuffers.forEach((b) => this.gl.deleteBuffer(b))

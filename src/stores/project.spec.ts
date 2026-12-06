@@ -9,15 +9,18 @@ import { identityRotation, partToUsage, turnRotation, type Rotation } from '@/or
 import { faceAreas, meanNormal, toMesh, type GeneratedMesh, type PartMesh } from '@/mesh'
 import {
   FILAMENTS,
+  findWeakPoints,
   loadArrows,
   loadResultant,
   safetyVerdict,
+  storedMaterial,
   supportGlyphs,
   usageToPart,
   updateSafety,
   useProjectStore,
   validateSupportOrLoad,
   type Load,
+  type Result,
   type Support,
 } from './project'
 import { regionSamples } from '@/viewer/load-region'
@@ -383,6 +386,7 @@ it('resets all active values from each picked preset', () => {
     hardening: 20,
     strengthXY: 38,
     strengthZ: 25,
+    shearZ: 14,
     infillExponent: 1.89,
     infillModulusExponent: 1.37,
   })
@@ -1069,6 +1073,7 @@ it('gates later steps on support checks', async () => {
     wallFI: new Float32Array([0]),
     coreFI: new Float32Array([0]),
     cause: new Uint8Array([0]),
+    detail: new Uint8Array([0]),
     minSafetyFactor: 1,
     minSafetyFactorAt: [0, 0, 0],
     minSafetyFactorNode: 0,
@@ -1908,7 +1913,7 @@ it('computes layer and material failure from axial tension', () => {
     },
   }
 
-  const along = updateSafety(stress, [0, 0, 1], 50, 20)
+  const along = updateSafety(stress, [0, 0, 1], 50, 20, 12.8)
   expect(along.fi[0]).toBeCloseTo(2)
   expect(along.fields.safetyFactor[0]).toBeCloseTo(2)
   expect(along.fi[along.minSafetyFactorNode]).toBeCloseTo(1 / along.minSafetyFactor)
@@ -1916,14 +1921,20 @@ it('computes layer and material failure from axial tension', () => {
   expect(along.minSafetyFactor).toBeCloseTo(0.5)
   expect(along.weakestCause).toBe('layers')
 
-  const across = updateSafety(stress, [1, 0, 0], 50, 20)
+  const across = updateSafety(stress, [1, 0, 0], 50, 20, 12.8)
   expect(across.fi[0]).toBeCloseTo(0.8)
   expect(across.cause[0]).toBe(0)
   expect(across.minSafetyFactor).toBeCloseTo(1.25)
   expect(across.weakestCause).toBe('material')
 
   const layerFailure = (components: number[]) =>
-    updateSafety({ ...stress, stressComponents: new Float32Array(components) }, [0, 0, 1], 1000, 20)
+    updateSafety(
+      { ...stress, stressComponents: new Float32Array(components) },
+      [0, 0, 1],
+      1000,
+      20,
+      12.8,
+    )
   const pureShear = layerFailure([0, 0, 0, 0, 10, 0])
   expect(pureShear.fi[0]).toBeCloseTo(10 / (0.64 * 20))
   expect(pureShear.cause[0]).toBe(1)
@@ -1937,7 +1948,14 @@ it('computes layer and material failure from axial tension', () => {
   expect(compression.cause[0]).toBe(1)
 
   const coreStrength = Math.min(1, 1.32 * 0.2 ** 1.89)
-  const skin = updateSafety({ ...stress, nodeRegions: new Uint8Array([0]) }, [0, 0, 1], 50, 20, 0.2)
+  const skin = updateSafety(
+    { ...stress, nodeRegions: new Uint8Array([0]) },
+    [0, 0, 1],
+    50,
+    20,
+    12.8,
+    0.2,
+  )
   expect(skin.fi[0]).toBeCloseTo(2)
   expect(skin.weakestCause).toBe('layers')
 
@@ -1950,6 +1968,7 @@ it('computes layer and material failure from axial tension', () => {
     [0, 0, 1],
     50,
     20,
+    12.8,
     0.2,
   )
   expect(wallWithInfill.fi[0]).toBeCloseTo(0.2 / coreStrength)
@@ -1961,12 +1980,139 @@ it('computes layer and material failure from axial tension', () => {
     [0, 0, 1],
     50,
     20,
+    12.8,
     0.2,
   )
   expect(infillNode.fi[0]).toBeCloseTo(2 / coreStrength)
   expect(infillNode.cause[0]).toBe(2)
   expect(infillNode.weakestCause).toBe('infill')
   expect(infillNode.fields.stressUsage?.[0]).toBeCloseTo(0.8 / coreStrength)
+})
+
+const failure = (components: number[], extra: Partial<Parameters<typeof updateSafety>[0]> = {}) =>
+  updateSafety(
+    {
+      mesh: generatedMesh(),
+      stressComponents: new Float32Array(components),
+      nodeRegions: new Uint8Array([2]),
+      nodePositions: new Float32Array(3),
+      volumeDisplacement: new Float32Array(),
+      surfaceNodes: new Uint32Array([0]),
+      maxDeformation: 0,
+      maxDeformationAt: [0, 0, 0],
+      maxDeformationNode: 0,
+      maxVonMises: 0,
+      maxVonMisesAt: [0, 0, 0],
+      loadFraction: 1,
+      maxStrain: 0,
+      warnings: [],
+      maxPlasticStrain: 0,
+      openFaces: new Uint32Array(),
+      fields: {
+        displacement: new Float32Array(),
+        deformation: new Float32Array(),
+        stress: new Float32Array(),
+      },
+      ...extra,
+    },
+    [0, 0, 1],
+    50,
+    20,
+    8,
+    extra.coreStressComponents ? 0.2 : 1,
+  )
+const causeOf = (result: ReturnType<typeof failure>) => [result.weakestCause, result.detail[0]]
+
+it('uses shearZ in the layer rule and gives each cause its detail', () => {
+  expect(failure([0, 0, 0, 0, 10, 0]).fi[0]).toBeCloseTo(10 / 8)
+  expect(causeOf(failure([0, 0, 0, 0, 10, 0]))).toEqual(['layers', 1])
+  expect(causeOf(failure([0, 0, 30, 0, 0, 0]))).toEqual(['layers', 0])
+  expect(causeOf(failure([0, 0, 20, 0, 4, 0]))).toEqual(['layers', 0])
+  expect(causeOf(failure([0, 0, 10, 0, 6, 0]))).toEqual(['layers', 1])
+  expect(causeOf(failure([60, 0, 0, 0, 0, 0]))).toEqual(['material', 0])
+  expect(causeOf(failure([-60, 0, 0, 0, 0, 0]))).toEqual(['material', 1])
+  expect(causeOf(failure([0, 0, 0, 0, 0, 40]))).toEqual(['material', 2])
+  expect(causeOf(failure([60, -20, 0, 0, 0, 0]))).toEqual(['material', 0])
+
+  const infill = { coreStressComponents: new Float32Array([0, 0, 4, 0, 0, 0]) }
+  const wall = failure([0, 0, 0, 0, 0, 0], { ...infill, nodeRegions: new Uint8Array([0]) })
+  expect(causeOf(wall)).toEqual(['infill', 1])
+  const coreNode = failure([0, 0, 4, 0, 0, 0], { ...infill, nodeRegions: new Uint8Array([1]) })
+  expect(causeOf(coreNode)).toEqual(['infill', 0])
+  expect(coreNode.fi[0]).toBeCloseTo(4 / (20 * Math.min(1, 1.32 * 0.2 ** 1.89)))
+})
+
+it('takes shearZ of the preset, else 0.64 strengthZ, for a study file without shearZ', () => {
+  const values = {
+    ...FILAMENTS[2]!,
+    infillExponent: 1.89,
+    infillModulusExponent: 1.37,
+    shearZ: undefined,
+    strengthZ: 30,
+  }
+  expect(storedMaterial('ABS', values).shearZ).toBe(18)
+  expect(storedMaterial('Custom', values).shearZ).toBeCloseTo(0.64 * 30)
+  expect(storedMaterial('Custom', { ...values, shearZ: 7 }).shearZ).toBe(7)
+})
+
+it('finds separate weak points sorted by failure index', () => {
+  const positions = [0, 0, 0, 1, 0, 0, 5, 0, 0, 10, 0, 0, 5.5, 0, 0]
+  const result = {
+    nodePositions: new Float32Array(positions),
+    fi: new Float32Array([0.5, 0.9, 0.4, 0.7, 2]),
+    cause: new Uint8Array([0, 1, 0, 2, 1]),
+    detail: new Uint8Array([0, 1, 2, 1, 0]),
+  } as Result
+  const points = findWeakPoints(result, 5, 2)
+  expect(points.map((point) => point.node)).toEqual([4, 1, 3])
+  expect(points.map((point) => point.safetyFactor)).toEqual([
+    0.5,
+    1 / Math.fround(0.9),
+    1 / Math.fround(0.7),
+  ])
+  expect(points.map((point) => point.text)).toEqual([
+    'layers pull apart',
+    'layers shear apart',
+    'infill fails at the walls',
+  ])
+  expect(points[0]!.at).toEqual([5.5, 0, 0])
+  expect(findWeakPoints(result, 0, 2)).toEqual([])
+  expect(findWeakPoints(result, 1, 2).map((point) => point.node)).toEqual([4])
+})
+
+it('shows the current weak point first and updates the points without a solve', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue({
+    ...solution(),
+    stressComponents: new Float32Array([
+      0,
+      0,
+      0,
+      0,
+      40,
+      0,
+      0,
+      0,
+      20,
+      0,
+      0,
+      0,
+      ...new Float32Array(12),
+    ]),
+  })
+  await p.runSolve()
+  expect(p.weakPoints).toHaveLength(1)
+  expect(p.weakPoints[0]!.node).toBe(p.result!.minSafetyFactorNode)
+  expect(p.weakPoints[0]!.safetyFactor).toBeCloseTo(p.result!.minSafetyFactor)
+  expect(p.failureText).toContain('the layers shear apart')
+
+  p.weakPointCount = 0
+  expect(p.weakPoints).toEqual([])
+  p.weakPointCount = 1
+  p.shearZ = 1000
+  expect(p.weakPoints[0]!.text).toBe('material yields in shear')
+  expect(p.failureText).toContain('the material yields in shear')
+  expect(core.solvePart).toHaveBeenCalledTimes(1)
 })
 
 it('uses the tet deformation gradient for infill failure at a wall', () => {
@@ -1998,7 +2144,7 @@ it('uses the tet deformation gradient for infill failure at a wall', () => {
     },
   }
   const coreStrength = Math.min(1, 1.32 * 0.2 ** 1.89)
-  const result = updateSafety(stress, [0, 0, 1], 50, 20, 0.2)
+  const result = updateSafety(stress, [0, 0, 1], 50, 20, 12.8, 0.2)
   expect(result.fi[0]).toBeCloseTo(2 / coreStrength)
   expect(result.cause[0]).toBe(2)
 })
@@ -2089,11 +2235,11 @@ it('updates the safety factor field after a strength change without a solve', as
   const previous = p.result
   const previousField = p.result!.fields.safetyFactor
 
-  p.strengthZ = 34
+  p.shearZ = 20
 
   expect(p.result).not.toBe(previous)
-  expect(p.result!.minSafetyFactor).toBeCloseTo((0.64 * 34) / 40)
-  expect(p.result!.fields.safetyFactor[0]).toBeCloseTo(40 / (0.64 * 34))
+  expect(p.result!.minSafetyFactor).toBeCloseTo(20 / 40)
+  expect(p.result!.fields.safetyFactor[0]).toBeCloseTo(40 / 20)
   expect(p.result!.fields.safetyFactor).not.toEqual(previousField)
   expect(core.solvePart).toHaveBeenCalledTimes(1)
 })

@@ -26,6 +26,7 @@ const MATERIAL_FIELDS = [
   { key: 'hardening' as MaterialKey, label: 'Hardening modulus (MPa)', min: 0, max: 100000 },
   { key: 'strengthXY' as MaterialKey, label: 'In-plane strength (MPa)', min: 0.1, max: 10000 },
   { key: 'strengthZ' as MaterialKey, label: 'Layer strength (MPa)', min: 0.1, max: 10000 },
+  { key: 'shearZ' as MaterialKey, label: 'Layer shear strength (MPa)', min: 0.1, max: 10000 },
   { key: 'infillExponent' as MaterialKey, label: 'Infill strength exponent', min: 0.1, max: 5 },
   {
     key: 'infillModulusExponent' as MaterialKey,

@@ -643,6 +643,7 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
     highlight: [],
     slice: {},
     sliceGpu: { capVao, planeVao, capCount: 3 },
+    resultMarkers: [],
     onMarkerMove: noop,
   }) as InstanceType<typeof Viewer>
 
