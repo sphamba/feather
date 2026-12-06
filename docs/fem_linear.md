@@ -198,10 +198,13 @@ A "Resting (can lift)" face is frictionless contact with a rigid wall, with no g
 The solver uses a primal-dual active set loop around the linear solve. Each step is a "Resting" solve (section 8) on the active faces only.
 
 - [x] Support kind `lift` (UI "Resting (can lift)"), one face only, the same as "Resting". API: a new array `liftFaces`.
-- [x] Decide contact for each TRI6 face, not for each node. The node forces of a TRI6 face are zero at the corners for a uniform pressure, so a node sign test is not reliable. Face values: `λ_f` = sum of `λ` at its 6 nodes, `g_f` = `u · n` at the face center (TRI6 shape functions).
-- [x] Start with all faces active (the same as "Resting"). After each solve: an active face stays active if `λ_f > 0`, an open face becomes active if `g_f > 0`. A node is blocked if one or more active faces use it.
-- [x] If the face active set repeats, continue with active nodes. A face is active if at least one of its nodes is active. This permits contact on a part of a TRI6 face.
-- [x] Stop when the active set does not change, no blocked node has `λ < 0` and no free node has `g > 0`. If the face active set does not change but a node fails this check, continue with active nodes. Start each PCG solve from the last `u`. Stop with the error "The contact did not converge." after 50 steps.
+- [x] Decide contact for each TRI6 face first. The node forces of a TRI6 face are zero at the corners for a uniform pressure, so a node sign test is not reliable at the start. Face values: `λ_f` = sum of `λ` at its 6 nodes, `g_f` = `u · n` at the face center (TRI6 shape functions).
+- [x] Start with all faces active (the same as "Resting"). After each solve: an active face stays active if `λ_f > 0`, an open face becomes active if `g_f > 0`. A node is blocked on a lift face if one or more active faces of that lift face use it.
+- [x] If the face active set repeats, or if it does not change but a node fails the stop check, continue with one contact state for each node and each lift face. At a node on 2 lift faces (for example the corner of 2 walls), each face opens and closes on its own. An active state stays active if `λ > 0`, an open state becomes active if `g > 0`. A face is active if at least one of its nodes is active on its lift face. This permits contact on a part of a TRI6 face.
+- [x] Node values: `g = u · n` with the normal `n` of the lift face at the node. `λ` is the multiplier of the lift face in the support reaction: `r = -Σ λᵢ nᵢ` on all normals that hold the node.
+- [x] One normal for each node and each "Resting" or "Resting (can lift)" face: the area-weighted mean of the face normals at the node. On a curved face with coarse facets (for example a hole with 8 facets), the node can slide along the face.
+- [x] Stop when the active set does not change, no blocked node has `λ < 0` and no free node has `g > 0`. Stop with the error "The contact did not converge." after 50 steps.
+- [x] Start each PCG solve from the last `u` and solve to a tolerance of 1e-8. With a larger tolerance, the solve can stop at iteration 0, and the residual at a free node can be larger than its contact force.
 - [x] Lift-off: after each update, do the rigid-body check of section 4 on the active set (port `src/rigid.ts` to Rust, 6 × 6). If the check fails, stop with "The part lifts off. Add a support or change the loads."
 - [x] Stage 1 checks: a "Resting (can lift)" face counts as "Resting" (bilateral). The solve finds the lift-off.
 - [x] Multigrid (wave 7): the projectors change at each step. Build the coarse matrix and the smoother again. Keep the rest.
@@ -215,9 +218,6 @@ The solver uses a primal-dual active set loop around the linear solve. Each step
   - A block between 2 opposite lift walls.
   - A plate with 2 pin holes. Each hole has 2 half-cylinder lift faces.
   - An L-part on 2 perpendicular lift walls, with a diagonal load.
-- [ ] One contact state for each node and each lift face. At a node on 2 lift faces (for example the corner of 2 walls), each face opens and closes on its own. The force of a face at the node is its multiplier in the support reaction.
-- [ ] One normal for each node and each lift face: the area-weighted mean of the face normals at the node. Do not split a lift face at the 30° face angle. On a curved face with coarse facets (for example a hole with 8 facets), 2 normals of one face also hold the node along the face.
-- [ ] Solve each contact step to a PCG tolerance of 1e-8. With 1e-4, the solve from the last `u` can stop at iteration 0, and the residual at a node that is free is larger than its contact force.
 
 Friction (sticking up to `μ λ`) and a gap at the start are later items.
 

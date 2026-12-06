@@ -1230,6 +1230,16 @@ pub fn solve_nonlinear_external(
                 let mut initial_changes = None;
                 let mut contact_previous_p = 0.0;
                 let mut contact_current_p = 0.0;
+                let deformed = |displacement: &[f64]| Supports {
+                    deformed: nodes
+                        .iter()
+                        .enumerate()
+                        .map(|(node, point)| {
+                            std::array::from_fn(|axis| point[axis] + displacement[3 * node + axis])
+                        })
+                        .collect(),
+                    ..supports.clone()
+                };
                 for contact_step in 1..=MAX_ACTIVE_SET_STEPS {
                     let directions = active_set.directions(
                         nodes,
@@ -1237,7 +1247,7 @@ pub fn solve_nonlinear_external(
                         &support_face_ids,
                         locks,
                         geometry,
-                        supports,
+                        &deformed(&displacement),
                     );
                     let projectors = project_constraints(&directions);
                     pcg::project_in_place(&mut displacement, &projectors);
@@ -1471,7 +1481,7 @@ pub fn solve_nonlinear_external(
                         &support_face_ids,
                         locks,
                         geometry,
-                        supports,
+                        &deformed(&displacement),
                         &displacement,
                         &reaction,
                     )? {

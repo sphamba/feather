@@ -50,8 +50,8 @@ pub fn parse(bytes: &[u8]) -> Result<Mesh, StlError> {
     Ok(mesh)
 }
 
-/// Makes adjacent triangles consistent and each connected component outward-facing.
-fn barycentric(vertices: &[Point], [a, b, c]: [u32; 3], p: Point) -> [f64; 3] {
+/// Barycentric coordinates of `p` in the triangle `[a, b, c]`.
+pub fn barycentric(vertices: &[Point], [a, b, c]: [u32; 3], p: Point) -> [f64; 3] {
     let [a, b, c] = [a, b, c].map(|v| vertices[v as usize]);
     let n = cross(sub(b, a), sub(c, a));
     let u = dot(cross(sub(b, p), sub(c, p)), n) / dot(n, n);
@@ -257,6 +257,7 @@ fn fuse(mesh: &mut Mesh, mut contacts: Vec<([u32; 3], Point, Point, f64)>, tol: 
             .all(|t| t.len() == 2)
 }
 
+/// Makes adjacent triangles consistent and each connected component outward-facing.
 pub fn orient(mesh: &mut Mesh) {
     let n = mesh.triangles.len();
     let mut adjacent = vec![Vec::new(); n];

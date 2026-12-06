@@ -1,6 +1,6 @@
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::supports::{
-    Supports, constraints, contact_values, nodal_constraints, nodal_contact_values,
+    Supports, constraints, contact_slots, contact_values, nodal_constraints, nodal_contact_values,
     project_constraints, resolve, rigid_body_held,
 };
 use crate::geometry::Geometry;
@@ -25,7 +25,6 @@ fn active_supports(supports: &Supports, face_ids: &[u32], active: &[bool]) -> (S
     current
         .rests_on_faces
         .extend(supports.lift_faces.iter().copied());
-    current.lift_faces.clear();
     let active_face_ids = face_ids
         .iter()
         .zip(active)
@@ -54,7 +53,7 @@ pub(crate) enum ActiveSetUpdate {
 pub(crate) struct ActiveSet {
     active: Vec<bool>,
     history: Vec<Vec<bool>>,
-    nodal_active: Option<Vec<bool>>,
+    nodal_active: Option<Vec<Vec<bool>>>,
 }
 
 impl ActiveSet {
@@ -113,6 +112,11 @@ impl ActiveSet {
     ) -> Result<ActiveSetUpdate, String> {
         let (gaps, forces) =
             contact_values(nodes, faces, face_ids, supports, displacement, reaction);
+        let slots = contact_slots(supports);
+        let lift: Vec<bool> = slots
+            .iter()
+            .map(|id| supports.lift_faces.contains(id))
+            .collect();
         if let Some(current) = &mut self.nodal_active {
             let (nodal_gaps, nodal_forces) = nodal_contact_values(
                 nodes,
@@ -123,16 +127,23 @@ impl ActiveSet {
                 supports,
                 displacement,
                 reaction,
+                current,
             );
-            let next: Vec<bool> = current
+            let next: Vec<Vec<bool>> = current
                 .iter()
                 .zip(&nodal_gaps)
                 .zip(&nodal_forces)
-                .map(
-                    |((&active, &gap), &force)| {
-                        if active { force > 0.0 } else { gap > 0.0 }
-                    },
-                )
+                .map(|((active, gaps), forces)| {
+                    active
+                        .iter()
+                        .zip(gaps)
+                        .zip(forces)
+                        .zip(&lift)
+                        .map(|(((&active, &gap), &force), &lift)| {
+                            lift && if active { force > 0.0 } else { gap > 0.0 }
+                        })
+                        .collect()
+                })
                 .collect();
             if next == *current {
                 let mut gaps = gaps;
@@ -143,19 +154,22 @@ impl ActiveSet {
                     .zip(gaps.iter_mut())
                     .zip(forces.iter_mut())
                     .map(|(((face, id), gap), force)| {
-                        if supports.lift_faces.contains(id) {
-                            *gap = face
-                                .iter()
-                                .map(|node| nodal_gaps[*node as usize])
-                                .fold(f64::NEG_INFINITY, f64::max);
-                            *force = face
-                                .iter()
-                                .filter(|node| current[**node as usize])
-                                .map(|node| nodal_forces[*node as usize])
-                                .sum();
+                        let Ok(slot) = slots.binary_search(id) else {
+                            return false;
+                        };
+                        if !lift[slot] {
+                            return false;
                         }
-                        supports.lift_faces.contains(id)
-                            && face.iter().any(|node| current[*node as usize])
+                        *gap = face
+                            .iter()
+                            .map(|node| nodal_gaps[*node as usize][slot])
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        *force = face
+                            .iter()
+                            .filter(|node| current[**node as usize][slot])
+                            .map(|node| nodal_forces[*node as usize][slot])
+                            .sum();
+                        face.iter().any(|node| current[*node as usize][slot])
                     })
                     .collect();
                 return Ok(ActiveSetUpdate::Converged {
@@ -172,8 +186,8 @@ impl ActiveSet {
             let changed = current
                 .iter()
                 .zip(&next)
-                .filter(|(active, next)| active != next)
-                .count();
+                .map(|(active, next)| active.iter().zip(next).filter(|(a, b)| a != b).count())
+                .sum();
             *current = next;
             return Ok(ActiveSetUpdate::Continue { changed });
         }
@@ -190,11 +204,12 @@ impl ActiveSet {
             .zip(face_ids)
             .map(|(contact, id)| contact && supports.lift_faces.contains(id))
             .collect();
-        let mut nodes_active = vec![false; nodes.len()];
+        let mut nodes_active = vec![vec![false; slots.len()]; nodes.len()];
         for ((face, id), &active) in faces.iter().zip(face_ids).zip(&self.active) {
             if active && supports.lift_faces.contains(id) {
+                let slot = slots.binary_search(id).unwrap();
                 for node in face {
-                    nodes_active[*node as usize] = true;
+                    nodes_active[*node as usize][slot] = true;
                 }
             }
         }
@@ -208,12 +223,17 @@ impl ActiveSet {
                 supports,
                 displacement,
                 reaction,
+                &nodes_active,
             );
             if nodes_active
                 .iter()
-                .zip(&nodal_gaps)
-                .zip(&nodal_forces)
-                .all(|((&active, &gap), &force)| if active { force >= 0.0 } else { gap <= 0.0 })
+                .flatten()
+                .zip(nodal_gaps.iter().flatten())
+                .zip(nodal_forces.iter().flatten())
+                .zip(lift.iter().cycle())
+                .all(|(((&active, &gap), &force), &lift)| {
+                    !lift || if active { force >= 0.0 } else { gap <= 0.0 }
+                })
             {
                 return Ok(ActiveSetUpdate::Converged {
                     active: next,
@@ -322,11 +342,12 @@ pub fn solve_mixed(
         if contact && step == 1 {
             progress(&stage, 0, f64::NAN, previous_p);
         }
-        displacement = pcg::solve_from(
+        displacement = pcg::solve_from_with_tolerance(
             &matrix,
             f,
             &projectors,
             &displacement,
+            if contact { 1e-8 } else { 1e-4 },
             &mut preconditioner,
             &mut |iteration, residual, p| {
                 let p = if contact {

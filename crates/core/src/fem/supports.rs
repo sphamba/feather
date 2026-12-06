@@ -5,9 +5,11 @@ use crate::fem::loads::{
 };
 use crate::fem::quadrature::{TRI6_POINTS, TRI6_WEIGHTS};
 use crate::fem::shape::{tri6_derivatives, tri6_values};
-use crate::geometry::{FACE_ANGLE_DEG, Geometry, cross, dot, sub, unit};
+use crate::geometry::bvh::Bvh;
+use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
 use crate::par::for_chunks;
+use crate::stl::{Mesh, barycentric};
 
 #[derive(Clone, Copy, Default)]
 pub struct SurfacePoint {
@@ -33,6 +35,9 @@ pub struct Supports {
     pub fixed_nodes: Vec<u32>,
     /// Normal of each one-node face that `resolve` adds for a surface point.
     pub point_normals: Vec<(u32, Point)>,
+    /// Deformed node positions. When set, the normal of a node on a lift face is the normal of
+    /// the undeformed lift face at the point nearest to the deformed node.
+    pub deformed: Vec<Point>,
 }
 
 fn nearest_node(nodes: &[Point], faces: &[[u32; 6]], point: Point) -> Option<u32> {
@@ -268,17 +273,58 @@ fn support_data(
             let normal = cross(tangents[0], tangents[1]);
             if dot(normal, normal) > 0.0 {
                 let normal = unit(normal);
-                let groups = &mut normals[node as usize][slot];
-                let group = groups
-                    .iter()
-                    .position(|sum| dot(unit(*sum), normal) >= FACE_ANGLE_DEG.to_radians().cos());
-                if let Some(group) = group {
-                    for component in 0..3 {
-                        groups[group][component] += area * normal[component];
-                    }
-                } else {
-                    groups.push(normal.map(|component| area * component));
+                let sum = &mut normals[node as usize][slot];
+                if sum.is_empty() {
+                    sum.push([0.0; 3]);
                 }
+                for component in 0..3 {
+                    sum[0][component] += area * normal[component];
+                }
+            }
+        }
+    }
+
+    if !supports.deformed.is_empty() {
+        let undeformed = normals.clone();
+        for (slot, &id) in rest_faces.iter().enumerate() {
+            if !supports.lift_faces.contains(&id)
+                || supports.point_normals.iter().any(|(point, _)| *point == id)
+            {
+                continue;
+            }
+            let wall = Mesh {
+                vertices: nodes.to_vec(),
+                triangles: faces
+                    .iter()
+                    .zip(face_ids)
+                    .filter(|(_, face_id)| **face_id == id)
+                    .map(|(face, _)| [face[0], face[1], face[2]])
+                    .collect(),
+            };
+            if wall.triangles.is_empty() {
+                continue;
+            }
+            let bvh = Bvh::new(&wall);
+            for (node, normals) in normals.iter_mut().enumerate() {
+                if normals[slot].is_empty() {
+                    continue;
+                }
+                let (_, nearest, triangle) = bvh.closest(&wall, supports.deformed[node]);
+                let triangle = wall.triangles[triangle as usize];
+                let mut normal = [0.0; 3];
+                for (vertex, weight) in
+                    triangle
+                        .iter()
+                        .zip(barycentric(&wall.vertices, triangle, nearest))
+                {
+                    for sum in &undeformed[*vertex as usize][slot] {
+                        let vertex_normal = unit(*sum);
+                        for component in 0..3 {
+                            normal[component] += weight * vertex_normal[component];
+                        }
+                    }
+                }
+                normals[slot] = vec![normal];
             }
         }
     }
@@ -293,7 +339,7 @@ fn selected_constraints(
     locks: &[Lock],
     geometry: Option<&Geometry>,
     supports: &Supports,
-    active: Option<&[bool]>,
+    active: Option<&[Vec<bool>]>,
 ) -> Vec<Vec<Point>> {
     let (fixed, rest_faces, normals) =
         support_data(nodes, faces, face_ids, locks, geometry, supports);
@@ -305,7 +351,7 @@ fn selected_constraints(
         }
         let mut basis: Vec<Point> = Vec::new();
         for (slot, directions) in normals[node].iter().enumerate() {
-            if active.is_some_and(|active| !active[node])
+            if active.is_some_and(|active| !active[node][slot])
                 && supports.lift_faces.contains(&rest_faces[slot])
             {
                 continue;
@@ -353,7 +399,7 @@ pub(crate) fn nodal_constraints(
     locks: &[Lock],
     geometry: Option<&Geometry>,
     supports: &Supports,
-    active: &[bool],
+    active: &[Vec<bool>],
 ) -> Vec<Vec<Point>> {
     let mut current = supports.clone();
     current
@@ -418,7 +464,9 @@ pub(crate) fn contact_values(
 ) -> (Vec<f64>, Vec<f64>) {
     let lifting = Supports {
         rests_on_faces: supports.lift_faces.clone(),
+        lift_faces: supports.lift_faces.clone(),
         point_normals: supports.point_normals.clone(),
+        deformed: supports.deformed.clone(),
         ..Supports::default()
     };
     let (_, lift_ids, normals) = support_data(nodes, faces, face_ids, &[], None, &lifting);
@@ -476,6 +524,54 @@ pub(crate) fn contact_values(
         .unzip()
 }
 
+/// Ids of the slots of [`nodal_contact_values`] and of the active state of [`nodal_constraints`].
+pub(crate) fn contact_slots(supports: &Supports) -> Vec<u32> {
+    let mut ids = supports.rests_on_faces.clone();
+    ids.extend(&supports.lift_faces);
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// Multipliers `λ` of a node reaction `r = -Σ λ n` on the unit normals `n` that hold the node.
+/// A normal that is parallel to the normals before it gets zero.
+fn multipliers(normals: &[Point], reaction: Point) -> Vec<f64> {
+    let count = normals.len();
+    let mut rows: Vec<Vec<f64>> = normals
+        .iter()
+        .map(|normal| {
+            let mut row: Vec<f64> = normals.iter().map(|other| dot(*normal, *other)).collect();
+            row.push(-dot(reaction, *normal));
+            row
+        })
+        .collect();
+    for column in 0..count {
+        if rows[column][column] < 1e-12 {
+            continue;
+        }
+        for row in 0..count {
+            if row != column {
+                let factor = rows[row][column] / rows[column][column];
+                for index in column..=count {
+                    rows[row][index] -= factor * rows[column][index];
+                }
+            }
+        }
+    }
+    (0..count)
+        .map(|row| {
+            if rows[row][row] < 1e-12 {
+                0.0
+            } else {
+                rows[row][count] / rows[row][row]
+            }
+        })
+        .collect()
+}
+
+/// Gap and normal force of each node on each slot of [`contact_slots`]. The gap is for the lift
+/// slots only. The forces are on the slots that hold the node: the "Resting" slots and the lift
+/// slots that `active` sets.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn nodal_contact_values(
     nodes: &[Point],
@@ -486,7 +582,8 @@ pub(crate) fn nodal_contact_values(
     supports: &Supports,
     displacement: &[f64],
     reaction: &[f64],
-) -> (Vec<f64>, Vec<f64>) {
+    active: &[Vec<bool>],
+) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
     let mut current = supports.clone();
     current
         .rests_on_faces
@@ -496,29 +593,34 @@ pub(crate) fn nodal_contact_values(
     let values: Vec<_> = (0..nodes.len()).map(|_| OnceLock::new()).collect();
     for_chunks(nodes.len(), 4096, |range| {
         for node in range {
-            let mut gap = 0.0;
-            let mut force = 0.0;
+            let mut gaps = vec![0.0; rest_faces.len()];
+            let mut forces = vec![0.0; rest_faces.len()];
             if !fixed[node] {
                 let displacement =
                     std::array::from_fn(|component| displacement[3 * node + component]);
                 let reaction = std::array::from_fn(|component| reaction[3 * node + component]);
-                let mut contact_normals = normals[node]
-                    .iter()
-                    .zip(&rest_faces)
-                    .filter(|(_, id)| supports.lift_faces.contains(id))
-                    .flat_map(|(directions, _)| directions)
-                    .peekable();
-                if contact_normals.peek().is_some() {
-                    gap = f64::NEG_INFINITY;
-                    force = f64::INFINITY;
+                let mut held = Vec::new();
+                for (slot, directions) in normals[node].iter().enumerate() {
+                    let lift = supports.lift_faces.contains(&rest_faces[slot]);
+                    for normal in directions
+                        .iter()
+                        .filter(|normal| dot(**normal, **normal) > 0.0)
+                    {
+                        let normal = unit(*normal);
+                        if lift {
+                            gaps[slot] = dot(displacement, normal);
+                        }
+                        if !lift || active[node][slot] {
+                            held.push((slot, normal));
+                        }
+                    }
                 }
-                for normal in contact_normals {
-                    let normal = unit(*normal);
-                    gap = gap.max(dot(displacement, normal));
-                    force = force.min(-dot(reaction, normal));
+                let (slots, directions): (Vec<usize>, Vec<Point>) = held.into_iter().unzip();
+                for (slot, force) in slots.into_iter().zip(multipliers(&directions, reaction)) {
+                    forces[slot] = force;
                 }
             }
-            values[node].set((gap, force)).unwrap();
+            values[node].set((gaps, forces)).unwrap();
         }
     });
     values

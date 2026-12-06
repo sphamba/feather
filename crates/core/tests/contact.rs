@@ -11,7 +11,9 @@ use feather_core::fem::{
     solve_linear_contact,
     supports::Supports,
 };
+use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::{Lock, boundary_triangles};
+use feather_core::stl::{self, barycentric};
 
 const L: f64 = 100.0;
 const B: f64 = 10.0;
@@ -622,7 +624,8 @@ fn l_part(size: f64, width: f64, thickness: f64, counts: [usize; 3]) -> Mesh {
 }
 
 /// No node of a lift face goes into its wall, no wall pulls on a node that touches it, and the
-/// support reactions balance the applied load.
+/// support reactions balance the applied load. With `deformed`, the gap is along the wall normal at
+/// the point nearest to the deformed node.
 fn assert_contact_equilibrium(
     mesh: &Mesh,
     supports: &Supports,
@@ -630,6 +633,7 @@ fn assert_contact_equilibrium(
     displacement: &[f64],
     reaction: &[f64],
     projectors: &[[[f64; 3]; 3]],
+    deformed: bool,
 ) {
     let f = load_vector(
         &mesh.nodes,
@@ -660,10 +664,47 @@ fn assert_contact_equilibrium(
             }
         }
     }
+    let walls: BTreeMap<u32, (stl::Mesh, Bvh)> = supports
+        .lift_faces
+        .iter()
+        .map(|&id| {
+            let wall = stl::Mesh {
+                vertices: mesh.nodes.clone(),
+                triangles: mesh
+                    .faces
+                    .iter()
+                    .zip(&mesh.face_ids)
+                    .filter(|(_, face_id)| **face_id == id)
+                    .map(|(face, _)| [face[0], face[1], face[2]])
+                    .collect(),
+            };
+            let bvh = Bvh::new(&wall);
+            (id, (wall, bvh))
+        })
+        .collect();
+    let unit = |normal: [f64; 3]| normal.map(|value| value / dot(normal, normal).sqrt());
     let mut nodal = BTreeMap::<u32, (f64, f64)>::new();
-    for ((node, _), normal) in normals {
-        let normal = normal.map(|value| value / dot(normal, normal).sqrt());
+    for (&(node, id), &normal) in &normals {
         let at = |values: &[f64]| std::array::from_fn(|axis| values[3 * node as usize + axis]);
+        let mut normal = unit(normal);
+        if deformed {
+            let (wall, bvh) = &walls[&id];
+            let point = std::array::from_fn(|axis| {
+                mesh.nodes[node as usize][axis] + displacement[3 * node as usize + axis]
+            });
+            let (_, nearest, triangle) = bvh.closest(wall, point);
+            let triangle = wall.triangles[triangle as usize];
+            normal = [0.0; 3];
+            for (vertex, weight) in
+                triangle
+                    .iter()
+                    .zip(barycentric(&wall.vertices, triangle, nearest))
+            {
+                let vertex_normal = unit(normals[&(*vertex, id)]);
+                normal = std::array::from_fn(|axis| normal[axis] + weight * vertex_normal[axis]);
+            }
+            normal = unit(normal);
+        }
         let (gap, force) = nodal
             .entry(node)
             .or_insert((f64::NEG_INFINITY, f64::INFINITY));
@@ -736,6 +777,7 @@ fn check_linear(mesh: &Mesh, supports: &Supports, loads: &[Load]) {
         &result.displacement,
         &reaction,
         &result.projectors,
+        false,
     );
 }
 
@@ -802,6 +844,7 @@ fn check_large_rotation(mesh: &Mesh, supports: &Supports, loads: &[Load]) {
         displacement,
         &reaction,
         &result.contact.projectors,
+        true,
     );
 }
 
