@@ -190,7 +190,9 @@ const legendLabel = computed(() =>
         ? 'Safety factor'
         : field.value === 'deformation'
           ? 'Deformation (mm)'
-          : 'Plastic deformation (%)',
+          : result.value?.fields?.permanentDisplacement
+            ? 'Plastic deformation (%)'
+            : 'Plastic deformation (%), permanent shape not available',
 )
 const legends = computed(() => {
   const regions = stressRegions.value

@@ -1358,12 +1358,7 @@ pub fn solve_nonlinear_external(
                             }
                             if (permanent || (plasticity && cached.is_some()))
                                 && !last_correction.is_empty()
-                                && residual_norm
-                                    > if permanent {
-                                        last_residual_norm
-                                    } else {
-                                        2.0 * last_residual_norm
-                                    }
+                                && residual_norm > 2.0 * last_residual_norm
                             {
                                 if backtracks == 16 {
                                     return Err(

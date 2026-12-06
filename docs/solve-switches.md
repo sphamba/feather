@@ -37,8 +37,8 @@ The field select in the Results step:
 - After the last converged load step with Plasticity on, one final stage named "Unloading" runs. The loaded displacement, stress, failure index and plastic strain do not change.
 - With small strain and no lift supports, one linear elastic solve uses the same load, supports and regions. The permanent displacement is `u_perm = u_loaded - u_lin`.
 - With large rotations, large strain or lift supports, one Newton solve first runs at load 0. It starts from the loaded displacement and committed loaded history. Its tolerance uses the full external load norm at load 1. It has at most 8 iterations.
-- If the direct solve fails, at most 4 unload sub-steps run from the same loaded material history. Each sub-step starts from the latest converged displacement and has at most 40 iterations. A correction can be halved 16 times. A failed sub-step can be halved 2 times. The solver tries load 0 after each converged nonzero sub-step. Permanent displacement is available only after a sub-step converges at load 0.
-- If this solve stops or fails, the loaded result stays and the Results step shows "The permanent deformation is not available." The Plastic deformation field then shows the part without warp. Progress never goes back.
+- If the direct solve fails, at most 4 unload sub-steps run from the same loaded material history. Each sub-step starts from the latest converged displacement and has at most 40 iterations. As in the load steps, a correction is halved (at most 16 times) only if it makes the residual more than 2 times larger. A failed sub-step can be halved 2 times. The solver tries load 0 after each converged nonzero sub-step. Permanent displacement is available only after a sub-step converges at load 0.
+- If this solve stops or fails, the loaded result stays and the Results step shows "The permanent deformation is not available." The Plastic deformation field then shows the part without warp, and its legend shows "Plastic deformation (%), permanent shape not available". Progress never goes back.
 - Progress: with the Newton unload, the load steps use 0 to 50 % and the unload uses 50 to 100 % (from the load fraction). With the linear unload, the load steps use 0 to 100 %.
 - Ceiling: reverse yielding during the unload is not modelled.
 
@@ -57,3 +57,4 @@ The field select in the Results step:
 3. The field select shows "Plastic deformation" only for a result with `ε̄p > 0`, and "Buckling" only when the Buckling switch was on.
 4. A plastic solve of the bracket and of a cantilever past the yield ends in a bounded time. Its Stress and Deformation fields are not zero and equal the loaded state. Only the Plastic deformation field uses the permanent displacement.
 5. The Buckling switch runs the buckling check after the solve, and Stop stops it.
+6. A plastic cantilever with Large rotations or Large strain, past the yield: with a small rotation, the permanent tip displacement is within 3 % of the small strain result. With a large rotation, the permanent tip displacement is not zero and is less than the loaded tip displacement.

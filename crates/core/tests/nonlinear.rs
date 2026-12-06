@@ -857,3 +857,71 @@ fn ls_7_large_strain_is_identical_with_one_two_four_and_eight_threads() {
         assert_eq!(hash, expected);
     }
 }
+
+fn solve_plastic(mesh: &Mesh, flags: [bool; 2], force: f64) -> NonlinearSolution {
+    solve_nonlinear(
+        &mesh.nodes,
+        &mesh.tets,
+        &mesh.faces,
+        &mesh.face_ids,
+        &vec![Lock::Free; mesh.nodes.len()],
+        None,
+        1.0,
+        [
+            2000.0,
+            0.3,
+            0.0,
+            20.0,
+            100.0,
+            INFILL_STRENGTH_N,
+            INFILL_MODULUS_N,
+        ],
+        [0.0; 3],
+        &supports(),
+        &[Load::Force {
+            faces: vec![1],
+            f: [0.0, 0.0, -force],
+        }],
+        flags[0],
+        flags[1],
+        true,
+        &mut |_, _, _, _| false,
+    )
+    .unwrap()
+}
+
+#[test]
+fn nonlinear_permanent_deformation_matches_small_strain_for_small_rotation() {
+    let mesh = structured_box([40.0, 10.0, 10.0], [8, 2, 2]);
+    let permanent_tip = |flags| {
+        let result = solve_plastic(&mesh, flags, 140.0);
+        tip_displacement(&mesh, result.permanent_displacement.as_ref().unwrap(), 2)
+    };
+    let small = permanent_tip([false, false]);
+    assert!(small < -0.1, "small-strain permanent tip {small}");
+    for flags in [[true, false], [true, true]] {
+        let actual = permanent_tip(flags);
+        let error = (actual - small).abs() / small.abs();
+        eprintln!(
+            "permanent tip {flags:?}: {actual:.6} mm, small strain {small:.6} mm, error {error:.4}"
+        );
+        assert!(error < 0.03, "permanent tip {actual} != {small}");
+    }
+}
+
+#[test]
+fn large_rotation_permanent_deformation_is_less_than_loaded_deformation() {
+    let mesh = structured_box([100.0, 10.0, 10.0], [20, 2, 2]);
+    for flags in [[true, false], [true, true]] {
+        let result = solve_plastic(&mesh, flags, 60.0);
+        let loaded = tip_displacement(&mesh, &result.contact.displacement, 2);
+        let permanent = tip_displacement(&mesh, result.permanent_displacement.as_ref().unwrap(), 2);
+        eprintln!("tip {flags:?}: loaded {loaded:.4} mm, permanent {permanent:.4} mm");
+        assert_eq!(result.load_fraction, 1.0);
+        assert!(loaded < -15.0, "loaded tip {loaded}");
+        assert!(
+            permanent < 0.2 * loaded && permanent > loaded,
+            "permanent tip {permanent}, loaded tip {loaded}"
+        );
+    }
+}

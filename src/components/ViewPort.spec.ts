@@ -329,8 +329,17 @@ it('shows the normalized phi legend only for an available buckling mode', async 
 
   p.field = 'plasticStrain'
   await nextTick()
-  expect(host.querySelector('.legend b')!.textContent).toBe('Plastic deformation (%)')
+  expect(host.querySelector('.legend b')!.textContent).toBe(
+    'Plastic deformation (%), permanent shape not available',
+  )
   expect(host.querySelector('.ends')!.textContent).toBe('01224')
+
+  p.result = {
+    ...p.result,
+    fields: { ...p.result.fields!, permanentDisplacement: new Float32Array(3) },
+  } as Result
+  await nextTick()
+  expect(host.querySelector('.legend b')!.textContent).toBe('Plastic deformation (%)')
 })
 
 it('highlights the hovered item before the open item and turns the camera to a shown item', async () => {
