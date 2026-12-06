@@ -1050,7 +1050,12 @@ impl<'a> FeatureChecker<'a> {
     /// Checks the features of the source geometry: a zone boundary is a face node of its source face.
     fn with_source(mut self, source: Option<&'a Imprint>) -> Self {
         if let Some(imprint) = source {
-            let mut faces = vec![BTreeSet::new(); self.face_vertices.len()];
+            let count = imprint
+                .face_root
+                .iter()
+                .max()
+                .map_or(0, |&f| f as usize + 1);
+            let mut faces = vec![BTreeSet::new(); count];
             for (f, vertices) in self.face_vertices.iter().enumerate() {
                 faces[imprint.face_root[f] as usize].extend(vertices);
             }

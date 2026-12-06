@@ -15,7 +15,11 @@ fn cube() -> Geometry {
 fn params(points: Vec<Point>, zones: Vec<Zone>) -> Params {
     Params {
         h_global: 0.5,
-        constraints: Constraints { points, zones },
+        constraints: Constraints {
+            points,
+            zones,
+            edges: vec![],
+        },
         ..Params::default()
     }
 }
@@ -244,6 +248,7 @@ fn beam_zone_cuts_only_its_face() {
     let constraints = Constraints {
         points: vec![],
         zones: vec![zone.clone()],
+        edges: vec![],
     };
     let curve = imprint(&geometry, &constraints, |_| 5.0).unwrap().curve;
     assert!(!curve.is_empty());
@@ -255,6 +260,7 @@ fn beam_zone_cuts_only_its_face() {
         constraints: Constraints {
             points: vec![],
             zones,
+            edges: vec![],
         },
         ..Params::default()
     };

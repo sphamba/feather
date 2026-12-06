@@ -47,6 +47,7 @@ There is no outer pass loop. Each stage runs one time. The surface mesh from sta
 - [x] For each zone, the boundary curve is the set of surface points at the distance `radius` from the target polylines, on the STL triangles that come within `radius` of the target and connect to it. Points on the curve are added to the triangles near it until the distance between adjacent curve points is less than the size field and `radius / 6`. A new point that is near a crossing of the curve and an STL edge goes to that crossing. Then the triangles are cut along the curve. No new STL vertex is added away from the curve, except where an STL edge goes into the zone between two outside vertices. A zone with `clip` stays on the face that holds the target.
 - [x] Each region of a face inside or outside of the zones gets a new face id, so the curves become feature edges. The size field stays on the original geometry. After meshing, the locks and the face ids go back to the original geometry, so the faces, edges and vertices keep their ids.
 - [x] The size field gets the curve spacing `radius × θ_max` at each curve point, then it is graded again. Thus the mesh near the curve has the size of the curve segments.
+- [x] The faces at each tangent edge that is not in `Constraints::edges` become one face, so the mesh can go across the edge (see `docs/seams.md`). On these joined faces, the locks and the face ids go back to the original geometry by the nearest STL triangle or segment.
 - [x] The layered mesh and refinement use the same imprint.
 
 ### Stage 3: surface remeshing

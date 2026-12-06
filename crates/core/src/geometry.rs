@@ -513,6 +513,24 @@ impl Geometry {
         }
     }
 
+    /// For each edge, true if each of its STL edges joins two triangles at a normal angle below
+    /// `FACE_ANGLE_DEG`.
+    pub fn tangent_edges(&self) -> Vec<bool> {
+        let normals = triangle_normals(&self.mesh.vertices, &self.mesh.triangles);
+        let stl_edges = edge_triangles(&self.mesh.triangles);
+        let cos_face = FACE_ANGLE_DEG.to_radians().cos();
+        self.edges
+            .iter()
+            .map(|edge| {
+                edge.points.windows(2).all(|pair| {
+                    let tris = &stl_edges[&(pair[0].min(pair[1]), pair[0].max(pair[1]))];
+                    tris.len() == 2
+                        && dot(normals[tris[0] as usize], normals[tris[1] as usize]) >= cos_face
+                })
+            })
+            .collect()
+    }
+
     pub fn render(&self) -> RenderMesh {
         let mut out = render_surface(
             &self.mesh.vertices,

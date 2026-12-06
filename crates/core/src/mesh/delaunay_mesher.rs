@@ -227,7 +227,12 @@ pub fn mesh(
         mesh.warnings.extend(volume_warning(geometry, &mesh));
     }
     if let Some(imprinted) = imprinted {
-        imprinted.restore(&mut mesh.locks, &mut mesh.boundary_face_ids);
+        imprinted.restore(
+            &mesh.nodes,
+            || boundary_triangles(&mesh.tets),
+            &mut mesh.locks,
+            &mut mesh.boundary_face_ids,
+        );
     }
     Ok(mesh)
 }

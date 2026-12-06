@@ -614,8 +614,9 @@ impl Solution {
 }
 
 impl Part {
-    /// `points`: x, y, z per point. `zones`: kind (0 edges, 1 vertex, 2 point), clip (0 or 1),
-    /// radius and count per zone, then `count` edge ids, one vertex id or x, y, z.
+    /// `points`: x, y, z per point. `zones`: kind (0 edges, 1 vertex, 2 point, 3 tangent edges
+    /// that stay mesh edges), clip (0 or 1), radius and count per zone, then `count` edge ids, one
+    /// vertex id or x, y, z.
     fn mesh_params(
         &self,
         points: Option<Vec<f64>>,
@@ -632,15 +633,27 @@ impl Part {
         let mut constraints = mesh::Constraints {
             points: points.chunks(3).map(|p| [p[0], p[1], p[2]]).collect(),
             zones: Vec::new(),
+            edges: Vec::new(),
         };
         let mut rest = &zones[..];
         while let [kind, clip, radius, count, tail @ ..] = rest {
             let count = *count as usize;
-            if *radius <= 0.0 || tail.len() < count {
+            if (*radius <= 0.0 && *kind != 3.0) || tail.len() < count {
                 return Err(invalid());
             }
             let (values, next) = tail.split_at(count);
             let ids: Vec<u32> = values.iter().map(|&value| value as u32).collect();
+            rest = next;
+            if *kind == 3.0 {
+                if !ids
+                    .iter()
+                    .all(|&id| (id as usize) < self.geometry.edges.len())
+                {
+                    return Err(invalid());
+                }
+                constraints.edges.extend(ids);
+                continue;
+            }
             let target = match (*kind as u32, values) {
                 (0, _) => Target::Edges(&ids),
                 (1, [_]) => Target::Vertex(ids[0]),
@@ -652,7 +665,6 @@ impl Part {
                 radius: *radius,
                 clip: *clip != 0.0,
             });
-            rest = next;
         }
         if !rest.is_empty() {
             return Err(invalid());
@@ -1585,6 +1597,31 @@ impl Part {
     #[wasm_bindgen(getter, js_name = edgeCount)]
     pub fn edge_count(&self) -> u32 {
         self.geometry.edges.len() as u32
+    }
+
+    /// Edge id, its two face ids and its two end vertex ids (`u32::MAX` if none) per tangent edge.
+    #[wasm_bindgen(getter, js_name = tangentEdges)]
+    pub fn tangent_edges(&self) -> Vec<u32> {
+        let vertex = |point: &u32| {
+            self.geometry
+                .vertices
+                .iter()
+                .position(|vertex| vertex.point == *point)
+                .map_or(u32::MAX, |id| id as u32)
+        };
+        let geometry = &self.geometry;
+        geometry
+            .edges
+            .iter()
+            .zip(geometry.tangent_edges())
+            .enumerate()
+            .filter(|(_, (_, tangent))| *tangent)
+            .flat_map(|(id, (edge, _))| {
+                let ends =
+                    [edge.points.first(), edge.points.last()].map(|p| p.map_or(u32::MAX, vertex));
+                [id as u32, edge.faces[0], edge.faces[1], ends[0], ends[1]]
+            })
+            .collect()
     }
 }
 

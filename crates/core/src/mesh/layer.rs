@@ -1231,7 +1231,17 @@ pub fn layered_mesh(
     };
     progress("wall layer and frozen core", 1);
     if let Some(imprinted) = imprinted {
-        imprinted.restore(&mut mesh.locks, &mut mesh.face_ids);
+        imprinted.restore(
+            &mesh.nodes,
+            || {
+                mesh.faces
+                    .iter()
+                    .map(|face| [face[0], face[1], face[2]])
+                    .collect()
+            },
+            &mut mesh.locks,
+            &mut mesh.face_ids,
+        );
     }
     Ok(mesh)
 }

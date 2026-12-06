@@ -940,6 +940,16 @@ export function meshConstraints(
       else nodes.push(...at)
     }
   }
+  const tangent = mesh?.tangentEdges ?? []
+  const targets = (type: SupportTarget['type'], id: number) =>
+    items.some(({ target }) => target.type === type && target.ids.includes(id))
+  const edges: number[] = []
+  for (let i = 0; i < tangent.length; i += 5) {
+    const [edge, ...ids] = tangent.slice(i, i + 5)
+    if (targets('edge', edge!) || ids.some((id, k) => targets(k < 2 ? 'face' : 'vertex', id)))
+      edges.push(edge!)
+  }
+  if (edges.length) zones.push(3, 0, 0, edges.length, ...edges)
   return { points: new Float64Array(nodes), zones: new Float64Array(zones) }
 }
 

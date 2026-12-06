@@ -287,6 +287,8 @@ fn production(
         constraints: Constraints {
             points,
             zones: Vec::new(),
+            // Each face can take a support or a load, so its tangent edges stay mesh edges.
+            edges: (0..geometry.edges.len() as u32).collect(),
         },
         ..Params::default()
     };

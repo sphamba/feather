@@ -1,11 +1,13 @@
 //! Cuts support and load points and zone boundaries into a copy of the STL. The mesh then
-//! follows them as feature vertices and edges.
+//! follows them as feature vertices and edges. The copy joins the faces at each tangent edge
+//! that is not in `Constraints::edges`, so the mesh can go across it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::layer::segment_distance2;
 use super::{Constraints, Lock, Point, Zone};
-use crate::geometry::bvh::closest_on_triangle;
+use crate::geometry::bvh::{Bvh, closest_on_triangle};
+use crate::geometry::simplify::{merge, root};
 use crate::geometry::{Geometry, dot, sub};
 use crate::stl::Mesh;
 
@@ -14,24 +16,69 @@ pub struct Imprint {
     pub geometry: Geometry,
     /// Points of the zone boundaries with the zone radius.
     pub curve: Vec<(Point, f64)>,
+    /// One source face of each face.
     pub(crate) face_root: Vec<u32>,
     pub(crate) edge_root: Vec<Lock>,
     vertex_root: Vec<Lock>,
+    /// Faces that join more than one source face.
+    joined: Vec<bool>,
+    /// Source face of each STL triangle.
+    triangle_root: Vec<u32>,
+    edge_of: HashMap<Key, u32>,
 }
 
 impl Imprint {
-    /// Changes imprinted locks and face ids to the ids of the source geometry.
-    pub fn restore(&self, locks: &mut [Lock], face_ids: &mut [u32]) {
-        for lock in locks {
+    /// Changes imprinted locks and face ids to the ids of the source geometry. On a joined face,
+    /// a node or a boundary triangle gets the source face of the STL triangle nearest to it (to
+    /// its centroid for a triangle).
+    pub fn restore(
+        &self,
+        nodes: &[Point],
+        triangles: impl FnOnce() -> Vec<[u32; 3]>,
+        locks: &mut [Lock],
+        face_ids: &mut [u32],
+    ) {
+        let mesh = &self.geometry.mesh;
+        let bvh = self.joined.contains(&true).then(|| Bvh::new(mesh));
+        let face = |f: u32, p: Point| match &bvh {
+            Some(bvh) if self.joined[f as usize] => {
+                self.triangle_root[bvh.closest(mesh, p).2 as usize]
+            }
+            _ => self.face_root[f as usize],
+        };
+        for (lock, &p) in locks.iter_mut().zip(nodes) {
             *lock = match *lock {
                 Lock::Corner(v) => self.vertex_root[v as usize],
+                // A joined edge can go through more than one source edge.
+                Lock::Edge(e) if bvh.is_some() => {
+                    let edge = &self.geometry.edges[e as usize];
+                    let distance = |s: &&[u32]| {
+                        let [a, b] = [s[0], s[1]].map(|v| mesh.vertices[v as usize]);
+                        segment_distance2(p, p, a, b)
+                    };
+                    let nearest = edge
+                        .points
+                        .windows(2)
+                        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+                        .unwrap();
+                    self.edge_of
+                        .get(&key(nearest[0], nearest[1]))
+                        .map_or_else(|| Lock::Face(face(edge.faces[0], p)), |&id| Lock::Edge(id))
+                }
                 Lock::Edge(e) => self.edge_root[e as usize],
-                Lock::Face(f) => Lock::Face(self.face_root[f as usize]),
+                Lock::Face(f) => Lock::Face(face(f, p)),
                 other => other,
             };
         }
-        for face in face_ids {
-            *face = self.face_root[*face as usize];
+        if bvh.is_some() {
+            for (id, triangle) in face_ids.iter_mut().zip(triangles()) {
+                let [a, b, c] = triangle.map(|v| nodes[v as usize]);
+                *id = face(*id, [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.0));
+            }
+        } else {
+            for id in face_ids {
+                *id = self.face_root[*id as usize];
+            }
         }
     }
 }
@@ -412,13 +459,31 @@ impl Cut {
     }
 }
 
-/// Imprints the constraints, or `None` if there are none. `h` gives the local mesh size.
+/// Imprints the constraints, or `None` if there are none and no faces join. `h` gives the local
+/// mesh size.
 pub fn imprint(
     geometry: &Geometry,
     constraints: &Constraints,
     h: impl Fn(Point) -> f64,
 ) -> Option<Imprint> {
-    if constraints.points.is_empty() && constraints.zones.is_empty() {
+    let mut group: Vec<u32> = (0..geometry.faces.len() as u32).collect();
+    for ((id, edge), tangent) in geometry
+        .edges
+        .iter()
+        .enumerate()
+        .zip(geometry.tangent_edges())
+    {
+        if tangent && !constraints.edges.contains(&(id as u32)) {
+            merge(&mut group, edge.faces[0], edge.faces[1]);
+        }
+    }
+    for face in 0..group.len() as u32 {
+        group[face as usize] = root(&mut group, face);
+    }
+    if constraints.points.is_empty()
+        && constraints.zones.is_empty()
+        && group.iter().enumerate().all(|(face, &g)| face as u32 == g)
+    {
         return None;
     }
     let mut cut = Cut {
@@ -457,14 +522,14 @@ pub fn imprint(
         .face
         .iter()
         .zip(&cut.zones)
-        .map(|(&face, zones)| ((face, &zones[..]), 0))
+        .map(|(&face, zones)| ((group[face as usize], &zones[..]), 0))
         .collect();
-    let mut face_root: Vec<u32> = (0..geometry.faces.len() as u32).collect();
+    let mut next = geometry.faces.len() as u32;
     let mut previous = None;
     for (&(face, _), label) in &mut labels {
         *label = if previous == Some(face) {
-            face_root.push(face);
-            face_root.len() as u32 - 1
+            next += 1;
+            next - 1
         } else {
             face
         };
@@ -474,7 +539,7 @@ pub fn imprint(
         .face
         .iter()
         .zip(&cut.zones)
-        .map(|(&face, zones)| labels[&(face, &zones[..])])
+        .map(|(&face, zones)| labels[&(group[face as usize], &zones[..])])
         .collect();
     let mut vertex_triangle = vec![0; cut.vertices.len()];
     for (t, triangle) in cut.triangles.iter().enumerate() {
@@ -491,7 +556,18 @@ pub fn imprint(
         cut.smoothed,
         &corners,
     );
-    let face_of = |t: usize| Lock::Face(face_root[imprinted.triangle_face[t] as usize]);
+    let face_root: Vec<u32> = imprinted
+        .faces
+        .iter()
+        .map(|face| cut.face[face.triangles[0] as usize])
+        .collect();
+    let joined = imprinted
+        .faces
+        .iter()
+        .zip(&face_root)
+        .map(|(face, &root)| face.triangles.iter().any(|&t| cut.face[t as usize] != root))
+        .collect();
+    let face_of = |t: usize| Lock::Face(cut.face[t]);
     let source: HashMap<u32, u32> = geometry
         .vertices
         .iter()
@@ -535,5 +611,8 @@ pub fn imprint(
         face_root,
         edge_root,
         vertex_root,
+        joined,
+        triangle_root: cut.face,
+        edge_of: cut.edge_of,
     })
 }

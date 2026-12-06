@@ -325,12 +325,7 @@ impl SizeField {
             sag,
         };
         let mut sharp_ends = vec![(0, 0.0); mesh.vertices.len()];
-        for edge in &geometry.edges {
-            let tangent = edge.points.windows(2).all(|pair| {
-                let tris = &stl_edges[&(pair[0].min(pair[1]), pair[0].max(pair[1]))];
-                tris.len() == 2
-                    && dot(normals[tris[0] as usize], normals[tris[1] as usize]) >= cos_face
-            });
+        for (edge, tangent) in geometry.edges.iter().zip(geometry.tangent_edges()) {
             if tangent {
                 continue;
             }

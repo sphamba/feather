@@ -95,6 +95,8 @@ pub struct Constraints {
     /// Surface points that become mesh nodes.
     pub points: Vec<Point>,
     pub zones: Vec<Zone>,
+    /// Tangent edges that stay mesh edges. The mesh can go across the other tangent edges.
+    pub edges: Vec<u32>,
 }
 
 /// Surface region within `radius` of the target polylines, connected to the target. Its

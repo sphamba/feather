@@ -11,7 +11,7 @@ A face is a set of STL triangles that touch with a normal angle below `FACE_ANGL
 3. A flat region is a plane if the group has 1 or 2 flat regions, or if its width is more than `PLANE_WIDTH_RATIO` (5) times the lower median width of the other flat regions of the group. Each plane is one face. The facets of a curve from a CAD export can differ in width by up to 4 times, so the ratio is more than 4.
 4. The other flat regions (the facets of a curve) that touch at a normal angle below `FACE_ANGLE_DEG` are one curved face.
 
-Thus two planes with a tangent fillet are 3 faces, and two planes at a crease below 30° are 2 faces. A cylinder side or a sphere stays one face. Two curved faces that touch tangentially stay one face. The edge between a plane and its fillet is a feature edge like the others. `FACE_ANGLE_DEG` and `EDGE_ANGLE_DEG` have a margin of 1e-6°, so an angle of exactly 30° (a 3-segment fillet on a right angle) stays in the face. A saved study keeps its face ids (`part.vtp`), so only a new import uses this rule.
+Thus two planes with a tangent fillet are 3 faces, and two planes at a crease below 30° are 2 faces. A cylinder side or a sphere stays one face. Two curved faces that touch tangentially stay one face. The edge between a plane and its fillet is a tangent edge (see "Tangent edges and the mesh"). `FACE_ANGLE_DEG` and `EDGE_ANGLE_DEG` have a margin of 1e-6°, so an angle of exactly 30° (a 3-segment fillet on a right angle) stays in the face. A saved study keeps its face ids (`part.vtp`), so only a new import uses this rule.
 
 The size field reads the curvature at each STL edge with a normal angle below `FACE_ANGLE_DEG`, also at a tangent edge between two faces. Thus a narrow plane or fillet next to a curve gets the size of the curve. A free end is the end of one sharp edge where no other sharp edge stops or goes through. Tangent edges at this point do not count. At a free end, the faces turn sharply around one point, as at the tip of a cone. The size at a free end is 1/18 of the length of its sharp edge. Thus it does not change with the STL triangle size.
 
@@ -23,6 +23,15 @@ The size field reads the curvature at each STL edge with a normal angle below `F
 | Sharp STL edges in no edge | 2        | 0                                       |
 
 The bracket has no sharp STL edge inside a face. Its faces, edges and vertices do not change.
+
+## Tangent edges and the mesh
+
+A tangent edge is a face boundary where each STL edge joins two triangles at a normal angle below `FACE_ANGLE_DEG` (`Geometry::tangent_edges`). The faces, the face selection, the face display and the edge lines keep it. The volume mesh does not:
+
+- `mesh/imprint.rs` joins the two faces at each tangent edge that is not in `Constraints::edges`. Thus the surface mesh can go across this edge, as inside one face. A narrow round between two planes does not give long thin triangles.
+- A tangent edge of a support or load target stays a feature edge (see `docs/supports-loads.md`). Thus the face of a support or a load keeps its exact boundary and its own mesh triangles.
+- After meshing, a boundary triangle on joined faces gets the face of the STL triangle nearest to its centroid. A node gets the face of the STL triangle nearest to it. A node on an edge that goes through more than one source edge gets the source edge of the nearest STL segment.
+- The size field does not change. It reads the curvature also at a tangent edge, and a free end does not count tangent edges. A round that the sag rule leaves free can be narrower than the element size. The mesh then goes across the round on a chord. On a small part with planes near the element size, the volume error is then larger, and the mesh gives the volume warning.
 
 ## 1. Geometry
 

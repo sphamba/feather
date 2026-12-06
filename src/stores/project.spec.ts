@@ -12,6 +12,7 @@ import {
   findWeakPoints,
   loadArrows,
   loadResultant,
+  meshConstraints,
   safetyVerdict,
   storedMaterial,
   supportGlyphs,
@@ -22,6 +23,7 @@ import {
   type Load,
   type Result,
   type Support,
+  type SupportTarget,
 } from './project'
 import { regionSamples } from '@/viewer/load-region'
 
@@ -478,6 +480,22 @@ const pressureLoad = (id: number, faceIds: number[]): Extract<Load, { kind: 'pre
   value: 100,
   unit: 'kPa',
   sense: 'push',
+})
+
+const fixedOn = (type: SupportTarget['type'], id: number): Support => ({
+  id: 1,
+  kind: 'fixed',
+  target: { type, ids: [id] },
+})
+
+it('keeps the tangent edges of the support and load targets in the mesh', () => {
+  const mesh = { tangentEdges: new Uint32Array([5, 1, 2, 3, 0xffffffff]) } as PartMesh
+  const zones = (supports: Support[], loads: Load[] = []) =>
+    Array.from(meshConstraints(supports, loads, 10, [], mesh).zones)
+  expect(zones([fixedOn('face', 0), fixedOn('vertex', 4)])).toEqual([])
+  for (const support of [fixedOn('face', 2), fixedOn('edge', 5), fixedOn('vertex', 3)])
+    expect(zones([support])).toEqual([3, 0, 0, 1, 5])
+  expect(zones([], [pressureLoad(2, [1])])).toEqual([3, 0, 0, 1, 5])
 })
 
 it('converts usage vectors to part vectors with the transpose rotation', () => {
