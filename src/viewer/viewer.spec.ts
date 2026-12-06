@@ -48,7 +48,7 @@ it('initializes attributes and refits with the current rotation after a real res
     height: 300,
   } as unknown as HTMLCanvasElement
 
-  const viewer = new Viewer(canvas, noop, noop)
+  const viewer = new Viewer(canvas, noop)
 
   expect(gl.vertexAttribI4ui).toHaveBeenCalledOnce()
   expect(gl.vertexAttribI4ui).toHaveBeenCalledWith(5, 0, 0, 0, 0)
@@ -1197,7 +1197,7 @@ it('shows a hover point on the part under the cursor and hides it when the curso
   vi.useRealTimers()
 })
 
-it('sends a label anchor per item and marks the anchors behind the part', async () => {
+it('sends a label anchor per item and weak point and marks the anchors behind the part', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   const { Viewer } = await import('./viewer')
   const { identityRotation } = await import('@/orientation')
@@ -1215,9 +1215,14 @@ it('sends a label anchor per item and marks the anchors behind the part', async 
     loads: [
       { id: 2, kind: 'force', unit: 'N', vector: [0, 0, -1], target: { type: 'vertex', ids: [1] } },
     ],
+    resultMarkers: [{ position: [0, 0, -1.5] }, { position: [1, 0, -2] }],
+    markerLabelPoints: [
+      [0, 0, -0.5],
+      [1, 0, -2.5],
+    ],
     partMesh: {
-      positions: new Float32Array([-9, -9, 0, 9, -9, 0, 0, 9, 0]),
-      indices: new Uint32Array([0, 1, 2]),
+      positions: new Float32Array([-9, -9, 0, 9, -9, 0, 0, 9, 0, -9, -9, -2, 9, -9, -2, 0, 9, -2]),
+      indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
       faceIds: new Uint32Array(3),
       edgePositions: new Float32Array(),
       edgeIds: new Uint32Array(),
@@ -1230,6 +1235,8 @@ it('sends a label anchor per item and marks the anchors behind the part', async 
   expect(labels.map(({ id, hidden }) => [id, hidden])).toEqual([
     [1, false],
     [2, true],
+    [-2, false],
+    [-3, true],
   ])
 })
 

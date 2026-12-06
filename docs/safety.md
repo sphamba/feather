@@ -105,4 +105,5 @@ The "Weak points" slider (0 to 5, default 1) in the Results step sets the number
 
 - The first point is the node with the highest `FI`. Each next point is the node with the highest `FI` that is more than 10 % of the bounding box diagonal from all the points before it. The convergence study uses the same distance for `moved`.
 - `N = 0` hides all the markers.
+- Each label floats out of the part with a line and a dot to its point, as the load and support labels in the Loads step. The labels do not overlap each other, the legend or the pick panel. A label is dim when its point is behind the part.
 - A change of the print direction or of a strength moves the points, with no new solve.

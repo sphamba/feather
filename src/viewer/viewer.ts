@@ -115,6 +115,8 @@ type EntitySelection = { type: EntityType; ids: number[] }
 type EntityHighlight = EntityTarget & { color?: 'support' | 'load' }
 type HighlightPosition = { x: number; y: number; visible: boolean; text: string }
 export type LabelAnchor = { id: number; x: number; y: number; visible: boolean; hidden: boolean }
+/** Label id of the first labeled result marker. The next markers go down from it. */
+export const MARKER_LABEL = -2
 type Marker = { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; position: Vector3 }
 const ENTITY_TYPES = ['face', 'edge', 'vertex'] as const
 
@@ -360,6 +362,7 @@ export class Viewer {
   private bands = 0
   private colorMap: WebGLTexture
   private resultMarkers: Marker[] = []
+  private markerLabelPoints: number[][] = []
   private hoverPoint?: Marker
   private hoverFrame = 0
   private hoverAt: [number, number] = [0, 0]
@@ -389,7 +392,7 @@ export class Viewer {
     pivot: Vector3
     center: number[]
   }
-  private labelAnchors?: { id: number; point: number[] }[]
+  private labelAnchors?: { id: number; point: number[]; at?: number[] }[]
   private surfaceCenter?: number[]
   private hidden = new Map<number, boolean>()
   private hiddenAt = -Infinity
@@ -432,7 +435,6 @@ export class Viewer {
       toggle: boolean,
       hit: { point: number[] | null; screen: [number, number] },
     ) => void,
-    private onMarkerMove: (positions: { x: number; y: number; visible: boolean }[]) => void,
     private options: {
       plate?: boolean
       onHover?: (target: EntityTarget | null) => void
@@ -853,6 +855,7 @@ export class Viewer {
     const diagonal = box ? Math.hypot(...box[0].map((value, axis) => box[1][axis]! - value)) : 0
     const normalized = result ? normalizedBucklingMode(result, mode, diagonal) : null
     this.buckling = result && normalized ? { result, mode, ...normalized } : null
+    this.labelAnchors = undefined
     this.bucklingStarted = performance.now()
     this.fieldMax = this.buckling?.max ?? this.resultMax
     this.capStale = true
@@ -933,7 +936,15 @@ export class Viewer {
     this.request()
   }
 
-  setResultMarkers(positions: number[][]) {
+  /**
+   * Each marker with an undeformed point in `labelPoints` gets a label anchor. The ray test for
+   * the hidden state uses the nearest part surface point to it: the part mesh does not deform and
+   * the point can be a node inside the part.
+   */
+  setResultMarkers(positions: number[][], labelPoints: number[][] = []) {
+    this.markerLabelPoints = labelPoints
+    this.labelAnchors = undefined
+    this.hiddenAt = -Infinity
     if (this.resultMarkers.length > positions.length) this.request()
     this.resultMarkers.slice(positions.length).forEach((marker) => this.freeMarker(marker))
     this.resultMarkers = positions.map((position, index) =>
@@ -2106,17 +2117,6 @@ export class Viewer {
     gl.viewport(0, 0, w, h)
     use(p.composite, { uColor: color!, uAo: ao0! })
     gl.drawArrays(GL.TRIANGLES, 0, 3)
-    this.onMarkerMove(
-      this.buckling
-        ? []
-        : this.resultMarkers.map((marker) =>
-            this.camera.project(
-              partToUsage(marker.position, this.rotation),
-              this.canvas.clientWidth,
-              this.canvas.clientHeight,
-            ),
-          ),
-    )
     const center =
       this.partMesh && this.highlightText ? highlightCenter(this.partMesh, this.highlight) : null
     this.options.onHighlightMove?.(
@@ -2170,21 +2170,29 @@ export class Viewer {
   private emitLabels() {
     const mesh = this.partMesh
     if (!this.options.onLabels || !mesh) return
-    this.labelAnchors ??= [...this.supports, ...this.loads].flatMap(({ id, target }) => {
-      const point = highlightCenter(
-        mesh,
-        target.ids.map((entity) => ({ type: target.type, id: entity })),
-      )
-      return point ? [{ id, point }] : []
-    })
+    this.labelAnchors ??= [
+      ...[...this.supports, ...this.loads].flatMap(({ id, target }) => {
+        const point = highlightCenter(
+          mesh,
+          target.ids.map((entity) => ({ type: target.type, id: entity })),
+        )
+        return point ? [{ id, point }] : []
+      }),
+      ...(this.buckling ? [] : this.resultMarkers).flatMap(({ position }, index) => {
+        const at = this.markerLabelPoints[index]
+        return at
+          ? [{ id: MARKER_LABEL - index, point: position, at: nearestSurfacePoint(mesh, at) }]
+          : []
+      }),
+    ]
     if (!this.labelAnchors.length) return this.options.onLabels([], null)
     const now = performance.now()
     if (now - this.hiddenAt >= 100) {
       this.hiddenAt = now
       const eye = this.toPart(this.eye().origin)
       this.hidden = new Map(
-        this.labelAnchors.map(({ id, point }) => {
-          const direction = point.map((value, axis) => value - eye[axis]!)
+        this.labelAnchors.map(({ id, point, at = point }) => {
+          const direction = at.map((value, axis) => value - eye[axis]!)
           const hit = rayHit(mesh.positions, mesh.indices, eye, direction)
           const t = hit ? Math.hypot(...hit.map((value, axis) => value - eye[axis]!)) : Infinity
           return [id, t < 0.999 * Math.hypot(...direction)]
@@ -2344,6 +2352,7 @@ export class Viewer {
     this.resultFields = null
     this.resultMarkers.forEach((marker) => this.freeMarker(marker))
     this.resultMarkers = []
+    this.labelAnchors = undefined
     this.volumeMesh?.vaos.forEach((v) => this.gl.deleteVertexArray(v))
     this.volumeMesh?.buffers.forEach((b) => this.gl.deleteBuffer(b))
     this.volumeMesh?.resultBuffers.forEach((b) => this.gl.deleteBuffer(b))

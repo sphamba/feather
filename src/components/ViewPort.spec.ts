@@ -5,12 +5,11 @@ import viewPortSource from './ViewPort.vue?raw'
 import type { BucklingData } from '@/core'
 import type { PartMesh } from '@/mesh'
 import { useProjectStore, type Result } from '@/stores/project'
-import type { ResultField } from '@/viewer/result'
+import { safetyMarkerLabel, type ResultField } from '@/viewer/result'
 import type { LabelAnchor } from '@/viewer/viewer'
 
 const viewerMocks = vi.hoisted(() => ({
-  onMarker:
-    vi.fn<(marker: (positions: { x: number; y: number; visible: boolean }[]) => void) => void>(),
+  setResultMarkers: vi.fn<(positions: number[][], labelPoints?: number[][]) => void>(),
   setBuckling: vi.fn<(result: BucklingData | null, mode: number) => void>(),
   setField: vi.fn<(field: ResultField, max: number) => void>(),
   setDeformation: vi.fn<(scale: number) => void>(),
@@ -35,10 +34,8 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
     Viewer: function (
       _canvas: HTMLCanvasElement,
       _select: unknown,
-      marker: (positions: { x: number; y: number; visible: boolean }[]) => void,
       options: { onOverlay?: (overlay: { box: []; gizmo: [] }) => void },
     ) {
-      viewerMocks.onMarker(marker)
       viewerMocks.onOverlay(options)
       return new Proxy(
         {},
@@ -46,6 +43,7 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
           get: (_, key) => {
             if (key === 'setBuckling') return viewerMocks.setBuckling
             if (key === 'setField') return viewerMocks.setField
+            if (key === 'setResultMarkers') return viewerMocks.setResultMarkers
             if (key === 'setDeformation') return viewerMocks.setDeformation
             if (key === 'setHighlight') return viewerMocks.setHighlight
             if (key === 'setAnchor') return viewerMocks.setAnchor
@@ -74,7 +72,7 @@ afterEach(() => {
   apps.length = 0
   styles.length = 0
   document.body.replaceChildren()
-  viewerMocks.onMarker.mockReset()
+  viewerMocks.setResultMarkers.mockClear()
   viewerMocks.setBuckling.mockClear()
   viewerMocks.setField.mockClear()
   viewerMocks.setDeformation.mockClear()
@@ -115,6 +113,27 @@ function stressResult(maxVonMises: number): Result {
     maxPlasticStrain: 0,
     openFaces: new Uint32Array(),
   } as Result
+}
+
+async function showWeakLabels(host: HTMLElement, count: number) {
+  const frames: FrameRequestCallback[] = []
+  const frame = vi
+    .spyOn(window, 'requestAnimationFrame')
+    .mockImplementation((callback) => frames.push(callback))
+  viewerMocks.onOverlay.mock.lastCall![0].onLabels!(
+    Array.from({ length: count }, (_, index) => ({
+      id: -2 - index,
+      x: 100 + 50 * index,
+      y: 200,
+      visible: true,
+      hidden: index > 0,
+    })),
+    { x: 500, y: 400 },
+  )
+  while (frames.length) frames.shift()!(0)
+  frame.mockRestore()
+  await nextTick()
+  return [...host.querySelectorAll<HTMLElement>('.view-label.weak')]
 }
 
 function regionalStressResult(wall: number, infill: number): Result {
@@ -198,7 +217,6 @@ it('caps the stress colour range and legend without changing the maximum marker'
   p.strengthXY = 40
   p.step = 4
   p.bands = 5
-  viewerMocks.onMarker.mockImplementation((marker) => marker([{ x: 10, y: 20, visible: true }]))
 
   const host = document.createElement('div')
   const app = createApp((await import('./ViewPort.vue')).default)
@@ -209,7 +227,9 @@ it('caps the stress colour range and legend without changing the maximum marker'
 
   expect(viewerMocks.setField).toHaveBeenLastCalledWith('stress', 40)
   expect(host.querySelector('.ends')!.textContent).toBe('0≥ 40')
-  expect(host.querySelector('.marker-label')!.textContent).toBe('SF ∞, material yields in tension')
+  expect(viewerMocks.setResultMarkers).toHaveBeenLastCalledWith([[0, 0, 0]], [[0, 0, 0]])
+  const [label] = await showWeakLabels(host, 1)
+  expect(label!.textContent!.trim()).toBe('SF ∞, material yields in tension')
 
   p.bands = 0
   await nextTick()
@@ -219,7 +239,9 @@ it('caps the stress colour range and legend without changing the maximum marker'
   await nextTick()
   expect(viewerMocks.setField).toHaveBeenLastCalledWith('stress', 90)
   expect(host.querySelector('.ends')!.textContent).toBe('04590')
-  expect(host.querySelector('.marker-label')!.textContent).toBe('SF ∞, material yields in tension')
+  expect(host.querySelector('.view-label.weak')!.textContent!.trim()).toBe(
+    'SF ∞, material yields in tension',
+  )
 })
 
 it('shows safety factor with a fixed range, SF labels and the weak-point label', async () => {
@@ -230,7 +252,6 @@ it('shows safety factor with a fixed range, SF labels and the weak-point label',
   p.step = 4
   p.field = 'safetyFactor'
   p.bands = 3
-  viewerMocks.onMarker.mockImplementation((marker) => marker([{ x: 10, y: 20, visible: true }]))
 
   const host = document.createElement('div')
   const app = createApp((await import('./ViewPort.vue')).default)
@@ -246,11 +267,68 @@ it('shows safety factor with a fixed range, SF labels and the weak-point label',
     Array.from(host.querySelectorAll<HTMLElement>('.ends span'), (tick) => tick.style.left)
   const positions = ['0%', '33.3333%', '66.6667%', '100%']
   expect(tickPositions()).toEqual(positions)
-  expect(host.querySelector('.marker-label')!.textContent).toBe('SF 0.5, layers pull apart')
+  const [label] = await showWeakLabels(host, 1)
+  expect(label!.textContent!.trim()).toBe('SF 0.5, layers pull apart')
 
   p.bands = 0
   await nextTick()
   expect(tickPositions()).toEqual(positions)
+})
+
+it('floats one weak-point label per slider point with a line to its point', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.part = {
+    name: 'part.stl',
+    triangles: 1,
+    size: [10, 0, 0],
+    mesh: {
+      positions: new Float32Array([0, 0, 0, 20, 0, 0]),
+      vertexPositions: new Float32Array(),
+    } as PartMesh,
+    bytes: new Uint8Array(),
+  }
+  p.result = {
+    ...stressResult(90),
+    nodePositions: new Float32Array([0, 0, 0, 20, 0, 0, 40, 0, 0]),
+    fi: new Float32Array([2, 1, 0.5]),
+    cause: new Uint8Array([1, 1, 1]),
+    detail: new Uint8Array([0, 0, 0]),
+  }
+  await nextTick()
+  p.step = 4
+  p.field = 'safetyFactor'
+  const host = document.createElement('div')
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(host)
+  await nextTick()
+
+  expect(viewerMocks.setResultMarkers.mock.lastCall![0]).toHaveLength(1)
+  expect(await showWeakLabels(host, 1)).toHaveLength(1)
+  expect(host.querySelector('.marker-label')).toBeNull()
+
+  p.weakPointCount = 3
+  await nextTick()
+  expect(viewerMocks.setResultMarkers.mock.lastCall![0]).toHaveLength(3)
+  expect(viewerMocks.setResultMarkers.mock.lastCall![1]).toEqual([
+    [0, 0, 0],
+    [20, 0, 0],
+    [40, 0, 0],
+  ])
+  const labels = await showWeakLabels(host, 3)
+  expect(labels.map((label) => label.textContent!.trim())).toEqual(
+    p.weakPoints.map(safetyMarkerLabel),
+  )
+  expect(labels.map((label) => label.classList.contains('behind'))).toEqual([false, true, true])
+  const lines = [...host.querySelectorAll('.label-lines .weak line')]
+  expect(lines.map((line) => line.getAttribute('x2'))).toEqual(['100', '150', '200'])
+
+  p.field = 'deformation'
+  await nextTick()
+  expect(viewerMocks.setResultMarkers).toHaveBeenLastCalledWith([[0, 0, 0]], [])
 })
 
 it('shows the normalized phi legend only for an available buckling mode', async () => {

@@ -155,7 +155,6 @@ onMounted(() => {
     (target) => {
       if (target?.type === 'face') p.setPrintFace(target.id)
     },
-    () => {},
     {
       plate: true,
       onHover: (target) => (hover.value = target?.type === 'face' ? target.id : null),

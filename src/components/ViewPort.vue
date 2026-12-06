@@ -13,7 +13,7 @@ import {
   type Result,
   type ResultField,
 } from '@/viewer/result'
-import { normalizedBucklingMode, Viewer, type LabelAnchor } from '@/viewer/viewer'
+import { MARKER_LABEL, normalizedBucklingMode, Viewer, type LabelAnchor } from '@/viewer/viewer'
 import KindIcon from './KindIcon.vue'
 import PickDialog from './PickDialog.vue'
 
@@ -24,7 +24,6 @@ const thumb = useTemplateRef('thumb')
 const root = useTemplateRef('root')
 let viewer: Viewer | undefined
 let thumbViewer: Viewer | undefined
-const markers = ref<{ x: number; y: number; visible: boolean }[]>([])
 const anchor = ref<{ x: number; y: number; visible: boolean } | null>(null)
 const PANEL_WIDTH = 296
 const panel = computed(() => {
@@ -45,6 +44,7 @@ const leader = computed(() => {
   return { x: end.x > x + PANEL_WIDTH / 2 ? x + PANEL_WIDTH : x, y: y + 22, end }
 })
 const dialog = useTemplateRef('dialog')
+const legendBox = useTemplateRef('legends')
 const BADGE = -1
 const badgeShown = computed(() => p.step === 2 && !!p.freeMode)
 const labelEls = new Map<number, HTMLElement>()
@@ -65,6 +65,20 @@ function labelKind(item: Support | Load) {
   return 'unit' in item ? 'load' : item.kind === 'fixed' ? 'fixed' : 'resting'
 }
 
+function labelText(id: number) {
+  const item = items.value.get(id)
+  const point = p.weakPoints[MARKER_LABEL - id]
+  return item ? valueText(item) : point ? safetyMarkerLabel(point) : ''
+}
+
+function lineKind(id: number) {
+  const item = items.value.get(id)
+  return id === BADGE || p.itemErrors.has(id) ? 'error' : item ? labelKind(item) : 'weak'
+}
+
+const labelRef = (id: number) => (element: unknown) =>
+  element ? labelEls.set(id, element as HTMLElement) : labelEls.delete(id)
+
 function labelEdge({ x, y, w, h, anchor: at }: (typeof labels.value)[number]) {
   return {
     x: Math.max(x - w / 2, Math.min(x + w / 2, at.x)),
@@ -79,14 +93,16 @@ function layout() {
   if (!view || !box) return
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const obstacles: Rect[] = []
-  const rect = (dialog.value?.$el as HTMLElement | undefined)?.getBoundingClientRect()
-  if (rect)
-    obstacles.push({
-      x: rect.left - box.left,
-      y: rect.top - box.top,
-      w: rect.width,
-      h: rect.height,
-    })
+  for (const element of [dialog.value?.$el as HTMLElement | undefined, legendBox.value]) {
+    const rect = element?.getBoundingClientRect()
+    if (rect)
+      obstacles.push({
+        x: rect.left - box.left,
+        y: rect.top - box.top,
+        w: rect.width,
+        h: rect.height,
+      })
+  }
   const center = labelCenter ?? { x: view.clientWidth / 2, y: view.clientHeight / 2 }
   const anchors =
     badgeShown.value && labelCenter
@@ -94,12 +110,9 @@ function layout() {
       : labelAnchors
   const inputs = anchors.map((at) => {
     const element = labelEls.get(at.id)
-    const text = items.value.get(at.id)
     return {
       anchor: at,
-      w:
-        element?.offsetWidth ||
-        (at.id === BADGE ? 240 : 7 * (text ? valueText(text).length : 4) + 34),
+      w: element?.offsetWidth || (at.id === BADGE ? 240 : 7 * labelText(at.id).length + 34),
       h: element?.offsetHeight || (at.id === BADGE ? 64 : 22),
       state: labelStates.get(at.id),
     }
@@ -111,7 +124,10 @@ function layout() {
   if (moving && !reduce) kickLabels()
 }
 
-const itemLabels = computed(() => labels.value.filter((label) => label.id !== BADGE))
+const itemLabels = computed(() => labels.value.filter((label) => items.value.has(label.id)))
+const weakLabels = computed(() =>
+  labels.value.filter((label) => p.weakPoints[MARKER_LABEL - label.id]),
+)
 const badge = computed(() =>
   badgeShown.value ? labels.value.find((label) => label.id === BADGE) : undefined,
 )
@@ -250,11 +266,13 @@ function showResults(v: Viewer, step: number) {
       : field.value === 'deformation'
         ? [resultPoint(value, value.maxDeformationAt, value.maxDeformationNode)]
         : p.weakPoints.map((point) => resultPoint(value, point.at, point.node)),
+    field.value === 'stress' || field.value === 'safetyFactor'
+      ? p.weakPoints.map((point) => point.at)
+      : [],
   )
 }
 
 function updateResults() {
-  if (p.step !== 4 || !result.value?.fields) markers.value = []
   if (viewer) showResults(viewer, p.step)
 }
 
@@ -321,11 +339,7 @@ function updateLayers() {
 /** Renders the last step of the study with the default camera in a 500 px square view. */
 function thumbnail() {
   if (!p.part || !thumb.value) return ''
-  const v = (thumbViewer ??= new Viewer(
-    thumb.value,
-    () => {},
-    () => {},
-  ))
+  const v = (thumbViewer ??= new Viewer(thumb.value, () => {}))
   const step = p.result ? 4 : p.volumeMesh ? 3 : 2
   v.setMesh(p.part.mesh)
   v.setPoints(p.points)
@@ -339,7 +353,7 @@ function thumbnail() {
 }
 
 onMounted(() => {
-  viewer = new Viewer(canvas.value!, p.select, (positions) => (markers.value = positions), {
+  viewer = new Viewer(canvas.value!, p.select, {
     onOverlay: (value) => (overlay.value = value),
     onAnchorMove: (value) => (anchor.value = value),
     onLabels: (value, center) => {
@@ -481,28 +495,12 @@ function drop(e: DragEvent) {
         </text>
       </g>
     </svg>
-    <template v-if="p.step === 4 && (field === 'stress' || field === 'safetyFactor') && result">
-      <template v-for="(marker, index) in markers" :key="index">
-        <div
-          v-if="marker.visible && p.weakPoints[index]"
-          class="marker-label"
-          :style="{ left: `${marker.x}px`, top: `${marker.y}px` }"
-        >
-          {{ safetyMarkerLabel(p.weakPoints[index]) }}
-        </div>
-      </template>
-    </template>
     <template v-if="labels.length">
       <svg class="label-lines" aria-hidden="true">
         <g
           v-for="label in labels"
           :key="label.id"
-          :class="[
-            label.id === BADGE || p.itemErrors.has(label.id)
-              ? 'error'
-              : labelKind(items.get(label.id)!),
-            { behind: label.anchor.hidden },
-          ]"
+          :class="[lineKind(label.id), { behind: label.anchor.hidden }]"
         >
           <line
             :x1="labelEdge(label).x"
@@ -516,10 +514,7 @@ function drop(e: DragEvent) {
       <div class="labels" :inert="p.step !== 2">
         <div
           v-if="badge"
-          :ref="
-            (element) =>
-              element ? labelEls.set(BADGE, element as HTMLElement) : labelEls.delete(BADGE)
-          "
+          :ref="labelRef(BADGE)"
           class="badge"
           role="status"
           :style="{ left: `${badge.x}px`, top: `${badge.y}px` }"
@@ -530,10 +525,7 @@ function drop(e: DragEvent) {
         <button
           v-for="label in itemLabels"
           :key="label.id"
-          :ref="
-            (element) =>
-              element ? labelEls.set(label.id, element as HTMLElement) : labelEls.delete(label.id)
-          "
+          :ref="labelRef(label.id)"
           type="button"
           class="view-label"
           :class="[
@@ -554,6 +546,16 @@ function drop(e: DragEvent) {
           <template v-if="p.itemErrors.has(label.id)">!</template>
           {{ valueText(items.get(label.id)!) }}
         </button>
+        <div
+          v-for="label in weakLabels"
+          :key="label.id"
+          :ref="labelRef(label.id)"
+          class="view-label weak"
+          :class="{ behind: label.anchor.hidden }"
+          :style="{ left: `${label.x}px`, top: `${label.y}px` }"
+        >
+          {{ labelText(label.id) }}
+        </div>
       </div>
     </template>
     <svg v-if="leader" class="leader" aria-hidden="true">
@@ -572,7 +574,7 @@ function drop(e: DragEvent) {
       :style="{ '--x': `${panel.x}px`, '--y': `${panel.y}px` }"
     />
     <p v-if="!p.part && !p.loading" class="empty">Drop an STL or FEA file here</p>
-    <div v-if="p.step === 4 && result" class="legends">
+    <div v-if="p.step === 4 && result" ref="legends" class="legends">
       <div v-for="legend in legends" :key="legend.label" class="legend">
         <b>{{ legend.label }}</b>
         <div class="ramp" :style="{ background: ramp }" />
@@ -698,6 +700,10 @@ canvas {
 .view-label.error {
   --c: var(--fail);
 }
+.label-lines .weak,
+.view-label.weak {
+  --c: var(--ink);
+}
 .label-lines line {
   stroke: var(--c);
   stroke-width: 1.2;
@@ -801,16 +807,8 @@ canvas {
     display: none;
   }
 }
-.marker-label {
-  position: absolute;
-  transform: translate(-50%, calc(-100% - 10px));
-  background: rgba(255, 255, 255, 0.95);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 4px 7px;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
+.view-label.weak {
+  border-color: var(--line);
   pointer-events: none;
 }
 .legends {
