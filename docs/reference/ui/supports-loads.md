@@ -15,6 +15,8 @@ A click on a face, an edge, a vertex or a point opens the pick dialog. The user 
 | Force              | In N or kg. The direction is an axis, the face normal or a custom vector. |
 | Pressure           | In kPa or MPa, push or pull, normal to the face. It needs a face.         |
 
+Enter in the force or pressure value field applies the value and closes the dialog. If the value is not valid, the field shows the old value again and the dialog stays open.
+
 Refer to [solver](../../architecture/solver.md#supports-and-loads) for the models and [0010](../../design/0010-supports-loads.md) for the symbols.
 
 ## Lists and checks

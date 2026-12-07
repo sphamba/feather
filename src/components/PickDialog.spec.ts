@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
 import type { PartMesh } from '@/core'
 import { useProjectStore, type SupportTarget } from '@/stores/project'
@@ -228,4 +228,45 @@ it('offers both resting kinds for two faces', async () => {
   button('Resting (can lift)').click()
   await nextTick()
   expect(p.supports).toMatchObject([{ kind: 'lift', target: { type: 'face', ids: [0, 1] } }])
+})
+
+async function enterValue(kind: 'Force' | 'Pressure') {
+  const { host, p, button } = render({ type: 'face', id: 0 })
+  button('Load').click()
+  await nextTick()
+  button(kind).click()
+  await nextTick()
+  const update = vi.spyOn(p, 'updateLoad')
+  const enter = (value: string, isComposing = false) => {
+    const input = host.querySelector<HTMLInputElement>('#pick-value')!
+    input.value = value
+    const event = new KeyboardEvent('keydown', { key: 'Enter', isComposing, cancelable: true })
+    input.dispatchEvent(event)
+    return { input, event }
+  }
+  return { p, update, enter }
+}
+
+it('applies the force value one time with Enter and closes only if it is valid', async () => {
+  const { p, update, enter } = await enterValue('Force')
+  expect(enter('0').input.value).toBe('10')
+  enter('25', true)
+  expect(p.pick).not.toBeNull()
+  expect(update).not.toHaveBeenCalled()
+  expect(enter('25').event.defaultPrevented).toBe(true)
+  expect(update).toHaveBeenCalledOnce()
+  expect(p.loads[0]).toMatchObject({ kind: 'force', vector: [0, 0, -25] })
+  expect(p.pick).toBeNull()
+})
+
+it('applies the pressure value one time with Enter and closes only if it is valid', async () => {
+  const { p, update, enter } = await enterValue('Pressure')
+  expect(enter('-1').input.value).toBe('100')
+  enter('250', true)
+  expect(p.pick).not.toBeNull()
+  expect(update).not.toHaveBeenCalled()
+  expect(enter('250').event.defaultPrevented).toBe(true)
+  expect(update).toHaveBeenCalledOnce()
+  expect(p.loads[0]).toMatchObject({ kind: 'pressure', value: 250 })
+  expect(p.pick).toBeNull()
 })

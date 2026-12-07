@@ -161,15 +161,26 @@ function pickNormal() {
 function updateMagnitude(event: Event) {
   const input = event.target as HTMLInputElement
   const value = input.valueAsNumber
-  if (Number.isFinite(value) && value > 0) setVector(direction.value, value)
+  const valid = Number.isFinite(value) && value > 0
+  if (valid) setVector(direction.value, value)
   else input.value = String(magnitude.value)
+  return valid
 }
 
 function updateValue(pressure: Extract<Load, { kind: 'pressure' }>, event: Event) {
   const input = event.target as HTMLInputElement
   const value = input.valueAsNumber
-  if (Number.isFinite(value) && value > 0) p.updateLoad(pressure.id, { value })
+  const valid = Number.isFinite(value) && value > 0
+  if (valid) p.updateLoad(pressure.id, { value })
   else input.value = String(pressure.value)
+  return valid
+}
+
+// Prevented so the browser does not also fire change for the same Enter.
+function enter(event: KeyboardEvent, apply: (event: Event) => boolean) {
+  if (event.isComposing) return
+  event.preventDefault()
+  if (apply(event)) p.closePick()
 }
 
 function updateVector(axisIndex: number, event: Event) {
@@ -317,6 +328,7 @@ onUnmounted(() => {
             step="any"
             :aria-label="`Force in ${force.unit}`"
             @change="updateMagnitude"
+            @keydown.enter="enter($event, updateMagnitude)"
           />
           <SegmentedControl
             :model-value="force.unit"
@@ -390,6 +402,7 @@ onUnmounted(() => {
           min="0"
           :aria-label="`Pressure in ${load.unit}`"
           @change="updateValue(load, $event)"
+          @keydown.enter="enter($event, updateValue.bind(null, load))"
         />
         <SegmentedControl
           :model-value="load.unit"
