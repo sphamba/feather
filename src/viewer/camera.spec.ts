@@ -222,6 +222,7 @@ async function centeringViewer(plate: boolean) {
       indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
     },
     setHover: vi.fn<() => void>(),
+    updateArrows: vi.fn<() => void>(),
     request: vi.fn<() => void>(),
   }) as unknown as { centerAt(x: number, y: number): void }
   return { viewer, camera, fit }
