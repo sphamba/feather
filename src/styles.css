@@ -131,7 +131,6 @@ p {
   flex-wrap: wrap;
 }
 .fold {
-  border-top: 1px solid var(--soft);
   padding-top: 10px;
 }
 .fold summary {

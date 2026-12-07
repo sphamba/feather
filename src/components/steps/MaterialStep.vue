@@ -347,6 +347,9 @@ watch(
   width: 100%;
   margin-top: 6px;
 }
+.material-fields {
+  border-top: 1px solid var(--soft);
+}
 .material-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
