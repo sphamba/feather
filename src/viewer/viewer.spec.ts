@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { bounds, toMesh } from '../mesh'
 import { Camera } from './camera'
 import type { Result } from './result'
+import type { LabelAnchor } from './viewer'
 import { sliceCap } from './slice'
 
 const noop = () => undefined
@@ -636,6 +637,7 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
     gl,
     camera: new Camera(),
     options: {},
+    anchors: [],
     targets: { textures: [], framebuffers: [] },
     mesh: { vaos: [{}, {}, {}], indexCount: 0, edgeCount: 0, vertexCount: 0 },
     volumeMesh: { vaos: [{}], resultBuffers: [{}, {}], indexCount: 0, lineCount: 0 },
@@ -1163,14 +1165,47 @@ it('sends the surface point and screen position of a pick click and keeps the an
   expect(onSelect).toHaveBeenLastCalledWith(null, true, { point: null, screen: [200, 7] })
 
   viewer.setAnchor([1, 2, 3])
-  expect(viewer['anchor']).toEqual([1, 2, 3])
+  expect(viewer['anchors']).toEqual([[1, 2, 3]])
   viewer.setAnchor(null, { type: 'vertex', ids: [0] })
-  expect(viewer['anchor']).toEqual([4, 5, 6])
+  expect(viewer['anchors']).toEqual([[4, 5, 6]])
+  viewer.setAnchor([1, 2, 3], { type: 'face', ids: [0] }, 0)
+  expect(viewer['anchors']).toEqual([[1, 2, 3]])
   expect(onAnchorMove).not.toHaveBeenCalled()
   viewer.setAnchor(null)
-  expect(viewer['anchor']).toBeNull()
-  expect(onAnchorMove).toHaveBeenCalledWith(null)
-  expect(request).toHaveBeenCalledTimes(3)
+  expect(viewer['anchors']).toEqual([])
+  expect(onAnchorMove).toHaveBeenCalledWith([])
+  expect(request).toHaveBeenCalledTimes(4)
+})
+
+it('puts one panel anchor on each target entity and the picked point on the clicked one', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  const { MAX_LEADERS, Viewer } = await import('./viewer')
+  const faces = MAX_LEADERS + 2
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    options: {},
+    request: noop,
+    partMesh: {
+      positions: new Float32Array(Array.from({ length: faces }, (_, id) => [id, 0, 0]).flat()),
+      faceIds: Uint32Array.from({ length: faces }, (_, id) => id),
+      edgePositions: new Float32Array(),
+      edgeIds: new Uint32Array(),
+      vertexPositions: new Float32Array(),
+    },
+  }) as InstanceType<typeof Viewer>
+
+  viewer.setAnchor([9, 9, 9], { type: 'face', ids: [0, 1, 2] }, 1)
+  expect(viewer['anchors']).toEqual([
+    [9, 9, 9],
+    [0, 0, 0],
+    [2, 0, 0],
+  ])
+  viewer.setAnchor(
+    [9, 9, 9],
+    { type: 'face', ids: Array.from({ length: faces }, (_, id) => id) },
+    faces - 1,
+  )
+  expect(viewer['anchors']).toHaveLength(MAX_LEADERS)
+  expect(viewer['anchors'][0]).toEqual([9, 9, 9])
 })
 
 it('shows a hover point on the part under the cursor and hides it when the cursor leaves', async () => {
@@ -1251,6 +1286,53 @@ it('sends a label anchor per item and weak point and marks the anchors behind th
     [-2, false],
     [-3, true],
   ])
+})
+
+it('sends one label line end per target entity with its own ray test, up to the cap', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  const { MAX_LEADERS, Viewer } = await import('./viewer')
+  const { identityRotation } = await import('@/orientation')
+  const onLabels = vi.fn<(...args: unknown[]) => void>()
+  const camera = new Camera()
+  camera.dist = 10
+  const many = Array.from({ length: MAX_LEADERS + 1 }, (_, id) => id + 2)
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    canvas: document.createElement('canvas'),
+    camera,
+    rotation: identityRotation(),
+    options: { onLabels },
+    hidden: new Map(),
+    hiddenAt: -Infinity,
+    supports: [{ id: 1, kind: 'fixed', target: { type: 'vertex', ids: [0, 1] } }],
+    loads: [
+      { id: 2, kind: 'force', unit: 'N', vector: [0, 0, -1], target: { type: 'vertex', ids: [0] } },
+      {
+        id: 3,
+        kind: 'force',
+        unit: 'N',
+        vector: [0, 0, -1],
+        target: { type: 'vertex', ids: many },
+      },
+    ],
+    resultMarkers: [],
+    markerLabelPoints: [],
+    partMesh: {
+      positions: new Float32Array([-9, -9, 0, 9, -9, 0, 0, 9, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      faceIds: new Uint32Array(3),
+      edgePositions: new Float32Array(),
+      edgeIds: new Uint32Array(),
+      vertexPositions: new Float32Array([0, 0, 1, 0, 0, -1, ...many.flatMap((id) => [id, 0, 1])]),
+    },
+  }) as InstanceType<typeof Viewer>
+  viewer['emitLabels']()
+  const [labels] = onLabels.mock.calls[0]! as [LabelAnchor[]]
+  const [support, single, capped] = labels
+  expect(support!.ends.map(({ hidden }) => hidden)).toEqual([false, true])
+  expect(support!.hidden).toBe(false)
+  const { x, y, visible, hidden } = single!
+  expect(single!.ends).toEqual([{ x, y, visible, hidden }])
+  expect(capped!.ends).toHaveLength(MAX_LEADERS)
 })
 
 it('moves the ghost along the free mode and removes it after 3 s', async () => {

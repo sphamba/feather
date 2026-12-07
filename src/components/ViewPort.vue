@@ -30,7 +30,7 @@ const thumb = useTemplateRef('thumb')
 const root = useTemplateRef('root')
 let viewer: Viewer | undefined
 let thumbViewer: Viewer | undefined
-const anchor = ref<{ x: number; y: number; visible: boolean } | null>(null)
+const panelAnchors = ref<{ x: number; y: number; visible: boolean }[]>([])
 const PANEL_WIDTH = 296
 const panel = computed(() => {
   const screen = p.pick?.screen
@@ -43,11 +43,14 @@ const panel = computed(() => {
     y: Math.max(16, Math.min(y, height - 380)),
   }
 })
-const leader = computed(() => {
-  const end = anchor.value
-  if (!end || !p.pick) return null
+const leaders = computed(() => {
+  if (!p.pick) return []
   const { x, y } = panel.value
-  return { x: end.x > x + PANEL_WIDTH / 2 ? x + PANEL_WIDTH : x, y: y + 22, end }
+  return panelAnchors.value.map((end) => ({
+    x: end.x > x + PANEL_WIDTH / 2 ? x + PANEL_WIDTH : x,
+    y: y + 22,
+    end,
+  }))
 })
 const dialog = useTemplateRef('dialog')
 const legendBox = useTemplateRef('legends')
@@ -114,9 +117,10 @@ function layout() {
       })
   }
   const center = labelCenter ?? { x: view.clientWidth / 2, y: view.clientHeight / 2 }
+  const badgeEnd = { ...center, visible: true, hidden: false }
   const anchors =
     badgeShown.value && labelCenter
-      ? [...labelAnchors, { id: BADGE, ...center, visible: true, hidden: false }]
+      ? [...labelAnchors, { id: BADGE, ...badgeEnd, ends: [badgeEnd] }]
       : labelAnchors
   const inputs = anchors.map((at) => {
     const element = labelEls.get(at.id)
@@ -368,7 +372,7 @@ function thumbnail() {
 onMounted(() => {
   viewer = new Viewer(canvas.value!, p.select, {
     onOverlay: (value) => (overlay.value = value),
-    onAnchorMove: (value) => (anchor.value = value),
+    onAnchorMove: (value) => (panelAnchors.value = value),
     onLabels: (value, center) => {
       labelAnchors = value
       labelCenter = center
@@ -413,7 +417,8 @@ watch(
 )
 watch(
   () => [p.pick, p.selection] as const,
-  ([pick, selection]) => viewer?.setAnchor(pick?.point ?? null, pick ? selection : undefined),
+  ([pick, selection]) =>
+    viewer?.setAnchor(pick?.point ?? null, pick ? selection : undefined, pick?.pointId),
   { deep: true },
 )
 watch(() => p.pick, kickLabels, { deep: true, flush: 'post' })
@@ -523,18 +528,17 @@ function drop(e: DragEvent) {
     </svg>
     <template v-if="labels.length">
       <svg class="label-lines" aria-hidden="true">
-        <g
-          v-for="label in labels"
-          :key="label.id"
-          :class="[lineKind(label.id), { behind: label.anchor.hidden }]"
-        >
-          <line
-            :x1="labelEdge(label).x"
-            :y1="labelEdge(label).y"
-            :x2="label.anchor.x"
-            :y2="label.anchor.y"
-          />
-          <circle :cx="label.anchor.x" :cy="label.anchor.y" r="3" />
+        <g v-for="label in labels" :key="label.id" :class="lineKind(label.id)">
+          <template v-for="(end, index) in label.anchor.ends" :key="index">
+            <line
+              :class="{ behind: end.hidden }"
+              :x1="labelEdge(label).x"
+              :y1="labelEdge(label).y"
+              :x2="end.x"
+              :y2="end.y"
+            />
+            <circle :class="{ behind: end.hidden }" :cx="end.x" :cy="end.y" r="3" />
+          </template>
         </g>
       </svg>
       <div class="labels" :inert="p.step !== 2">
@@ -584,15 +588,17 @@ function drop(e: DragEvent) {
         </div>
       </div>
     </template>
-    <svg v-if="leader" class="leader" aria-hidden="true">
-      <line
-        :x1="leader.x"
-        :y1="leader.y"
-        :x2="leader.end.x"
-        :y2="leader.end.y"
-        :opacity="leader.end.visible ? 1 : 0.45"
-      />
-      <circle :cx="leader.end.x" :cy="leader.end.y" r="5" />
+    <svg v-if="leaders.length" class="leader" aria-hidden="true">
+      <template v-for="(leader, index) in leaders" :key="index">
+        <line
+          :x1="leader.x"
+          :y1="leader.y"
+          :x2="leader.end.x"
+          :y2="leader.end.y"
+          :opacity="leader.end.visible ? 1 : 0.45"
+        />
+        <circle :cx="leader.end.x" :cy="leader.end.y" r="5" />
+      </template>
     </svg>
     <PickDialog
       v-if="p.pick"
@@ -743,7 +749,8 @@ canvas {
   opacity: 0.45;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .label-lines g,
+  .label-lines line,
+  .label-lines circle,
   .view-label {
     transition: opacity 0.12s ease-out;
   }

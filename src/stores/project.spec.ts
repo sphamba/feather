@@ -1197,7 +1197,13 @@ it('opens the pick dialog from a click in step 2 and edits the open item', async
 
   p.step = 2
   p.select({ type: 'face', id: 0 }, false, { point: [1, 2, 3], screen: [10, 20] })
-  expect(p.pick).toEqual({ point: [1, 2, 3], screen: [10, 20], choice: null, addMore: false })
+  expect(p.pick).toEqual({
+    point: [1, 2, 3],
+    pointId: 0,
+    screen: [10, 20],
+    choice: null,
+    addMore: false,
+  })
   p.select({ type: 'face', id: 1 }, true)
   expect(p.selection).toEqual({ type: 'face', ids: [0, 1] })
   p.select({ type: 'face', id: 1 }, true)
@@ -1220,7 +1226,13 @@ it('opens the pick dialog from a click in step 2 and edits the open item', async
   p.select({ type: 'vertex', id: 4 }, false, { point: null, screen: [5, 6] })
   expect(p.openId).toBeNull()
   expect(p.supports[0]!.target).toEqual({ type: 'edge', ids: [2, 3] })
-  expect(p.pick).toEqual({ point: null, screen: [5, 6], choice: null, addMore: false })
+  expect(p.pick).toEqual({
+    point: null,
+    pointId: 4,
+    screen: [5, 6],
+    choice: null,
+    addMore: false,
+  })
   p.addLoad('force', { type: 'vertex', ids: [4] })
   const loadId = p.loads[0]!.id
   p.updateLoad(loadId, { kind: 'pressure' })

@@ -77,8 +77,4 @@ p {
   gap: 8px;
   margin-top: 20px;
 }
-.btn.danger {
-  background: var(--fail);
-  border-color: var(--fail);
-}
 </style>

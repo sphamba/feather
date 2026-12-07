@@ -80,6 +80,7 @@ it('asks Support or Load first, creates live and closes with Done, Cancel, Delet
 
   p.openItem(p.supports[0]!.id)
   await nextTick()
+  expect(button('Delete').className).toBe('btn small danger')
   button('Delete').click()
   expect(p.supports).toEqual([])
   expect(p.pick).toBeNull()
@@ -91,6 +92,15 @@ it('asks Support or Load first, creates live and closes with Done, Cancel, Delet
   p.select({ type: 'face', id: 0 })
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
   expect(p.pick).toBeNull()
+})
+
+it('shows the Part step Delete as a danger button', async () => {
+  const { p, button } = render({ type: 'face', id: 0 })
+  p.closePick()
+  p.step = 0
+  p.select({ type: 'face', id: 0 })
+  await nextTick()
+  expect(button('Delete').className).toBe('btn small danger')
 })
 
 it('disables Pressure and Normal off faces and maps the force radius with t squared', async () => {

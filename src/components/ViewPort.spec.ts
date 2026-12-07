@@ -23,7 +23,7 @@ const viewerMocks = vi.hoisted(() => ({
     vi.fn<
       (options: {
         onOverlay?: (overlay: { box: []; gizmo: [] }) => void
-        onAnchorMove?: (position: { x: number; y: number; visible: boolean } | null) => void
+        onAnchorMove?: (positions: { x: number; y: number; visible: boolean }[]) => void
         onLabels?: (labels: LabelAnchor[], center: { x: number; y: number } | null) => void
       }) => void
     >(),
@@ -133,6 +133,7 @@ async function showWeakLabels(host: HTMLElement, count: number) {
       y: 200,
       visible: true,
       hidden: index > 0,
+      ends: [{ x: 100 + 50 * index, y: 200, visible: true, hidden: index > 0 }],
     })),
     { x: 500, y: 400 },
   )
@@ -608,10 +609,10 @@ it('places the pick dialog beside the click and draws the leader to the anchor',
   expect(dialog.style.getPropertyValue('--x')).toBe('16px')
   expect(dialog.style.getPropertyValue('--y')).toBe('280px')
   expect(root.classList).toContain('sheet')
-  expect(viewerMocks.setAnchor).toHaveBeenLastCalledWith([1, 2, 3], { type: 'face', ids: [0] })
+  expect(viewerMocks.setAnchor).toHaveBeenLastCalledWith([1, 2, 3], { type: 'face', ids: [0] }, 0)
   expect(host.querySelector('.leader')).toBeNull()
 
-  options.onAnchorMove!({ x: 800, y: 300, visible: false })
+  options.onAnchorMove!([{ x: 800, y: 300, visible: false }])
   await nextTick()
   const line = host.querySelector('.leader line')!
   expect(['x1', 'y1', 'x2', 'y2', 'opacity'].map((key) => line.getAttribute(key))).toEqual([
@@ -621,12 +622,34 @@ it('places the pick dialog beside the click and draws the leader to the anchor',
     '300',
     '0.45',
   ])
+  expect(host.querySelectorAll('.leader line')).toHaveLength(1)
+
+  options.onAnchorMove!([
+    { x: 800, y: 300, visible: true },
+    { x: 100, y: 500, visible: false },
+    { x: 600, y: 200, visible: true },
+  ])
+  await nextTick()
+  const ends = (selector: string) =>
+    [...host.querySelectorAll(selector)].map((element) =>
+      ['x1', 'y1', 'x2', 'y2', 'cx', 'cy'].flatMap((key) => element.getAttribute(key) ?? []),
+    )
+  expect(ends('.leader line')).toEqual([
+    ['312', '302', '800', '300'],
+    ['16', '302', '100', '500'],
+    ['312', '302', '600', '200'],
+  ])
+  expect(ends('.leader circle')).toEqual([
+    ['800', '300'],
+    ['100', '500'],
+    ['600', '200'],
+  ])
 
   p.closePick()
   await nextTick()
   expect(host.querySelector('[role="dialog"]')).toBeNull()
   expect(host.querySelector('.leader')).toBeNull()
-  expect(viewerMocks.setAnchor).toHaveBeenLastCalledWith(null, undefined)
+  expect(viewerMocks.setAnchor).toHaveBeenLastCalledWith(null, undefined, undefined)
 })
 
 it('shows a value label for each item with a leader line and opens its dialog on click', async () => {
@@ -654,8 +677,25 @@ it('shows a value label for each item with a leader line and opens its dialog on
 
   options.onLabels!(
     [
-      { id: 1, x: 300, y: 500, visible: true, hidden: true },
-      { id: 2, x: 700, y: 300, visible: true, hidden: false },
+      {
+        id: 1,
+        x: 300,
+        y: 500,
+        visible: true,
+        hidden: true,
+        ends: [{ x: 300, y: 500, visible: true, hidden: true }],
+      },
+      {
+        id: 2,
+        x: 700,
+        y: 300,
+        visible: true,
+        hidden: false,
+        ends: [
+          { x: 650, y: 280, visible: true, hidden: false },
+          { x: 750, y: 320, visible: true, hidden: true },
+        ],
+      },
     ],
     { x: 500, y: 400 },
   )
@@ -668,8 +708,15 @@ it('shows a value label for each item with a leader line and opens its dialog on
   expect(labels[1]!.classList).not.toContain('behind')
   expect(parseFloat(labels[0]!.style.left)).toBeLessThan(300)
   expect(parseFloat(labels[1]!.style.left)).toBeGreaterThan(700)
-  const line = host.querySelector('.label-lines .load line')!
-  expect([line.getAttribute('x2'), line.getAttribute('y2')]).toEqual(['700', '300'])
+  expect(host.querySelectorAll('.label-lines .fixed line')).toHaveLength(1)
+  const lines = [...host.querySelectorAll('.label-lines .load line')]
+  expect(lines.map((line) => [line.getAttribute('x2'), line.getAttribute('y2')])).toEqual([
+    ['650', '280'],
+    ['750', '320'],
+  ])
+  expect(lines.map((line) => line.classList.contains('behind'))).toEqual([false, true])
+  expect(new Set(lines.map((line) => line.getAttribute('x1'))).size).toBe(1)
+  expect(host.querySelectorAll('.label-lines .load circle')).toHaveLength(2)
 
   labels[0]!.dispatchEvent(new MouseEvent('mouseenter'))
   await nextTick()
@@ -712,7 +759,16 @@ it('lays out the free-body badge with the labels, shows the motion and marks fai
   const canvas = host.querySelector('canvas')!
   Object.defineProperties(canvas, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } })
   viewerMocks.onOverlay.mock.calls[0]![0].onLabels!(
-    [{ id: 1, x: 500, y: 600, visible: true, hidden: false }],
+    [
+      {
+        id: 1,
+        x: 500,
+        y: 600,
+        visible: true,
+        hidden: false,
+        ends: [{ x: 500, y: 600, visible: true, hidden: false }],
+      },
+    ],
     { x: 500, y: 400 },
   )
   while (frames.length) frames.shift()!(0)
@@ -866,7 +922,11 @@ it('deletes all the faces selected in the Part step in one deletion from the pan
   p.select({ type: 'face', id: 4 }, true, { point: [4, 5, 6], screen: [200, 200] })
   await nextTick()
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
-  expect(viewerMocks.setAnchor).toHaveBeenLastCalledWith([4, 5, 6], { type: 'face', ids: [2, 4] })
+  expect(viewerMocks.setAnchor).toHaveBeenLastCalledWith(
+    [4, 5, 6],
+    { type: 'face', ids: [2, 4] },
+    4,
+  )
   const remove = [...dialog.querySelectorAll('button')].find(
     (b) => b.textContent?.trim() === 'Delete',
   )!

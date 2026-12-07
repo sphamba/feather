@@ -248,6 +248,8 @@ export interface PickHit {
 }
 export interface PickState {
   point: number[] | null
+  /** Entity under `point`. */
+  pointId?: number
   screen: [number, number] | null
   choice: 'support' | 'load' | null
   addMore: boolean
@@ -1636,7 +1638,13 @@ export const useProjectStore = defineStore('project', () => {
     if (step.value !== 2 && step.value !== 0) return
     openId.value = null
     pick.value = ids.length
-      ? { point: hit?.point ?? null, screen: hit?.screen ?? null, choice: null, addMore: false }
+      ? {
+          point: hit?.point ?? null,
+          pointId: target.id,
+          screen: hit?.screen ?? null,
+          choice: null,
+          addMore: false,
+        }
       : null
   }
   function setTarget(target: SupportTarget) {

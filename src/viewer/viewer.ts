@@ -109,7 +109,13 @@ type EntityTarget = { type: EntityType; id: number }
 type EntitySelection = { type: EntityType; ids: number[] }
 type EntityHighlight = EntityTarget & { color?: 'support' | 'load' }
 type HighlightPosition = { x: number; y: number; visible: boolean; text: string }
-export type LabelAnchor = { id: number; x: number; y: number; visible: boolean; hidden: boolean }
+type ScreenEnd = { x: number; y: number; visible: boolean; hidden: boolean }
+export type LabelAnchor = ScreenEnd & { id: number; ends: ScreenEnd[] }
+/**
+ * Leader lines per panel or label, one per target entity. Each line end of a label has its own ray
+ * test on the whole part mesh, so this bounds the cost of a label with many entities.
+ */
+export const MAX_LEADERS = 8
 /** Label id of the first labeled result marker. The next markers go down from it. */
 export const MARKER_LABEL = -2
 /**
@@ -146,6 +152,20 @@ export function highlightCenter(
     if (id >= 0 && offset + 2 < mesh.vertexPositions.length) add(mesh.vertexPositions, offset)
   }
   return count ? (center.map((value) => value / count) as [number, number, number]) : null
+}
+
+/** One point per target entity, at most `MAX_LEADERS`, with `point` for the entity `pointId`. */
+function entityPoints(
+  mesh: PartMesh,
+  { type, ids }: EntitySelection,
+  point?: number[] | null,
+  pointId?: number,
+) {
+  const first = point && pointId !== undefined && ids.includes(pointId) ? [pointId] : []
+  return [...first, ...ids.filter((id) => id !== first[0])].slice(0, MAX_LEADERS).flatMap((id) => {
+    const end = id === first[0] ? point : highlightCenter(mesh, [{ type, id }])
+    return end ? [end] : []
+  })
 }
 
 interface Program {
@@ -392,7 +412,7 @@ export class Viewer {
   private showEdges = true
   private picking = false
   private facesOnly = false
-  private anchor: number[] | null = null
+  private anchors: number[][] = []
   private turn?: {
     start: number
     duration: number
@@ -401,9 +421,13 @@ export class Viewer {
     pivot: Vector3
     center: number[]
   }
-  private labelAnchors?: { id: number; point: number[]; at?: number[] }[]
+  private labelAnchors?: {
+    id: number
+    point: number[]
+    ends: { point: number[]; at?: number[] }[]
+  }[]
   private surfaceCenter?: number[]
-  private hidden = new Map<number, boolean>()
+  private hidden = new Map<number, boolean[]>()
   private hiddenAt = -Infinity
   private hiddenTimer = 0
   private points: number[] = []
@@ -449,7 +473,7 @@ export class Viewer {
       onHover?: (target: EntityTarget | null) => void
       onHighlightMove?: (position: HighlightPosition | null) => void
       onOverlay?: (overlay: ViewerOverlay | null) => void
-      onAnchorMove?: (position: { x: number; y: number; visible: boolean } | null) => void
+      onAnchorMove?: (positions: { x: number; y: number; visible: boolean }[]) => void
       onLabels?: (labels: LabelAnchor[], center: { x: number; y: number } | null) => void
     } = {},
   ) {
@@ -1127,16 +1151,14 @@ export class Viewer {
     this.request()
   }
 
-  setAnchor(point: number[] | null, target?: EntitySelection) {
-    this.anchor =
-      point ??
-      (target && this.partMesh
-        ? highlightCenter(
-            this.partMesh,
-            target.ids.map((id) => ({ type: target.type, id })),
-          )
-        : null)
-    if (!this.anchor) this.options.onAnchorMove?.(null)
+  setAnchor(point: number[] | null, target?: EntitySelection, pointId?: number) {
+    this.anchors =
+      target && this.partMesh
+        ? entityPoints(this.partMesh, target, point, pointId)
+        : point
+          ? [point]
+          : []
+    if (!this.anchors.length) this.options.onAnchorMove?.([])
     this.request()
   }
 
@@ -2151,12 +2173,14 @@ export class Viewer {
           }
         : null,
     )
-    if (this.anchor)
+    if (this.anchors.length)
       this.options.onAnchorMove?.(
-        this.camera.project(
-          partToUsage(this.anchor as Vector3, this.rotation),
-          this.canvas.clientWidth,
-          this.canvas.clientHeight,
+        this.anchors.map((anchor) =>
+          this.camera.project(
+            partToUsage(anchor as Vector3, this.rotation),
+            this.canvas.clientWidth,
+            this.canvas.clientHeight,
+          ),
         ),
       )
     this.emitLabels()
@@ -2196,12 +2220,20 @@ export class Viewer {
           mesh,
           target.ids.map((entity) => ({ type: target.type, id: entity })),
         )
-        return point ? [{ id, point }] : []
+        return point
+          ? [{ id, point, ends: entityPoints(mesh, target).map((end) => ({ point: end })) }]
+          : []
       }),
       ...(this.buckling ? [] : this.resultMarkers).flatMap(({ position }, index) => {
         const at = this.markerLabelPoints[index]
         return at
-          ? [{ id: MARKER_LABEL - index, point: position, at: nearestSurfacePoint(mesh, at) }]
+          ? [
+              {
+                id: MARKER_LABEL - index,
+                point: position,
+                ends: [{ point: position, at: nearestSurfacePoint(mesh, at) }],
+              },
+            ]
           : []
       }),
     ]
@@ -2211,12 +2243,15 @@ export class Viewer {
       this.hiddenAt = now
       const eye = this.toPart(this.eye().origin)
       this.hidden = new Map(
-        this.labelAnchors.map(({ id, point, at = point }) => {
-          const direction = at.map((value, axis) => value - eye[axis]!)
-          const hit = rayHit(mesh.positions, mesh.indices, eye, direction)
-          const t = hit ? Math.hypot(...hit.map((value, axis) => value - eye[axis]!)) : Infinity
-          return [id, t < 0.999 * Math.hypot(...direction)]
-        }),
+        this.labelAnchors.map(({ id, ends }) => [
+          id,
+          ends.map(({ point, at = point }) => {
+            const direction = at.map((value, axis) => value - eye[axis]!)
+            const hit = rayHit(mesh.positions, mesh.indices, eye, direction)
+            const t = hit ? Math.hypot(...hit.map((value, axis) => value - eye[axis]!)) : Infinity
+            return t < 0.999 * Math.hypot(...direction)
+          }),
+        ]),
       )
     } else
       this.hiddenTimer ||= window.setTimeout(() => {
@@ -2226,11 +2261,18 @@ export class Viewer {
     const { clientWidth: w, clientHeight: h } = this.canvas
     const box = this.partBox
     this.options.onLabels(
-      this.labelAnchors.map(({ id, point }) => ({
-        id,
-        ...this.camera.project(partToUsage(point as Vector3, this.rotation), w, h),
-        hidden: this.hidden.get(id) ?? false,
-      })),
+      this.labelAnchors.map(({ id, point, ends }) => {
+        const hidden = this.hidden.get(id) ?? []
+        return {
+          id,
+          ...this.camera.project(partToUsage(point as Vector3, this.rotation), w, h),
+          hidden: ends.every((_, index) => hidden[index]),
+          ends: ends.map((end, index) => ({
+            ...this.camera.project(partToUsage(end.point as Vector3, this.rotation), w, h),
+            hidden: hidden[index] ?? false,
+          })),
+        }
+      }),
       box
         ? this.camera.project(
             partToUsage(

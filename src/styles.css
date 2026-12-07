@@ -69,6 +69,10 @@ p {
 .btn.ghost:hover:enabled {
   border-color: var(--ink);
 }
+.btn.danger {
+  background: var(--fail);
+  border-color: var(--fail);
+}
 .btn.small {
   padding: 6px 10px;
   font-size: 13px;

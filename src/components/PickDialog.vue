@@ -463,14 +463,14 @@ onUnmounted(() => {
       <button
         v-if="p.step === 0"
         type="button"
-        class="link danger"
+        class="btn small danger"
         :disabled="p.simplifying"
         @click="p.deleteFaces(p.selection.ids)"
       >
         Delete
       </button>
       <template v-if="item">
-        <button type="button" class="link danger" @click="remove">Delete</button>
+        <button type="button" class="btn small danger" @click="remove">Delete</button>
         <button type="button" class="btn small" @click="p.closePick()">Done</button>
       </template>
       <button v-else type="button" class="btn ghost small" @click="p.closePick()">Cancel</button>
@@ -684,9 +684,6 @@ footer {
 }
 footer .btn.ghost {
   margin-left: auto;
-}
-.danger {
-  color: var(--fail);
 }
 @media (pointer: coarse) {
   .reason,

@@ -185,7 +185,13 @@ it('passes live card highlights and viewer selection changes through ViewPort', 
   viewer.select()!({ type: 'edge', id: 4 }, false, { point: [1, 2, 3], screen: [40, 50] })
   await nextTick()
   expect(load.target).toEqual({ type: 'face', ids: [1, 2] })
-  expect(p.pick).toEqual({ point: [1, 2, 3], screen: [40, 50], choice: null, addMore: false })
+  expect(p.pick).toEqual({
+    point: [1, 2, 3],
+    pointId: 4,
+    screen: [40, 50],
+    choice: null,
+    addMore: false,
+  })
   expect(host.querySelector('[role="dialog"]')!.getAttribute('aria-label')).toBe('1 edge')
 
   ;(host.querySelector('[aria-label="Open Force"]') as HTMLElement).click()
