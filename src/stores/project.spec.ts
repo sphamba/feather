@@ -1344,21 +1344,22 @@ it('gets the face sizes once per geometry and finds the faces below the slider s
   const diagonal = Math.hypot(...p.part!.size)
   core.faceSizes.mockResolvedValue(new Float64Array([0.5, 0.02, 0.2, 2].map((s) => s * diagonal)))
   p.smallFacesT = 0.5
-  await p.toggleSmallFaces()
+  await p.setSmallFaces(true)
   expect(p.showSmallFaces).toBe(true)
   expect(p.smallFaces).toEqual([1, 2])
   p.smallFacesT = 0.2
   expect(p.smallFaces).toEqual([1])
-  await p.toggleSmallFaces()
+  await p.setSmallFaces(false)
   expect(p.showSmallFaces).toBe(false)
-  await p.toggleSmallFaces()
+  await p.setSmallFaces(true)
+  await p.setSmallFaces(true)
   expect(core.faceSizes).toHaveBeenCalledOnce()
 
   core.deleteFaces.mockResolvedValueOnce({ ...p.part!.mesh })
   await p.deleteFaces(p.smallFaces)
   expect(core.deleteFaces).toHaveBeenCalledExactlyOnceWith([1])
   expect(p.showSmallFaces).toBe(false)
-  await p.toggleSmallFaces()
+  await p.setSmallFaces(true)
   expect(core.faceSizes).toHaveBeenCalledTimes(2)
 })
 

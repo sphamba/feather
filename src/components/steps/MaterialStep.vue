@@ -222,7 +222,7 @@ watch(
       <output for="infill">{{ p.infill }} %</output>
     </div>
 
-    <details class="material-fields">
+    <details class="material-fields fold">
       <summary>Material values</summary>
       <p class="help">Preset source: {{ selected?.source }}</p>
       <LineChart class="material-chart" v-bind="chart" />
@@ -346,15 +346,6 @@ watch(
 .material-chart {
   width: 100%;
   margin-top: 6px;
-}
-.material-fields {
-  border-top: 1px solid var(--soft);
-  padding-top: 10px;
-}
-.material-fields summary {
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 600;
 }
 .material-grid {
   display: grid;

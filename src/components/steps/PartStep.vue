@@ -41,44 +41,43 @@ const online = useOnline()
     </div>
     <div class="field" :aria-busy="p.simplifying">
       <span class="label">Simplify geometry</span>
-      <div class="row">
-        <button
-          class="btn ghost small"
-          :aria-pressed="p.showSmallFaces"
-          :disabled="p.simplifying"
-          @click="p.toggleSmallFaces"
-        >
+      <button
+        class="btn ghost small start"
+        :disabled="!p.geometryEdited || p.simplifying"
+        @click="p.restoreGeometry"
+      >
+        Restore original geometry
+      </button>
+      <details
+        class="fold"
+        :open="p.showSmallFaces"
+        @toggle="p.setSmallFaces(($event.target as HTMLDetailsElement).open)"
+      >
+        <summary :aria-disabled="p.simplifying" @click="p.simplifying && $event.preventDefault()">
           Delete small faces
-        </button>
-        <button
-          class="btn ghost small"
-          :disabled="!p.geometryEdited || p.simplifying"
-          @click="p.restoreGeometry"
-        >
-          Restore original geometry
-        </button>
-      </div>
-      <div v-if="p.showSmallFaces" class="row">
-        <label class="help" for="simplify-size">Faces smaller than</label>
-        <input
-          id="simplify-size"
-          v-model.number="p.smallFacesT"
-          type="range"
-          min="0"
-          max="1"
-          step="0.01"
-        />
-        <output for="simplify-size"
-          >{{ fmt(p.smallFacesT ** 2 * Math.hypot(...p.part.size) * UNITS[p.unit]) }} mm</output
-        >
-        <button
-          class="btn small"
-          :disabled="!p.smallFaces.length || p.simplifying"
-          @click="p.deleteFaces(p.smallFaces)"
-        >
-          Delete
-        </button>
-      </div>
+        </summary>
+        <div class="row">
+          <label class="help" for="simplify-size">Faces smaller than</label>
+          <input
+            id="simplify-size"
+            v-model.number="p.smallFacesT"
+            type="range"
+            min="0"
+            max="1"
+            step="0.01"
+          />
+          <output for="simplify-size"
+            >{{ fmt(p.smallFacesT ** 2 * Math.hypot(...p.part.size) * UNITS[p.unit]) }} mm</output
+          >
+          <button
+            class="btn small"
+            :disabled="!p.smallFaces.length || p.simplifying"
+            @click="p.deleteFaces(p.smallFaces)"
+          >
+            Delete
+          </button>
+        </div>
+      </details>
       <p class="help">
         {{
           p.showSmallFaces

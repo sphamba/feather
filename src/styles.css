@@ -130,6 +130,22 @@ p {
   gap: 10px;
   flex-wrap: wrap;
 }
+.fold {
+  border-top: 1px solid var(--soft);
+  padding-top: 10px;
+}
+.fold summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+.fold summary[aria-disabled='true'] {
+  cursor: not-allowed;
+  color: var(--muted);
+}
+.fold .row {
+  padding-top: 10px;
+}
 .big {
   font-size: 30px;
   font-weight: 700;

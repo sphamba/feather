@@ -1320,9 +1320,10 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
-  async function toggleSmallFaces() {
-    showSmallFaces.value = !showSmallFaces.value
-    if (!showSmallFaces.value || !part.value) return
+  async function setSmallFaces(on: boolean) {
+    if (showSmallFaces.value === on) return
+    showSmallFaces.value = on
+    if (!on || !part.value) return
     closePick()
     if (faceSizes.value) return
     const mesh = part.value.mesh
@@ -2409,7 +2410,7 @@ export const useProjectStore = defineStore('project', () => {
     duplicateStudy,
     renameStudy,
     setThumbnailCapture,
-    toggleSmallFaces,
+    setSmallFaces,
     deleteFaces,
     restoreGeometry,
     generateMesh,

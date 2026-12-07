@@ -67,13 +67,25 @@ function button(host: HTMLElement, text: string) {
   return [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)
 }
 
-it('shows the simplify section with the two buttons', async () => {
+function smallFaces(host: HTMLElement) {
+  return host.querySelector<HTMLDetailsElement>('details:has(> summary)')!
+}
+
+async function setOpen(details: HTMLDetailsElement, open: boolean) {
+  details.open = open
+  await new Promise((resolve) => details.addEventListener('toggle', resolve, { once: true }))
+}
+
+it('shows the simplify section with the small faces details and the restore button', async () => {
   const host = mount()
   const p = setPart()
   await nextTick()
   expect(host.textContent).toContain('Simplify geometry')
-  expect(button(host, 'Delete small faces')).toBeDefined()
+  const details = smallFaces(host)
+  expect(details.querySelector('summary')!.textContent?.trim()).toBe('Delete small faces')
+  expect(details.open).toBe(false)
   const restore = button(host, 'Restore original geometry')!
+  expect(details.contains(restore)).toBe(false)
   expect(restore.disabled).toBe(true)
   expect(host.querySelector('input[type="checkbox"]')).toBeNull()
 
@@ -85,18 +97,18 @@ it('shows the simplify section with the two buttons', async () => {
   expect(restoreGeometry).toHaveBeenCalledOnce()
 })
 
-it('shows the slider and sends the faces below the slider size to Delete', async () => {
+it('turns the small faces mode on and off with the details and sends the small faces to Delete', async () => {
   const host = mount()
   const p = setPart()
   await nextTick()
   p.faceSizes = new Float64Array([0.01, 1, 0.2, 0.5])
-  expect(host.querySelector('#simplify-size')).toBeNull()
-  expect(button(host, 'Delete')).toBeUndefined()
+  const details = smallFaces(host)
 
-  button(host, 'Delete small faces')!.click()
-  await vi.waitFor(() => expect(host.querySelector('#simplify-size')).not.toBeNull())
-  expect(host.textContent).toContain('The supports and the loads are cleared.')
-  const slider = host.querySelector<HTMLInputElement>('#simplify-size')!
+  await setOpen(details, true)
+  expect(p.showSmallFaces).toBe(true)
+  const slider = details.querySelector<HTMLInputElement>('#simplify-size')!
+  expect(slider).not.toBeNull()
+  expect(host.textContent).toContain('The 3D view shows the faces that Delete removes.')
   slider.value = '0.5'
   slider.dispatchEvent(new Event('input'))
   await nextTick()
@@ -105,8 +117,38 @@ it('shows the slider and sends the faces below the slider size to Delete', async
   button(host, 'Delete')!.click()
   expect(deleteFaces).toHaveBeenCalledExactlyOnceWith([0, 2])
 
-  button(host, 'Delete small faces')!.click()
-  await vi.waitFor(() => expect(host.querySelector('#simplify-size')).toBeNull())
+  await setOpen(details, false)
+  expect(p.showSmallFaces).toBe(false)
+  expect(host.textContent).toContain('Click faces in the 3D view to delete them.')
+})
+
+it('collapses the details when the store turns the small faces mode off', async () => {
+  const host = mount()
+  const p = setPart()
+  await nextTick()
+  p.faceSizes = new Float64Array([0.01])
+  const details = smallFaces(host)
+  await setOpen(details, true)
+  expect(p.showSmallFaces).toBe(true)
+
+  vi.spyOn(p, 'deleteFaces').mockImplementation(async () => {
+    p.showSmallFaces = false
+  })
+  button(host, 'Delete')!.click()
+  await vi.waitFor(() => expect(details.open).toBe(false))
+  expect(p.showSmallFaces).toBe(false)
+})
+
+it('does not expand the details while the geometry simplifies', async () => {
+  const host = mount()
+  const p = setPart()
+  p.simplifying = true
+  await nextTick()
+  const details = smallFaces(host)
+  details.querySelector('summary')!.click()
+  await nextTick()
+  expect(details.open).toBe(false)
+  expect(p.showSmallFaces).toBe(false)
 })
 
 it('shows a spinner while the geometry simplifies', async () => {
