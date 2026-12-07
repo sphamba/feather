@@ -388,7 +388,6 @@ export class Viewer {
   private hoverFrame = 0
   private hoverAt: [number, number] = [0, 0]
   private supports: Support[] = []
-  private openFaces = new Set<number>()
   private loads: Load[] = []
   private rotation: Rotation = identityRotation()
   private unit: Unit = 'mm'
@@ -1234,11 +1233,6 @@ export class Viewer {
     this.updateEntityState()
   }
 
-  setOpenFaces(faces: Iterable<number>) {
-    this.openFaces = new Set(faces)
-    this.updateEntityState()
-  }
-
   /** With `animate`, the part and the camera fit turn to the new rotation in a short tween. */
   setRotation(rotation: Rotation, animate = false) {
     if (this.options.plate) return
@@ -1570,8 +1564,6 @@ export class Viewer {
       for (const id of support.kind === 'contact' ? (support.bFaces ?? []) : [])
         if (id >= 0 && id < this.stateCount.face && !this.entityState[id]) this.entityState[id] = 6
     }
-    for (const id of this.openFaces)
-      if (id >= 0 && id < this.stateCount.face) this.entityState[id] = 5
     if (this.picking) {
       const selectedOffset = this.stateOffset[this.selected.type]
       for (const id of this.selected.ids)

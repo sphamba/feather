@@ -254,7 +254,6 @@ function resultPoint(value: Result, position: [number, number, number], node: nu
 
 function showResults(v: Viewer, step: number) {
   const value = result.value
-  v.setOpenFaces(step === 4 && value ? value.openFaces : [])
   if (step !== 4 || !value?.fields) {
     v.setResult(null)
     v.setDeformation(0)

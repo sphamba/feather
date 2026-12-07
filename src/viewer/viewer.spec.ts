@@ -93,7 +93,6 @@ it('copies highlights and uploads fixed, resting and load state bits', async () 
       { id: 1, kind: 'fixed', target: { type: 'face', ids: [0] } },
       { id: 2, kind: 'rests', target: { type: 'face', ids: [1] } },
     ],
-    openFaces: new Set<number>(),
     picking: false,
     highlight: [],
   }) as InstanceType<typeof Viewer>
@@ -836,7 +835,6 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
       vertex: part.faceCount + part.edgeCount,
     },
     supports: [],
-    openFaces: new Set(),
     selected: { type: 'face', ids: [] },
     highlight: [],
     request: noop,

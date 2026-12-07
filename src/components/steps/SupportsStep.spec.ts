@@ -30,7 +30,6 @@ const viewer = vi.hoisted(() => {
     turnTo() {}
     setSelection() {}
     setSupportsAndLoads() {}
-    setOpenFaces() {}
     setResult() {}
     setLayers = vi.fn<(...args: unknown[]) => void>()
     setBuckling() {}

@@ -116,7 +116,6 @@ void main() {
     : baseState == 2u ? vec3(0.95, 0.45, 0.12)
     : baseState == 3u ? vec3(0.118, 0.620, 0.416)
     : baseState == 4u ? vec3(0.890, 0.659, 0.106)
-    : baseState == 5u ? vec3(0.55, 0.35, 0.85)
     : baseState == 6u ? vec3(0.600, 0.380, 0.040)
     : baseState == 1u ? vec3(0.2, 0.65, 0.95)
     : (zone & 2u) != 0u ? vec3(0.118, 0.620, 0.416)
