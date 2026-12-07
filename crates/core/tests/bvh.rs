@@ -188,3 +188,59 @@ fn concave_corner_thickness() {
         );
     }
 }
+
+/// Slab of depth 1 under the grid `xs` x `ys` at z = 0. A sliver triangle `[v, a, b]` on the top
+/// face (v raised by 1e-5, b 0.01 under the edge) is almost normal to the vertex normal at v. Its
+/// side ray grazes the top face and comes down onto it at 0.05 from v, past the 0.01 row.
+#[test]
+fn sliver_fan_thickness() {
+    let (xs, ys) = ([-1.0, 0.0, 1.0, 2.0], [-3.0, -0.01, 0.0, 1.0]);
+    let (nx, ny) = (xs.len(), ys.len());
+    let top = |i: usize, j: usize| j * nx + i;
+    let bottom = |i: usize, j: usize| nx * ny + top(i, j);
+    let mut vertices: Vec<[f64; 3]> = [0.0, -1.0]
+        .iter()
+        .flat_map(|&z| ys.iter().flat_map(move |&y| xs.map(|x| [x, y, z])))
+        .collect();
+    let mut triangles = Vec::new();
+    for j in 0..ny - 1 {
+        for i in 0..nx - 1 {
+            let [p, q, r, s] = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            for [a, b, c] in [[p, q, r], [p, r, s]] {
+                triangles.push([top(a.0, a.1), top(b.0, b.1), top(c.0, c.1)].map(|v| v as u32));
+                triangles
+                    .push([bottom(a.0, a.1), bottom(c.0, c.1), bottom(b.0, b.1)].map(|v| v as u32));
+            }
+        }
+    }
+    let ring = (0..nx - 1)
+        .map(|i| (i, 0))
+        .chain((0..ny - 1).map(|j| (nx - 1, j)))
+        .chain((1..nx).rev().map(|i| (i, ny - 1)))
+        .chain((1..ny).rev().map(|j| (0, j)));
+    for (p, q) in ring.clone().zip(ring.cycle().skip(1)) {
+        let [pt, pb, qt, qb] = [
+            top(p.0, p.1),
+            bottom(p.0, p.1),
+            top(q.0, q.1),
+            bottom(q.0, q.1),
+        ];
+        triangles.extend([[pt, pb, qb], [pt, qb, qt]].map(|t| t.map(|v| v as u32)));
+    }
+    let (v, a, c) = (top(1, 2), top(2, 2), top(2, 3));
+    vertices[v][2] = 1e-5;
+    vertices.push([0.5, 2e-6, -0.01]);
+    let b = vertices.len() - 1;
+    let k = triangles
+        .iter()
+        .position(|&t| t == [v, a, c].map(|v| v as u32))
+        .unwrap();
+    triangles[k] = [v, b, c].map(|v| v as u32);
+    triangles.extend([[b, a, c], [v, a, b]].map(|t| t.map(|v| v as u32)));
+    let mesh = Mesh {
+        vertices,
+        triangles,
+    };
+    let h = local_thickness(&mesh, &Bvh::new(&mesh))[v];
+    assert!((h - 1.0).abs() < 1e-2, "{h}");
+}

@@ -12,6 +12,9 @@ const BARY_EPS: f64 = 1e-12;
 /// Largest |cos| between a face normal and the vertex normal for which `local_thickness` also casts
 /// the ray along the face normal.
 const GRAZE: f64 = 0.2;
+/// Smallest |cos| between a thickness ray and the normal of a triangle that it hits. A ray that
+/// glances along a face does not measure a wall.
+const RAY_GRAZE: f64 = 1e-3;
 
 fn add(a: Point, b: Point) -> Point {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
@@ -364,6 +367,17 @@ impl Bvh {
 
     /// First hit of the ray `o + t d` with `t > eps`: (t, triangle).
     pub fn ray(&self, mesh: &Mesh, o: Point, d: Point) -> Option<(f64, u32)> {
+        self.ray_where(mesh, o, d, |_| true)
+    }
+
+    /// Same as `ray` for the triangles that `accept` returns `true` for.
+    fn ray_where(
+        &self,
+        mesh: &Mesh,
+        o: Point,
+        d: Point,
+        accept: impl Fn(u32) -> bool,
+    ) -> Option<(f64, u32)> {
         let eps = 1e-9 * self.diag / norm2(d).sqrt();
         let mut best: Option<(f64, u32)> = None;
         self.traverse(|n, tris| {
@@ -375,6 +389,7 @@ impl Bvh {
                 if let Some(s) = intersect(o, d, corners(mesh, t))
                     && s > eps
                     && best.is_none_or(|b| s < b.0)
+                    && accept(t)
                 {
                     best = Some((s, t));
                 }
@@ -425,7 +440,8 @@ impl Bvh {
 /// Local thickness per mesh vertex: distance to the first hit of the ray along the inward
 /// area-weighted vertex normal, `f64::INFINITY` if no hit. Where an adjacent face normal is almost
 /// normal to the vertex normal (a concave corner), the rays along the inward face normals also
-/// count and the smallest hit distance is the thickness.
+/// count and the smallest hit distance is the thickness. The rays skip the faces at the vertex and
+/// the faces that they hit at a grazing angle.
 pub fn local_thickness(mesh: &Mesh, bvh: &Bvh) -> Vec<f64> {
     let faces: Vec<Point> = (0..mesh.triangles.len() as u32)
         .map(|t| {
@@ -448,8 +464,12 @@ pub fn local_thickness(mesh: &Mesh, bvh: &Bvh) -> Vec<f64> {
                     }
                     let n = unit(n);
                     let hit = |d: Point| {
-                        bvh.ray(mesh, p, scale(d, -1.0))
-                            .map_or(f64::INFINITY, |h| h.0)
+                        let d = scale(d, -1.0);
+                        bvh.ray_where(mesh, p, d, |t| {
+                            let f = faces[t as usize];
+                            !at.contains(&t) && dot(f, d).abs() >= RAY_GRAZE * norm2(f).sqrt()
+                        })
+                        .map_or(f64::INFINITY, |h| h.0)
                     };
                     let sides: Vec<Point> = at
                         .iter()

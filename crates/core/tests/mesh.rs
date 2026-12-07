@@ -496,7 +496,7 @@ fn delaunay_cylinder() {
 #[test]
 fn delaunay_bracket() {
     let (g, m) = run_delaunay("delaunay bracket", BRACKET);
-    assert_mesh_fingerprint("delaunay bracket", &m, 0xb730783865377f8b);
+    assert_mesh_fingerprint("delaunay bracket", &m, 0xeae09dc1b7b74ff4);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
     let bvh = Bvh::new(&g.mesh);
