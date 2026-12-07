@@ -187,19 +187,21 @@ All the fields are required.
 
 Each item is an object:
 
-| Field         | Type              | Allowed values               | Required | Content                                                               |
-| ------------- | ----------------- | ---------------------------- | -------- | --------------------------------------------------------------------- |
-| `id`          | integer           | unique in supports and loads | Yes      | The id of the item                                                    |
-| `kind`        | string            | `fixed`, `rests`, `lift`     | Yes      | The support kind                                                      |
-| `target.type` | string            | `face`, `edge`, `vertex`     | Yes      | The kind of the ids                                                   |
-| `target.ids`  | array of integers | 0 or more                    | Yes      | The ids of the faces, edges or vertices                               |
-| `radius`      | number or string  | 0 or more                    | No       | The radius of the region around an edge or a vertex, in the part unit |
+| Field         | Type              | Allowed values                      | Required      | Content                                                               |
+| ------------- | ----------------- | ----------------------------------- | ------------- | --------------------------------------------------------------------- |
+| `id`          | integer           | unique in supports and loads        | Yes           | The id of the item                                                    |
+| `kind`        | string            | `fixed`, `rests`, `lift`, `contact` | Yes           | The support kind                                                      |
+| `target.type` | string            | `face`, `edge`, `vertex`            | Yes           | The kind of the ids                                                   |
+| `target.ids`  | array of integers | 0 or more                           | Yes           | The ids of the faces, edges or vertices                               |
+| `radius`      | number or string  | 0 or more                           | No            | The radius of the region around an edge or a vertex, in the part unit |
+| `bFaces`      | array of integers | face ids, 1 or more                 | For `contact` | The face ids of side B. The target is side A                          |
 
-| Kind    | App name           | Content                                                                         |
-| ------- | ------------------ | ------------------------------------------------------------------------------- |
-| `fixed` | Fixed              | The target cannot move                                                          |
-| `rests` | Resting            | The target cannot move along the surface normal. It can slide                   |
-| `lift`  | Resting (can lift) | The same as `rests`, but the target can lift off. It cannot go into the support |
+| Kind      | App name           | Content                                                                                   |
+| --------- | ------------------ | ----------------------------------------------------------------------------------------- |
+| `fixed`   | Fixed              | The target cannot move                                                                    |
+| `rests`   | Resting            | The target cannot move along the surface normal. It can slide                             |
+| `lift`    | Resting (can lift) | The same as `rests`, but the target can lift off. It cannot go into the support           |
+| `contact` | Contact            | Side A and side B can touch and slide without friction. They cannot go through each other |
 
 ### 3.9 loads
 
@@ -255,22 +257,22 @@ All the fields are required.
 
 `results` is `null` if the study has no result. A study with a result must have a mesh.
 
-| Field                | Type                          | Unit      | Content                                                                             |
-| -------------------- | ----------------------------- | --------- | ----------------------------------------------------------------------------------- |
-| `minSafetyFactor`    | number or string              |           | The smallest safety factor                                                          |
-| `minSafetyFactorAt`  | array of 3 numbers or strings | part unit | The position of the smallest safety factor                                          |
-| `weakestCause`       | string                        |           | `material`, `layers` or `infill`: the strength that sets the smallest safety factor |
-| `maxDeformation`     | number or string              | mm        | The largest displacement                                                            |
-| `maxDeformationAt`   | array of 3 numbers or strings | part unit | The position of the largest displacement                                            |
-| `maxDeformationNode` | integer                       |           | The point index in `results.vtu` of the largest displacement                        |
-| `maxVonMises`        | number or string              | MPa       | The largest von Mises stress                                                        |
-| `maxVonMisesAt`      | array of 3 numbers or strings | part unit | The position of the largest von Mises stress                                        |
-| `loadFraction`       | number or string              |           | The fraction of the load that the solve applied. 1 for a full solve                 |
-| `note`               | string                        |           | Optional. A note about the solve                                                    |
-| `warnings`           | array of strings              |           | The solve warnings                                                                  |
-| `maxStrain`          | number or string              |           | The largest strain of a nonlinear solve, else 0                                     |
-| `maxPlasticStrain`   | number or string              |           | The largest plastic strain, else 0                                                  |
-| `openFaces`          | array of integers             |           | The face ids of `lift` supports that lifted off                                     |
+| Field                | Type                          | Unit      | Content                                                                                         |
+| -------------------- | ----------------------------- | --------- | ----------------------------------------------------------------------------------------------- |
+| `minSafetyFactor`    | number or string              |           | The smallest safety factor                                                                      |
+| `minSafetyFactorAt`  | array of 3 numbers or strings | part unit | The position of the smallest safety factor                                                      |
+| `weakestCause`       | string                        |           | `material`, `layers` or `infill`: the strength that sets the smallest safety factor             |
+| `maxDeformation`     | number or string              | mm        | The largest displacement                                                                        |
+| `maxDeformationAt`   | array of 3 numbers or strings | part unit | The position of the largest displacement                                                        |
+| `maxDeformationNode` | integer                       |           | The point index in `results.vtu` of the largest displacement                                    |
+| `maxVonMises`        | number or string              | MPa       | The largest von Mises stress                                                                    |
+| `maxVonMisesAt`      | array of 3 numbers or strings | part unit | The position of the largest von Mises stress                                                    |
+| `loadFraction`       | number or string              |           | The fraction of the load that the solve applied. 1 for a full solve                             |
+| `note`               | string                        |           | Optional. A note about the solve                                                                |
+| `warnings`           | array of strings              |           | The solve warnings                                                                              |
+| `maxStrain`          | number or string              |           | The largest strain of a nonlinear solve, else 0                                                 |
+| `maxPlasticStrain`   | number or string              |           | The largest plastic strain, else 0                                                              |
+| `openFaces`          | array of integers             |           | The face ids of `lift` supports that lifted off, and the faces of `contact` supports that touch |
 
 All the fields are required, but `note`. The positions are in the part frame. FEAther calculates the safety factor values again when it opens a study, from the stresses in `results.vtu`.
 

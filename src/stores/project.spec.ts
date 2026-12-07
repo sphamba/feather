@@ -993,6 +993,21 @@ it('reports support selection errors', () => {
     for (const base of [9, Infinity])
       expect(validateSupportOrLoad(points, base)).toBe('Select exactly one face or picked points.')
   }
+  for (const target of [
+    { type: 'face', ids: [1, 2] },
+    { type: 'edge', ids: [1] },
+    { type: 'vertex', ids: [3] },
+  ] as Support['target'][]) {
+    const contact: Support = { ...fixed, kind: 'contact', target }
+    expect(validateSupportOrLoad(contact)).toBe('Select at least one face for contact side B.')
+    expect(validateSupportOrLoad({ ...contact, bFaces: [4] })).toBe('')
+  }
+  expect(
+    validateSupportOrLoad(
+      { ...fixed, kind: 'contact', target: { type: 'vertex', ids: [9] }, bFaces: [4] },
+      8,
+    ),
+  ).toBe('Contact side A cannot use picked points.')
   const edge: Support = { ...fixed, target: { type: 'edge', ids: [1] }, radius: 0.5 }
   expect(validateSupportOrLoad(edge)).toBe('')
   expect(validateSupportOrLoad({ ...fixed, radius: 0 })).toBe('')

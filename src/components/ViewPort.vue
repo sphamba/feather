@@ -367,7 +367,7 @@ onMounted(() => {
   viewer.setVolumeMesh(displayedMesh.value)
   viewer.setShowMeshLines(meshLines.value)
   viewer.setShowEdges(p.step !== 4 || p.showInitialShape)
-  viewer.setPicking(p.step === 2)
+  viewer.setPicking(p.step === 2, !!p.pick?.sideB)
   viewer.setSelection(p.selection)
   updateSupportsAndLoads()
   updateHighlight()
@@ -443,9 +443,13 @@ watch(
 watch(
   () => p.step,
   (step) => {
-    viewer?.setPicking(step === 2)
+    viewer?.setPicking(step === 2, !!p.pick?.sideB)
     if (step !== 2) p.select(null)
   },
+)
+watch(
+  () => !!p.pick?.sideB,
+  (sideB) => viewer?.setPicking(p.step === 2, sideB),
 )
 watch(() => [p.step, p.supports, p.loads, p.rotation, p.unit] as const, updateSupportsAndLoads, {
   deep: true,

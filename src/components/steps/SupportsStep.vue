@@ -52,7 +52,14 @@ onUnmounted(() => (p.hoverId = null))
             <KindIcon :kind="s.kind" />
           </span>
           <b>{{ SUPPORT_KINDS[s.kind] }}</b>
-          <small>{{ targetText(s.target) }}</small>
+          <small
+            >{{ targetText(s.target)
+            }}{{
+              s.kind === 'contact'
+                ? ` · B: ${targetText({ type: 'face', ids: s.bFaces ?? [] })}`
+                : ''
+            }}</small
+          >
         </button>
         <button
           class="x"

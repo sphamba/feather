@@ -1,13 +1,18 @@
+use std::collections::BTreeMap;
+
 use crate::fem::assembly::BsrMatrix;
+use crate::fem::shape::{tri6_derivatives, tri6_values};
 use crate::fem::supports::{
     Supports, constraints, contact_slots, contact_values, nodal_constraints, nodal_contact_values,
-    project_constraints, resolve, rigid_body_held,
+    project_constraints, resolve, rigid_body_held, support_data,
 };
-use crate::geometry::Geometry;
+use crate::geometry::bvh::Bvh;
+use crate::geometry::{Geometry, cross, dot, unit};
 use crate::mesh::{Lock, Point};
 use crate::solver::log_progress;
-use crate::solver::pcg;
+use crate::solver::pcg::{self, Couplings};
 use crate::solver::pmg::Multigrid;
+use crate::stl::{Mesh, barycentric};
 
 pub(crate) const MAX_ACTIVE_SET_STEPS: usize = 50;
 
@@ -18,6 +23,7 @@ pub struct ContactSolution {
     pub forces: Vec<f64>,
     pub matrix: BsrMatrix,
     pub projectors: Vec<[[f64; 3]; 3]>,
+    pub pairs: Vec<ContactPair>,
 }
 
 fn active_supports(supports: &Supports, face_ids: &[u32], active: &[bool]) -> (Supports, Vec<u32>) {
@@ -39,21 +45,209 @@ fn active_supports(supports: &Supports, face_ids: &[u32], active: &[bool]) -> (S
     (current, active_face_ids)
 }
 
+/// A node of one side of a "Contact" and the nearest point of a face of the other side. The gap is
+/// `g = n · (x - Σ Nᵢ xᵢ)` on the positions `x = X + u`, with the normal `n` into the face and
+/// the TRI6 shape values `Nᵢ` at the nearest point. `g > 0` is a penetration.
+#[derive(Clone, Debug)]
+pub struct ContactPair {
+    pub node: u32,
+    /// `2 c` for a node of side A of contact `c` on side B, `2 c + 1` for a node of side B on side A.
+    pub side: usize,
+    /// Index of the face in the support faces.
+    pub target: usize,
+    pub face: [u32; 6],
+    pub shape: [f64; 6],
+    pub normal: Point,
+    pub gap: f64,
+    /// Push of the face on the node along `-n`, equal and opposite on the face nodes.
+    pub force: f64,
+    pub active: bool,
+}
+
+impl ContactPair {
+    fn row(&self) -> Vec<(u32, Point)> {
+        std::iter::once((self.node, self.normal))
+            .chain(
+                self.face
+                    .iter()
+                    .zip(self.shape)
+                    .map(|(&node, shape)| (node, self.normal.map(|value| -shape * value))),
+            )
+            .collect()
+    }
+
+    fn gap_at(&self, nodes: &[Point], displacement: &[f64]) -> f64 {
+        self.row()
+            .iter()
+            .map(|&(node, c)| {
+                (0..3)
+                    .map(|axis| {
+                        c[axis]
+                            * (nodes[node as usize][axis]
+                                + displacement.get(3 * node as usize + axis).unwrap_or(&0.0))
+                    })
+                    .sum::<f64>()
+            })
+            .sum()
+    }
+}
+
+/// The pairs of all "Contact" supports, on the deformed positions if `supports.deformed` is set.
+/// A node is not paired with a face that uses it.
+pub(crate) fn contact_pairs(
+    nodes: &[Point],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    supports: &Supports,
+) -> Vec<ContactPair> {
+    let positions = if supports.deformed.is_empty() {
+        nodes
+    } else {
+        &supports.deformed
+    };
+    let mut pairs = Vec::new();
+    for (index, contact) in supports.contacts.iter().enumerate() {
+        let side_a = Supports {
+            fixed_faces: contact.faces.clone(),
+            fixed_edges: contact.edges.clone(),
+            fixed_vertices: contact.vertices.clone(),
+            ..Supports::default()
+        };
+        let (a_nodes, _, _) = support_data(nodes, faces, face_ids, locks, geometry, &side_a);
+        let mut sides = vec![(a_nodes, &contact.b_faces)];
+        if !contact.faces.is_empty() {
+            let mut b_nodes = vec![false; nodes.len()];
+            for (face, id) in faces.iter().zip(face_ids) {
+                if contact.b_faces.contains(id) {
+                    for &node in face {
+                        b_nodes[node as usize] = true;
+                    }
+                }
+            }
+            sides.push((b_nodes, &contact.faces));
+        }
+        for (side, (slaves, targets)) in sides.into_iter().enumerate() {
+            let (indices, triangles): (Vec<usize>, Vec<[u32; 3]>) = faces
+                .iter()
+                .zip(face_ids)
+                .enumerate()
+                .filter(|(_, (_, id))| targets.contains(id))
+                .map(|(target, (face, _))| (target, [face[0], face[1], face[2]]))
+                .unzip();
+            if triangles.is_empty() {
+                continue;
+            }
+            let surface = Mesh {
+                vertices: positions.to_vec(),
+                triangles,
+            };
+            let bvh = Bvh::new(&surface);
+            for node in (0..nodes.len()).filter(|&node| slaves[node]) {
+                let (_, nearest, triangle) = bvh.closest(&surface, positions[node]);
+                let target = indices[triangle as usize];
+                let face = faces[target];
+                if face.contains(&(node as u32)) {
+                    continue;
+                }
+                let [_, xi, eta] = barycentric(
+                    &surface.vertices,
+                    surface.triangles[triangle as usize],
+                    nearest,
+                );
+                let mut tangents = [[0.0; 3]; 2];
+                for (&vertex, derivative) in face.iter().zip(tri6_derivatives(xi, eta)) {
+                    for coordinate in 0..2 {
+                        for component in 0..3 {
+                            tangents[coordinate][component] +=
+                                positions[vertex as usize][component] * derivative[coordinate];
+                        }
+                    }
+                }
+                let normal = cross(tangents[0], tangents[1]);
+                if dot(normal, normal) == 0.0 {
+                    continue;
+                }
+                let pair = ContactPair {
+                    node: node as u32,
+                    side: 2 * index + side,
+                    target,
+                    face,
+                    shape: tri6_values(xi, eta),
+                    normal: unit(normal).map(|value| -value),
+                    gap: 0.0,
+                    force: 0.0,
+                    active: false,
+                };
+                if side == 0 || !pairs.iter().any(|other| same_row(other, &pair)) {
+                    pairs.push(pair);
+                }
+            }
+        }
+    }
+    pairs
+}
+
+/// True if the 2 pairs hold the same tie: a node of side B on a node of side A of a matching mesh.
+fn same_row(a: &ContactPair, b: &ContactPair) -> bool {
+    if a.side + 1 != b.side || !a.face.contains(&b.node) || !b.face.contains(&a.node) {
+        return false;
+    }
+    let mut difference = BTreeMap::<u32, Point>::new();
+    for (sign, pair) in [(1.0, a), (-1.0, b)] {
+        for (node, c) in pair.row() {
+            let sum = difference.entry(node).or_default();
+            *sum = std::array::from_fn(|axis| sum[axis] + sign * c[axis]);
+        }
+    }
+    difference
+        .values()
+        .all(|value| dot(*value, *value) <= 1e-12)
+}
+
+fn diagonal(nodes: &[Point]) -> f64 {
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for node in nodes {
+        for axis in 0..3 {
+            low[axis] = low[axis].min(node[axis]);
+            high[axis] = high[axis].max(node[axis]);
+        }
+    }
+    (0..3)
+        .map(|axis| (high[axis] - low[axis]).powi(2))
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// The next state of a contact: an active state stays active while it pushes, an open state
+/// closes when it goes through.
+fn next_state(active: bool, gap: f64, force: f64) -> bool {
+    if active { force > 0.0 } else { gap > 0.0 }
+}
+
 pub(crate) enum ActiveSetUpdate {
     Converged {
         active: Vec<bool>,
         gaps: Vec<f64>,
         forces: Vec<f64>,
+        pairs: Vec<ContactPair>,
     },
     Continue {
         changed: usize,
     },
 }
 
+/// The contact state of "Resting (can lift)" and "Contact". The state is one value for each node
+/// and each slot: the slots of [`contact_slots`] (the rigid walls), then 2 slots for each
+/// "Contact" (the nodes of side A on side B, then the nodes of side B on side A). Lift faces
+/// start with one state for each face.
 pub(crate) struct ActiveSet {
     active: Vec<bool>,
     history: Vec<Vec<bool>>,
     nodal_active: Option<Vec<Vec<bool>>>,
+    pairs: Vec<ContactPair>,
 }
 
 impl ActiveSet {
@@ -62,18 +256,42 @@ impl ActiveSet {
             .iter()
             .map(|id| supports.lift_faces.contains(id))
             .collect();
-        Self::resume(active)
+        Self::resume(active, Vec::new())
     }
 
-    pub(crate) fn resume(active: Vec<bool>) -> Self {
+    pub(crate) fn resume(active: Vec<bool>, pairs: Vec<ContactPair>) -> Self {
         Self {
             history: vec![active.clone()],
             active,
             nodal_active: None,
+            pairs,
         }
     }
 
-    pub(crate) fn directions(
+    fn face_states(
+        &self,
+        count: usize,
+        faces: &[[u32; 6]],
+        face_ids: &[u32],
+        supports: &Supports,
+    ) -> Vec<Vec<bool>> {
+        let walls = contact_slots(supports);
+        let mut states = vec![vec![false; walls.len() + 2 * supports.contacts.len()]; count];
+        for ((face, id), &active) in faces.iter().zip(face_ids).zip(&self.active) {
+            if active && supports.lift_faces.contains(id) {
+                let slot = walls.binary_search(id).unwrap();
+                for node in face {
+                    states[*node as usize][slot] = true;
+                }
+            }
+        }
+        for pair in self.pairs.iter().filter(|pair| pair.active) {
+            states[pair.node as usize][walls.len() + pair.side] = true;
+        }
+        states
+    }
+
+    fn directions(
         &self,
         nodes: &[Point],
         faces: &[[u32; 6]],
@@ -98,6 +316,93 @@ impl ActiveSet {
         }
     }
 
+    /// The "Contact" pairs on the current positions, with their state.
+    fn current_pairs(
+        &self,
+        nodes: &[Point],
+        faces: &[[u32; 6]],
+        face_ids: &[u32],
+        locks: &[Lock],
+        geometry: Option<&Geometry>,
+        supports: &Supports,
+    ) -> Vec<ContactPair> {
+        let walls = contact_slots(supports).len();
+        let mut pairs = contact_pairs(nodes, faces, face_ids, locks, geometry, supports);
+        for pair in &mut pairs {
+            pair.active = self
+                .nodal_active
+                .as_ref()
+                .is_some_and(|states| states[pair.node as usize][walls + pair.side]);
+        }
+        pairs
+    }
+
+    /// The node projectors of the walls and the ties of the active "Contact" pairs. The pairs come
+    /// from the current positions.
+    pub(crate) fn constraints(
+        &mut self,
+        nodes: &[Point],
+        faces: &[[u32; 6]],
+        face_ids: &[u32],
+        locks: &[Lock],
+        geometry: Option<&Geometry>,
+        supports: &Supports,
+    ) -> (Vec<[[f64; 3]; 3]>, Couplings) {
+        if self.nodal_active.is_none() && !supports.contacts.is_empty() {
+            self.nodal_active = Some(self.face_states(nodes.len(), faces, face_ids, supports));
+        }
+        let projectors = project_constraints(
+            &self.directions(nodes, faces, face_ids, locks, geometry, supports),
+        );
+        self.pairs = self.current_pairs(nodes, faces, face_ids, locks, geometry, supports);
+        let tied: Vec<&ContactPair> = self.pairs.iter().filter(|pair| pair.active).collect();
+        let couplings = Couplings::new(
+            tied.iter().map(|pair| pair.row()).collect(),
+            tied.iter().map(|pair| pair.gap_at(nodes, &[])).collect(),
+            &projectors,
+        );
+        (projectors, couplings)
+    }
+
+    /// Gap and force of each node on each slot.
+    #[allow(clippy::too_many_arguments)]
+    fn values(
+        &self,
+        nodes: &[Point],
+        faces: &[[u32; 6]],
+        face_ids: &[u32],
+        locks: &[Lock],
+        geometry: Option<&Geometry>,
+        supports: &Supports,
+        pairs: &[ContactPair],
+        displacement: &[f64],
+        reaction: &[f64],
+        active: &[Vec<bool>],
+    ) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
+        let walls = contact_slots(supports).len();
+        let slots = walls + 2 * supports.contacts.len();
+        let (mut gaps, mut forces) = nodal_contact_values(
+            nodes,
+            faces,
+            face_ids,
+            locks,
+            geometry,
+            supports,
+            displacement,
+            reaction,
+            active,
+        );
+        for (gaps, forces) in gaps.iter_mut().zip(&mut forces) {
+            gaps.resize(slots, 0.0);
+            forces.resize(slots, 0.0);
+        }
+        for pair in pairs {
+            gaps[pair.node as usize][walls + pair.side] = pair.gap;
+            forces[pair.node as usize][walls + pair.side] = pair.force;
+        }
+        (gaps, forces)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn update(
         &mut self,
@@ -107,27 +412,51 @@ impl ActiveSet {
         locks: &[Lock],
         geometry: Option<&Geometry>,
         supports: &Supports,
+        couplings: &Couplings,
         displacement: &[f64],
         reaction: &[f64],
     ) -> Result<ActiveSetUpdate, String> {
-        let (gaps, forces) =
-            contact_values(nodes, faces, face_ids, supports, displacement, reaction);
+        let multipliers = couplings.multipliers(reaction);
+        let mut wall_reaction = reaction.to_vec();
+        couplings.remove(&multipliers, &mut wall_reaction);
+        let forces: BTreeMap<(u32, usize), f64> = self
+            .pairs
+            .iter()
+            .filter(|pair| pair.active)
+            .zip(multipliers)
+            .map(|(pair, force)| ((pair.node, pair.side), force))
+            .collect();
+        let mut pairs = self.current_pairs(nodes, faces, face_ids, locks, geometry, supports);
+        for pair in &mut pairs {
+            pair.gap = pair.gap_at(nodes, displacement);
+            pair.force = forces.get(&(pair.node, pair.side)).copied().unwrap_or(0.0);
+        }
+        let (gaps, forces) = contact_values(
+            nodes,
+            faces,
+            face_ids,
+            supports,
+            displacement,
+            &wall_reaction,
+        );
         let slots = contact_slots(supports);
         let lift: Vec<bool> = slots
             .iter()
             .map(|id| supports.lift_faces.contains(id))
+            .chain(std::iter::repeat_n(true, 2 * supports.contacts.len()))
             .collect();
-        if let Some(current) = &mut self.nodal_active {
-            let (nodal_gaps, nodal_forces) = nodal_contact_values(
+        if let Some(current) = self.nodal_active.clone() {
+            let (nodal_gaps, nodal_forces) = self.values(
                 nodes,
                 faces,
                 face_ids,
                 locks,
                 geometry,
                 supports,
+                &pairs,
                 displacement,
-                reaction,
-                current,
+                &wall_reaction,
+                &current,
             );
             let next: Vec<Vec<bool>> = current
                 .iter()
@@ -140,15 +469,22 @@ impl ActiveSet {
                         .zip(forces)
                         .zip(&lift)
                         .map(|(((&active, &gap), &force), &lift)| {
-                            lift && if active { force > 0.0 } else { gap > 0.0 }
+                            lift && next_state(active, gap, force)
                         })
                         .collect()
                 })
                 .collect();
-            if next == *current {
+            let tolerance = 1e-10 * diagonal(nodes);
+            let settled = current
+                .iter()
+                .flatten()
+                .zip(nodal_gaps.iter().flatten())
+                .zip(lift.iter().cycle())
+                .all(|((&active, &gap), &lift)| !lift || !active || gap <= tolerance);
+            if next == current && settled {
                 let mut gaps = gaps;
                 let mut forces = forces;
-                let active = faces
+                let mut active: Vec<bool> = faces
                     .iter()
                     .zip(face_ids)
                     .zip(gaps.iter_mut())
@@ -172,10 +508,29 @@ impl ActiveSet {
                         face.iter().any(|node| current[*node as usize][slot])
                     })
                     .collect();
+                for pair in pairs.iter().filter(|pair| pair.active) {
+                    active[pair.target] = true;
+                }
+                for ((face, id), active) in faces.iter().zip(face_ids).zip(&mut active) {
+                    for (index, contact) in supports.contacts.iter().enumerate() {
+                        for (side, side_faces) in
+                            [&contact.faces, &contact.b_faces].iter().enumerate()
+                        {
+                            if side_faces.contains(id)
+                                && face.iter().any(|node| {
+                                    current[*node as usize][slots.len() + 2 * index + side]
+                                })
+                            {
+                                *active = true;
+                            }
+                        }
+                    }
+                }
                 return Ok(ActiveSetUpdate::Converged {
                     active,
                     gaps,
                     forces,
+                    pairs,
                 });
             }
             let directions =
@@ -188,7 +543,7 @@ impl ActiveSet {
                 .zip(&next)
                 .map(|(active, next)| active.iter().zip(next).filter(|(a, b)| a != b).count())
                 .sum();
-            *current = next;
+            self.nodal_active = Some(next);
             return Ok(ActiveSetUpdate::Continue { changed });
         }
         let next: Vec<bool> = self
@@ -196,33 +551,22 @@ impl ActiveSet {
             .iter()
             .zip(&gaps)
             .zip(&forces)
-            .map(
-                |((&active, &gap), &force)| {
-                    if active { force > 0.0 } else { gap > 0.0 }
-                },
-            )
+            .map(|((&active, &gap), &force)| next_state(active, gap, force))
             .zip(face_ids)
             .map(|(contact, id)| contact && supports.lift_faces.contains(id))
             .collect();
-        let mut nodes_active = vec![vec![false; slots.len()]; nodes.len()];
-        for ((face, id), &active) in faces.iter().zip(face_ids).zip(&self.active) {
-            if active && supports.lift_faces.contains(id) {
-                let slot = slots.binary_search(id).unwrap();
-                for node in face {
-                    nodes_active[*node as usize][slot] = true;
-                }
-            }
-        }
+        let nodes_active = self.face_states(nodes.len(), faces, face_ids, supports);
         if next == self.active {
-            let (nodal_gaps, nodal_forces) = nodal_contact_values(
+            let (nodal_gaps, nodal_forces) = self.values(
                 nodes,
                 faces,
                 face_ids,
                 locks,
                 geometry,
                 supports,
+                &pairs,
                 displacement,
-                reaction,
+                &wall_reaction,
                 &nodes_active,
             );
             if nodes_active
@@ -239,6 +583,7 @@ impl ActiveSet {
                     active: next,
                     gaps,
                     forces,
+                    pairs,
                 });
             }
             self.nodal_active = Some(nodes_active);
@@ -249,6 +594,7 @@ impl ActiveSet {
                 locks,
                 geometry,
                 supports,
+                couplings,
                 displacement,
                 reaction,
             );
@@ -320,7 +666,7 @@ pub fn solve_mixed(
 ) -> Result<ContactSolution, String> {
     let (supports, faces, face_ids) = resolve(nodes, faces, face_ids, locks, geometry, supports);
     let (supports, faces, face_ids) = (&supports, &faces[..], &face_ids[..]);
-    let contact = !supports.lift_faces.is_empty();
+    let contact = supports.unilateral();
     let mut active_set = ActiveSet::new(face_ids, supports);
     let mut displacement = vec![0.0; 3 * nodes.len()];
     let mut initial_changes = None;
@@ -329,9 +675,10 @@ pub fn solve_mixed(
     let mut last_iteration = 0;
 
     for step in 1..=MAX_ACTIVE_SET_STEPS {
-        let directions = active_set.directions(nodes, faces, face_ids, locks, geometry, supports);
-        let projectors = project_constraints(&directions);
+        let (projectors, couplings) =
+            active_set.constraints(nodes, faces, face_ids, locks, geometry, supports);
         pcg::project_in_place(&mut displacement, &projectors);
+        couplings.enforce(&mut displacement);
         let mut preconditioner =
             Multigrid::new_mixed(&matrix, tets, prisms, pyramids, &projectors)?;
         let stage = if contact {
@@ -346,6 +693,7 @@ pub fn solve_mixed(
             &matrix,
             f,
             &projectors,
+            &couplings,
             &displacement,
             if contact { 1e-8 } else { 1e-4 },
             &mut preconditioner,
@@ -359,6 +707,7 @@ pub fn solve_mixed(
                 progress(&stage, iteration, residual, p);
             },
         )?;
+        couplings.enforce(&mut displacement);
 
         let mut reaction = matrix.mat_vec(&displacement);
         for (value, load) in reaction.iter_mut().zip(f) {
@@ -371,6 +720,7 @@ pub fn solve_mixed(
             locks,
             geometry,
             supports,
+            &couplings,
             &displacement,
             &reaction,
         )? {
@@ -378,6 +728,7 @@ pub fn solve_mixed(
                 active,
                 gaps,
                 forces,
+                pairs,
             } => {
                 if contact {
                     progress(&stage, last_iteration, f64::NAN, 1.0);
@@ -390,6 +741,7 @@ pub fn solve_mixed(
                     forces,
                     matrix,
                     projectors,
+                    pairs,
                 });
             }
             ActiveSetUpdate::Continue { changed } => {

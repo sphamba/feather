@@ -383,6 +383,7 @@ export class Viewer {
   private showMeshLines = true
   private showEdges = true
   private picking = false
+  private facesOnly = false
   private anchor: number[] | null = null
   private turn?: {
     start: number
@@ -1190,9 +1191,10 @@ export class Viewer {
     )
   }
 
-  setPicking(picking: boolean) {
-    if (this.picking === picking) return
+  setPicking(picking: boolean, facesOnly = false) {
+    if (this.picking === picking && this.facesOnly === facesOnly) return
     this.picking = picking
+    this.facesOnly = facesOnly
     this.setHover(null)
     this.updateEntityState()
   }
@@ -1533,6 +1535,8 @@ export class Viewer {
         if (support.kind === 'fixed') this.entityState[index] = 3
         else if (this.entityState[index] !== 3) this.entityState[index] = 4
       }
+      for (const id of support.kind === 'contact' ? (support.bFaces ?? []) : [])
+        if (id >= 0 && id < this.stateCount.face && !this.entityState[id]) this.entityState[id] = 6
     }
     for (const id of this.openFaces)
       if (id >= 0 && id < this.stateCount.face) this.entityState[id] = 5
@@ -2405,7 +2409,7 @@ export class Viewer {
       gl.drawElements(GL.TRIANGLES, this.plate.indexCount, GL.UNSIGNED_INT, 0)
       gl.colorMask(true, true, true, true)
     }
-    if (!this.options.plate) {
+    if (!this.options.plate && !this.facesOnly) {
       u = p.pickEdge.u
       gl.useProgram(p.pickEdge.program)
       gl.uniformMatrix4fv(u.uView!, false, partView)

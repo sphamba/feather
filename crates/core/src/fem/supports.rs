@@ -18,6 +18,16 @@ pub struct SurfacePoint {
     pub radius: f64,
 }
 
+/// Frictionless contact between 2 regions of the part. Side A is faces, edges or vertices. Side B
+/// is faces.
+#[derive(Clone, Default)]
+pub struct Contact {
+    pub faces: Vec<u32>,
+    pub edges: Vec<u32>,
+    pub vertices: Vec<u32>,
+    pub b_faces: Vec<u32>,
+}
+
 #[derive(Clone, Default)]
 pub struct Supports {
     pub fixed_faces: Vec<u32>,
@@ -38,6 +48,14 @@ pub struct Supports {
     /// Deformed node positions. When set, the normal of a node on a lift face is the normal of
     /// the undeformed lift face at the point nearest to the deformed node.
     pub deformed: Vec<Point>,
+    pub contacts: Vec<Contact>,
+}
+
+impl Supports {
+    /// True if a support can open: "Resting (can lift)" or "Contact".
+    pub(crate) fn unilateral(&self) -> bool {
+        !self.lift_faces.is_empty() || !self.contacts.is_empty()
+    }
 }
 
 fn nearest_node(nodes: &[Point], faces: &[[u32; 6]], point: Point) -> Option<u32> {
@@ -174,7 +192,7 @@ const TRI6_NATURAL: [[f64; 2]; 6] = [
     [0.0, 0.5],
 ];
 
-fn support_data(
+pub(crate) fn support_data(
     nodes: &[Point],
     faces: &[[u32; 6]],
     face_ids: &[u32],

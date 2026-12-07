@@ -217,9 +217,10 @@
       "required": ["id", "kind", "target"],
       "properties": {
         "id": { "type": "integer" },
-        "kind": { "enum": ["fixed", "rests", "lift"] },
+        "kind": { "enum": ["fixed", "rests", "lift", "contact"] },
         "target": { "$ref": "#/$defs/target" },
-        "radius": { "$ref": "#/$defs/number" }
+        "radius": { "$ref": "#/$defs/number" },
+        "bFaces": { "$ref": "#/$defs/ids" }
       }
     },
     "force": {

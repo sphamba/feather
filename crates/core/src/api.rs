@@ -7,7 +7,7 @@ use crate::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N, Layered};
 use crate::fem::loads::{Load, Target, target_polylines};
 use crate::fem::post::{post_process_mixed, post_process_nonlinear};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
-use crate::fem::supports::{Supports, SurfacePoint};
+use crate::fem::supports::{Contact, Supports, SurfacePoint};
 use crate::fem::{solve_linear_contact, solve_linear_contact_mixed};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Edge, Face, Geometry, RenderMesh, Vertex, edge_triangles, render_surface};
@@ -110,6 +110,45 @@ fn quadratic_mesh(
     infill: f64,
 ) -> MixedMesh {
     MixedMesh::from_solid(tet10(linear, geometry, bvh), infill >= 1.0)
+}
+
+/// Reads the "Contact" supports from `[kind, nA, A..., nB, B...]` blocks. The kind of side A is
+/// 0 for faces, 1 for edges and 2 for vertices. Side B is faces.
+fn solve_contacts(values: &[u32]) -> Result<Vec<Contact>, &'static str> {
+    let mut contacts = Vec::new();
+    let mut rest = values;
+    while let [kind, rest_a @ ..] = rest {
+        let (a, rest_b) = take_ids(rest_a)?;
+        let (b_faces, next) = take_ids(rest_b)?;
+        let a = a.to_vec();
+        let mut contact = Contact {
+            b_faces: b_faces.to_vec(),
+            ..Contact::default()
+        };
+        match kind {
+            0 => contact.faces = a,
+            1 => contact.edges = a,
+            2 => contact.vertices = a,
+            _ => return Err("The contact side A has an unknown entity type."),
+        }
+        if contact.b_faces.is_empty() {
+            return Err("The contact side B has no faces.");
+        }
+        contacts.push(contact);
+        rest = next;
+    }
+    Ok(contacts)
+}
+
+fn take_ids(values: &[u32]) -> Result<(&[u32], &[u32]), &'static str> {
+    let [count, rest @ ..] = values else {
+        return Err("The contact data is not complete.");
+    };
+    let count = *count as usize;
+    if rest.len() < count {
+        return Err("The contact data is not complete.");
+    }
+    Ok(rest.split_at(count))
 }
 
 fn solve_material(material: &[f64], plasticity: bool) -> Result<[f64; 7], &'static str> {
@@ -1033,6 +1072,7 @@ impl Part {
         rest_points: Option<Vec<f64>>,
         lift_points: Option<Vec<f64>>,
         layered: Option<Vec<f64>>,
+        contacts: Option<Vec<u32>>,
     ) -> Result<Solution, JsError> {
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
@@ -1164,6 +1204,7 @@ impl Part {
             fixed_radii,
             rest_points: surface_points(rest_points)?,
             lift_points: surface_points(lift_points)?,
+            contacts: solve_contacts(&contacts.unwrap_or_default()).map_err(JsError::new)?,
             ..Supports::default()
         };
         let large_rotation = large_rotation.unwrap_or(false);
@@ -1211,7 +1252,7 @@ impl Part {
         });
         let solve_geometry = scaled_geometry.as_ref().unwrap_or(&self.geometry);
         enum CompletedSolve {
-            Linear(crate::fem::contact::ContactSolution),
+            Linear(Box<crate::fem::contact::ContactSolution>),
             Nonlinear(Box<crate::fem::nonlinear::NonlinearSolution>),
         }
         let solution = if large_rotation || large_strain || plasticity {
@@ -1258,7 +1299,7 @@ impl Part {
                     progress(stage, iteration, residual, p);
                 },
             )
-            .map(CompletedSolve::Linear)
+            .map(|result| CompletedSolve::Linear(Box::new(result)))
         } else {
             solve_linear_contact(
                 &nodes,
@@ -1276,7 +1317,7 @@ impl Part {
                     progress(stage, iteration, residual, p);
                 },
             )
-            .map(CompletedSolve::Linear)
+            .map(|result| CompletedSolve::Linear(Box::new(result)))
         };
         let solution = match solution {
             Ok(solution) => solution,
@@ -1306,7 +1347,7 @@ impl Part {
                         layered,
                         infill,
                     );
-                    (solution, post, 1.0, 0.0, None, None, iterations)
+                    (*solution, post, 1.0, 0.0, None, None, iterations)
                 }
                 CompletedSolve::Nonlinear(solution) => {
                     let crate::fem::nonlinear::NonlinearSolution {
@@ -1363,6 +1404,19 @@ impl Part {
                     .map(|(_, active)| active);
                 states.next().is_some_and(|active| !active) && states.all(|active| !active)
             })
+            .chain(
+                fe.face_ids
+                    .iter()
+                    .zip(&solution.active)
+                    .filter(|&(id, &active)| {
+                        active
+                            && supports.contacts.iter().any(|contact| {
+                                contact.faces.contains(id) || contact.b_faces.contains(id)
+                            })
+                    })
+                    .map(|(&id, _)| id)
+                    .collect::<BTreeSet<_>>(),
+            )
             .collect();
         let crate::fem::contact::ContactSolution {
             displacement,
@@ -1844,6 +1898,7 @@ mod tests {
                     None,
                     None,
                     None,
+                    None,
                 )
                 .unwrap();
             assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
@@ -1929,6 +1984,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap();
 
@@ -1955,6 +2011,7 @@ mod tests {
                 None,
                 Some(1.0),
                 Some(0.2),
+                None,
                 None,
                 None,
                 None,

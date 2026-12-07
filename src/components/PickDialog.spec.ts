@@ -180,3 +180,31 @@ it('uses only the clicked point, allows resting on points and toggles Add more',
   expect(p.pick!.addMore).toBe(true)
   expect(button('Add more').getAttribute('aria-pressed')).toBe('true')
 })
+
+it('picks only faces for contact side B and asks for them until there is one', async () => {
+  const { host, p, button } = render({ type: 'edge', id: 0 })
+  button('Support').click()
+  await nextTick()
+  button('Contact').click()
+  await nextTick()
+  expect(host.querySelector('.error')!.textContent).toBe(
+    'Select at least one face for contact side B.',
+  )
+  expect(button('Pick faces').getAttribute('aria-pressed')).toBe('false')
+  button('Pick faces').click()
+  await nextTick()
+  expect(p.pick!.sideB).toBe(true)
+  p.select({ type: 'edge', id: 0 })
+  p.select({ type: 'face', id: 0 })
+  await nextTick()
+  expect(p.supports).toMatchObject([
+    { kind: 'contact', target: { type: 'edge', ids: [0] }, bFaces: [0] },
+  ])
+  expect(host.querySelector('.error')).toBeNull()
+  expect(host.textContent).toContain('1 face')
+  button('Done').click()
+  await nextTick()
+  expect(p.pick!.sideB).toBe(false)
+  p.select({ type: 'face', id: 0 }, true)
+  expect(p.supports[0]!.bFaces).toEqual([0])
+})

@@ -219,7 +219,19 @@ The solver uses a primal-dual active set loop around the linear solve. Each step
   - A plate with 2 pin holes. Each hole has 2 half-cylinder lift faces.
   - An L-part on 2 perpendicular lift walls, with a diagonal load.
 
-Friction (sticking up to `μ λ`) and a gap at the start are later items.
+### 16.1 Contact between 2 sides
+
+A "Contact" support (kind `contact`) is frictionless contact between 2 regions of the part. Side A is faces, edges or vertices. Side B is faces. Both sides are deformable. The solve input `contacts` holds one block for each pair: the type of side A (0 face, 1 edge, 2 vertex), the count and the ids of side A, then the count and the face ids of side B.
+
+- Node to surface, in 2 passes. The nodes of A cannot go through the faces of B. When A is faces, the nodes of B also cannot go through the faces of A. A node of the target face is not paired with that face. When 2 pairs give the same row (a node on a face of a matching mesh), the solver keeps one.
+- For each node, the pair is the nearest point on the target faces (TRI6 shape functions `N_i` at the point). The normal `n` points from the target into the part. The row is `c = n` on the node and `-N_i n` on the face nodes. The gap is `g = Σ c · (X + u)`. The pair force is equal and opposite on the node and on the face nodes.
+- A "Resting (can lift)" face is the same pair with a fixed rigid wall: the row has the node term only. Lift and contact use one code in `fem/contact.rs` (`ActiveSet`): the active set, the gap sign, the force sign, the stop rules, the tolerances and the plastic unload. With contact pairs, the active set starts in the node phase. An active pair stays active if `λ > 0`. An open pair becomes active if `g > 0`. The solve converges when the set does not change and each active pair has `g ≤ 1e-10 · size`.
+- The active pairs are ties in the PCG (`Couplings` in `solver/pcg.rs`). The projection removes the tie rows from the search space, and a Schur-complement preconditioner keeps the iteration count low. The tie force comes from the projected residual.
+- Linear path: the pairs, the nearest points and the normals come from the start shape. The gap is the start gap plus the relative normal motion.
+- Result: the faces of A and B that touch go into `openFaces`. The viewer shows them with the tint of the open lift faces.
+- Tests (`crates/core/tests/contact.rs`): 2 cantilevers with a gap of 0.2, a C-shape that closes on its arm, each linear and with large rotations, and a cantilever edge that closes on a face.
+
+Friction (sticking up to `μ λ`) is a later item.
 
 ## 17. p-multigrid preconditioner (stage 10)
 

@@ -9,7 +9,7 @@ use feather_core::fem::{
     contact::ContactSolution,
     loads::{Load, load_vector},
     solve_linear_contact,
-    supports::Supports,
+    supports::{Contact, Supports},
 };
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::{Lock, boundary_triangles};
@@ -653,6 +653,27 @@ fn assert_contact_equilibrium(
         .map(|node| dot(*node, *node).sqrt())
         .fold(0.0, f64::max);
     let load_norm = f.iter().map(|value| value * value).sum::<f64>().sqrt();
+    if !supports.contacts.is_empty() {
+        let mut fixed = vec![false; mesh.nodes.len()];
+        for (face, id) in mesh.faces.iter().zip(&mesh.face_ids) {
+            if supports.fixed_faces.contains(id) {
+                for &node in face {
+                    fixed[node as usize] = true;
+                }
+            }
+        }
+        let net: [f64; 3] = std::array::from_fn(|axis| {
+            (0..mesh.nodes.len())
+                .filter(|&node| !fixed[node])
+                .map(|node| reaction[3 * node + axis])
+                .sum()
+        });
+        let total: [f64; 3] = std::array::from_fn(|axis| f.iter().skip(axis).step_by(3).sum());
+        assert!(
+            dot(net, net).sqrt() <= 1e-6 * dot(total, total).sqrt(),
+            "the pair forces do not cancel: {net:?}"
+        );
+    }
     let mut normals = BTreeMap::<(u32, u32), [f64; 3]>::new();
     for (face, id) in mesh.faces.iter().zip(&mesh.face_ids) {
         if supports.lift_faces.contains(id) {
@@ -738,7 +759,7 @@ fn assert_contact_equilibrium(
     );
 }
 
-fn check_linear(mesh: &Mesh, supports: &Supports, loads: &[Load]) {
+fn check_linear(mesh: &Mesh, supports: &Supports, loads: &[Load]) -> ContactSolution {
     let result = solve_linear_contact(
         &mesh.nodes,
         &mesh.tets,
@@ -779,9 +800,10 @@ fn check_linear(mesh: &Mesh, supports: &Supports, loads: &[Load]) {
         &result.projectors,
         false,
     );
+    result
 }
 
-fn check_large_rotation(mesh: &Mesh, supports: &Supports, loads: &[Load]) {
+fn check_large_rotation(mesh: &Mesh, supports: &Supports, loads: &[Load]) -> ContactSolution {
     let result = solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
@@ -846,6 +868,7 @@ fn check_large_rotation(mesh: &Mesh, supports: &Supports, loads: &[Load]) {
         &result.contact.projectors,
         true,
     );
+    result.contact
 }
 
 fn beam_case() -> (Mesh, Supports, Vec<Load>) {
@@ -951,4 +974,165 @@ fn l_part_on_two_lift_walls_linear() {
 fn l_part_on_two_lift_walls_large_rotation() {
     let (mesh, supports, loads) = l_case();
     check_large_rotation(&mesh, &supports, &loads);
+}
+
+/// No node goes through the face of its pair, no pair pulls, and at least one pair pushes.
+fn assert_pairs(mesh: &Mesh, solution: &ContactSolution, push: f64) {
+    let size = mesh
+        .nodes
+        .iter()
+        .map(|node| dot(*node, *node).sqrt())
+        .fold(0.0, f64::max);
+    let position = |node: u32| -> [f64; 3] {
+        std::array::from_fn(|axis| {
+            mesh.nodes[node as usize][axis] + solution.displacement[3 * node as usize + axis]
+        })
+    };
+    for pair in &solution.pairs {
+        let mut point = position(pair.node);
+        for (&node, shape) in pair.face.iter().zip(pair.shape) {
+            point = std::array::from_fn(|axis| point[axis] - shape * position(node)[axis]);
+        }
+        let gap = dot(pair.normal, point);
+        assert!(
+            gap <= 1e-9 * size,
+            "penetration at node {}: {gap}",
+            pair.node
+        );
+        assert!(
+            pair.force >= -1e-6 * push,
+            "tension at node {}: {}",
+            pair.node,
+            pair.force
+        );
+    }
+    assert!(
+        solution
+            .pairs
+            .iter()
+            .any(|pair| pair.active && pair.force > 0.0)
+    );
+}
+
+/// 2 cantilevers along x, side by side with a gap, fixed at x = 0 (id 0). The side y = 5 of the
+/// first (id 30) faces the side y = 5 + gap of the second (id 31). The load is on the free end of
+/// the first (id 20). The nodes of the edge y = 5, z = 5 of the first have the edge lock 0.
+fn cantilevers(gap: f64) -> Mesh {
+    let (mut nodes, mut tets4) = grid([40.0, 5.0, 5.0], [8, 1, 1], |_| true);
+    let count = nodes.len() as u32;
+    nodes.extend(
+        nodes
+            .clone()
+            .iter()
+            .map(|node| [node[0], node[1] + 5.0 + gap, node[2]]),
+    );
+    tets4.extend(tets4.clone().iter().map(|tet| tet.map(|node| node + count)));
+    let mut mesh = part(nodes, tets4, |center| {
+        if center[0].abs() < 1e-10 {
+            0
+        } else if (center[1] - 5.0).abs() < 1e-10 {
+            30
+        } else if (center[1] - 5.0 - gap).abs() < 1e-10 {
+            31
+        } else if (center[0] - 40.0).abs() < 1e-10 && center[1] < 5.0 {
+            20
+        } else {
+            5
+        }
+    });
+    for (node, lock) in mesh.nodes.iter().zip(&mut mesh.locks) {
+        if (node[1] - 5.0).abs() < 1e-10 && (node[2] - 5.0).abs() < 1e-10 {
+            *lock = Lock::Edge(0);
+        }
+    }
+    mesh
+}
+
+/// C-shape in x-z: a bottom arm and a top arm of thickness 5, joined at x < 5. The opening between
+/// the arms is `gap`. The bottom (id 0) is fixed. The bottom face of the top arm (id 30) faces the
+/// top face of the bottom arm (id 31). The load is on the free end of the top arm (id 20).
+fn c_shape(gap: f64) -> Mesh {
+    let levels = [0.0, 5.0, 5.0 + gap, 10.0 + gap];
+    let (mut nodes, tets4) = grid([40.0, 5.0, 3.0], [8, 1, 3], |center| {
+        center[0] < 5.0 || !(1.0..2.0).contains(&center[2])
+    });
+    for node in &mut nodes {
+        node[2] = levels[node[2].round() as usize];
+    }
+    part(nodes, tets4, |center| {
+        if center[2].abs() < 1e-10 {
+            0
+        } else if (center[2] - 5.0 - gap).abs() < 1e-10 && center[0] > 5.0 {
+            30
+        } else if (center[2] - 5.0).abs() < 1e-10 && center[0] > 5.0 {
+            31
+        } else if (center[0] - 40.0).abs() < 1e-10 && center[2] > 5.0 + gap {
+            20
+        } else {
+            5
+        }
+    })
+}
+
+fn contact_case(mesh: Mesh, force: [f64; 3], contact: Contact) -> (Mesh, Supports, Vec<Load>) {
+    let supports = Supports {
+        fixed_faces: vec![0],
+        contacts: vec![contact],
+        ..Supports::default()
+    };
+    let loads = vec![Load::Force {
+        faces: vec![20],
+        f: force,
+    }];
+    (mesh, supports, loads)
+}
+
+fn faces_contact() -> Contact {
+    Contact {
+        faces: vec![30],
+        b_faces: vec![31],
+        ..Contact::default()
+    }
+}
+
+#[test]
+fn cantilevers_close_their_gap_linear() {
+    let (mesh, supports, loads) = contact_case(cantilevers(0.2), [0.0, 10.0, 0.0], faces_contact());
+    assert_pairs(&mesh, &check_linear(&mesh, &supports, &loads), 10.0);
+}
+
+#[test]
+fn cantilevers_close_their_gap_large_rotation() {
+    let (mesh, supports, loads) = contact_case(cantilevers(0.2), [0.0, 10.0, 0.0], faces_contact());
+    assert_pairs(&mesh, &check_large_rotation(&mesh, &supports, &loads), 10.0);
+}
+
+#[test]
+fn c_shape_closes_on_its_arm_linear() {
+    let (mesh, supports, loads) = contact_case(c_shape(0.3), [0.0, 0.0, -10.0], faces_contact());
+    assert_pairs(&mesh, &check_linear(&mesh, &supports, &loads), 10.0);
+}
+
+#[test]
+fn c_shape_closes_on_its_arm_large_rotation() {
+    let (mesh, supports, loads) = contact_case(c_shape(0.3), [0.0, 0.0, -10.0], faces_contact());
+    assert_pairs(&mesh, &check_large_rotation(&mesh, &supports, &loads), 10.0);
+}
+
+#[test]
+fn cantilever_edge_closes_on_a_face() {
+    let contact = Contact {
+        edges: vec![0],
+        b_faces: vec![31],
+        ..Contact::default()
+    };
+    let (mesh, supports, loads) = contact_case(cantilevers(0.2), [0.0, 10.0, 0.0], contact);
+    let solution = check_linear(&mesh, &supports, &loads);
+    assert_pairs(&mesh, &solution, 10.0);
+    assert!(
+        solution
+            .pairs
+            .iter()
+            .all(|pair| pair.side == 0 && mesh.locks[pair.node as usize] == Lock::Edge(0))
+    );
 }

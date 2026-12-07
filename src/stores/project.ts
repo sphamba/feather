@@ -202,7 +202,12 @@ export const FILAMENTS = [
     source: 'docs/materials/tpu.md section 6',
   },
 ]
-export const SUPPORT_KINDS = { fixed: 'Fixed', rests: 'Resting', lift: 'Resting (can lift)' }
+export const SUPPORT_KINDS = {
+  fixed: 'Fixed',
+  rests: 'Resting',
+  lift: 'Resting (can lift)',
+  contact: 'Contact',
+}
 export const LOAD_KINDS = {
   force: { label: 'Force', unit: 'N', value: 10 },
   pressure: { label: 'Pressure', unit: 'kPa', value: 100 },
@@ -245,12 +250,16 @@ export interface PickState {
   screen: [number, number] | null
   choice: 'support' | 'load' | null
   addMore: boolean
+  /** Clicks pick the side B faces of the open contact. */
+  sideB?: boolean
 }
 export interface Support {
   id: number
   kind: SupportKind
   target: SupportTarget
   radius?: number
+  /** Side B faces of a contact pair. */
+  bFaces?: number[]
 }
 export type Load = {
   id: number
@@ -746,6 +755,7 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
   const normalAt = (position: Vector): Vector => unit(normals.get(position.join(',')) ?? [0, 0, 1])
   const samples: { position: Vector; normal: Vector; kind: SupportKind }[] = []
   for (const support of supports) {
+    if (support.kind === 'contact') continue
     const ids = new Set(support.target.ids)
     const zone =
       support.target.type === 'face' || support.radius! > 0
@@ -856,7 +866,7 @@ export const plural = (n: number, word: string) =>
   `${fmt(n)} ${n === 1 ? word : (PLURALS[word] ?? `${word}s`)}`
 
 function isSupport(item: Support | Load): item is Support {
-  return item.kind === 'fixed' || item.kind === 'rests' || item.kind === 'lift'
+  return item.kind in SUPPORT_KINDS
 }
 
 const validRadius = (radius: number | undefined) => Number.isFinite(radius) && radius! > 0
@@ -878,6 +888,12 @@ export function validateSupportOrLoad(item: Support | Load, baseVertices = Infin
   if (isSupport(item)) {
     const { kind, target } = item
     if (target.ids.length === 0) return 'Select at least one entity.'
+    if (kind === 'contact') {
+      if (target.type === 'vertex' && target.ids.some((id) => id >= baseVertices))
+        return 'Contact side A cannot use picked points.'
+      if (!item.bFaces?.length) return 'Select at least one face for contact side B.'
+      return ''
+    }
     if (
       (kind === 'rests' || kind === 'lift') &&
       !(target.type === 'face' && target.ids.length === 1) &&
@@ -1050,6 +1066,17 @@ function makeSolveInput(
     fixedRadii: new Float64Array(fixedRadii.some((radius) => radius > 0) ? fixedRadii : []),
     restPoints: surfacePoints('rests'),
     liftPoints: surfacePoints('lift'),
+    contacts: new Uint32Array(
+      supports
+        .filter((support) => support.kind === 'contact')
+        .flatMap(({ target, bFaces = [] }) => [
+          ['face', 'edge', 'vertex'].indexOf(target.type),
+          target.ids.length,
+          ...target.ids,
+          bFaces.length,
+          ...bFaces,
+        ]),
+    ),
     loadIds: new Uint32Array(loadIds),
     loadOffsets: new Uint32Array(loadOffsets),
     loadValues: new Float64Array(loadValues),
@@ -1799,6 +1826,15 @@ export const useProjectStore = defineStore('project', () => {
   ) {
     if (target === null) return closePick()
     const open = pick.value
+    if (open?.sideB) {
+      const support = supports.value.find((s) => s.id === openId.value)
+      if (target.type !== 'face' || !support) return
+      const faces = support.bFaces ?? []
+      support.bFaces = faces.includes(target.id)
+        ? faces.filter((id) => id !== target.id)
+        : [...faces, target.id]
+      return
+    }
     toggle ||= !!open?.addMore
     const { type, ids: selected } = selection.value
     if (
@@ -1887,7 +1923,9 @@ export const useProjectStore = defineStore('project', () => {
       id: nextId++,
       kind,
       target,
-      ...(target.type === 'face' ? {} : { radius: defaultLoadRadius() || undefined }),
+      ...(target.type === 'face' || kind === 'contact'
+        ? {}
+        : { radius: defaultLoadRadius() || undefined }),
     }
     supports.value.push(support)
     showItem(support.id)

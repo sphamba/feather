@@ -197,6 +197,7 @@ async function handle(request: Request) {
             request.restPoints,
             request.liftPoints,
             request.layered,
+            request.contacts,
           ]),
         ),
       }

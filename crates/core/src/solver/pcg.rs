@@ -152,6 +152,249 @@ pub(crate) fn project_in_place(x: &mut [f64], projectors: &[[[f64; 3]; 3]]) {
     });
 }
 
+/// Ties of a node to the nodes of a face: each row `ĉ` of `Ĉ` holds `ĉ · u + offset = 0`. The
+/// rows are on the free directions of the node projectors, so the projection on the ties is
+/// `x - Ĉᵀ (Ĉ Ĉᵀ)⁻¹ Ĉ x` on the independent rows. For the multipliers, a small value on the
+/// diagonal of `Ĉ Ĉᵀ` gives equal multipliers to rows that are the same.
+#[derive(Clone, Default)]
+pub struct Couplings {
+    rows: Vec<Vec<(usize, [f64; 3])>>,
+    offsets: Vec<f64>,
+    factor: Vec<f64>,
+    regularized: Vec<f64>,
+}
+
+impl Couplings {
+    // Dense Cholesky factor of all rows: good up to about 2000 ties. For more, factor each
+    // connected contact patch alone or use a sparse factor.
+    pub fn new(
+        rows: Vec<Vec<(u32, [f64; 3])>>,
+        offsets: Vec<f64>,
+        projectors: &[[[f64; 3]; 3]],
+    ) -> Self {
+        let rows: Vec<Vec<(usize, [f64; 3])>> = rows
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|(node, c)| {
+                        let p = projectors[node as usize];
+                        (
+                            node as usize,
+                            std::array::from_fn(|i| (0..3).map(|j| p[i][j] * c[j]).sum()),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let count = rows.len();
+        let mut by_node = BTreeMap::<usize, Vec<(usize, [f64; 3])>>::new();
+        for (index, row) in rows.iter().enumerate() {
+            for &(node, c) in row {
+                by_node.entry(node).or_default().push((index, c));
+            }
+        }
+        let mut factor = vec![0.0; count * count];
+        for entries in by_node.values() {
+            for &(i, a) in entries {
+                for &(j, b) in entries {
+                    factor[i * count + j] += a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                }
+            }
+        }
+        let mut regularized = factor.clone();
+        cholesky(&mut factor, count, 0.0);
+        cholesky(&mut regularized, count, 1e-12);
+        Self {
+            rows,
+            offsets,
+            factor,
+            regularized,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    fn apply(&self, x: &[f64]) -> Vec<f64> {
+        self.rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|&(node, c)| (0..3).map(|i| c[i] * x[3 * node + i]).sum::<f64>())
+                    .sum()
+            })
+            .collect()
+    }
+
+    fn solve(&self, values: Vec<f64>) -> Vec<f64> {
+        cholesky_solve(&self.factor, values)
+    }
+
+    fn subtract(&self, weights: &[f64], x: &mut [f64]) {
+        for (row, weight) in self.rows.iter().zip(weights) {
+            for &(node, c) in row {
+                for i in 0..3 {
+                    x[3 * node + i] -= weight * c[i];
+                }
+            }
+        }
+    }
+
+    pub fn project_in_place(&self, x: &mut [f64]) {
+        if !self.is_empty() {
+            let weights = self.solve(self.apply(x));
+            self.subtract(&weights, x);
+        }
+    }
+
+    /// Moves `x`, on the free directions of the node projectors, to the nearest point that
+    /// holds all ties with their offsets.
+    pub fn enforce(&self, x: &mut [f64]) {
+        if !self.is_empty() {
+            let mut values = self.apply(x);
+            for (value, offset) in values.iter_mut().zip(&self.offsets) {
+                *value += offset;
+            }
+            let weights = self.solve(values);
+            self.subtract(&weights, x);
+        }
+    }
+
+    /// Multiplier `λ` of each row in a reaction `r` that holds `r = -Σ λ ĉ` on the ties.
+    pub fn multipliers(&self, reaction: &[f64]) -> Vec<f64> {
+        cholesky_solve(&self.regularized, self.apply(reaction))
+            .into_iter()
+            .map(|value| -value)
+            .collect()
+    }
+
+    /// Removes the tie forces `-Σ λ ĉ` from a reaction.
+    pub fn remove(&self, multipliers: &[f64], reaction: &mut [f64]) {
+        let weights: Vec<f64> = multipliers.iter().map(|value| -value).collect();
+        self.subtract(&weights, reaction);
+    }
+}
+
+/// In-place dense Cholesky factor of a symmetric `count × count` matrix with `shift` added to
+/// the diagonal. Without a shift, a row that depends on the rows before it gets an infinite pivot,
+/// so [`cholesky_solve`] gives it a zero value.
+fn cholesky(factor: &mut [f64], count: usize, shift: f64) {
+    for j in 0..count {
+        factor[j * count + j] += shift;
+        let diagonal = factor[j * count + j];
+        let square = diagonal - (0..j).map(|m| factor[j * count + m].powi(2)).sum::<f64>();
+        if shift == 0.0 && square <= 1e-10 * diagonal {
+            factor[j * count + j] = f64::INFINITY;
+            for m in 0..j {
+                factor[j * count + m] = 0.0;
+            }
+            for i in j + 1..count {
+                factor[i * count + j] = 0.0;
+            }
+            continue;
+        }
+        let pivot = square.sqrt();
+        factor[j * count + j] = pivot;
+        for i in j + 1..count {
+            let value = factor[i * count + j]
+                - (0..j)
+                    .map(|m| factor[i * count + m] * factor[j * count + m])
+                    .sum::<f64>();
+            factor[i * count + j] = value / pivot;
+        }
+    }
+}
+
+fn cholesky_solve(factor: &[f64], mut values: Vec<f64>) -> Vec<f64> {
+    let count = values.len();
+    for i in 0..count {
+        for m in 0..i {
+            values[i] -= factor[i * count + m] * values[m];
+        }
+        values[i] /= factor[i * count + i];
+    }
+    for i in (0..count).rev() {
+        for m in i + 1..count {
+            values[i] -= factor[m * count + i] * values[m];
+        }
+        values[i] /= factor[i * count + i];
+    }
+    values
+}
+
+/// The preconditioner `M⁻¹` on the ties: `z = M⁻¹ r - W S⁻¹ Ĉ M⁻¹ r` with `W = M⁻¹ Ĉᵀ` and
+/// `S = Ĉ W`, so `Ĉ z = 0` and the ties do not slow the iterations.
+struct Tied<'a> {
+    inner: &'a mut dyn Preconditioner,
+    couplings: &'a Couplings,
+    columns: Vec<Vec<f64>>,
+    factor: Vec<f64>,
+}
+
+impl<'a> Tied<'a> {
+    // `W` is dense: it is used up to 10⁷ values. For more ties, only the projection is applied
+    // and the iterations are slower. A sparse `W` from the contact patches removes this limit.
+    fn new(couplings: &'a Couplings, inner: &'a mut dyn Preconditioner, n_dof: usize) -> Self {
+        let count = couplings.rows.len();
+        let mut columns = Vec::new();
+        let mut factor = Vec::new();
+        if count > 0 && count * n_dof <= 10_000_000 {
+            columns = couplings
+                .rows
+                .iter()
+                .map(|row| {
+                    let mut column = vec![0.0; n_dof];
+                    for &(node, c) in row {
+                        for i in 0..3 {
+                            column[3 * node + i] += c[i];
+                        }
+                    }
+                    let mut z = vec![0.0; n_dof];
+                    inner.apply(&column, &mut z);
+                    z
+                })
+                .collect();
+            factor = vec![0.0; count * count];
+            for (j, column) in columns.iter().enumerate() {
+                for (i, value) in couplings.apply(column).into_iter().enumerate() {
+                    factor[i * count + j] += 0.5 * value;
+                    factor[j * count + i] += 0.5 * value;
+                }
+            }
+            cholesky(&mut factor, count, 0.0);
+            if factor.iter().any(|value| value.is_nan()) {
+                columns.clear();
+            }
+        }
+        Self {
+            inner,
+            couplings,
+            columns,
+            factor,
+        }
+    }
+}
+
+impl Preconditioner for Tied<'_> {
+    fn apply(&mut self, r: &[f64], z: &mut [f64]) {
+        self.inner.apply(r, z);
+        if !self.columns.is_empty() {
+            let plain = z.to_vec();
+            let weights = cholesky_solve(&self.factor, self.couplings.apply(z));
+            for (column, weight) in self.columns.iter().zip(weights) {
+                for (value, entry) in z.iter_mut().zip(column) {
+                    *value -= weight * entry;
+                }
+            }
+            if dot(r, z) <= 0.0 {
+                z.copy_from_slice(&plain);
+            }
+        }
+        self.couplings.project_in_place(z);
+    }
+}
+
 pub(crate) fn dot(x: &[f64], y: &[f64]) -> f64 {
     timed(TimingKernel::VectorOps, || {
         map_reduce(
@@ -528,6 +771,7 @@ pub fn solve_from(
         matrix,
         f,
         projectors,
+        &Couplings::default(),
         initial,
         1e-4,
         preconditioner,
@@ -535,10 +779,12 @@ pub fn solve_from(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn solve_from_with_tolerance(
     matrix: &BsrMatrix,
     f: &[f64],
     projectors: &[[[f64; 3]; 3]],
+    couplings: &Couplings,
     initial: &[f64],
     tolerance: f64,
     preconditioner: &mut dyn Preconditioner,
@@ -552,7 +798,8 @@ pub fn solve_from_with_tolerance(
         return Err("Invalid solver input dimensions.".to_string());
     }
 
-    let b = project(f, projectors);
+    let mut b = project(f, projectors);
+    couplings.project_in_place(&mut b);
     let b_norm = dot(&b, &b).sqrt();
     let mut u = if initial.is_empty() {
         vec![0.0; n_dof]
@@ -573,6 +820,7 @@ pub fn solve_from_with_tolerance(
             }
         });
         project_in_place(&mut residual, projectors);
+        couplings.project_in_place(&mut residual);
         let relative_residual = dot(&residual, &residual).sqrt() / b_norm;
         initial_residual = relative_residual;
         if relative_residual < tolerance {
@@ -584,6 +832,7 @@ pub fn solve_from_with_tolerance(
             return Ok(u);
         }
     }
+    let mut preconditioner = Tied::new(couplings, preconditioner, n_dof);
     let mut old_residual = vec![0.0; n_dof];
     let mut z = vec![0.0; n_dof];
     preconditioner.apply(&residual, &mut z);
@@ -614,6 +863,7 @@ pub fn solve_from_with_tolerance(
             }
         });
         project_in_place(&mut residual, projectors);
+        couplings.project_in_place(&mut residual);
         let relative_residual = dot(&residual, &residual).sqrt() / b_norm;
         let p = log_progress(initial_residual, relative_residual, tolerance);
         if relative_residual < tolerance {
@@ -653,7 +903,6 @@ pub fn solve_from_with_tolerance(
         });
         rz = next_rz;
     }
-
     Err(CONVERGENCE_ERROR.to_string())
 }
 
@@ -731,6 +980,7 @@ pub fn solve_nonsymmetric_with_tolerance(
     matrix: &BsrMatrix,
     f: &[f64],
     projectors: &[[[f64; 3]; 3]],
+    couplings: &Couplings,
     tolerance: f64,
     preconditioner: &mut dyn Preconditioner,
     progress: &mut dyn FnMut(usize, f64, f64),
@@ -740,10 +990,12 @@ pub fn solve_nonsymmetric_with_tolerance(
     if f.len() != n_dof || projectors.len() != matrix.n_nodes() {
         return Err("Invalid solver input dimensions.".to_string());
     }
-    if n_dof <= 2500 {
+    if n_dof <= 2500 && couplings.is_empty() {
         return dense_solve(matrix, f, projectors);
     }
-    let rhs = project(f, projectors);
+    let mut preconditioner = Tied::new(couplings, preconditioner, n_dof);
+    let mut rhs = project(f, projectors);
+    couplings.project_in_place(&mut rhs);
     let b_norm = dot(&rhs, &rhs).sqrt();
     let mut u = vec![0.0; n_dof];
     if b_norm == 0.0 {
@@ -770,6 +1022,7 @@ pub fn solve_nonsymmetric_with_tolerance(
             }
         });
         project_in_place(&mut work, projectors);
+        couplings.project_in_place(&mut work);
         let beta = dot(&work, &work).sqrt();
         let relative_residual = beta / b_norm;
         let initial_residual = *initial_residual.get_or_insert(relative_residual);
@@ -799,6 +1052,7 @@ pub fn solve_nonsymmetric_with_tolerance(
             directions[column * n_dof..(column + 1) * n_dof].copy_from_slice(&preconditioned);
             matrix.mat_vec_into(&preconditioned, &mut work);
             project_in_place(&mut work, projectors);
+            couplings.project_in_place(&mut work);
             for row in 0..=column {
                 let h = dot(&work, &basis[row * n_dof..(row + 1) * n_dof]);
                 hessenberg[row * RESTART + column] = h;
@@ -1252,6 +1506,7 @@ mod tests {
             &matrix,
             &f,
             &projectors,
+            &Couplings::default(),
             1e-10,
             &mut preconditioner,
             &mut |_, _, _| {},
@@ -1348,6 +1603,7 @@ mod tests {
             &matrix,
             &f,
             &projectors,
+            &Couplings::default(),
             &initial,
             0.1,
             &mut preconditioner,

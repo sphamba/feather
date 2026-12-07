@@ -448,6 +448,16 @@ function setUp(store: Store) {
 it.each<[string, (store: Store) => Promise<unknown> | void, number]>([
   ['a part only', () => {}, 0],
   ['a setup with no mesh', setUp, 2],
+  [
+    'a contact pair',
+    (store) => {
+      setUp(store)
+      const [a, b] = endFaces(store)
+      store.addSupport('contact', { type: 'face', ids: [a!] })
+      store.updateSupport(store.supports[1]!.id, { bFaces: [b!] })
+    },
+    2,
+  ],
   ['a mesh with no result', (store) => (setUp(store), store.generateMesh()), 3],
   [
     'an outdated result',
@@ -524,6 +534,9 @@ it('gives errors for damaged files, and warnings only for extra data', async () 
   ])
   expect(await errors(edit(bytes, (json) => (json.loads[0].vector = [1, 2])))).toEqual([
     'study.json /loads/0/vector: the array has fewer than 3 items',
+  ])
+  expect(await errors(edit(bytes, (json) => (json.supports[0].kind = 'contact')))).toEqual([
+    'study.json /supports/0/bFaces: a contact needs side B faces',
   ])
   expect(await errors(edit(bytes, (json) => (json.mesh = null)))).toEqual([
     'study.json /results: a result needs a mesh',

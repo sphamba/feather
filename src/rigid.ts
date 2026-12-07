@@ -16,7 +16,7 @@ export interface RigidMesh {
 }
 
 export interface RigidSupport {
-  kind: 'fixed' | 'rests' | 'lift'
+  kind: 'fixed' | 'rests' | 'lift' | 'contact'
   target: { type: 'face' | 'edge' | 'vertex'; ids: number[] }
   radius?: number
 }
@@ -181,6 +181,7 @@ export function checkRigidBody(
 
   for (const support of supports) {
     const { kind, target } = support
+    if (kind === 'contact') continue
     const region = regionPoints(mesh, support)
     if (region?.length) {
       for (let offset = 0; offset + 5 < region.length; offset += 6) {

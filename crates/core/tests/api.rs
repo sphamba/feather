@@ -34,6 +34,7 @@ fn solve_cube(
         None,
         None,
         None,
+        None,
     )
     .unwrap()
 }
@@ -163,6 +164,7 @@ fn bracket_plastic_api_wall_times() {
                 Some(large_rotation),
                 Some(large_strain),
                 Some(true),
+                None,
                 None,
                 None,
                 None,

@@ -20,7 +20,7 @@ use crate::fem::pyramid::pyra13_gradients;
 use crate::fem::quadrature::{
     PENTA15_POINTS, PENTA15_WEIGHTS, PYRA13_POINTS, PYRA13_WEIGHTS, TET10_POINTS, TET10_WEIGHTS,
 };
-use crate::fem::supports::{Supports, project_constraints, resolve};
+use crate::fem::supports::{Supports, resolve};
 use crate::geometry::Geometry;
 use crate::mesh::{Lock, Point};
 use crate::par::{
@@ -1053,12 +1053,11 @@ pub fn solve_nonlinear_external(
     let mut permanent_steps = 0;
     let mut loaded: Option<NonlinearSolution> = None;
     // The nonlinear unload takes about as long as the loading.
-    let unload_share =
-        if plasticity && (large_rotation || large_strain || !supports.lift_faces.is_empty()) {
-            0.5
-        } else {
-            0.0
-        };
+    let unload_share = if plasticity && (large_rotation || large_strain || supports.unilateral()) {
+        0.5
+    } else {
+        0.0
+    };
     let report = progress;
     let mut maximum_progress = 0.0_f64;
     let progress = &mut |stage: &str, iteration: usize, residual: f64, p: f64| {
@@ -1121,7 +1120,7 @@ pub fn solve_nonlinear_external(
                 }
                 return Ok(solution);
             }
-            if permanent && !large_rotation && !large_strain && supports.lift_faces.is_empty() {
+            if permanent && !large_rotation && !large_strain && !supports.unilateral() {
                 let mut loaded = loaded.take().unwrap();
                 let matrix = crate::fem::assembly::assemble_mixed(
                     nodes,
@@ -1191,7 +1190,7 @@ pub fn solve_nonlinear_external(
                     displacement
                 },
             );
-            let contact = !supports.lift_faces.is_empty();
+            let contact = supports.unilateral();
             let committed_tet = if permanent {
                 loaded.as_ref().unwrap().tet_history.clone()
             } else {
@@ -1218,11 +1217,16 @@ pub fn solve_nonlinear_external(
             };
             let active = cached
                 .as_ref()
-                .map(|solution| solution.contact.active.clone())
-                .or_else(|| permanent.then(|| loaded.as_ref().unwrap().contact.active.clone()));
+                .or_else(|| permanent.then(|| loaded.as_ref().unwrap()))
+                .map(|solution| {
+                    (
+                        solution.contact.active.clone(),
+                        solution.contact.pairs.clone(),
+                    )
+                });
             let result = (|| {
                 let mut active_set = match active {
-                    Some(active) => ActiveSet::resume(active),
+                    Some((active, pairs)) => ActiveSet::resume(active, pairs),
                     None => ActiveSet::new(&support_face_ids, supports),
                 };
                 let mut displacement = initial;
@@ -1241,7 +1245,7 @@ pub fn solve_nonlinear_external(
                     ..supports.clone()
                 };
                 for contact_step in 1..=MAX_ACTIVE_SET_STEPS {
-                    let directions = active_set.directions(
+                    let (projectors, couplings) = active_set.constraints(
                         nodes,
                         &support_faces,
                         &support_face_ids,
@@ -1249,8 +1253,8 @@ pub fn solve_nonlinear_external(
                         geometry,
                         &deformed(&displacement),
                     );
-                    let projectors = project_constraints(&directions);
                     pcg::project_in_place(&mut displacement, &projectors);
+                    couplings.enforce(&mut displacement);
                     let map_progress = |newton_p: f64| {
                         let step_p = if contact {
                             contact_previous_p + (contact_current_p - contact_previous_p) * newton_p
@@ -1334,6 +1338,7 @@ pub fn solve_nonlinear_external(
                                 external_norm_squared += external * external;
                             }
                             pcg::project_in_place(&mut residual, &projectors);
+                            couplings.project_in_place(&mut residual);
                             let residual_norm = pcg::dot(&residual, &residual).sqrt();
                             let external_norm = external_norm_squared.sqrt();
                             let residual_ratio = if external_norm > 0.0 {
@@ -1437,6 +1442,7 @@ pub fn solve_nonlinear_external(
                                         &assembly.matrix,
                                         &residual,
                                         &projectors,
+                                        &couplings,
                                         tolerance,
                                         &mut preconditioner,
                                         &mut correction_progress,
@@ -1446,6 +1452,7 @@ pub fn solve_nonlinear_external(
                                         &assembly.matrix,
                                         &residual,
                                         &projectors,
+                                        &couplings,
                                         &[],
                                         tolerance,
                                         &mut preconditioner,
@@ -1482,6 +1489,7 @@ pub fn solve_nonlinear_external(
                         locks,
                         geometry,
                         &deformed(&displacement),
+                        &couplings,
                         &displacement,
                         &reaction,
                     )? {
@@ -1489,6 +1497,7 @@ pub fn solve_nonlinear_external(
                             active,
                             gaps,
                             forces,
+                            pairs,
                         } => {
                             if contact {
                                 let _ = progress(
@@ -1505,6 +1514,7 @@ pub fn solve_nonlinear_external(
                                 gaps,
                                 forces,
                                 projectors,
+                                pairs,
                                 newton_iterations,
                             ));
                         }
@@ -1522,7 +1532,16 @@ pub fn solve_nonlinear_external(
                 Err("The contact did not converge.".to_string())
             })();
             match result {
-                Ok((assembly, displacement, active, gaps, forces, projectors, iterations)) => {
+                Ok((
+                    assembly,
+                    displacement,
+                    active,
+                    gaps,
+                    forces,
+                    projectors,
+                    pairs,
+                    iterations,
+                )) => {
                     load_fraction = target;
                     let solution = NonlinearSolution {
                         contact: ContactSolution {
@@ -1532,6 +1551,7 @@ pub fn solve_nonlinear_external(
                             forces,
                             matrix: assembly.matrix,
                             projectors,
+                            pairs,
                         },
                         permanent_displacement: None,
                         tet_quadrature: assembly.tet_quadrature,

@@ -23,6 +23,7 @@ const supportLines: Record<SupportKind, string> = {
   fixed: 'The area does not move.',
   rests: 'Slides on the area. Cannot go in.',
   lift: 'Slides and can lift off.',
+  contact: 'Touches side B. Cannot go through.',
 }
 const loadKinds = [
   ['force', 'Force'],
@@ -68,6 +69,7 @@ function supportFits(kind: SupportKind) {
   const { type, ids } = target.value
   return (
     kind === 'fixed' ||
+    kind === 'contact' ||
     (type === 'face' && ids.length === 1) ||
     (type === 'vertex' && ids.every((id) => id >= baseVertices()))
   )
@@ -183,7 +185,9 @@ function updateVector(axisIndex: number, event: Event) {
 }
 
 const radiusItem = computed(() =>
-  target.value.type === 'face' ? undefined : (support.value ?? force.value),
+  target.value.type === 'face' || support.value?.kind === 'contact'
+    ? undefined
+    : (support.value ?? force.value),
 )
 const radiusMin = computed(() => (support.value ? 0 : 0.01))
 const diagonal = () => (p.part ? Math.hypot(...p.part.size) : 0)
@@ -397,6 +401,22 @@ onUnmounted(() => {
         />
       </div>
     </template>
+
+    <div v-if="support?.kind === 'contact'" class="row">
+      <span class="help">Side B</span>
+      <small>{{
+        support.bFaces?.length ? targetText({ type: 'face', ids: support.bFaces }) : 'No faces'
+      }}</small>
+      <button
+        type="button"
+        class="btn small"
+        :class="{ ghost: !p.pick?.sideB }"
+        :aria-pressed="!!p.pick?.sideB"
+        @click="p.pick!.sideB = !p.pick!.sideB"
+      >
+        {{ p.pick?.sideB ? 'Done' : 'Pick faces' }}
+      </button>
+    </div>
 
     <div v-if="radiusItem" class="row">
       <label class="help" for="pick-radius">Radius</label>

@@ -13,7 +13,7 @@ use feather_core::fem::nonlinear::solve_nonlinear_external;
 use feather_core::fem::solve_linear_contact;
 use feather_core::fem::supports::{Supports, SurfacePoint, projectors};
 use feather_core::mesh::Point;
-use feather_core::solver::pcg::solve_from_with_tolerance;
+use feather_core::solver::pcg::{Couplings, solve_from_with_tolerance};
 use feather_core::solver::pmg::Multigrid;
 
 use crate::meshes::{Family, Mesh, Sample, X0};
@@ -243,6 +243,7 @@ pub fn solve_material(
         &matrix,
         f,
         &projectors,
+        &Couplings::default(),
         &[],
         TOLERANCE,
         &mut preconditioner,

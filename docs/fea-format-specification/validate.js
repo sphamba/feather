@@ -410,6 +410,9 @@ export async function validateStudy(entries, schema) {
       exists[/** @type {'face'} */ (item.target.type)],
       `is not a ${item.target.type} of part.vtp`,
     )
+    if (item.kind !== 'contact') continue
+    if (!item.bFaces?.length) errors.push(`study.json ${path}/bFaces: a contact needs side B faces`)
+    else every(`study.json ${path}/bFaces`, item.bFaces, exists.face, 'is not a face of part.vtp')
   }
   if (json.orientation.printFace !== null && !faces.has(json.orientation.printFace))
     errors.push('study.json /orientation/printFace: the value is not a face of part.vtp')
