@@ -70,7 +70,7 @@ A tangent edge is a face boundary where each STL edge joins two triangles at a n
 
 Results: the teardrop now has 3 faces, 4 edges and 3 vertices. The bracket keeps 19 faces, 41 edges and 20 vertices. `src/rigid.ts` uses the normal of each render vertex, so it needs no change. The teardrop tests did not show a projection to the wrong side, so the projection code has no change. The sharp same-face STL edges do not contribute to the curvature size.
 
-The release teardrop test uses `h_global = diagonal / 16`. It gives 409 nodes, 1,315 tetrahedra, a minimum dihedral angle of 15.021° and a volume error of 0.425 %. The force solve is finite, its reaction check passes and the Resting projector has rank 1 at the side edge. The Delaunay recovery bounds include all STL vertices, which also bounds projected Steiner points.
+The release teardrop test uses `h_global = diagonal / 16`. It gives 409 nodes, 1 315 tetrahedra, a minimum dihedral angle of 15.021° and a volume error of 0.425 %. The force solve is finite, its reaction check passes and the Resting projector has rank 1 at the side edge. The Delaunay recovery bounds include all STL vertices, which also bounds projected Steiner points.
 
 ## 6. Wave
 

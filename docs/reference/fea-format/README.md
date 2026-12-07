@@ -455,7 +455,7 @@ A reader that uses VTK can read the files with no change. A reader with its own 
 | `maxDeformation`                                             |             | mm          |
 | Force `vector`                                               | Usage frame | N or kg     |
 
-- The part frame is the frame of `part.stl`. The part unit is `part.unit`: 1 part unit is 1 mm, 10 mm (`cm`), 1000 mm (`m`) or 25.4 mm (`inch`).
+- The part frame is the frame of `part.stl`. The part unit is `part.unit`: 1 part unit is 1 mm, 10 mm (`cm`), 1 000 mm (`m`) or 25.4 mm (`inch`).
 - Stresses and strengths are in MPa.
 - The usage frame shows the part as it is used. A vector `u` in the usage frame is `R · p`, with `p` the same vector in the part frame and `R` the matrix `rotation`. Gravity is −Z in the usage frame.
 - The print frame shows the part on the print bed. The print direction (the Z axis of the printer) in the part frame is `Pᵀ · [0, 0, 1]`, with `P` the matrix `printRotation`.

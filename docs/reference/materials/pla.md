@@ -6,8 +6,8 @@ PLA is a thermoplastic polyester made from plant starch or sugar. It is the usua
 
 | Property                                | Value                                                                                                                                                                  | Unit      | Source                  |
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------------------- |
-| Density (filament)                      | 1230 to 1240                                                                                                                                                           | kg/m^3    | [1], [2], [4], [6]      |
-| Density (bulk resin)                    | 1240                                                                                                                                                                   | kg/m^3    | [1]                     |
+| Density (filament)                      | 1 230 to 1 240                                                                                                                                                         | kg/m^3    | [1], [2], [4], [6]      |
+| Density (bulk resin)                    | 1 240                                                                                                                                                                  | kg/m^3    | [1]                     |
 | Glass transition temperature            | 55 (bulk) to 61 (printed)                                                                                                                                              | degrees C | [1], [2], [3], [4], [5] |
 | Melting temperature                     | 145 to 160 (bulk resin, DSC)                                                                                                                                           | degrees C | [1], [3], [4], [5]      |
 | Heat deflection temperature, 1.8 MPa    | 54 to 58                                                                                                                                                               | degrees C | [2], [3], [4]           |
@@ -26,16 +26,16 @@ Notes:
 
 | Property                          | Bulk (moulded)   | Printed XY       | Printed Z        | Unit | Source                       |
 | --------------------------------- | ---------------- | ---------------- | ---------------- | ---- | ---------------------------- |
-| Young's modulus                   | 3500 to 3600     | 2300 to 3430     | 2060 to 3070     | MPa  | [1], [2], [3], [4], [5], [7] |
+| Young's modulus                   | 3 500 to 3 600   | 2 300 to 3 430   | 2 060 to 3 070   | MPa  | [1], [2], [3], [4], [5], [7] |
 | Poisson's ratio                   | No reliable data | 0.36 to 0.38     | No reliable data | -    | [8]                          |
 | Shear modulus, in-plane G_xy      | No reliable data | No reliable data | -                | MPa  | -                            |
 | Shear modulus, transverse G_xz    | No reliable data | -                | No reliable data | MPa  | -                            |
-| Compressive modulus (90 % infill) | No reliable data | 1446             | No reliable data | MPa  | [8]                          |
+| Compressive modulus (90 % infill) | No reliable data | 1 446            | No reliable data | MPa  | [8]                          |
 
 Notes:
 
-- Printed XY modulus: Prusament 2300 MPa [2], Bambu PLA Basic 2580 MPa [4], Ultimaker 3250 MPa [5], Polymaker PolyLite 3427 MPa [3], Megersa et al. 3260 MPa [7].
-- Printed Z modulus: Bambu 2060 MPa [4], Megersa et al. 2320 MPa [7], Polymaker 3065 MPa [3], Ultimaker 3071 MPa [5].
+- Printed XY modulus: Prusament 2 300 MPa [2], Bambu PLA Basic 2 580 MPa [4], Ultimaker 3 250 MPa [5], Polymaker PolyLite 3 427 MPa [3], Megersa et al. 3 260 MPa [7].
+- Printed Z modulus: Bambu 2 060 MPa [4], Megersa et al. 2 320 MPa [7], Polymaker 3 065 MPa [3], Ultimaker 3 071 MPa [5].
 - The modulus decreases only 12 to 40 % in Z. The large decrease is in strength, not in stiffness.
 - Poisson's ratio 0.36 to 0.38 was measured with a longitudinal and a transverse extensometer on 90 % infill specimens with a 45 degree raster [8].
 - The compressive modulus is approximately 60 % of the tensile modulus on the same specimens [8].
@@ -63,7 +63,7 @@ Notes:
 | Tensile strength                                       | 53 (at break)         | 35 to 53                     | 19 to 41         | MPa    | [1], [2], [3], [4], [5], [6], [7]       |
 | Compressive strength (90 % infill)                     | No reliable data      | 38.9                         | No reliable data | MPa    | [8]                                     |
 | Flexural strength                                      | 83                    | 62 to 101                    | 52 to 59         | MPa    | [1], [2], [3], [4], [5], [6], [8], [10] |
-| Flexural modulus                                       | 3800                  | 2640 to 3230                 | 2370 to 2740     | MPa    | [1], [2], [3], [4], [5], [6], [8]       |
+| Flexural modulus                                       | 3 800                 | 2 640 to 3 230               | 2 370 to 2 740   | MPa    | [1], [2], [3], [4], [5], [6], [8]       |
 | Shear strength, in-plane (ASTM D5379)                  | No reliable data      | 36                           | No reliable data | MPa    | [9]                                     |
 | Shear strength, interlayer                             | -                     | -                            | No reliable data | MPa    | -                                       |
 | Interlayer adhesion (tensile method of Prusa Polymers) | -                     | -                            | 17 ± 3           | MPa    | [2]                                     |
@@ -94,8 +94,8 @@ Note on variants: PLA+ is PLA with an impact modifier and other additives. Its d
 | Basquin exponent b at other frequencies | -0.42 at 10 Hz, -0.23 at 20 Hz, -0.28 at 30 Hz          | Rotating bending, 100 % infill                               | [14]             |
 | Stress ratio R                          | -1, -0.5, 0, 0.3                                        | Tension-compression and tension-tension                      | [12]             |
 | Frequency                               | 2 to 50                                                 | Hz                                                           | [12], [13], [16] |
-| Cycles at 22.3 MPa maximum stress       | 85000 (mean)                                            | R = -1, 50 Hz, 99 % infill, XY                               | [13]             |
-| Cycles at 44.5 MPa maximum stress       | 14400 (mean)                                            | Same as above                                                | [13]             |
+| Cycles at 22.3 MPa maximum stress       | 85 000 (mean)                                           | R = -1, 50 Hz, 99 % infill, XY                               | [13]             |
+| Cycles at 44.5 MPa maximum stress       | 14 400 (mean)                                           | Same as above                                                | [13]             |
 | Cycles at 77.9 MPa maximum stress       | 444 (mean)                                              | Same as above                                                | [13]             |
 | Run-out                                 | 1.5x10^6 at 5 MPa                                       | Rotating bending, 50 % infill, horizontal                    | [15]             |
 | Self-heating                            | No reliable data                                        | -                                                            | -                |
@@ -113,9 +113,9 @@ Notes:
 
 | Parameter         | Value | Unit   | Basis                                                    |
 | ----------------- | ----- | ------ | -------------------------------------------------------- |
-| density           | 1240  | kg/m^3 | [1], [2]                                                 |
-| E_xy              | 2900  | MPa    | Middle of the data sheet range [2], [3], [4], [5], [7]   |
-| E_z               | 2500  | MPa    | Low middle of the printed Z range [3], [4], [7]          |
+| density           | 1 240 | kg/m^3 | [1], [2]                                                 |
+| E_xy              | 2 900 | MPa    | Middle of the data sheet range [2], [3], [4], [5], [7]   |
+| E_z               | 2 500 | MPa    | Low middle of the printed Z range [3], [4], [7]          |
 | nu_xy             | 0.36  | -      | Measured low value [8]                                   |
 | nu_z              | 0.36  | -      | [8] (no Z data)                                          |
 | G_xz              | 920   | MPa    | Derived: E_z / (2 (1 + nu))                              |

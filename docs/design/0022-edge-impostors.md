@@ -419,7 +419,7 @@ Do not implement these fallbacks unless the visual review requests them.
 
 Each pass keeps one instance per edge or vertex and one marker instance. Support area is about `(projectedLength + width + 2) * (width + 2)` pixels per edge and `(width + 2)²` pixels per sphere. X-ray passes repeat only existing instances. Picking is single sampled.
 
-For 500 edges of mean projected length 30 px at 4 px width, support is about 108,000 pixels. Fifty 12 px vertices add about 9,800 pixels. Each fragment does one compact ray test, one distance test and `fwidth`. Analytic premultiplied coverage gives continuous border values on the existing MSAA target. `gl_FragDepth` can disable early depth rejection only for these small impostor passes. Opaque depth writes expose the exact surfaces to later draws. X-ray passes do not write depth.
+For 500 edges of mean projected length 30 px at 4 px width, support is about 108 000 pixels. Fifty 12 px vertices add about 9 800 pixels. Each fragment does one compact ray test, one distance test and `fwidth`. Analytic premultiplied coverage gives continuous border values on the existing MSAA target. `gl_FragDepth` can disable early depth rejection only for these small impostor passes. Opaque depth writes expose the exact surfaces to later draws. X-ray passes do not write depth.
 
 ## 6. Files and tests
 

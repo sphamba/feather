@@ -355,7 +355,7 @@ it('formats small and large slice offsets in the shared output', async () => {
 
   p.slice.offset = 1000
   await nextTick()
-  expect(output.textContent).toBe('1,000 mm')
+  expect(output.textContent).toBe('1\u202f000 mm')
 })
 
 it('groups the safety card and stats without an inline outdated note', () => {

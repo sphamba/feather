@@ -145,7 +145,7 @@ A flat prism couples its nodes through the thickness much more strongly than alo
 - **Use.** Column-block Jacobi scaling is used in the fine Chebyshev smoother and in the coarse PCG. Each level owns its inverse data. `lambda_max` uses the fine column scaling.
 - **Threads.** Each thread gets a contiguous range of groups. A group writes only its own nodes, so the result does not change with the thread count.
 - **Parameters.** Degree 2, V(2, 2), coarse tolerance `1e-2` and coarse limit 150 do not change.
-- **Memory.** The upper estimate is about 14.5 MB more than nodal Jacobi on the layer-first Delaunay bracket (6722 prisms). Shared nodes reduce the actual storage.
+- **Memory.** The upper estimate is about 14.5 MB more than nodal Jacobi on the layer-first Delaunay bracket (6 722 prisms). Shared nodes reduce the actual storage.
 
 ## 5. Post-processing, API and display
 
@@ -249,13 +249,13 @@ The layer tests check linear and quadratic cell validity, mixed-cell conformity 
 
 | Case     | Prisms          | Solid iterations | Wall iterations | Stress p95 | Stress median | Aspect median | Aspect p95 | Aspect max |
 | -------- | --------------- | ---------------- | --------------- | ---------- | ------------- | ------------- | ---------- | ---------- |
-| Cylinder | 190, 56 in band | 7                | 8               | 0.609372   | 0.236902      | 2.130         | 3.518      | 4.127      |
-| Bracket  | 4688            | 97               | 125             | 0.657458   | 0.095147      | 7.625         | 45.866     | 105.667    |
+| Cylinder | 190, 56 in band | 7                | 8               | 0.609 372  | 0.236 902     | 2.130         | 3.518      | 4.127      |
+| Bracket  | 4 688           | 97               | 125             | 0.657 458  | 0.095 147     | 7.625         | 45.866     | 105.667    |
 
-| Cylinder stress ratio | Mixed    | Solid reference |
-| --------------------- | -------- | --------------- |
-| Full band             | 2.572257 | 1.109862        |
-| 40 to 60 percent band | 1.439511 | 1.036595        |
+| Cylinder stress ratio | Mixed     | Solid reference |
+| --------------------- | --------- | --------------- |
+| Full band             | 2.572 257 | 1.109 862       |
+| 40 to 60 percent band | 1.439 511 | 1.036 595       |
 
 The mixed bracket solve uses 1.289 times the solid iterations and stays finite. This is below the limit of 3 times the solid count.
 
@@ -294,7 +294,7 @@ With column blocks, the 18-case layer-first axial bar sweep of section 7.2 needs
 
 Two limiting cases show the behavior of the single Delaunay mesher.
 
-| Case                               | Result                                                                                                                   |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Bracket simplified with size 0.1   | `FeatureError::NoElements`, with 16629 edges and 17062 faces not recovered. Sizes 0.01 and 0.03 mesh successfully.       |
-| Thin-chamfer cube (width 0.001732) | Quality retry with 20 rounds at 20 degrees gives 208 tets, 0 bad tets and dihedral angles from 2.272 to 175.957 degrees. |
+| Case                                | Result                                                                                                                   |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Bracket simplified with size 0.1    | `FeatureError::NoElements`, with 16 629 edges and 17 062 faces not recovered. Sizes 0.01 and 0.03 mesh successfully.     |
+| Thin-chamfer cube (width 0.001 732) | Quality retry with 20 rounds at 20 degrees gives 208 tets, 0 bad tets and dihedral angles from 2.272 to 175.957 degrees. |

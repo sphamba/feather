@@ -6,7 +6,7 @@ import LineChart, {
   type ChartMarker,
   type ChartPoint,
 } from '@/components/LineChart.vue'
-import { fmt } from '@/stores/project'
+import { fmt, group } from '@/stores/project'
 
 export interface ReportSeries {
   label: string
@@ -28,7 +28,9 @@ const props = defineProps<{
 const hidden = ref(new Set<string>())
 const shown = computed(() => props.series.filter((series) => !hidden.value.has(series.label)))
 const short = (value: number) =>
-  value < 1e-2 || value >= 1e4 ? value.toExponential(0) : String(Number(value.toPrecision(2)))
+  value < 1e-2 || value >= 1e4
+    ? value.toExponential(0)
+    : group(String(Number(value.toPrecision(2))))
 
 function axis(values: number[], title: string) {
   if (!values.length) values = [1]

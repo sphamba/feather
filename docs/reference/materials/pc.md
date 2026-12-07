@@ -6,7 +6,7 @@ PC is a tough amorphous thermoplastic with high impact strength and a high glass
 
 | Property                                             | Value                                                                                                                                   | Unit      | Source                            |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | --------- | --------------------------------- |
-| Density (filament)                                   | 1180 to 1220                                                                                                                            | kg/m^3    | [4], [5], [6], [8], [9]           |
+| Density (filament)                                   | 1 180 to 1 220                                                                                                                          | kg/m^3    | [4], [5], [6], [8], [9]           |
 | Glass transition temperature, bulk                   | 144 to 145                                                                                                                              | degrees C | [1], [2]                          |
 | Glass transition temperature, printed, DSC           | 142.5 to 150                                                                                                                            | degrees C | [4], [11]                         |
 | Glass transition temperature, PC blend filament, DSC | 113                                                                                                                                     | degrees C | [8], [9]                          |
@@ -24,18 +24,18 @@ Notes:
 
 ## 2. Elastic
 
-| Property                          | Bulk (moulded)   | Printed XY   | Printed Z        | Unit | Source                                              |
-| --------------------------------- | ---------------- | ------------ | ---------------- | ---- | --------------------------------------------------- |
-| Young's modulus                   | 2200 to 2400     | 1550 to 2500 | 1450 to 2400     | MPa  | [1], [2], [4], [5], [6], [8], [9], [10], [11], [12] |
-| Poisson's ratio                   | 0.37             | 0.29 to 0.39 | 0.31 to 0.38     | -    | [3], [10]                                           |
-| Shear modulus, in-plane G_xy      | No reliable data | 490 to 790   | -                | MPa  | [10], [12]                                          |
-| Shear modulus, transverse G_xz    | -                | -            | No reliable data | MPa  | -                                                   |
-| Compressive modulus (100% infill) | 2070             | 1950         | 2110             | MPa  | [2], [4]                                            |
+| Property                          | Bulk (moulded)   | Printed XY     | Printed Z        | Unit | Source                                              |
+| --------------------------------- | ---------------- | -------------- | ---------------- | ---- | --------------------------------------------------- |
+| Young's modulus                   | 2 200 to 2 400   | 1 550 to 2 500 | 1 450 to 2 400   | MPa  | [1], [2], [4], [5], [6], [8], [9], [10], [11], [12] |
+| Poisson's ratio                   | 0.37             | 0.29 to 0.39   | 0.31 to 0.38     | -    | [3], [10]                                           |
+| Shear modulus, in-plane G_xy      | No reliable data | 490 to 790     | -                | MPa  | [10], [12]                                          |
+| Shear modulus, transverse G_xz    | -                | -              | No reliable data | MPa  | -                                                   |
+| Compressive modulus (100% infill) | 2 070            | 1 950          | 2 110            | MPa  | [2], [4]                                            |
 
 Notes:
 
-- Printed XY values: Rodrigues et al. 1549 MPa [11], Cantrell et al. 1620 to 2000 MPa depending on the raster [10], Prusament 1900 MPa [5], Bambu 2110 MPa [6], Stratasys 2250 MPa [4], PolyMax 2435 MPa [9], PolyLite 2497 MPa [8].
-- Printed Z values: Bambu 1450 MPa [6], Cantrell et al. 1630 to 1770 MPa [10], Gomez-Gras et al. 1806 to 1976 MPa [12], Prusament 2000 MPa [5], Stratasys 2130 MPa [4], PolyMax 2149 MPa [9], PolyLite 2371 MPa [8].
+- Printed XY values: Rodrigues et al. 1 549 MPa [11], Cantrell et al. 1 620 to 2 000 MPa depending on the raster [10], Prusament 1 900 MPa [5], Bambu 2 110 MPa [6], Stratasys 2 250 MPa [4], PolyMax 2 435 MPa [9], PolyLite 2 497 MPa [8].
+- Printed Z values: Bambu 1 450 MPa [6], Cantrell et al. 1 630 to 1 770 MPa [10], Gomez-Gras et al. 1 806 to 1 976 MPa [12], Prusament 2 000 MPa [5], Stratasys 2 130 MPa [4], PolyMax 2 149 MPa [9], PolyLite 2 371 MPa [8].
 - The measured in-plane shear modulus is 540 to 680 MPa [10] and 486 to 785 MPa [12]. Both values are below the isotropic relation E / (2 (1 + nu)) of about 730 MPa. The shear stiffness of the layer bonds is lower than the in-plane value. No source isolates G_xz.
 - The modulus does not change much with the raster angle, but the strength does [10].
 
@@ -62,7 +62,7 @@ Notes:
 | Tensile strength                          | 65 to 72                         | 42 to 69           | 21 to 53                      | MPa    | [1], [2], [4], [5], [6], [7], [8], [9], [10], [11], [12] |
 | Compressive strength (yield, 100% infill) | 79 (at 10% strain)               | 244                | 290                           | MPa    | [2], [4]                                                 |
 | Flexural strength                         | 90 to 97                         | 81 to 108          | 55 to 94                      | MPa    | [1], [2], [4], [5], [6], [8], [9]                        |
-| Flexural modulus                          | 2350 to 2410                     | 2050 to 2640       | 1620 to 2200                  | MPa    | [1], [2], [4], [5], [6], [8], [9]                        |
+| Flexural modulus                          | 2 350 to 2 410                   | 2 050 to 2 640     | 1 620 to 2 200                | MPa    | [1], [2], [4], [5], [6], [8], [9]                        |
 | Shear strength (in-plane, Iosipescu)      | 63.4 (ASTM D732)                 | 26 to 37           | No reliable data (interlayer) | MPa    | [2], [10], [12]                                          |
 | Impact strength, notched                  | 65 (Charpy), 80 J/m (Izod, 3 mm) | 4.1 to 12 (Charpy) | No reliable data              | kJ/m^2 | [1], [2], [5], [6], [8]                                  |
 | Elongation at break                       | 100 to 125                       | 3.8 to 12.2        | 2.0 to 2.8                    | %      | [1], [4], [8], [9], [11]                                 |
@@ -88,7 +88,7 @@ Variation: The chamber temperature controls the Z strength more than any other s
 | Stress ratio R                   | 0.05 (tension-tension), -1 and -0.5 (flexural)                                                                                                                 | -                                                                        | [11], [14] |
 | Frequency                        | 10 Hz (tension-tension). The flexural test frequency is not given.                                                                                             | -                                                                        | [11], [14] |
 | Self-heating                     | Measured, but no values. The hysteresis loop and the surface temperature increase during the test.                                                             | -                                                                        | [14]       |
-| Creep                            | Bulk tensile creep modulus 2200 MPa at 1 h and 1900 MPa at 1000 h. Printed: no reliable data.                                                                  | 23 degrees C                                                             | [1]        |
+| Creep                            | Bulk tensile creep modulus 2 200 MPa at 1 h and 1 900 MPa at 1 000 h. Printed: no reliable data.                                                               | 23 degrees C                                                             | [1]        |
 
 Notes:
 
@@ -101,9 +101,9 @@ Notes:
 
 | Parameter         | Value | Unit   | Basis                                                                                                         |
 | ----------------- | ----- | ------ | ------------------------------------------------------------------------------------------------------------- |
-| density           | 1200  | kg/m^3 | [1], [2], [4], [9]                                                                                            |
-| E_xy              | 2000  | MPa    | Mid range of the printed data [4], [5], [6], [9]                                                              |
-| E_z               | 1600  | MPa    | Low range: Bambu [6] and Cantrell et al. [10]                                                                 |
+| density           | 1 200 | kg/m^3 | [1], [2], [4], [9]                                                                                            |
+| E_xy              | 2 000 | MPa    | Mid range of the printed data [4], [5], [6], [9]                                                              |
+| E_z               | 1 600 | MPa    | Low range: Bambu [6] and Cantrell et al. [10]                                                                 |
 | nu_xy             | 0.37  | -      | [3], [10]                                                                                                     |
 | nu_z              | 0.33  | -      | Low end of the Z range [10]                                                                                   |
 | G_xz              | 600   | MPa    | Derived: E_z / (2 (1 + nu_z)). Below the measured in-plane value [10]                                         |
@@ -118,8 +118,8 @@ The values are conservative because they use the low half of the data sheet rang
 
 ## 7. Sources
 
-1. Covestro, Makrolon 2405 polycarbonate, ISO data sheet, edition 01.09.2015. https://www.picoplast.nl/uploads/Makrolon%202405%20-%20MDS%20-%20EN.pdf
-2. Mitsubishi Chemical Advanced Materials, PC 1000 extruded polycarbonate, ASTM product data sheet. https://polymershapes.com/wp-content/uploads/2025/08/Polymershapes_MitsubishiChemicalAdvancedMaterials_DataSheet-PC-1000.pdf
+1. Covestro, Makrolon 2 405 polycarbonate, ISO data sheet, edition 01.09.2015. https://www.picoplast.nl/uploads/Makrolon%202405%20-%20MDS%20-%20EN.pdf
+2. Mitsubishi Chemical Advanced Materials, PC 1 000 extruded polycarbonate, ASTM product data sheet. https://polymershapes.com/wp-content/uploads/2025/08/Polymershapes_MitsubishiChemicalAdvancedMaterials_DataSheet-PC-1000.pdf
 3. Goodfellow, polycarbonate supplier data (bulk typical values). https://www.azom.com/article.aspx?ArticleID=1934
 4. Stratasys, FDM PC data sheet, values measured as printed (F900, T16 tip). https://www.stratasys.com/siteassets/materials/materials-catalog/fdm-materials/pc/mds_fdm_pc_0921a.pdf
 5. Prusa Polymers, Prusament PC Blend technical data sheet v1.1. https://prusament.com/wp-content/uploads/2022/10/PCBlend_Prusament_TDS_2022_16_EN.pdf

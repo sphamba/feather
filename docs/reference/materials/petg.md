@@ -6,7 +6,7 @@ PETG is an amorphous copolyester. It is tough, it has good layer adhesion, and i
 
 | Property                                | Value                                                                                                                           | Unit      | Source        |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------- |
-| Density (filament)                      | 1250 to 1270                                                                                                                    | kg/m^3    | [1], [2], [3] |
+| Density (filament)                      | 1 250 to 1 270                                                                                                                  | kg/m^3    | [1], [2], [3] |
 | Glass transition temperature            | 80 to 81                                                                                                                        | degrees C | [1], [3]      |
 | Melting temperature                     | Not applicable. PETG is amorphous.                                                                                              | degrees C | [1]           |
 | Heat deflection temperature, 1.8 MPa    | 64 (bulk) to 75 (printed)                                                                                                       | degrees C | [1], [2], [3] |
@@ -18,16 +18,16 @@ PETG is an amorphous copolyester. It is tough, it has good layer adhesion, and i
 
 | Property                          | Bulk (moulded)                              | Printed XY       | Printed Z        | Unit | Source                        |
 | --------------------------------- | ------------------------------------------- | ---------------- | ---------------- | ---- | ----------------------------- |
-| Young's modulus                   | 2100                                        | 1110 to 2120     | 1090 to 1900     | MPa  | [1], [2], [3], [4], [5], [12] |
+| Young's modulus                   | 2 100                                       | 1 110 to 2 120   | 1 090 to 1 900   | MPa  | [1], [2], [3], [4], [5], [12] |
 | Poisson's ratio                   | 0.38 (manufacturer value used in FE models) | No reliable data | No reliable data | -    | [7]                           |
 | Shear modulus, in-plane G_xy      | No reliable data                            | No reliable data | -                | MPa  | -                             |
 | Shear modulus, transverse G_xz    | No reliable data                            | -                | No reliable data | MPa  | -                             |
-| Compressive modulus (100% infill) | No reliable data                            | 1120 to 1124     | 1330             | MPa  | [7]                           |
+| Compressive modulus (100% infill) | No reliable data                            | 1 120 to 1 124   | 1 330            | MPa  | [7]                           |
 
 Notes:
 
-- Printed XY values: Prusament 1500 MPa [2], Bambu PETG HF 1810 MPa [4], PolyLite V5.4 2117 MPa [3], Martins et al. 1110 MPa [5].
-- Printed Z values: Prusament 1400 MPa [2], Bambu PETG HF 1540 MPa [4], PolyLite V5.4 1899 MPa [3], PolyLite V5.2 1087 MPa [12].
+- Printed XY values: Prusament 1 500 MPa [2], Bambu PETG HF 1 810 MPa [4], PolyLite V5.4 2 117 MPa [3], Martins et al. 1 110 MPa [5].
+- Printed Z values: Prusament 1 400 MPa [2], Bambu PETG HF 1 540 MPa [4], PolyLite V5.4 1 899 MPa [3], PolyLite V5.2 1 087 MPa [12].
 - Guessasma et al. [6] give 478 to 491 MPa for printed +/-45 degrees specimens. This value is much lower than all other sources. We do not use it.
 
 ## 3. Plastic
@@ -52,7 +52,7 @@ Notes:
 | Tensile strength                          | 50 (at yield)       | 33 to 51            | 23 to 43         | MPa    | [1], [2], [3], [4], [5] |
 | Compressive strength (yield, 100% infill) | No reliable data    | 14 to 31            | 22.5             | MPa    | [7], [8]                |
 | Flexural strength                         | 68 to 70            | 64 to 70            | 48               | MPa    | [1], [3], [4]           |
-| Flexural modulus                          | 2000 to 2100        | 1900 to 2050        | 1810             | MPa    | [1], [3], [4]           |
+| Flexural modulus                          | 2 000 to 2 100      | 1 900 to 2 050      | 1 810            | MPa    | [1], [3], [4]           |
 | Shear strength (interlayer)               | No reliable data    | No reliable data    | No reliable data | MPa    | -                       |
 | Impact strength, notched                  | 6.2 (Izod, ISO 180) | 2.6 to 6.2 (Charpy) | No reliable data | kJ/m^2 | [1], [3], [4]           |
 | Elongation at break                       | 100 to 130          | 7.3 to 11.7         | 3.3              | %      | [1], [3], [5], [6]      |
@@ -89,9 +89,9 @@ Notes:
 
 | Parameter         | Value | Unit   | Basis                                                                          |
 | ----------------- | ----- | ------ | ------------------------------------------------------------------------------ |
-| density           | 1270  | kg/m^3 | [1], [2]                                                                       |
-| E_xy              | 1600  | MPa    | Mid range of data sheets [2], [3], [4]                                         |
-| E_z               | 1400  | MPa    | Prusament Z [2], low range                                                     |
+| density           | 1 270 | kg/m^3 | [1], [2]                                                                       |
+| E_xy              | 1 600 | MPa    | Mid range of data sheets [2], [3], [4]                                         |
+| E_z               | 1 400 | MPa    | Prusament Z [2], low range                                                     |
 | nu_xy             | 0.38  | -      | [7]                                                                            |
 | nu_z              | 0.38  | -      | [7] (no Z data)                                                                |
 | G_xz              | 500   | MPa    | Derived: E_z / (2 (1 + nu))                                                    |
@@ -106,7 +106,7 @@ The values are conservative because they use the low half of the data sheet rang
 
 ## 7. Sources
 
-1. Eastman Eastar 6763 copolyester, data sheet (Formerra, 2023). https://protolabs.com/media/pzub5tfo/eastar-6763.pdf
+1. Eastman Eastar 6 763 copolyester, data sheet (Formerra, 2023). https://protolabs.com/media/pzub5tfo/eastar-6763.pdf
 2. Prusa Polymers, Prusament PETG technical data sheet. https://cdn.shopify.com/s/files/1/1745/6181/files/PETG_TechSheet_ENG.pdf
 3. Polymaker, PolyLite PETG technical data sheet V5.4. https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/petg-pet/polylite-tm-petg
 4. Bambu Lab, PETG HF technical data sheet (mirror copy). https://device.report/m/786f742fa054b8cdfea6c523800949d26b5fa3639447ef2cc6199ea0b27ad72e.pdf

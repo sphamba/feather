@@ -17,6 +17,13 @@ The core uses one consistent unit system: mm, N, MPa and tonne. The core keeps t
 | Infill                      | %                 |                                                              |
 | Results                     | MPa, mm, %        | Refer to [result fields](result-fields.md).                  |
 
+## Number format
+
+- The app, the validation report and the docs put a narrow no-break space (U+202F) between groups of 3 digits, for example 12 345.6 and 0.123 45. They group the digits on a side of the decimal point only when that side has 4 digits or more.
+- The decimal sign is a point. Do not use a comma between groups of digits.
+- Input fields, `.fea` files, JSON and code do not group digits.
+- `group` in `src/stores/project.ts` applies this rule.
+
 ## Files
 
 The units and frames of each value in a `.fea` file are in the [.fea specification](fea-format/README.md) section 9. **Export .vtu** writes the positions and the displacement in mm.

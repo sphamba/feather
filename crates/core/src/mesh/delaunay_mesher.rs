@@ -6,7 +6,7 @@ use super::features::{FeatureError, check, delaunay_feature_nodes, sag_feature_n
 use super::imprint::{Imprint, imprint};
 use super::size::SizeField;
 use super::{
-    Params, Point, TetMesh, boundary_triangles, quality, recover, refine, surface, volume,
+    Params, Point, TetMesh, boundary_triangles, group, quality, recover, refine, surface, volume,
 };
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, bodies};
@@ -474,7 +474,8 @@ fn finish(
 
     if bad_dihedral > 0 {
         warnings.push(format!(
-            "{bad_dihedral} tetrahedra remain outside the dihedral-angle target of {:.1} degrees.",
+            "{} tetrahedra remain outside the dihedral-angle target of {:.1} degrees.",
+            group(bad_dihedral),
             params.theta_reject
         ));
     }

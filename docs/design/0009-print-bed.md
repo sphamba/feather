@@ -29,13 +29,13 @@ In the "Material & print" step, a small 3D scene replaces the list of the 6 axes
 
 ## 3. Plate
 
-| Item    | Decision                                                                                                                                                                                                                                           |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Size    | A square with side `s` from the series 20, 50, 100, 200, 500, 1000 cm (1, 2, 5 steps). `s` is the smallest value that is not less than the bounding box diagonal of the part in mm (with the unit of the part). Above 1000 cm, continue the series |
-| Shape   | A dark plate (`#1d2126`), thin (1 % of `s`), with rounded corners (radius 3 % of `s`) and a light bevel on the top edge                                                                                                                            |
-| Lines   | White lines with 25 % opacity: a border inset by 4 % of `s`, a grid with 10 cells for each side, and a cross at the center with 60 % opacity                                                                                                       |
-| Label   | The size, for example "20 × 20 cm", in white in the front-left corner of the plate (a texture made with a 2D canvas)                                                                                                                               |
-| Shading | The plate gets light and ambient occlusion like the part, so the part has a contact shadow on the plate                                                                                                                                            |
+| Item    | Decision                                                                                                                                                                                                                                             |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Size    | A square with side `s` from the series 20, 50, 100, 200, 500, 1 000 cm (1, 2, 5 steps). `s` is the smallest value that is not less than the bounding box diagonal of the part in mm (with the unit of the part). Above 1 000 cm, continue the series |
+| Shape   | A dark plate (`#1d2126`), thin (1 % of `s`), with rounded corners (radius 3 % of `s`) and a light bevel on the top edge                                                                                                                              |
+| Lines   | White lines with 25 % opacity: a border inset by 4 % of `s`, a grid with 10 cells for each side, and a cross at the center with 60 % opacity                                                                                                         |
+| Label   | The size, for example "20 × 20 cm", in white in the front-left corner of the plate (a texture made with a 2D canvas)                                                                                                                                 |
+| Shading | The plate gets light and ambient occlusion like the part, so the part has a contact shadow on the plate                                                                                                                                              |
 
 ## 4. Implementation
 

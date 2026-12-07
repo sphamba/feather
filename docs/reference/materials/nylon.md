@@ -6,8 +6,8 @@ Nylon is a semi-crystalline polyamide. Printed nylon is strong and very tough, b
 
 | Property                                               | Value                                                                                                                                                        | Unit      | Source                          |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- | ------------------------------- |
-| Density (filament)                                     | 1010 (PA12) to 1140 (PA6) . 1120 (PA6/66)                                                                                                                    | kg/m^3    | [3], [4], [5], [9], [11], [12]  |
-| Density (printed part)                                 | 1115 (dry) to 1050 (conditioned), PA6/66                                                                                                                     | kg/m^3    | [1]                             |
+| Density (filament)                                     | 1 010 (PA12) to 1 140 (PA6) . 1 120 (PA6/66)                                                                                                                 | kg/m^3    | [3], [4], [5], [9], [11], [12]  |
+| Density (printed part)                                 | 1 115 (dry) to 1 050 (conditioned), PA6/66                                                                                                                   | kg/m^3    | [1]                             |
 | Glass transition temperature, dry                      | 40 to 50 (PA12), 45 to 50 (PA6), 49 (PA6/66), 60 to 66 (PA66)                                                                                                | degrees C | [1], [11], [13], [16]           |
 | Melting temperature                                    | 178 (PA12), 188 to 197 (PA6/66), 209 to 222 (PA6), 260 (PA66)                                                                                                | degrees C | [1], [8], [9], [10], [11], [12] |
 | Heat deflection temperature, 1.8 MPa                   | 45 (PA12) to 65 (PA6/66). 70 for a PA6/66 FR grade                                                                                                           | degrees C | [1], [5], [9], [11], [12]       |
@@ -28,20 +28,20 @@ Notes:
 
 ## 2. Elastic
 
-| Property                         | Bulk (moulded)                                                                        | Printed XY                           | Printed Z                            | Unit | Source                                                  |
-| -------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------ | ---- | ------------------------------------------------------- |
-| Young's modulus                  | 3000 (dry) / 1000 (cond.) PA6. 3000 / 1100 PA66. 1400 / 1100 PA12. 3500 / 1500 PA6/66 | 820 to 2983 (dry). 395 (conditioned) | 678 to 2122 (dry). 334 (conditioned) | MPa  | [1], [3], [9], [10], [11], [12], [15], [16], [18], [20] |
-| Poisson's ratio                  | 0.39 (PA66). No reliable data for PA6, PA12, PA6/66                                   | No reliable data                     | No reliable data                     | -    | [14]                                                    |
-| Shear modulus, in-plane G_xy     | No reliable data                                                                      | No reliable data                     | -                                    | MPa  | -                                                       |
-| Shear modulus, transverse G_xz   | No reliable data                                                                      | -                                    | No reliable data                     | MPa  | -                                                       |
-| Compressive modulus, 100% infill | No reliable data                                                                      | 772 to 836 (dry to saturated, PA6)   | No reliable data                     | MPa  | [19]                                                    |
+| Property                         | Bulk (moulded)                                                                                | Printed XY                            | Printed Z                             | Unit | Source                                                  |
+| -------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------- | ---- | ------------------------------------------------------- |
+| Young's modulus                  | 3 000 (dry) / 1 000 (cond.) PA6. 3 000 / 1 100 PA66. 1 400 / 1 100 PA12. 3 500 / 1 500 PA6/66 | 820 to 2 983 (dry). 395 (conditioned) | 678 to 2 122 (dry). 334 (conditioned) | MPa  | [1], [3], [9], [10], [11], [12], [15], [16], [18], [20] |
+| Poisson's ratio                  | 0.39 (PA66). No reliable data for PA6, PA12, PA6/66                                           | No reliable data                      | No reliable data                      | -    | [14]                                                    |
+| Shear modulus, in-plane G_xy     | No reliable data                                                                              | No reliable data                      | -                                     | MPa  | -                                                       |
+| Shear modulus, transverse G_xz   | No reliable data                                                                              | -                                     | No reliable data                      | MPa  | -                                                       |
+| Compressive modulus, 100% infill | No reliable data                                                                              | 772 to 836 (dry to saturated, PA6)    | No reliable data                      | MPa  | [19]                                                    |
 
 Notes:
 
-- Printed XY, dry: PA6/66 2419 [1], colorFabb PA neat 2983 [3], PA6 1500 to 1810 [20], Nylon 12 916 [16], Nylon 12 818 [15].
+- Printed XY, dry: PA6/66 2 419 [1], colorFabb PA neat 2 983 [3], PA6 1 500 to 1 810 [20], Nylon 12 916 [16], Nylon 12 818 [15].
 - Printed XY, conditioned: PA6/66 395 [1]. A PA6 part at 23 degrees C and 50% RH gives 966 MPa for the moulded reference material, which is 0.35 of the dry value [17].
-- Printed Z, dry: PA6/66 2122 [1], Nylon 12 678 [15]. Thus the ratio E_z / E_xy is 0.83 to 0.88.
-- colorFabb and Fiberlogy give low values (1400 to 1500 MPa) because their grades are soft, high-elongation nylons with a low crystallinity [3], [4].
+- Printed Z, dry: PA6/66 2 122 [1], Nylon 12 678 [15]. Thus the ratio E_z / E_xy is 0.83 to 0.88.
+- colorFabb and Fiberlogy give low values (1 400 to 1 500 MPa) because their grades are soft, high-elongation nylons with a low crystallinity [3], [4].
 - The transverse modulus of a printed nylon part is not much lower than the in-layer modulus. The layer bond is good when the filament is dry and the nozzle is hot. The strength in Z is much lower than the modulus in Z (see section 4).
 
 ## 3. Plastic
@@ -68,7 +68,7 @@ Notes:
 | Compressive strength            | No reliable data                                                                    | 69.2 (saturated) to 92.5 (dry), PA6, peak stress                                 | No reliable data                                       | MPa    | [19]                                              |
 | Compressive yield strength      | No reliable data                                                                    | 69.2 (saturated) to 77.2 (dry), PA6                                              | No reliable data                                       | MPa    | [19]                                              |
 | Flexural strength               | 110 (dry) / 35 (cond.) PA6                                                          | 17.7 (conditioned) to 77.0 (dry), PA6/66. 12.5 to 63 for other printed nylons    | 16 (PA6, on edge) to 40.2 (PA6/66, upright)            | MPa    | [1], [6], [9], [17], [18]                         |
-| Flexural modulus                | 2900 (dry) / 850 (cond.) PA6. 2900 PA66                                             | 445 (conditioned) to 2051 (dry), PA6/66. 394 (PA6), 1472 (PA12)                  | 2715 to 2149                                           | MPa    | [1], [9], [10], [17], [18]                        |
+| Flexural modulus                | 2 900 (dry) / 850 (cond.) PA6. 2 900 PA66                                           | 445 (conditioned) to 2 051 (dry), PA6/66. 394 (PA6), 1 472 (PA12)                | 2 715 to 2 149                                         | MPa    | [1], [9], [10], [17], [18]                        |
 | Shear strength (interlayer)     | No reliable data                                                                    | -                                                                                | 20 plus or minus 5 (PA11 with carbon fibre)            | MPa    | [6]                                               |
 | Impact strength, notched Charpy | 5 to <10 (dry) / 20 (cond.) PA6. 5 / 20 PA66. 7 (cond.) PA12                        | 5.6 (dry PA6/66), 5.20 (colorFabb PA neat), 12 (PA12)                            | 1.2 (dry PA6/66), 1.7 (Izod, dry PA6/66)               | kJ/m^2 | [1], [3], [4], [5], [9], [10], [11]               |
 | Elongation at break             | 20 (dry) / >50 (cond.) PA6                                                          | 8.5 to 35.4 (dry). 143.3 (conditioned)                                           | 0.8 (dry). 12.8 (conditioned)                          | %      | [1], [3], [9], [15], [16]                         |
@@ -111,8 +111,8 @@ Notes:
 
 | Parameter         | Value | Unit   | Basis                                                                                                 |
 | ----------------- | ----- | ------ | ----------------------------------------------------------------------------------------------------- |
-| density           | 1040  | kg/m^3 | Between PA12 (1010) and PA6 (1140) [4], [9]                                                           |
-| E_xy              | 1200  | MPa    | Lower half of the dry printed range, above the conditioned value [1], [15], [16], [20]                |
+| density           | 1 040 | kg/m^3 | Between PA12 (1 010) and PA6 (1 140) [4], [9]                                                         |
+| E_xy              | 1 200 | MPa    | Lower half of the dry printed range, above the conditioned value [1], [15], [16], [20]                |
 | E_z               | 950   | MPa    | Ratio E_z / E_xy = 0.79 [1], [15]                                                                     |
 | nu_xy             | 0.40  | -      | [14], [2]                                                                                             |
 | nu_z              | 0.40  | -      | [14], [2]                                                                                             |
@@ -124,7 +124,7 @@ Notes:
 | tensile_z         | 22    | MPa    | Between the dry 16.4 MPa and the Nylon 12 34.4 MPa [1], [15]                                          |
 | shear strength    | 13    | MPa    | Derived: yield_z / sqrt(3). The only measured interlayer value is 20 MPa for a carbon filled PA11 [6] |
 
-The values are conservative because they use the low half of the dry ranges, the Z direction controls the yield and the shear values, and the stiffness (1200 MPa) is close to a part that has absorbed some water at room conditions (395 MPa when fully conditioned, 2419 MPa when dry).
+The values are conservative because they use the low half of the dry ranges, the Z direction controls the yield and the shear values, and the stiffness (1 200 MPa) is close to a part that has absorbed some water at room conditions (395 MPa when fully conditioned, 2 419 MPa when dry).
 
 ## 7. Sources
 

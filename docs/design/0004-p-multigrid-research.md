@@ -14,7 +14,7 @@ Status: Done
 | Cycle             | Use a symmetric V-cycle. A W-cycle has a purpose only after the solver has more levels.                                                                                                |
 | Coarse solve      | Reuse block-Jacobi PCG with a small iteration limit. Use flexible outer CG. Test 5, 10, and 20 inner iterations.                                                                       |
 | Upgrade           | Add smoothed-aggregation AMG below TET4 when coarse PCG cost grows. Supply the six rigid-body modes as the initial near-null space. Apply \(Q_c\) to these modes and check their rank. |
-| Direct solve      | Use only after symbolic factorization proves that its peak memory is safe. Do not make it the default for 100,000 to 200,000 3D coarse DOFs.                                           |
+| Direct solve      | Use only after symbolic factorization proves that its peak memory is safe. Do not make it the default for 100 000 to 200 000 3D coarse DOFs.                                           |
 | Parallel design   | Use row-owned BSR SpMV, node-owned smoothing, and gather-based transfers. Use owner-computes-output or coloring for assembly.                                                          |
 | Precision         | Keep the outer matrix, residual, solution, dots, and updates in `f64`. Treat an `f32` preconditioner as an experiment, not as a guaranteed 2x gain.                                    |
 
@@ -37,7 +37,7 @@ Use these symbols to avoid confusion between interpolation and supports:
 - \(Q_f\): the block-diagonal fine support projector.
 - \(Q_c\): the block-diagonal coarse support projector.
 - \(T\): the constrained transfer used by multigrid.
-- \(N_f\): fine DOFs, between 10,000 and 1,000,000.
+- \(N_f\): fine DOFs, between 10 000 and 1 000 000.
 - \(N_c\): TET4 coarse DOFs, approximately \(N_f/8\) to \(N_f/6\).
 
 The target stopping tolerance is about \(10^{-5}\) relative residual. All performance tests must use the same residual definition and tolerance.
@@ -331,7 +331,7 @@ These data support a benchmark, not a promised iteration count.
 | Fixed coarse Jacobi or Chebyshev polynomial | Simple fixed linear apply. No inner Krylov method.                                             | May need many steps for an accurate coarse correction. Positivity still needs a safe spectrum and cycle. | Ordinary PCG is possible if the whole cycle is fixed linear SPD.                                         | Best alternative if flexible CG is not available.       |
 | Six-mode SA-AMG                             | Adds an algebraic hierarchy below TET4. Can make coarse correction much more scalable.         | More setup, memory, code, and sparse matrix products.                                                    | Ordinary PCG is possible with a fixed symmetric SPD hierarchy. Use FCG for adaptive or nonlinear cycles. | **Scaling upgrade.**                                    |
 | Geometric \(h\)-multigrid                   | Efficient when a nested mesh hierarchy already exists.                                         | No hierarchy is available in the unstructured source mesh.                                               | Depends on cycle.                                                                                        | Not used.                                               |
-| Sparse direct Cholesky                      | Fixed linear solve after factorization. Strong for small difficult problems and repeated RHSs. | Fill, setup, triangular solves, and memory can dominate at 100,000 to 200,000 3D DOFs.                   | Ordinary PCG is valid for a fixed exact SPD factorization.                                               | Optional only after a symbolic memory check.            |
+| Sparse direct Cholesky                      | Fixed linear solve after factorization. Strong for small difficult problems and repeated RHSs. | Fill, setup, triangular solves, and memory can dominate at 100 000 to 200 000 3D DOFs.                   | Ordinary PCG is valid for a fixed exact SPD factorization.                                               | Optional only after a symbolic memory check.            |
 
 The absence of a geometric hierarchy does not prevent p-multigrid or AMG. PETSc [`PCMG`](https://petsc.org/release/manualpages/PC/PCMG/) accepts supplied transfer operators. [`PCGAMG`](https://petsc.org/release/manualpages/PC/PCGAMG/) builds algebraic levels without geometric grids.
 
@@ -377,7 +377,7 @@ The minimal hierarchy steps are:
 
 AMGCL documents its aggregation and prolongator formula in [coarsening](https://amgcl.readthedocs.io/en/latest/components/coarsening.html). PETSc recommends block and near-null-space information for elasticity in [`PCGAMG`](https://petsc.org/release/manualpages/PC/PCGAMG/). MueLu describes tentative prolongation, smoothing, and Galerkin products in its [transfer tutorial](https://muelu.github.io/pages/muelu_factories_for_transfer_operators.html). hypre documents nodal and rigid-body options in [BoomerAMG](https://hypre.readthedocs.io/en/latest/solvers-boomeramg.html).
 
-A useful AMGCL elasticity example has 81,657 rows and reports the following results. These are native AMGCL results, not WASM predictions.
+A useful AMGCL elasticity example has 81 657 rows and reports the following results. These are native AMGCL results, not WASM predictions.
 
 | Setup                   | Iterations | Solve time | AMG memory |
 | ----------------------- | ---------: | ---------: | ---------: |
@@ -427,13 +427,13 @@ This is an engineering estimate, not a sourced measurement. Assume that BSR stor
 | Nodal strength, aggregation, and orphan repair           |                 400 to 700 |
 | Six-mode basis, local QR, rank handling, and propagation |                 300 to 600 |
 | Tentative and smoothed interpolation                     |                 250 to 450 |
-| Sparse transpose and Galerkin products                   |               700 to 1,200 |
+| Sparse transpose and Galerkin products                   |               700 to 1 200 |
 | Level storage, smoothers, V-cycle, and workspaces        |                 400 to 700 |
 | Bottom solver, limits, and diagnostics                   |                 300 to 600 |
-| **Core subtotal**                                        |         **2,350 to 4,250** |
-| Unit, rigid-mode, symmetry, and scaling tests            |             1,000 to 2,000 |
+| **Core subtotal**                                        |         **2 350 to 4 250** |
+| Unit, rigid-mode, symmetry, and scaling tests            |             1 000 to 2 000 |
 
-A maintainable first SA-AMG is therefore about **3,000 to 5,000 core lines plus 1,000 to 2,000 test lines**. Reliable existing sparse matrix products can remove about 700 to 1,200 lines.
+A maintainable first SA-AMG is therefore about **3 000 to 5 000 core lines plus 1 000 to 2 000 test lines**. Reliable existing sparse matrix products can remove about 700 to 1 200 lines.
 
 A research prototype can be smaller. It can omit MPI, adaptive null-space discovery, energy-minimizing interpolation, K-cycles, ILU, and aggressive coarsening. It must not omit rank-safe basis handling, orphan handling, Galerkin operators, fixed symmetric cycles for PCG, or complexity limits.
 
@@ -577,7 +577,7 @@ A mixed-precision block-Jacobi PCG study on large diffusion systems reports abou
 
 | Study                                                    | Reported result                                                                                                                                                               | Applicability                                                                                                                                                                                                                            |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Weber et al., dynamic co-rotational quadratic tetrahedra | Solve acceleration 1.72x on Bunny and 2.48x on Gargoyle. Gargoyle had 87,654 DOFs. Gargoyle took 7 MG cycles and the comparison solver took 135 CG iterations to \(10^{-3}\). | Closest element order and element type, but a different dynamic matrix, standalone MG, rediscretization, and an unidentified CG preconditioner. [Paper](https://diglib.eg.org/bitstreams/1ea2af2c-1aec-4569-9efe-1e86cd9b5f81/download). |
+| Weber et al., dynamic co-rotational quadratic tetrahedra | Solve acceleration 1.72x on Bunny and 2.48x on Gargoyle. Gargoyle had 87 654 DOFs. Gargoyle took 7 MG cycles and the comparison solver took 135 CG iterations to \(10^{-3}\). | Closest element order and element type, but a different dynamic matrix, standalone MG, rediscretization, and an unidentified CG preconditioner. [Paper](https://diglib.eg.org/bitstreams/1ea2af2c-1aec-4569-9efe-1e86cd9b5f81/download). |
 | Brown et al., \(Q_2\) hyperelasticity                    | 8 to 105 outer iterations in Table III, depending on coarse solver and element stretching.                                                                                    | Shows the value and sensitivity of the coarse solve. It is not a Jacobi baseline comparison. [Source](https://arxiv.org/html/2204.01722v3#S5.T3).                                                                                        |
 | AMGCL 3D elasticity tutorial                             | 197 iterations with nodal aggregation and 63 with six rigid modes. Solve time changed from 3.180 s to 1.196 s.                                                                | Supports the SA-AMG upgrade, not the first two-level speedup. [Source](https://amgcl.readthedocs.io/en/latest/tutorial/Nullspace.html).                                                                                                  |
 
@@ -623,7 +623,7 @@ Use the same fine matrix, support projectors, starting vector, and \(10^{-5}\) r
 | Coarse work      | Inner iterations and coarse SpMV count                                                                                         |
 | Robustness       | Good and distorted tetrahedra, near-incompressible material, Fixed and rotated Rests-on supports, straight and curved geometry |
 | Memory           | Hierarchy, eigenestimate, FCG history, and temporary assembly storage                                                          |
-| Scaling          | Representative sizes from 10,000 toward 1,000,000 DOFs                                                                         |
+| Scaling          | Representative sizes from 10 000 toward 1 000 000 DOFs                                                                         |
 
 Record outer iterations and total time. Do not tune only for fewer iterations.
 

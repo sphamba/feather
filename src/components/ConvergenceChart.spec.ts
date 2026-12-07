@@ -76,7 +76,7 @@ it('shows moved markers, titles, a summary and an accessible table', () => {
   const host = render([entry(3000, 30), entry(120000, 37, true)])
   const moved = host.querySelector<SVGCircleElement>('circle[data-moved="true"]')!
   expect(moved.getAttribute('fill')).toBe('var(--panel)')
-  expect(moved.querySelector('title')!.textContent).toContain('240,000 nodes')
+  expect(moved.querySelector('title')!.textContent).toContain('240\u202f000 nodes')
   expect(moved.querySelector('title')!.textContent).toContain('37 MPa')
   expect(host.querySelector('polyline')).not.toBeNull()
   expect(host.querySelector('svg')!.getAttribute('aria-label')).toContain(
@@ -88,8 +88,8 @@ it('shows moved markers, titles, a summary and an accessible table', () => {
   expect(host.querySelector('table')!.classList).toContain('sr-only')
   expect(host.querySelectorAll('tbody tr')).toHaveLength(2)
   expect(host.querySelector('thead')!.textContent).toContain('Elements')
-  expect(host.querySelector('tbody tr')!.children[0]!.textContent).toBe('3000')
-  expect(host.querySelector('tbody')!.textContent).toContain('240000')
+  expect(host.querySelector('tbody tr')!.children[0]!.textContent).toBe('3\u202f000')
+  expect(host.querySelector('tbody')!.textContent).toContain('240\u202f000')
   expect(host.querySelector('.verdict')!.textContent).toBe(
     'The weak point moved. Refine again to check the new point.',
   )

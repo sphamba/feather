@@ -6,7 +6,7 @@ ABS is an amorphous terpolymer of acrylonitrile, butadiene and styrene. It is to
 
 | Property                                               | Value                                                                                                                                                                                                                               | Unit      | Source                  |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------------------- |
-| Density (filament)                                     | 1040 to 1050                                                                                                                                                                                                                        | kg/m^3    | [1], [3], [4], [6], [7] |
+| Density (filament)                                     | 1 040 to 1 050                                                                                                                                                                                                                      | kg/m^3    | [1], [3], [4], [6], [7] |
 | Glass transition temperature                           | 96 (bulk grade) to 115 (printed)                                                                                                                                                                                                    | degrees C | [1], [2], [3], [18]     |
 | Melting temperature                                    | Not applicable. ABS is amorphous.                                                                                                                                                                                                   | degrees C | [1]                     |
 | Heat deflection temperature, 1.8 MPa                   | 78 (bulk) to 101 (printed)                                                                                                                                                                                                          | degrees C | [1], [2], [3], [4], [7] |
@@ -18,17 +18,17 @@ ABS is an amorphous terpolymer of acrylonitrile, butadiene and styrene. It is to
 
 ## 2. Elastic
 
-| Property                       | Bulk (moulded)   | Printed XY   | Printed Z    | Unit | Source                                  |
-| ------------------------------ | ---------------- | ------------ | ------------ | ---- | --------------------------------------- |
-| Young's modulus                | 2030 to 2800     | 1680 to 2470 | 1610 to 2130 | MPa  | [1], [3], [4], [5], [7], [8], [9], [24] |
-| Poisson's ratio                | 0.335            | 0.34 to 0.38 | 0.32 to 0.37 | -    | [8], [9]                                |
-| Shear modulus, in-plane G_xy   | 1680             | 740 to 770   | -            | MPa  | [8], [9]                                |
-| Shear modulus, transverse G_xz | No reliable data | -            | 770 to 917   | MPa  | [8], [11]                               |
+| Property                       | Bulk (moulded)   | Printed XY     | Printed Z      | Unit | Source                                  |
+| ------------------------------ | ---------------- | -------------- | -------------- | ---- | --------------------------------------- |
+| Young's modulus                | 2 030 to 2 800   | 1 680 to 2 470 | 1 610 to 2 130 | MPa  | [1], [3], [4], [5], [7], [8], [9], [24] |
+| Poisson's ratio                | 0.335            | 0.34 to 0.38   | 0.32 to 0.37   | -    | [8], [9]                                |
+| Shear modulus, in-plane G_xy   | 1 680            | 740 to 770     | -              | MPa  | [8], [9]                                |
+| Shear modulus, transverse G_xz | No reliable data | -              | 770 to 917     | MPa  | [8], [11]                               |
 
 Notes:
 
-- Printed XY values: Ultimaker 1682 MPa in the XY plane [5], Ultrafuse 1958 MPa [1], Cantrell et al. 1910 to 2050 MPa [9], Bambu ABS 2200 MPa (annealed) [7], ABS Pro 2330 MPa [3], Dev et al. 2470 MPa along the beads [8].
-- Printed Z values: Ultrafuse 1608 MPa [1], Ultimaker 1699 MPa [5], ABS Pro 1950 MPa [3], Bambu ABS 1960 MPa (annealed) [7], Dev et al. 2130 MPa across the beads [8].
+- Printed XY values: Ultimaker 1 682 MPa in the XY plane [5], Ultrafuse 1 958 MPa [1], Cantrell et al. 1 910 to 2 050 MPa [9], Bambu ABS 2 200 MPa (annealed) [7], ABS Pro 2 330 MPa [3], Dev et al. 2 470 MPa along the beads [8].
+- Printed Z values: Ultrafuse 1 608 MPa [1], Ultimaker 1 699 MPa [5], ABS Pro 1 950 MPa [3], Bambu ABS 1 960 MPa (annealed) [7], Dev et al. 2 130 MPa across the beads [8].
 - Poisson's ratio of printed ABS: Cantrell et al. found 0.36 to 0.38 in all six raster and build orientations, so the raster has no effect [9]. Dev et al. measured three directions on printed ABSplus: 0.34 in the layer plane, 0.32 across the layers, and 0.36 between the two in-plane directions [8].
 - Shear modulus, in-plane: Cantrell et al. measured 580 to 770 MPa with Iosipescu specimens. The flat build gives the highest value [9]. Dev et al. give 894 MPa from an RVE model [8].
 - Shear modulus, transverse: Cole et al. measured 770 MPa across the interlayer weld of a solid ABS block [11]. Dev et al. give 917 MPa from an RVE model [8].
@@ -51,15 +51,15 @@ Notes:
 
 ## 4. Strength and failure
 
-| Property                         | Bulk                                            | Printed XY   | Printed Z        | Unit   | Source                              |
-| -------------------------------- | ----------------------------------------------- | ------------ | ---------------- | ------ | ----------------------------------- |
-| Tensile strength                 | 44 (at yield) to 48.5                           | 30 to 38.7   | 19 to 31         | MPa    | [1], [3], [5], [7], [9], [14], [23] |
-| Compressive strength             | 41 (at 10% strain) to 76                        | 29.4 to 59.3 | 34.2 to 45.5     | MPa    | [6], [12]                           |
-| Flexural strength                | 65                                              | 56.6 to 70.5 | 21.5 to 41.2     | MPa    | [1], [3], [4], [5]                  |
-| Flexural modulus                 | No reliable data                                | 1830 to 2330 | 1590 to 2170     | MPa    | [1], [3], [5], [7]                  |
-| Shear strength (interlayer weld) | 33.2 to 34.7 (solid filament)                   | 19.9 to 34.4 | No reliable data | MPa    | [9], [11]                           |
-| Impact strength, notched         | 19 to 22 (Charpy and Izod, ISO 179 and ISO 180) | 10.5 to 21.5 | 2.8 to 7.4       | kJ/m^2 | [1], [3], [4], [5], [7]             |
-| Elongation at break              | 12 to 24                                        | 4.8 to 10.5  | 1.5 to 4.7       | %      | [1], [3], [4], [5], [7], [24]       |
+| Property                         | Bulk                                            | Printed XY     | Printed Z        | Unit   | Source                              |
+| -------------------------------- | ----------------------------------------------- | -------------- | ---------------- | ------ | ----------------------------------- |
+| Tensile strength                 | 44 (at yield) to 48.5                           | 30 to 38.7     | 19 to 31         | MPa    | [1], [3], [5], [7], [9], [14], [23] |
+| Compressive strength             | 41 (at 10% strain) to 76                        | 29.4 to 59.3   | 34.2 to 45.5     | MPa    | [6], [12]                           |
+| Flexural strength                | 65                                              | 56.6 to 70.5   | 21.5 to 41.2     | MPa    | [1], [3], [4], [5]                  |
+| Flexural modulus                 | No reliable data                                | 1 830 to 2 330 | 1 590 to 2 170   | MPa    | [1], [3], [5], [7]                  |
+| Shear strength (interlayer weld) | 33.2 to 34.7 (solid filament)                   | 19.9 to 34.4   | No reliable data | MPa    | [9], [11]                           |
+| Impact strength, notched         | 19 to 22 (Charpy and Izod, ISO 179 and ISO 180) | 10.5 to 21.5   | 2.8 to 7.4       | kJ/m^2 | [1], [3], [4], [5], [7]             |
+| Elongation at break              | 12 to 24                                        | 4.8 to 10.5    | 1.5 to 4.7       | %      | [1], [3], [4], [5], [7], [24]       |
 
 Failure:
 
@@ -75,8 +75,8 @@ Variation: The data sheets use different printers, nozzle temperatures (240 to 2
 | Property                           | Value                                                                                                                                                                                                                                             | Conditions                                                                      | Source           |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ---------------- |
 | Fatigue strength at 10^6 cycles    | No reliable data for printed ABS. No printed S-N curve in the literature reaches 10^6 cycles. Bulk moulded ABS is approximately 12 MPa at 10^6 cycles.                                                                                            | Tension fatigue, 30 Hz, staircase method, room temperature                      | [15], [18]       |
-| Longest life found                 | 17366 cycles at 45 to 50% of UTS (runout)                                                                                                                                                                                                         | R = 0.1, 0.25 Hz, triangular load, room temperature, +45/-45 raster, ASTM D7791 | [13]             |
-| Other points                       | 13628 cycles at 60% of UTS. 4593 cycles at 75%. 1155 cycles at 90%.                                                                                                                                                                               | Same as above                                                                   | [13]             |
+| Longest life found                 | 17 366 cycles at 45 to 50% of UTS (runout)                                                                                                                                                                                                        | R = 0.1, 0.25 Hz, triangular load, room temperature, +45/-45 raster, ASTM D7791 | [13]             |
+| Other points                       | 13 628 cycles at 60% of UTS. 4 593 cycles at 75%. 1 155 cycles at 90%.                                                                                                                                                                            | Same as above                                                                   | [13]             |
 | Rotating bending                   | Approximately 10^6 cycles at 7 MPa (value from the fit)                                                                                                                                                                                           | R = -1, 100 Hz, room temperature, 50% infill, 0.15 mm layers, no chamber        | [15]             |
 | Bulk reference                     | 13 to 15 MPa at 3x10^6 cycles                                                                                                                                                                                                                     | R = -1, extruded ABS rod                                                        | [15]             |
 | Basquin coefficients (sigma_f', b) | Bulk: 77.3 MPa, -0.119. Printed transverse: 187.4 MPa, -0.288. Printed longitudinal: 640.5 MPa, -0.430.                                                                                                                                           | sigma_a = sigma_f' N^b, R = -1, rotating bending                                | [15]             |
@@ -89,10 +89,10 @@ Variation: The data sheets use different printers, nozzle temperatures (240 to 2
 
 Notes:
 
-- Printed ABS is a low-cycle fatigue material. The data of Padzi et al. stop below 3x10^4 cycles: 26948 cycles at 40% of UTS, 2645 cycles at 60%, and 911 cycles at 80% [14].
+- Printed ABS is a low-cycle fatigue material. The data of Padzi et al. stop below 3x10^4 cycles: 26 948 cycles at 40% of UTS, 2 645 cycles at 60%, and 911 cycles at 80% [14].
 - The printed S-N curve is 5 to 8 times steeper than the curve of bulk ABS. Thus do not extrapolate the printed curve to 10^6 cycles [13], [15].
 - The Basquin strength coefficients of printed ABS in [15] are larger than its tensile strength. Treat them as curve-fit values only and not as strength values.
-- The fatigue life depends strongly on the temperature. At 50, 60 and 70 degrees C the mean life is 96545, 65312 and 31773 cycles [16]. Printed ABS softens near its glass transition, so keep the service temperature well below the heat deflection temperature.
+- The fatigue life depends strongly on the temperature. At 50, 60 and 70 degrees C the mean life is 96 545, 65 312 and 31 773 cycles [16]. Printed ABS softens near its glass transition, so keep the service temperature well below the heat deflection temperature.
 - The number of cycles at 10 Hz, 20 Hz and 30 Hz changes the slope of the S-N curve [17]. The frequency effect is probably caused by self-heating.
 - Fatigue cracks start at the voids and the weak bonds between the beads. The fracture surface follows the layer boundaries [13], [15].
 
@@ -100,9 +100,9 @@ Notes:
 
 | Parameter         | Value | Unit   | Basis                                                                                           |
 | ----------------- | ----- | ------ | ----------------------------------------------------------------------------------------------- |
-| density           | 1040  | kg/m^3 | [1], [3], [4], [6]                                                                              |
-| E_xy              | 1900  | MPa    | Low half of the data sheet range [1], [3], [5], [7]                                             |
-| E_z               | 1600  | MPa    | Low value of [1], [5]                                                                           |
+| density           | 1 040 | kg/m^3 | [1], [3], [4], [6]                                                                              |
+| E_xy              | 1 900 | MPa    | Low half of the data sheet range [1], [3], [5], [7]                                             |
+| E_z               | 1 600 | MPa    | Low value of [1], [5]                                                                           |
 | nu_xy             | 0.35  | -      | Between [8] and [9]                                                                             |
 | nu_z              | 0.32  | -      | Measured across the layers [8]                                                                  |
 | G_xz              | 600   | MPa    | Derived: E_z / (2 (1 + nu_z)). This is below the measured 770 MPa [11]                          |

@@ -139,7 +139,7 @@ At the apex, use the nodal limit `N_4 = 1` and `N_i = 0` for `i != 4`. Do not ev
 
 The Q8 order is four corners, then edges `0-1`, `1-2`, `2-3`, `3-0`. The TRI6 order is three corners, then edges `0-1`, `1-2`, `2-0`. Thus the base is the PENTA15 quad face. Each side is a TET10 triangle face.
 
-The scratch calculation `/tmp/pyramid_s2.py` evaluated the formulas at all nodes and at 1000 deterministic random interior points. It gave these maximum absolute errors.
+The scratch calculation `/tmp/pyramid_s2.py` evaluated the formulas at all nodes and at 1 000 deterministic random interior points. It gave these maximum absolute errors.
 
 | Check                                                | Maximum error |
 | ---------------------------------------------------- | ------------- |
@@ -238,13 +238,13 @@ If an operation fails a check, discard it. If the missing count does not decreas
 
 The default settings use the bounding-box diagonal divided by 4 for `h_global`, 3 walls at 0.4 mm and 20 percent infill. The resulting wall thickness is 1.2 mm. Every application asset meshes without error. Times come from one release test.
 
-| Asset            | Time (s) | Nodes | TET10 | PENTA15 | PYRA13 |
-| ---------------- | -------: | ----: | ----: | ------: | -----: |
-| `teardrop.stl`   |  113.465 |  1301 |   725 |       0 |      0 |
-| `bracket.stl`    |    5.269 | 36626 | 16699 |    2177 |    971 |
-| `cube_ascii.stl` |    0.024 |   343 |   149 |       0 |      0 |
-| `cylinder.stl`   |    0.148 |   533 |   233 |       0 |      0 |
-| `thin_plate.stl` |    0.482 |  6399 |  3952 |       0 |      0 |
-| `wedge.stl`      |    0.015 |   219 |    91 |       0 |      0 |
+| Asset            | Time (s) |  Nodes |  TET10 | PENTA15 | PYRA13 |
+| ---------------- | -------: | -----: | -----: | ------: | -----: |
+| `teardrop.stl`   |  113.465 |  1 301 |    725 |       0 |      0 |
+| `bracket.stl`    |    5.269 | 36 626 | 16 699 |   2 177 |    971 |
+| `cube_ascii.stl` |    0.024 |    343 |    149 |       0 |      0 |
+| `cylinder.stl`   |    0.148 |    533 |    233 |       0 |      0 |
+| `thin_plate.stl` |    0.482 |  6 399 |  3 952 |       0 |      0 |
+| `wedge.stl`      |    0.015 |    219 |     91 |       0 |      0 |
 
 At full collapse, the TET10 cells use the centroid material rule of `docs/design/0024-wall-prisms.md` section 2.2.

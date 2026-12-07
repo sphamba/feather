@@ -66,12 +66,12 @@ The Delaunay mesher of `docs/design/0002-mesh-delaunay.md` has stages with indep
 
 ## 5. Measurement
 
-- [x] A `bench` page or test that prints the time of each stage (surface, Delaunay, refine, TET10, assembly, PCG, post) with 1, 2, 4 and 8 threads, for the bracket and one large part (about 300,000 tets).
+- [x] A `bench` page or test that prints the time of each stage (surface, Delaunay, refine, TET10, assembly, PCG, post) with 1, 2, 4 and 8 threads, for the bracket and one large part (about 300 000 tets).
 - [x] The solve progress shows the core count ("Solving on 6 cores").
 - [ ] The advanced view shows the stage times.
 - [ ] Target: on a 4-core phone, 2× or more for the solve and 1.5× or more for the mesh. On an 8-core desktop, 4× or more for the solve.
 
-The ignored `release_dot_benchmark` test measures `pcg::dot` through `map_reduce`. It runs 24 dot products on two vectors of 8,000,000 values. The native release result is below. Run it with `cargo test --release --features threads release_dot_benchmark -- --ignored --nocapture`.
+The ignored `release_dot_benchmark` test measures `pcg::dot` through `map_reduce`. It runs 24 dot products on two vectors of 8 000 000 values. The native release result is below. Run it with `cargo test --release --features threads release_dot_benchmark -- --ignored --nocapture`.
 
 | Threads |      Time | Speedup |
 | ------: | --------: | ------: |
@@ -85,9 +85,9 @@ The ignored `release_thread_scaling_benchmark` tests in `bracket.rs` and `cantil
 | Case                               |          1 thread |         2 threads |         4 threads |         8 threads |
 | ---------------------------------- | ----------------: | ----------------: | ----------------: | ----------------: |
 | Bracket, 283 tets                  | 114.96 ms (1.00×) | 122.18 ms (0.94×) | 114.13 ms (1.01×) | 113.42 ms (1.01×) |
-| Cantilever `nz = 17`, 294,780 tets |  253.44 s (1.00×) |  221.69 s (1.14×) |  171.56 s (1.48×) |  139.19 s (1.82×) |
+| Cantilever `nz = 17`, 294 780 tets |  253.44 s (1.00×) |  221.69 s (1.14×) |  171.56 s (1.48×) |  139.19 s (1.82×) |
 
-The bracket is below every parallel threshold. The large case has 1,253,175 DOFs and takes 99 iterations at every thread count.
+The bracket is below every parallel threshold. The large case has 1 253 175 DOFs and takes 99 iterations at every thread count.
 
 The ignored `release_stage_timing_benchmark` test measures the large case at 1 and 8 threads. These stage times are seconds from one native release run with the timing wrappers active.
 
@@ -102,29 +102,29 @@ PCG mat-vec includes only the outer PCG product. Chebyshev and coarse solve excl
 
 The ignored `release_mesh_stage_benchmark` test measures the Delaunay mesher and TET10 conversion. Run it with `cargo test --release --features threads --test mesh release_mesh_stage_benchmark -- --ignored --nocapture --test-threads=1`.
 
-The large cube uses `h_global = diagonal / 67` and has 309,696 tets. Times are from one native release run, in milliseconds. Quality excludes smoothing. The total includes feature sampling and TET10. Before parallelization, the serial surface stage took 454.7 ms on the bracket and 2,987.5 ms on the large cube.
+The large cube uses `h_global = diagonal / 67` and has 309 696 tets. Times are from one native release run, in milliseconds. Quality excludes smoothing. The total includes feature sampling and TET10. Before parallelization, the serial surface stage took 454.7 ms on the bracket and 2 987.5 ms on the large cube.
 
 | Case       | Threads | Size/BVH | Surface | Insert | Recover |  Refine | Quality | Smooth | Separate | Checks | TET10 |   Total | Speedup |
 | ---------- | ------: | -------: | ------: | -----: | ------: | ------: | ------: | -----: | -------: | -----: | ----: | ------: | ------: |
-| Bracket    |       1 |    105.8 |   552.2 |   13.2 |     6.7 |    94.5 |    68.2 |  126.5 |     25.8 |    6.4 |  38.0 | 1,040.0 |   1.00× |
+| Bracket    |       1 |    105.8 |   552.2 |   13.2 |     6.7 |    94.5 |    68.2 |  126.5 |     25.8 |    6.4 |  38.0 | 1 040.0 |   1.00× |
 | Bracket    |       2 |    102.5 |   371.6 |   12.7 |     6.5 |    70.9 |    50.2 |   83.2 |     22.6 |    5.3 |  34.1 |   761.2 |   1.37× |
 | Bracket    |       4 |    101.3 |   169.9 |   13.3 |     6.4 |    55.3 |    35.6 |   51.0 |     20.5 |    4.6 |  30.8 |   490.0 |   2.12× |
 | Bracket    |       8 |    107.8 |   125.6 |   13.6 |     6.9 |    60.3 |    39.9 |   54.2 |     20.7 |    5.0 |  32.4 |   468.0 |   2.22× |
-| Large cube |       1 |      6.3 | 3,280.1 |   94.7 |    50.5 | 1,349.1 |   780.8 |   78.8 |    219.7 |  131.5 | 530.2 | 6,576.2 |   1.00× |
-| Large cube |       2 |      6.3 | 1,730.3 |   94.8 |    48.6 |   963.4 |   626.2 |   66.0 |    157.8 |  107.2 | 525.9 | 4,355.2 |   1.51× |
-| Large cube |       4 |      6.2 | 1,157.1 |   94.6 |    46.7 |   738.5 |   438.2 |   55.5 |    106.7 |   93.0 | 508.8 | 3,259.9 |   2.02× |
-| Large cube |       8 |      6.3 |   679.5 |   96.5 |    49.2 |   716.1 |   380.6 |   63.8 |     99.5 |   90.0 | 516.7 | 2,708.4 |   2.43× |
+| Large cube |       1 |      6.3 | 3 280.1 |   94.7 |    50.5 | 1 349.1 |   780.8 |   78.8 |    219.7 |  131.5 | 530.2 | 6 576.2 |   1.00× |
+| Large cube |       2 |      6.3 | 1 730.3 |   94.8 |    48.6 |   963.4 |   626.2 |   66.0 |    157.8 |  107.2 | 525.9 | 4 355.2 |   1.51× |
+| Large cube |       4 |      6.2 | 1 157.1 |   94.6 |    46.7 |   738.5 |   438.2 |   55.5 |    106.7 |   93.0 | 508.8 | 3 259.9 |   2.02× |
+| Large cube |       8 |      6.3 |   679.5 |   96.5 |    49.2 |   716.1 |   380.6 |   63.8 |     99.5 |   90.0 | 516.7 | 2 708.4 |   2.43× |
 
-Feature separation uses an incremental scan after the first full scan. Hash maps count the shared connectors and mesh edges. The first scan uses fixed chunks of 4096 tets. The complete candidate sort keeps the result independent of the thread count.
+Feature separation uses an incremental scan after the first full scan. Hash maps count the shared connectors and mesh edges. The first scan uses fixed chunks of 4 096 tets. The complete candidate sort keeps the result independent of the thread count.
 
 Times are from one native release run before the change and one after it, in milliseconds. Total time includes the other mesh stages and run-to-run variation.
 
 | Case       | Threads | Separate before | Separate after | Total before | Total after |
 | ---------- | ------: | --------------: | -------------: | -----------: | ----------: |
-| Bracket    |       1 |           842.9 |           17.2 |      1,993.1 |     1,175.6 |
-| Bracket    |       4 |           833.2 |           16.8 |      1,564.3 |       743.4 |
-| Large cube |       1 |           285.8 |          231.1 |     16,086.6 |    16,843.2 |
-| Large cube |       4 |           282.7 |          110.2 |     13,915.1 |    13,651.0 |
+| Bracket    |       1 |           842.9 |           17.2 |      1 993.1 |     1 175.6 |
+| Bracket    |       4 |           833.2 |           16.8 |      1 564.3 |       743.4 |
+| Large cube |       1 |           285.8 |          231.1 |     16 086.6 |    16 843.2 |
+| Large cube |       4 |           282.7 |          110.2 |     13 915.1 |    13 651.0 |
 
 On the 16-core host with 8 threads, the mesh is 2.22× faster on the bracket and 2.43× faster on the large cube. With 4 threads, the speedups are 2.12× and 2.02×. Delaunay insertion and recovery stay serial. Feature separation keeps serial bisections. The quality flips and smoothing are parallel and give the same mesh for each thread count. On the large cube with 8 threads, refinement, the surface stage and TET10 take most of the time.
 
@@ -132,19 +132,19 @@ The refinement rounds change the mesh. The table compares the serial queue (befo
 
 | Case       | Threads | Refine before | Refine after | Quality before | Quality after | Total before | Total after |
 | ---------- | ------: | ------------: | -----------: | -------------: | ------------: | -----------: | ----------: |
-| Bracket    |       1 |          60.2 |         98.1 |          141.2 |         117.1 |      1,085.9 |     1,113.4 |
+| Bracket    |       1 |          60.2 |         98.1 |          141.2 |         117.1 |      1 085.9 |     1 113.4 |
 | Bracket    |       8 |          60.4 |         55.1 |          150.2 |         115.7 |        570.8 |       520.1 |
-| Large cube |       1 |       1,029.4 |      1,402.3 |        2,436.9 |       1,906.8 |      7,988.4 |     7,843.7 |
-| Large cube |       8 |       1,045.0 |        702.4 |        2,430.7 |       1,772.2 |      5,111.7 |     4,101.0 |
+| Large cube |       1 |       1 029.4 |      1 402.3 |        2 436.9 |       1 906.8 |      7 988.4 |     7 843.7 |
+| Large cube |       8 |       1 045.0 |        702.4 |        2 430.7 |       1 772.2 |      5 111.7 |     4 101.0 |
 
 The parallel quality flips do not change the mesh. The bracket, the finer bracket and the large cube meshes have the same hash before and after the change. The table compares the quality stage (without smoothing) before and after the change, in milliseconds. With 1 thread, the stage is faster because it does not make a hash map of all the faces.
 
 | Case       | Threads | Quality before | Quality after | Total before | Total after |
 | ---------- | ------: | -------------: | ------------: | -----------: | ----------: |
-| Bracket    |       1 |          116.1 |          68.2 |      1,117.6 |     1,040.0 |
+| Bracket    |       1 |          116.1 |          68.2 |      1 117.6 |     1 040.0 |
 | Bracket    |       8 |          115.1 |          39.9 |        527.8 |       468.0 |
-| Large cube |       1 |        1,883.3 |         780.8 |      7,822.6 |     6,576.2 |
-| Large cube |       8 |        1,803.8 |         380.6 |      4,154.4 |     2,708.4 |
+| Large cube |       1 |        1 883.3 |         780.8 |      7 822.6 |     6 576.2 |
+| Large cube |       8 |        1 803.8 |         380.6 |      4 154.4 |     2 708.4 |
 
 In `app_assets_targets` with the `threads` feature, the bracket ratio is 1.95, 2.21, 2.39 and 2.50 with 1, 2, 4 and 8 threads. Before the change, the ratio was 1.90, 2.06, 2.23 and 2.26. The tet-only mesh is faster, but the layered mesh saves approximately the same time, thus the ratio increases. In the default build, the bracket ratio is 1.95.
 
@@ -152,14 +152,14 @@ The ignored measurement of the wall layer runs `layered_mesh` on the bracket wit
 
 | Case       | Threads | Change | Offset | Envelope | Split |    Core | Cells | Other |   Layer | Layered | Ratio |
 | ---------- | ------: | ------ | -----: | -------: | ----: | ------: | ----: | ----: | ------: | ------: | ----: |
-| Bracket    |       1 | Before |  104.2 |    311.2 |  43.7 |   381.8 |  96.4 | 217.3 | 1,154.6 |   2,034 |  1.96 |
-| Bracket    |       1 | After  |   18.0 |    320.7 |  44.1 |   384.6 |  98.1 | 205.8 | 1,082.2 |   1,975 |  1.90 |
-| Bracket    |       8 | Before |   78.3 |    326.4 |  45.5 |   389.0 |  93.2 | 224.7 | 1,157.1 |   1,416 |  2.80 |
-| Bracket    |       8 | After  |   12.1 |    102.3 |  42.6 |   390.0 |  65.4 | 215.4 |   839.2 |   1,148 |  2.14 |
-| Large cube |       1 | Before |  246.1 |    838.0 | 139.0 | 5,882.8 | 948.9 | 616.1 | 8,704.2 |  12,356 |  1.66 |
-| Large cube |       1 | After  |   83.8 |    815.6 | 137.7 | 5,978.2 | 975.8 | 612.0 | 8,636.8 |  12,353 |  1.63 |
-| Large cube |       8 | Before |  200.1 |    819.5 | 137.5 | 5,552.8 | 936.5 | 625.8 | 8,305.1 |   9,165 |  2.03 |
-| Large cube |       8 | After  |   76.3 |    284.5 | 124.2 | 5,652.4 | 604.7 | 613.5 | 7,389.7 |   8,260 |  1.83 |
+| Bracket    |       1 | Before |  104.2 |    311.2 |  43.7 |   381.8 |  96.4 | 217.3 | 1 154.6 |   2 034 |  1.96 |
+| Bracket    |       1 | After  |   18.0 |    320.7 |  44.1 |   384.6 |  98.1 | 205.8 | 1 082.2 |   1 975 |  1.90 |
+| Bracket    |       8 | Before |   78.3 |    326.4 |  45.5 |   389.0 |  93.2 | 224.7 | 1 157.1 |   1 416 |  2.80 |
+| Bracket    |       8 | After  |   12.1 |    102.3 |  42.6 |   390.0 |  65.4 | 215.4 |   839.2 |   1 148 |  2.14 |
+| Large cube |       1 | Before |  246.1 |    838.0 | 139.0 | 5 882.8 | 948.9 | 616.1 | 8 704.2 |  12 356 |  1.66 |
+| Large cube |       1 | After  |   83.8 |    815.6 | 137.7 | 5 978.2 | 975.8 | 612.0 | 8 636.8 |  12 353 |  1.63 |
+| Large cube |       8 | Before |  200.1 |    819.5 | 137.5 | 5 552.8 | 936.5 | 625.8 | 8 305.1 |   9 165 |  2.03 |
+| Large cube |       8 | After  |   76.3 |    284.5 | 124.2 | 5 652.4 | 604.7 | 613.5 | 7 389.7 |   8 260 |  1.83 |
 
 The layer mesh has the same hash before and after the change, and with each thread count. In `app_assets_targets` with the `threads` feature, the bracket ratio is 1.92, 2.01, 2.04 and 2.16 with 1, 2, 4 and 8 threads. Before the change, the ratio was 1.96, 2.09, 2.57 and 2.80. On the large cube, the core Delaunay mesh takes 76 % of the layer time with 8 threads.
 
@@ -174,7 +174,7 @@ The layer mesh has the same hash before and after the change, and with each thre
 
 ## 7. Tests
 
-- [x] `par.rs`: `map_reduce` gives the same sum bit for bit with 1 and 8 threads on 1,000,000 random values. `color_elements` gives colors with no shared node.
+- [x] `par.rs`: `map_reduce` gives the same sum bit for bit with 1 and 8 threads on 1 000 000 random values. `color_elements` gives colors with no shared node.
 - [x] Solver: the bracket displacement and stress with the `threads` feature and 4 threads are equal bit for bit to the serial result. The same for the contact case and the skin case.
 - [x] Mesher: the bracket mesh, a finer bracket mesh (`h_global = diagonal / 30`) and the bracket wall layer mesh with 1, 2, 4 and 8 threads are equal to the meshes with 1 thread (the same nodes and cells in the same order). The wall layer mesh also has the same wall flags, outer faces, locks, and wall and core volumes.
 - [x] Worker: without `crossOriginIsolated`, the worker loads `pkg` and the solve works. With a failed 1 GiB allocation, the worker tries 512 MiB, then `pkg`.

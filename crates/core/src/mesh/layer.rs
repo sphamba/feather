@@ -7,7 +7,7 @@ use super::size::SizeField;
 use super::surface::SurfaceMesh;
 use super::tet10::{det_j_samples, edge_key, middle_lock, midpoint};
 use super::{
-    IdMap, IdSet, Lock, Params, Point, boundary_triangles, delaunay_mesher, recover, refine,
+    IdMap, IdSet, Lock, Params, Point, boundary_triangles, delaunay_mesher, group, recover, refine,
     surface, volume,
 };
 use crate::fem::element::{det3, jacobian, tet10_det_j};
@@ -2837,8 +2837,9 @@ fn build_layer_attempt(
     );
     if rejected * 100 > edge_nodes.len() {
         warnings.push(format!(
-            "{rejected} of {} mid-edge nodes stayed straight. The wall surface can be inaccurate.",
-            edge_nodes.len()
+            "{} of {} mid-edge nodes stayed straight. The wall surface can be inaccurate.",
+            group(rejected),
+            group(edge_nodes.len())
         ));
     }
     let tet_volume = |tet: &[u32; 10]| {

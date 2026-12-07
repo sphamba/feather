@@ -486,7 +486,7 @@ Do a manual browser check after the unit tests.
 | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Material step, disclosure closed         | The buttons, selected note, Infill slider, disclosure summary and infill factor line are visible. The source, chart and fields are not visible |
 | Material step, disclosure open           | The source, full chart, line key, strength labels, yield label, solid filament hint and all nine fields are visible                            |
-| PLA preset                               | The model has the initial slope 2900 MPa, yields at 45 MPa, and continues with slope `2900 × 20 / 2920` MPa                                    |
+| PLA preset                               | The model has the initial slope 2 900 MPa, yields at 45 MPa, and continues with slope `2900 × 20 / 2920` MPa                                   |
 | Custom with `H = 0` below both strengths | The model is horizontal after yield and does not cross either strength line                                                                    |
 | Custom with yield above both strengths   | Both strength lines and the yield marker are in the plot                                                                                       |
 | 430 px sidebar and narrow mobile panel   | No horizontal chart or field overflow occurs. All disclosure controls remain available by keyboard                                             |

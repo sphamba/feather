@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::quality::{project_edge, project_face};
-use super::{Lock, Point, TetMesh, boundary_triangles};
+use super::{Lock, Point, TetMesh, boundary_triangles, group};
 use crate::fem::element::tet10_det_j;
 use crate::fem::quadrature::TET10_POINTS;
 use crate::geometry::Geometry;
@@ -211,8 +211,9 @@ pub fn tet10(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh) -> Tet10Mesh {
     let mut warnings = mesh.warnings.clone();
     if straight_count * 100 > boundary_middle.len() {
         warnings.push(format!(
-            "{straight_count} of {} boundary mid-edge nodes stayed straight. The curved surface can be inaccurate.",
-            boundary_middle.len()
+            "{} of {} boundary mid-edge nodes stayed straight. The curved surface can be inaccurate.",
+            group(straight_count),
+            group(boundary_middle.len())
         ));
     }
     Tet10Mesh {

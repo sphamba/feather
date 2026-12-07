@@ -122,7 +122,7 @@ it('leaves the fine mesh on curved surfaces off by default', async () => {
 it('labels tetrahedra, prisms and pyramids in the volume mesh', async () => {
   const { p, host } = mountSolveStep()
   p.volumeMesh = {
-    nodeCount: 20,
+    nodeCount: 12345,
     tetCount: 2,
     prismCount: 3,
     pyramidCount: 2,
@@ -130,7 +130,9 @@ it('labels tetrahedra, prisms and pyramids in the volume mesh', async () => {
   } as GeneratedMesh
   await nextTick()
 
-  expect(host.textContent).toContain('20 nodes, 2 tetrahedra, 3 prisms, 2 pyramids, 1 pass.')
+  expect(host.textContent).toContain(
+    '12\u202f345 nodes, 2 tetrahedra, 3 prisms, 2 pyramids, 1 pass.',
+  )
 })
 
 it('leaves run controls and active progress to StepActions but keeps error alerts', async () => {

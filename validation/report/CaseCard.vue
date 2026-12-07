@@ -1,10 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { fmt } from '@/stores/project'
+import { fmt, group } from '@/stores/project'
 import CaseSchematic from './CaseSchematic.vue'
 import ReportChart, { type ReportSeries } from './ReportChart.vue'
 import { CASES, label } from './cases'
-import { errorText, FAMILIES, rateText, slopeTriangle, type CaseResult } from './data'
+import {
+  errorText,
+  FAMILIES,
+  rateText,
+  slopeTriangle,
+  valueText as value,
+  type CaseResult,
+} from './data'
 
 const props = defineProps<{ item: CaseResult; exact: number }>()
 const text = computed(() => CASES[props.item.id])
@@ -16,7 +23,6 @@ const families = computed(() =>
 )
 const withLevels = computed(() => families.value.filter((family) => family.levels.length))
 const notes = computed(() => families.value.filter((family) => family.note))
-const value = (number: number) => Number(number.toPrecision(6)).toString()
 
 const convergence = computed(() =>
   props.item.quantities.map((quantity) => {
@@ -222,7 +228,7 @@ const response = computed(() => {
                 <td>{{ level.n }}</td>
                 <td>{{ fmt(level.dofs) }}</td>
                 <td>{{ fmt(level.cells) }}</td>
-                <td>{{ level.solve_time.toFixed(2) }}</td>
+                <td>{{ group(level.solve_time.toFixed(2)) }}</td>
                 <td>{{ fmt(level.pcg_iterations) }}</td>
                 <td>{{ fmt(level.newton_iterations) }}</td>
                 <td>{{ fmt(level.load_steps) }}</td>

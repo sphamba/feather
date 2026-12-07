@@ -87,16 +87,16 @@ Ceiling: operations 1 and 2 do not check for self-intersections. Upgrade: a BVH 
 - [x] Cube with one rounded edge of radius `0.05 d` (wider than `s`): the fillet stays.
 - [x] Cube with a tangent chamfer strip and a fillet on one edge (a chain): one sharp edge.
 - [x] Cube corner with three rounded edges and a spherical corner: one vertex at the sharp corner.
-- [x] Cylinder (4000 segments) with a thin chamfer at the top, `size = 0.01`, in release: the time is less than 2 s. Each collapse uses only the triangles near its vertices, so the time does not increase with the triangle count of the part.
+- [x] Cylinder (4 000 segments) with a thin chamfer at the top, `size = 0.01`, in release: the time is less than 2 s. Each collapse uses only the triangles near its vertices, so the time does not increase with the triangle count of the part.
 
 The simplified bracket results are closed and manifold. Their volume changes are less than 1 %.
 
-| Size | Feature edges | Vertices | Tets     | Minimum angle | Minimum area |
-| ---- | ------------- | -------- | -------- | ------------- | ------------ |
-| Off  | 41            | 20       | 10036    | 0.065822°     | 0.958450 mm² |
-| 0.01 | 41            | 20       | 10036    | 0.065822°     | 0.958450 mm² |
-| 0.03 | 41            | 20       | 10036    | 0.065822°     | 0.958450 mm² |
-| 0.1  | 30            | 20       | 0, error | 0.065822°     | 0.958450 mm² |
+| Size | Feature edges | Vertices | Tets     | Minimum angle | Minimum area  |
+| ---- | ------------- | -------- | -------- | ------------- | ------------- |
+| Off  | 41            | 20       | 10 036   | 0.065 822°    | 0.958 450 mm² |
+| 0.01 | 41            | 20       | 10 036   | 0.065 822°    | 0.958 450 mm² |
+| 0.03 | 41            | 20       | 10 036   | 0.065 822°    | 0.958 450 mm² |
+| 0.1  | 30            | 20       | 0, error | 0.065 822°    | 0.958 450 mm² |
 
 At size 0.1, the mesh has no elements and meshing returns an error, so use a smaller simplification size. The minimum angle is already present before simplification.
 

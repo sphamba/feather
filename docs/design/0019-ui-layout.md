@@ -1111,7 +1111,7 @@ Add manual checks for behavior that jsdom does not measure.
 
 | View                    | Check                                                                                                                  |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| 1440 x 900              | Sidebar is 430 px. Viewer is 100dvh. Only step content scrolls. Sticky actions stay visible with a long Supports panel |
+| 1 440 x 900             | Sidebar is 430 px. Viewer is 100dvh. Only step content scrolls. Sticky actions stay visible with a long Supports panel |
 | 960 x 720               | Desktop layout still applies                                                                                           |
 | 959 x 720               | Full-height viewer, floating logo, and closed peek apply                                                               |
 | 390 x 844               | Drawer follows a touch drag. Open height is about 85 percent. Model fit stays above the 88 px peek                     |
@@ -1463,7 +1463,7 @@ Use a real Chromium browser for visual checks. Stub `ViewPort.vue` in the browse
 
 | View                    | Check                                                                                                                                                        |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1440 x 900 desktop      | The sidebar is 430 px. Every connector passes through its adjacent circle centres. Done circles are filled, and the current circle has an accent ring        |
+| 1 440 x 900 desktop     | The sidebar is 430 px. Every connector passes through its adjacent circle centres. Done circles are filled, and the current circle has an accent ring        |
 | 390 x 844 folded mobile | The handle and one timeline are visible. No action button is visible. The peek and `--viewer-bottom-inset` are 134 px. The connector is aligned              |
 | 390 x 844 open mobile   | The same timeline and full actions are visible. Only one timeline exists. A reachable step can be used with Enter and Space, and keeps `aria-current="step"` |
 | Running folded mobile   | A 3 px progress bar is below the timeline. Solve and buckling use their correct accessible labels. There are no action buttons                               |
@@ -1885,7 +1885,7 @@ Use headless Chromium. Stub the main viewer and the `Viewer` class imported by `
 
 | File                              | View                                                       |
 | --------------------------------- | ---------------------------------------------------------- |
-| `/tmp/feather-up-desktop.png`     | 1440 x 900 desktop                                         |
+| `/tmp/feather-up-desktop.png`     | 1 440 x 900 desktop                                        |
 | `/tmp/feather-up-mobile-peek.png` | 390 x 844 folded drawer                                    |
 | `/tmp/feather-up-mobile-full.png` | 390 x 844 open drawer                                      |
 | `/tmp/feather-up-material.png`    | Material step with the plate view and the new turn control |

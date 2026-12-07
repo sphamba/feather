@@ -19,7 +19,7 @@ Each fix wave (F1 to F11) can fail the targets alone. The combined wave C1 must 
 | Example    | Size (mm)      | Mesh time | Layered time | Wall error | Prisms | Pyramids |
 | ---------- | -------------- | --------- | ------------ | ---------- | ------ | -------- |
 | teardrop   | 50 × 65 × 25   | 0.072 s   | 115 s        | 83.09 %    | 0      | 0        |
-| bracket    | 150 × 20 × 150 | 1.528 s   | 5.4 s        | 6.83 %     | 2177   | 971      |
+| bracket    | 150 × 20 × 150 | 1.528 s   | 5.4 s        | 6.83 %     | 2 177  | 971      |
 | cube       | 20 × 20 × 20   | 0.012 s   | 0.04 s       | 0.14 %     | 126    | 0        |
 | cylinder   | 20 × 20 × 10   | 0.077 s   | 0.10 s       | 0.34 %     | 190    | 0        |
 | thin_plate | 20 × 20 × 1    | 0.138 s   | 0.49 s       | 0.10 %     | 0      | 0        |
@@ -66,7 +66,7 @@ Release build, minimum time of the interleaved runs, three runs of `app_assets_t
 | Example    | Mesh time | Layered time | Ratio (3 runs)      | Wall error | Prisms | Pyramids |
 | ---------- | --------- | ------------ | ------------------- | ---------- | ------ | -------- |
 | teardrop   | 0.059 s   | 0.101 s      | 1.719, 1.718, 1.713 | 0.22 %     | 346    | 0        |
-| bracket    | 1.16 s    | 2.16-2.18 s  | 1.871, 1.877, 1.867 | 4.62 %     | 2649   | 1007     |
+| bracket    | 1.16 s    | 2.16-2.18 s  | 1.871, 1.877, 1.867 | 4.62 %     | 2 649  | 1 007    |
 | cube       | 0.011 s   | 0.021 s      | 1.899, 1.892, 1.890 | 0.14 %     | 126    | 0        |
 | cylinder   | 0.068 s   | 0.089 s      | 1.324, 1.324, 1.320 | 0.33 %     | 240    | 0        |
 | thin_plate | 0.122 s   | 0.133 s      | 1.093, 1.094, 1.102 | 0.10 %     | 0      | 0        |

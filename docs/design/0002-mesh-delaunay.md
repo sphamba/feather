@@ -74,7 +74,7 @@ Measured (release build, default parameters):
 | -------- | ----: | --------: | ------------: | ------------------: | -----------: | -----: |
 | Cube     |    56 |       108 |         35.7° |                   0 |          0 % | 0.02 s |
 | Cylinder |    73 |       142 |         21.3° |                   0 |       1.45 % | 0.10 s |
-| Bracket  | 1,844 |     3,704 |         20.5° |                   0 |       0.07 % | 0.45 s |
+| Bracket  | 1 844 |     3 704 |         20.5° |                   0 |       0.07 % | 0.45 s |
 
 - [x] Bracket time: the projection searches all the triangles of the face. Use one BVH for each face. Target: less than 1 s.
 - [x] Bracket angles: find the cause of the 62 triangles below 20°, and remove the ones that are not at acute features.
@@ -89,7 +89,7 @@ Measured (release build, default parameters):
 - [x] Keep the insertion function public. Stages 5 and 7 insert points one by one into the same structure.
 - [x] Delete the tets that are marked as removed only at the end (or reuse their slots).
 
-Target: 100,000 random points in less than 1 s in a release build. Measured: 0.67 s.
+Target: 100 000 random points in less than 1 s in a release build. Measured: 0.67 s.
 
 Limit: the enclosing tetrahedron is finite. Its nodes can enter the circumsphere of a very flat hull tet, and that tet is then missing from the output. Symbolic infinite nodes are the upgrade path. Boundary recovery (stage 5) repairs the missing surface faces.
 
@@ -109,9 +109,9 @@ Measured (release build, default parameters):
 
 | Part     | Edge Steiner points | Face Steiner points | Tetrahedra | Recovery time |
 | -------- | ------------------: | ------------------: | ---------: | ------------: |
-| Cube     |                   0 |                   0 |        121 |     0.00066 s |
-| Cylinder |                   0 |                   0 |        150 |     0.00075 s |
-| Bracket  |                 133 |                   2 |      6,000 |      0.0527 s |
+| Cube     |                   0 |                   0 |        121 |    0.000 66 s |
+| Cylinder |                   0 |                   0 |        150 |    0.000 75 s |
+| Bracket  |                 133 |                   2 |      6 000 |     0.052 7 s |
 
 The bracket surface took 37.9 s. This time is not in the recovery time.
 
@@ -123,17 +123,17 @@ Delaunay refinement (Shewchuk, 1998) with the size field.
 - [x] Use a priority queue on the bad tets, the largest first.
 - [x] For each bad tet, compute its circumcenter. If the circumcenter is in the diametral sphere of a surface triangle (it encroaches the triangle), do not insert it. Split the surface triangle as in stage 5 step 2 instead. Else insert the circumcenter.
 - [x] Keep the surface triangles as constraints: the cavity of a new point must not go across a surface triangle.
-- [x] Stop at `max_refine_points` (default 1,000,000 / 5 nodes) and show a warning.
+- [x] Stop at `max_refine_points` (default 1 000 000 / 5 nodes) and show a warning.
 - [x] The first mesh must be coarse. `h_global` is the bounding-box diagonal divided by 4 when it is not positive. `SizeField` uses the minimum of the global size, twice the local thickness, a curvature limit, and the result-driven size when present. The local thickness at an STL vertex is the distance along the inward vertex normal to the opposite surface. If the normal of an adjacent face is almost perpendicular to the vertex normal (a concave corner), the local thickness is the smallest distance along the inward normals of the vertex and of its adjacent faces. These rays do not count a hit on a face at the vertex, or a hit on a face that is almost parallel to the ray (`RAY_GRAZE`). It limits the size gradient with ratio `g`. Each body has its own grid, so a body does not change the size of another body across a gap. The gap between two walls does not change the size of the tetrahedral mesh. The surface remesh puts a node opposite each face node across a gap narrower than the size, and then flips the edges to Delaunay. Thus both walls get matching triangles, and boundary recovery does not split them. Each body gets its own Delaunay mesh. If boundary recovery fails, the tetrahedral mesh limits the size to the gap and meshes the surface again one time. The wall layer mesh limits the size next to a gap `g`, because boundary recovery cannot split the frozen inner wall surface. The limit is `sqrt(d (d + g))`, where `d = max(w - t, w/2)` is the distance from the gap face to the inner wall surface across the solid of thickness `w`. A sphere through a face and its matched face across the gap then stays out of the inner wall surface. Thus the slot faces of a thick part keep the size of the other faces. A gap narrower than the smallest size is an error.
 - [x] The `follow_curvature` option ("Fine mesh on curved surfaces" in the Volume mesh field, off by default) sets the curvature limit. "Refine simulation" uses the same option. When the option is on, the limit is the curvature radius times `k_curv`, and feature sampling uses `delaunay_theta_max`. When the option is off, one chord sag budget ε·V applies, with V the part volume and ε = 1 %. A segment of length h on a curve of radius R has a sag of about h² / (8·R). Triangles with a similar curvature radius (at most a factor of 2) make a region, and the full sag of a region is R·(1 - cos(φ/2)) over its turn φ. The size field finds the sag limit δ so that Σ A_i·min(full sag_i, δ) = ε·V, with A_i the triangle areas. A triangle with a full sag of at most δ gets no limit. Each other triangle gets the limit sqrt(8·R·δ), but not less than R·`k_curv`. Thus the mesh is never finer than with the option on. Thus flat faces use no budget, a small fillet uses only its small full sag and stays coarse, and a large curved face keeps its shape. The total volume error is at most about ε·V. The wall layer mesh uses the same option. With the option off, its sag on curved regions is at most t/8, with t the wall thickness, so the size there is at most the wall size sqrt(R·t). A triangle with no limit also has no curvature radius for the wall size rule of the layer. Thus a small fillet stays coarse, and the wall on a hole does not change size abruptly at the flat faces next to it.
 
 Measured (release build, default parameters):
 
-| Part     | Interior points | Surface points | Tetrahedra | Within 1.5 h | Minimum dihedral | Maximum dihedral |      Time |
-| -------- | --------------: | -------------: | ---------: | -----------: | ---------------: | ---------------: | --------: |
-| Cube     |               1 |              0 |        125 |      100.00% |           4.883° |         172.078° | 0.00046 s |
-| Cylinder |               1 |              0 |        161 |      100.00% |           0.130° |         179.746° | 0.00047 s |
-| Bracket  |             732 |              1 |     10,581 |       99.98% |           0.312° |         179.370° |   0.274 s |
+| Part     | Interior points | Surface points | Tetrahedra | Within 1.5 h | Minimum dihedral | Maximum dihedral |       Time |
+| -------- | --------------: | -------------: | ---------: | -----------: | ---------------: | ---------------: | ---------: |
+| Cube     |               1 |              0 |        125 |      100.00% |           4.883° |         172.078° | 0.000 46 s |
+| Cylinder |               1 |              0 |        161 |      100.00% |           0.130° |         179.746° | 0.000 47 s |
+| Bracket  |             732 |              1 |     10 581 |       99.98% |           0.312° |         179.370° |    0.274 s |
 
 Each boundary triangle is an outward face of exactly one tet. The volume error is at most 2.5e-15. Every tet with four `Free` nodes has a radius-edge ratio of at most `B`.
 
@@ -185,7 +185,7 @@ Limit: budget exhaustion or lack of valid progress can leave violations. When a 
 | `remesh_rounds`      | 5       | Rounds of split, collapse, flip and smoothing                       |
 | `b`                  | 2       | Maximum radius-edge ratio in stage 7                                |
 | `max_steiner_factor` | 4       | Surface-node multiplier for the recovery Steiner-point limit        |
-| `max_refine_points`  | 200,000 | Insertion budget for refinement and post-quality feature separation |
+| `max_refine_points`  | 200 000 | Insertion budget for refinement and post-quality feature separation |
 
 ## 12. Tests
 
@@ -204,13 +204,13 @@ Release build, default parameters:
 
 | Part     | Nodes |  Tets | Minimum dihedral | Maximum dihedral | Volume error | Warnings                   |      Time |
 | -------- | ----: | ----: | ---------------: | ---------------: | -----------: | -------------------------- | --------: |
-| Cube     |    57 |   125 |           19.15° |          152.16° |      0.0000% | None                       |  23.65 ms |
-| Cylinder |    95 |   200 |            5.28° |          169.95° |      0.9500% | None                       | 125.94 ms |
-| Bracket  | 2,614 | 9,612 |           11.51° |          168.36° |      0.0694% | One winding-number warning | 932.92 ms |
+| Cube     |    57 |   125 |           19.15° |          152.16° |     0.000 0% | None                       |  23.65 ms |
+| Cylinder |    95 |   200 |            5.28° |          169.95° |     0.950 0% | None                       | 125.94 ms |
+| Bracket  | 2 614 | 9 612 |           11.51° |          168.36° |     0.069 4% | One winding-number warning | 932.92 ms |
 
 Bracket stage times: size field 33.333 ms, feature nodes 0.208 ms, surface remeshing 569.904 ms, boundary recovery 31.655 ms, refinement 95.928 ms, quality 190.375 ms, tags and checks 9.281 ms.
 
-The explicit `delaunay_theta_max = 24°` setting gives a cylinder volume error of 0.9500%, which meets the 1 % limit.
+The explicit `delaunay_theta_max = 24°` setting gives a cylinder volume error of 0.950 0%, which meets the 1 % limit.
 
 ## 13. Waves
 

@@ -50,8 +50,24 @@ pub(crate) type IdMap<K, V> =
     std::collections::HashMap<K, V, std::hash::BuildHasherDefault<IdHasher>>;
 pub(crate) type IdSet<K> = std::collections::HashSet<K, std::hash::BuildHasherDefault<IdHasher>>;
 
+/// Groups the digits in threes with U+202F when the count has 4 digits or more.
+pub(crate) fn group(n: usize) -> String {
+    let digits = n.to_string();
+    if digits.len() < 4 {
+        return digits;
+    }
+    let mut text = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            text.push('\u{202f}');
+        }
+        text.push(digit);
+    }
+    text
+}
+
 pub(crate) fn plural(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+    format!("{} {word}{}", group(n), if n == 1 { "" } else { "s" })
 }
 
 /// Geometric entity that a node must stay on. Ids index `Geometry::vertices`, `edges` and `faces`.
@@ -185,4 +201,17 @@ pub fn mesh(
     progress: &mut dyn FnMut(&str, u32),
 ) -> Result<TetMesh, FeatureError> {
     delaunay_mesher::mesh(geometry, params, results, progress)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn groups_counts_from_four_digits() {
+        let texts = [0, 999, 1234, 1_234_567].map(super::group);
+        assert_eq!(
+            texts,
+            ["0", "999", "1\u{202f}234", "1\u{202f}234\u{202f}567"]
+        );
+        assert_eq!(super::plural(12345, "node"), "12\u{202f}345 nodes");
+    }
 }

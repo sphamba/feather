@@ -1,3 +1,5 @@
+import { group } from '@/stores/project'
+
 export interface Level {
   n: number
   h: number
@@ -56,6 +58,7 @@ export const physicsName = (physics: string) =>
   PHYSICS.find(([id]) => id === physics)?.[1] ?? physics
 export const tabOf = (physics: string) => physics.replace('_', '-')
 
+export const valueText = (value: number) => group(String(Number(value.toPrecision(6))))
 export const errorText = (error: number | null, exact: number) =>
   error === null ? 'Not run' : error < exact ? 'Exact' : error.toExponential(1)
 export const rateText = (rate: number | null | undefined) =>

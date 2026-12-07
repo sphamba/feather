@@ -6,7 +6,7 @@ use robust::{Coord, orient2d};
 
 use super::delaunay::Delaunay;
 use super::surface::SurfaceMesh;
-use super::{IdMap, IdSet, Lock, Point, plural, volume};
+use super::{IdMap, IdSet, Lock, Point, group, plural, volume};
 use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, edge_triangles, sub};
 
@@ -805,7 +805,7 @@ fn recover_with_insertion_hook_enclosure(
         .count();
     if missing_edges > 0 || missing_faces > 0 {
         let reason = if edge_steiner + face_steiner >= max_steiner {
-            format!("the Steiner point limit ({max_steiner})")
+            format!("the Steiner point limit ({})", group(max_steiner))
         } else {
             "no further valid split".to_owned()
         };
@@ -890,7 +890,8 @@ fn recover_with_insertion_hook_enclosure(
         .count();
     if bad > 0 {
         recovered.warnings.push(format!(
-            "{bad} final boundary triangles do not have exactly one inside tetrahedron."
+            "{} final boundary triangles do not have exactly one inside tetrahedron.",
+            group(bad)
         ));
     }
     add_winding_warning(&mut recovered, geometry, bvh);

@@ -112,8 +112,8 @@ const chart = computed(() => ({
       </thead>
       <tbody>
         <tr v-for="(entry, index) in entries" :key="index">
-          <td>{{ entry.elements }}</td>
-          <td>{{ entry.nodes }}</td>
+          <td>{{ fmt(entry.elements) }}</td>
+          <td>{{ fmt(entry.nodes) }}</td>
           <td>{{ fmt(entry.stress) }}</td>
           <td>{{ fmt(entry.safetyFactor) }}</td>
           <td>{{ entry.moved ? 'Yes' : 'No' }}</td>

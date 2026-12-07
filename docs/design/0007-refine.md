@@ -67,11 +67,11 @@ The mesher already accepts `results: Option<&dyn Fn(Point) -> f64>`, which `Size
 
 R1 release results with the common thickness term:
 
-| Case                        |  Corner nodes | Node ratio | Measurements                                                                                                  |
-| --------------------------- | ------------: | ---------: | ------------------------------------------------------------------------------------------------------------- |
-| Cantilever first refinement |   480 to 1160 |     2.4167 | Tip 0.126814560 to 0.127105767 mm. Timoshenko error 1.5606 % to 1.3345 %. Largest indicator at x = 2.5482 mm. |
-| Bracket first refinement    |  2714 to 6577 |     2.4234 | Mean `h_e` 3.781868 to 2.547863 mm. Mean `h_e` near the initial maximum stress 3.098832 to 1.465832 mm.       |
-| Bracket second refinement   | 6577 to 16457 |     2.5022 | Maximum von Mises 2.178331, 2.473083, 2.425151 MPa. Changes 0.294752 and 0.047931 MPa.                        |
+| Case                        |    Corner nodes | Node ratio | Measurements                                                                                                         |
+| --------------------------- | --------------: | ---------: | -------------------------------------------------------------------------------------------------------------------- |
+| Cantilever first refinement |    480 to 1 160 |    2.416 7 | Tip 0.126 814 560 to 0.127 105 767 mm. Timoshenko error 1.560 6 % to 1.334 5 %. Largest indicator at x = 2.548 2 mm. |
+| Bracket first refinement    |  2 714 to 6 577 |    2.423 4 | Mean `h_e` 3.781 868 to 2.547 863 mm. Mean `h_e` near the initial maximum stress 3.098 832 to 1.465 832 mm.          |
+| Bracket second refinement   | 6 577 to 16 457 |    2.502 2 | Maximum von Mises 2.178 331, 2.473 083, 2.425 151 MPa. Changes 0.294 752 and 0.047 931 MPa.                          |
 
 ## 6. Waves
 

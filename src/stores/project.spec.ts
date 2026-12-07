@@ -10,6 +10,8 @@ import { faceAreas, meanNormal, toMesh, type GeneratedMesh, type PartMesh } from
 import {
   FILAMENTS,
   findWeakPoints,
+  fmt,
+  group,
   loadArrows,
   loadResultant,
   meshConstraints,
@@ -26,6 +28,31 @@ import {
   type SupportTarget,
 } from './project'
 import { regionSamples } from '@/viewer/load-region'
+
+it('groups digits in threes with a narrow no-break space from 4 digits on each side', () => {
+  const cases = {
+    '999': '999',
+    '1234': '1\u202f234',
+    '12345.6': '12\u202f345.6',
+    '-12345': '-12\u202f345',
+    '0.1234': '0.123\u202f4',
+    '0.12345': '0.123\u202f45',
+    '1234.5678': '1\u202f234.567\u202f8',
+    '0': '0',
+    '1e-7': '1e-7',
+    '1.2345e-7': '1.234\u202f5e-7',
+  }
+  for (const [text, grouped] of Object.entries(cases)) expect(group(text)).toBe(grouped)
+})
+
+it('formats numbers with one decimal and no comma', () => {
+  expect([1234567.89, 999.94, -12345, 0.04].map(fmt)).toEqual([
+    '1\u202f234\u202f567.9',
+    '999.9',
+    '-12\u202f345',
+    '0',
+  ])
+})
 
 const core = vi.hoisted(() => ({
   loadStl: vi.fn<(bytes: Uint8Array) => Promise<PartMesh>>(),

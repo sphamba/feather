@@ -9,7 +9,7 @@ import {
   type Rotation,
   type Vector3,
 } from '@/orientation'
-import { UNITS, type Load, type Support, type Unit } from '@/stores/project'
+import { fmt, UNITS, type Load, type Support, type Unit } from '@/stores/project'
 import { Camera, tweenView, viewOf, type View } from './camera'
 import {
   resultColorMap,
@@ -731,7 +731,7 @@ export class Viewer {
     context.fillStyle = 'white'
     context.font = '600 48px sans-serif'
     context.textBaseline = 'middle'
-    context.fillText(`${sizeMm / 10} × ${sizeMm / 10} cm`, 12, 48)
+    context.fillText(`${fmt(sizeMm / 10)} × ${fmt(sizeMm / 10)} cm`, 12, 48)
     this.plateLabel = gl.createTexture()
     gl.bindTexture(GL.TEXTURE_2D, this.plateLabel)
     gl.texParameteri(GL.TEXTURE_2D, GL.TEXTURE_MIN_FILTER, GL.LINEAR)

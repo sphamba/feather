@@ -145,7 +145,7 @@ it('shows all fields with units, ranges and the Plasticity hint', () => {
   expect(host.textContent).toContain('Stress (MPa)')
   const label = host.querySelector('.material-chart svg')!.getAttribute('aria-label')!
   expect(label).toContain('PLA')
-  expect(label).toContain('Elastic modulus 2,900 MPa')
+  expect(label).toContain('Elastic modulus 2\u202f900 MPa')
   expect(label).toContain('Yield stress 45 MPa')
   expect(label).toContain('In-plane strength 45 MPa')
   expect(label).toContain('Layer strength 26 MPa')

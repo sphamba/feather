@@ -6,9 +6,9 @@ TPU is a flexible thermoplastic elastomer. Hard urethane segments act as physica
 
 | Property                                       | Value                                                                                                                                                      | Unit      | Source                                               |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---------------------------------------------------- |
-| Density (filament)                             | 1120 to 1250                                                                                                                                               | kg/m^3    | [1], [2], [6], [7], [8], [9], [10], [11], [12], [13] |
-| Density (printed part, 100% infill)            | 1139                                                                                                                                                       | kg/m^3    | [4]                                                  |
-| Density (bulk, moulded)                        | 1150 to 1420                                                                                                                                               | kg/m^3    | [14], [15]                                           |
+| Density (filament)                             | 1 120 to 1 250                                                                                                                                             | kg/m^3    | [1], [2], [6], [7], [8], [9], [10], [11], [12], [13] |
+| Density (printed part, 100% infill)            | 1 139                                                                                                                                                      | kg/m^3    | [4]                                                  |
+| Density (bulk, moulded)                        | 1 150 to 1 420                                                                                                                                             | kg/m^3    | [14], [15]                                           |
 | Shore hardness                                 | 85A to 98A (filament range). 95A is the common grade.                                                                                                      | -         | [1], [2], [4], [5], [6], [7], [8]                    |
 | Glass transition temperature                   | -50 to -25                                                                                                                                                 | degrees C | [4], [10], [15], [28], [32]                          |
 | Melting temperature (hard segment disordering) | 144 to 235                                                                                                                                                 | degrees C | [2], [3], [4], [5], [7], [11]                        |
@@ -21,7 +21,7 @@ TPU is a flexible thermoplastic elastomer. Hard urethane segments act as physica
 
 Notes:
 
-- Glass transition: Ultrafuse -25 degrees C [4], Filaflex 82A -42 degrees C [10], Elastollan 1195 A -30 degrees C [15], Qi and Boyce approximately -40 degrees C [32], Scetta et al. -34 to -50 degrees C [28].
+- Glass transition: Ultrafuse -25 degrees C [4], Filaflex 82A -42 degrees C [10], Elastollan 1 195 A -30 degrees C [15], Qi and Boyce approximately -40 degrees C [32], Scetta et al. -34 to -50 degrees C [28].
 - Melting temperature: Ultrafuse 144 degrees C [4], Fiberlogy 160 degrees C [11], Bambu 183 and 185 degrees C [2], [3], UltiMaker 216.8 degrees C [5], Fillamentum 215 to 235 degrees C [7]. The "melting" point is the disordering temperature of the hard segments. It is not a true melting point of a semi-crystalline polymer. Thus the value changes with the hard segment content.
 - The glass transition is far below room temperature. Thus printed TPU keeps its flexibility at low temperature. The service temperature is limited by creep and by the hard segment disordering, not by Tg.
 
@@ -35,19 +35,19 @@ Notes:
 | Poisson's ratio                           | 0.45 to 0.48           | 0.36 to 0.40           | No reliable data       | -    | [17], [18]                                            |
 | Shear modulus G (in-plane and transverse) | Equal to mu, see below | Equal to mu, see below | Equal to mu, see below | MPa  | [20], [21], [24]                                      |
 | Initial shear modulus mu (neo-Hookean)    | 2.48                   | 2.87 to 9.70           | No reliable data       | MPa  | [20], [22], [23], [24], [25]                          |
-| Bulk modulus K                            | 1250                   | 807.8                  | No reliable data       | MPa  | [25], [26]                                            |
+| Bulk modulus K                            | 1 250                  | 807.8                  | No reliable data       | MPa  | [25], [26]                                            |
 
 Notes on the Young's modulus scatter. The initial slope of TPU depends on the strain window used for the measurement, because TPU is nonlinear from approximately 2% strain. Thus the printed values change by a factor of 10 between sources:
 
 - Low values: Bambu 9.2 MPa XY and 7.8 MPa Z [2], 9.8 MPa XY and 7.4 MPa Z for the HF grade [3]. These use the first part of the curve to large strain.
 - Middle values: Cheetah 26 MPa [8], Ultrafuse 48.4 MPa XY and 46.7 MPa ZX [4], UltiMaker 67 MPa XY, 67 MPa YZ and 56 MPa Z [5].
 - High values: 101.2 MPa XY for UltiMaker TPU 95A and 24.4 MPa for NinjaFlex 85A, measured with digital image correlation over 0 to 9% strain [17]. Adrover-Monserrat et al. give 77.2 MPa in Z and 102.4 MPa in Y [34].
-- Bulk reference: 20 MPa for Elastollan 1185 A [16] and 60 to 64 MPa for Elastollan 1195 A [15], [16].
+- Bulk reference: 20 MPa for Elastollan 1 185 A [16] and 60 to 64 MPa for Elastollan 1 195 A [15], [16].
 - Thus a printed part is not stiffer than a moulded part. The high DIC values come from the small strain window.
 
 Notes on Poisson's ratio and compressibility:
 
-- Bulk TPU is almost incompressible. Digital image correlation gives 0.45 at the first load and 0.48 after some cycles [18]. The measured bulk modulus of a printed TPU 80A part in confined compression is 807.8 MPa [26]. Reyes et al. assign K = 1250 MPa for a bulk TPU 95A [25].
+- Bulk TPU is almost incompressible. Digital image correlation gives 0.45 at the first load and 0.48 after some cycles [18]. The measured bulk modulus of a printed TPU 80A part in confined compression is 807.8 MPa [26]. Reyes et al. assign K = 1 250 MPa for a bulk TPU 95A [25].
 - Printed TPU is more compressible than bulk TPU, because the layers contain voids. Measured values are 0.36 for NinjaFlex 85A, 0.37 and 0.38 for two 98A materials, and 0.40 for TPU 95A [17].
 - The ratio E_Z / E_XY of printed TPU is 0.84 [5], 0.85 [2], 0.75 [34] and 1.00 [17]. The modulus is almost isotropic. The strength is not (see section 4).
 
@@ -58,7 +58,7 @@ Hyperelastic fits found in the literature:
 | Neo-Hookean                | NinjaFlex 85A, printed       | mu = 2.93 MPa                                                                    | 0 to 70%                    | [21]   |
 | Neo-Hookean                | TPU 95A, bulk                | mu = 2.476 MPa                                                                   | Tension and compression     | [25]   |
 | Mooney-Rivlin, 2 parameter | NinjaFlex 85A, printed       | C10 = 0.385 MPa, C01 = 1.47 MPa                                                  | 0 to 450%                   | [21]   |
-| Mooney-Rivlin, 3 parameter | NinjaFlex 85A, printed       | C10 = -0.0803 MPa, C01 = 2.348 MPa, C11 = 0.0307 MPa                             | Not stated, FEA used to 16% | [22]   |
+| Mooney-Rivlin, 3 parameter | NinjaFlex 85A, printed       | C10 = -0.0803 MPa, C01 = 2.348 MPa, C11 = 0.030 7 MPa                            | Not stated, FEA used to 16% | [22]   |
 | Mooney-Rivlin, 3 parameter | NinjaFlex 85A, printed       | C10 = -0.204 to -2.33 MPa, C01 = 1.64 to 5.70 MPa, C11 = 0.063 to 0.293 MPa      | Tension                     | [23]   |
 | Mooney-Rivlin, 5 parameter | NinjaFlex 85A, printed       | C10 = -0.23 MPa, C01 = 2.56 MPa, C20 = 0.12 MPa, C11 = -0.56 MPa, C02 = 0.90 MPa | Not stated                  | [24]   |
 | Ogden, 2 term              | NinjaFlex 85A, printed       | mu_1 = 1.13 MPa, alpha_1 = 3.11, mu_2 = -13.17 MPa, alpha_2 = -0.60              | 0 to 450%                   | [21]   |
@@ -156,22 +156,22 @@ Notes:
 
 ## 6. Recommended preset values
 
-| Parameter         | Value                                  | Unit   | Basis                                                                                                                                                      |
-| ----------------- | -------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| density           | 1220                                   | kg/m^3 | [2], [6], [8]                                                                                                                                              |
-| model type        | hyperelastic, compressible neo-Hookean | -      | docs/design/0001-plan.md section 12.3                                                                                                                      |
-| mu                | 10                                     | MPa    | Published fit for a printed 95A TPU, mu = 9.70 MPa [20]. Rounded.                                                                                          |
-| K                 | 500                                    | MPa    | Below the measured 807.8 MPa of a printed 80A part [26] and the 1250 MPa assigned to a bulk 95A [25]. Printed TPU has voids, thus it is more compressible. |
-| E_xy              | 30                                     | MPa    | Derived: 3 mu.                                                                                                                                             |
-| E_z               | 24                                     | MPa    | Derived: 0.8 E_xy, from the measured ratio 0.75 to 0.85 [2], [5], [34].                                                                                    |
-| nu_xy             | 0.49                                   | -      | Derived from mu and K.                                                                                                                                     |
-| nu_z              | 0.39                                   | -      | Derived: nu_xy E_z / E_xy, thus nu_xz = nu_xy. A larger value makes the stiffness matrix not positive definite.                                            |
-| G_xz              | 10                                     | MPa    | Equal to mu for an isotropic neo-Hookean material.                                                                                                         |
-| yield_xy, yield_z | 6.75                                   | MPa    | Formal 0.2 % offset intersection for the optional Plasticity switch [36]. This is a low-strain numerical approximation, not a physical yield point.        |
-| hardening modulus | 5                                      | MPa    | Numerical approximation for the optional Plasticity switch, based on the low-strain curve of [36]. It is not measured plastic hardening.                   |
-| tensile_xy        | 25                                     | MPa    | Low range of the printed data [5], [8], [2].                                                                                                               |
-| tensile_z         | 9                                      | MPa    | Between the UltiMaker 6.4 MPa [5] and the Ultrafuse 12.2 MPa [4].                                                                                          |
-| shear strength    | 5                                      | MPa    | Derived: tensile_z / sqrt(3). No measured data.                                                                                                            |
+| Parameter         | Value                                  | Unit   | Basis                                                                                                                                                       |
+| ----------------- | -------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| density           | 1 220                                  | kg/m^3 | [2], [6], [8]                                                                                                                                               |
+| model type        | hyperelastic, compressible neo-Hookean | -      | docs/design/0001-plan.md section 12.3                                                                                                                       |
+| mu                | 10                                     | MPa    | Published fit for a printed 95A TPU, mu = 9.70 MPa [20]. Rounded.                                                                                           |
+| K                 | 500                                    | MPa    | Below the measured 807.8 MPa of a printed 80A part [26] and the 1 250 MPa assigned to a bulk 95A [25]. Printed TPU has voids, thus it is more compressible. |
+| E_xy              | 30                                     | MPa    | Derived: 3 mu.                                                                                                                                              |
+| E_z               | 24                                     | MPa    | Derived: 0.8 E_xy, from the measured ratio 0.75 to 0.85 [2], [5], [34].                                                                                     |
+| nu_xy             | 0.49                                   | -      | Derived from mu and K.                                                                                                                                      |
+| nu_z              | 0.39                                   | -      | Derived: nu_xy E_z / E_xy, thus nu_xz = nu_xy. A larger value makes the stiffness matrix not positive definite.                                             |
+| G_xz              | 10                                     | MPa    | Equal to mu for an isotropic neo-Hookean material.                                                                                                          |
+| yield_xy, yield_z | 6.75                                   | MPa    | Formal 0.2 % offset intersection for the optional Plasticity switch [36]. This is a low-strain numerical approximation, not a physical yield point.         |
+| hardening modulus | 5                                      | MPa    | Numerical approximation for the optional Plasticity switch, based on the low-strain curve of [36]. It is not measured plastic hardening.                    |
+| tensile_xy        | 25                                     | MPa    | Low range of the printed data [5], [8], [2].                                                                                                                |
+| tensile_z         | 9                                      | MPa    | Between the UltiMaker 6.4 MPa [5] and the Ultrafuse 12.2 MPa [4].                                                                                           |
+| shear strength    | 5                                      | MPa    | Derived: tensile_z / sqrt(3). No measured data.                                                                                                             |
 
 The values are conservative because mu and tensile_z come from the low half of the measured ranges, K is well below the measured bulk modulus, and the Z direction controls the shear strength.
 
@@ -192,9 +192,9 @@ Note on the implementation: the measured TPU is almost incompressible, with a Po
 11. Fiberlogy, FiberFlex 40D technical data sheet, 2025. https://www.comprise.de/pdf/FIBERLOGY_FIBERFLEX_40D_TDS_012025.pdf
 12. Formfutura, Python Flex 98A technical data sheet. https://www.formfutura.com/web/content/256621?download=true
 13. eSUN, eTPU-95A technical data sheet V4.0, 2021 (injection moulded specimens). https://www.esun3d.com/media/esun/catalog/certification/product/TPU-95A/eSUN_TPU-95A_Filament_TDS_V4.0.pdf
-14. BASF Polyurethanes, Elastollan 1185 A 10 HFFR000 general product information (bulk, 86A). https://hasepm.com/wp-content/uploads/2025/08/Elastollan-1185A-TDS.pdf
-15. BASF Polyurethanes, Elastollan 1195 A 10 FC general product information (bulk, 96A / 48D). http://5.imimg.com/data5/SELLER/Doc/2024/5/419104453/CP/TT/SA/158050530/basf-tpu-elastollan-1195-a-10.pdf
-16. M-Base Material Data Center, Elastollan 1185 A (bulk modulus values). https://www.materialdatacenter.com/ms/en/Elastollan/BASF+Polyurethanes+GmbH/Elastollan%C2%AE+1185+A/65a16011/906
+14. BASF Polyurethanes, Elastollan 1 185 A 10 HFFR000 general product information (bulk, 86A). https://hasepm.com/wp-content/uploads/2025/08/Elastollan-1185A-TDS.pdf
+15. BASF Polyurethanes, Elastollan 1 195 A 10 FC general product information (bulk, 96A / 48D). http://5.imimg.com/data5/SELLER/Doc/2024/5/419104453/CP/TT/SA/158050530/basf-tpu-elastollan-1195-a-10.pdf
+16. M-Base Material Data Center, Elastollan 1 185 A (bulk modulus values). https://www.materialdatacenter.com/ms/en/Elastollan/BASF+Polyurethanes+GmbH/Elastollan%C2%AE+1185+A/65a16011/906
 17. Haid D.M., Duncan O., Hart J., Foster L., "Characterisation of TPU for additive manufacturing", spinfortec 2022, pp. 85 to 89. https://monarch.qucosa.de/api/qucosa%3A80786/attachment/ATT-0/
 18. Xu Y.-X., Juang J.-Y., "Measurement of Poisson's ratio of TPU by digital image correlation", Polymers 13(9):1498, 2021. https://pmc.ncbi.nlm.nih.gov/articles/PMC8125632/
 19. Miller A.T., "Fatigue and Cyclic Loading of 3D Printed Soft Polymers for Orthopedic Applications", PhD thesis, Georgia Institute of Technology, 2017. https://hdl.handle.net/1853/58292

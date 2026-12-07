@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest'
-import { errorText, overviewRows, rateText, slopeTriangle, type CaseResult } from './data'
+import {
+  errorText,
+  overviewRows,
+  rateText,
+  slopeTriangle,
+  valueText,
+  type CaseResult,
+} from './data'
 
 const level = (h: number, error: number) => ({
   n: 1,
@@ -60,4 +67,13 @@ it('gives the finest error, the last rate and the note of each family', () => {
 it('draws a slope triangle with the expected rate', () => {
   const [a, , c] = slopeTriangle(0.5, 1e-4, 2)
   expect(Math.log(c!.y / a!.y) / Math.log(c!.x / a!.x)).toBeCloseTo(2)
+})
+
+it('groups the digits of a report value in threes', () => {
+  expect([210000, 0.000123456, 1234.56789, 12].map(valueText)).toEqual([
+    '210\u202f000',
+    '0.000\u202f123\u202f456',
+    '1\u202f234.57',
+    '12',
+  ])
 })

@@ -10,7 +10,7 @@ use super::imprint::Imprint;
 use super::recover::{
     Recovered, feature_edge, inner_triangle, project_face, project_feature, split_recovered_face,
 };
-use super::{IdMap, Lock, Point, plural, volume};
+use super::{IdMap, Lock, Point, group, plural, volume};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot, sub};
 
@@ -667,7 +667,8 @@ pub fn refine(
                 }
                 _ if interior_inserted + surface_inserted >= max_points => {
                     recovered.warnings.push(format!(
-                        "Refinement stopped at the maximum of {max_points} inserted points; bad tetrahedra remain."
+                        "Refinement stopped at the maximum of {} inserted points; bad tetrahedra remain.",
+                        group(max_points)
                     ));
                     full = true;
                     break;
@@ -1625,7 +1626,10 @@ fn separate_features_impl(
     let mut stop = None;
     while scan.residual() > 0 {
         if inserted >= max_points {
-            stop = Some(format!("insertion budget {max_points} was reached"));
+            stop = Some(format!(
+                "insertion budget {} was reached",
+                group(max_points)
+            ));
             break;
         }
         let mut candidates: Vec<_> = scan.connectors.keys().copied().collect();
