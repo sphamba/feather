@@ -25,7 +25,7 @@ const TORQUE: f64 = 1000.0;
 pub const INNER_RADIUS: f64 = 10.0;
 pub const OUTER_RADIUS: f64 = 20.0;
 const PRESSURE: f64 = 10.0;
-/// PLA preset of docs/materials/README.md: E_xy, nu_xy, E_z, nu_z, G_xz.
+/// PLA preset of docs/reference/materials/README.md: E_xy, nu_xy, E_z, nu_z, G_xz.
 const PLA: [f64; 5] = [2900.0, 0.36, 2500.0, 0.36, 920.0];
 /// Angle in degrees from the bar axis x to the print direction, in the x-z plane. At 30°,
 /// cos²θ ≠ sin²θ, thus all the terms of the transformed compliance are in the values.

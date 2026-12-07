@@ -90,7 +90,7 @@ fn von_mises(stress: [f64; 6]) -> f64 {
 }
 
 fn corner_values(quadrature: [f64; 4]) -> [f64; 4] {
-    // The four values fit a linear barycentric field, docs/fem_linear.md section 10.
+    // The four values fit a linear barycentric field, docs/design/0003-fem-linear.md section 10.
     let a = TET10_POINTS[0][0];
     let b = 1.0 - 3.0 * a;
     let sum = quadrature.iter().sum::<f64>();

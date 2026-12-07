@@ -51,7 +51,7 @@ const fn recovery_matrix() -> [[f64; 9]; 15] {
     result
 }
 
-/// Fit a linear triangle field and a quadratic axial field, docs/wall-prisms.md section 4.4.
+/// Fit a linear triangle field and a quadratic axial field, docs/design/0024-wall-prisms.md section 4.4.
 pub const PENTA15_RECOVERY: [[f64; 9]; 15] = recovery_matrix();
 
 pub fn penta15_values(xi: f64, eta: f64, z: f64) -> [f64; 15] {

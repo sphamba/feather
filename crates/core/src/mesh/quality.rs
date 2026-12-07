@@ -796,7 +796,7 @@ fn smooth_nodes(
     changed
 }
 
-/// Stage 8 (docs/mesh_delaunay.md section 8): topology improvement followed by constrained smoothing.
+/// Stage 8 (docs/design/0002-mesh-delaunay.md section 8): topology improvement followed by constrained smoothing.
 pub fn improve(
     nodes: &mut [Point],
     locks: &mut [Lock],

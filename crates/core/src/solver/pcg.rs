@@ -748,7 +748,7 @@ impl Preconditioner for ColumnJacobi {
     }
 }
 
-/// Projected flexible CG, from docs/fem_linear.md sections 9 and 17.2.
+/// Projected flexible CG, from docs/design/0003-fem-linear.md sections 9 and 17.2.
 pub fn solve(
     matrix: &BsrMatrix,
     f: &[f64],

@@ -6,7 +6,7 @@ use crate::solver::pcg::{
     project_in_place, timed,
 };
 
-/// Ten-step preconditioned CG/Lanczos estimate from docs/fem_linear.md section 17.4.
+/// Ten-step preconditioned CG/Lanczos estimate from docs/design/0003-fem-linear.md section 17.4.
 pub fn lambda_max(
     matrix: &BsrMatrix,
     preconditioner: &mut dyn Preconditioner,

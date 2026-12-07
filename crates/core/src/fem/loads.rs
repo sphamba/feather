@@ -714,7 +714,7 @@ fn best_fit_rotation(reference: &[[Point; 6]], current: &[[Point; 6]]) -> [[f64;
 /// Nodal forces of one moment `m` on the selected faces, one array for each face in the order of
 /// `faces`. The traction is `t = (I⁻¹ m) × r` on the reference faces, with `r` from the area
 /// centroid and `I` the area inertia tensor of the whole selection. The best-fit rotation of the
-/// whole selection turns it (docs/large-rotation.md).
+/// whole selection turns it (docs/design/0013-large-rotation.md).
 pub fn moment_face_forces(
     reference_nodes: &[Point],
     current_nodes: &[Point],

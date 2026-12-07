@@ -18,10 +18,10 @@ import {
   toVtkStress,
 } from './vtu'
 import { unzipSync, zipSync } from 'fflate'
-import schema from '../docs/fea-format-specification/study.schema.json'
-import { type VtkFile, validateStudy } from '../docs/fea-format-specification/validate.js'
+import schema from '../docs/reference/fea-format/study.schema.json'
+import { type VtkFile, validateStudy } from '../docs/reference/fea-format/validate.js'
 
-export { FORMAT_VERSION } from '../docs/fea-format-specification/validate.js'
+export { FORMAT_VERSION } from '../docs/reference/fea-format/validate.js'
 
 type ResultScalars = Pick<
   Result,

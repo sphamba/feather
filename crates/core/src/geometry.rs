@@ -251,7 +251,7 @@ pub fn render_surface(
 }
 
 /// Splits each face group (`neighbours`: the adjacent triangles with a normal angle below
-/// `FACE_ANGLE_DEG`) into its planes and its curved faces (docs/seams.md). A flat region grows
+/// `FACE_ANGLE_DEG`) into its planes and its curved faces (docs/design/0006-seams.md). A flat region grows
 /// over the neighbours while the triangle normal is within `FLAT_ANGLE_DEG` of the
 /// area-weighted mean normal of the region. Its width is 2 × area / boundary length (the width of a
 /// long strip, half the side of a square). A region is a plane if the group has at most 2 regions

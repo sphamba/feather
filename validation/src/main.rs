@@ -92,7 +92,7 @@ fn error(value: f64, reference: f64) -> f64 {
     (value - reference).abs() / reference.abs()
 }
 
-/// Observed rate between 2 levels, docs/validation.md section 4.
+/// Observed rate between 2 levels, docs/design/0033-validation.md section 4.
 fn rate(coarse: (f64, f64), fine: (f64, f64)) -> f64 {
     if coarse.1 < EXACT || fine.1 < EXACT {
         f64::NAN

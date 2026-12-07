@@ -97,7 +97,7 @@ function addRow(rows: number[][], p: Vector3, direction: Vector3, center: Vector
   rows.push([...d, ...moment].map((value) => value / scale))
 }
 
-// Cyclic Jacobi rotations, as described in docs/fem_linear.md section 4.
+// Cyclic Jacobi rotations, as described in docs/design/0003-fem-linear.md section 4.
 function symmetricEigen(matrix: number[]) {
   const a = [...matrix]
   const vectors: number[] = Array.from({ length: 36 }, (_, i) =>

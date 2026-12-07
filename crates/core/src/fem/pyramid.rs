@@ -35,7 +35,7 @@ pub fn pyra13_values(x: f64, y: f64, z: f64) -> [f64; 13] {
     values
 }
 
-/// Reference derivatives of the Bedrosian element, docs/wall-pyramids.md section 7.1.
+/// Reference derivatives of the Bedrosian element, docs/design/0025-wall-pyramids.md section 7.1.
 /// The apex has no unique derivative and is outside the domain of this function.
 pub fn pyra13_derivatives(x: f64, y: f64, z: f64) -> [[f64; 3]; 13] {
     assert!(z < 1.0, "PYRA13 derivatives are singular at the apex");

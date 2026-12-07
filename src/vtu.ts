@@ -58,7 +58,7 @@ export const fromVtkStress = (components: Float32Array) =>
 /** VTK wedge node for each FEAther prism node: the VTK triangle 0, 1, 2 turns toward the triangle 3, 4, 5. */
 export const PRISM15_ORDER = [0, 2, 1, 3, 5, 4, 8, 7, 6, 11, 10, 9, 12, 14, 13]
 
-/** VTK XML UnstructuredGrid in the part frame, mm and MPa. See docs/vtu-export.md. */
+/** VTK XML UnstructuredGrid in the part frame, mm and MPa. See docs/design/0031-vtu-export.md. */
 export async function resultVtu(
   result: VtuResult,
   scale: number,

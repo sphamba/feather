@@ -72,7 +72,7 @@ fn improve_and_separate(
     separation
 }
 
-/// Runs the single-pass Delaunay pipeline from docs/mesh_delaunay.md.
+/// Runs the single-pass Delaunay pipeline from docs/design/0002-mesh-delaunay.md.
 pub fn mesh(
     geometry: &Geometry,
     params: &Params,

@@ -16,7 +16,7 @@ const ELASTIC: Nonlinear = Nonlinear {
     hardening: None,
 };
 
-/// Uniaxial nominal stress of the neo-Hookean law of `docs/nonlinear-material.md`,
+/// Uniaxial nominal stress of the neo-Hookean law of `docs/design/0017-nonlinear-material.md`,
 /// `S = a C⁻¹ + q I` with `q = μ J^(-2/3)` and `a = κ(J² − 1)/2 − q tr C / 3`. The lateral
 /// stretch `t` makes the lateral stress zero: `a + q t² = 0`.
 fn uniaxial_stress(stretch: f64) -> f64 {

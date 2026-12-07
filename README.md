@@ -32,4 +32,4 @@ pnpm dev
 
 Open the URL that the terminal shows (for example, `http://localhost:5173/feather/`). The server is also available on your local network.
 
-For more data, refer to [docs/development.md](docs/development.md).
+For more data, refer to [docs/README.md](docs/README.md).

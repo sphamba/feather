@@ -1,0 +1,49 @@
+# App
+
+The app is a Vue 3 single-page app with one Pinia store. The entry is `src/main.ts`, the root component is `src/App.vue`.
+
+## Code structure
+
+| Path                                                              | Role                                                                                                           |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `src/stores/project.ts`                                           | The project store: the state of the open study, the step rules, the requests to the core, the derived results. |
+| `src/components/steps/`                                           | One component for each step. Refer to [reference/ui](../reference/ui/layout.md).                               |
+| `src/components/`                                                 | The shared layout (timeline, step section, actions), the 3D view, the pick dialog, the start page, the charts. |
+| `src/viewer/`                                                     | The WebGL viewer. Refer to [viewer](viewer.md).                                                                |
+| `src/core.ts`, `src/core.worker.ts`                               | The worker requests. Refer to [platform](platform.md).                                                         |
+| `src/study.ts`                                                    | The `.fea` file: write, check and open.                                                                        |
+| `src/storage.ts`                                                  | The studies in the browser (IndexedDB and local storage).                                                      |
+| `src/dialog.ts`, `AppDialog.vue`                                  | `askConfirm` and the app dialog. The app uses no native dialog.                                                |
+| `src/vtu.ts`, `src/mesh.ts`, `src/orientation.ts`, `src/rigid.ts` | Pure helpers for the export, the part mesh, the rotations and the rigid-motion check.                          |
+
+## Steps
+
+`STEPS` in the store has the five steps. `canGo(i)` gives the steps the user can open: Part always, the next two steps with a part, Solve when the support checks pass, and Results with a result. `stepState` gives the timeline state of each step. A change that makes the result not valid marks it outdated and keeps it. A change that deletes the convergence study asks first (`confirmStudyDelete`).
+
+## Store
+
+The store keeps the inputs (part, units, material, print, supports, loads, solve switches) and the outputs (mesh, result, buckling, convergence study). The derived values (safety factor, weak points, legends) are `computed` values, so they change with the inputs and need no new solve. Refer to [results](results.md).
+
+Each request to the core has an id. The store ignores the answer of an earlier request. Reason: the user can change the inputs while a request runs.
+
+## Study file
+
+`writeStudy` in `src/study.ts` writes the `.fea` zip with `fflate`. `exportStudy` in the store collects the state. `results.vtu` uses the writer of **Export .vtu** with the extra arrays that the restore needs. `part.vtp` holds the processed part, so the ids stay the same after an app update.
+
+`readStudy` unzips the file and calls `validateStudy` of the published validator with the JSON Schema. An error stops the open and shows the first 3 errors. Warnings (extra data) do not stop the open. The format is in the [.fea specification](../reference/fea-format/README.md).
+
+On open, the store sets the inputs, reads the part, the mesh and the fields, then computes the derived data with the same code as after a solve. It shows the latest step that the state reaches and that `canGo` permits. A new solve with the same setup uses the stored mesh.
+
+## Studies in the browser
+
+The app keeps many studies in IndexedDB (`src/storage.ts`), so a page reload does not lose them.
+
+- The `studies` store has one summary record for each study. The `files` store has the bytes of the study file. The start page list does not read the bytes.
+- The local storage key `feather-open-study` has the id of the open study. A reload opens it. The start page removes the key.
+- An import of a part, an example or a `.fea` file makes a new study.
+- The app saves the open study 1 s after the last change, and at once after an import, a mesh, a solve, a refine or a buckling check. It does not save while one of these operations runs.
+- Each save gets a WebP thumbnail from the viewer (`snapshot`).
+- If a save fails, the app keeps the last saved bytes and shows an error with a **Download .fea** button.
+- A study of the old single-record format opens as a new study, and the same transaction deletes the old record.
+
+Refer to [0032](../design/0032-landing.md).

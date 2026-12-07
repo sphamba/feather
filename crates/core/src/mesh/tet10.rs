@@ -101,7 +101,7 @@ pub(crate) fn det_j_samples(points: &[Point; 10]) -> [f64; 14] {
     values
 }
 
-/// Converts a positively oriented TET4 mesh using docs/fem_linear.md section 5.
+/// Converts a positively oriented TET4 mesh using docs/design/0003-fem-linear.md section 5.
 pub fn tet10(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh) -> Tet10Mesh {
     let mut nodes = mesh.nodes.clone();
     let mut locks = mesh.locks.clone();

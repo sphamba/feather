@@ -44,7 +44,7 @@ function specification(): Plugin {
       handler(html, { filename }) {
         if (!filename.endsWith('fea_format_specification.html')) return
         const spec = markdown(
-          'docs/fea-format-specification/README.md',
+          'docs/reference/fea-format/README.md',
           'https://github.com/sphamba/feather/blob/main',
         )
         return html

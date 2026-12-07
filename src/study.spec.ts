@@ -11,8 +11,8 @@ import { useProjectStore } from './stores/project'
 import { unzipSync as unzip, zipSync as zip } from 'fflate'
 import ViewPort from './components/ViewPort.vue'
 import { dataArray } from './vtu'
-import schema from '../docs/fea-format-specification/study.schema.json'
-import { validateStudy } from '../docs/fea-format-specification/validate.js'
+import schema from '../docs/reference/fea-format/study.schema.json'
+import { validateStudy } from '../docs/reference/fea-format/validate.js'
 
 type Core = ReturnType<typeof import('./core').createCore>
 

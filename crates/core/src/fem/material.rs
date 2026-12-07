@@ -59,7 +59,7 @@ pub struct MaterialPoint {
     pub return_mapping: ReturnMapping,
 }
 
-/// Total-Lagrangian point response for docs/nonlinear-material.md section 2.
+/// Total-Lagrangian point response for docs/design/0017-nonlinear-material.md section 2.
 pub fn neo_hookean_point(
     deformation: [[f64; 3]; 3],
     law: NeoHookean,
@@ -430,7 +430,7 @@ impl From<ElastoPlastic> for NeoHookean {
     }
 }
 
-/// Total-Lagrangian response for the three plastic rows of docs/nonlinear-material.md.
+/// Total-Lagrangian response for the three plastic rows of docs/design/0017-nonlinear-material.md.
 pub fn plastic_point(
     deformation: [[f64; 3]; 3],
     kinematics: PlasticKinematics,

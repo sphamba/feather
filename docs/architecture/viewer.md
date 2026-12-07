@@ -1,0 +1,33 @@
+# Viewer
+
+The viewer draws the part, the supports, the loads and the results with WebGL 2. The code is in `src/viewer/`. `ViewPort.vue` owns one `Viewer` and calls its `set*` methods when the store changes. The Material step has a second `Viewer` with the `plate` option for the print bed.
+
+## Rendering
+
+| Part              | Code                                                      | Reason                                                                                                                                                                                   |
+| ----------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Shaded surface    | `mesh.vert.glsl`, `mesh.frag.glsl`                        | One pass for the part, the result colours and the print layers.                                                                                                                          |
+| Ambient occlusion | `gtao.frag.glsl`, `blur.frag.glsl`, `composite.frag.glsl` | Gives depth to the shape without shadows.                                                                                                                                                |
+| Edges, vertices   | `edge.*.glsl`, `vertex.*.glsl`, `impostor-common.glsl`    | Impostors: a ray-capsule or ray-sphere hit on an instanced quad. They have exact depth and a fixed pixel size with no extra geometry. Refer to [0022](../design/0022-edge-impostors.md). |
+| Arrows, lines     | `arrow.*.glsl`, `line.*.glsl`                             | The support and load symbols and the mesh lines.                                                                                                                                         |
+| Picking           | `pick.frag.glsl`, `pick-impostor.frag.glsl`               | A pass that writes the face, edge or vertex id. The impostors use the same hit test as the visible pass.                                                                                 |
+
+## Print layers
+
+All steps after Part show the print layers on the shaded surface as a lighting effect only (normal mapping). The geometry, the picking and the result values do not change. The layer pitch is the line width. `layerOrigin` puts the first layer on the plate. Refer to [0016](../design/0016-print-layers.md).
+
+## Print bed
+
+The plate preview shows the part on a print plate. `plateSize` and `placeOnPlate` in `src/mesh.ts` give the plate size and the part placement. The store keeps the full print rotation, so a turn around the plate axis is kept. `src/orientation.ts` has the rotation helpers. Refer to [0009](../design/0009-print-bed.md) and [0021](../design/0021-print-orientation.md).
+
+## Labels and overlay
+
+`src/viewer/labels.ts` (`layoutLabels`) puts the support and load labels on the screen with no overlap. `overlay.ts` gives the axis gizmo and the bounding box dimensions. `load-region.ts` gives the surface region of a localized load. The labels are HTML buttons above the canvas, so the keyboard and the screen readers can use them in the Supports and loads step.
+
+## Camera
+
+`src/viewer/camera.ts` has the orbit camera and `tweenView` for the animated moves.
+
+## Units
+
+The viewer uses the units of the part file. The app divides the lengths in mm by `UNITS[unit]` (refer to [geometry](geometry.md)).

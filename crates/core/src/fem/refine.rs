@@ -11,7 +11,7 @@ use crate::mesh::{Params, Point, TetMesh, mesh};
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 
-/// Zienkiewicz-Zhu error estimate of docs/refine.md section 1.
+/// Zienkiewicz-Zhu error estimate of docs/design/0007-refine.md section 1.
 pub fn indicator(
     mesh: &Tet10Mesh,
     displacement: &[f64],
