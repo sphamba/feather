@@ -18,6 +18,14 @@ Shaders that read depth or float data (`uDepth`, `uLoadSegments`) declare a `hig
 
 The support symbols keep a constant size on the screen, so the viewer builds them again when the camera distance changes by more than 15 %. `regionSamples` in `load-region.ts` cuts the region into leaves and then picks at most `cap` samples. The leaves are not smaller than 1/8 of the gap between `cap` samples on the region, so the build time does not increase when the camera comes nearer.
 
+A Web Worker (`symbols.worker.ts`) builds the symbols with the functions in `symbols.ts`, so no frame waits for a build. The viewer sends the part mesh to the worker only when the part changes.
+
+- A change of the supports, the loads, the part, the unit or the rotation starts a build at once.
+- A zoom (wheel or pinch) starts a build only when the zoom stops for `SYMBOL_ZOOM_DELAY` (200 ms). Each zoom event starts the delay again.
+- A zoom cancels a zoom build that is not complete. A zoom does not cancel the other builds.
+- Each build has a generation number. The viewer uses only the result of the newest build. While a build runs, the viewer keeps only the newest request and sends it when the worker is free.
+- The current symbols stay on the screen until the newest build is complete. Then the viewer replaces all of them at the same time.
+
 ## Print layers
 
 All steps after Part show the print layers on the shaded surface as a lighting effect only (normal mapping). The geometry, the picking and the result values do not change. The layer pitch is the line width. `layerOrigin` puts the first layer on the plate. Refer to [0016](../design/0016-print-layers.md).

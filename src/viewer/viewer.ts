@@ -9,14 +9,7 @@ import {
   type Rotation,
   type Vector3,
 } from '@/orientation'
-import {
-  loadArrows,
-  supportGlyphs,
-  UNITS,
-  type Load,
-  type Support,
-  type Unit,
-} from '@/stores/project'
+import { UNITS, type Load, type Support, type Unit } from '@/stores/project'
 import { Camera, tweenView, viewOf, type View } from './camera'
 import {
   resultColorMap,
@@ -27,6 +20,7 @@ import {
   type ResultFields,
 } from './result'
 import { sliceCap } from './slice'
+import type { SymbolRequest, SymbolResult } from './symbols.worker'
 import arrowFrag from './shaders/arrow.frag.glsl?raw'
 import arrowVert from './shaders/arrow.vert.glsl?raw'
 import blurFrag from './shaders/blur.frag.glsl?raw'
@@ -51,6 +45,7 @@ const GL = WebGL2RenderingContext
 const stacked = window.matchMedia('(max-width: 960px)')
 const FIT_DISTANCE_PER_RADIUS = Math.sqrt(1 + 1 / Math.tan((35 * Math.PI) / 360) ** 2)
 const FORCE_ARROW_LINE_WIDTH = 8
+const SYMBOL_ZOOM_DELAY = 200
 const impostor = (fragment: string) => `${impostorCommon}\n${fragment}`
 
 const span = (p: [number, number][]) => Math.hypot(p[0]![0] - p[1]![0], p[0]![1] - p[1]![1])
@@ -380,6 +375,13 @@ export class Viewer {
   }
   private symbolsStale = false
   private symbolBuildDistance = 0
+  private symbolTimer = 0
+  private symbolWorker?: Worker
+  private symbolMesh?: PartMesh
+  private symbolGeneration = 0
+  private symbolBusy = false
+  private symbolQueued = false
+  private zoomBuild = false
   private showMeshLines = true
   private showEdges = true
   private picking = false
@@ -1398,6 +1400,8 @@ export class Viewer {
     cancelAnimationFrame(this.frame)
     clearTimeout(this.hiddenTimer)
     clearTimeout(this.motionTimer)
+    clearTimeout(this.symbolTimer)
+    this.symbolWorker?.terminate()
     this.observer.disconnect()
     this.events.abort()
     this.gl.getExtension('WEBGL_lose_context')?.loseContext()
@@ -2240,69 +2244,111 @@ export class Viewer {
     )
   }
 
-  private updateArrows() {
-    this.freeArrows()
-    this.freeGlyphs()
+  /** Builds the symbols after the zoom stops, and drops a zoom-caused build that is not complete. */
+  private zoomed() {
+    this.symbolsStale = false
+    clearTimeout(this.symbolTimer)
+    if (this.zoomBuild) {
+      this.zoomBuild = false
+      this.symbolGeneration++
+      this.symbolQueued = false
+      this.symbolBuildDistance = 0
+    }
+    this.symbolTimer = window.setTimeout(() => {
+      if (Math.abs(this.camera.dist / this.symbolBuildDistance - 1) > 0.15) this.updateArrows(true)
+    }, SYMBOL_ZOOM_DELAY)
+  }
+
+  /** Builds the symbols in a worker. The current symbols stay until the newest build is complete. */
+  private updateArrows(zoom = false) {
     this.symbolBuildDistance = this.camera.dist
     this.symbolsStale = false
-    if (this.partMesh) {
-      const data = loadArrows(
-        this.loads,
-        this.partMesh,
-        this.rotation,
-        this.unit,
-        this.camera.radius,
-      )
-      if (data.length) {
-        const gl = this.gl
-        const vao = gl.createVertexArray()
-        const buffer = gl.createBuffer()
-        gl.bindVertexArray(vao)
-        gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
-        gl.bufferData(GL.ARRAY_BUFFER, data, GL.STATIC_DRAW)
-        for (const location of [0, 1]) {
-          gl.enableVertexAttribArray(location)
-          gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
-          gl.vertexAttribDivisor(location, 1)
-        }
-        gl.vertexAttribI4ui(2, 0, 0, 0, 0)
-        this.arrows = { vao, buffer, count: data.length / 6 }
+    this.zoomBuild = zoom
+    this.symbolGeneration++
+    this.symbolQueued = false
+    if (!this.partMesh) {
+      this.freeArrows()
+      this.freeGlyphs()
+    } else if (this.symbolBusy) this.symbolQueued = true
+    else this.postSymbols()
+  }
+
+  private postSymbols() {
+    const mesh = this.partMesh!
+    if (!this.symbolWorker) {
+      this.symbolWorker = new Worker(new URL('./symbols.worker.ts', import.meta.url), {
+        type: 'module',
+      })
+      const settle = ({ data }: Partial<MessageEvent<SymbolResult>>) => {
+        this.symbolBusy = false
+        if (this.symbolQueued) this.postSymbols()
+        else if (data?.generation === this.symbolGeneration) this.uploadSymbols(data)
       }
-      const radius = this.camera.dist / FIT_DISTANCE_PER_RADIUS
-      const fixed = supportGlyphs(
-        this.supports.filter((support) => support.kind === 'fixed'),
-        this.partMesh,
-        radius,
-      )
-      const other = supportGlyphs(
-        this.supports.filter((support) => support.kind !== 'fixed'),
-        this.partMesh,
-        radius,
-      )
-      if (fixed.length || other.length) {
-        const glyphs = new Float32Array(fixed.length + other.length)
-        glyphs.set(fixed)
-        glyphs.set(other, fixed.length)
-        const gl = this.gl
-        const vao = gl.createVertexArray()
-        const buffer = gl.createBuffer()
-        gl.bindVertexArray(vao)
-        gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
-        gl.bufferData(GL.ARRAY_BUFFER, glyphs, GL.STATIC_DRAW)
-        for (const location of [0, 1]) {
-          gl.enableVertexAttribArray(location)
-          gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
-          gl.vertexAttribDivisor(location, 1)
-        }
-        gl.vertexAttribI4ui(2, 0, 0, 0, 0)
-        this.glyphs = {
-          vao,
-          buffer,
-          count: glyphs.length / 6,
-          fixedCount: fixed.length / 6,
-        }
+      this.symbolWorker.addEventListener('message', settle)
+      this.symbolWorker.addEventListener('error', settle)
+    }
+    // Store data can be a reactive proxy, which a worker message cannot clone.
+    const { loads, supports, rotation } = JSON.parse(
+      JSON.stringify({ loads: this.loads, supports: this.supports, rotation: this.rotation }),
+    ) as Pick<SymbolRequest, 'loads' | 'supports' | 'rotation'>
+    const request: SymbolRequest = {
+      generation: this.symbolGeneration,
+      mesh: mesh === this.symbolMesh ? undefined : mesh,
+      loads,
+      supports,
+      rotation,
+      unit: this.unit,
+      arrowRadius: this.camera.radius,
+      glyphRadius: this.camera.dist / FIT_DISTANCE_PER_RADIUS,
+    }
+    this.symbolWorker.postMessage(request, [])
+    this.symbolMesh = mesh
+    this.symbolBusy = true
+    this.symbolQueued = false
+  }
+
+  private uploadSymbols({ arrows: data, fixed, other }: SymbolResult) {
+    this.freeArrows()
+    this.freeGlyphs()
+    if (data.length) {
+      const gl = this.gl
+      const vao = gl.createVertexArray()
+      const buffer = gl.createBuffer()
+      gl.bindVertexArray(vao)
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+      gl.bufferData(GL.ARRAY_BUFFER, data, GL.STATIC_DRAW)
+      for (const location of [0, 1]) {
+        gl.enableVertexAttribArray(location)
+        gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
+        gl.vertexAttribDivisor(location, 1)
+      }
+      gl.vertexAttribI4ui(2, 0, 0, 0, 0)
+      this.arrows = { vao, buffer, count: data.length / 6 }
+    }
+    if (fixed.length || other.length) {
+      const glyphs = new Float32Array(fixed.length + other.length)
+      glyphs.set(fixed)
+      glyphs.set(other, fixed.length)
+      const gl = this.gl
+      const vao = gl.createVertexArray()
+      const buffer = gl.createBuffer()
+      gl.bindVertexArray(vao)
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+      gl.bufferData(GL.ARRAY_BUFFER, glyphs, GL.STATIC_DRAW)
+      for (const location of [0, 1]) {
+        gl.enableVertexAttribArray(location)
+        gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
+        gl.vertexAttribDivisor(location, 1)
+      }
+      gl.vertexAttribI4ui(2, 0, 0, 0, 0)
+      this.glyphs = {
+        vao,
+        buffer,
+        count: glyphs.length / 6,
+        fixedCount: fixed.length / 6,
       }
     }
+    this.request()
   }
 
   private freeGlyphs() {
@@ -2498,7 +2544,7 @@ export class Viewer {
           Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015)),
           ...this.ndc(e.clientX, e.clientY),
         )
-        this.symbolsStale = true
+        this.zoomed()
         this.request()
       },
       { passive: false },
@@ -2588,7 +2634,7 @@ export class Viewer {
         const [m0, m1] = [mid(before), mid(after)]
         this.camera.pan(m1[0] - m0[0], m1[1] - m0[1])
         this.camera.zoom(span(before) / Math.max(span(after), 1), ...m1)
-        this.symbolsStale = true
+        this.zoomed()
       }
       this.request()
     })

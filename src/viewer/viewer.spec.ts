@@ -1287,3 +1287,109 @@ it('moves the surface displacement onto the mesh line nodes', async () => {
     4, 5, 6, 0, 0, 0, 1, 2, 3,
   ])
 })
+
+it('builds the symbols in a worker, debounces the zoom and drops a build that a zoom cancels', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', () => ({ addEventListener: noop }))
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = noop
+      disconnect = noop
+    },
+  )
+  const posted: { generation: number }[] = []
+  let onMessage: (event: { data: unknown }) => void = noop
+  vi.stubGlobal(
+    'Worker',
+    class {
+      addEventListener = (type: string, listener: typeof onMessage) => {
+        if (type === 'message') onMessage = listener
+      }
+      postMessage = (data: { generation: number }) => posted.push(data)
+      terminate = noop
+    },
+  )
+  const { Viewer } = await import('./viewer')
+  const canvas = document.createElement('canvas')
+  canvas.getContext = (() =>
+    new Proxy(
+      {
+        createProgram: () => ({}),
+        createShader: () => ({}),
+        getShaderParameter: () => true,
+        getProgramParameter: (_program: unknown, parameter: unknown) =>
+          parameter === WebGL2RenderingContext.ACTIVE_UNIFORMS ? 0 : true,
+        createVertexArray: () => ({}),
+        createTexture: () => ({}),
+      },
+      { get: (target, key) => Reflect.get(target, key) ?? noop },
+    )) as never
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300 }) as DOMRect
+  const viewer = new Viewer(canvas, noop)
+  Object.assign(viewer, {
+    request: noop,
+    updateEntityState: noop,
+    updateLoadRegion: noop,
+    partMesh: {},
+  })
+  const reply = (index: number) =>
+    onMessage({
+      data: {
+        generation: posted[index]!.generation,
+        arrows: new Float32Array(),
+        fixed: new Float32Array(6),
+        other: new Float32Array(),
+      },
+    })
+  const wheel = () =>
+    canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 200, cancelable: true }))
+  const setSupports = () =>
+    viewer.setSupportsAndLoads(
+      [{ id: 1, kind: 'fixed', target: { type: 'face', ids: [0] } }],
+      [],
+      [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      'mm',
+    )
+  vi.useFakeTimers()
+
+  setSupports()
+  expect(posted).toHaveLength(1)
+  expect(viewer['glyphs']).toBeUndefined()
+  reply(0)
+  const glyphs = viewer['glyphs']
+  expect(glyphs).toBeDefined()
+
+  wheel()
+  wheel()
+  vi.advanceTimersByTime(150)
+  wheel()
+  vi.advanceTimersByTime(150)
+  expect(posted).toHaveLength(1)
+  vi.advanceTimersByTime(50)
+  expect(posted).toHaveLength(2)
+  expect(viewer['glyphs']).toBe(glyphs)
+
+  wheel()
+  reply(1)
+  expect(viewer['glyphs']).toBe(glyphs)
+  vi.advanceTimersByTime(200)
+  expect(posted).toHaveLength(3)
+
+  setSupports()
+  expect(posted).toHaveLength(3)
+  reply(2)
+  expect(posted).toHaveLength(4)
+  expect(viewer['glyphs']).toBe(glyphs)
+  reply(3)
+  expect(viewer['glyphs']).not.toBe(glyphs)
+
+  wheel()
+  setSupports()
+  expect(posted).toHaveLength(5)
+  reply(4)
+  vi.advanceTimersByTime(200)
+  expect(posted).toHaveLength(5)
+  viewer.dispose()
+  vi.useRealTimers()
+})
