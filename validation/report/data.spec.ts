@@ -56,7 +56,7 @@ it('gives the finest error, the last rate and the note of each family', () => {
   ])
   const texts = rows[0]!.cells.map((cell) => [errorText(cell.error, 1e-8), rateText(cell.rate)])
   expect(texts).toEqual([
-    ['1.0e-2', '2.00'],
+    ['$1.0 \\times 10^{-2}$', '$2.00$'],
     ['Exact', ''],
     ['Not run', ''],
     ['Exact', ''],
@@ -71,9 +71,9 @@ it('draws a slope triangle with the expected rate', () => {
 
 it('groups the digits of a report value in threes', () => {
   expect([210000, 0.000123456, 1234.56789, 12].map(valueText)).toEqual([
-    '210\u202f000',
-    '0.000\u202f123\u202f456',
-    '1\u202f234.57',
-    '12',
+    '$210\\,000$',
+    '$0.000\\,123\\,456$',
+    '$1\\,234.57$',
+    '$12$',
   ])
 })

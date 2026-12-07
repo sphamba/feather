@@ -58,11 +58,18 @@ export const physicsName = (physics: string) =>
   PHYSICS.find(([id]) => id === physics)?.[1] ?? physics
 export const tabOf = (physics: string) => physics.replace('_', '-')
 
-export const valueText = (value: number) => group(String(Number(value.toPrecision(6))))
+/** Inline TeX of a number text from `group` or `fmt`. */
+export const math = (text: string) => `$${text.replace(/\u202f/g, '\\,')}$`
+/** Inline TeX of `x` in scientific notation, for example `$1.2 \times 10^{-3}$`. */
+export const power = (x: number, digits: number) => {
+  const [mantissa, exponent] = x.toExponential(digits).split('e')
+  return `$${mantissa} \\times 10^{${Number(exponent)}}$`
+}
+export const valueText = (value: number) => math(group(String(Number(value.toPrecision(6)))))
 export const errorText = (error: number | null, exact: number) =>
-  error === null ? 'Not run' : error < exact ? 'Exact' : error.toExponential(1)
-export const rateText = (rate: number | null | undefined) =>
-  rate === null || rate === undefined ? '' : rate.toFixed(2)
+  error === null ? 'Not run' : error < exact ? 'Exact' : power(error, 1)
+export const rateText = (rate: number | null | undefined, prefix = '') =>
+  rate === null || rate === undefined ? '' : `$${prefix}${rate.toFixed(2)}$`
 
 export interface OverviewCell {
   error: number | null

@@ -21,6 +21,12 @@ function serviceWorker(): Plugin {
       for (const file of Object.values(bundle)) {
         if (file.type === 'asset' && file.originalFileNames.some((n) => n.startsWith('assets/')))
           continue
+        // The report loads MathJax on demand. The app does not precache it.
+        if (
+          file.type === 'chunk' &&
+          file.moduleIds.every((id) => /node_modules\/@?mathjax\//.test(id))
+        )
+          continue
         files.push(file.fileName)
         hash.update(file.type === 'chunk' ? file.code : file.source)
       }

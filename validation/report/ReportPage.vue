@@ -10,10 +10,12 @@ import {
   overviewRows,
   PHYSICS,
   physicsName,
+  power,
   rateText,
   tabOf,
   type Results,
 } from './data'
+import MathText from './MathText.vue'
 import MeshPatterns from './MeshPatterns.vue'
 
 const results = json as unknown as Results
@@ -46,26 +48,34 @@ const cases = computed(() => results.cases.filter((item) => tabOf(item.physics) 
       <p>
         Each case has an analytical reference solution. Each case runs a convergence study on
         hand-built meshes of 4 element families: TET10, PENTA15, PYRA13 and a conforming mix of the
-        3. The levels have n, 2n, 4n and 8n divisions. The Production series uses the app mesher and
-        the app solve path on some of the cases.
+        3. The levels have <MathText text="$n$, $2n$, $4n$ and $8n$" /> divisions. The Production
+        series uses the app mesher and the app solve path on some of the cases.
       </p>
       <ul>
-        <li>Relative error: e = |value − reference| / |reference|.</li>
-        <li>Mesh size: h = (V / cells)^(1/3).</li>
-        <li>Observed rate between 2 levels: p = ln(e₁/e₂) / ln(h₁/h₂).</li>
         <li>
-          An error below {{ exact.toExponential(0) }} is at the round-off level. The report shows it
-          as "Exact" and gives no rate.
+          <MathText
+            text="Relative error: $e = |\text{value} - \text{reference}| / |\text{reference}|$."
+          />
+        </li>
+        <li><MathText text="Mesh size: $h = (V / \text{cells})^{1/3}$." /></li>
+        <li>
+          <MathText text="Observed rate between 2 levels: $p = \ln(e_1/e_2) / \ln(h_1/h_2)$." />
+        </li>
+        <li>
+          <MathText
+            :text="`An error below ${power(exact, 0)} is at the round-off level. The report shows it as &quot;Exact&quot; and gives no rate.`"
+          />
         </li>
       </ul>
       <p>
-        Linear solve tolerance {{ results.solver.tolerance.toExponential(0) }} (relative residual).
-        {{ results.solver.threads }} threads.
+        <MathText
+          :text="`Linear solve tolerance ${power(results.solver.tolerance, 0)} (relative residual). ${results.solver.threads} threads.`"
+        />
       </p>
       <h2>Overview</h2>
       <p>
-        The error of the finest level and the last observed rate (p) for each family. A number
-        refers to a note below the table.
+        The error of the finest level and the last observed rate (<MathText text="$p$" />) for each
+        family. A number refers to a note below the table.
       </p>
       <div class="table">
         <table>
@@ -82,10 +92,12 @@ const cases = computed(() => results.cases.filter((item) => tabOf(item.physics) 
                 <a :href="`#${tabOf(row.physics)}`">{{ row.id }}</a>
                 <small>{{ physicsName(row.physics) }}</small>
               </td>
-              <td>{{ label(row.quantity) }}</td>
+              <td><MathText :text="label(row.quantity)" /></td>
               <td v-for="(cell, index) in row.cells" :key="index">
-                {{ errorText(cell.error, exact) }}
-                <small v-if="rateText(cell.rate)">p = {{ rateText(cell.rate) }}</small>
+                <MathText :text="errorText(cell.error, exact)" />
+                <small v-if="rateText(cell.rate)"
+                  ><MathText :text="rateText(cell.rate, 'p = ')"
+                /></small>
                 <sup v-if="cell.note">{{ cell.note }}</sup>
               </td>
             </tr>

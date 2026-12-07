@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { fmt } from '@/stores/project'
-import { FAMILIES, type CaseResult } from './data'
+import { FAMILIES, math, type CaseResult } from './data'
+import MathText from './MathText.vue'
 
 defineProps<{ cases: CaseResult[] }>()
 
@@ -188,12 +189,14 @@ const mix = [
           <tr v-for="item in cases" :key="item.id">
             <td>{{ item.id }}</td>
             <td v-for="[id] in FAMILIES" :key="id">
-              {{
-                item.families
-                  .find((family) => family.family === id)
-                  ?.levels.map((level) => fmt(level.cells))
-                  .join(', ') || 'Not run'
-              }}
+              <MathText
+                :text="
+                  item.families
+                    .find((family) => family.family === id)
+                    ?.levels.map((level) => math(fmt(level.cells)))
+                    .join(', ') || 'Not run'
+                "
+              />
             </td>
           </tr>
         </tbody>

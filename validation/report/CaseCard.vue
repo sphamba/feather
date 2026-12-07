@@ -3,15 +3,19 @@ import { computed } from 'vue'
 import { fmt, group } from '@/stores/project'
 import CaseSchematic from './CaseSchematic.vue'
 import ReportChart, { type ReportSeries } from './ReportChart.vue'
-import { CASES, label } from './cases'
+import { CASES, label, parameterText } from './cases'
 import {
   errorText,
   FAMILIES,
+  math,
+  power,
   rateText,
   slopeTriangle,
   valueText as value,
   type CaseResult,
 } from './data'
+import MathText from './MathText.vue'
+import { plain } from './tex'
 
 const props = defineProps<{ item: CaseResult; exact: number }>()
 const text = computed(() => CASES[props.item.id])
@@ -35,7 +39,9 @@ const convergence = computed(() =>
         .map((level) => ({
           x: level.h,
           y: level.errors[quantity.name]!,
-          title: `${family.name}, n = ${level.n}, h = ${value(level.h)}, error ${errorText(level.errors[quantity.name]!, props.exact)}`,
+          title: plain(
+            `${family.name}, n = ${level.n}, h = ${value(level.h)}, error ${errorText(level.errors[quantity.name]!, props.exact)}`,
+          ),
         })),
     }))
     const points = series.flatMap((entry) => entry.points)
@@ -80,7 +86,9 @@ const response = computed(() => {
           points: [[0, ...props.item.curve.reference[0]!.slice(1)], ...level.curve].map((row) => ({
             x: row[index + 1]!,
             y: row[0]!,
-            title: `${family.name}: ${label(load)} ${value(row[0]!)}, ${label(column)} ${value(row[index + 1]!)}`,
+            title: plain(
+              `${family.name}: ${label(load)} ${value(row[0]!)}, ${label(column)} ${value(row[index + 1]!)}`,
+            ),
           })),
         }
       }),
@@ -92,7 +100,7 @@ const response = computed(() => {
 <template>
   <article :id="item.id">
     <h2>{{ item.id }} {{ item.title }}</h2>
-    <p v-if="text">{{ text.description }}</p>
+    <p v-if="text"><MathText :text="text.description" /></p>
     <div class="setup">
       <CaseSchematic
         v-if="text"
@@ -102,34 +110,37 @@ const response = computed(() => {
       />
       <div>
         <h3>Reference</h3>
-        <p v-for="line in text?.formula" :key="line"><code>{{ line }}</code></p>
+        <MathText v-for="line in text?.formula" :key="line" :text="line" display />
         <dl class="kv">
           <template v-for="(number, name) in item.parameters" :key="name">
-            <dt>{{ name }}</dt>
-            <dd>{{ value(number) }}</dd>
+            <dt><MathText :text="parameterText(name)" /></dt>
+            <dd><MathText :text="value(number)" /></dd>
           </template>
         </dl>
       </div>
     </div>
     <ul>
-      <li v-for="note in text?.notes" :key="note">{{ note }}</li>
+      <li v-for="note in text?.notes" :key="note"><MathText :text="note" /></li>
       <li v-for="family in notes" :key="family.family">
         <strong>{{ family.name }}:</strong> {{ family.note }}
       </li>
     </ul>
 
     <section v-for="entry in convergence" :key="entry.quantity.name">
-      <h3>{{ label(entry.quantity.name) }}</h3>
+      <h3><MathText :text="label(entry.quantity.name)" /></h3>
       <p>
-        Reference {{ value(entry.quantity.reference) }}.
-        {{
-          entry.quantity.expected_rate === null
-            ? 'No expected rate.'
-            : `Expected rate ${entry.quantity.expected_rate}.`
-        }}
+        <MathText
+          :text="`Reference ${value(entry.quantity.reference)}. ${
+            entry.quantity.expected_rate === null
+              ? 'No expected rate.'
+              : `Expected rate $${entry.quantity.expected_rate}$.`
+          }`"
+        />
       </p>
       <p v-if="entry.exact" class="exact">
-        Exact for each mesh: the error is below {{ exact.toExponential(0) }} (round-off level).
+        <MathText
+          :text="`Exact for each mesh: the error is below ${power(exact, 0)} (round-off level).`"
+        />
       </p>
       <ReportChart
         v-else
@@ -138,7 +149,7 @@ const response = computed(() => {
         :labels="entry.labels"
         x="Mesh size h (mm, log scale)"
         y="Relative error (log scale)"
-        :summary="`Relative error of ${label(entry.quantity.name)} against the mesh size`"
+        :summary="plain(`Relative error of ${label(entry.quantity.name)} against the mesh size`)"
       />
       <details>
         <summary>Data table</summary>
@@ -147,8 +158,8 @@ const response = computed(() => {
             <thead>
               <tr>
                 <th>Family</th>
-                <th>n</th>
-                <th>h (mm)</th>
+                <th><MathText text="$n$" /></th>
+                <th><MathText text="$h$ (mm)" /></th>
                 <th>Value</th>
                 <th>Error</th>
                 <th>Rate</th>
@@ -158,11 +169,13 @@ const response = computed(() => {
               <template v-for="family in families" :key="family.family">
                 <tr v-for="(level, index) in family.levels" :key="level.n">
                   <td>{{ family.name }}</td>
-                  <td>{{ level.n }}</td>
-                  <td>{{ value(level.h) }}</td>
-                  <td>{{ value(level.values[entry.quantity.name]!) }}</td>
-                  <td>{{ errorText(level.errors[entry.quantity.name]!, exact) }}</td>
-                  <td>{{ rateText(family.rates[entry.quantity.name]?.[index - 1]) }}</td>
+                  <td><MathText :text="math(String(level.n))" /></td>
+                  <td><MathText :text="value(level.h)" /></td>
+                  <td><MathText :text="value(level.values[entry.quantity.name]!)" /></td>
+                  <td><MathText :text="errorText(level.errors[entry.quantity.name]!, exact)" /></td>
+                  <td>
+                    <MathText :text="rateText(family.rates[entry.quantity.name]?.[index - 1])" />
+                  </td>
                 </tr>
               </template>
             </tbody>
@@ -172,13 +185,13 @@ const response = computed(() => {
     </section>
 
     <section v-for="entry in response" :key="entry.column">
-      <h3>Load response: {{ label(entry.column) }}</h3>
+      <h3><MathText :text="`Load response: ${label(entry.column)}`" /></h3>
       <p>The finest level of each family and the reference curve.</p>
       <ReportChart
         :series="entry.series"
-        :x="label(entry.column)"
-        :y="label(entry.load)"
-        :summary="`${label(entry.load)} against ${label(entry.column)}`"
+        :x="plain(label(entry.column))"
+        :y="plain(label(entry.load))"
+        :summary="plain(`${label(entry.load)} against ${label(entry.column)}`)"
       />
       <details>
         <summary>Data table</summary>
@@ -187,16 +200,16 @@ const response = computed(() => {
             <thead>
               <tr>
                 <th>Series</th>
-                <th>{{ label(entry.load) }}</th>
-                <th>{{ label(entry.column) }}</th>
+                <th><MathText :text="label(entry.load)" /></th>
+                <th><MathText :text="label(entry.column)" /></th>
               </tr>
             </thead>
             <tbody>
               <template v-for="series in entry.series" :key="series.label">
                 <tr v-for="(point, index) in series.points" :key="index">
                   <td>{{ series.label }}</td>
-                  <td>{{ value(point.y) }}</td>
-                  <td>{{ value(point.x) }}</td>
+                  <td><MathText :text="value(point.y)" /></td>
+                  <td><MathText :text="value(point.x)" /></td>
                 </tr>
               </template>
             </tbody>
@@ -212,7 +225,7 @@ const response = computed(() => {
           <thead>
             <tr>
               <th>Family</th>
-              <th>n</th>
+              <th><MathText text="$n$" /></th>
               <th>DOF</th>
               <th>Cells</th>
               <th>Solve time (s)</th>
@@ -225,13 +238,13 @@ const response = computed(() => {
             <template v-for="family in families" :key="family.family">
               <tr v-for="level in family.levels" :key="level.n">
                 <td>{{ family.name }}</td>
-                <td>{{ level.n }}</td>
-                <td>{{ fmt(level.dofs) }}</td>
-                <td>{{ fmt(level.cells) }}</td>
-                <td>{{ group(level.solve_time.toFixed(2)) }}</td>
-                <td>{{ fmt(level.pcg_iterations) }}</td>
-                <td>{{ fmt(level.newton_iterations) }}</td>
-                <td>{{ fmt(level.load_steps) }}</td>
+                <td><MathText :text="math(String(level.n))" /></td>
+                <td><MathText :text="math(fmt(level.dofs))" /></td>
+                <td><MathText :text="math(fmt(level.cells))" /></td>
+                <td><MathText :text="math(group(level.solve_time.toFixed(2)))" /></td>
+                <td><MathText :text="math(fmt(level.pcg_iterations))" /></td>
+                <td><MathText :text="math(fmt(level.newton_iterations))" /></td>
+                <td><MathText :text="math(fmt(level.load_steps))" /></td>
               </tr>
               <tr v-if="!family.levels.length">
                 <td>{{ family.name }}</td>
