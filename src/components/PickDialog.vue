@@ -41,7 +41,7 @@ const pressureSenses = [
   ['push', 'Push'],
   ['pull', 'Pull'],
 ] as const
-const RESTING_REASON = 'Resting needs one face or points.'
+const RESTING_REASON = 'Resting needs faces or picked points.'
 const baseVertices = () => (p.part ? p.part.mesh.vertexPositions.length / 3 : Infinity)
 
 const item = computed(() => [...p.supports, ...p.loads].find((entry) => entry.id === p.openId))
@@ -71,7 +71,7 @@ function supportFits(kind: SupportKind) {
   return (
     kind === 'fixed' ||
     kind === 'contact' ||
-    (type === 'face' && ids.length === 1) ||
+    type === 'face' ||
     (type === 'vertex' && ids.every((id) => id >= baseVertices()))
   )
 }

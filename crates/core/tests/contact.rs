@@ -947,6 +947,22 @@ fn block_between_two_lift_walls_linear() {
 }
 
 #[test]
+fn only_the_pressed_lift_wall_is_active() {
+    let (mesh, supports, loads) = block_case([3, 8, 8]);
+    let result = check_linear(&mesh, &supports, &loads);
+    let states = |wall: u32| -> Vec<bool> {
+        mesh.face_ids
+            .iter()
+            .zip(&result.active)
+            .filter(|(id, _)| **id == wall)
+            .map(|(_, active)| *active)
+            .collect()
+    };
+    assert!(states(10).iter().all(|active| !active));
+    assert!(states(11).iter().all(|active| *active));
+}
+
+#[test]
 fn block_between_two_lift_walls_large_rotation() {
     let (mesh, supports, loads) = block_case([2, 4, 4]);
     check_large_rotation(&mesh, &supports, &loads);

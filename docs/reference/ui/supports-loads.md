@@ -9,8 +9,8 @@ A click on a face, an edge, a vertex or a point opens the pick dialog. The user 
 | Kind               | Rule                                                                      |
 | ------------------ | ------------------------------------------------------------------------- |
 | Fixed              | Blocks all motion of the target.                                          |
-| Resting            | The part rests on a rigid plane. It needs one face or points.             |
-| Resting (can lift) | As Resting, but the part can lift off.                                    |
+| Resting            | Each face rests on its own rigid plane. It needs faces or picked points.  |
+| Resting (can lift) | As Resting, but each face can lift off from its plane.                    |
 | Contact            | Frictionless contact between two regions of the part.                     |
 | Force              | In N or kg. The direction is an axis, the face normal or a custom vector. |
 | Pressure           | In kPa or MPa, push or pull, normal to the face. It needs a face.         |

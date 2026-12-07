@@ -642,10 +642,10 @@ export function validateSupportOrLoad(item: Support | Load, baseVertices = Infin
     }
     if (
       (kind === 'rests' || kind === 'lift') &&
-      !(target.type === 'face' && target.ids.length === 1) &&
+      target.type !== 'face' &&
       !(target.type === 'vertex' && target.ids.every((id) => id >= baseVertices))
     )
-      return 'Select exactly one face or picked points.'
+      return 'Select one or more faces, or picked points.'
     if (
       target.type !== 'face' &&
       item.radius !== undefined &&

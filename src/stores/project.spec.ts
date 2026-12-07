@@ -984,17 +984,18 @@ it('reports support selection errors', () => {
   )
   for (const kind of ['rests', 'lift'] as const) {
     expect(validateSupportOrLoad({ ...fixed, kind, target: { type: 'face', ids: [2] } })).toBe('')
-    for (const target of [
-      { type: 'face', ids: [1, 2] },
-      { type: 'edge', ids: [1] },
-    ] as Support['target'][])
-      expect(validateSupportOrLoad({ ...fixed, kind, target })).toBe(
-        'Select exactly one face or picked points.',
-      )
+    expect(validateSupportOrLoad({ ...fixed, kind, target: { type: 'face', ids: [1, 2] } })).toBe(
+      '',
+    )
+    expect(validateSupportOrLoad({ ...fixed, kind, target: { type: 'edge', ids: [1] } })).toBe(
+      'Select one or more faces, or picked points.',
+    )
     const points: Support = { ...fixed, kind, target: { type: 'vertex', ids: [8, 9] } }
     expect(validateSupportOrLoad(points, 8)).toBe('')
     for (const base of [9, Infinity])
-      expect(validateSupportOrLoad(points, base)).toBe('Select exactly one face or picked points.')
+      expect(validateSupportOrLoad(points, base)).toBe(
+        'Select one or more faces, or picked points.',
+      )
   }
   for (const target of [
     { type: 'face', ids: [1, 2] },
@@ -1787,8 +1788,8 @@ it('builds the flat solve request and converts the solution to file units', asyn
   p.addSupport('fixed', { type: 'face', ids: [0] })
   p.addSupport('fixed', { type: 'edge', ids: [2] })
   p.addSupport('fixed', { type: 'vertex', ids: [3] })
-  p.addSupport('rests', { type: 'face', ids: [4] })
-  p.addSupport('lift', { type: 'face', ids: [5] })
+  p.addSupport('rests', { type: 'face', ids: [4, 2] })
+  p.addSupport('lift', { type: 'face', ids: [5, 3] })
   p.addLoad('force', { type: 'face', ids: [1] })
   p.updateLoad(p.loads[0]!.id, { unit: 'kg', vector: [0, 0, -2] })
   p.addLoad('force', { type: 'edge', ids: [6] })
@@ -1834,8 +1835,8 @@ it('builds the flat solve request and converts the solution to file units', asyn
   expect(input.fixedFaces).toEqual(new Uint32Array([0]))
   expect(input.fixedEdges).toEqual(new Uint32Array([2]))
   expect(input.fixedVertices).toEqual(new Uint32Array([3]))
-  expect(input.restsOnFaces).toEqual(new Uint32Array([4]))
-  expect(input.liftFaces).toEqual(new Uint32Array([5]))
+  expect(input.restsOnFaces).toEqual(new Uint32Array([4, 2]))
+  expect(input.liftFaces).toEqual(new Uint32Array([5, 3]))
   expect(input.loadIds).toEqual(new Uint32Array([1, 6, 7, 2, 3]))
   expect(input.loadOffsets).toEqual(new Uint32Array([0, 1, 2, 3]))
   const expectedLoads = [1, 19.62, 0, 0, 2, 10, 0, 0, 2.5, 3, -3, 2, 1, 5, 0, -0.1, 0, 0]

@@ -170,7 +170,7 @@ it('uses only the clicked point, allows resting on points and toggles Add more',
   button('Support').click()
   await nextTick()
   expect(button('Resting').disabled).toBe(true)
-  expect(button('Resting').title).toBe('Resting needs one face or points.')
+  expect(button('Resting').title).toBe('Resting needs faces or picked points.')
   button('Fixed').click()
   await nextTick()
   const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
@@ -217,4 +217,15 @@ it('picks only faces for contact side B and asks for them until there is one', a
   expect(p.pick!.sideB).toBe(false)
   p.select({ type: 'face', id: 0 }, true)
   expect(p.supports[0]!.bFaces).toEqual([0])
+})
+
+it('offers both resting kinds for two faces', async () => {
+  const { p, button } = render({ type: 'face', id: 0 })
+  p.select({ type: 'face', id: 1 }, true)
+  button('Support').click()
+  await nextTick()
+  for (const kind of ['Resting', 'Resting (can lift)']) expect(button(kind).disabled).toBe(false)
+  button('Resting (can lift)').click()
+  await nextTick()
+  expect(p.supports).toMatchObject([{ kind: 'lift', target: { type: 'face', ids: [0, 1] } }])
 })

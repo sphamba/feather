@@ -199,7 +199,7 @@ A "Resting (can lift)" face is frictionless contact with a rigid wall, with no g
 
 The solver uses a primal-dual active set loop around the linear solve. Each step is a "Resting" solve (section 8) on the active faces only.
 
-- [x] Support kind `lift` (UI "Resting (can lift)"), one face only, the same as "Resting". API: a new array `liftFaces`.
+- [x] Support kind `lift` (UI "Resting (can lift)"), on the same targets as "Resting". Each face lifts independently. API: a new array `liftFaces`.
 - [x] Decide contact for each TRI6 face first. The node forces of a TRI6 face are zero at the corners for a uniform pressure, so a node sign test is not reliable at the start. Face values: `λ_f` = sum of `λ` at its 6 nodes, `g_f` = `u · n` at the face center (TRI6 shape functions).
 - [x] Start with all faces active (the same as "Resting"). After each solve: an active face stays active if `λ_f > 0`, an open face becomes active if `g_f > 0`. A node is blocked on a lift face if one or more active faces of that lift face use it.
 - [x] If the face active set repeats, or if it does not change but a node fails the stop check, continue with one contact state for each node and each lift face. At a node on 2 lift faces (for example the corner of 2 walls), each face opens and closes on its own. An active state stays active if `λ > 0`, an open state becomes active if `g > 0`. A face is active if at least one of its nodes is active on its lift face. This permits contact on a part of a TRI6 face.
