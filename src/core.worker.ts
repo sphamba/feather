@@ -45,7 +45,9 @@ type PlasticSolution = Solution & {
 type Request = (
   | { type: 'load'; bytes: Uint8Array; part?: StoredPart }
   | { type: 'restoreMesh'; mesh: StoredMesh }
-  | { type: 'simplify'; size: number }
+  | { type: 'faceSizes' }
+  | { type: 'deleteFaces'; faces: Uint32Array }
+  | { type: 'restoreGeometry' }
   | ({ type: 'mesh'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'refine'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
@@ -127,9 +129,14 @@ async function handle(request: Request) {
       if (!currentPart) throw new Error('Import a part before you open a mesh.')
       return { volumeMesh: restoreMesh(currentPart, request.mesh) }
     }
-    if (request.type === 'simplify') {
+    if (request.type === 'faceSizes') {
       if (!currentPart) throw new Error('Import a part before you simplify it.')
-      currentPart.simplify(request.size)
+      return { faceSizes: currentPart.faceSizes() }
+    }
+    if (request.type === 'deleteFaces' || request.type === 'restoreGeometry') {
+      if (!currentPart) throw new Error('Import a part before you simplify it.')
+      if (request.type === 'deleteFaces') currentPart.deleteFaces(request.faces)
+      else currentPart.restoreOriginal()
       return { mesh: toMesh(currentPart, false) }
     }
     if (request.type === 'checkBuckling') {

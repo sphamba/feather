@@ -16,6 +16,7 @@ const viewerMocks = vi.hoisted(() => ({
   setDeformation: vi.fn<(scale: number) => void>(),
   setHighlight: vi.fn<(...args: unknown[]) => void>(),
   setAnchor: vi.fn<(...args: unknown[]) => void>(),
+  setPicking: vi.fn<(...args: unknown[]) => void>(),
   turnTo: vi.fn<(...args: unknown[]) => void>(),
   showMotion: vi.fn<(...args: unknown[]) => void>(),
   onOverlay:
@@ -49,6 +50,7 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
             if (key === 'setDeformation') return viewerMocks.setDeformation
             if (key === 'setHighlight') return viewerMocks.setHighlight
             if (key === 'setAnchor') return viewerMocks.setAnchor
+            if (key === 'setPicking') return viewerMocks.setPicking
             if (key === 'turnTo') return viewerMocks.turnTo
             if (key === 'showMotion') return viewerMocks.showMotion
             return vi.fn<() => void>()
@@ -81,6 +83,7 @@ afterEach(() => {
   viewerMocks.setDeformation.mockClear()
   viewerMocks.setHighlight.mockClear()
   viewerMocks.setAnchor.mockClear()
+  viewerMocks.setPicking.mockClear()
   viewerMocks.turnTo.mockClear()
   viewerMocks.showMotion.mockClear()
   viewerMocks.onOverlay.mockReset()
@@ -744,7 +747,7 @@ async function mountViewPort(setup: (p: ReturnType<typeof useProjectStore>) => v
   const app = createApp((await import('./ViewPort.vue')).default)
   apps.push(app)
   app.use(pinia)
-  app.mount(document.createElement('div'))
+  app.mount(document.body.appendChild(document.createElement('div')))
   await nextTick()
   return p
 }
@@ -817,4 +820,56 @@ it('shows the upload spinner on the step only for a large mesh and uploads the n
     viewerMocks.setVolumeMesh.mock.calls.filter(([mesh]) => toRaw(mesh) === large),
   ).toHaveLength(1)
   expect(p.uploadingMesh).toBe(false)
+})
+
+function smallPart(p: ReturnType<typeof useProjectStore>) {
+  p.part = {
+    name: 'part.stl',
+    triangles: 1,
+    size: [1, 1, 1],
+    mesh: {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 1]),
+      vertexPositions: new Float32Array(),
+    } as PartMesh,
+    bytes: new Uint8Array(),
+  }
+  p.step = 0
+}
+
+it('highlights the faces below the slider size and picks faces only when the slider is hidden', async () => {
+  const p = await mountViewPort(smallPart)
+  expect(viewerMocks.setPicking).toHaveBeenLastCalledWith(true, true)
+
+  p.faceSizes = new Float64Array([0.01, 1, 0.2, 0.5])
+  p.showSmallFaces = true
+  p.smallFacesT = 0.5
+  await nextTick()
+  expect(viewerMocks.setPicking).toHaveBeenLastCalledWith(false, true)
+  expect(viewerMocks.setHighlight).toHaveBeenLastCalledWith([
+    { type: 'face', id: 0 },
+    { type: 'face', id: 2 },
+  ])
+  p.smallFacesT = 0.1
+  await nextTick()
+  expect(viewerMocks.setHighlight).toHaveBeenLastCalledWith([{ type: 'face', id: 0 }])
+
+  p.showSmallFaces = false
+  await nextTick()
+  expect(viewerMocks.setHighlight).toHaveBeenLastCalledWith([])
+  expect(viewerMocks.setPicking).toHaveBeenLastCalledWith(true, true)
+})
+
+it('deletes all the faces selected in the Part step in one deletion from the panel', async () => {
+  const p = await mountViewPort(smallPart)
+  const deleteFaces = vi.spyOn(p, 'deleteFaces').mockResolvedValue(undefined)
+  p.select({ type: 'face', id: 2 }, false, { point: [1, 2, 3], screen: [100, 100] })
+  p.select({ type: 'face', id: 4 }, true, { point: [4, 5, 6], screen: [200, 200] })
+  await nextTick()
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(viewerMocks.setAnchor).toHaveBeenLastCalledWith([4, 5, 6], { type: 'face', ids: [2, 4] })
+  const remove = [...dialog.querySelectorAll('button')].find(
+    (b) => b.textContent?.trim() === 'Delete',
+  )!
+  remove.click()
+  expect(deleteFaces).toHaveBeenCalledExactlyOnceWith([2, 4])
 })

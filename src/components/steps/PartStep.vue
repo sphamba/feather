@@ -40,31 +40,53 @@ const online = useOnline()
       </div>
     </div>
     <div class="field" :aria-busy="p.simplifying">
-      <label class="label toggle">
-        <input v-model="p.simplify" type="checkbox" @change="p.applySimplify" />
-        Simplify geometry
-      </label>
-      <template v-if="p.simplify">
-        <div class="row">
-          <label class="help" for="simplify-size">Remove features smaller than</label>
-          <input
-            id="simplify-size"
-            v-model.number="p.simplifyT"
-            type="range"
-            min="0"
-            max="1"
-            step="0.01"
-            @change="p.applySimplify"
-          />
-          <output for="simplify-size"
-            >{{ fmt(p.simplifyT ** 2 * Math.hypot(...p.part.size) * UNITS[p.unit]) }} mm</output
-          >
-        </div>
-        <p class="help">
-          Removes short edges, thin faces, and small chamfers and fillets. The supports and the
-          loads are cleared.
-        </p>
-      </template>
+      <span class="label">Simplify geometry</span>
+      <div class="row">
+        <button
+          class="btn ghost small"
+          :aria-pressed="p.showSmallFaces"
+          :disabled="p.simplifying"
+          @click="p.toggleSmallFaces"
+        >
+          Delete small faces
+        </button>
+        <button
+          class="btn ghost small"
+          :disabled="!p.geometryEdited || p.simplifying"
+          @click="p.restoreGeometry"
+        >
+          Restore original geometry
+        </button>
+      </div>
+      <div v-if="p.showSmallFaces" class="row">
+        <label class="help" for="simplify-size">Faces smaller than</label>
+        <input
+          id="simplify-size"
+          v-model.number="p.smallFacesT"
+          type="range"
+          min="0"
+          max="1"
+          step="0.01"
+        />
+        <output for="simplify-size"
+          >{{ fmt(p.smallFacesT ** 2 * Math.hypot(...p.part.size) * UNITS[p.unit]) }} mm</output
+        >
+        <button
+          class="btn small"
+          :disabled="!p.smallFaces.length || p.simplifying"
+          @click="p.deleteFaces(p.smallFaces)"
+        >
+          Delete
+        </button>
+      </div>
+      <p class="help">
+        {{
+          p.showSmallFaces
+            ? 'The 3D view shows the faces that Delete removes.'
+            : 'Click faces in the 3D view to delete them.'
+        }}
+        The supports and the loads are cleared.
+      </p>
       <p v-if="p.simplifying" class="help row" role="status">
         <span class="spinner" aria-hidden="true" />Simplifying geometry…
       </p>
@@ -102,14 +124,6 @@ label.btn:focus-within {
 }
 .start {
   justify-self: start;
-}
-.toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.toggle input {
-  accent-color: var(--filament);
 }
 .row .spinner {
   width: 14px;

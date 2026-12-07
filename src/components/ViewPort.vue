@@ -52,6 +52,10 @@ const leader = computed(() => {
 const dialog = useTemplateRef('dialog')
 const legendBox = useTemplateRef('legends')
 const BADGE = -1
+const picking = computed(
+  () =>
+    [p.step === 2 || (p.step === 0 && !p.showSmallFaces), p.step === 0 || !!p.pick?.sideB] as const,
+)
 const badgeShown = computed(() => p.step === 2 && !!p.freeMode)
 const labelEls = new Map<number, HTMLElement>()
 let labelAnchors: LabelAnchor[] = []
@@ -305,6 +309,8 @@ function updateSupportsAndLoads() {
 }
 
 function updateHighlight() {
+  if (p.step === 0 && p.showSmallFaces)
+    return viewer?.setHighlight(p.smallFaces.map((id) => ({ type: 'face' as const, id })))
   const item = items.value.get(p.hoverId ?? p.openId ?? -1)
   if (!item) return viewer?.setHighlight([])
   const { type, ids } = item.target
@@ -374,7 +380,7 @@ onMounted(() => {
   viewer.setVolumeMesh(displayedMesh.value)
   viewer.setShowMeshLines(meshLines.value)
   viewer.setShowEdges(p.step !== 4 || p.showInitialShape)
-  viewer.setPicking(p.step === 2, !!p.pick?.sideB)
+  viewer.setPicking(...picking.value)
   viewer.setSelection(p.selection)
   updateSupportsAndLoads()
   updateHighlight()
@@ -412,7 +418,11 @@ watch(
 )
 watch(() => p.pick, kickLabels, { deep: true, flush: 'post' })
 watch(badgeShown, kickLabels, { flush: 'post' })
-watch(() => [p.hoverId, p.openId, items.value] as const, updateHighlight, { deep: true })
+watch(
+  () => [p.hoverId, p.openId, items.value, p.step, p.showSmallFaces, p.smallFaces] as const,
+  updateHighlight,
+  { deep: true },
+)
 let upload = 0
 watch(displayedMesh, async (mesh) => {
   const id = ++upload
@@ -460,15 +470,9 @@ watch(
 )
 watch(
   () => p.step,
-  (step) => {
-    viewer?.setPicking(step === 2, !!p.pick?.sideB)
-    if (step !== 2) p.select(null)
-  },
+  () => p.select(null),
 )
-watch(
-  () => !!p.pick?.sideB,
-  (sideB) => viewer?.setPicking(p.step === 2, sideB),
-)
+watch(picking, (value) => viewer?.setPicking(...value))
 watch(() => [p.step, p.supports, p.loads, p.rotation, p.unit] as const, updateSupportsAndLoads, {
   deep: true,
 })

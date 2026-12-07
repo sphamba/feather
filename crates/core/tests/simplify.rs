@@ -7,7 +7,7 @@ use feather_core::fem::solve_linear;
 use feather_core::fem::supports::Supports;
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
-use feather_core::geometry::simplify::simplify;
+use feather_core::geometry::simplify::{delete_faces, face_sizes, simplify};
 use feather_core::mesh::features::{FeatureError, check};
 use feather_core::mesh::quality::report;
 use feather_core::mesh::tet10::tet10;
@@ -1293,4 +1293,109 @@ fn exhaustive_diagnostics() {
         "diagnostic failures:\n{}",
         failures.join("\n")
     );
+}
+
+/// A square plate with a cone on the top face. The cone is one face with one neighbour face.
+fn plate_with_cone(r: f64, h: f64) -> Geometry {
+    const N: usize = 32;
+    let at = |i: usize| i as f64 * std::f64::consts::TAU / N as f64;
+    let mut vertices = vec![[0.0, 0.0, 0.05 + h], [0.0, 0.0, -0.05]];
+    for z in [-0.05, 0.05] {
+        vertices.extend((0..N).map(|i| {
+            let (x, y) = (at(i).cos(), at(i).sin());
+            let scale = 1.0 / x.abs().max(y.abs());
+            [x * scale, y * scale, z]
+        }));
+    }
+    vertices.extend((0..N).map(|i| [r * at(i).cos(), r * at(i).sin(), 0.05]));
+    let (bottom, top, base) = (2, 2 + N as u32, 2 + 2 * N as u32);
+    let mut triangles = Vec::new();
+    for i in 0..N as u32 {
+        let j = (i + 1) % N as u32;
+        triangles.extend([
+            [1, bottom + j, bottom + i],
+            [bottom + i, bottom + j, top + j],
+            [bottom + i, top + j, top + i],
+            [top + i, top + j, base + j],
+            [top + i, base + j, base + i],
+            [base + i, base + j, 0],
+        ]);
+    }
+    let mut mesh = Mesh {
+        vertices,
+        triangles,
+    };
+    orient(&mut mesh);
+    Geometry::from_mesh(mesh)
+}
+
+fn smallest_face(geometry: &Geometry) -> u32 {
+    let sizes = face_sizes(geometry);
+    (0..sizes.len())
+        .min_by(|&a, &b| sizes[a].total_cmp(&sizes[b]))
+        .unwrap() as u32
+}
+
+#[test]
+fn deleted_strip_becomes_sharp_edge() {
+    let original = thin_chamfer_cube();
+    let deleted = delete_faces(&original, &[smallest_face(&original)]).unwrap();
+    assert_eq!(counts(&deleted), (6, 12, 8));
+    assert!(check(&deleted).is_ok());
+    assert_sharp(
+        &deleted,
+        |p| p[0] < 0.1 && p[1] < 0.1,
+        |p| p[0].abs().max(p[1].abs()),
+    );
+}
+
+#[test]
+fn deleted_small_face_merges_into_neighbour() {
+    let original = plate_with_cone(0.05, 0.05);
+    let cone = original.triangle_face[5];
+    assert_ne!(original.triangle_face[3], cone);
+    let deleted = delete_faces(&original, &[cone]).unwrap();
+    assert_eq!(deleted.faces.len(), original.faces.len() - 1);
+    assert_eq!(deleted.mesh.vertices, original.mesh.vertices);
+    assert_eq!(deleted.mesh.triangles, original.mesh.triangles);
+    assert_eq!(deleted.triangle_face[5], deleted.triangle_face[3]);
+    assert!(check(&deleted).is_ok());
+}
+
+#[test]
+fn deleted_large_face_merges_into_neighbour() {
+    let original = cuboid(1.0, 2.0, 3.0);
+    let deleted = delete_faces(&original, &[0]).unwrap();
+    assert_eq!(deleted.faces.len(), 5);
+    assert_eq!(deleted.mesh.vertices, original.mesh.vertices);
+    assert!(check(&deleted).is_ok());
+}
+
+#[test]
+fn deletions_stack() {
+    let once = delete_faces(&cuboid(1.0, 2.0, 3.0), &[0]).unwrap();
+    let twice = delete_faces(&once, &[0]).unwrap();
+    assert_eq!(twice.faces.len(), 4);
+    assert!(delete_faces(&twice, &[99]).is_err());
+}
+
+#[test]
+fn face_sizes_are_the_removal_measures() {
+    let chamfer = thin_chamfer_cube();
+    let sizes = face_sizes(&chamfer);
+    let strip = smallest_face(&chamfer) as usize;
+    assert!((sizes[strip] - 0.001 * 6.0_f64.sqrt()).abs() < 1e-12);
+    let size = 0.01;
+    let small = sizes
+        .iter()
+        .filter(|&&s| s < size * diagonal(&chamfer))
+        .count();
+    let simplified = simplify(&chamfer, size).unwrap();
+    assert_eq!(chamfer.faces.len() - simplified.faces.len(), small);
+
+    let (r, h) = (0.05, 0.05);
+    let plate = plate_with_cone(r, h);
+    let cone = plate.triangle_face[5] as usize;
+    let expected = (8.0 * r * r + h * h).sqrt();
+    assert!((face_sizes(&plate)[cone] - expected).abs() < 1e-12);
 }

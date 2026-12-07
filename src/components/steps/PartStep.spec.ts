@@ -49,8 +49,7 @@ it('opens the example study', async () => {
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes)
 })
 
-it('shows a spinner while the geometry simplifies', async () => {
-  const host = mount()
+function setPart() {
   const p = useProjectStore()
   p.part = {
     name: 'part.stl',
@@ -61,6 +60,58 @@ it('shows a spinner while the geometry simplifies', async () => {
       vertexPositions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 1]),
     },
   } as typeof p.part
+  return p
+}
+
+function button(host: HTMLElement, text: string) {
+  return [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)
+}
+
+it('shows the simplify section with the two buttons', async () => {
+  const host = mount()
+  const p = setPart()
+  await nextTick()
+  expect(host.textContent).toContain('Simplify geometry')
+  expect(button(host, 'Delete small faces')).toBeDefined()
+  const restore = button(host, 'Restore original geometry')!
+  expect(restore.disabled).toBe(true)
+  expect(host.querySelector('input[type="checkbox"]')).toBeNull()
+
+  p.geometryEdited = true
+  await nextTick()
+  expect(restore.disabled).toBe(false)
+  const restoreGeometry = vi.spyOn(p, 'restoreGeometry').mockResolvedValue(undefined)
+  restore.click()
+  expect(restoreGeometry).toHaveBeenCalledOnce()
+})
+
+it('shows the slider and sends the faces below the slider size to Delete', async () => {
+  const host = mount()
+  const p = setPart()
+  await nextTick()
+  p.faceSizes = new Float64Array([0.01, 1, 0.2, 0.5])
+  expect(host.querySelector('#simplify-size')).toBeNull()
+  expect(button(host, 'Delete')).toBeUndefined()
+
+  button(host, 'Delete small faces')!.click()
+  await vi.waitFor(() => expect(host.querySelector('#simplify-size')).not.toBeNull())
+  expect(host.textContent).toContain('The supports and the loads are cleared.')
+  const slider = host.querySelector<HTMLInputElement>('#simplify-size')!
+  slider.value = '0.5'
+  slider.dispatchEvent(new Event('input'))
+  await nextTick()
+  expect(p.smallFaces).toEqual([0, 2])
+  const deleteFaces = vi.spyOn(p, 'deleteFaces').mockResolvedValue(undefined)
+  button(host, 'Delete')!.click()
+  expect(deleteFaces).toHaveBeenCalledExactlyOnceWith([0, 2])
+
+  button(host, 'Delete small faces')!.click()
+  await vi.waitFor(() => expect(host.querySelector('#simplify-size')).toBeNull())
+})
+
+it('shows a spinner while the geometry simplifies', async () => {
+  const host = mount()
+  const p = setPart()
   p.simplifying = true
   await nextTick()
   const status = host.querySelector('[role="status"]')!

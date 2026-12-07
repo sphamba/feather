@@ -55,6 +55,7 @@ const title = computed(() => targetText(target.value, baseVertices()))
 const error = computed(() => (item.value ? validateSupportOrLoad(item.value, baseVertices()) : ''))
 const showPoint = computed(
   () =>
+    p.step === 2 &&
     !!p.pick?.point &&
     target.value.ids.length === 1 &&
     target.value.type !== 'vertex' &&
@@ -256,7 +257,10 @@ onUnmounted(() => {
       </button>
     </header>
 
-    <div v-if="!p.pick?.choice" class="first">
+    <p v-if="p.step === 0" class="help">
+      Deletes the selected faces. The supports and the loads are cleared.
+    </p>
+    <div v-else-if="!p.pick?.choice" class="first">
       <button type="button" class="choice support" @click="p.pick!.choice = 'support'">
         <KindIcon kind="fixed" />
         <b>Support</b>
@@ -456,6 +460,15 @@ onUnmounted(() => {
     </button>
 
     <footer>
+      <button
+        v-if="p.step === 0"
+        type="button"
+        class="link danger"
+        :disabled="p.simplifying"
+        @click="p.deleteFaces(p.selection.ids)"
+      >
+        Delete
+      </button>
       <template v-if="item">
         <button type="button" class="link danger" @click="remove">Delete</button>
         <button type="button" class="btn small" @click="p.closePick()">Done</button>

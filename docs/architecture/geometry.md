@@ -14,7 +14,14 @@ A curved face can touch itself at a sharp edge (a seam), and a sharp edge can st
 
 ## Simplify
 
-`crates/core/src/geometry/simplify.rs` removes the features smaller than a size: short edges, thin faces, small chamfers and fillets. Reason: small features make the mesher put many small elements near them. The size is a fraction of the bounding box diagonal. The Part step sets it. The supports, the loads and the mesh then use the simplified geometry. The `.fea` file keeps the processed part in `part.vtp`, so an open does not run the face detection or the simplification again. Refer to [0005](../design/0005-simplify.md).
+`crates/core/src/geometry/simplify.rs` removes the features smaller than a size: short edges, thin faces, small chamfers and fillets. Reason: small features make the mesher put many small elements near them. Refer to [0005](../design/0005-simplify.md).
+
+The Part step uses two functions of this file:
+
+- `face_sizes` gives one size for each face. For a face with 2 or more neighbour faces, the size is the strip width. For other faces, the size is the bounding box diagonal. These are the measures that `simplify` compares with its size.
+- `delete_faces` deletes a set of faces. A strip face collapses: its two sides join at a sharp edge. Each other face merges into a neighbour. There is no volume limit. If the result is not closed and manifold, the function returns an error and the part does not change.
+
+Each deletion starts from the current geometry. `Part::restoreOriginal` goes back to the imported part. The `.fea` file keeps the processed part in `part.vtp`, so an open does not run the face detection or the deletions again. A new worker gets the deleted face sets again in the same order.
 
 These rules make a larger size remove the same features as a smaller size, and possibly more:
 

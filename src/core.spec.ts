@@ -29,7 +29,8 @@ class FakeWorker {
     this.messages.push(message)
     const reply = {
       load: { mesh: {} },
-      simplify: { mesh: {} },
+      deleteFaces: { mesh: {} },
+      restoreGeometry: { mesh: {} },
       mesh: { volumeMesh: generated },
       restoreMesh: { volumeMesh: generated },
       solve: { solution: {} },
@@ -42,7 +43,8 @@ class FakeWorker {
 }
 vi.stubGlobal('Worker', FakeWorker)
 
-const { cancelSolve, loadStl, meshPart, restoreMesh, simplifyPart, solvePart } = createCore()
+const { cancelSolve, deleteFaces, loadStl, meshPart, restoreGeometry, restoreMesh, solvePart } =
+  createCore()
 
 async function solveInNewWorker() {
   cancelSolve()
@@ -61,15 +63,32 @@ it('sends the opened part and mesh to a new worker before the solve', async () =
   expect(messages[1]!.mesh).toBe(mesh)
 })
 
-it('simplifies and sends the generated mesh to a new worker before the solve', async () => {
-  await loadStl(new Uint8Array([1]))
-  await simplifyPart(0.01)
+it('replays the face deletions and sends the generated mesh to a new worker before the solve', async () => {
+  const part = {} as StoredPart
+  await loadStl(new Uint8Array([1]), part)
+  await deleteFaces([1, 2])
+  await deleteFaces([0])
   await meshPart()
   const messages = await solveInNewWorker()
-  expect(messages.map(({ type }) => type)).toEqual(['load', 'simplify', 'restoreMesh', 'solve'])
-  expect(messages[1]!.size).toBe(0.01)
-  expect(messages[2]!.mesh).toMatchObject({
+  expect(messages.map(({ type }) => type)).toEqual([
+    'load',
+    'deleteFaces',
+    'deleteFaces',
+    'restoreMesh',
+    'solve',
+  ])
+  expect(messages[0]!.part).toBe(part)
+  expect(messages.slice(1, 3).map(({ faces }) => faces)).toEqual([
+    new Uint32Array([1, 2]),
+    new Uint32Array([0]),
+  ])
+  expect(messages[3]!.mesh).toMatchObject({
     nodes: generated.nodes,
     faceIds: new Uint32Array([3]),
   })
+
+  await restoreGeometry()
+  const restored = await solveInNewWorker()
+  expect(restored.map(({ type }) => type)).toEqual(['load', 'solve'])
+  expect(restored[0]!.part).toBeUndefined()
 })

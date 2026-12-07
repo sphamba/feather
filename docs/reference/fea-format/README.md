@@ -116,14 +116,14 @@ All the fields are required.
 
 ### 3.3 part
 
-| Field              | Type    | Allowed values          | Default | Content                               |
-| ------------------ | ------- | ----------------------- | ------- | ------------------------------------- |
-| `name`             | string  |                         |         | The name of the imported file         |
-| `unit`             | string  | `mm`, `cm`, `m`, `inch` | `mm`    | The length unit of `part.stl`         |
-| `simplify.enabled` | boolean |                         | `false` | `true` if FEAther simplified the part |
-| `simplify.t`       | number  | 0 to 1                  | 0.1     | The simplification level              |
+| Field              | Type    | Allowed values          | Default | Content                                     |
+| ------------------ | ------- | ----------------------- | ------- | ------------------------------------------- |
+| `name`             | string  |                         |         | The name of the imported file               |
+| `unit`             | string  | `mm`, `cm`, `m`, `inch` | `mm`    | The length unit of `part.stl`               |
+| `simplify.enabled` | boolean |                         | `false` | `true` if FEAther deleted faces of the part |
+| `simplify.t`       | number  | 0 to 1                  | 0.1     | The slider level for small faces            |
 
-All the fields are required. `part.vtp` holds the part after the simplification. A reader does not have to simplify again.
+All the fields are required. `part.vtp` holds the part after the face deletions. A reader does not have to delete the faces again.
 
 ### 3.4 orientation
 
@@ -303,7 +303,7 @@ Mode `n` of `factors[n - 1]` is the array `buckling_mode_<n>` in `results.vtu`.
 
 `part.stl` is the file that the user imported, byte for byte. It can be ASCII STL or binary STL. The coordinates are in the part unit (`part.unit`).
 
-A reader does not have to read `part.stl`. `part.vtp` holds the processed part. FEAther keeps `part.stl` to process the part again, for example with another simplification.
+A reader does not have to read `part.stl`. `part.vtp` holds the processed part. FEAther keeps `part.stl` to process the part again, for example to restore the original geometry.
 
 ## 5. part.vtp
 

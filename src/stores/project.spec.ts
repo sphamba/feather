@@ -49,7 +49,9 @@ const core = vi.hoisted(() => ({
         followCurvature?: boolean,
       ) => Promise<GeneratedMesh>
     >(),
-  simplifyPart: vi.fn<(size: number) => Promise<PartMesh>>(),
+  faceSizes: vi.fn<() => Promise<Float64Array>>(),
+  deleteFaces: vi.fn<(faces: number[]) => Promise<PartMesh>>(),
+  restoreGeometry: vi.fn<() => Promise<PartMesh>>(),
   solvePart:
     vi.fn<
       (
@@ -66,7 +68,6 @@ const core = vi.hoisted(() => ({
     >(),
   cancelSolve: vi.fn<() => void>(),
   cancelBuckling: vi.fn<() => void>(),
-  cancelSimplify: vi.fn<() => void>(),
   askConfirm: vi.fn<(options: ConfirmOptions) => Promise<boolean>>(),
 }))
 
@@ -77,12 +78,13 @@ vi.mock('@/core', () => ({
     loadStl: core.loadStl,
     meshPart: core.meshPart,
     refinePart: core.refinePart,
-    simplifyPart: core.simplifyPart,
+    faceSizes: core.faceSizes,
+    deleteFaces: core.deleteFaces,
+    restoreGeometry: core.restoreGeometry,
     solvePart: core.solvePart,
     checkBuckling: core.checkBuckling,
     cancelSolve: core.cancelSolve,
     cancelBuckling: core.cancelBuckling,
-    cancelSimplify: core.cancelSimplify,
     restoreMesh: vi.fn<() => Promise<void>>(async () => {}),
     dispose: () => {},
   }),
@@ -94,12 +96,13 @@ beforeEach(() => {
   core.loadStl.mockReset().mockImplementation(async (bytes) => toMesh(load_stl(bytes)))
   core.meshPart.mockReset()
   core.refinePart.mockReset()
-  core.simplifyPart.mockReset()
+  core.faceSizes.mockReset()
+  core.deleteFaces.mockReset()
+  core.restoreGeometry.mockReset()
   core.solvePart.mockReset()
   core.checkBuckling.mockReset()
   core.cancelSolve.mockReset()
   core.cancelBuckling.mockReset()
-  core.cancelSimplify.mockReset()
   core.askConfirm.mockReset()
 })
 
@@ -1188,6 +1191,7 @@ it('adds and updates items without validation, including empty selections', () =
 it('opens the pick dialog from a click in step 2 and edits the open item', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
+  p.step = 1
   p.select({ type: 'face', id: 0 }, false, { point: [1, 2, 3], screen: [10, 20] })
   expect(p.pick).toBeNull()
 
@@ -1273,44 +1277,93 @@ it('replaces and toggles entity selections and clears on background clicks', () 
   expect(p.selection).toEqual({ type: 'vertex', ids: [] })
 })
 
-it('clears supports and loads when the simplification size changes', async () => {
-  const p = useProjectStore()
-  await p.importBytes('cube.stl', cube())
-  core.simplifyPart.mockResolvedValue(p.part!.mesh)
-  p.simplify = true
-  p.addSupport('fixed', { type: 'face', ids: [0] })
-  p.addLoad('pressure', { type: 'face', ids: [1] })
-  p.select({ type: 'edge', id: 2 })
-
-  p.simplifyT = 0.2
-  const request = p.applySimplify()
-
-  expect(p.supports).toEqual([])
-  expect(p.loads).toEqual([])
-  expect(p.selection).toEqual({ type: 'face', ids: [] })
-  expect(p.volumeMesh).toBeNull()
-  await request
-  expect(core.simplifyPart).toHaveBeenCalledWith(0.2 ** 2)
-  expect(p.simplifying).toBe(false)
-})
-
-it('cancels a running simplification when the size changes', async () => {
+it('deletes faces and clears the mesh, the supports, the loads and the selection', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   const mesh = p.part!.mesh
-  core.simplifyPart.mockReturnValueOnce(new Promise(() => {}))
-  p.simplify = true
-  void p.applySimplify()
-  expect(p.simplifying).toBe(true)
-  expect(core.cancelSimplify).not.toHaveBeenCalled()
+  const changed = { ...mesh, positions: mesh.positions.map((value) => value + 1) }
+  core.deleteFaces.mockResolvedValueOnce(changed)
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addLoad('pressure', { type: 'face', ids: [1] })
+  p.select({ type: 'face', id: 2 })
+  expect(p.geometryEdited).toBe(false)
 
-  core.simplifyPart.mockResolvedValueOnce(mesh)
-  p.simplifyT = 0.2
-  await p.applySimplify()
-  expect(core.cancelSimplify).toHaveBeenCalledTimes(1)
-  expect(core.simplifyPart).toHaveBeenLastCalledWith(0.2 ** 2)
+  const request = p.deleteFaces([2, 3])
+  expect(p.simplifying).toBe(true)
+  await request
+  expect(core.deleteFaces).toHaveBeenCalledExactlyOnceWith([2, 3])
+  expect(p.part!.mesh).toBe(changed)
+  expect(p.supports).toEqual([])
+  expect(p.loads).toEqual([])
+  expect(p.selection).toEqual({ type: 'face', ids: [] })
+  expect(p.pick).toBeNull()
+  expect(p.volumeMesh).toBeNull()
+  expect(p.geometryEdited).toBe(true)
   expect(p.simplifying).toBe(false)
-  expect(p.simplifyError).toBe('')
+
+  core.restoreGeometry.mockResolvedValueOnce(mesh)
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  await p.restoreGeometry()
+  expect(core.restoreGeometry).toHaveBeenCalledOnce()
+  expect(p.part!.mesh).toBe(mesh)
+  expect(p.supports).toEqual([])
+  expect(p.geometryEdited).toBe(false)
+})
+
+it('keeps the geometry, the supports and the loads when a deletion fails', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const mesh = p.part!.mesh
+  core.deleteFaces.mockRejectedValueOnce(new Error('The selected faces cannot be deleted'))
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  await p.deleteFaces([1])
+  expect(p.part!.mesh).toBe(mesh)
+  expect(p.supports).toHaveLength(1)
+  expect(p.geometryEdited).toBe(false)
+  expect(p.simplifyError).toBe(
+    'The geometry cannot be changed: The selected faces cannot be deleted.',
+  )
+})
+
+it('gets the face sizes once per geometry and finds the faces below the slider size', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const diagonal = Math.hypot(...p.part!.size)
+  core.faceSizes.mockResolvedValue(new Float64Array([0.5, 0.02, 0.2, 2].map((s) => s * diagonal)))
+  p.smallFacesT = 0.5
+  await p.toggleSmallFaces()
+  expect(p.showSmallFaces).toBe(true)
+  expect(p.smallFaces).toEqual([1, 2])
+  p.smallFacesT = 0.2
+  expect(p.smallFaces).toEqual([1])
+  await p.toggleSmallFaces()
+  expect(p.showSmallFaces).toBe(false)
+  await p.toggleSmallFaces()
+  expect(core.faceSizes).toHaveBeenCalledOnce()
+
+  core.deleteFaces.mockResolvedValueOnce({ ...p.part!.mesh })
+  await p.deleteFaces(p.smallFaces)
+  expect(core.deleteFaces).toHaveBeenCalledExactlyOnceWith([1])
+  expect(p.showSmallFaces).toBe(false)
+  await p.toggleSmallFaces()
+  expect(core.faceSizes).toHaveBeenCalledTimes(2)
+})
+
+it('selects faces in the Part step with the Loads step rule and opens the panel at the last face', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.step = 0
+  p.select({ type: 'face', id: 2 }, false, { point: [1, 2, 3], screen: [10, 20] })
+  expect(p.selection).toEqual({ type: 'face', ids: [2] })
+  expect(p.pick).toMatchObject({ point: [1, 2, 3], screen: [10, 20] })
+  p.select({ type: 'face', id: 4 }, true, { point: [4, 5, 6], screen: [30, 40] })
+  expect(p.selection).toEqual({ type: 'face', ids: [2, 4] })
+  expect(p.pick).toMatchObject({ point: [4, 5, 6], screen: [30, 40] })
+  p.select({ type: 'face', id: 5 }, false, { point: [7, 8, 9], screen: [50, 60] })
+  expect(p.selection).toEqual({ type: 'face', ids: [5] })
+  p.select(null)
+  expect(p.selection).toEqual({ type: 'face', ids: [] })
+  expect(p.pick).toBeNull()
 })
 
 it('resets the study settings to the defaults when a new STL is loaded', async () => {
@@ -1329,8 +1382,9 @@ it('resets the study settings to the defaults when a new STL is loaded', async (
     plasticity: p.plasticity,
     bucklingEnabled: p.bucklingEnabled,
     scale: p.scale,
-    simplify: p.simplify,
-    simplifyT: p.simplifyT,
+    geometryEdited: false,
+    smallFacesT: p.smallFacesT,
+    showSmallFaces: false,
     rotation: p.rotation,
     printRotation: p.printRotation,
     supports: [],
@@ -1356,8 +1410,9 @@ it('resets the study settings to the defaults when a new STL is loaded', async (
     plasticity: true,
     bucklingEnabled: true,
     scale: 1,
-    simplify: true,
-    simplifyT: 0.5,
+    geometryEdited: true,
+    smallFacesT: 0.5,
+    showSmallFaces: true,
     field: 'displacement',
     step: 2,
   })
@@ -2705,20 +2760,20 @@ it('imports a replacement with no dialog and clears the old result and study', a
   expect(p.volumeMesh).toBeNull()
 })
 
-it('simplifies geometry and keeps the old result, its mesh and the study', async () => {
+it('deletes faces and keeps the old result, its mesh and the study', async () => {
   const p = await startedStudy()
   const result = p.result
   const resultMesh = p.result!.mesh
   const study = p.study
   const oldMesh = p.part!.mesh
-  const simplified = { ...oldMesh, positions: oldMesh.positions.map((value) => value + 1) }
-  core.simplifyPart.mockResolvedValueOnce(simplified)
+  const changed = { ...oldMesh, positions: oldMesh.positions.map((value) => value + 1) }
+  core.deleteFaces.mockResolvedValueOnce(changed)
 
-  await p.applySimplify()
+  await p.deleteFaces([0])
 
   expect(core.askConfirm).not.toHaveBeenCalled()
-  expect(core.simplifyPart).toHaveBeenCalledTimes(1)
-  expect(p.part!.mesh).toBe(simplified)
+  expect(core.deleteFaces).toHaveBeenCalledTimes(1)
+  expect(p.part!.mesh).toBe(changed)
   expect(p.volumeMesh).toBeNull()
   expect(p.result).toBe(result)
   expect(p.result?.mesh).toBe(resultMesh)

@@ -128,7 +128,15 @@ vi.mock('@/core', async () => {
     checkBuckling: vi.fn<Core['checkBuckling']>(async (modes: number) =>
       core.plain(core.part!.checkBuckling(modes, undefined)),
     ),
-    simplifyPart: vi.fn<Core['simplifyPart']>(),
+    faceSizes: vi.fn<Core['faceSizes']>(async () => core.part!.faceSizes()),
+    deleteFaces: vi.fn<Core['deleteFaces']>(async (faces: number[]) => {
+      core.part!.deleteFaces(Uint32Array.from(faces))
+      return mesh.toMesh(core.part!, false)
+    }),
+    restoreGeometry: vi.fn<Core['restoreGeometry']>(async () => {
+      core.part!.restoreOriginal()
+      return mesh.toMesh(core.part!, false)
+    }),
     refinePart: vi.fn<Core['refinePart']>(async (_, wall, infill, constraints, follow) =>
       mesh.toVolumeMesh(
         core.part!.refine(wall, infill, undefined, constraints?.points, constraints?.zones, follow),
@@ -136,7 +144,6 @@ vi.mock('@/core', async () => {
     ),
     cancelSolve: vi.fn<Core['cancelSolve']>(),
     cancelBuckling: vi.fn<Core['cancelBuckling']>(),
-    cancelSimplify: vi.fn<Core['cancelSimplify']>(),
     dispose: vi.fn<Core['dispose']>(),
   }
   return { createCore: () => api }
@@ -157,8 +164,8 @@ afterEach(() => vi.useRealTimers())
 
 const SETTINGS = [
   'unit',
-  'simplify',
-  'simplifyT',
+  'geometryEdited',
+  'smallFacesT',
   'rotation',
   'printRotation',
   'filament',
@@ -307,6 +314,44 @@ it('opens an old study with the isotropic solve and the preset or isotropic laye
     expect(opened.result).not.toBeNull()
     expect(opened.material).toMatchObject(layer)
   }
+}, 300_000)
+
+it('saves and opens a study with deleted faces with the same geometry, and restores the part', async () => {
+  const store = useProjectStore()
+  await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
+  const original = store.part!.mesh
+  await store.deleteFaces([endFaces(store)[0]!])
+  expect(store.simplifyError).toBe('')
+  const edited = store.part!.mesh
+  expect(new Set(edited.faceIds).size).toBe(new Set(original.faceIds).size - 1)
+  const bytes = (await store.exportStudy())!
+  expect(await validate(bytes)).toEqual(VALID)
+
+  const opened = await open(bytes)
+  expect(opened.error).toBe('')
+  expect(opened.geometryEdited).toBe(true)
+  expect([...opened.part!.mesh.faceIds]).toEqual([...edited.faceIds])
+  expect(differences(opened.part!.mesh.positions, edited.positions)).toEqual([])
+  await opened.restoreGeometry()
+  expect(opened.geometryEdited).toBe(false)
+  expect([...opened.part!.mesh.faceIds]).toEqual([...original.faceIds])
+}, 300_000)
+
+it('opens an old study with a simplified geometry', async () => {
+  const store = useProjectStore()
+  await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
+  await store.deleteFaces([endFaces(store)[0]!])
+  const edited = store.part!.mesh
+  const files = unzip((await store.exportStudy())!)
+  const json = JSON.parse(new TextDecoder().decode(files['study.json']))
+  json.part.simplify = { enabled: true, t: 0.3 }
+  const opened = await open(
+    zip({ ...files, 'study.json': new TextEncoder().encode(JSON.stringify(json)) }),
+  )
+  expect(opened.error).toBe('')
+  expect(opened.geometryEdited).toBe(true)
+  expect(opened.smallFacesT).toBe(0.3)
+  expect([...opened.part!.mesh.faceIds]).toEqual([...edited.faceIds])
 }, 300_000)
 
 it('saves and opens the bracket with buckling modes', async () => {

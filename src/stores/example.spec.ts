@@ -27,14 +27,14 @@ beforeAll(() => initSync({ module: readFileSync('crates/core/pkg/feather_core_bg
 
 const stl = (name: string) => new Uint8Array(readFileSync(`crates/core/tests/data/${name}`))
 
-it('simplifies the part of the main app after the start-page example loads its part', async () => {
+it('changes the geometry of the main app after the start-page example loads its part', async () => {
   setActivePinia(createPinia())
   const main = useProjectStore()
   setActivePinia(createPinia())
   const example = useProjectStore()
   await main.importBytes('cube.stl', stl('cube_ascii.stl'))
   await example.importBytes('cylinder.stl', stl('cylinder.stl'))
-  main.simplify = true
-  await main.applySimplify()
+  await main.deleteFaces([0])
+  expect(main.simplifyError).toBe('')
   expect(main.part!.mesh.indices.length).toBe(main.part!.triangles * 3)
 })

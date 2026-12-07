@@ -82,6 +82,7 @@ type Progress = MeshProgress | SolveProgress
 
 type Response = {
   mesh?: PartMesh
+  faceSizes?: Float64Array
   volumeMesh?: GeneratedMesh
   solution?: SolutionData
   buckling?: BucklingData
@@ -98,7 +99,9 @@ type Pending = {
 type Request =
   | { type: 'load'; bytes: Uint8Array; part?: StoredPart }
   | { type: 'restoreMesh'; mesh: StoredMesh }
-  | { type: 'simplify'; size: number }
+  | { type: 'faceSizes' }
+  | { type: 'deleteFaces'; faces: Uint32Array }
+  | { type: 'restoreGeometry' }
   | ({ type: 'mesh'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'refine'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
@@ -138,7 +141,7 @@ export function createCore() {
   let loadedWorker: Worker | undefined
   let retainedBytes: Uint8Array | undefined
   let retainedPart: StoredPart | undefined
-  let retainedSize = 0
+  let retainedDeletions: Uint32Array[] = []
   let retainedMesh: GeneratedMesh | StoredMesh | undefined
   let nextId = 0
 
@@ -206,7 +209,7 @@ export function createCore() {
       bytes.buffer as ArrayBuffer,
     ])
     if (!response.mesh) throw new Error(response.error ?? 'The core did not return the part.')
-    if (retainedSize) await send(target, { type: 'simplify', size: retainedSize })
+    for (const faces of retainedDeletions) await send(target, { type: 'deleteFaces', faces })
     if (retainedMesh) await send(target, { type: 'restoreMesh', mesh: storedMesh(retainedMesh) })
     if (worker !== target) throw cancelledError()
     loadedWorker = target
@@ -234,19 +237,37 @@ export function createCore() {
     if (worker !== target) throw cancelledError()
     retainedBytes = retained
     retainedPart = part
-    retainedSize = 0
+    retainedDeletions = []
     retainedMesh = undefined
     loadedWorker = target
     return response.mesh
   }
 
-  async function simplifyPart(size: number): Promise<PartMesh> {
-    const response = await request({ type: 'simplify', size })
+  async function faceSizes(): Promise<Float64Array> {
+    const response = await request({ type: 'faceSizes' })
+    if (!response.faceSizes) throw new Error('The core did not return the sizes.')
+    return response.faceSizes
+  }
+
+  async function editGeometry(message: Exclude<Request, { type: 'load' }>): Promise<PartMesh> {
+    const response = await request(message)
     if (!response.mesh) throw new Error('The core did not return the part.')
-    retainedPart = undefined
-    retainedSize = size
     retainedMesh = undefined
     return response.mesh
+  }
+
+  async function deleteFaces(faces: number[]): Promise<PartMesh> {
+    const ids = Uint32Array.from(faces)
+    const mesh = await editGeometry({ type: 'deleteFaces', faces: ids })
+    retainedDeletions.push(ids)
+    return mesh
+  }
+
+  async function restoreGeometry(): Promise<PartMesh> {
+    const mesh = await editGeometry({ type: 'restoreGeometry' })
+    retainedPart = undefined
+    retainedDeletions = []
+    return mesh
   }
 
   async function restoreMesh(mesh: StoredMesh): Promise<GeneratedMesh> {
@@ -347,7 +368,9 @@ export function createCore() {
   instances.add(stop)
   return {
     loadStl,
-    simplifyPart,
+    faceSizes,
+    deleteFaces,
+    restoreGeometry,
     restoreMesh,
     meshPart,
     refinePart,
@@ -355,7 +378,6 @@ export function createCore() {
     checkBuckling,
     cancelSolve,
     cancelBuckling: cancelSolve,
-    cancelSimplify: cancelSolve,
     dispose() {
       instances.delete(stop)
       stop()

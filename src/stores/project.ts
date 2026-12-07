@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, markRaw, onScopeDispose, reactive, ref, toRaw, watch } from 'vue'
+import { computed, markRaw, onScopeDispose, reactive, ref, shallowRef, toRaw, watch } from 'vue'
 import {
   createCore,
   type BucklingData,
@@ -838,15 +838,16 @@ function makeSolveInput(
 export const useProjectStore = defineStore('project', () => {
   const {
     cancelBuckling,
-    cancelSimplify,
     cancelSolve,
     checkBuckling: checkBucklingPart,
+    deleteFaces: deletePartFaces,
     dispose,
+    faceSizes: partFaceSizes,
     loadStl,
     meshPart,
     refinePart,
+    restoreGeometry: restorePartGeometry,
     restoreMesh,
-    simplifyPart,
     solvePart,
   } = createCore()
   onScopeDispose(dispose)
@@ -863,8 +864,14 @@ export const useProjectStore = defineStore('project', () => {
   const studies = ref<StudyRecord[]>([])
   const studiesLoading = ref(true)
   const studyId = ref<string | null>(null)
-  const simplify = ref(false)
-  const simplifyT = ref(0.1)
+  const geometryEdited = ref(false)
+  const smallFacesT = ref(0.1)
+  const showSmallFaces = ref(false)
+  const faceSizes = shallowRef<Float64Array | null>(null)
+  const smallFaces = computed(() => {
+    const size = smallFacesT.value ** 2 * Math.hypot(...(part.value?.size ?? []))
+    return [...(faceSizes.value ?? [])].flatMap((value, id) => (value < size ? [id] : []))
+  })
   const simplifying = ref(false)
   const simplifyError = ref('')
   const uploadingMesh = ref(false)
@@ -1311,33 +1318,56 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
-  async function applySimplify() {
-    if (!part.value) return
-    const id = ++simplifyId
-    const size = simplify.value ? simplifyT.value ** 2 : 0
-    if (simplifying.value) {
-      workerHasResult.value = false
-      cancelSimplify()
+  async function toggleSmallFaces() {
+    showSmallFaces.value = !showSmallFaces.value
+    if (!showSmallFaces.value || !part.value) return
+    closePick()
+    if (faceSizes.value) return
+    const mesh = part.value.mesh
+    try {
+      const sizes = await partFaceSizes()
+      if (part.value?.mesh === mesh) faceSizes.value = sizes
+    } catch (e) {
+      if (!(e instanceof Error && e.name === 'AbortError'))
+        simplifyError.value = `The face sizes cannot be found: ${e instanceof Error ? e.message : e}.`
     }
-    clearVolumeMesh()
-    supports.value = []
-    loads.value = []
-    points.value = []
-    selection.value = { type: 'face', ids: [] }
-    openId.value = null
-    pick.value = null
+  }
+
+  /** Clears the mesh, the supports, the loads and the selection only after a valid change. */
+  async function editGeometry(edit: () => Promise<PartMesh>) {
+    if (!part.value) return false
+    const id = ++simplifyId
     simplifying.value = true
     simplifyError.value = ''
     try {
-      const mesh = await simplifyPart(size)
-      if (id !== simplifyId) return
+      const mesh = await edit()
+      if (id !== simplifyId || !part.value) return false
+      clearVolumeMesh()
+      supports.value = []
+      loads.value = []
+      points.value = []
+      selection.value = { type: 'face', ids: [] }
+      openId.value = null
+      pick.value = null
       part.value.mesh = markRaw(mesh)
+      faceSizes.value = null
+      showSmallFaces.value = false
+      return true
     } catch (e) {
       if (id === simplifyId && !(e instanceof Error && e.name === 'AbortError'))
-        simplifyError.value = `The geometry cannot be simplified: ${e instanceof Error ? e.message : e}.`
+        simplifyError.value = `The geometry cannot be changed: ${e instanceof Error ? e.message : e}.`
+      return false
     } finally {
       if (id === simplifyId) simplifying.value = false
     }
+  }
+
+  async function deleteFaces(ids: number[]) {
+    if (await editGeometry(() => deletePartFaces(ids))) geometryEdited.value = true
+  }
+
+  async function restoreGeometry() {
+    if (await editGeometry(restorePartGeometry)) geometryEdited.value = false
   }
 
   /** Opens a part or a study file. With `id`, it opens that study of the list, else it makes a new study. */
@@ -1351,6 +1381,8 @@ export const useProjectStore = defineStore('project', () => {
     const retainedBytes = bytes.slice()
     simplifyId++
     simplifying.value = false
+    faceSizes.value = null
+    showSmallFaces.value = false
     try {
       const mesh = await loadStl(bytes, opened?.part)
       if (request !== importId) return
@@ -1410,8 +1442,8 @@ export const useProjectStore = defineStore('project', () => {
 
   function applySetup(json: ReturnType<typeof setup>) {
     unit.value = json.part.unit
-    simplify.value = json.part.simplify.enabled
-    simplifyT.value = json.part.simplify.t
+    geometryEdited.value = json.part.simplify.enabled
+    smallFacesT.value = json.part.simplify.t
     rotation.value = json.orientation.rotation
     printRotation.value = json.orientation.printRotation
     printFace.value = json.orientation.printFace
@@ -1477,7 +1509,7 @@ export const useProjectStore = defineStore('project', () => {
   /** The study settings that a new part starts with, and that a study file holds. */
   function setup() {
     return {
-      part: { unit: unit.value, simplify: { enabled: simplify.value, t: simplifyT.value } },
+      part: { unit: unit.value, simplify: { enabled: geometryEdited.value, t: smallFacesT.value } },
       orientation: {
         rotation: rotation.value,
         printRotation: printRotation.value,
@@ -1596,12 +1628,12 @@ export const useProjectStore = defineStore('project', () => {
         ? current.filter((id) => id !== target.id)
         : [...current, target.id]
       : [target.id]
-    if (open && toggle) {
+    if (open && toggle && step.value === 2) {
       if (ids.length) setTarget({ type: target.type, ids })
       return
     }
     selection.value = { type: target.type, ids }
-    if (step.value !== 2) return
+    if (step.value !== 2 && step.value !== 0) return
     openId.value = null
     pick.value = ids.length
       ? { point: hit?.point ?? null, screen: hit?.screen ?? null, choice: null, addMore: false }
@@ -2245,8 +2277,8 @@ export const useProjectStore = defineStore('project', () => {
   watch(
     [
       unit,
-      simplify,
-      simplifyT,
+      geometryEdited,
+      smallFacesT,
       rotation,
       printRotation,
       printFace,
@@ -2276,8 +2308,11 @@ export const useProjectStore = defineStore('project', () => {
     step,
     part,
     error,
-    simplify,
-    simplifyT,
+    geometryEdited,
+    smallFacesT,
+    showSmallFaces,
+    faceSizes,
+    smallFaces,
     simplifying,
     simplifyError,
     uploadingMesh,
@@ -2366,7 +2401,9 @@ export const useProjectStore = defineStore('project', () => {
     duplicateStudy,
     renameStudy,
     setThumbnailCapture,
-    applySimplify,
+    toggleSmallFaces,
+    deleteFaces,
+    restoreGeometry,
     generateMesh,
     turn,
     turnPrint,

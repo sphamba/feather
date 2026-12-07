@@ -757,11 +757,23 @@ pub fn load_stl(bytes: &[u8]) -> Result<Part, JsError> {
 // Ceiling: each getter copies the array into JS. Upgrade: a zero-copy view or a transfer from the Web Worker.
 #[wasm_bindgen]
 impl Part {
-    pub fn simplify(&mut self, size: f64) -> Result<(), JsError> {
-        let geometry = crate::geometry::simplify::simplify(&self.original, size)
+    /// The size of each face, see `geometry::simplify::face_sizes`.
+    #[wasm_bindgen(js_name = faceSizes)]
+    pub fn face_sizes(&self) -> Vec<f64> {
+        crate::geometry::simplify::face_sizes(&self.geometry)
+    }
+
+    #[wasm_bindgen(js_name = deleteFaces)]
+    pub fn delete_faces(&mut self, faces: Vec<u32>) -> Result<(), JsError> {
+        let geometry = crate::geometry::simplify::delete_faces(&self.geometry, &faces)
             .map_err(|error| JsError::new(&error))?;
         self.replace_geometry(geometry);
         Ok(())
+    }
+
+    #[wasm_bindgen(js_name = restoreOriginal)]
+    pub fn restore_original(&mut self) {
+        self.replace_geometry(self.original.clone());
     }
 
     /// Restores the processed part of a study file. `edge_offsets`: start of each edge in `edge_points`.

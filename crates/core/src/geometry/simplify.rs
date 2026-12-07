@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::bvh::{Bvh, intersect};
 use super::{
-    Edge, FACE_ANGLE_DEG, Geometry, cross, dot, edge_triangles, sub, triangle_normals, unit,
+    Edge, FACE_ANGLE_DEG, Face, Geometry, cross, dot, edge_triangles, sub, triangle_normals, unit,
 };
 use crate::stl::Mesh;
 
@@ -380,11 +380,17 @@ fn split(
 }
 
 pub(crate) fn compact(mesh: Mesh) -> Mesh {
+    compact_kept(mesh).0
+}
+
+/// `compact`, and the old index of each triangle that stays.
+fn compact_kept(mesh: Mesh) -> (Mesh, Vec<u32>) {
     let scale = diagonal(&mesh).max(1.0);
     let mut welded = HashMap::new();
     let mut vertices = Vec::new();
     let mut triangles = Vec::new();
-    for tri in mesh.triangles {
+    let mut kept = Vec::new();
+    for (t, tri) in mesh.triangles.into_iter().enumerate() {
         let mut new = [0; 3];
         for (k, &v) in tri.iter().enumerate() {
             let p = mesh.vertices[v as usize];
@@ -401,12 +407,16 @@ pub(crate) fn compact(mesh: Mesh) -> Mesh {
         let n = cross(sub(p[1], p[0]), sub(p[2], p[0]));
         if norm(n) > scale * scale * 1e-12 {
             triangles.push(new);
+            kept.push(t as u32);
         }
     }
-    Mesh {
-        vertices,
-        triangles,
-    }
+    (
+        Mesh {
+            vertices,
+            triangles,
+        },
+        kept,
+    )
 }
 
 /// True if, after `compact`, the triangles at `points` have closed edges and cross no other
@@ -932,22 +942,30 @@ fn sharpen(
     welded
 }
 
-fn collapse_round(
+struct Strips {
+    mesh: Mesh,
+    incident: Vec<Vec<u32>>,
+    labels: Vec<u32>,
+    /// The triangles around the strips that did not sharpen.
+    kept: BTreeSet<u32>,
+    sharpened: bool,
+}
+
+/// Sharpens the strips of `thin` faces, the narrowest first. The faces of a strip touch at smooth
+/// edges.
+fn sharpen_strips(
     geometry: &Geometry,
+    edges: &BTreeMap<(u32, u32), Vec<u32>>,
+    width: &[f64],
+    thin: &[bool],
     size: f64,
     keep: &dyn Fn(&Mesh) -> bool,
-) -> Option<(Mesh, bool)> {
+) -> Strips {
     let mut mesh = geometry.mesh.clone();
     let mut incident = vertex_triangles(&mesh);
     let scale = diagonal(&mesh).max(1.0);
     let mut used = BTreeSet::new();
-    let edges = edge_triangles(&mesh.triangles);
     let mut labels = geometry.triangle_face.clone();
-    let width: Vec<f64> = boundaries(&edges, &labels, geometry.faces.len())
-        .iter()
-        .map(|b| width(&mesh, b, size))
-        .collect();
-    let thin: Vec<bool> = width.iter().map(|&w| w < size).collect();
     let mut parent: Vec<u32> = (0..thin.len() as u32).collect();
     let triangle_normals = triangle_normals(&mesh.vertices, &mesh.triangles);
     let mut smooth = BTreeSet::new();
@@ -982,7 +1000,7 @@ fn collapse_round(
     };
     let mut components: Vec<_> = components.into_values().collect();
     components.sort_by(|a, b| strip_width(a).total_cmp(&strip_width(b)));
-    let mut strips = false;
+    let mut sharpened = false;
     let mut kept = BTreeSet::new();
     for triangles in &components {
         let around = touched(
@@ -1013,21 +1031,49 @@ fn collapse_round(
             &mut incident,
             &mut labels,
             triangles,
-            &width,
+            width,
             &smooth,
             scale,
             size,
             keep,
         ) {
             used.extend(near);
-            strips = true;
+            sharpened = true;
         } else {
             kept.extend(around);
         }
     }
-    if strips {
+    Strips {
+        mesh,
+        incident,
+        labels,
+        kept,
+        sharpened,
+    }
+}
+
+fn collapse_round(
+    geometry: &Geometry,
+    size: f64,
+    keep: &dyn Fn(&Mesh) -> bool,
+) -> Option<(Mesh, bool)> {
+    let edges = edge_triangles(&geometry.mesh.triangles);
+    let width: Vec<f64> = boundaries(&edges, &geometry.triangle_face, geometry.faces.len())
+        .iter()
+        .map(|b| width(&geometry.mesh, b, size))
+        .collect();
+    let thin: Vec<bool> = width.iter().map(|&w| w < size).collect();
+    let Strips {
+        mut mesh,
+        mut incident,
+        kept,
+        sharpened,
+        ..
+    } = sharpen_strips(geometry, &edges, &width, &thin, size, keep);
+    if sharpened {
         return Some((compact(mesh), true));
     }
+    let scale = diagonal(&mesh).max(1.0);
     let mut used = kept;
     let mut triangle_face = geometry.triangle_face.clone();
     let mut changed = false;
@@ -1174,19 +1220,27 @@ pub(crate) fn merge(parent: &mut [u32], a: u32, b: u32) {
     }
 }
 
+fn face_diagonal(geometry: &Geometry, face: &Face) -> f64 {
+    bounding_diagonal(
+        &geometry.mesh,
+        face.triangles
+            .iter()
+            .flat_map(|&t| geometry.mesh.triangles[t as usize]),
+    )
+}
+
 fn merge_small_features(geometry: &Geometry, size: f64) -> Geometry {
     let small: Vec<bool> = geometry
         .faces
         .iter()
-        .map(|face| {
-            bounding_diagonal(
-                &geometry.mesh,
-                face.triangles
-                    .iter()
-                    .flat_map(|&t| geometry.mesh.triangles[t as usize]),
-            ) < size
-        })
+        .map(|face| face_diagonal(geometry, face) < size)
         .collect();
+    merge_faces(geometry, &small, size)
+}
+
+/// Merges each `small` face into a neighbour face, and the two faces at a closed edge smaller than
+/// `size`.
+fn merge_faces(geometry: &Geometry, small: &[bool], size: f64) -> Geometry {
     let lengths: Vec<f64> = geometry
         .edges
         .iter()
@@ -1317,4 +1371,82 @@ pub fn simplify(geometry: &Geometry, size: f64) -> Result<Geometry, String> {
         ));
     }
     Ok(current)
+}
+
+/// The size of each face that `delete_faces` and `simplify` use: the strip width of a face with two
+/// or more neighbour faces, else the bounding box diagonal. A size of the part diagonal or more can
+/// be larger than the true value.
+pub fn face_sizes(geometry: &Geometry) -> Vec<f64> {
+    let edges = edge_triangles(&geometry.mesh.triangles);
+    let cap = diagonal(&geometry.mesh);
+    boundaries(&edges, &geometry.triangle_face, geometry.faces.len())
+        .iter()
+        .zip(&geometry.faces)
+        .map(|(boundary, face)| match boundary.len() {
+            0 | 1 => face_diagonal(geometry, face),
+            _ => width(&geometry.mesh, boundary, cap),
+        })
+        .collect()
+}
+
+/// Deletes the given faces. A strip collapses to a sharp edge between the faces at its sides. An
+/// other face, or a strip that cannot collapse, merges into a neighbour face.
+pub fn delete_faces(geometry: &Geometry, faces: &[u32]) -> Result<Geometry, String> {
+    let mut current = geometry.clone();
+    let mut selected: BTreeSet<u32> = faces
+        .iter()
+        .copied()
+        .filter(|&face| (face as usize) < geometry.faces.len())
+        .collect();
+    for _ in 0..5 {
+        let edges = edge_triangles(&current.mesh.triangles);
+        let width: Vec<f64> = boundaries(&edges, &current.triangle_face, current.faces.len())
+            .iter()
+            .enumerate()
+            .map(|(face, boundary)| {
+                if selected.contains(&(face as u32)) {
+                    width(&current.mesh, boundary, f64::INFINITY)
+                } else {
+                    f64::INFINITY
+                }
+            })
+            .collect();
+        let thin: Vec<bool> = width.iter().map(|w| w.is_finite()).collect();
+        let limit = width
+            .iter()
+            .copied()
+            .filter(|w| w.is_finite())
+            .fold(0.0, f64::max);
+        if limit == 0.0 {
+            break;
+        }
+        let strips = sharpen_strips(&current, &edges, &width, &thin, 1.1 * limit, &|_| true);
+        if !strips.sharpened {
+            break;
+        }
+        let (mesh, kept) = compact_kept(strips.mesh);
+        let labels: Vec<u32> = kept.iter().map(|&t| strips.labels[t as usize]).collect();
+        let present: BTreeSet<u32> = labels.iter().copied().collect();
+        if (0..current.faces.len() as u32).any(|f| !selected.contains(&f) && !present.contains(&f))
+        {
+            break;
+        }
+        let next = Geometry::from_faces(mesh, labels.clone());
+        selected = labels
+            .iter()
+            .zip(&next.triangle_face)
+            .filter(|(label, _)| selected.contains(label))
+            .map(|(_, &face)| face)
+            .collect();
+        current = next;
+    }
+    let small: Vec<bool> = (0..current.faces.len() as u32)
+        .map(|face| selected.contains(&face))
+        .collect();
+    let merged = merge_faces(&current, &small, 0.0);
+    if merged.faces.len() >= geometry.faces.len() {
+        return Err("The selected faces cannot be deleted".into());
+    }
+    crate::mesh::features::check(&merged).map_err(|error| error.to_string())?;
+    Ok(merged)
 }
