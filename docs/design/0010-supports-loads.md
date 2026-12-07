@@ -20,9 +20,9 @@ The symbols are line glyphs at a constant size on the screen (as the force arrow
 
 | Support            | Symbol                                                                                                                        | Meaning                                    |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Fixed              | A triangle with its tip on the surface, on a base line with 3 hatch lines (the ground symbol)                                 | No motion                                  |
+| Fixed              | A triangle with its tip on the surface, on a base line with 3 hatch lines in the base width (the ground symbol)               | No motion                                  |
 | Resting            | A triangle with its tip on the surface, on a base line with 2 small circles below it (the roller symbol)                      | No motion along the normal. It can slide   |
-| Resting (can lift) | The roller symbol with a gap between the tip and the surface, and a small arrow away from the surface                         | It cannot go into the support. It can lift |
+| Resting (can lift) | A half circle with its apex on the surface, on a base line with 3 hatch lines (a bumper)                                      | It cannot go into the support. It can lift |
 | Contact            | No glyph. Side A has the support tint. Side B has a darker tone of the support tint                                           | The 2 sides cannot go through each other   |
 | Force              | An arrow with the tip on the target (as now). On an edge or a vertex: arrows at the surface samples in the sphere or the pill | Force                                      |
 | Pressure           | Arrows along the normal on the face (as now)                                                                                  | Pressure                                   |

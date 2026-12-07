@@ -231,16 +231,29 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
     )
     const point = (x: number, z: number): Vector =>
       position.map((value, axis) => value + tangent[axis]! * x + normal[axis]! * z) as Vector
-    const gap = kind === 'lift' ? length * 0.1 : 0
-    const tip = point(0, gap)
-    const left = point(-length * 0.2, gap + length * 0.4)
-    const right = point(length * 0.2, gap + length * 0.4)
+    if (kind === 'lift') {
+      for (let k = 0; k < 12; k++) {
+        const a = (k * Math.PI) / 12
+        const b = ((k + 1) * Math.PI) / 12
+        line(
+          point(0.25 * Math.cos(a) * length, (0.25 - 0.25 * Math.sin(a)) * length),
+          point(0.25 * Math.cos(b) * length, (0.25 - 0.25 * Math.sin(b)) * length),
+        )
+      }
+      line(point(-length * 0.25, length * 0.25), point(length * 0.25, length * 0.25))
+      for (const x of [-0.15, 0.05, 0.25])
+        line(point(x * length, length * 0.25), point((x - 0.1) * length, length * 0.4))
+      continue
+    }
+    const tip = point(0, 0)
+    const left = point(-length * 0.2, length * 0.4)
+    const right = point(length * 0.2, length * 0.4)
     line(tip, left)
     line(tip, right)
     line(left, right)
     if (kind === 'fixed') {
-      for (const x of [-0.2, 0, 0.2])
-        line(point(x * length, length * 0.4), point((x - 0.1) * length, length * 0.6))
+      for (const x of [-0.1, 0.05, 0.2])
+        line(point(x * length, length * 0.4), point((x - 0.1) * length, length * 0.55))
       continue
     }
     for (const center of [-0.1, 0.1]) {
@@ -248,16 +261,10 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
         const a = (k * Math.PI) / 4
         const b = ((k + 1) * Math.PI) / 4
         line(
-          point((center + 0.1 * Math.cos(a)) * length, gap + (0.5 + 0.1 * Math.sin(a)) * length),
-          point((center + 0.1 * Math.cos(b)) * length, gap + (0.5 + 0.1 * Math.sin(b)) * length),
+          point((center + 0.1 * Math.cos(a)) * length, (0.5 + 0.1 * Math.sin(a)) * length),
+          point((center + 0.1 * Math.cos(b)) * length, (0.5 + 0.1 * Math.sin(b)) * length),
         )
       }
-    }
-    if (kind === 'lift') {
-      const arrowTip = point(0, length)
-      line(point(0, length * 0.75), arrowTip)
-      line(arrowTip, point(-length * 0.08, length * 0.9))
-      line(arrowTip, point(length * 0.08, length * 0.9))
     }
   }
   return new Float32Array(segments)

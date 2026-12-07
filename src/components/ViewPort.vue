@@ -775,7 +775,7 @@ canvas {
   border-color: var(--c);
 }
 .view-label svg {
-  font-size: 14px;
+  font-size: 16px;
 }
 .badge {
   position: absolute;

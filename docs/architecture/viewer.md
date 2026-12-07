@@ -28,6 +28,15 @@ A step change sends the new mesh to the GPU and deletes the old buffers. If the 
 
 The support symbols keep a constant size on the screen, so the viewer builds them again when the camera distance changes by more than 15 %. `regionSamples` in `load-region.ts` cuts the region into leaves and then picks at most `cap` samples. The leaves are not smaller than 1/8 of the gap between `cap` samples on the region, so the build time does not increase when the camera comes nearer.
 
+Each support glyph is a set of line segments. The glyph length `L` is 0.16 × the view radius. `x` is along the face, `z` is away from the face, and the face is at `z = 0`. No glyph point goes into the part. `KindIcon.vue` draws the same shapes in the lists, the view labels and the pick dialog.
+
+| Support            | Glyph (units of `L`)                                                                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fixed              | A triangle with its tip at `(0, 0)` and its base from `(-0.2, 0.4)` to `(0.2, 0.4)`. 3 diagonals from `(x, 0.4)` to `(x - 0.1, 0.55)`, `x` = -0.1, 0.05, 0.2                              |
+| Resting            | The same triangle on 2 circles with radius 0.1 and centres at `(±0.1, 0.5)`                                                                                                               |
+| Resting (can lift) | A half circle with radius 0.25 and centre `(0, 0.25)`. Its apex touches the face. A base line at `z = 0.25` and 3 diagonals from `(x, 0.25)` to `(x - 0.1, 0.4)`, `x` = -0.15, 0.05, 0.25 |
+| Contact            | No glyph                                                                                                                                                                                  |
+
 A Web Worker (`symbols.worker.ts`) builds the symbols with the functions in `symbols.ts`, so no frame waits for a build. The viewer sends the part mesh to the worker only when the part changes.
 
 - A change of the supports, the loads, the part, the unit or the rotation starts a build at once.
