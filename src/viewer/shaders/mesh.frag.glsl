@@ -27,7 +27,7 @@ uniform vec4 uClip;
 uniform bool uClipOn;
 uniform bool uCap;
 uniform highp usampler2D uLoadMask;
-uniform sampler2D uLoadSegments;
+uniform highp sampler2D uLoadSegments;
 uniform bool uLoadRegionOn;
 uniform int uLoadSegmentCount;
 layout(location = 0) out vec4 color;

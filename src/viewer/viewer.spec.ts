@@ -323,6 +323,17 @@ it('clips with the same warped position used for the surface draw', () => {
   expect(fragment).toContain('dot(vClipPosition, uClip.xyz)')
 })
 
+it('reads depth and float data through highp samplers', () => {
+  for (const [file, name] of [
+    ['gtao.frag.glsl', 'uDepth'],
+    ['blur.frag.glsl', 'uDepth'],
+    ['mesh.frag.glsl', 'uLoadSegments'],
+  ])
+    expect(readFileSync(`src/viewer/shaders/${file}`, 'utf8')).toContain(
+      `uniform highp sampler2D ${name};`,
+    )
+})
+
 it('uses analytic capsule and sphere coverage with exact depth and preserves arrows', () => {
   const common = readFileSync('src/viewer/shaders/impostor-common.glsl', 'utf8')
   const edgeVertex = readFileSync('src/viewer/shaders/edge.vert.glsl', 'utf8')

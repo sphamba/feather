@@ -12,6 +12,12 @@ The viewer draws the part, the supports, the loads and the results with WebGL 2.
 | Arrows, lines     | `arrow.*.glsl`, `line.*.glsl`                             | The support and load symbols and the mesh lines.                                                                                                                                         |
 | Picking           | `pick.frag.glsl`, `pick-impostor.frag.glsl`               | A pass that writes the face, edge or vertex id. The impostors use the same hit test as the visible pass.                                                                                 |
 
+Shaders that read depth or float data (`uDepth`, `uLoadSegments`) declare a `highp` sampler. The default sampler precision in a fragment shader is `lowp`, and mobile GPUs then read the depth with half precision. The ambient occlusion then shows bands along the depth planes.
+
+## Symbols
+
+The support symbols keep a constant size on the screen, so the viewer builds them again when the camera distance changes by more than 15 %. `regionSamples` in `load-region.ts` cuts the region into leaves and then picks at most `cap` samples. The leaves are not smaller than 1/8 of the gap between `cap` samples on the region, so the build time does not increase when the camera comes nearer.
+
 ## Print layers
 
 All steps after Part show the print layers on the shaded surface as a lighting effect only (normal mapping). The geometry, the picking and the result values do not change. The layer pitch is the line width. `layerOrigin` puts the first layer on the plate. Refer to [0016](../design/0016-print-layers.md).

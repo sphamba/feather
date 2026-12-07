@@ -153,6 +153,13 @@ it('keeps the minimum spacing so that a small region gets few samples', () => {
   expect(minimumGap(points)).toBeGreaterThanOrEqual(4)
 })
 
+it('keeps the samples and the work bounded when the spacing goes to zero', () => {
+  const samples = regionSamples(square(1), [0, 1], 1e-2, 16).samples
+
+  expect(samples).toHaveLength(16)
+  expect(regionSamples(square(1), [0, 1], 1e-4, 16).samples).toEqual(samples)
+})
+
 it('samples only inside the radius around a vertex', () => {
   const mesh = square(100)
   const region = localizedLoadRegion(mesh, { type: 'vertex', ids: [0], radius: 5 })

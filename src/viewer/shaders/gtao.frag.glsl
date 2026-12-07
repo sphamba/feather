@@ -2,7 +2,7 @@
 precision highp float;
 precision highp int;
 in vec2 vUv;
-uniform sampler2D uDepth;
+uniform highp sampler2D uDepth;
 uniform sampler2D uNormal;
 uniform mat4 uInvProj;
 uniform float uRadius;

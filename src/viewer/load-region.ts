@@ -229,7 +229,6 @@ export function regionSamples(
 ): { samples: { position: Vector; normal: Vector }[]; area: number; normal: Vector } {
   const pairs = region ? segmentPairs(region.segments) : []
   const radius = region?.radius ?? Infinity
-  const size = Math.min(spacing, radius)
   const distance = (point: Vector) => {
     let nearest = Infinity
     for (const [a, b] of pairs) nearest = Math.min(nearest, distanceSquared(point, a, b))
@@ -255,20 +254,22 @@ export function regionSamples(
     split(p, middle, r, normal, area / 2, depth + 1)
     split(middle, q, r, normal, area / 2, depth + 1)
   }
-  for (const triangle of triangles) {
+  const faces = [...triangles].flatMap((triangle) => {
     const [a, b, c] = corners(mesh, triangle)
     const normal = cross(sub(b!, a!), sub(c!, a!))
     const twiceArea = Math.sqrt(dot(normal, normal))
-    if (twiceArea > 0)
-      split(
-        a!,
-        b!,
-        c!,
-        normal.map((value) => value / twiceArea),
-        twiceArea / 2,
-        0,
-      )
-  }
+    return twiceArea > 0
+      ? [{ a: a!, b: b!, c: c!, normal: normal.map((value) => value / twiceArea), twiceArea }]
+      : []
+  })
+  const total = Math.min(
+    faces.reduce((sum, { twiceArea }) => sum + twiceArea / 2, 0),
+    Math.PI * radius ** 2,
+  )
+  // Leaves of 1/8 of the gap between `cap` samples place the samples well enough, and keep the leaf
+  // count bounded when the spacing goes to zero.
+  const size = Math.min(radius, Math.max(spacing, Math.sqrt(total / cap) / 8))
+  for (const { a, b, c, normal, twiceArea } of faces) split(a, b, c, normal, twiceArea / 2, 0)
   const area = leaves.reduce((sum, leaf) => sum + leaf.area, 0)
   const normal = [0, 1, 2].map((axis) =>
     leaves.reduce((sum, leaf) => sum + leaf.area * leaf.normal[axis]!, 0),
