@@ -1480,7 +1480,6 @@ it('keeps a linear result until a large-rotation solve replaces it', async () =>
   await p.runSolve()
   const result = p.result
   expect(p.result).not.toBeNull()
-  expect(p.scale).toBe(5)
 
   p.largeRotation = true
   expect(p.result).toBe(result)
@@ -1499,10 +1498,38 @@ it('keeps a linear result until a large-rotation solve replaces it', async () =>
   expect(core.solvePart).toHaveBeenCalledTimes(2)
   expect(core.solvePart.mock.calls[1]![0].largeRotation).toBe(true)
   expect(p.result).toMatchObject({ loadFraction: 0.625, maxStrain: 0.04 })
-  expect(p.scale).toBe(1)
 })
 
-it('uses finite kinematics and true scale for large strain without large rotations', async () => {
+it.each([
+  ['linear', 0.5, 5],
+  ['linear', 0.1, 20],
+  ['linear', 10, 1],
+  ['linear', 0, 1],
+  ['largeRotation', 0.5, 5],
+  ['plasticity', 0.1, 20],
+] as const)(
+  'moves the deformation scale after a %s solve with a maximum displacement of %s mm to %s',
+  async (mode, maximum, scale) => {
+    const p = useProjectStore()
+    await p.importBytes('cube.stl', cube())
+    p.addSupport('fixed', { type: 'face', ids: [0] })
+    p.addLoad('force', { type: 'face', ids: [1] })
+    if (mode !== 'linear') await p.setSolveMode(mode, true)
+    core.meshPart.mockResolvedValue({
+      ...generatedMesh(),
+      positions: new Float32Array([0, 0, 0, 30, 0, 0, 0, 40, 0, 0, 0, 0]),
+    })
+    core.solvePart.mockResolvedValueOnce({
+      ...solution(),
+      displacement: new Float32Array([0, 0, 0, 0, maximum, 0, 0, 0, 0, 0, 0, 0]),
+    })
+    p.scale = 9
+    await p.runSolve()
+    expect(p.scale).toBe(scale)
+  },
+)
+
+it('uses finite kinematics for large strain without large rotations', async () => {
   const p = await readyForSolve()
   expect(p.largeStrain).toBe(false)
   core.solvePart.mockResolvedValueOnce(solution())
@@ -1515,7 +1542,6 @@ it('uses finite kinematics and true scale for large strain without large rotatio
     largeRotation: true,
     largeStrain: true,
   })
-  expect(p.scale).toBe(1)
 })
 
 it('solves independently with plasticity and maps the plastic strain result', async () => {
@@ -1545,7 +1571,6 @@ it('solves independently with plasticity and maps the plastic strain result', as
   expect(core.solvePart.mock.calls[0]![0].loadValues).toEqual(new Float64Array([0, -3, 0, 0]))
   expect(p.largeRotation).toBe(false)
   expect(p.largeStrain).toBe(false)
-  expect(p.scale).toBe(1)
   expect(p.result).toMatchObject({
     maxPlasticStrain: 0.027,
     volumePlasticStrain: returned.volumePlasticStrain,

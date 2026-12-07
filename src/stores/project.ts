@@ -36,7 +36,7 @@ import {
   type StudyRecord,
   type StudySummary,
 } from '@/storage'
-import type { ResultField } from '@/viewer/result'
+import { autoDeformationScale, type ResultField } from '@/viewer/result'
 
 export { usageToPart } from '@/orientation'
 export { loadArrows, loadResultant, supportGlyphs, UNITS } from '@/viewer/symbols'
@@ -1472,8 +1472,7 @@ export const useProjectStore = defineStore('project', () => {
     plasticity.value = json.solve.plasticity
     bucklingEnabled.value = json.solve.buckling
     nextId = Math.max(0, ...[...json.supports, ...json.loads].map((item) => item.id)) + 1
-    scale.value =
-      json.solve.largeRotation || json.solve.largeStrain || json.solve.plasticity ? 1 : 5
+    scale.value = 5
   }
 
   async function applyStudy(opened: OpenedStudy, id: number) {
@@ -1497,6 +1496,10 @@ export const useProjectStore = defineStore('project', () => {
           ),
         )
         buckling.value = restored.buckling && markRaw(restored.buckling)
+        scale.value = autoDeformationScale(
+          restored.result.mesh.positions,
+          restored.result.fields.displacement,
+        )
       }
     }
     const reached = result.value
@@ -1898,7 +1901,7 @@ export const useProjectStore = defineStore('project', () => {
       study.value = addToStudy ? [...study.value, entry] : [entry]
       clearBuckling()
       result.value = nextResult
-      scale.value = input.largeRotation || input.largeStrain || input.plasticity ? 1 : 5
+      scale.value = autoDeformationScale(mesh.positions, displacement)
       workerHasResult.value = true
       Object.assign(solve, { progress: 1, stage: 'Done' })
       outdated.value = false

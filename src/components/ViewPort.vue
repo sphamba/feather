@@ -6,7 +6,6 @@ import { layoutLabels, type LabelState, type Rect } from '@/viewer/labels'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
   deformedResultPoint,
-  deformationScale,
   resultGradient,
   safetyMarkerLabel,
   stressScaleTops,
@@ -247,14 +246,7 @@ const legends = computed(() => {
   return [{ label: legendLabel.value, maximum: legendMaximum.value, capped: stressCapped.value }]
 })
 const ramp = computed(() => resultGradient(field.value, p.bands))
-const currentDeformation = computed(() => {
-  const value = result.value
-  return value?.fields
-    ? p.largeRotation || p.largeStrain || p.plasticity
-      ? p.scale
-      : deformationScale(value.mesh.positions, value.fields.displacement, p.scale)
-    : 0
-})
+const currentDeformation = computed(() => (result.value?.fields ? p.scale : 0))
 
 function resultPoint(value: Result, position: [number, number, number], node: number) {
   return deformedResultPoint(value, position, node, currentDeformation.value)

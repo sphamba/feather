@@ -13,7 +13,6 @@ watch(
   () => p.result,
   (result) => {
     if (!result) return
-    p.scale = 5
     p.slice.on = true
     p.slice.axis = 'y'
   },

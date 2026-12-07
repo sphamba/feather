@@ -887,7 +887,7 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
   expect(depthFunctions).toContain(WebGL2RenderingContext.LEQUAL)
 })
 
-it('uses permanent displacement only for plastic warp and preserves buckling warp', async () => {
+it('uses permanent displacement only for plastic warp, preserves buckling warp and uploads a new result', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', vi.fn<() => void>())
   const { Viewer } = await import('./viewer')
@@ -972,6 +972,14 @@ it('uses permanent displacement only for plastic warp and preserves buckling war
   gl.bufferData.mockClear()
   viewer.setBuckling(null)
   expect(uploads()).toEqual([permanentDisplacement, plasticStrain, permanentDisplacement])
+
+  viewer.setDeformation(5)
+  gl.bufferData.mockClear()
+  const next = { ...fields, permanentDisplacement: new Float32Array([7, 8, 9]) }
+  viewer.setResult(next)
+  viewer.setDeformation(5)
+  expect(uploads()).toEqual([next.permanentDisplacement, plasticStrain, next.permanentDisplacement])
+  expect(viewer['deformation']).toBe(5)
 })
 
 it('builds slice caps with field values and the selected displacement', async () => {

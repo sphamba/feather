@@ -14,6 +14,8 @@ const viewerMocks = vi.hoisted(() => ({
   setBuckling: vi.fn<(result: BucklingData | null, mode: number) => void>(),
   setField: vi.fn<(field: ResultField, max: number) => void>(),
   setDeformation: vi.fn<(scale: number) => void>(),
+  setResult: vi.fn<(fields: unknown) => void>(),
+  setSlice: vi.fn<(settings: unknown, result: unknown, rotation: unknown) => void>(),
   setHighlight: vi.fn<(...args: unknown[]) => void>(),
   setAnchor: vi.fn<(...args: unknown[]) => void>(),
   setPicking: vi.fn<(...args: unknown[]) => void>(),
@@ -48,6 +50,8 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
             if (key === 'setField') return viewerMocks.setField
             if (key === 'setResultMarkers') return viewerMocks.setResultMarkers
             if (key === 'setDeformation') return viewerMocks.setDeformation
+            if (key === 'setResult') return viewerMocks.setResult
+            if (key === 'setSlice') return viewerMocks.setSlice
             if (key === 'setHighlight') return viewerMocks.setHighlight
             if (key === 'setAnchor') return viewerMocks.setAnchor
             if (key === 'setPicking') return viewerMocks.setPicking
@@ -81,6 +85,8 @@ afterEach(() => {
   viewerMocks.setBuckling.mockClear()
   viewerMocks.setField.mockClear()
   viewerMocks.setDeformation.mockClear()
+  viewerMocks.setResult.mockClear()
+  viewerMocks.setSlice.mockClear()
   viewerMocks.setHighlight.mockClear()
   viewerMocks.setAnchor.mockClear()
   viewerMocks.setPicking.mockClear()
@@ -482,36 +488,41 @@ it('highlights the hovered item before the open item and turns the camera to a s
   expect(viewerMocks.turnTo).toHaveBeenCalledWith({ type: 'edge', ids: [3] }, expect.any(Object))
 })
 
-it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
-  'passes the selected scale directly to the viewer for %s',
+function displacedResult(maximum: number): Result {
+  return {
+    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]), indices: new Uint32Array() },
+    fields: {
+      displacement: new Float32Array([0, 0, 0, maximum, 0, 0]),
+      deformation: new Float32Array([0, maximum]),
+      stress: new Float32Array(2),
+    },
+    nodePositions: new Float32Array([0, 0, 0, 20, 0, 0]),
+    fi: new Float32Array(2),
+    cause: new Uint8Array(2),
+    detail: new Uint8Array(2),
+    volumeDisplacement: new Float32Array([0, 0, 0, maximum, 0, 0]),
+    minSafetyFactorAt: [0, 0, 0],
+    minSafetyFactorNode: 0,
+    maxDeformationAt: [20, 0, 0],
+    maxDeformationNode: 1,
+    maxVonMises: 40,
+    maxDeformation: maximum,
+    loadFraction: 1,
+    maxStrain: 0,
+    openFaces: new Uint32Array(),
+  } as Result
+}
+
+it.each(['linear', 'largeRotation', 'largeStrain', 'plasticity'] as const)(
+  'passes the selected scale directly to the viewer for a %s result',
   async (mode) => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const p = useProjectStore()
-    p[mode] = true
-    p.scale = 7
-    p.result = {
-      mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]), indices: new Uint32Array() },
-      fields: {
-        displacement: new Float32Array(6),
-        deformation: new Float32Array(2),
-        stress: new Float32Array(2),
-      },
-      nodePositions: new Float32Array(6),
-      fi: new Float32Array(2),
-      cause: new Uint8Array(2),
-      detail: new Uint8Array(2),
-      volumeDisplacement: new Float32Array(6),
-      minSafetyFactorAt: [0, 0, 0],
-      minSafetyFactorNode: 0,
-      maxDeformationAt: [0, 0, 0],
-      maxDeformationNode: 0,
-      maxVonMises: 40,
-      maxDeformation: 3,
-      loadFraction: 1,
-      maxStrain: 0,
-      openFaces: new Uint32Array(),
-    } as Result
+    if (mode !== 'linear') p[mode] = true
+    p.scale = 1
+    p.field = 'deformation'
+    p.result = displacedResult(2)
     p.step = 4
 
     const host = document.createElement('div')
@@ -521,12 +532,41 @@ it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
     app.mount(host)
     await nextTick()
 
-    expect(viewerMocks.setDeformation).toHaveBeenLastCalledWith(7)
+    expect(viewerMocks.setDeformation).toHaveBeenLastCalledWith(1)
+    expect(viewerMocks.setResultMarkers.mock.lastCall![0]).toEqual([[22, 0, 0]])
     p.scale = 3
     await nextTick()
     expect(viewerMocks.setDeformation).toHaveBeenLastCalledWith(3)
+    expect(viewerMocks.setResultMarkers.mock.lastCall![0]).toEqual([[26, 0, 0]])
   },
 )
+
+it('warps a new result with a changed displacement at the same scale', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  p.scale = 20
+  p.field = 'deformation'
+  p.slice.on = true
+  p.result = displacedResult(1)
+  p.step = 4
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(document.createElement('div'))
+  await nextTick()
+  expect(viewerMocks.setDeformation).toHaveBeenLastCalledWith(20)
+  expect(viewerMocks.setResultMarkers.mock.lastCall![0]).toEqual([[40, 0, 0]])
+
+  const next = displacedResult(2)
+  p.result = next
+  await nextTick()
+  expect(p.scale).toBe(20)
+  expect(toRaw(viewerMocks.setResult.mock.lastCall![0])).toBe(next.fields)
+  expect(viewerMocks.setDeformation).toHaveBeenLastCalledWith(20)
+  expect(toRaw(viewerMocks.setSlice.mock.lastCall![1])).toBe(next)
+  expect(viewerMocks.setResultMarkers.mock.lastCall![0]).toEqual([[60, 0, 0]])
+})
 
 it('applies the viewer bottom inset to the canvas and overlays', async () => {
   const pinia = createPinia()

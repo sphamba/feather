@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   deformedResultPoint,
-  deformationScale,
+  autoDeformationScale,
   resultColorMap,
   resultGradient,
   safetyMarkerLabel,
@@ -98,19 +98,24 @@ it('moves surface and interior result points by scaled volume displacement', () 
   expect(deformedResultPoint(result, [10, 20, 30], 7, 3)).toEqual([25, 17, 36])
 })
 
-describe('deformationScale', () => {
-  const positions = new Float32Array([0, 0, 0, 3, 4, 0])
+describe('autoDeformationScale', () => {
+  const positions = new Float32Array([0, 0, 0, 300, 400, 0])
 
-  it('makes the maximum displacement 5% of the diagonal at scale 5', () => {
-    expect(deformationScale(positions, new Float32Array([1, 0, 0, 0, 2, 0]), 5)).toBe(0.125)
-    expect(deformationScale(positions, new Float32Array([1, 0, 0, 0, 2, 0]), 10)).toBe(0.25)
+  it('draws the maximum displacement nearest to 5% of the diagonal with an integer scale', () => {
+    expect(autoDeformationScale(positions, new Float32Array([5, 0, 0, 0, 2, 0]))).toBe(5)
+    expect(autoDeformationScale(positions, new Float32Array([0, 2, 0]))).toBe(13)
   })
 
   it('uses displacement magnitude, not one component', () => {
-    expect(deformationScale(positions, new Float32Array([3, 4, 0]), 5)).toBe(0.05)
+    expect(autoDeformationScale(positions, new Float32Array([3, 4, 0]))).toBe(5)
   })
 
-  it('returns zero when the displacement is zero', () => {
-    expect(deformationScale(positions, new Float32Array(6), 5)).toBe(0)
+  it('clamps the scale to the slider range', () => {
+    expect(autoDeformationScale(positions, new Float32Array([1, 0, 0]))).toBe(20)
+    expect(autoDeformationScale(positions, new Float32Array([100, 0, 0]))).toBe(1)
+  })
+
+  it('returns 1 when the displacement is zero', () => {
+    expect(autoDeformationScale(positions, new Float32Array(6))).toBe(1)
   })
 })

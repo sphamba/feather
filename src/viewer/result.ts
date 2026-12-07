@@ -142,11 +142,8 @@ export function deformedResultPoint(
   ) as [number, number, number]
 }
 
-export function deformationScale(
-  positions: Float32Array,
-  displacement: Float32Array,
-  scale: number,
-): number {
+/** The slider scale in [1, 20] that draws the maximum displacement nearest to 5 % of the diagonal. */
+export function autoDeformationScale(positions: Float32Array, displacement: Float32Array): number {
   const [lo, hi] = bounds(positions)
   const diagonal = Math.hypot(...hi.map((v, axis) => v - lo[axis]!))
   let maximum = 0
@@ -155,5 +152,5 @@ export function deformationScale(
       maximum,
       Math.hypot(displacement[i]!, displacement[i + 1]!, displacement[i + 2]!),
     )
-  return maximum > 0 ? (0.05 * diagonal * scale) / (5 * maximum) : 0
+  return maximum > 0 ? Math.min(20, Math.max(1, Math.round((0.05 * diagonal) / maximum))) : 1
 }

@@ -11,6 +11,7 @@ import { useProjectStore } from './stores/project'
 import { unzipSync as unzip, zipSync as zip } from 'fflate'
 import ViewPort from './components/ViewPort.vue'
 import { dataArray } from './vtu'
+import { autoDeformationScale } from './viewer/result'
 import schema from '../docs/reference/fea-format/study.schema.json'
 import { validateStudy } from '../docs/reference/fea-format/validate.js'
 
@@ -421,6 +422,11 @@ it('shows the deformed mesh and the field after an open over a solved study', as
   const app = createApp(ViewPort).use(getActivePinia()!)
   app.mount(document.createElement('div'))
   expect(view).toEqual({ mesh: store.result!.mesh, fields: store.result!.fields })
+  const scale = store.scale
+  expect(scale).toBe(
+    autoDeformationScale(store.result!.mesh.positions, store.result!.fields.displacement),
+  )
+  store.scale = scale === 20 ? 19 : scale + 1
   await store.importFile(
     new File([(await store.exportStudy()) as Uint8Array<ArrayBuffer>], 'part.fea'),
   )
@@ -428,6 +434,7 @@ it('shows the deformed mesh and the field after an open over a solved study', as
   expect(store.step).toBe(4)
   expect(view.mesh).toBe(store.result!.mesh)
   expect(view.fields).toBe(store.result!.fields)
+  expect(store.scale).toBe(scale)
   app.unmount()
 }, 300_000)
 
