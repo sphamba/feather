@@ -4,7 +4,7 @@ Component: `src/components/steps/SupportsStep.vue`, with `src/components/PickDia
 
 ## Pick dialog
 
-A click on a face, an edge, a vertex or a point opens the pick dialog. The user selects **Support** or **Load**, then the kind and the values.
+A click on a face, an edge, a vertex or a point opens the pick dialog. The user selects **Support** or **Load**, then the kind and the values. On an edge, a vertex or a point, **Load** adds a force at once, because a pressure needs a face.
 
 | Kind               | Rule                                                                      |
 | ------------------ | ------------------------------------------------------------------------- |

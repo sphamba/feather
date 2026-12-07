@@ -277,7 +277,14 @@ onUnmounted(() => {
         <b>Support</b>
         <small>Holds the part</small>
       </button>
-      <button type="button" class="choice load" @click="p.pick!.choice = 'load'">
+      <button
+        type="button"
+        class="choice load"
+        @click="
+          p.pick!.choice = 'load';
+          if (target.type !== 'face') chooseLoad('force')
+        "
+      >
         <KindIcon kind="load" />
         <b>Load</b>
         <small>Pushes or pulls</small>

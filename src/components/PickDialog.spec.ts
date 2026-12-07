@@ -141,6 +141,23 @@ it('disables Pressure and Normal off faces and maps the force radius with t squa
   expect(p.loads[0]!.kind === 'force' && p.loads[0]!.radius).toBeCloseTo(3.25)
 })
 
+it('adds a force at once with Load off faces and no load on a face', async () => {
+  for (const type of ['edge', 'vertex'] as const) {
+    const { host, p, button } = render({ type, id: 0 })
+    button('Load').click()
+    await nextTick()
+    expect(p.loads).toMatchObject([{ kind: 'force', target: { type, ids: [0] } }])
+    expect(host.querySelector('#pick-value')).not.toBeNull()
+    expect(button('Force').getAttribute('aria-pressed')).toBe('true')
+    expect(button('Pressure').disabled).toBe(true)
+    button('Done')
+  }
+  const { p, button } = render({ type: 'face', id: 0 })
+  button('Load').click()
+  await nextTick()
+  expect(p.loads).toHaveLength(0)
+})
+
 it('sets the inward face normal and switches the load kind on a face', async () => {
   const { p, button } = render({ type: 'face', id: 0 })
   button('Load').click()
