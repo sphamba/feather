@@ -36,6 +36,6 @@ With the `threads` feature, the assembly, the matrix products and the smoothers 
 
 ## Limits
 
-- The material is elastic and isotropic, or transversely isotropic with the layered material (refer to [materials](materials.md)).
+- The material is isotropic, or transversely isotropic with the layered material. The plasticity and the large strain laws are isotropic (refer to [materials](materials.md)).
 - The contact has no friction.
 - The buckling check does not include the nonlinear effects before the buckling load.

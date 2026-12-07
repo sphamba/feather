@@ -1,7 +1,8 @@
 {
   "name": "feather",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "wasm": "wasm-pack build crates/core --target web --no-pack",

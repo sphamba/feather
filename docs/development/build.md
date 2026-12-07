@@ -22,4 +22,4 @@ To test the service worker, use `pnpm build` and `pnpm preview`. `pnpm dev` does
 
 ## Deployment
 
-`.github/workflows/pages.yml` runs on each push to `main`. It builds the app and deploys `dist/` to GitHub Pages. In the GitHub repository settings, set **Pages > Build and deployment > Source** to **GitHub Actions**.
+On a push to `main`, `.github/workflows/ci.yml` deploys `dist/` to GitHub Pages after all the checks pass. Refer to [tests](tests.md#continuous-integration). In the GitHub repository settings, set **Pages > Build and deployment > Source** to **GitHub Actions**.

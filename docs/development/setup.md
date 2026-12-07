@@ -5,7 +5,7 @@
 | Tool       | Source                                                                                                                          |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Node, pnpm | `package.json` (`packageManager`)                                                                                               |
-| Rust       | `rust-toolchain.toml` sets the stable toolchain, the `wasm32-unknown-unknown` target, clippy and rustfmt. rustup installs them. |
+| Rust       | `rust-toolchain.toml` sets the pinned toolchain, the `wasm32-unknown-unknown` target, clippy and rustfmt. rustup installs them. |
 | Nightly    | `scripts/build-threads.sh` installs its pinned nightly toolchain for the threaded package.                                      |
 | wasm-pack  | Builds the WebAssembly packages.                                                                                                |
 

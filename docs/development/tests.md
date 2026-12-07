@@ -15,7 +15,14 @@ The test profile in `Cargo.toml` compiles the Rust tests with optimization. The 
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on each pull request and on each push to `main`. It does the lint, the format checks, clippy, the tests and the build. It runs all the tests of `feather-core` and `feather-validation`. With the `threads` feature, it runs only the tests that have `thread` in their name.
+`.github/workflows/ci.yml` runs on each pull request, on each push to `main` and `dev`, and by hand (`workflow_dispatch`).
+
+- The `check` job does the lint, the format checks, clippy, the tests and the build. It runs all the tests of `feather-core` and `feather-validation`. With the `threads` feature, it runs only the tests that have `thread` in their name. The time limit is 30 minutes.
+- The `deploy` job runs only on `main`, and only after the `check` job passes. It deploys the `dist/` of the `check` job to GitHub Pages. Refer to [build](build.md#deployment).
+- A new run cancels the older run of the same branch or pull request. On `main`, the older run continues.
+- The Rust version is the version in `rust-toolchain.toml`. The threaded package uses the nightly version in `scripts/build-threads.sh`.
+
+Maintainer setting: in the GitHub repository, set **Settings > Actions > General > Approval for running fork pull request workflows from contributors** to **Require approval for all external contributors**. Then CI does not run on a pull request from an external contributor before the maintainer approves the run.
 
 ## Rules
 

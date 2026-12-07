@@ -6,20 +6,25 @@ Finite element analysis in the browser, to test 3D printed parts.
 
 FEAther is a web application that runs fully in the browser. The user interface uses Vue. The core logic uses Rust, compiled to WebAssembly.
 
-Try the [live demo](https://sphamba.github.io/feather/).
+Use it [here](https://sphamba.github.io/feather/).
 
 ## Features
 
-- Load an STL part.
-- Select the print orientation, the material, the walls and the infill.
-- Add supports and loads.
-- Make the mesh with wall prisms.
-- Solve the analysis.
-- Show the stress, the displacement and the safety factor.
+- Load an .stl part
+- Select print orientation, material, walls and infill
+- Generate mesh and run simulation in the browser
+- Supports plasticity, large deformations, and contact
+- Identify weak points and failure modes
+
+## Notice
+
+The validation cases compare the solver with analytical and reference values. See the [validation report](https://sphamba.github.io/feather/validation_report) and [docs/development/validation.md](docs/development/validation.md).
+
+The results are estimates. They are not certified. If a failure of the part can hurt a person or cause damage, test the part and use safety margins before you use it.
 
 ## Use
 
-Open the live demo in a modern browser. You do not need to install software.
+Open [the app](https://sphamba.github.io/feather/) in a modern browser. Nothing needs to be installed. Everything runs locally in your browser.
 
 ## Develop
 

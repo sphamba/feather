@@ -17,7 +17,7 @@ The Rust crate `crates/core` compiles to two packages with `wasm-bindgen`:
 
 | Package       | Build                                                            | Use                                                |
 | ------------- | ---------------------------------------------------------------- | -------------------------------------------------- |
-| `pkg`         | `pnpm wasm` (stable Rust)                                        | One thread. All browsers.                          |
+| `pkg`         | `pnpm wasm` (pinned Rust)                                        | One thread. All browsers.                          |
 | `pkg-threads` | `pnpm wasm:threads` (`scripts/build-threads.sh`, pinned nightly) | rayon with `wasm-bindgen-rayon` and shared memory. |
 
 `loadCore` in `src/parallel.ts` selects the package. The threaded package needs a cross-origin isolated page and a shared memory. A shared memory must declare a maximum, and no fixed value is safe on all devices. Thus `loadCore` tries a large maximum, then a smaller one, then falls back to `pkg`. The phone values are smaller. Refer to [0015](../design/0015-parallel.md).
