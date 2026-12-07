@@ -3,7 +3,7 @@ import { createApp, h, nextTick, type App } from 'vue'
 import { CASES } from './cases'
 import { errorText, valueText } from './data'
 import MathText from './MathText.vue'
-import { plain, texHtml } from './tex'
+import { plain, texHtml, texText } from './tex'
 
 vi.mock('mathjax/tex-svg.js', () => ({}))
 
@@ -26,8 +26,25 @@ it('writes the group separator of a number as a thin space in TeX and in the fal
 
 it('gives an escaped HTML fallback with sup and sub', () => {
   expect(texHtml('1.2 \\times 10^{-3}')).toBe('1.2 × 10<sup>−3</sup>')
-  expect(texHtml('\\sigma_\\theta < \\text{<b>&}')).toBe('σ<sub>θ</sub> &lt; &lt;b&gt;&amp;')
-  expect(texHtml('\\frac{PL}{EA} = \\frac{5}{6}')).toBe('(PL)/(EA) = 5/6')
+  expect(texHtml('\\sigma_\\theta < \\text{<b>&}')).toBe(
+    '<i>σ</i><sub><i>θ</i></sub> &lt; &lt;b&gt;&amp;',
+  )
+  expect(texHtml('\\frac{PL}{EA} = \\frac{5}{6}')).toBe(
+    '(<i>P</i><i>L</i>)/(<i>E</i><i>A</i>) = 5/6',
+  )
+})
+
+it('gives italic variables and upright numbers, operators, functions and text in the fallback', () => {
+  expect(texHtml('a^3')).toBe('<i>a</i><sup>3</sup>')
+  expect(texHtml('\\sigma_\\theta')).toBe('<i>σ</i><sub><i>θ</i></sub>')
+  expect(texHtml('\\tau_{\\max}')).toBe('<i>τ</i><sub>max</sub>')
+  expect(texHtml('\\frac{1}{r}')).toBe('1/<i>r</i>')
+  expect(texHtml('\\frac{1}{\\sigma_\\theta}')).toBe('1/<i>σ</i><sub><i>θ</i></sub>')
+  expect(texHtml('\\Delta')).toBe('Δ')
+  expect(texHtml('\\text{mm}')).toBe('mm')
+  expect(texHtml('\\sin x')).toBe('sin <i>x</i>')
+  expect(texHtml('2\\,000')).toBe('2\u202f000')
+  expect(texText('\\sigma_\\theta = \\frac{1}{r} \\sin x')).toBe('σ_θ = 1/r sin x')
 })
 
 it('gives plain text for the chart labels', () => {
@@ -44,7 +61,7 @@ it('shows a case formula as display math with the fallback until MathJax is read
   await nextTick()
   const math = root.querySelector('.math.display')!
   expect(math.innerHTML).toBe(texHtml(formula))
-  expect(math.innerHTML).toContain('σ<sub>θ</sub>')
+  expect(math.innerHTML).toContain('<i>σ</i><sub><i>θ</i></sub>')
   expect(root.querySelector('code')).toBeNull()
 })
 
@@ -53,5 +70,7 @@ it('shows text and inline math in one line', () => {
   const app = createApp({ render: () => h(MathText, { text: 'At $r = a$.' }) })
   apps.push(app)
   app.mount(root)
-  expect(root.innerHTML).toBe('At <span class="math" role="img" aria-label="r = a">r = a</span>.')
+  expect(root.innerHTML).toBe(
+    'At <span class="math" role="img" aria-label="r = a"><i>r</i> = <i>a</i></span>.',
+  )
 })

@@ -41,11 +41,14 @@ const ENTITIES: Record<string, string> = {
 const SUPERSCRIPTS = '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'
 
 const paren = (text: string) =>
-  /^(\d[\d.]*|\p{L}(<(su[bp])>[^<]*<\/\3>|_\w+)?)$/u.test(text) ? text : `(${text})`
+  /^(\d[\d.]*|(<i>\p{L}<\/i>|\p{L})(<(su[bp])>(<i>\p{L}<\/i>|[^<])*<\/\4>|_\w+)?)$/u.test(text)
+    ? text
+    : `(${text})`
 
 /** Converts the TeX subset of the report to HTML (`html`) or to plain text. */
 function convert(tex: string, html: boolean) {
   const escape = (text: string) => (html ? text.replace(/[&<>"']/g, (c) => ENTITIES[c]!) : text)
+  const italic = (text: string) => (html ? `<i>${text}</i>` : text)
   let i = 0
   const raw = () => {
     const start = tex.indexOf('{', i) + 1
@@ -75,13 +78,16 @@ function convert(tex: string, html: boolean) {
         ? text.replace(/./g, (d) => SUPERSCRIPTS['−0123456789'.indexOf(d)]!)
         : `^${text}`
     }
+    if (/[a-zA-Z]/.test(c)) return italic(c)
     if (c !== '\\') return escape(c)
     const name = /^([a-zA-Z]+|.)/.exec(tex.slice(i))![0]
     i += name.length
     if (name === 'frac') return `${paren(argument())}/${paren(argument())}`
     if (name === 'sqrt') return `√${paren(argument())}`
     if (name === 'text') return raw()
-    return SYMBOLS[name] ?? escape(name)
+    const symbol = SYMBOLS[name]
+    if (symbol && /^[α-ω]$/.test(symbol)) return italic(symbol)
+    return symbol ?? escape(name)
   }
   let out = ''
   while (i < tex.length) out += atom()
