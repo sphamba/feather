@@ -3,7 +3,6 @@ use std::time::Instant;
 
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
-use feather_core::geometry::simplify::simplify;
 use feather_core::mesh::features::{FeatureError, delaunay_feature_nodes};
 use feather_core::mesh::recover::{Recovered, recover_with_enclosure};
 use feather_core::mesh::size::SizeField;
@@ -340,28 +339,12 @@ fn bracket() {
     run("Bracket", BRACKET);
 }
 
-#[cfg_attr(debug_assertions, ignore = "run with --release")]
 #[test]
-fn simplified_bracket_recovery_failure_recommends_smaller_size() {
-    let original = Geometry::from_mesh(parse(BRACKET).unwrap());
-    let geometry = simplify(&original, 0.1).unwrap();
-    let params = Params {
-        follow_curvature: true,
-        ..Params::default()
+fn recovery_failure_recommends_smaller_size() {
+    let error = FeatureError::NoElements {
+        boundary_recovered: false,
+        missing_edges: 1,
+        missing_faces: 2,
     };
-    let error = match mesh(&geometry, &params, None, &mut |_, _| {}) {
-        Err(error) => error,
-        Ok(mesh) => panic!("expected recovery failure, got {} tets", mesh.tets.len()),
-    };
-    assert!(
-        matches!(
-            error,
-            FeatureError::NoElements {
-                boundary_recovered: false,
-                ..
-            }
-        ),
-        "{error}"
-    );
     assert!(error.to_string().contains("smaller simplification size"));
 }

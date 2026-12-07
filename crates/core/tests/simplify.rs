@@ -279,12 +279,8 @@ fn small_hole_only_changes_face_ids() {
             .any(|e| e.points[0] == *e.points.last().unwrap())
     );
     let simplified = simplify(&original, 0.01).unwrap();
-    assert!(
-        simplified
-            .edges
-            .iter()
-            .all(|e| e.points[0] != *e.points.last().unwrap())
-    );
+    assert!(simplified.faces.len() < original.faces.len());
+    assert_eq!(closed_loops(&simplified), closed_loops(&original));
     assert_eq!(simplified.mesh.triangles, original.mesh.triangles);
     assert_eq!(simplified.mesh.vertices, original.mesh.vertices);
 }
@@ -753,6 +749,73 @@ fn slot_and_round_hole_edges_become_sharp() {
 }
 
 #[test]
+fn merged_hole_keeps_sharp_rim_and_meshes() {
+    let original = holed_plate(32, round_hole(0.2), &[[0.0, 0.0], [0.0, 0.1]]);
+    let simplified = simplify(&original, 0.3).unwrap();
+    assert!(simplified.faces.len() < original.faces.len());
+    assert_eq!(closed_loops(&simplified), closed_loops(&original));
+    let mesh = make_mesh(&simplified, &Params::default(), None, &mut |_, _| {}).unwrap();
+    check_mesh("merged hole", &simplified, &mesh);
+}
+
+fn shoulder_bar() -> Geometry {
+    let p = [
+        [0.0, -4.0],
+        [40.0, -4.0],
+        [40.0, 0.0],
+        [0.7, 0.0],
+        [0.7, 1.0],
+        [0.6, 1.0],
+        [0.6, 0.0],
+        [0.0, 0.0],
+    ];
+    let at = |i: usize, z: f64| [p[i][0], p[i][1], z];
+    let mut faces = Vec::new();
+    for z in [0.0, 1.0] {
+        faces.push([0, 1, 2, 3, 6, 7].map(|i| at(i, z)).to_vec());
+        faces.push([6, 3, 4, 5].map(|i| at(i, z)).to_vec());
+    }
+    for i in 0..p.len() {
+        let j = (i + 1) % p.len();
+        faces.push(vec![at(j, 0.0), at(i, 0.0), at(i, 1.0), at(j, 1.0)]);
+    }
+    polyhedron(faces)
+}
+
+#[test]
+fn narrow_shoulder_beside_bar_stays_manifold() {
+    let simplified = simplify(&shoulder_bar(), 0.06).unwrap();
+    check_surface("shoulder bar", &simplified);
+    let mesh = make_mesh(&simplified, &Params::default(), None, &mut |_, _| {}).unwrap();
+    check_mesh("shoulder bar", &simplified, &mesh);
+}
+
+#[test]
+fn simplified_parts_mesh() {
+    let parts = [
+        ("thin chamfer cube", thin_chamfer_cube()),
+        ("cut corner cube", cut_corner_cube()),
+        ("plate with hole", plate_with_hole()),
+        ("rounded edge", rounded_edge(0.005, 12)),
+        ("shoulder bar", shoulder_bar()),
+        (
+            "chamfered hole",
+            holed_plate(32, round_hole(0.3), &[[0.0, 0.0], [0.0, 0.29], [0.01, 0.3]]),
+        ),
+    ];
+    for (name, part) in &parts {
+        for size in [0.02, 0.05, 0.1, 0.2, 0.4] {
+            let name = format!("{name} at {size}");
+            let simplified = simplify(part, size).unwrap();
+            check_surface(&name, &simplified);
+            let mesh = make_mesh(&simplified, &Params::default(), None, &mut |_, _| {}).unwrap();
+            assert!(mesh.warnings.is_empty(), "{name}: {:?}", mesh.warnings);
+            check_mesh(&name, &simplified, &mesh);
+        }
+    }
+}
+
+#[test]
 fn near_tangent_step_keeps_original() {
     let length = 0.01;
     let h = length * 10f64.to_radians().tan();
@@ -809,21 +872,9 @@ fn bracket_simplifies_and_meshes() {
             simplified.vertices.len(),
             triangle_quality(&simplified)
         );
-        match bracket_mesh(&simplified) {
-            Ok(after) if size != 0.1 => {
-                assert!(!after.tets.is_empty());
-                eprintln!("bracket size {size}: {} tets", after.tets.len());
-            }
-            Err(error @ FeatureError::NoElements { .. }) if size == 0.1 => {
-                assert!(error.to_string().contains("smaller simplification size"));
-                eprintln!("bracket size {size}: expected error: {error}");
-            }
-            Ok(after) => panic!(
-                "bracket size {size}: expected error, got {} tets",
-                after.tets.len()
-            ),
-            Err(error) => panic!("bracket size {size}: {error}"),
-        }
+        let after = bracket_mesh(&simplified).unwrap();
+        assert!(!after.tets.is_empty());
+        eprintln!("bracket size {size}: {} tets", after.tets.len());
     }
 }
 
@@ -1057,11 +1108,6 @@ fn diagnose_case(
     };
     let after = match after_result {
         Ok(mesh) => Some(mesh),
-        Err(error @ FeatureError::NoElements { .. }) if name == "bracket 0.1" => {
-            assert!(error.to_string().contains("smaller simplification size"));
-            eprintln!("{name}: expected simplified meshing error: {error}");
-            None
-        }
         Err(error) => {
             failures.push(format!("{name}: simplified meshing failed: {error}"));
             None

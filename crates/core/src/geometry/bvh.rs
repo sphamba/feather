@@ -155,7 +155,7 @@ pub(crate) fn closest_on_triangle(p: Point, a: Point, b: Point, c: Point) -> Poi
 }
 
 /// Möller-Trumbore. Returns the line parameter `t` (in units of `d`), edges inclusive.
-fn intersect(o: Point, d: Point, [a, b, c]: [Point; 3]) -> Option<f64> {
+pub(crate) fn intersect(o: Point, d: Point, [a, b, c]: [Point; 3]) -> Option<f64> {
     let (e1, e2) = (sub(b, a), sub(c, a));
     let pv = cross(d, e2);
     let det = dot(e1, pv);

@@ -1,5 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::bvh::{Bvh, intersect};
 use super::{
     Edge, FACE_ANGLE_DEG, Geometry, cross, dot, edge_triangles, sub, triangle_normals, unit,
 };
@@ -406,6 +407,67 @@ pub(crate) fn compact(mesh: Mesh) -> Mesh {
         vertices,
         triangles,
     }
+}
+
+/// True if, after `compact`, the triangles at `points` have closed edges and cross no other
+/// triangle.
+fn intact(mesh: &Mesh, points: impl Iterator<Item = [f64; 3]>) -> bool {
+    let code = |p: [f64; 3]| p.map(|c| if c == 0.0 { 0.0 } else { c }.to_bits());
+    let points: HashSet<_> = points.map(code).collect();
+    let corners = |t: &[u32; 3]| t.map(|v| mesh.vertices[v as usize]);
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in mesh
+        .triangles
+        .iter()
+        .map(corners)
+        .filter(|c| c.iter().any(|&p| points.contains(&code(p))))
+        .flatten()
+    {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    // A triangle that shares an edge with a changed triangle or crosses it overlaps their box.
+    let mesh = compact(Mesh {
+        vertices: mesh.vertices.clone(),
+        triangles: mesh
+            .triangles
+            .iter()
+            .copied()
+            .filter(|t| {
+                let c = corners(t);
+                (0..3).all(|k| c.iter().any(|p| p[k] <= hi[k]) && c.iter().any(|p| p[k] >= lo[k]))
+            })
+            .collect(),
+    });
+    let changed: BTreeSet<u32> = (0..mesh.triangles.len() as u32)
+        .filter(|&t| {
+            mesh.triangles[t as usize]
+                .iter()
+                .any(|&v| points.contains(&code(mesh.vertices[v as usize])))
+        })
+        .collect();
+    let edges = edge_triangles(&mesh.triangles);
+    let closed = changed.iter().all(|&t| {
+        let tri = mesh.triangles[t as usize];
+        (0..3).all(|k| edges[&key(tri[k], tri[(k + 1) % 3])].len() == 2)
+    });
+    let bvh = Bvh::new(&mesh);
+    let at = |t: u32| mesh.triangles[t as usize].map(|v| mesh.vertices[v as usize]);
+    let pierces = |a: [[f64; 3]; 3], b| {
+        (0..3).any(|k| {
+            intersect(a[k], sub(a[(k + 1) % 3], a[k]), b).is_some_and(|s| (0.0..=1.0).contains(&s))
+        })
+    };
+    closed
+        && changed.iter().all(|&t| {
+            let tri = mesh.triangles[t as usize];
+            bvh.nearby_candidates(&mesh, t, 0.0).into_iter().all(|s| {
+                mesh.triangles[s as usize].iter().any(|v| tri.contains(v))
+                    || !pierces(at(t), at(s)) && !pierces(at(s), at(t))
+            })
+        })
 }
 
 fn touched(incident: &[Vec<u32>], points: impl Iterator<Item = u32>) -> BTreeSet<u32> {
@@ -849,7 +911,15 @@ fn sharpen(
                     !strip.contains(&labels[t as usize]) || dead(mesh.triangles[t as usize])
                 })
                 && keep(mesh)
-        };
+        }
+        && intact(
+            mesh,
+            points
+                .iter()
+                .copied()
+                .chain(vertex_count as u32..mesh.vertices.len() as u32)
+                .map(|v| p(mesh, v)),
+        );
     if !welded {
         restore(mesh, incident, labels, saved, vertex_count, triangle_count);
         for (v, x) in old {
@@ -1166,7 +1236,8 @@ fn merge_small_features(geometry: &Geometry, size: f64) -> Geometry {
         .iter()
         .map(|&face| root(&mut parent, face))
         .collect();
-    for (&edge, triangles) in &edge_triangles(&geometry.mesh.triangles) {
+    let edges = edge_triangles(&geometry.mesh.triangles);
+    for (&edge, triangles) in &edges {
         if let &[a, b] = &triangles[..] {
             let before = [
                 geometry.triangle_face[a as usize],
@@ -1178,6 +1249,14 @@ fn merge_small_features(geometry: &Geometry, size: f64) -> Geometry {
             }
         }
     }
+    // The mesher remeshes a face as one smooth surface, so a sharp STL edge stays a feature edge.
+    let normals = triangle_normals(&geometry.mesh.vertices, &geometry.mesh.triangles);
+    smoothed_edges.retain(|edge| match edges.get(edge).map(|t| &t[..]) {
+        Some(&[a, b]) => {
+            dot(normals[a as usize], normals[b as usize]) >= FACE_ANGLE_DEG.to_radians().cos()
+        }
+        _ => false,
+    });
     Geometry::from_faces_with_smoothed_edges(
         geometry.mesh.clone(),
         triangle_face,
