@@ -158,6 +158,45 @@ it('navigates from the folded timeline without opening the mobile drawer', async
   expect(host.querySelector('#drawer-content .step-actions')).not.toBeNull()
 })
 
+it('opens the closed mobile drawer on a tap on the current step only', async () => {
+  const { p, host, drawer, handle } = mountApp(true, (project) => {
+    project.step = 1
+    vi.spyOn(project, 'canGo').mockReturnValue(true)
+  })
+  const goTo = vi.spyOn(p, 'goTo').mockResolvedValue()
+  const steps = host.querySelectorAll<HTMLButtonElement>('.timeline-nav button')
+
+  steps[2]!.click()
+  await settle()
+  expect(goTo).toHaveBeenCalledWith(2)
+  expect(drawer.classList).not.toContain('open')
+
+  steps[1]!.click()
+  await settle()
+  expect(drawer.classList).toContain('open')
+  expect(document.activeElement).toBe(handle)
+
+  steps[0]!.focus()
+  steps[1]!.click()
+  await settle()
+  expect(drawer.classList).toContain('open')
+  expect(document.activeElement).toBe(steps[0])
+
+  steps[2]!.click()
+  await settle()
+  expect(drawer.classList).toContain('open')
+})
+
+it('does not open the drawer on a tap on the current step on desktop', async () => {
+  const { host, drawer } = mountApp(false, (project) => {
+    project.step = 1
+  })
+
+  host.querySelectorAll<HTMLButtonElement>('.timeline-nav button')[1]!.click()
+  await settle()
+  expect(drawer.classList).not.toContain('open')
+})
+
 it('opens by handle, updates modal state, and focuses the handle', async () => {
   const { host, drawer, handle } = mountApp(true)
   const view = host.querySelector<HTMLElement>('.view')!

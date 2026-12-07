@@ -18,7 +18,7 @@ One Vue tree gives the desktop sidebar and the mobile drawer. CSS changes the la
 
 ## Timeline
 
-`StepTimeline.vue` shows the steps as buttons with an icon (`StepIcon.vue`) and a state: done, failed, not done or in progress (`stepState` in the store). A step that `canGo` does not permit is disabled, and its accessible name gives the reason. Only the current step has `aria-current="step"`.
+`StepTimeline.vue` shows the steps as buttons with an icon (`StepIcon.vue`) and a state: done, failed, not done or in progress (`stepState` in the store). A step that `canGo` does not permit is disabled, and its accessible name gives the reason. Only the current step has `aria-current="step"`. On mobile, a tap on the current step opens the closed drawer. A tap on a different step only changes the step.
 
 ## Step section
 

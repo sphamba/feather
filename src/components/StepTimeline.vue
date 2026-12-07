@@ -4,6 +4,7 @@ import { STEPS, useProjectStore } from '@/stores/project'
 import StepIcon from './StepIcon.vue'
 
 const props = withDefaults(defineProps<{ peek?: boolean }>(), { peek: false })
+const emit = defineEmits<{ current: [] }>()
 const p = useProjectStore()
 const running = computed(() => p.solve.running || p.bucklingCheck.running)
 const active = computed(() => (p.bucklingCheck.running ? p.bucklingCheck : p.solve))
@@ -40,7 +41,7 @@ function stateText(i: number) {
         :disabled="!p.canGo(i)"
         :aria-current="i === p.step ? 'step' : undefined"
         :aria-label="`${name}, step ${i + 1} of ${STEPS.length}, ${stateText(i)}${disabledReason(i) ? `. ${disabledReason(i)}` : ''}`"
-        @click="p.goTo(i)"
+        @click="i === p.step ? emit('current') : p.goTo(i)"
       >
         <span class="step-icon">
           <StepIcon :step="i as 0 | 1 | 2 | 3 | 4" />

@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <nav class="timeline-nav" aria-label="Steps">
-        <StepTimeline :peek="mobile && !open" />
+        <StepTimeline :peek="mobile && !open" @current="open || setOpen(true)" />
       </nav>
       <div id="drawer-content" class="drawer-content" :inert="mobile && !open ? true : undefined">
         <StepSection
