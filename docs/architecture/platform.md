@@ -9,7 +9,7 @@ The core runs in a Web Worker (`src/core.worker.ts`), so the page stays responsi
 Stop:
 
 - A nonlinear solve (Large rotations, Large strain or Plasticity) gets a shared stop flag. The core checks it during the solve and returns the last converged load step, with a note that gives the load fraction.
-- All other requests stop when the app terminates the worker. The next request starts a new worker and loads the part again from the bytes in the store.
+- All other requests stop when the app terminates the worker. The next request starts a new worker and loads the part again from the bytes in the store, then the last finished mesh.
 
 ## WebAssembly packages
 

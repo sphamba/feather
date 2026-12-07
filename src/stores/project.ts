@@ -1287,6 +1287,7 @@ export const useProjectStore = defineStore('project', () => {
     if (!part.value || meshing.value) return
     const reportProgress = typeof onProgress === 'function' ? onProgress : undefined
     const id = ++meshId
+    const previous = volumeMesh.value
     volumeMesh.value = null
     meshError.value = ''
     meshStage.value = ''
@@ -1313,8 +1314,9 @@ export const useProjectStore = defineStore('project', () => {
       meshProgress.value = 1
       refinedFrom.value = null
     } catch (e) {
-      if (id === meshId && !(e instanceof Error && e.name === 'AbortError'))
-        meshError.value = `The mesh cannot be made: ${e instanceof Error ? e.message : e}.`
+      if (id !== meshId) return
+      if (e instanceof Error && e.name === 'AbortError') volumeMesh.value = previous
+      else meshError.value = `The mesh cannot be made: ${e instanceof Error ? e.message : e}.`
     } finally {
       if (id === meshId) meshing.value = false
     }
@@ -1959,7 +1961,7 @@ export const useProjectStore = defineStore('project', () => {
     meshPass.value = 0
     meshProgress.value = 0
     meshing.value = true
-    Object.assign(solve, { progress: 0, stage: 'Generate mesh', error: '' })
+    Object.assign(solve, { running: true, progress: 0, stage: 'Generate mesh', error: '' })
     let mesh: GeneratedMesh
     try {
       mesh = await refinePart(
@@ -1986,6 +1988,7 @@ export const useProjectStore = defineStore('project', () => {
       return
     } finally {
       if (id === meshId) meshing.value = false
+      solve.running = false
     }
     volumeMesh.value = markRaw(mesh)
     await runSolve(true)
@@ -2024,9 +2027,10 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   function stopSolve() {
-    solveId++
     workerHasResult.value = false
     cancelSolve()
+    if (!solve.running) return
+    solveId++
     Object.assign(solve, { running: false, progress: 0, stage: '', error: '' })
     outdated.value = false
   }

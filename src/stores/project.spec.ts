@@ -2426,6 +2426,73 @@ it('cancels a solve and ignores a late result from the cancelled request', async
   expect(p.solve.error).toBe('')
 })
 
+function stoppedMesh() {
+  return new Promise<GeneratedMesh>((_, reject) => {
+    core.cancelSolve.mockImplementationOnce(() => {
+      const error = new Error('The operation was cancelled.')
+      error.name = 'AbortError'
+      reject(error)
+    })
+  })
+}
+
+it('stops a mesh, puts the old mesh back and meshes again', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValueOnce(solution())
+  await p.runSolve()
+  const oldMesh = p.volumeMesh
+  const oldResult = p.result
+  core.meshPart.mockImplementationOnce(stoppedMesh)
+
+  const request = p.generateMesh()
+  expect(p.volumeMesh).toBeNull()
+  p.stopSolve()
+  await request
+  expect(core.cancelSolve).toHaveBeenCalledOnce()
+  expect([p.meshing, p.meshError, p.solve.error]).toEqual([false, '', ''])
+  expect(p.volumeMesh).toBe(oldMesh)
+  expect(p.result).toBe(oldResult)
+
+  const newMesh = { ...generatedMesh(), nodeCount: 8 }
+  core.meshPart.mockResolvedValueOnce(newMesh)
+  await p.generateMesh()
+  expect(p.volumeMesh).toBe(newMesh)
+})
+
+it('stops the first mesh and keeps no mesh', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  core.meshPart.mockImplementationOnce(stoppedMesh)
+
+  const request = p.generateMesh()
+  p.stopSolve()
+  await request
+  expect([p.meshing, p.meshError, p.volumeMesh]).toEqual([false, '', null])
+})
+
+it('stops a refinement mesh, keeps the old mesh and result, and refines again', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  const oldMesh = p.volumeMesh
+  const oldResult = p.result
+  core.refinePart.mockImplementationOnce(stoppedMesh)
+
+  const request = p.refine()
+  expect(p.solve).toMatchObject({ running: true, stage: 'Generate mesh' })
+  p.stopSolve()
+  await request
+  expect([p.meshing, p.solve.running, p.outdated, p.meshError]).toEqual([false, false, false, ''])
+  expect(p.volumeMesh).toBe(oldMesh)
+  expect(p.result).toBe(oldResult)
+
+  const refinedMesh = { ...generatedMesh(), nodeCount: 8 }
+  core.refinePart.mockResolvedValueOnce(refinedMesh)
+  await p.refine()
+  expect(p.result?.mesh).toBe(refinedMesh)
+  expect(p.refinedFrom).toBe(4)
+})
+
 it('reports solve errors and clears the busy state', async () => {
   const p = await readyForSolve()
   core.solvePart.mockRejectedValue(new Error('PCG did not converge'))

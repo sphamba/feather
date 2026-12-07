@@ -16,4 +16,4 @@ Component: `src/components/steps/SolveStep.vue`. The step makes the volume mesh,
 
 The three nonlinear switches each make the solve about 10 times longer. A click on a switch keeps the result, the convergence study and the buckling result. Refer to [0018](../../design/0018-solve-switches.md).
 
-**Run simulation** is enabled when the support checks pass and no mesh or solve runs. **Stop** stops the mesh, the solve or the buckling check. A stopped nonlinear solve keeps the last converged load step.
+**Run simulation** is enabled when the support checks pass and no mesh or solve runs. **Stop** stops the mesh, the solve or the buckling check. A stopped mesh puts the old mesh back, or no mesh if there was none. The result does not change. A stopped refinement keeps the old mesh and the old result. A stopped nonlinear solve keeps the last converged load step.

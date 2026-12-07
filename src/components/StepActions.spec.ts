@@ -154,6 +154,17 @@ it('hands off from static solve progress to buckling progress and Stop', async (
   expect(stopSolve).toHaveBeenCalledOnce()
 })
 
+it('shows Stop without a second progress bar while a mesh is made', async () => {
+  const { p, host } = mountActions(3)
+  const stopSolve = vi.spyOn(p, 'stopSolve').mockImplementation(() => {})
+  p.meshing = true
+  await nextTick()
+
+  expect(host.querySelector('[role="progressbar"]')).toBeNull()
+  button(host, 'Stop')!.click()
+  expect(stopSolve).toHaveBeenCalledOnce()
+})
+
 it('names the failed checks next to the disabled Next and asks to show them', async () => {
   const showChecks = vi.fn<() => void>()
   const { p, host } = mountActions(2, { onShowChecks: showChecks }, (project) => {

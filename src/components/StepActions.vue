@@ -43,7 +43,7 @@ function stop() {
         Next
       </button>
       <template v-else-if="p.step === 3">
-        <button v-if="running" class="btn ghost stop" @click="stop">Stop</button>
+        <button v-if="running || p.meshing" class="btn ghost stop" @click="stop">Stop</button>
         <button class="btn go run" :disabled="runDisabled" @click="p.runSolve()">
           Run simulation
         </button>
