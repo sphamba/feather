@@ -65,7 +65,9 @@ const online = useOnline()
           and the loads are cleared.
         </p>
       </template>
-      <p v-if="p.simplifying" class="help" role="status">Simplifying geometry…</p>
+      <p v-if="p.simplifying" class="help row" role="status">
+        <span class="spinner" aria-hidden="true" />Simplifying geometry…
+      </p>
       <p v-if="p.simplifyError" class="error" role="alert">{{ p.simplifyError }}</p>
     </div>
     <div class="field">
@@ -108,5 +110,9 @@ label.btn:focus-within {
 }
 .toggle input {
   accent-color: var(--filament);
+}
+.row .spinner {
+  width: 14px;
+  height: 14px;
 }
 </style>

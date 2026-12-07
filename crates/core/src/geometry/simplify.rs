@@ -637,36 +637,55 @@ fn boundaries(edges: &BTreeMap<(u32, u32), Vec<u32>>, labels: &[u32], count: usi
     boundaries
 }
 
-/// Each vertex on the boundary with one neighbour is nearer than `size` to the boundary with
-/// an other neighbour. The segments at that vertex do not count.
-fn thin(mesh: &Mesh, boundary: &BTreeMap<u32, Vec<(u32, u32)>>, size: f64) -> bool {
+/// The largest distance from a point on the boundary with one neighbour to the boundary with an
+/// other neighbour, or a value of `size` or more. The points are the vertices, where the segments
+/// at the vertex do not count, and the segment midpoints.
+fn width(mesh: &Mesh, boundary: &BTreeMap<u32, Vec<(u32, u32)>>, size: f64) -> f64 {
     let p = |v: u32| mesh.vertices[v as usize];
     let sides: Vec<_> = boundary.values().collect();
-    sides.len() >= 2
-        && sides.iter().enumerate().all(|(i, from)| {
-            from.iter().flat_map(|&(a, b)| [a, b]).all(|v| {
-                sides.iter().enumerate().any(|(j, to)| {
-                    j != i
-                        && to.iter().any(|&(a, b)| {
-                            a != v && b != v && segment_distance(p(v), p(a), p(b)) < size
-                        })
-                })
-            })
-        })
+    if sides.len() < 2 {
+        return f64::INFINITY;
+    }
+    let mut width = 0.0;
+    for (i, from) in sides.iter().enumerate() {
+        for &(a, b) in from.iter() {
+            let middle = [0, 1, 2].map(|k| (p(a)[k] + p(b)[k]) / 2.0);
+            for (x, at) in [(p(a), a), (p(b), b), (middle, u32::MAX)] {
+                let nearest = sides
+                    .iter()
+                    .enumerate()
+                    .filter(|&(j, _)| j != i)
+                    .flat_map(|(_, to)| to.iter())
+                    .filter(|&&(c, d)| c != at && d != at)
+                    .map(|&(c, d)| segment_distance(x, p(c), p(d)))
+                    .try_fold(f64::INFINITY, |m, d| (d > width).then(|| m.min(d)));
+                width = nearest.map_or(width, |d| d.max(width));
+                if width >= size {
+                    return width;
+                }
+            }
+        }
+    }
+    width
 }
 
 /// Moves the vertices of a thin strip to the planes of the faces around it, then removes the
 /// flat strip triangles. Returns false, with no change, if this is not possible.
+#[allow(clippy::too_many_arguments)]
 fn sharpen(
     mesh: &mut Mesh,
     incident: &mut Vec<Vec<u32>>,
     labels: &mut Vec<u32>,
     triangles: &[u32],
-    thin: &[bool],
+    width: &[f64],
+    smooth: &BTreeSet<(u32, u32)>,
     scale: f64,
     size: f64,
+    keep: &dyn Fn(&Mesh) -> bool,
 ) -> bool {
     let strip: BTreeSet<u32> = triangles.iter().map(|&t| labels[t as usize]).collect();
+    let limit = strip.iter().map(|&l| width[l as usize]).fold(0.0, f64::max);
+    let reach = (1.1 * limit).min(size);
     let points: BTreeSet<u32> = triangles
         .iter()
         .flat_map(|&t| mesh.triangles[t as usize])
@@ -692,7 +711,7 @@ fn sharpen(
                 let d = (0..3)
                     .map(|k| segment_distance(p(mesh, v), tri[k], tri[(k + 1) % 3]))
                     .fold(f64::INFINITY, f64::min);
-                if !thin[l as usize] && d < size {
+                if width[l as usize] > limit && d < reach {
                     let e = nearest.entry(l).or_insert(((d, f64::INFINITY), w));
                     e.0.0 = e.0.0.min(d);
                     if dist(p(mesh, v), p(mesh, w)) < e.0.1 {
@@ -701,30 +720,30 @@ fn sharpen(
                 }
             }
             for &x in &links[&w] {
-                if segment_distance(p(mesh, v), p(mesh, w), p(mesh, x)) < size && seen.insert(x) {
+                if segment_distance(p(mesh, v), p(mesh, w), p(mesh, x)) < reach && seen.insert(x) {
                     stack.push(x);
                 }
             }
         }
         let mut planes: Vec<_> = nearest
             .iter()
-            .filter_map(|(l, &(d, w))| {
+            .filter_map(|(&l, &(d, w))| {
                 normals(mesh, incident, labels, w)
-                    .get(l)
-                    .map(|&n| (d, (n, p(mesh, w))))
+                    .get(&l)
+                    .map(|&n| (d, l, (n, p(mesh, w))))
             })
             .collect();
         planes.sort_by(|a, b| a.0.0.total_cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)));
-        let mut kept: Vec<([f64; 3], [f64; 3])> = Vec::new();
-        for (_, plane) in planes {
-            if kept
-                .iter()
-                .all(|k| dot(k.0, plane.0) < 20f64.to_radians().cos())
-            {
-                kept.push(plane);
+        let mut kept: Vec<usize> = Vec::new();
+        for (i, &(_, l, (normal, _))) in planes.iter().enumerate() {
+            if kept.iter().all(|&j| {
+                let (_, k, (n, _)) = planes[j];
+                !smooth.contains(&key(k, l)) && dot(n, normal) < 20f64.to_radians().cos()
+            }) {
+                kept.push(i);
             }
         }
-        let planes = kept;
+        let planes: Vec<_> = kept.into_iter().map(|i| planes[i].2).collect();
         let Some(target) = (2..=planes.len()).rev().find_map(|n| {
             plane_point(&planes[..n], p(mesh, v), 1e-3 * size)
                 .filter(|&(x, rank)| rank >= 2 && dist(x, p(mesh, v)) <= size)
@@ -829,6 +848,7 @@ fn sharpen(
                 && (0..labels.len() as u32).all(|t| {
                     !strip.contains(&labels[t as usize]) || dead(mesh.triangles[t as usize])
                 })
+                && keep(mesh)
         };
     if !welded {
         restore(mesh, incident, labels, saved, vertex_count, triangle_count);
@@ -842,28 +862,36 @@ fn sharpen(
     welded
 }
 
-fn collapse_round(geometry: &Geometry, size: f64) -> Option<(Mesh, bool)> {
+fn collapse_round(
+    geometry: &Geometry,
+    size: f64,
+    keep: &dyn Fn(&Mesh) -> bool,
+) -> Option<(Mesh, bool)> {
     let mut mesh = geometry.mesh.clone();
     let mut incident = vertex_triangles(&mesh);
     let scale = diagonal(&mesh).max(1.0);
     let mut used = BTreeSet::new();
     let edges = edge_triangles(&mesh.triangles);
     let mut labels = geometry.triangle_face.clone();
-    let thin: Vec<bool> = boundaries(&edges, &labels, geometry.faces.len())
+    let width: Vec<f64> = boundaries(&edges, &labels, geometry.faces.len())
         .iter()
-        .map(|b| thin(&mesh, b, size))
+        .map(|b| width(&mesh, b, size))
         .collect();
+    let thin: Vec<bool> = width.iter().map(|&w| w < size).collect();
     let mut parent: Vec<u32> = (0..thin.len() as u32).collect();
     let triangle_normals = triangle_normals(&mesh.vertices, &mesh.triangles);
+    let mut smooth = BTreeSet::new();
     for triangles in edges.values() {
         if let &[s, t] = &triangles[..] {
             let (l, m) = (labels[s as usize], labels[t as usize]);
-            if thin[l as usize]
-                && thin[m as usize]
+            if l != m
                 && dot(triangle_normals[s as usize], triangle_normals[t as usize])
                     >= FACE_ANGLE_DEG.to_radians().cos()
             {
-                merge(&mut parent, l, m);
+                smooth.insert(key(l, m));
+                if thin[l as usize] && thin[m as usize] {
+                    merge(&mut parent, l, m);
+                }
             }
         }
     }
@@ -876,9 +904,17 @@ fn collapse_round(geometry: &Geometry, size: f64) -> Option<(Mesh, bool)> {
                 .push(t as u32);
         }
     }
+    let strip_width = |triangles: &Vec<u32>| {
+        triangles
+            .iter()
+            .map(|&t| width[labels[t as usize] as usize])
+            .fold(0.0, f64::max)
+    };
+    let mut components: Vec<_> = components.into_values().collect();
+    components.sort_by(|a, b| strip_width(a).total_cmp(&strip_width(b)));
     let mut strips = false;
     let mut kept = BTreeSet::new();
-    for triangles in components.values() {
+    for triangles in &components {
         let around = touched(
             &incident,
             triangles.iter().flat_map(|&t| mesh.triangles[t as usize]),
@@ -907,9 +943,11 @@ fn collapse_round(geometry: &Geometry, size: f64) -> Option<(Mesh, bool)> {
             &mut incident,
             &mut labels,
             triangles,
-            &thin,
+            &width,
+            &smooth,
             scale,
             size,
+            keep,
         ) {
             used.extend(near);
             strips = true;
@@ -1109,15 +1147,12 @@ fn merge_small_features(geometry: &Geometry, size: f64) -> Geometry {
             if !edge.faces.contains(&face) {
                 continue;
             }
-            let Some(&other) = edge
-                .faces
-                .iter()
-                .find(|&&other| other != face && !small[other as usize] && !merged[other as usize])
-            else {
+            let Some(&other) = edge.faces.iter().find(|&&other| other != face) else {
                 continue;
             };
-            if adjacent.is_none_or(|(_, best)| length > best) {
-                adjacent = Some((other, length));
+            let rank = (!small[other as usize], length);
+            if adjacent.is_none_or(|(_, best)| rank > best) {
+                adjacent = Some((other, rank));
             }
         }
         if let Some((other, _)) = adjacent {
@@ -1168,11 +1203,18 @@ pub fn simplify(geometry: &Geometry, size: f64) -> Result<Geometry, String> {
     }
     let size = size * diagonal(&geometry.mesh);
     let original_volume = volume(&geometry.mesh);
+    let change = |mesh: &Mesh| {
+        (volume(mesh) - original_volume).abs() / original_volume.abs().max(f64::MIN_POSITIVE)
+    };
+    let keep = |mesh: &Mesh| change(mesh) < 0.01;
     let mut current = geometry.clone();
     for _ in 0..5 {
-        let Some((mesh, strips)) = collapse_round(&current, size) else {
+        let Some((mesh, strips)) = collapse_round(&current, size, &keep) else {
             break;
         };
+        if !keep(&mesh) {
+            break;
+        }
         let next = Geometry::from_mesh(mesh);
         if !strips
             && (next.edges.len() > current.edges.len()
@@ -1188,9 +1230,7 @@ pub fn simplify(geometry: &Geometry, size: f64) -> Result<Geometry, String> {
         current = merged;
     }
     crate::mesh::features::check(&current).map_err(|error| error.to_string())?;
-    let new_volume = volume(&current.mesh);
-    let change =
-        (new_volume - original_volume).abs() / original_volume.abs().max(f64::MIN_POSITIVE);
+    let change = change(&current.mesh);
     if change >= 0.01 {
         return Err(format!(
             "The volume changes by {:.3} %. It must change by less than 1 %",

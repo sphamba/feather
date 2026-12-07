@@ -16,7 +16,16 @@ A curved face can touch itself at a sharp edge (a seam), and a sharp edge can st
 
 `crates/core/src/geometry/simplify.rs` removes the features smaller than a size: short edges, thin faces, small chamfers, fillets and holes. Reason: small features make the mesher put many small elements near them. The size is a fraction of the bounding box diagonal. The Part step sets it. The supports, the loads and the mesh then use the simplified geometry. The `.fea` file keeps the processed part in `part.vtp`, so an open does not run the face detection or the simplification again. Refer to [0005](../design/0005-simplify.md).
 
+These rules make a larger size remove the same features as a smaller size, and possibly more:
+
+- The new position of a strip vertex uses only the faces that are wider than the strip and near it. Thus the change of a strip does not depend on the size.
+- The width of a face also uses the midpoints of its boundary segments. Thus a long face with few vertices (a shaped hole wall) is not thin when it is wide.
+- A curved face and a tangent face next to it give one plane. Thus the fillet on a shaped hole becomes sharp, as the fillet on a round hole does.
+- The thinnest strips are done first. A strip or a round that changes the volume by 1 % or more is not applied.
+- A small face merges into its neighbour with the longest common edge, a large neighbour first.
+
 ## Limits
 
 - The face angles are fixed constants. A part with smooth blends below the angle can give one large face.
 - Simplify can fail on a part. The app then keeps the geometry as it is and shows the error.
+- On some parts, a larger size can keep a fillet that a smaller size removes. Cause: a wider face becomes thin and joins a strip that fails. That strip can then stop a thinner strip near it.

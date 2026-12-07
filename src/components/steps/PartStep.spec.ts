@@ -49,6 +49,29 @@ it('opens the example study', async () => {
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes)
 })
 
+it('shows a spinner while the geometry simplifies', async () => {
+  const host = mount()
+  const p = useProjectStore()
+  p.part = {
+    name: 'part.stl',
+    triangles: 1,
+    size: [1, 1, 1],
+    mesh: {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 1]),
+      vertexPositions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 1]),
+    },
+  } as typeof p.part
+  p.simplifying = true
+  await nextTick()
+  const status = host.querySelector('[role="status"]')!
+  expect(status.querySelector('.spinner')).not.toBeNull()
+  expect(status.textContent?.trim()).toBe('Simplifying geometry…')
+
+  p.simplifying = false
+  await nextTick()
+  expect(host.querySelector('.spinner')).toBeNull()
+})
+
 it('hides the example when the browser is offline', async () => {
   const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
   const host = mount()

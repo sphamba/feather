@@ -646,53 +646,110 @@ fn chamfered_boss_loop_becomes_sharp() {
     assert_one_sharp_loop(&simplified, 1.0, 1.0, chord);
 }
 
+/// Square plate from -1 to 1 with a through hole. `outline(angle, offset)` gives the hole
+/// outline offset by `offset`, `profile` the (offset, z) rings from the bottom to the top.
+fn holed_plate(n: usize, outline: impl Fn(f64, f64) -> [f64; 2], profile: &[[f64; 2]]) -> Geometry {
+    let angles = (0..n).map(|i| i as f64 * std::f64::consts::TAU / n as f64);
+    let square = |z: f64| -> Vec<[f64; 3]> {
+        angles
+            .clone()
+            .map(|angle| {
+                let (x, y) = (angle.cos(), angle.sin());
+                let scale = 1.0 / x.abs().max(y.abs());
+                [x * scale, y * scale, z]
+            })
+            .collect()
+    };
+    let mut rings = vec![square(profile[0][1])];
+    rings.extend(profile.iter().map(|&[offset, z]| {
+        angles
+            .clone()
+            .map(|angle| {
+                let [x, y] = outline(angle, offset);
+                [x, y, z]
+            })
+            .collect()
+    }));
+    rings.push(square(profile.last().unwrap()[1]));
+    let mut faces = Vec::new();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        for k in 0..rings.len() {
+            let l = (k + 1) % rings.len();
+            faces.push(vec![rings[k][i], rings[k][j], rings[l][j], rings[l][i]]);
+        }
+    }
+    polyhedron(faces)
+}
+
+fn round_hole(radius: f64) -> impl Fn(f64, f64) -> [f64; 2] {
+    move |angle, offset| {
+        [
+            (radius + offset) * angle.cos(),
+            (radius + offset) * angle.sin(),
+        ]
+    }
+}
+
+fn slot_hole(half: f64, radius: f64) -> impl Fn(f64, f64) -> [f64; 2] {
+    move |angle, offset| {
+        let (x, y) = (angle.cos(), angle.sin());
+        [
+            (half - radius) * x.signum() + (radius + offset) * x,
+            (radius + offset) * y,
+        ]
+    }
+}
+
 #[test]
 fn chamfered_hole_loop_becomes_sharp() {
     const N: usize = 64;
     let (radius, t, c) = (0.3, 0.3, 0.01);
-    let ring = |r: f64, z: f64| -> Vec<[f64; 3]> {
-        (0..N)
-            .map(|i| {
-                let angle = i as f64 * std::f64::consts::TAU / N as f64;
-                [r * angle.cos(), r * angle.sin(), z]
-            })
-            .collect()
-    };
-    let square = |z: f64| -> Vec<[f64; 3]> {
-        ring(1.0, z)
-            .into_iter()
-            .map(|p| {
-                let scale = 1.0 / p[0].abs().max(p[1].abs());
-                [p[0] * scale, p[1] * scale, z]
-            })
-            .collect()
-    };
-    let rings = [
-        square(0.0),
-        ring(radius, 0.0),
-        ring(radius, t - c),
-        ring(radius + c, t),
-        square(t),
-    ];
-    let mut faces = Vec::new();
-    for i in 0..N {
-        let j = (i + 1) % N;
-        for k in 0..4 {
-            faces.push(vec![
-                rings[k][i],
-                rings[k][j],
-                rings[k + 1][j],
-                rings[k + 1][i],
-            ]);
-        }
-        faces.push(vec![rings[4][i], rings[4][j], rings[0][j], rings[0][i]]);
-    }
-    let original = polyhedron(faces);
+    let original = holed_plate(N, round_hole(radius), &[[0.0, 0.0], [0.0, t - c], [c, t]]);
     assert_eq!(closed_loops(&original).len(), 3);
     let simplified = simplify(&original, 0.01).unwrap();
     assert_eq!(closed_loops(&simplified).len(), 2);
     let chord = radius * (1.0 - (std::f64::consts::PI / N as f64).cos());
     assert_one_sharp_loop(&simplified, t, radius, chord);
+}
+
+#[test]
+fn larger_size_removes_the_same_features() {
+    let (t, c) = (0.3, 0.03);
+    let original = holed_plate(
+        64,
+        round_hole(0.3),
+        &[[c, 0.0], [0.0, c], [0.0, t - c], [c, t]],
+    );
+    let mut previous = (counts(&original).0, closed_loops(&original).len());
+    for size in [0.02, 0.05, 0.09, 0.2, 0.4] {
+        let simplified = simplify(&original, size).unwrap();
+        let current = (counts(&simplified).0, closed_loops(&simplified).len());
+        assert!(
+            current.0 <= previous.0 && current.1 <= previous.1,
+            "size {size}: {current:?} faces and loops, more than {previous:?} at a smaller size"
+        );
+        previous = current;
+    }
+}
+
+#[test]
+fn slot_and_round_hole_edges_become_sharp() {
+    let (t, c) = (0.3, 0.005);
+    let (round, slot) = (round_hole(0.3), slot_hole(0.3, 0.015));
+    type Outline = dyn Fn(f64, f64) -> [f64; 2];
+    let outlines: [(&str, &Outline); 2] = [("round", &round), ("slot", &slot)];
+    for (name, outline) in outlines {
+        let plain = simplify(&holed_plate(64, outline, &[[0.0, 0.0], [0.0, t]]), 0.01).unwrap();
+        let original = holed_plate(64, outline, &[[0.0, 0.0], [0.0, t - c], [c, t]]);
+        let simplified = simplify(&original, 0.01).unwrap();
+        assert!(check(&simplified).is_ok(), "{name}");
+        assert_eq!(counts(&simplified), counts(&plain), "{name} hole");
+        assert!(
+            (volume(&simplified) / volume(&plain) - 1.0).abs() < 1e-4,
+            "{name}"
+        );
+    }
 }
 
 #[test]
