@@ -6,7 +6,7 @@ use crate::fem::loads::{
 use crate::fem::quadrature::{TRI6_POINTS, TRI6_WEIGHTS};
 use crate::fem::shape::{tri6_derivatives, tri6_values};
 use crate::geometry::bvh::Bvh;
-use crate::geometry::{Geometry, cross, dot, sub, unit};
+use crate::geometry::{FACE_ANGLE_DEG, Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
 use crate::par::for_chunks;
 use crate::stl::{Mesh, barycentric};
@@ -251,6 +251,7 @@ pub(crate) fn support_data(
         let Ok(slot) = rest_faces.binary_search(&id) else {
             continue;
         };
+        let lift = supports.lift_faces.contains(&id);
         if let Some(&(_, normal)) = supports
             .point_normals
             .iter()
@@ -291,12 +292,17 @@ pub(crate) fn support_data(
             let normal = cross(tangents[0], tangents[1]);
             if dot(normal, normal) > 0.0 {
                 let normal = unit(normal);
-                let sum = &mut normals[node as usize][slot];
-                if sum.is_empty() {
-                    sum.push([0.0; 3]);
-                }
-                for component in 0..3 {
-                    sum[0][component] += area * normal[component];
+                let groups = &mut normals[node as usize][slot];
+                // A lift face has one contact state for each node, so its normals stay in one sum.
+                let group = groups.iter().position(|sum| {
+                    lift || dot(unit(*sum), normal) >= FACE_ANGLE_DEG.to_radians().cos()
+                });
+                if let Some(group) = group {
+                    for component in 0..3 {
+                        groups[group][component] += area * normal[component];
+                    }
+                } else {
+                    groups.push(normal.map(|component| area * component));
                 }
             }
         }
@@ -805,6 +811,32 @@ mod tests {
         };
         let p = projectors(&nodes, &faces, &[0, 1], &[Lock::Free; 9], None, &supports);
         close(p[0], [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]);
+    }
+
+    #[test]
+    fn sharp_edge_inside_one_face_holds_each_rest_side_and_one_lift_normal() {
+        let (nodes, faces) = perpendicular_faces();
+        let rest = Supports {
+            rests_on_faces: vec![0],
+            ..Supports::default()
+        };
+        let p = projectors(&nodes, &faces, &[0, 0], &[Lock::Free; 9], None, &rest);
+        close(p[0], [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]);
+        let lift = Supports {
+            lift_faces: vec![0],
+            ..Supports::default()
+        };
+        let active = vec![vec![true]; nodes.len()];
+        let held = nodal_constraints(
+            &nodes,
+            &faces,
+            &[0, 0],
+            &[Lock::Free; 9],
+            None,
+            &lift,
+            &active,
+        );
+        assert_eq!(held[0].len(), 1);
     }
 
     #[cfg(feature = "threads")]
