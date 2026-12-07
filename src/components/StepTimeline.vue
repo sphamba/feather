@@ -44,7 +44,11 @@ function stateText(i: number) {
       >
         <span class="step-icon">
           <StepIcon :step="i as 0 | 1 | 2 | 3 | 4" />
-          <span v-if="i === 3 && p.solve.running" class="badge spinner" aria-hidden="true" />
+          <span
+            v-if="(i === 3 && p.solve.running) || (i === p.step && p.uploadingMesh)"
+            class="badge spinner"
+            aria-hidden="true"
+          />
           <span v-else-if="p.stepState(i) === 'done'" class="badge done" aria-hidden="true">✓</span>
           <span v-else-if="p.stepState(i) === 'failed'" class="badge failed" aria-hidden="true"
             >×</span

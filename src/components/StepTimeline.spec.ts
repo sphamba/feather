@@ -183,3 +183,21 @@ it('calls goTo for a reachable step', () => {
   stepButtons(host)[1]!.click()
   expect(goTo).toHaveBeenCalledWith(1)
 })
+
+it('shows the spinner on the current step while a large mesh uploads', async () => {
+  const { p, host } = mountTimeline(setPart)
+  p.step = 1
+  p.uploadingMesh = true
+  await nextTick()
+  expect(steps(host).map((step) => !!step.querySelector('.badge.spinner'))).toEqual([
+    false,
+    true,
+    false,
+    false,
+    false,
+  ])
+
+  p.uploadingMesh = false
+  await nextTick()
+  expect(host.querySelector('.badge.spinner')).toBeNull()
+})

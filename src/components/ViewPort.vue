@@ -13,7 +13,13 @@ import {
   type Result,
   type ResultField,
 } from '@/viewer/result'
-import { MARKER_LABEL, normalizedBucklingMode, Viewer, type LabelAnchor } from '@/viewer/viewer'
+import {
+  MARKER_LABEL,
+  MESH_UPLOAD_SPINNER_TRIANGLES,
+  normalizedBucklingMode,
+  Viewer,
+  type LabelAnchor,
+} from '@/viewer/viewer'
 import KindIcon from './KindIcon.vue'
 import PickDialog from './PickDialog.vue'
 
@@ -142,7 +148,8 @@ function kickLabels() {
 const overlay = ref<ViewerOverlay | null>(null)
 const GIZMO_COLORS = ['#dc2626', '#16a34a', '#2563eb']
 const result = computed(() => p.result as Result | null)
-const meshAt = (step: number) => (step === 4 && result.value ? result.value.mesh : p.volumeMesh)
+const meshAt = (step: number) =>
+  step === 4 && result.value ? result.value.mesh : step === 3 ? p.volumeMesh : null
 const displayedMesh = computed(() => meshAt(p.step))
 const field = computed(() => p.field as ResultField)
 const linesAt = (step: number) =>
@@ -379,6 +386,8 @@ onMounted(() => {
   window.addEventListener('show-item', showItem)
 })
 onBeforeUnmount(() => {
+  upload++
+  p.uploadingMesh = false
   p.setThumbnailCapture(() => '')
   window.removeEventListener('show-weak-point', showWeakPoint)
   window.removeEventListener('show-item', showItem)
@@ -404,9 +413,18 @@ watch(
 watch(() => p.pick, kickLabels, { deep: true, flush: 'post' })
 watch(badgeShown, kickLabels, { flush: 'post' })
 watch(() => [p.hoverId, p.openId, items.value] as const, updateHighlight, { deep: true })
-watch(displayedMesh, (mesh) => {
+let upload = 0
+watch(displayedMesh, async (mesh) => {
+  const id = ++upload
+  if (mesh && mesh.indices.length / 3 > MESH_UPLOAD_SPINNER_TRIANGLES) {
+    p.uploadingMesh = true
+    viewer?.setVolumeMesh(null)
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    if (id !== upload) return
+  }
   viewer?.setVolumeMesh(mesh)
   updateResults()
+  p.uploadingMesh = false
 })
 watch(() => [p.buckling, p.bucklingMode] as const, updateBuckling)
 watch(() => [p.step, p.printDirection, p.lineWidth, p.unit] as const, updateLayers, {

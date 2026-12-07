@@ -14,6 +14,16 @@ The viewer draws the part, the supports, the loads and the results with WebGL 2.
 
 Shaders that read depth or float data (`uDepth`, `uLoadSegments`) declare a `highp` sampler. The default sampler precision in a fragment shader is `lowp`, and mobile GPUs then read the depth with half precision. The ambient occlusion then shows bands along the depth planes.
 
+## Shaded mesh
+
+`meshAt` in `ViewPort.vue` gives the mesh that each step shows:
+
+- Part, Material and Loads: the imported part. The viewer gets no volume mesh.
+- Solve: the boundary of the volume mesh, with the mesh lines if the user selects them.
+- Results: the result mesh.
+
+A step change sends the new mesh to the GPU and deletes the old buffers. If the mesh has more than `MESH_UPLOAD_SPINNER_TRIANGLES` boundary triangles, the timeline shows a spinner on the current step (`uploadingMesh` in the store). The upload starts after two animation frames, so the spinner is on the screen before the upload. The spinner turns with a CSS transform, so it can continue to turn while the upload stops the main thread. If the step changes during the wait, the viewer sends only the newest mesh.
+
 ## Symbols
 
 The support symbols keep a constant size on the screen, so the viewer builds them again when the camera distance changes by more than 15 %. `regionSamples` in `load-region.ts` cuts the region into leaves and then picks at most `cap` samples. The leaves are not smaller than 1/8 of the gap between `cap` samples on the region, so the build time does not increase when the camera comes nearer.

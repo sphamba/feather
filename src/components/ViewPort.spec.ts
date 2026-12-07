@@ -1,15 +1,16 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createApp, nextTick, type App } from 'vue'
+import { createApp, nextTick, toRaw, type App } from 'vue'
 import viewPortSource from './ViewPort.vue?raw'
 import type { BucklingData } from '@/core'
-import type { PartMesh } from '@/mesh'
+import type { GeneratedMesh, PartMesh } from '@/mesh'
 import { useProjectStore, type Result } from '@/stores/project'
 import { safetyMarkerLabel, type ResultField } from '@/viewer/result'
 import type { LabelAnchor } from '@/viewer/viewer'
 
 const viewerMocks = vi.hoisted(() => ({
   setResultMarkers: vi.fn<(positions: number[][], labelPoints?: number[][]) => void>(),
+  setVolumeMesh: vi.fn<(mesh: unknown) => void>(),
   setBuckling: vi.fn<(result: BucklingData | null, mode: number) => void>(),
   setField: vi.fn<(field: ResultField, max: number) => void>(),
   setDeformation: vi.fn<(scale: number) => void>(),
@@ -42,6 +43,7 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
         {
           get: (_, key) => {
             if (key === 'setBuckling') return viewerMocks.setBuckling
+            if (key === 'setVolumeMesh') return viewerMocks.setVolumeMesh
             if (key === 'setField') return viewerMocks.setField
             if (key === 'setResultMarkers') return viewerMocks.setResultMarkers
             if (key === 'setDeformation') return viewerMocks.setDeformation
@@ -73,6 +75,7 @@ afterEach(() => {
   styles.length = 0
   document.body.replaceChildren()
   viewerMocks.setResultMarkers.mockClear()
+  viewerMocks.setVolumeMesh.mockClear()
   viewerMocks.setBuckling.mockClear()
   viewerMocks.setField.mockClear()
   viewerMocks.setDeformation.mockClear()
@@ -85,7 +88,7 @@ afterEach(() => {
 
 function stressResult(maxVonMises: number): Result {
   return {
-    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) },
+    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]), indices: new Uint32Array() },
     fields: {
       displacement: new Float32Array(3),
       deformation: new Float32Array(1),
@@ -346,7 +349,7 @@ it('shows the normalized phi legend only for an available buckling mode', async 
     bytes: new Uint8Array(),
   }
   p.result = {
-    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) },
+    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]), indices: new Uint32Array() },
     fields: {
       displacement: new Float32Array(3),
       deformation: new Float32Array(1),
@@ -484,7 +487,7 @@ it.each(['largeRotation', 'largeStrain', 'plasticity'] as const)(
     p[mode] = true
     p.scale = 7
     p.result = {
-      mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) },
+      mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]), indices: new Uint32Array() },
       fields: {
         displacement: new Float32Array(6),
         deformation: new Float32Array(2),
@@ -554,7 +557,7 @@ it('applies the viewer bottom inset to the canvas and overlays', async () => {
   expect(getComputedStyle(host.querySelector('.gizmo')!).bottom).toBe('96px')
 
   p.result = {
-    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]) },
+    mesh: { positions: new Float32Array([0, 0, 0, 20, 0, 0]), indices: new Uint32Array() },
     fields: {
       displacement: new Float32Array(6),
       deformation: new Float32Array(2),
@@ -724,4 +727,94 @@ it('lays out the free-body badge with the labels, shows the motion and marks fai
   expect(label.textContent!.trim()).toBe('! Resting')
   expect(label.title).toBe('Resting support: Select one face.')
   frame.mockRestore()
+})
+
+function volumeMesh(triangles: number) {
+  return {
+    positions: new Float32Array(3),
+    indices: new Uint32Array(3 * triangles),
+  } as GeneratedMesh
+}
+
+async function mountViewPort(setup: (p: ReturnType<typeof useProjectStore>) => void) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  setup(p)
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(document.createElement('div'))
+  await nextTick()
+  return p
+}
+
+it('shades the original part in steps 0 to 2 and the tets in step 3', async () => {
+  const mesh = volumeMesh(1)
+  const p = await mountViewPort((project) => (project.volumeMesh = mesh))
+  for (const step of [0, 1, 2, 3, 2, 1, 0, 3]) {
+    p.step = step
+    await nextTick()
+    expect(viewerMocks.setVolumeMesh).toHaveBeenLastCalledWith(step === 3 ? mesh : null)
+  }
+})
+
+it('shows the upload spinner on the step only for a large mesh and uploads the newest mesh', async () => {
+  const frames: FrameRequestCallback[] = []
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback))
+  const flush = async () => {
+    while (frames.length) frames.shift()!(0)
+    await nextTick()
+  }
+  const { MESH_UPLOAD_SPINNER_TRIANGLES } = await import('@/viewer/viewer')
+  const small = volumeMesh(1)
+  const large = volumeMesh(MESH_UPLOAD_SPINNER_TRIANGLES + 1)
+  const result = { ...stressResult(10), mesh: volumeMesh(MESH_UPLOAD_SPINNER_TRIANGLES + 1) }
+  const p = await mountViewPort((project) => {
+    project.volumeMesh = small
+    project.step = 2
+  })
+
+  p.step = 3
+  await nextTick()
+  expect(p.uploadingMesh).toBe(false)
+  expect(viewerMocks.setVolumeMesh).toHaveBeenLastCalledWith(small)
+
+  p.step = 2
+  p.volumeMesh = large
+  await nextTick()
+  p.step = 3
+  await nextTick()
+  expect(p.uploadingMesh).toBe(true)
+  expect(viewerMocks.setVolumeMesh).not.toHaveBeenCalledWith(large)
+  await flush()
+  expect(viewerMocks.setVolumeMesh).toHaveBeenLastCalledWith(large)
+  expect(p.uploadingMesh).toBe(false)
+
+  p.result = result
+  p.step = 2
+  await nextTick()
+  p.step = 3
+  await nextTick()
+  p.step = 4
+  await nextTick()
+  expect(p.uploadingMesh).toBe(true)
+  await flush()
+  expect(viewerMocks.setVolumeMesh).toHaveBeenLastCalledWith(result.mesh)
+  expect(
+    viewerMocks.setVolumeMesh.mock.calls.filter(([mesh]) => toRaw(mesh) === large),
+  ).toHaveLength(1)
+  expect(p.uploadingMesh).toBe(false)
+
+  p.step = 3
+  await nextTick()
+  p.step = 2
+  await nextTick()
+  expect(p.uploadingMesh).toBe(false)
+  await flush()
+  expect(viewerMocks.setVolumeMesh).toHaveBeenLastCalledWith(null)
+  expect(
+    viewerMocks.setVolumeMesh.mock.calls.filter(([mesh]) => toRaw(mesh) === large),
+  ).toHaveLength(1)
+  expect(p.uploadingMesh).toBe(false)
 })

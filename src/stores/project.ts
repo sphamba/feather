@@ -867,6 +867,7 @@ export const useProjectStore = defineStore('project', () => {
   const simplifyT = ref(0.1)
   const simplifying = ref(false)
   const simplifyError = ref('')
+  const uploadingMesh = ref(false)
   const unit = ref<Unit>('mm')
   const rotation = ref<Rotation>(identityRotation())
 
@@ -2279,6 +2280,7 @@ export const useProjectStore = defineStore('project', () => {
     simplifyT,
     simplifying,
     simplifyError,
+    uploadingMesh,
     unit,
     rotation,
     filament,

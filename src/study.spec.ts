@@ -32,6 +32,7 @@ const core = vi.hoisted(() => ({
 
 const view = vi.hoisted(() => ({ mesh: null as unknown, fields: null as unknown }))
 vi.mock('@/viewer/viewer', () => ({
+  MESH_UPLOAD_SPINNER_TRIANGLES: 100_000,
   normalizedBucklingMode: () => null,
   Viewer: function () {
     const calls: Record<string, (value: unknown) => void> = {

@@ -112,6 +112,12 @@ type HighlightPosition = { x: number; y: number; visible: boolean; text: string 
 export type LabelAnchor = { id: number; x: number; y: number; visible: boolean; hidden: boolean }
 /** Label id of the first labeled result marker. The next markers go down from it. */
 export const MARKER_LABEL = -2
+/**
+ * Boundary triangles above which `setVolumeMesh` can stall a frame. The upload also holds every
+ * node and tet edge of the mesh, so at this size it is some tens of MB and takes more than one
+ * 60 Hz frame.
+ */
+export const MESH_UPLOAD_SPINNER_TRIANGLES = 100_000
 type Marker = { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; position: Vector3 }
 const ENTITY_TYPES = ['face', 'edge', 'vertex'] as const
 
@@ -1795,7 +1801,7 @@ export class Viewer {
     const [proj, invProj] = this.camera.projection()
     const radius = this.camera.radius * 0.15
     const lineWidth = (stacked.matches ? 2 : 4) * devicePixelRatio
-    const surface = this.picking ? undefined : volumeMesh
+    const surface = volumeMesh
     const indexCount = surface?.indexCount ?? mesh.indexCount
     const use = (program: Program, textures: Record<string, WebGLTexture>) => {
       gl.useProgram(program.program)
