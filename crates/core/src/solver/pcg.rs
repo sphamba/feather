@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::ops::Range;
+use std::pin::Pin;
 
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::element::inv3;
@@ -335,26 +337,26 @@ struct Tied<'a> {
 impl<'a> Tied<'a> {
     // `W` is dense: it is used up to 10⁷ values. For more ties, only the projection is applied
     // and the iterations are slower. A sparse `W` from the contact patches removes this limit.
-    fn new(couplings: &'a Couplings, inner: &'a mut dyn Preconditioner, n_dof: usize) -> Self {
+    async fn new(
+        couplings: &'a Couplings,
+        inner: &'a mut dyn Preconditioner,
+        n_dof: usize,
+    ) -> Self {
         let count = couplings.rows.len();
         let mut columns = Vec::new();
         let mut factor = Vec::new();
         if count > 0 && count * n_dof <= 10_000_000 {
-            columns = couplings
-                .rows
-                .iter()
-                .map(|row| {
-                    let mut column = vec![0.0; n_dof];
-                    for &(node, c) in row {
-                        for i in 0..3 {
-                            column[3 * node + i] += c[i];
-                        }
+            for row in &couplings.rows {
+                let mut column = vec![0.0; n_dof];
+                for &(node, c) in row {
+                    for i in 0..3 {
+                        column[3 * node + i] += c[i];
                     }
-                    let mut z = vec![0.0; n_dof];
-                    inner.apply(&column, &mut z);
-                    z
-                })
-                .collect();
+                }
+                let mut z = vec![0.0; n_dof];
+                inner.apply_async(&column, &mut z).await;
+                columns.push(z);
+            }
             factor = vec![0.0; count * count];
             for (j, column) in columns.iter().enumerate() {
                 for (i, value) in couplings.apply(column).into_iter().enumerate() {
@@ -376,9 +378,8 @@ impl<'a> Tied<'a> {
     }
 }
 
-impl Preconditioner for Tied<'_> {
-    fn apply(&mut self, r: &[f64], z: &mut [f64]) {
-        self.inner.apply(r, z);
+impl Tied<'_> {
+    fn finish(&self, r: &[f64], z: &mut [f64]) {
         if !self.columns.is_empty() {
             let plain = z.to_vec();
             let weights = cholesky_solve(&self.factor, self.couplings.apply(z));
@@ -392,6 +393,24 @@ impl Preconditioner for Tied<'_> {
             }
         }
         self.couplings.project_in_place(z);
+    }
+}
+
+impl Preconditioner for Tied<'_> {
+    fn apply(&mut self, r: &[f64], z: &mut [f64]) {
+        self.inner.apply(r, z);
+        self.finish(r, z);
+    }
+
+    fn apply_async<'b>(
+        &'b mut self,
+        r: &'b [f64],
+        z: &'b mut [f64],
+    ) -> Pin<Box<dyn Future<Output = ()> + 'b>> {
+        Box::pin(async move {
+            self.inner.apply_async(r, z).await;
+            self.finish(r, z);
+        })
     }
 }
 
@@ -409,12 +428,57 @@ pub(crate) fn dot(x: &[f64], y: &[f64]) -> f64 {
 
 pub trait Preconditioner {
     fn apply(&mut self, r: &[f64], z: &mut [f64]);
+
+    /// [`Self::apply`] for a preconditioner that waits for the GPU.
+    fn apply_async<'a>(
+        &'a mut self,
+        r: &'a [f64],
+        z: &'a mut [f64],
+    ) -> Pin<Box<dyn Future<Output = ()> + 'a>> {
+        self.apply(r, z);
+        Box::pin(std::future::ready(()))
+    }
 }
 
 impl<T: Preconditioner + ?Sized> Preconditioner for Box<T> {
     fn apply(&mut self, r: &[f64], z: &mut [f64]) {
         self.as_mut().apply(r, z);
     }
+
+    fn apply_async<'a>(
+        &'a mut self,
+        r: &'a [f64],
+        z: &'a mut [f64],
+    ) -> Pin<Box<dyn Future<Output = ()> + 'a>> {
+        self.as_mut().apply_async(r, z)
+    }
+}
+
+/// The Jacobi blocks in the layout of the GPU `jacobi` kernel: (block start, block size, row in
+/// the block, inverse offset) for each node, then the nodes of the blocks, and the f32 inverses.
+#[cfg(feature = "gpu")]
+fn gpu_blocks(
+    block_offsets: &[usize],
+    block_nodes: &[u32],
+    inverse_offsets: &[usize],
+    inverse_values: &[f64],
+) -> (Vec<u32>, Vec<f32>) {
+    let mut index = vec![0; 4 * block_nodes.len()];
+    for block in 0..block_offsets.len() - 1 {
+        let start = block_offsets[block];
+        let nodes = &block_nodes[start..block_offsets[block + 1]];
+        for (row, &node) in nodes.iter().enumerate() {
+            index[4 * node as usize..4 * node as usize + 4].copy_from_slice(&[
+                start as u32,
+                nodes.len() as u32,
+                row as u32,
+                inverse_offsets[block] as u32,
+            ]);
+        }
+    }
+    index.extend(block_nodes);
+    let inverses = inverse_values.iter().map(|&value| value as f32).collect();
+    (index, inverses)
 }
 
 pub struct BlockJacobi {
@@ -478,6 +542,19 @@ impl BlockJacobi {
             projectors: projectors.to_vec(),
             inverses,
         })
+    }
+}
+
+impl BlockJacobi {
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_blocks(&self) -> (Vec<u32>, Vec<f32>) {
+        let n = self.inverses.len();
+        gpu_blocks(
+            &(0..=n).collect::<Vec<_>>(),
+            &(0..n as u32).collect::<Vec<_>>(),
+            &(0..=n).map(|block| 9 * block).collect::<Vec<_>>(),
+            self.inverses.as_flattened().as_flattened(),
+        )
     }
 }
 
@@ -706,6 +783,18 @@ impl ColumnJacobi {
     }
 }
 
+impl ColumnJacobi {
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_blocks(&self) -> (Vec<u32>, Vec<f32>) {
+        gpu_blocks(
+            &self.block_offsets,
+            &self.block_nodes,
+            &self.inverse_offsets,
+            &self.inverse_values,
+        )
+    }
+}
+
 impl Preconditioner for ColumnJacobi {
     fn apply(&mut self, r: &[f64], z: &mut [f64]) {
         let output = ColoredPtr::from_slice(z);
@@ -790,6 +879,30 @@ pub fn solve_from_with_tolerance(
     preconditioner: &mut dyn Preconditioner,
     progress: &mut dyn FnMut(usize, f64, f64),
 ) -> Result<Vec<f64>, String> {
+    crate::par::block_on(solve_from_with_tolerance_async(
+        matrix,
+        f,
+        projectors,
+        couplings,
+        initial,
+        tolerance,
+        preconditioner,
+        progress,
+    ))
+}
+
+/// [`solve_from_with_tolerance`] with a preconditioner that waits for the GPU.
+#[allow(clippy::too_many_arguments)]
+pub async fn solve_from_with_tolerance_async(
+    matrix: &BsrMatrix,
+    f: &[f64],
+    projectors: &[[[f64; 3]; 3]],
+    couplings: &Couplings,
+    initial: &[f64],
+    tolerance: f64,
+    preconditioner: &mut dyn Preconditioner,
+    progress: &mut dyn FnMut(usize, f64, f64),
+) -> Result<Vec<f64>, String> {
     let n_dof = 3 * matrix.n_nodes();
     if f.len() != n_dof
         || projectors.len() != matrix.n_nodes()
@@ -832,10 +945,10 @@ pub fn solve_from_with_tolerance(
             return Ok(u);
         }
     }
-    let mut preconditioner = Tied::new(couplings, preconditioner, n_dof);
+    let mut preconditioner = Tied::new(couplings, preconditioner, n_dof).await;
     let mut old_residual = vec![0.0; n_dof];
     let mut z = vec![0.0; n_dof];
-    preconditioner.apply(&residual, &mut z);
+    preconditioner.apply_async(&residual, &mut z).await;
     let mut direction = z.clone();
     let mut matrix_direction = vec![0.0; n_dof];
     let mut rz = dot(&residual, &z);
@@ -880,9 +993,11 @@ pub fn solve_from_with_tolerance(
             return Err(CONVERGENCE_ERROR.to_string());
         }
 
-        crate::par::phase("pcg preconditioner", || {
-            preconditioner.apply(&residual, &mut z)
-        });
+        crate::par::phase_async(
+            "pcg preconditioner",
+            preconditioner.apply_async(&residual, &mut z),
+        )
+        .await;
         let (next_rz, numerator) = timed(TimingKernel::VectorOps, || {
             map_reduce(
                 n_dof,
@@ -998,7 +1113,7 @@ pub fn solve_nonsymmetric_with_tolerance(
     if n_dof <= 2500 && couplings.is_empty() {
         return dense_solve(matrix, f, projectors);
     }
-    let mut preconditioner = Tied::new(couplings, preconditioner, n_dof);
+    let mut preconditioner = crate::par::block_on(Tied::new(couplings, preconditioner, n_dof));
     let mut rhs = project(f, projectors);
     couplings.project_in_place(&mut rhs);
     let b_norm = dot(&rhs, &rhs).sqrt();

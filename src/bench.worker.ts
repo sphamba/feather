@@ -7,7 +7,13 @@ self.addEventListener(
   'message',
   async ({
     data,
-  }: MessageEvent<{ case: string; size: string; threads: number; tangent: string }>) => {
+  }: MessageEvent<{
+    case: string
+    size: string
+    threads: number
+    tangent: string
+    solver: string
+  }>) => {
     try {
       const { wasm, cores } = await loadCore<Wasm>(
         {
@@ -33,13 +39,14 @@ self.addEventListener(
       const bytes = new Uint8Array(await (await fetch(cylinder)).arrayBuffer())
       let adapter: unknown
       let run = () => Promise.resolve(wasm.benchRun(bytes, data.case, data.size))
-      if (data.tangent !== 'cpu') {
+      if (data.tangent !== 'cpu' || data.solver !== 'cpu') {
         const initGpu: unknown = Reflect.get(wasm, 'initGpu')
         const benchRunAsync: unknown = Reflect.get(wasm, 'benchRunAsync')
         if (typeof initGpu !== 'function' || typeof benchRunAsync !== 'function')
           throw new Error('The bench build has no GPU support. Build it with the gpu feature.')
         adapter = await initGpu()
-        run = () => benchRunAsync(bytes, data.case, data.size, data.tangent) as Promise<string>
+        run = () =>
+          benchRunAsync(bytes, data.case, data.size, data.tangent, data.solver) as Promise<string>
       }
       const started = performance.now()
       const record = JSON.parse(await run())

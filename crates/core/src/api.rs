@@ -9,7 +9,7 @@ use crate::fem::nonlinear::TangentDevice;
 use crate::fem::post::{post_process_mixed, post_process_nonlinear};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
 use crate::fem::supports::{Contact, Supports, SurfacePoint};
-use crate::fem::{solve_linear_contact, solve_linear_contact_mixed};
+use crate::fem::{solve_linear_contact, solve_linear_contact_mixed_async};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Edge, Face, Geometry, RenderMesh, Vertex, edge_triangles, render_surface};
 use crate::mesh::layer::{LayerMesh, layered_mesh};
@@ -1469,7 +1469,7 @@ impl Part {
             .await
             .map(|result| CompletedSolve::Nonlinear(Box::new(result)))
         } else if !fe.prisms.is_empty() || !fe.pyramids.is_empty() || infill < 1.0 {
-            solve_linear_contact_mixed(
+            solve_linear_contact_mixed_async(
                 &nodes,
                 &fe.tets,
                 &fe.prisms,
@@ -1488,7 +1488,9 @@ impl Part {
                 &mut |stage, iteration, residual, p| {
                     progress(stage, iteration, residual, p);
                 },
+                crate::solver::pmg::gpu_solver(),
             )
+            .await
             .map(|result| CompletedSolve::Linear(Box::new(result)))
         } else {
             solve_linear_contact(

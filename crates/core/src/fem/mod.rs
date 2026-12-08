@@ -74,6 +74,33 @@ pub fn solve_linear_contact_mixed(
     loads: &[Load],
     progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<contact::ContactSolution, String> {
+    crate::par::block_on(solve_linear_contact_mixed_async(
+        nodes, tets, prisms, pyramids, faces, face_ids, locks, geometry, raw_tets, infill,
+        material, layered, gravity, supports, loads, progress, false,
+    ))
+}
+
+/// With `gpu`, the V-cycle runs on the GPU in f32.
+#[allow(clippy::too_many_arguments)]
+pub async fn solve_linear_contact_mixed_async(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    raw_tets: &[bool],
+    infill: f64,
+    material: [f64; 4],
+    layered: Option<Layered>,
+    gravity: [f64; 3],
+    supports: &Supports,
+    loads: &[Load],
+    progress: &mut dyn FnMut(&str, usize, f64, f64),
+    gpu: bool,
+) -> Result<contact::ContactSolution, String> {
     let matrix = crate::par::phase("assembly", || {
         assemble_mixed(
             nodes, tets, prisms, pyramids, raw_tets, infill, material, layered,
@@ -97,8 +124,9 @@ pub fn solve_linear_contact_mixed(
     );
     contact::solve_mixed(
         nodes, tets, prisms, pyramids, faces, face_ids, locks, geometry, matrix, &f, supports,
-        progress,
+        progress, gpu,
     )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]

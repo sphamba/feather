@@ -1454,7 +1454,9 @@ pub async fn solve_nonlinear_device(
                     &mut |_, iteration, residual, _| {
                         let _ = progress(&stage, iteration, residual, 1.0);
                     },
-                );
+                    crate::solver::pmg::gpu_solver(),
+                )
+                .await;
                 match linear {
                     Ok(linear) => {
                         loaded.permanent_displacement = Some(
@@ -1726,15 +1728,19 @@ pub async fn solve_nonlinear_device(
                                 .preconditioner_matrix
                                 .as_ref()
                                 .unwrap_or(&assembly.matrix);
-                            let mut preconditioner = crate::par::phase("preconditioner", || {
-                                Multigrid::new_mixed(
+                            let mut preconditioner = crate::par::phase_async(
+                                "preconditioner",
+                                Multigrid::new_async(
                                     solver_matrix,
                                     tets,
                                     prisms,
                                     pyramids,
                                     &projectors,
-                                )
-                            })?;
+                                    crate::solver::pmg::gpu_solver()
+                                        && assembly.preconditioner_matrix.is_none(),
+                                ),
+                            )
+                            .await?;
                             let tolerance = tolerance.max(1e-8);
                             let mut correction_progress = |iteration, residual, p| {
                                 let newton_p =
@@ -1746,8 +1752,8 @@ pub async fn solve_nonlinear_device(
                                     map_progress(newton_p),
                                 );
                             };
-                            let correction = crate::par::phase("pcg", || {
-                                if assembly.preconditioner_matrix.is_some() {
+                            let correction = if assembly.preconditioner_matrix.is_some() {
+                                crate::par::phase("pcg", || {
                                     pcg::solve_nonsymmetric_with_tolerance(
                                         &assembly.matrix,
                                         &residual,
@@ -1757,8 +1763,11 @@ pub async fn solve_nonlinear_device(
                                         &mut preconditioner,
                                         &mut correction_progress,
                                     )
-                                } else {
-                                    pcg::solve_from_with_tolerance(
+                                })
+                            } else {
+                                crate::par::phase_async(
+                                    "pcg",
+                                    pcg::solve_from_with_tolerance_async(
                                         &assembly.matrix,
                                         &residual,
                                         &projectors,
@@ -1767,9 +1776,10 @@ pub async fn solve_nonlinear_device(
                                         tolerance,
                                         &mut preconditioner,
                                         &mut correction_progress,
-                                    )
-                                }
-                            })?;
+                                    ),
+                                )
+                                .await
+                            }?;
                             newton_previous_p = newton_current_p;
                             correction_norm = pcg::dot(&correction, &correction).sqrt();
                             if !correction_norm.is_finite() {

@@ -26,6 +26,7 @@ const { positionals, values } = parseArgs({
     'long-run': { type: 'string', default: '120' },
     variant: { type: 'string', default: 'baseline' },
     tangent: { type: 'string', default: 'cpu' },
+    solver: { type: 'string', default: 'cpu' },
     out: { type: 'string', default: 'perf/results' },
     lock: { type: 'string', default: process.env.FEATHER_LOCK ?? '/tmp/feather-bench.lock' },
     chrome: { type: 'string', default: chrome },
@@ -34,8 +35,13 @@ const { positionals, values } = parseArgs({
 const [command, ...files] = positionals
 if (!['cpu', 'f32', 'mixed'].includes(values.tangent))
   throw new Error('Use --tangent cpu, f32 or mixed.')
-const gpu = values.tangent !== 'cpu'
-const variant = gpu ? `${values.variant}-${values.tangent}` : values.variant
+if (!['cpu', 'mixed'].includes(values.solver)) throw new Error('Use --solver cpu or mixed.')
+const gpu = values.tangent !== 'cpu' || values.solver !== 'cpu'
+const variant = [
+  values.variant,
+  ...(values.tangent === 'cpu' ? [] : [values.tangent]),
+  ...(values.solver === 'cpu' ? [] : [`solver-${values.solver}`]),
+].join('-')
 const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root })
   .toString()
   .trim()
@@ -75,6 +81,7 @@ function runNative(output: string, kase: string, size: string, threads: string) 
         FEATHER_THREADS: threads,
         FEATHER_VARIANT: values.variant,
         FEATHER_TANGENT: values.tangent,
+        FEATHER_SOLVER: values.solver,
         FEATHER_OUT: output,
       },
     },
@@ -98,6 +105,8 @@ function runBrowser(output: string, kase: string, size: string, threads: string)
       values.variant,
       '--tangent',
       values.tangent,
+      '--solver',
+      values.solver,
       '--chrome',
       values.chrome,
     ],
@@ -192,7 +201,13 @@ async function browserRun(output: string, kase: string, size: string, threads: s
     const evaluate = async (expression: string) =>
       ((await send('Runtime.evaluate', { expression })) as { result?: { value?: string } }).result
         ?.value ?? ''
-    const query = new URLSearchParams({ case: kase, size, threads, tangent: values.tangent })
+    const query = new URLSearchParams({
+      case: kase,
+      size,
+      threads,
+      tangent: values.tangent,
+      solver: values.solver,
+    })
     await send('Page.navigate', {
       url: `http://127.0.0.1:${address.port}/feather/bench.html?${query}`,
     })
@@ -213,7 +228,7 @@ async function browserRun(output: string, kase: string, size: string, threads: s
     console.error(`gpu adapter ${JSON.stringify(record.gpu)}`)
     appendFileSync(
       output,
-      `${JSON.stringify({ platform: 'browser', variant, commit, tangent: values.tangent, browser: version.Browser, ...record })}\n`,
+      `${JSON.stringify({ platform: 'browser', variant, commit, tangent: values.tangent, solver: values.solver, browser: version.Browser, ...record })}\n`,
     )
   } finally {
     browser.kill()
@@ -283,8 +298,8 @@ async function matrix(platform: 'native' | 'browser') {
   mkdirSync(directory, { recursive: true })
   const output = join(directory, `${platform}-${variant}.jsonl`)
   for (const kase of values.cases.split(',')) {
-    if (gpu && kase === 'E') {
-      console.error('Case E is linear and has no Newton tangent. The GPU run skips it.')
+    if (values.tangent !== 'cpu' && kase === 'E') {
+      console.error('Case E is linear and has no Newton tangent. The GPU tangent run skips it.')
       continue
     }
     for (const size of values.sizes.split(','))
@@ -308,7 +323,7 @@ else if (command === 'compare' && files.length === 2)
   compare(readRecords(files[0]!), readRecords(files[1]!))
 else {
   console.error(`Usage:
-  node scripts/bench.ts native|browser [--cases E,PL] [--sizes 3.5k,20k] [--threads 1,8] [--runs 3] [--variant baseline] [--tangent cpu|f32|mixed] [--out perf/results]
+  node scripts/bench.ts native|browser [--cases E,PL] [--sizes 3.5k,20k] [--threads 1,8] [--runs 3] [--variant baseline] [--tangent cpu|f32|mixed] [--solver cpu|mixed] [--out perf/results]
   node scripts/bench.ts compare before.jsonl after.jsonl`)
   process.exit(1)
 }

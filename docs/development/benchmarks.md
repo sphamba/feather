@@ -135,7 +135,7 @@ A larger element size than 7.5 mm gives the same mesh, because the wall layers s
 | Field                                                     | Content                                                                                                                                                                                                           |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `platform`, `variant`, `commit`, `browser`, `gpu`         | The run. The browser runs also give the browser version and the WebGPU adapter                                                                                                                                    |
-| `tangent`, `adapter`                                      | The tangent variant, and the adapter name that `initGpu` returns (empty for `cpu`)                                                                                                                                |
+| `tangent`, `solver`, `adapter`                            | The tangent and solver variants, and the adapter name that `initGpu` returns (empty when both are `cpu`)                                                                                                          |
 | `case`, `size`, `mesh_size`, `threads`                    | The input                                                                                                                                                                                                         |
 | `dof`, `nodes`, `tets`, `prisms`, `pyramids`              | The mesh                                                                                                                                                                                                          |
 | `phases`                                                  | The `par::phase` times in s. `layer` includes `volume mesh`. In the linear case E, assembly, preconditioner, pcg and post are the linear solve. `gpu upload`, `gpu dispatch` and `gpu readback` are in `assembly` |
@@ -199,6 +199,16 @@ node scripts/bench.ts browser --cases PL --sizes 20k --threads 8 --tangent mixed
 ```
 
 The worker calls `initGpu` once, then `benchRunAsync`. Without the `gpu` feature, it stops with an error.
+
+### GPU solver
+
+`--solver cpu|mixed` (default `cpu`, native `FEATHER_SOLVER`) sets the [V-cycle of the linear solves](../architecture/gpu.md#v-cycle). With `mixed`, the variant name gets the suffix `-solver-mixed`, and the record has `"solver":"mixed"`. The option also applies to case E. It can be used with each `--tangent` value:
+
+```sh
+node scripts/bench.ts native --cases EL,PL --sizes 200k --threads 8 --tangent f32 --solver mixed --variant gpu --out perf/results/w4
+```
+
+The phases `mg gpu pre`, `mg coarse` and `mg gpu post` are in `pcg preconditioner`. `gpu matrix` and `gpu upload` are in `preconditioner`.
 
 After a run that is longer than `--long-run` seconds (default 120), the next runs of the same case, size and thread count are skipped.
 

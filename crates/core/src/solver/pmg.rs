@@ -1,3 +1,6 @@
+use std::future::Future;
+use std::pin::Pin;
+
 use crate::fem::assembly::BsrMatrix;
 use crate::par::{map_reduce, phase};
 use crate::solver::chebyshev::{Chebyshev, lambda_max};
@@ -348,6 +351,16 @@ pub struct Multigrid<'a> {
     coarse_time: std::time::Duration,
     #[cfg(not(target_arch = "wasm32"))]
     coarse_matrix_time: std::time::Duration,
+    #[cfg(feature = "gpu")]
+    gpu: Option<crate::gpu::GpuLevel>,
+}
+
+/// True if the linear solves of the calling thread use the f32 V-cycle on the GPU.
+pub fn gpu_solver() -> bool {
+    #[cfg(feature = "gpu")]
+    return crate::gpu::solver();
+    #[cfg(not(feature = "gpu"))]
+    false
 }
 
 impl<'a> Multigrid<'a> {
@@ -366,6 +379,20 @@ impl<'a> Multigrid<'a> {
         pyramids: &[[u32; 13]],
         projectors: &[Block],
     ) -> Result<Self, String> {
+        crate::par::block_on(Self::new_async(
+            matrix, tets, prisms, pyramids, projectors, false,
+        ))
+    }
+
+    /// With `gpu`, `lambda_max` and the V-cycle except the coarse solve run on the GPU in f32.
+    pub async fn new_async(
+        matrix: &'a BsrMatrix,
+        tets: &[[u32; 10]],
+        prisms: &[[u32; 15]],
+        pyramids: &[[u32; 13]],
+        projectors: &[Block],
+        gpu: bool,
+    ) -> Result<Self, String> {
         let n_corners = tets
             .iter()
             .flat_map(|tet| &tet[..4])
@@ -382,7 +409,7 @@ impl<'a> Multigrid<'a> {
         let coarse = phase("mg coarse matrix", || transfer.coarse_matrix(matrix));
         #[cfg(not(target_arch = "wasm32"))]
         let coarse_matrix_time = coarse_matrix_started.elapsed();
-        let (coarse_jacobi, mut fine_jacobi) = phase("mg jacobi", || {
+        let (coarse_jacobi, mut fine_jacobi, _blocks) = phase("mg jacobi", || {
             let coarse_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() && pyramids.is_empty()
             {
                 Box::new(BlockJacobi::new(&coarse, &projectors[..n_corners])?)
@@ -395,15 +422,53 @@ impl<'a> Multigrid<'a> {
                     false,
                 )?)
             };
-            let fine_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() && pyramids.is_empty() {
-                Box::new(BlockJacobi::new(matrix, projectors)?)
-            } else {
-                Box::new(ColumnJacobi::new(
-                    matrix, projectors, prisms, pyramids, true,
-                )?)
-            };
-            Ok::<_, String>((coarse_jacobi, fine_jacobi))
+            let (fine_jacobi, blocks): (Box<dyn Preconditioner>, _) =
+                if prisms.is_empty() && pyramids.is_empty() {
+                    let jacobi = BlockJacobi::new(matrix, projectors)?;
+                    #[cfg(feature = "gpu")]
+                    let blocks = gpu.then(|| jacobi.gpu_blocks());
+                    #[cfg(not(feature = "gpu"))]
+                    let blocks = ();
+                    (Box::new(jacobi), blocks)
+                } else {
+                    let jacobi = ColumnJacobi::new(matrix, projectors, prisms, pyramids, true)?;
+                    #[cfg(feature = "gpu")]
+                    let blocks = gpu.then(|| jacobi.gpu_blocks());
+                    #[cfg(not(feature = "gpu"))]
+                    let blocks = ();
+                    (Box::new(jacobi), blocks)
+                };
+            Ok::<_, String>((coarse_jacobi, fine_jacobi, blocks))
         })?;
+        #[cfg(feature = "gpu")]
+        let mut level = match &_blocks {
+            Some((index, inverses)) => Some(phase("gpu upload", || {
+                crate::gpu::GpuLevel::new(
+                    matrix,
+                    projectors,
+                    (index, inverses),
+                    &transfer.mid_offsets,
+                    &transfer.mid_nodes,
+                    &transfer.edges,
+                )
+            })?),
+            None => None,
+        };
+        #[cfg(not(feature = "gpu"))]
+        let _ = gpu;
+        #[cfg(feature = "gpu")]
+        let lambda = match &level {
+            Some(level) => {
+                let start = super::chebyshev::lanczos_start(projectors);
+                let (diagonal, off_diagonal) =
+                    crate::par::phase_async("mg lambda", level.lanczos(&start)).await?;
+                super::chebyshev::largest_tridiagonal_eigenvalue(&diagonal, &off_diagonal)
+            }
+            None => phase("mg lambda", || {
+                lambda_max(matrix, fine_jacobi.as_mut(), projectors)
+            }),
+        };
+        #[cfg(not(feature = "gpu"))]
         let lambda = phase("mg lambda", || {
             lambda_max(matrix, fine_jacobi.as_mut(), projectors)
         });
@@ -418,6 +483,10 @@ impl<'a> Multigrid<'a> {
             SPECTRUM_LOWER * lambda,
             SPECTRUM_UPPER * lambda,
         );
+        #[cfg(feature = "gpu")]
+        if let Some(level) = &mut level {
+            level.smoother(&smoother.coefficients(), SMOOTHING_STEPS)?;
+        }
         let n_fine = 3 * matrix.n_nodes();
         let n_coarse = 3 * n_corners;
         Ok(Self {
@@ -438,6 +507,8 @@ impl<'a> Multigrid<'a> {
             coarse_time: std::time::Duration::ZERO,
             #[cfg(not(target_arch = "wasm32"))]
             coarse_matrix_time,
+            #[cfg(feature = "gpu")]
+            gpu: level,
         })
     }
 
@@ -526,8 +597,29 @@ impl Multigrid<'_> {
     }
 }
 
-impl Preconditioner for Multigrid<'_> {
-    fn apply(&mut self, r: &[f64], z: &mut [f64]) {
+impl Multigrid<'_> {
+    fn timed_coarse_solve(&mut self) {
+        let ((), _coarse_elapsed) = phase("mg coarse", || timed_duration(|| self.coarse_solve()));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.coarse_time += _coarse_elapsed;
+        }
+    }
+
+    #[cfg(feature = "gpu")]
+    async fn apply_gpu(&mut self, r: &[f64], z: &mut [f64]) -> Result<(), String> {
+        let Some(level) = &self.gpu else {
+            unreachable!()
+        };
+        crate::par::phase_async("mg gpu pre", level.restrict(r, &mut self.coarse_rhs)).await?;
+        self.timed_coarse_solve();
+        let Some(level) = &self.gpu else {
+            unreachable!()
+        };
+        crate::par::phase_async("mg gpu post", level.prolong(&self.coarse_solution, z)).await
+    }
+
+    fn apply_cpu(&mut self, r: &[f64], z: &mut [f64]) {
         for_chunks_mut(z, VECTOR_CHUNK, |_, z| z.fill(0.0));
         self.smoother.smooth_from_zero(self.matrix, r, z);
         for _ in 1..SMOOTHING_STEPS {
@@ -545,11 +637,7 @@ impl Preconditioner for Multigrid<'_> {
             self.transfer
                 .restrict(&self.fine_residual, &mut self.coarse_rhs)
         });
-        let ((), _coarse_elapsed) = phase("mg coarse", || timed_duration(|| self.coarse_solve()));
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.coarse_time += _coarse_elapsed;
-        }
+        self.timed_coarse_solve();
         phase("mg prolong", || {
             self.transfer
                 .prolong(&self.coarse_solution, &mut self.fine_residual);
@@ -563,6 +651,29 @@ impl Preconditioner for Multigrid<'_> {
             self.smoother.smooth(self.matrix, r, z);
         }
         project_in_place(z, &self.projectors);
+    }
+}
+
+impl Preconditioner for Multigrid<'_> {
+    fn apply(&mut self, r: &[f64], z: &mut [f64]) {
+        crate::par::block_on(self.apply_async(r, z));
+    }
+
+    fn apply_async<'b>(
+        &'b mut self,
+        r: &'b [f64],
+        z: &'b mut [f64],
+    ) -> Pin<Box<dyn Future<Output = ()> + 'b>> {
+        #[cfg(feature = "gpu")]
+        if self.gpu.is_some() {
+            return Box::pin(async move {
+                if self.apply_gpu(r, z).await.is_err() {
+                    z.fill(f64::NAN);
+                }
+            });
+        }
+        self.apply_cpu(r, z);
+        Box::pin(std::future::ready(()))
     }
 }
 
@@ -643,6 +754,47 @@ mod tests {
         let after = dot(&error, &matrix.mat_vec(&error));
         let before = dot(&solution, &b);
         assert!(after < before, "{after} !< {before}");
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn gpu_v_cycle_matches_the_cpu_v_cycle() {
+        if let Err(error) = pollster::block_on(crate::gpu::init()) {
+            eprintln!("Test skipped. There is no GPU adapter: {error}");
+            return;
+        }
+        let (nodes, tets) = one_tet();
+        let mut projectors = [IDENTITY; 10];
+        projectors[..3].fill([[0.0; 3]; 3]);
+        projectors[7] = [[0.5, 0.0, 0.5], [0.0, 1.0, 0.0], [0.5, 0.0, 0.5]];
+        let matrix = assemble(&nodes, &tets, &isotropic_d(2000.0, 0.3));
+        let mut r: Vec<f64> = (0..30).map(|i| ((7 * i + 3) % 11) as f64 - 5.0).collect();
+        project_in_place(&mut r, &projectors);
+        let v_cycle = |gpu| {
+            let mut multigrid = crate::par::block_on(Multigrid::new_async(
+                &matrix,
+                &tets,
+                &[],
+                &[],
+                &projectors,
+                gpu,
+            ))
+            .unwrap();
+            assert_eq!(multigrid.gpu.is_some(), gpu);
+            let mut z = vec![0.0; 30];
+            multigrid.apply(&r, &mut z);
+            z
+        };
+        let (cpu, gpu) = (v_cycle(false), v_cycle(true));
+        crate::gpu::close();
+        let scale = cpu
+            .iter()
+            .fold(0.0_f64, |scale, value| scale.max(value.abs()));
+        let difference = (gpu.iter().zip(&cpu))
+            .map(|(gpu, cpu)| (gpu - cpu).abs())
+            .fold(0.0, f64::max)
+            / scale;
+        assert!(difference < 1e-5, "{difference:e}");
     }
 
     #[test]

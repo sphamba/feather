@@ -633,7 +633,7 @@ pub fn solve(
     supports: &Supports,
     progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<ContactSolution, String> {
-    solve_mixed(
+    crate::par::block_on(solve_mixed(
         nodes,
         tets,
         &[],
@@ -646,11 +646,13 @@ pub fn solve(
         f,
         supports,
         progress,
-    )
+        false,
+    ))
 }
 
+/// With `gpu`, the V-cycle runs on the GPU in f32 (see [`Multigrid::new_async`]).
 #[allow(clippy::too_many_arguments)]
-pub fn solve_mixed(
+pub async fn solve_mixed(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
@@ -663,6 +665,7 @@ pub fn solve_mixed(
     f: &[f64],
     supports: &Supports,
     progress: &mut dyn FnMut(&str, usize, f64, f64),
+    gpu: bool,
 ) -> Result<ContactSolution, String> {
     let (supports, faces, face_ids) = resolve(nodes, faces, face_ids, locks, geometry, supports);
     let (supports, faces, face_ids) = (&supports, &faces[..], &face_ids[..]);
@@ -679,9 +682,11 @@ pub fn solve_mixed(
             active_set.constraints(nodes, faces, face_ids, locks, geometry, supports);
         pcg::project_in_place(&mut displacement, &projectors);
         couplings.enforce(&mut displacement);
-        let mut preconditioner = crate::par::phase("preconditioner", || {
-            Multigrid::new_mixed(&matrix, tets, prisms, pyramids, &projectors)
-        })?;
+        let mut preconditioner = crate::par::phase_async(
+            "preconditioner",
+            Multigrid::new_async(&matrix, tets, prisms, pyramids, &projectors, gpu),
+        )
+        .await?;
         let stage = if contact {
             format!("Contact {step}")
         } else {
@@ -690,8 +695,9 @@ pub fn solve_mixed(
         if contact && step == 1 {
             progress(&stage, 0, f64::NAN, previous_p);
         }
-        displacement = crate::par::phase("pcg", || {
-            pcg::solve_from_with_tolerance(
+        displacement = crate::par::phase_async(
+            "pcg",
+            pcg::solve_from_with_tolerance_async(
                 &matrix,
                 f,
                 &projectors,
@@ -708,8 +714,9 @@ pub fn solve_mixed(
                     last_iteration = iteration;
                     progress(&stage, iteration, residual, p);
                 },
-            )
-        })?;
+            ),
+        )
+        .await?;
         couplings.enforce(&mut displacement);
 
         let mut reaction = matrix.mat_vec(&displacement);

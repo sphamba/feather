@@ -62,8 +62,9 @@ pub fn run(stl: &[u8], case: &str, size: &str) -> Result<String, JsError> {
     crate::par::block_on(run_with(stl, case, size, TangentDevice::Cpu))
 }
 
-/// `run` with the element tangents on `tangent`: "cpu", "f32" or "mixed". The GPU variants need
-/// `initGpu` in the same thread first.
+/// `run` with the element tangents on `tangent`: "cpu", "f32" or "mixed", and the V-cycle of the
+/// linear solve on `solver`: "cpu" or "mixed". The GPU variants need `initGpu` in the same thread
+/// first.
 #[cfg(feature = "gpu")]
 #[wasm_bindgen(js_name = benchRunAsync)]
 pub async fn run_async(
@@ -71,11 +72,19 @@ pub async fn run_async(
     case: String,
     size: String,
     tangent: String,
+    solver: String,
 ) -> Result<String, JsError> {
     let tangent = tangent
         .parse()
         .map_err(|error: String| JsError::new(&error))?;
-    run_with(&stl, &case, &size, tangent).await
+    crate::gpu::set_solver(match solver.as_str() {
+        "cpu" => false,
+        "mixed" => true,
+        _ => return Err(JsError::new("Unknown solver.")),
+    });
+    let record = run_with(&stl, &case, &size, tangent).await;
+    crate::gpu::set_solver(false);
+    record
 }
 
 async fn run_with(

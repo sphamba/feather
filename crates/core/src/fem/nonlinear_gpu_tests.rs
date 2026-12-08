@@ -366,19 +366,28 @@ fn gpu_nonlinear_solve_matches_the_cpu_solve() {
             .displacement
             .iter()
             .fold(0.0_f64, |scale, value| scale.max(value.abs()));
-        for device in [TangentDevice::GpuF32, TangentDevice::GpuMixed] {
+        for (device, solver) in [
+            (TangentDevice::GpuF32, false),
+            (TangentDevice::GpuMixed, false),
+            (TangentDevice::GpuF32, true),
+        ] {
+            crate::gpu::set_solver(solver);
             let gpu = solve(device);
+            crate::gpu::set_solver(false);
             let difference = (gpu.contact.displacement.iter())
                 .zip(&cpu.contact.displacement)
                 .map(|(gpu, cpu)| (gpu - cpu).abs())
                 .fold(0.0, f64::max)
                 / scale;
             eprintln!(
-                "{name}, {device:?}: {} and {} Newton iterations, relative difference {difference:e}",
+                "{name}, {device:?}, GPU solver {solver}: {} and {} Newton iterations, relative difference {difference:e}",
                 gpu.iterations, cpu.iterations
             );
             assert!(gpu.iterations.abs_diff(cpu.iterations) <= 2);
-            assert!(difference < 1e-4, "{name}, {device:?}: {difference:e}");
+            assert!(
+                difference < 1e-4,
+                "{name}, {device:?}, {solver}: {difference:e}"
+            );
         }
     }
 }

@@ -1,9 +1,9 @@
-//! Element tangents of the nonlinear assembly on the GPU.
+//! Element tangents of the nonlinear assembly and the f32 V-cycle of the linear solve on the GPU.
 //!
 //! The wgpu objects are not `Send` on the web. They stay in a thread-local value of the thread that
 //! calls [`init`] and never go into the thread pool.
 
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -29,13 +29,28 @@ const MIXED: &str = include_str!("gpu/mixed.wgsl");
 const HISTORY: usize = 13;
 const POINT: usize = 51;
 
+mod solve;
+pub use solve::GpuLevel;
+
 struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    solve: OnceCell<solve::Kernels>,
 }
 
 thread_local! {
     static GPU: RefCell<Option<Rc<Gpu>>> = const { RefCell::new(None) };
+    static SOLVER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Selects the f32 V-cycle on the GPU for the linear solves of the calling thread.
+pub fn set_solver(gpu: bool) {
+    SOLVER.set(gpu);
+}
+
+/// True if [`set_solver`] selected the GPU and the GPU is open.
+pub fn solver() -> bool {
+    SOLVER.get() && GPU.with_borrow(Option::is_some)
 }
 
 /// Closes the GPU of the calling thread. A native thread that ends with an open device can stop
@@ -44,7 +59,8 @@ pub fn close() {
     GPU.set(None);
 }
 
-/// Opens the high-performance adapter with the default limits and returns its name.
+/// Opens the high-performance adapter and returns its name. The buffer size limits are those of
+/// the adapter, so that the matrix of a large mesh fits in one binding.
 pub async fn init() -> Result<String, String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::PRIMARY,
@@ -57,12 +73,24 @@ pub async fn init() -> Result<String, String> {
         })
         .await
         .map_err(|error| error.to_string())?;
+    let limits = adapter.limits();
     let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default())
+        .request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits {
+                max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size,
+                max_buffer_size: limits.max_buffer_size,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
         .await
         .map_err(|error| error.to_string())?;
     let info = adapter.get_info();
-    GPU.set(Some(Rc::new(Gpu { device, queue })));
+    GPU.set(Some(Rc::new(Gpu {
+        device,
+        queue,
+        solve: OnceCell::new(),
+    })));
     let text = format!("{} ({:?}, {})", info.name, info.backend, info.driver);
     Ok(text.replace(", )", ")").trim_start().to_string())
 }
@@ -109,6 +137,41 @@ impl Future for Readback {
         mapping.waker = Some(context.waker().clone());
         Poll::Pending
     }
+}
+
+/// Maps the slices for reading. The future is ready when all are mapped.
+fn map_read<'a>(slices: impl IntoIterator<Item = wgpu::BufferSlice<'a>>) -> Readback {
+    let slices: Vec<_> = slices.into_iter().collect();
+    let mapping = Arc::new(Mutex::new(Mapping {
+        left: slices.len(),
+        error: None,
+        waker: None,
+    }));
+    for slice in slices {
+        let mapping = mapping.clone();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let mut mapping = mapping.lock().unwrap();
+            mapping.left -= 1;
+            if let Err(error) = result {
+                mapping.error = Some(error.to_string());
+            }
+            if let Some(waker) = mapping.waker.take() {
+                waker.wake();
+            }
+        });
+    }
+    Readback(mapping)
+}
+
+/// Waits for a [`map_read`]. Natively this blocks. In the browser it waits for the buffer mapping.
+async fn wait(gpu: &Gpu, pending: Readback) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| error.to_string())?;
+    #[cfg(target_arch = "wasm32")]
+    let _ = gpu;
+    pending.await
 }
 
 /// The GPU buffers of one mesh: the constant shape gradients and connectivity, and the data that
@@ -322,28 +385,7 @@ impl GpuTangent {
                 encoder.copy_buffer_to_buffer(&batch.output, 0, &batch.readback, 0, None);
             }
             self.gpu.queue.submit([encoder.finish()]);
-            let mapping = Arc::new(Mutex::new(Mapping {
-                left: batches().count(),
-                error: None,
-                waker: None,
-            }));
-            for batch in batches() {
-                let mapping = mapping.clone();
-                batch
-                    .readback
-                    .slice(..)
-                    .map_async(wgpu::MapMode::Read, move |result| {
-                        let mut mapping = mapping.lock().unwrap();
-                        mapping.left -= 1;
-                        if let Err(error) = result {
-                            mapping.error = Some(error.to_string());
-                        }
-                        if let Some(waker) = mapping.waker.take() {
-                            waker.wake();
-                        }
-                    });
-            }
-            self.pending = Some(Readback(mapping));
+            self.pending = Some(map_read(batches().map(|batch| batch.readback.slice(..))));
         });
     }
 
@@ -352,12 +394,7 @@ impl GpuTangent {
     pub async fn read(&mut self) -> Result<(), String> {
         let pending = self.pending.take().ok_or("Submit the kernels first.")?;
         phase_async("gpu readback", async {
-            #[cfg(not(target_arch = "wasm32"))]
-            self.gpu
-                .device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .map_err(|error| error.to_string())?;
-            pending.await?;
+            wait(&self.gpu, pending).await?;
             for kernel in self.kernels.iter_mut().flatten() {
                 for batch in &kernel.batches {
                     let range =

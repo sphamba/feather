@@ -16,16 +16,7 @@ pub fn lambda_max(
     let n_dof = 3 * matrix.n_nodes();
     assert_eq!(projectors.len(), matrix.n_nodes());
 
-    let mut state = 0x4d595df4d0f33173_u64;
-    let mut residual: Vec<f64> = (0..n_dof)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
-        })
-        .collect();
-    project_in_place(&mut residual, projectors);
+    let mut residual = lanczos_start(projectors);
 
     let mut z = vec![0.0; n_dof];
     let mut matrix_direction = vec![0.0; n_dof];
@@ -84,6 +75,21 @@ pub fn lambda_max(
     largest_tridiagonal_eigenvalue(&diagonal, &off_diagonal)
 }
 
+/// The projected pseudo-random start vector of [`lambda_max`].
+pub(crate) fn lanczos_start(projectors: &[[[f64; 3]; 3]]) -> Vec<f64> {
+    let mut state = 0x4d595df4d0f33173_u64;
+    let mut start: Vec<f64> = (0..3 * projectors.len())
+        .map(|_| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+        })
+        .collect();
+    project_in_place(&mut start, projectors);
+    start
+}
+
 fn sturm_count(diagonal: &[f64], off_diagonal: &[f64], value: f64) -> usize {
     let mut count = 0;
     let mut q = 0.0;
@@ -103,7 +109,7 @@ fn sturm_count(diagonal: &[f64], off_diagonal: &[f64], value: f64) -> usize {
     count
 }
 
-fn largest_tridiagonal_eigenvalue(diagonal: &[f64], off_diagonal: &[f64]) -> f64 {
+pub(crate) fn largest_tridiagonal_eigenvalue(diagonal: &[f64], off_diagonal: &[f64]) -> f64 {
     if diagonal.is_empty() {
         return 0.0;
     }
@@ -166,6 +172,26 @@ impl Chebyshev {
             matrix_x: vec![0.0; n_dof],
             direction: vec![0.0; n_dof],
         }
+    }
+
+    /// The (a, b) of each step, with `d = a d + b M⁻¹ (b - A x)`, as in [`Self::smooth`].
+    #[cfg(feature = "gpu")]
+    pub(crate) fn coefficients(&self) -> Vec<(f64, f64)> {
+        let theta = 0.5 * (self.high + self.low);
+        let delta = 0.5 * (self.high - self.low);
+        let sigma = theta / delta;
+        let mut rho = 1.0 / sigma;
+        (0..self.degree)
+            .map(|step| {
+                if step == 0 {
+                    return (0.0, 1.0 / theta);
+                }
+                let next_rho = 1.0 / (2.0 * sigma - rho);
+                let coefficients = (next_rho * rho, 2.0 * next_rho / delta);
+                rho = next_rho;
+                coefficients
+            })
+            .collect()
     }
 
     pub fn smooth(&mut self, matrix: &BsrMatrix, b: &[f64], x: &mut [f64]) {
