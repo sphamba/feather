@@ -1152,3 +1152,77 @@ fn cantilever_edge_closes_on_a_face() {
             .all(|pair| pair.side == 0 && mesh.locks[pair.node as usize] == Lock::Edge(0))
     );
 }
+
+#[cfg(feature = "gpu")]
+#[test]
+fn gpu_contact_step_with_tied_nodes_uses_the_mixed_solver() {
+    use feather_core::fem::nonlinear::{TangentDevice, solve_nonlinear_device};
+    use feather_core::gpu;
+    if let Err(error) = feather_core::par::block_on(gpu::init()) {
+        eprintln!("Test skipped. There is no GPU adapter: {error}");
+        return;
+    }
+    let (mesh, supports, loads) = contact_case(c_shape(0.3), [0.0, 0.0, -10.0], faces_contact());
+    let solve = |device| {
+        feather_core::par::block_on(solve_nonlinear_device(
+            &mesh.nodes,
+            &mesh.tets,
+            &[],
+            &[],
+            &vec![false; mesh.tets.len()],
+            &mesh.faces,
+            &mesh.face_ids,
+            &mesh.locks,
+            None,
+            1.0,
+            [
+                2000.0,
+                0.3,
+                0.0,
+                1.0e300,
+                0.0,
+                INFILL_STRENGTH_N,
+                INFILL_MODULUS_N,
+            ],
+            None,
+            [0.0; 3],
+            &supports,
+            &loads,
+            &[],
+            true,
+            false,
+            false,
+            &mut |_, _, _, _| false,
+            &mut |_, _, _| {},
+            device,
+        ))
+        .unwrap()
+    };
+    let cpu = solve(TangentDevice::Cpu);
+    gpu::select("f32").unwrap();
+    gpu::start_report("f32");
+    let solution = solve(TangentDevice::GpuF32);
+    gpu::select("cpu").unwrap();
+    gpu::close();
+    assert_eq!(
+        gpu::report(),
+        gpu::Report {
+            tangent: "f32",
+            solver: "mixed",
+            fallback: Some(gpu::TIED),
+        }
+    );
+    let scale = cpu
+        .contact
+        .displacement
+        .iter()
+        .fold(0.0_f64, |scale, value| scale.max(value.abs()));
+    for (gpu, cpu) in solution
+        .contact
+        .displacement
+        .iter()
+        .zip(&cpu.contact.displacement)
+    {
+        assert!((gpu - cpu).abs() < 1e-4 * scale, "{gpu} {cpu}");
+    }
+}

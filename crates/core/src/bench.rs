@@ -78,17 +78,9 @@ pub async fn run_async(
     let tangent = tangent
         .parse()
         .map_err(|error: String| JsError::new(&error))?;
-    let (gpu, f32_solver) = match solver.as_str() {
-        "cpu" => (false, false),
-        "mixed" => (true, false),
-        "f32" => (true, true),
-        _ => return Err(JsError::new("Unknown solver.")),
-    };
-    crate::gpu::set_solver(gpu);
-    crate::gpu::set_f32_solver(f32_solver);
+    crate::gpu::select(&solver).map_err(|error| JsError::new(&error))?;
     let record = run_with(&stl, &case, &size, tangent).await;
-    crate::gpu::set_solver(false);
-    crate::gpu::set_f32_solver(false);
+    let _ = crate::gpu::select("cpu");
     record
 }
 
@@ -188,6 +180,8 @@ async fn run_with(
         ("newton".into(), count("pcg").to_string()),
         ("pcg".into(), count("pcg iterations").to_string()),
     ];
+    #[cfg(feature = "gpu")]
+    fields.push(("report".into(), crate::gpu::report_json()));
     #[cfg(not(target_arch = "wasm32"))]
     {
         let kernels = crate::solver::pcg::kernel_timing();

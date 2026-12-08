@@ -53,7 +53,7 @@ enum Kernel {
 pub(super) struct Kernels([wgpu::ComputePipeline; 11]);
 
 impl Kernels {
-    fn new(device: &wgpu::Device) -> Self {
+    pub(super) fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
@@ -282,10 +282,7 @@ impl GpuLevel {
             .with_borrow(Clone::clone)
             .ok_or("Initialize the GPU first.")?;
         let device = &gpu.device;
-        let limits = device.limits();
-        let limit = limits
-            .max_storage_buffer_binding_size
-            .min(limits.max_buffer_size);
+        let limit = gpu.limit();
         if 36 * matrix.columns.len() as u64 > limit || matrix.columns.len() > u32::MAX as usize {
             return Err("The matrix is too large for the GPU buffer limit.".to_string());
         }
@@ -607,6 +604,7 @@ impl GpuLevel {
         }
         drop(pass);
         let bytes = (4 * floats).max(4) as u64;
+        self.staging.unmap();
         encoder.copy_buffer_to_buffer(source, 0, &self.staging, 0, Some(bytes));
         self.gpu.queue.submit([encoder.finish()]);
         wait(&self.gpu, map_read([self.staging.slice(..bytes)])).await?;

@@ -504,6 +504,7 @@ impl BucklingResult {
 pub struct SolveOutput {
     part: Option<Part>,
     solution: Option<Result<Solution, JsError>>,
+    report: String,
 }
 
 #[cfg(feature = "gpu")]
@@ -520,9 +521,16 @@ impl SolveOutput {
             .take()
             .unwrap_or_else(|| Err(JsError::new("The solution was taken.")))
     }
+
+    /// The variants that ran after the fallbacks, as JSON:
+    /// `{"tangent": "...", "solver": "...", "fallback": null | "<reason>"}`.
+    #[wasm_bindgen(js_name = gpuReport)]
+    pub fn gpu_report(&self) -> String {
+        self.report.clone()
+    }
 }
 
-/// Opens the GPU for the calling thread and returns the adapter name.
+/// Opens the GPU for the calling thread, compiles all pipelines and returns the adapter name.
 #[cfg(feature = "gpu")]
 #[wasm_bindgen(js_name = initGpu)]
 pub async fn init_gpu() -> Result<String, JsError> {
@@ -1163,7 +1171,10 @@ impl Part {
     }
 
     /// `solve` with the element tangents of the nonlinear assembly on `tangent`: "cpu", "f32" or
-    /// "mixed". An async export cannot borrow the part, so the output gives the part back.
+    /// "mixed", and the linear solves on `solver`: "cpu", "mixed" (the f32 V-cycle on the GPU) or
+    /// "f32" (the whole linear solve on the GPU, only with the "f32" tangent, else "mixed"). After a
+    /// GPU failure the solve continues on the next variant. An async export cannot borrow the part,
+    /// so the output gives the part back.
     #[cfg(feature = "gpu")]
     #[allow(clippy::too_many_arguments)]
     #[wasm_bindgen(js_name = solveAsync)]
@@ -1193,8 +1204,12 @@ impl Part {
         layered: Option<Vec<f64>>,
         contacts: Option<Vec<u32>>,
         tangent: String,
+        solver: String,
     ) -> SolveOutput {
-        let solution = match tangent.parse() {
+        let device = tangent
+            .parse()
+            .and_then(|device| crate::gpu::select(&solver).map(|()| device));
+        let solution = match device {
             Ok(device) => {
                 self.solve_with(
                     material,
@@ -1226,9 +1241,11 @@ impl Part {
             }
             Err(error) => Err(JsError::new(&error)),
         };
+        let _ = crate::gpu::select("cpu");
         SolveOutput {
             part: Some(self),
             solution: Some(solution),
+            report: crate::gpu::report_json(),
         }
     }
 
@@ -1260,6 +1277,8 @@ impl Part {
         contacts: Option<Vec<u32>>,
         tangent: TangentDevice,
     ) -> Result<Solution, JsError> {
+        #[cfg(feature = "gpu")]
+        crate::gpu::start_report(tangent.name());
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
         let plasticity = plasticity.unwrap_or(false);
@@ -1469,6 +1488,8 @@ impl Part {
             .await
             .map(|result| CompletedSolve::Nonlinear(Box::new(result)))
         } else if !fe.prisms.is_empty() || !fe.pyramids.is_empty() || infill < 1.0 {
+            #[cfg(feature = "gpu")]
+            crate::gpu::fall_back(Some("cpu"), None, None);
             solve_linear_contact_mixed_async(
                 &nodes,
                 &fe.tets,
@@ -1493,6 +1514,8 @@ impl Part {
             .await
             .map(|result| CompletedSolve::Linear(Box::new(result)))
         } else {
+            #[cfg(feature = "gpu")]
+            crate::gpu::fall_back(Some("cpu"), Some("cpu"), None);
             solve_linear_contact(
                 &nodes,
                 &fe.tets,

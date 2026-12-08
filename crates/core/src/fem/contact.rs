@@ -650,8 +650,10 @@ pub fn solve(
     ))
 }
 
-/// With `gpu`, the V-cycle runs on the GPU in f32 (see [`Multigrid::new_async`]).
+/// With `gpu`, the V-cycle runs on the GPU in f32 (see [`Multigrid::new_async`]). After a GPU
+/// failure, the CPU solves the step again.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(feature = "gpu"), allow(clippy::never_loop))]
 pub async fn solve_mixed(
     nodes: &[Point],
     tets: &[[u32; 10]],
@@ -667,6 +669,8 @@ pub async fn solve_mixed(
     progress: &mut dyn FnMut(&str, usize, f64, f64),
     gpu: bool,
 ) -> Result<ContactSolution, String> {
+    #[cfg(feature = "gpu")]
+    let mut gpu = gpu;
     let (supports, faces, face_ids) = resolve(nodes, faces, face_ids, locks, geometry, supports);
     let (supports, faces, face_ids) = (&supports, &faces[..], &face_ids[..]);
     let contact = supports.unilateral();
@@ -682,11 +686,6 @@ pub async fn solve_mixed(
             active_set.constraints(nodes, faces, face_ids, locks, geometry, supports);
         pcg::project_in_place(&mut displacement, &projectors);
         couplings.enforce(&mut displacement);
-        let mut preconditioner = crate::par::phase_async(
-            "preconditioner",
-            Multigrid::new_async(&matrix, tets, prisms, pyramids, &projectors, gpu),
-        )
-        .await?;
         let stage = if contact {
             format!("Contact {step}")
         } else {
@@ -695,28 +694,53 @@ pub async fn solve_mixed(
         if contact && step == 1 {
             progress(&stage, 0, f64::NAN, previous_p);
         }
-        displacement = crate::par::phase_async(
-            "pcg",
-            pcg::solve_from_with_tolerance_async(
-                &matrix,
-                f,
-                &projectors,
-                &couplings,
-                &displacement,
-                if contact { 1e-8 } else { 1e-4 },
-                &mut preconditioner,
-                &mut |iteration, residual, p| {
-                    let p = if contact {
-                        previous_p + (current_p - previous_p) * p
-                    } else {
-                        p
-                    };
-                    last_iteration = iteration;
-                    progress(&stage, iteration, residual, p);
-                },
-            ),
-        )
-        .await?;
+        displacement = loop {
+            #[cfg(feature = "gpu")]
+            let scope = {
+                crate::gpu::take_failure();
+                crate::gpu::scope(gpu)
+            };
+            let solved = async {
+                let mut preconditioner = crate::par::phase_async(
+                    "preconditioner",
+                    Multigrid::new_async(&matrix, tets, prisms, pyramids, &projectors, gpu),
+                )
+                .await?;
+                crate::par::phase_async(
+                    "pcg",
+                    pcg::solve_from_with_tolerance_async(
+                        &matrix,
+                        f,
+                        &projectors,
+                        &couplings,
+                        &displacement,
+                        if contact { 1e-8 } else { 1e-4 },
+                        &mut preconditioner,
+                        &mut |iteration, residual, p| {
+                            let p = if contact {
+                                previous_p + (current_p - previous_p) * p
+                            } else {
+                                p
+                            };
+                            last_iteration = iteration;
+                            progress(&stage, iteration, residual, p);
+                        },
+                    ),
+                )
+                .await
+            }
+            .await;
+            #[cfg(feature = "gpu")]
+            {
+                let checked = scope.check().await;
+                if gpu && crate::gpu::take_failure() {
+                    gpu = crate::gpu::degrade(false);
+                    continue;
+                }
+                checked?;
+            }
+            break solved?;
+        };
         couplings.enforce(&mut displacement);
 
         let mut reaction = matrix.mat_vec(&displacement);
@@ -743,7 +767,6 @@ pub async fn solve_mixed(
                 if contact {
                     progress(&stage, last_iteration, f64::NAN, 1.0);
                 }
-                drop(preconditioner);
                 return Ok(ContactSolution {
                     displacement,
                     active,

@@ -485,6 +485,7 @@ impl<'a> Multigrid<'a> {
                     &transfer.edges,
                     None,
                 )
+                .map_err(crate::gpu::fail)
             })?),
             _ => None,
         };
@@ -507,6 +508,10 @@ impl<'a> Multigrid<'a> {
             lambda_max(matrix, fine_jacobi.as_mut(), projectors)
         });
         if lambda <= 0.0 || !lambda.is_finite() {
+            #[cfg(feature = "gpu")]
+            if level.is_some() && lambda == 0.0 {
+                return Err(crate::gpu::fail(MOVEMENT_ERROR.to_string()));
+            }
             return Err(MOVEMENT_ERROR.to_string());
         }
         let smoother = Chebyshev::new(
@@ -691,10 +696,12 @@ impl Preconditioner for Multigrid<'_> {
                 let Some(level) = &self.gpu.0 else {
                     unreachable!()
                 };
-                if crate::par::phase_async("mg gpu", level.v_cycle(r, z))
-                    .await
-                    .is_err()
+                let done = crate::par::phase_async("mg gpu", level.v_cycle(r, z)).await;
+                if done.is_err()
+                    || (z.iter().any(|value| !value.is_finite())
+                        && r.iter().all(|value| value.is_finite()))
                 {
+                    crate::gpu::fail(String::new());
                     z.fill(f64::NAN);
                 }
             });

@@ -60,6 +60,16 @@ impl std::str::FromStr for TangentDevice {
     }
 }
 
+impl TangentDevice {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::GpuF32 => "f32",
+            Self::GpuMixed => "mixed",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NonlinearError {
     InvalidReference { point: usize },
@@ -1283,23 +1293,38 @@ pub async fn solve_nonlinear_device(
     #[cfg(feature = "gpu")]
     let mut gpu = match tangent {
         TangentDevice::Cpu => None,
-        device => Some(GpuTangent::new(
-            nodes,
-            tets,
-            prisms,
-            pyramids,
-            raw_tets,
-            &gpu_params(
-                material,
-                infill,
-                layered,
-                large_rotation,
-                large_strain,
+        device => {
+            let scope = crate::gpu::scope(true);
+            let made = GpuTangent::new(
+                nodes,
+                tets,
+                prisms,
+                pyramids,
+                raw_tets,
+                &gpu_params(
+                    material,
+                    infill,
+                    layered,
+                    large_rotation,
+                    large_strain,
+                    plasticity,
+                ),
                 plasticity,
-            ),
-            plasticity,
-            device == TangentDevice::GpuMixed,
-        )?),
+                device == TangentDevice::GpuMixed,
+            );
+            match (made, scope.check().await) {
+                (Ok(gpu), Ok(())) => Some(gpu),
+                _ => {
+                    let reason = crate::gpu::report().tangent != "cpu";
+                    crate::gpu::fall_back(
+                        Some("cpu"),
+                        None,
+                        reason.then_some(crate::gpu::TANGENT_FAILED),
+                    );
+                    None
+                }
+            }
+        }
     };
     #[cfg(feature = "gpu")]
     let follower = (large_rotation || large_strain)
@@ -1308,17 +1333,38 @@ pub async fn solve_nonlinear_device(
             .any(|load| matches!(load, Load::Pressure { .. } | Load::Moment { .. }));
     #[cfg(feature = "gpu")]
     let mut gpu_system = match &mut gpu {
-        Some(gpu) if !gpu.mixed() && crate::gpu::f32_solver() && !follower => {
-            crate::par::phase("gpu system", || {
-                gpu.scatter_into(&pattern.matrix, tets, prisms, pyramids, &pattern.colors)?;
-                Ok::<_, String>(crate::solver::pmg::GpuSystem::new(
-                    &pattern.matrix,
-                    tets,
-                    prisms,
-                    pyramids,
-                ))
-            })
-            .map(Some)?
+        Some(gpu) if !gpu.mixed() && crate::gpu::f32_solver() => {
+            let reason = if follower {
+                Some(crate::gpu::FOLLOWER)
+            } else if !large_rotation && !large_strain {
+                Some(crate::gpu::BUCKLING)
+            } else {
+                None
+            };
+            let made = match reason {
+                Some(_) => Err(String::new()),
+                None => {
+                    let scope = crate::gpu::scope(true);
+                    let made = crate::par::phase("gpu system", || {
+                        gpu.scatter_into(&pattern.matrix, tets, prisms, pyramids, &pattern.colors)?;
+                        Ok::<_, String>(crate::solver::pmg::GpuSystem::new(
+                            &pattern.matrix,
+                            tets,
+                            prisms,
+                            pyramids,
+                        ))
+                    });
+                    scope.check().await.and(made)
+                }
+            };
+            if made.is_err() {
+                crate::gpu::fall_back(
+                    None,
+                    Some("mixed"),
+                    Some(reason.unwrap_or(crate::gpu::SYSTEM_FAILED)),
+                );
+            }
+            made.ok()
         }
         _ => None,
     };
@@ -1605,10 +1651,6 @@ pub async fn solve_nonlinear_device(
                     });
                     pcg::project_in_place(&mut displacement, &projectors);
                     couplings.enforce(&mut displacement);
-                    #[cfg(feature = "gpu")]
-                    let on_gpu = gpu_system.is_some() && couplings.is_empty();
-                    #[cfg(not(feature = "gpu"))]
-                    let on_gpu = false;
                     let map_progress = |newton_p: f64| {
                         let step_p = if contact {
                             contact_previous_p + (contact_current_p - contact_previous_p) * newton_p
@@ -1629,245 +1671,290 @@ pub async fn solve_nonlinear_device(
                             return Err("The nonlinear solve was stopped.".to_string());
                         }
                     }
-                    let solved = async {
-                        let mut displacement = displacement;
-                        let mut initial_residual = None;
-                        let mut correction_norm = f64::INFINITY;
-                        let mut newton_previous_p = 0.0;
-                        let mut last_displacement = Vec::new();
-                        let mut last_correction = Vec::new();
-                        let mut last_residual_norm = 0.0;
-                        let mut backtracks = 0;
-                        let newton_limit = if permanent && permanent_step_size.is_none() {
-                            8
-                        } else {
-                            40
+                    #[cfg(feature = "gpu")]
+                    let mut f32_failed = None;
+                    #[cfg_attr(not(feature = "gpu"), allow(clippy::never_loop))]
+                    let solved = loop {
+                        #[cfg(feature = "gpu")]
+                        let on_gpu = {
+                            crate::gpu::take_failure();
+                            let f32_solver = gpu_system.is_some() && f32_failed.is_none();
+                            if f32_solver && !couplings.is_empty() {
+                                crate::gpu::fall_back(None, Some("mixed"), Some(crate::gpu::TIED));
+                            }
+                            f32_solver && couplings.is_empty()
                         };
-                        for iteration in 0..=newton_limit {
-                            let current = deformed_nodes(nodes, &displacement);
-                            let assembly = crate::par::phase_async(
-                                "assembly",
-                                assemble_nonlinear(
-                                    nodes,
-                                    tets,
-                                    prisms,
-                                    pyramids,
-                                    raw_tets,
-                                    faces,
-                                    face_ids,
-                                    infill,
-                                    material,
-                                    layered,
-                                    large_rotation,
-                                    large_strain,
-                                    plasticity,
-                                    &committed_tet,
-                                    &committed_prism,
-                                    &committed_pyramid,
-                                    loads,
-                                    target,
-                                    &displacement,
-                                    &pattern,
-                                    gpu.as_mut(),
-                                    on_gpu,
-                                ),
-                            )
-                            .await?;
-                            let (pressure, moment) = if large_rotation || large_strain {
-                                (
-                                    follower_pressure_vector(
-                                        &current, faces, face_ids, loads, target,
-                                    ),
-                                    follower_moment_vector(
-                                        nodes, &current, faces, face_ids, loads, target,
+                        #[cfg(not(feature = "gpu"))]
+                        let on_gpu = false;
+                        let attempt = async {
+                            let mut displacement = displacement.clone();
+                            let mut initial_residual = None;
+                            let mut correction_norm = f64::INFINITY;
+                            let mut newton_previous_p = 0.0;
+                            let mut last_displacement = Vec::new();
+                            let mut last_correction = Vec::new();
+                            let mut last_residual_norm = 0.0;
+                            let mut backtracks = 0;
+                            let newton_limit = if permanent && permanent_step_size.is_none() {
+                                8
+                            } else {
+                                40
+                            };
+                            for iteration in 0..=newton_limit {
+                                let current = deformed_nodes(nodes, &displacement);
+                                #[cfg(feature = "gpu")]
+                                let scope = crate::gpu::scope(gpu.is_some());
+                                let assembly = crate::par::phase_async(
+                                    "assembly",
+                                    assemble_nonlinear(
+                                        nodes,
+                                        tets,
+                                        prisms,
+                                        pyramids,
+                                        raw_tets,
+                                        faces,
+                                        face_ids,
+                                        infill,
+                                        material,
+                                        layered,
+                                        large_rotation,
+                                        large_strain,
+                                        plasticity,
+                                        &committed_tet,
+                                        &committed_prism,
+                                        &committed_pyramid,
+                                        loads,
+                                        target,
+                                        &displacement,
+                                        &pattern,
+                                        gpu.as_mut(),
+                                        on_gpu,
                                     ),
                                 )
-                            } else {
-                                (vec![0.0; displacement.len()], vec![0.0; displacement.len()])
-                            };
-                            let mut reaction = assembly.internal_force.clone();
-                            let mut residual = vec![0.0; displacement.len()];
-                            let mut external_norm_squared = 0.0_f64;
-                            for index in 0..residual.len() {
-                                let external =
-                                    target * dead[index] + pressure[index] + moment[index];
-                                reaction[index] -= external;
-                                residual[index] = -reaction[index];
-                                external_norm_squared += external * external;
-                            }
-                            pcg::project_in_place(&mut residual, &projectors);
-                            couplings.project_in_place(&mut residual);
-                            let residual_norm = pcg::dot(&residual, &residual).sqrt();
-                            let external_norm = external_norm_squared.sqrt();
-                            let residual_ratio = if external_norm > 0.0 {
-                                residual_norm / external_norm
-                            } else {
-                                residual_norm
-                            };
-                            let tolerance_norm = if target == 0.0 {
-                                full_load_norm
-                            } else {
-                                external_norm
-                            };
-                            let newton_tolerance =
-                                if plasticity { 1e-5 } else { 1e-6 } * tolerance_norm;
-                            if residual_norm <= newton_tolerance
-                                && correction_norm <= displacement_tolerance
-                            {
-                                let newton_stage =
-                                    format!("{pass_stage}, Newton iteration {iteration}");
-                                let _ = progress(
-                                    &newton_stage,
-                                    iteration,
-                                    residual_ratio,
-                                    map_progress(1.0),
-                                );
-                                return Ok((assembly, displacement, reaction, iteration));
-                            }
-                            if iteration == newton_limit {
-                                return Err(format!(
-                                    "Newton did not converge in {newton_limit} iterations."
-                                ));
-                            }
-                            if (permanent || (plasticity && cached.is_some()))
-                                && !last_correction.is_empty()
-                                && residual_norm > 2.0 * last_residual_norm
-                            {
-                                if backtracks == 16 {
-                                    return Err(
-                                        "The Newton line search did not converge.".to_string()
-                                    );
-                                }
-                                displacement.copy_from_slice(&last_displacement);
-                                for (value, correction) in
-                                    displacement.iter_mut().zip(&mut last_correction)
-                                {
-                                    *correction *= 0.5;
-                                    *value += *correction;
-                                }
-                                backtracks += 1;
-                                continue;
-                            }
-                            let first_residual = *initial_residual.get_or_insert(residual_norm);
-                            let newton_current_p =
-                                log_progress(first_residual, residual_norm, newton_tolerance)
-                                    .min(1.0 - 1e-12);
-                            let newton_iteration = iteration + 1;
-                            let newton_stage =
-                                format!("{pass_stage}, Newton iteration {newton_iteration}");
-                            outer_iterations = newton_iteration as u32;
-                            if progress(
-                                &newton_stage,
-                                newton_iteration,
-                                residual_ratio,
-                                map_progress(newton_previous_p),
-                            ) {
-                                stopped = true;
-                                return Err("The nonlinear solve was stopped.".to_string());
-                            }
-                            let tolerance = if residual_norm == 0.0 || first_residual == 0.0 {
-                                1e-8
-                            } else {
-                                (residual_norm / first_residual).sqrt().min(0.1)
-                            };
-                            let tolerance = tolerance.max(1e-8);
-                            let mut correction_progress = |iteration, residual, p| {
-                                let newton_p =
-                                    newton_previous_p + (newton_current_p - newton_previous_p) * p;
-                                let _ = progress(
-                                    &newton_stage,
-                                    iteration,
-                                    residual,
-                                    map_progress(newton_p),
-                                );
-                            };
-                            #[cfg(feature = "gpu")]
-                            let gpu_correction = match (&mut gpu_system, &gpu) {
-                                (Some(system), Some(gpu)) if on_gpu => Some(
-                                    system
-                                        .solve(
-                                            gpu.matrix().unwrap(),
-                                            &projectors,
-                                            &residual,
-                                            tolerance.max(1e-5),
-                                            &mut correction_progress,
-                                        )
-                                        .await,
-                                ),
-                                _ => None,
-                            };
-                            #[cfg(not(feature = "gpu"))]
-                            let gpu_correction = None;
-                            let correction = match gpu_correction {
-                                Some(correction) => correction,
-                                None => {
-                                    let solver_matrix = assembly
-                                        .preconditioner_matrix
-                                        .as_ref()
-                                        .unwrap_or(&assembly.matrix);
-                                    let mut preconditioner = crate::par::phase_async(
-                                        "preconditioner",
-                                        Multigrid::new_async(
-                                            solver_matrix,
-                                            tets,
-                                            prisms,
-                                            pyramids,
-                                            &projectors,
-                                            crate::solver::pmg::gpu_solver()
-                                                && assembly.preconditioner_matrix.is_none(),
+                                .await;
+                                #[cfg(feature = "gpu")]
+                                scope.check().await?;
+                                let assembly = assembly?;
+                                let (pressure, moment) = if large_rotation || large_strain {
+                                    (
+                                        follower_pressure_vector(
+                                            &current, faces, face_ids, loads, target,
+                                        ),
+                                        follower_moment_vector(
+                                            nodes, &current, faces, face_ids, loads, target,
                                         ),
                                     )
-                                    .await?;
-                                    if assembly.preconditioner_matrix.is_some() {
-                                        crate::par::phase("pcg", || {
-                                            pcg::solve_nonsymmetric_with_tolerance(
-                                                &assembly.matrix,
-                                                &residual,
+                                } else {
+                                    (vec![0.0; displacement.len()], vec![0.0; displacement.len()])
+                                };
+                                let mut reaction = assembly.internal_force.clone();
+                                let mut residual = vec![0.0; displacement.len()];
+                                let mut external_norm_squared = 0.0_f64;
+                                for index in 0..residual.len() {
+                                    let external =
+                                        target * dead[index] + pressure[index] + moment[index];
+                                    reaction[index] -= external;
+                                    residual[index] = -reaction[index];
+                                    external_norm_squared += external * external;
+                                }
+                                pcg::project_in_place(&mut residual, &projectors);
+                                couplings.project_in_place(&mut residual);
+                                let residual_norm = pcg::dot(&residual, &residual).sqrt();
+                                let external_norm = external_norm_squared.sqrt();
+                                let residual_ratio = if external_norm > 0.0 {
+                                    residual_norm / external_norm
+                                } else {
+                                    residual_norm
+                                };
+                                let tolerance_norm = if target == 0.0 {
+                                    full_load_norm
+                                } else {
+                                    external_norm
+                                };
+                                let newton_tolerance =
+                                    if plasticity { 1e-5 } else { 1e-6 } * tolerance_norm;
+                                if residual_norm <= newton_tolerance
+                                    && correction_norm <= displacement_tolerance
+                                {
+                                    let newton_stage =
+                                        format!("{pass_stage}, Newton iteration {iteration}");
+                                    let _ = progress(
+                                        &newton_stage,
+                                        iteration,
+                                        residual_ratio,
+                                        map_progress(1.0),
+                                    );
+                                    return Ok((assembly, displacement, reaction, iteration));
+                                }
+                                if iteration == newton_limit {
+                                    return Err(format!(
+                                        "Newton did not converge in {newton_limit} iterations."
+                                    ));
+                                }
+                                if (permanent || (plasticity && cached.is_some()))
+                                    && !last_correction.is_empty()
+                                    && residual_norm > 2.0 * last_residual_norm
+                                {
+                                    if backtracks == 16 {
+                                        return Err(
+                                            "The Newton line search did not converge.".to_string()
+                                        );
+                                    }
+                                    displacement.copy_from_slice(&last_displacement);
+                                    for (value, correction) in
+                                        displacement.iter_mut().zip(&mut last_correction)
+                                    {
+                                        *correction *= 0.5;
+                                        *value += *correction;
+                                    }
+                                    backtracks += 1;
+                                    continue;
+                                }
+                                let first_residual = *initial_residual.get_or_insert(residual_norm);
+                                let newton_current_p =
+                                    log_progress(first_residual, residual_norm, newton_tolerance)
+                                        .min(1.0 - 1e-12);
+                                let newton_iteration = iteration + 1;
+                                let newton_stage =
+                                    format!("{pass_stage}, Newton iteration {newton_iteration}");
+                                outer_iterations = newton_iteration as u32;
+                                if progress(
+                                    &newton_stage,
+                                    newton_iteration,
+                                    residual_ratio,
+                                    map_progress(newton_previous_p),
+                                ) {
+                                    stopped = true;
+                                    return Err("The nonlinear solve was stopped.".to_string());
+                                }
+                                let tolerance = if residual_norm == 0.0 || first_residual == 0.0 {
+                                    1e-8
+                                } else {
+                                    (residual_norm / first_residual).sqrt().min(0.1)
+                                };
+                                let tolerance = tolerance.max(1e-8);
+                                let mut correction_progress = |iteration, residual, p| {
+                                    let newton_p = newton_previous_p
+                                        + (newton_current_p - newton_previous_p) * p;
+                                    let _ = progress(
+                                        &newton_stage,
+                                        iteration,
+                                        residual,
+                                        map_progress(newton_p),
+                                    );
+                                };
+                                #[cfg(feature = "gpu")]
+                                let scope =
+                                    crate::gpu::scope(on_gpu || crate::solver::pmg::gpu_solver());
+                                #[cfg(feature = "gpu")]
+                                let gpu_correction = match (&mut gpu_system, &gpu) {
+                                    (Some(system), Some(gpu)) if on_gpu => Some(
+                                        system
+                                            .solve(
+                                                gpu.matrix().unwrap(),
                                                 &projectors,
-                                                &couplings,
-                                                tolerance,
-                                                &mut preconditioner,
+                                                &residual,
+                                                tolerance.max(1e-5),
                                                 &mut correction_progress,
                                             )
-                                        })
-                                    } else {
-                                        crate::par::phase_async(
-                                            "pcg",
-                                            pcg::solve_from_with_tolerance_async(
-                                                &assembly.matrix,
-                                                &residual,
+                                            .await
+                                            .map_err(crate::gpu::fail),
+                                    ),
+                                    _ => None,
+                                };
+                                #[cfg(not(feature = "gpu"))]
+                                let gpu_correction = None;
+                                let correction = match gpu_correction {
+                                    Some(correction) => correction,
+                                    None => {
+                                        let solver_matrix = assembly
+                                            .preconditioner_matrix
+                                            .as_ref()
+                                            .unwrap_or(&assembly.matrix);
+                                        let mut preconditioner = crate::par::phase_async(
+                                            "preconditioner",
+                                            Multigrid::new_async(
+                                                solver_matrix,
+                                                tets,
+                                                prisms,
+                                                pyramids,
                                                 &projectors,
-                                                &couplings,
-                                                &[],
-                                                tolerance,
-                                                &mut preconditioner,
-                                                &mut correction_progress,
+                                                crate::solver::pmg::gpu_solver()
+                                                    && assembly.preconditioner_matrix.is_none(),
                                             ),
                                         )
-                                        .await
+                                        .await?;
+                                        if assembly.preconditioner_matrix.is_some() {
+                                            crate::par::phase("pcg", || {
+                                                pcg::solve_nonsymmetric_with_tolerance(
+                                                    &assembly.matrix,
+                                                    &residual,
+                                                    &projectors,
+                                                    &couplings,
+                                                    tolerance,
+                                                    &mut preconditioner,
+                                                    &mut correction_progress,
+                                                )
+                                            })
+                                        } else {
+                                            crate::par::phase_async(
+                                                "pcg",
+                                                pcg::solve_from_with_tolerance_async(
+                                                    &assembly.matrix,
+                                                    &residual,
+                                                    &projectors,
+                                                    &couplings,
+                                                    &[],
+                                                    tolerance,
+                                                    &mut preconditioner,
+                                                    &mut correction_progress,
+                                                ),
+                                            )
+                                            .await
+                                        }
                                     }
+                                };
+                                #[cfg(feature = "gpu")]
+                                scope.check().await?;
+                                let correction = correction?;
+                                newton_previous_p = newton_current_p;
+                                correction_norm = pcg::dot(&correction, &correction).sqrt();
+                                if !correction_norm.is_finite() {
+                                    return Err(
+                                        "The displacement correction is not finite.".to_string()
+                                    );
                                 }
-                            }?;
-                            newton_previous_p = newton_current_p;
-                            correction_norm = pcg::dot(&correction, &correction).sqrt();
-                            if !correction_norm.is_finite() {
-                                return Err(
-                                    "The displacement correction is not finite.".to_string()
-                                );
+                                if plasticity {
+                                    last_displacement.clone_from(&displacement);
+                                    last_correction.clone_from(&correction);
+                                    last_residual_norm = residual_norm;
+                                    backtracks = 0;
+                                }
+                                for (value, correction) in displacement.iter_mut().zip(correction) {
+                                    *value += correction;
+                                }
                             }
-                            if plasticity {
-                                last_displacement.clone_from(&displacement);
-                                last_correction.clone_from(&correction);
-                                last_residual_norm = residual_norm;
-                                backtracks = 0;
-                            }
-                            for (value, correction) in displacement.iter_mut().zip(correction) {
-                                *value += correction;
-                            }
+                            unreachable!()
                         }
-                        unreachable!()
-                    }
-                    .await?;
+                        .await;
+                        #[cfg(feature = "gpu")]
+                        match (&attempt, f32_failed) {
+                            (Err(_), _) if crate::gpu::take_failure() => {
+                                let report = crate::gpu::report();
+                                if crate::gpu::degrade(on_gpu) {
+                                    f32_failed = Some(report);
+                                } else {
+                                    gpu = None;
+                                    gpu_system = None;
+                                }
+                                continue;
+                            }
+                            (Err(_), Some(report)) => crate::gpu::restore(report),
+                            (Ok(_), Some(_)) => gpu_system = None,
+                            _ => {}
+                        }
+                        break attempt?;
+                    };
                     let (assembly, next_displacement, reaction, iterations) = solved;
                     newton_iterations += iterations;
                     displacement = next_displacement;

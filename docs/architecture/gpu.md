@@ -16,15 +16,18 @@ A build without the feature has no `initGpu` and no `solveAsync`. The worker the
 
 ## API
 
-| Call                                   | Function                                                                                                                 |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `initGpu()` (`createCore().initGpu()`) | Opens the adapter and the device in the calling thread. Returns the adapter name                                         |
-| `Part.solveAsync(..., tangent)`        | The arguments of `solve`, then `"cpu"`, `"f32"` or `"mixed"`. Returns a `SolveOutput` with `takePart` and `takeSolution` |
-| `SolveInput.tangent`                   | The same option through the worker. Without it, or with `"cpu"`, the worker calls the synchronous `solve`                |
+| Call                                    | Function                                                                                                                                                                                       |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `initGpu()` (`createCore().initGpu()`)  | Opens the adapter and the device in the calling thread and compiles all pipelines (phase `gpu warm-up`). Returns the adapter name                                                              |
+| `Part.solveAsync(..., tangent, solver)` | The arguments of `solve`, then the tangent `"cpu"`, `"f32"` or `"mixed"` and the solver `"cpu"`, `"mixed"` or `"f32"`. Returns a `SolveOutput` with `takePart`, `takeSolution` and `gpuReport` |
+| `SolveOutput.gpuReport()`               | JSON `{"tangent": "...", "solver": "...", "fallback": null \| "..."}` with the variants that ran after the [fallbacks](#fallbacks)                                                             |
+| `SolveInput.tangent`                    | The same option through the worker. Without it, or with `"cpu"`, the worker calls the synchronous `solve`                                                                                      |
 
 The device stays in a thread-local of the worker thread (`src/gpu.rs`). The rayon threads do not use it. The browser maps the readback buffers only through the event loop, thus the Newton solve is async (`solve_nonlinear_device`). The synchronous calls run the same future with `par::block_on`. `solveAsync` takes the part during the solve and gives it back in `SolveOutput`.
 
 The browser hides the adapter name, thus `initGpu` returns only `(BrowserWebGpu)` there.
+
+The `f32` solver needs the `f32` tangent. With another tangent, it is the `mixed` solver. The warm-up moves the shader compile time from the first solve into `initGpu`. In Chrome (PL 5k, 8 threads), `initGpu` takes 0.39 s instead of 0.15 s, and the first solve takes 0.48 s instead of 0.58 s.
 
 ## Variants
 
@@ -43,13 +46,13 @@ Data flow:
 - Once for each Newton iteration: the displacement (`f32`), or C, F and S of each quadrature point (`mixed`).
 - The CPU reads back the f32 element matrices and adds them into the f64 BSR matrix (not with the [f32 solver](#f32-solver)) with the same element colors as the CPU path. When the tangent is symmetric (all material kinds except the multiplicative plasticity), the GPU computes and returns only the upper triangle. This is the same rule as the CPU `add_btcb`.
 
-In the `f32` variant, the CPU computes the internal force while the GPU computes the tangents. A large mesh uses more than one dispatch, so that no buffer is larger than the default `maxStorageBufferBindingSize` (128 MiB). The kernels use no subgroups and no f16.
+In the `f32` variant, the CPU computes the internal force while the GPU computes the tangents. A large mesh uses more than one dispatch, so that no buffer is larger than the buffer binding limit of the device. The kernels use no subgroups and no f16.
 
 `par::phase` records the phases `gpu upload`, `gpu dispatch` and `gpu readback`, also in Wasm. `gpu readback` is the wall time until the mapped data is available, thus it includes the wait for the GPU. The three phases are in the `assembly` phase. The [benchmark harness](../development/benchmarks.md#gpu-tangent) has the option `--tangent`.
 
 ## V-cycle
 
-`gpu::set_solver(true)` selects the f32 V-cycle on the GPU for the linear solves of the calling thread. The benchmark harness has the option [`--solver`](../development/benchmarks.md#gpu-solver). The app does not use it yet. All solves with a symmetric matrix use it: case E, the Newton corrections and the linear contact solves. GMRES (nonsymmetric matrix) stays on the CPU.
+`gpu::select("mixed")` (solver `"mixed"` of `solveAsync`) selects the f32 V-cycle on the GPU for the linear solves of the calling thread. The benchmark harness has the option [`--solver`](../development/benchmarks.md#gpu-solver). All solves with a symmetric matrix use it: case E, the Newton corrections and the linear contact solves. GMRES (nonsymmetric matrix) stays on the CPU.
 
 | Part                                   | Device                                             |
 | -------------------------------------- | -------------------------------------------------- |
@@ -64,28 +67,50 @@ The coarse CG has a fixed number of steps (57) and the coarse Jacobi preconditio
 
 The outer PCG is flexible: `beta = z · (r - r_old) / (r_old · z_old)`. Thus a V-cycle that is not exactly the same linear operator at each iteration (f32 rounding, a coarse CG that stops on a tolerance) does not stop the convergence. The outer f64 PCG gives the requested tolerance, also `1e-8`. If a GPU operation fails, z is NaN and the PCG stops with the convergence error.
 
-The `GpuLevel` stays in a thread-local after each solve. The next solve with the same matrix pattern, transfer lists and Jacobi blocks uses its buffers again and uploads only the matrix values, the projectors, the Jacobi inverses and the coarse matrix. A different pattern (another mesh, or a change between the V-cycle and the f32 solver) makes a new level. The drop of a level destroys all its buffers. In the browser, the GPU memory of a buffer is otherwise released only when the JS garbage collector runs. A failed buffer allocation in WebGPU does not give an error to Rust. The readback then gives zeros, lambda is 0 and the load step is cut.
+The `GpuLevel` stays in a thread-local after each solve. The next solve with the same matrix pattern, transfer lists and Jacobi blocks uses its buffers again and uploads only the matrix values, the projectors, the Jacobi inverses and the coarse matrix. A different pattern (another mesh, or a change between the V-cycle and the f32 solver) makes a new level. The drop of a level destroys all its buffers. In the browser, the GPU memory of a buffer is otherwise released only when the JS garbage collector runs.
 
 ## f32 solver
 
-`gpu::set_f32_solver(true)` with `gpu::set_solver(true)` and the `f32` tangent selects the f32 solver for the Newton corrections (benchmark option `--solver f32`). The full linear solve runs on the GPU in f32:
+`gpu::select("f32")` with the `f32` tangent selects the f32 solver for the Newton corrections (benchmark option `--solver f32`). The full linear solve runs on the GPU in f32:
 
 - The `scatter` kernel (`src/gpu/scatter.wgsl`) adds the f32 element tangents into an f32 BSR matrix on the GPU. One thread adds one 3×3 block. The element colors prevent write conflicts, because WGSL has no f32 atomics. There is no readback of the tangents.
 - The `galerkin` kernel computes the coarse matrix from the fine matrix. The `invert` kernel inverts the Jacobi blocks of both levels in f32 (Gauss-Jordan, one thread for each block). There is no readback. The CPU makes the lists of the Jacobi blocks once for each solve.
 - The outer PCG is flexible and runs in f32 with one submit and one read of 5 scalars for each iteration. Its tolerance is at least `1e-5`.
 
-The Newton loop with the f64 residual on the CPU is the outer loop (inexact Newton). The CPU makes the lists of the matrix pattern once for each solve (`pmg::GpuSystem`, phase `gpu system`). A contact step with couplings (`Tied`) and a large-deformation solve with pressure or moment loads use the `mixed` path. In the f32 solver, the matrix of the contact solution is empty. If the lists are larger than the buffer limit of the device, the solve stops with an error.
+The Newton loop with the f64 residual on the CPU is the outer loop (inexact Newton). The CPU makes the lists of the matrix pattern once for each solve (`pmg::GpuSystem`, phase `gpu system`). In the f32 solver, the matrix of the contact solution is empty. Thus a solve without large deformation (the buckling check uses its matrix) uses the `mixed` solver. See also [Fallbacks](#fallbacks).
+
+## Fallbacks
+
+`gpu::start_report` starts the report of each solve with the requested variants. Each fallback changes the report, and `fallback` holds the reason of the last one.
+
+| Condition                                                                       | Result                                       |
+| ------------------------------------------------------------------------------- | -------------------------------------------- |
+| No device, or the device is lost before the solve                               | `cpu` tangent and `cpu` solver               |
+| Element buffers larger than the buffer binding limit, or a failed tangent setup | `cpu` tangent                                |
+| Matrix lists larger than the buffer limit, or a failed f32 solver setup         | `mixed` solver                               |
+| Large deformation with pressure or moment loads                                 | `mixed` solver                               |
+| No large deformation (the buckling check needs the matrix)                      | `mixed` solver                               |
+| Contact step with couplings (`Tied`)                                            | `mixed` solver for that step                 |
+| GPU failure in a Newton step or a linear contact step                           | The step runs again with `mixed`, then `cpu` |
+
+A GPU failure is an error in the out-of-memory or validation error scope around the buffer creation and the submits, a failed or lost readback, lambda 0, a NaN in z when r has no NaN, or a movement error of the GPU invert. Too many workgroups for one dispatch is also a failure. A step that does not converge is not a GPU failure. `gpu::fail` records it, and the Newton step or the contact step runs again from its start values. After a `mixed` retry that converges, the next steps use `mixed`. If the `mixed` retry fails without a GPU failure, the report goes back to `f32` and the next steps use `f32`. After a CPU fallback, the next steps use the CPU.
+
+Each submit unmaps its readback buffers before the copy. A step that stops before its readback can leave a buffer mapped or with a pending map, and the next submit with this buffer is then a validation error.
 
 A native thread that opens the device must call `gpu::close()` before it ends. An open device in a thread-local can stop the exit of the process.
 
 ## Tests
 
-| Test                                                              | Check                                                                                                                                                                                                                                                                              |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gpu_element_matrices_match_the_cpu_for_each_element_and_physics` | Each element type, both variants, five physics options: large rotation elastic, neo-Hookean, small-strain plastic, Green-Lagrange plastic and multiplicative plastic. Relative difference to the f64 matrix below `1e-4` (`f32`) and `1e-5` (`mixed`). The internal force is equal |
-| `gpu_nonlinear_solve_matches_the_cpu_solve`                       | Nonlinear solve of a TET10 bar with Green-Lagrange plasticity and with neo-Hookean material, both variants, also with the GPU V-cycle and the f32 solver. Newton iterations within 2 of the CPU, displacement within `1e-4`                                                        |
-| `gpu_v_cycle_matches_the_cpu_v_cycle`                             | One V-cycle on a TET10 with fixed and inclined projectors. Relative difference to the CPU V-cycle below `1e-5`                                                                                                                                                                     |
-| `gpu_solver_check_values_match_the_cpu_solver` (`tests/bench.rs`) | Cases E, PL and PLC at 3.5k (TET10, PENTA15, PYRA13, couplings) with the GPU V-cycle. Check values within `1e-4` of the CPU                                                                                                                                                        |
+| Test                                                                          | Check                                                                                                                                                                                                                                                                              |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gpu_element_matrices_match_the_cpu_for_each_element_and_physics`             | Each element type, both variants, five physics options: large rotation elastic, neo-Hookean, small-strain plastic, Green-Lagrange plastic and multiplicative plastic. Relative difference to the f64 matrix below `1e-4` (`f32`) and `1e-5` (`mixed`). The internal force is equal |
+| `gpu_nonlinear_solve_matches_the_cpu_solve`                                   | Nonlinear solve of a TET10 bar with Green-Lagrange plasticity and with neo-Hookean material, both variants, also with the GPU V-cycle and the f32 solver. Newton iterations within 2 of the CPU, displacement within `1e-4`                                                        |
+| `gpu_fallbacks_give_the_cpu_values_and_the_report`                            | Failed readbacks (first, later, all), a small buffer limit, the buckling rule, a pressure load and a lost device. Displacement within `1e-4` of the CPU and the expected report. The test switches are in `gpu::test`                                                              |
+| `gpu_linear_solve_runs_again_on_the_cpu_after_a_gpu_failure`                  | Linear solve with a failed readback. Same displacement as the CPU and the report `cpu`, `cpu`                                                                                                                                                                                      |
+| `gpu_contact_step_with_tied_nodes_uses_the_mixed_solver` (`tests/contact.rs`) | Large-rotation contact with tied nodes and the `f32` solver. Report `f32`, `mixed`, displacement within `1e-4` of the CPU                                                                                                                                                          |
+| `gpu_submit_after_a_submit_without_read_gives_the_cpu_matrix`                 | Element matrices after a submit without a read. Relative difference to the f64 matrix below `1e-4`                                                                                                                                                                                 |
+| `gpu_v_cycle_matches_the_cpu_v_cycle`                                         | One V-cycle on a TET10 with fixed and inclined projectors. Relative difference to the CPU V-cycle below `1e-5`                                                                                                                                                                     |
+| `gpu_solver_check_values_match_the_cpu_solver` (`tests/bench.rs`)             | Cases E, PL and PLC at 3.5k (TET10, PENTA15, PYRA13, couplings) with the GPU V-cycle. Check values within `1e-4` of the CPU                                                                                                                                                        |
 
 `gpu_nonlinear_solve_matches_the_cpu_solve` also runs the `f32` tangent with the GPU V-cycle. Run them with `cargo test --release --features threads,gpu gpu_` in `crates/core`. Without an adapter they print a message and pass, thus CI does not need a GPU.
 

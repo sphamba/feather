@@ -4,9 +4,11 @@
 //! calls [`init`] and never go into the thread pool.
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
@@ -38,22 +40,278 @@ struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     solve: OnceCell<solve::Kernels>,
+    /// The shader module and the pipelines of each element tangent source.
+    tangent: RefCell<HashMap<String, TangentShader>>,
+    lost: Arc<AtomicBool>,
+}
+
+type TangentShader = (
+    wgpu::ShaderModule,
+    Vec<(&'static str, wgpu::ComputePipeline)>,
+);
+
+impl Gpu {
+    fn pipeline(&self, source: &str, entry: &'static str) -> wgpu::ComputePipeline {
+        let mut shaders = self.tangent.borrow_mut();
+        let (module, pipelines) = shaders.entry(source.to_string()).or_insert_with(|| {
+            let module = self
+                .device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: None,
+                    source: wgpu::ShaderSource::Wgsl(source.into()),
+                });
+            (module, Vec::new())
+        });
+        if let Some((_, pipeline)) = pipelines.iter().find(|(name, _)| *name == entry) {
+            return pipeline.clone();
+        }
+        let pipeline = self
+            .device
+            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: None,
+                layout: None,
+                module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        pipelines.push((entry, pipeline.clone()));
+        pipeline
+    }
+
+    /// The size limit of one buffer binding.
+    fn limit(&self) -> u64 {
+        let limits = self.device.limits();
+        let limit = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
+        #[cfg(test)]
+        return limit.min(test::LIMIT.get());
+        #[cfg(not(test))]
+        limit
+    }
 }
 
 thread_local! {
     static GPU: RefCell<Option<Rc<Gpu>>> = const { RefCell::new(None) };
     static SOLVER: Cell<bool> = const { Cell::new(false) };
     static F32_SOLVER: Cell<bool> = const { Cell::new(false) };
+    static FAILURE: Cell<bool> = const { Cell::new(false) };
+    static REPORT: Cell<Report> = const { Cell::new(Report::CPU) };
+}
+
+/// Switches that force the GPU failures in the tests.
+#[cfg(test)]
+pub mod test {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static LIMIT: Cell<u64> = const { Cell::new(u64::MAX) };
+        pub(super) static FAILED_WAITS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    }
+
+    /// Sets a smaller buffer binding size limit.
+    pub fn limit(bytes: u64) {
+        LIMIT.set(bytes);
+    }
+
+    /// Makes `count` GPU readbacks fail after the next `skip` readbacks.
+    pub fn fail_waits(skip: usize, count: usize) {
+        FAILED_WAITS.set((skip, count));
+    }
+
+    /// Marks the device of the calling thread as lost.
+    pub fn lose() {
+        super::GPU.with_borrow(|gpu| {
+            if let Some(gpu) = gpu {
+                gpu.lost.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+    }
+}
+
+/// The variants that ran in the last solve and the reason of the last fallback.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Report {
+    pub tangent: &'static str,
+    pub solver: &'static str,
+    pub fallback: Option<&'static str>,
+}
+
+impl Report {
+    const CPU: Self = Self {
+        tangent: "cpu",
+        solver: "cpu",
+        fallback: None,
+    };
+}
+
+pub const NO_GPU: &str = "The GPU is not available, so the CPU solved the model.";
+pub const TANGENT_FAILED: &str =
+    "The GPU could not calculate the element tangents of this mesh, so the CPU calculated them.";
+pub const SYSTEM_FAILED: &str =
+    "The GPU could not hold the f32 solver of this mesh, so the mixed solver solved the model.";
+pub const FOLLOWER: &str =
+    "Pressure and moment loads with large deformation need the mixed solver.";
+pub const BUCKLING: &str =
+    "The buckling check needs the matrix of this solution, so the mixed solver solved the model.";
+pub const TIED: &str = "A contact step with tied nodes needs the mixed solver.";
+pub const RETRY_MIXED: &str =
+    "The f32 solver on the GPU failed, so the mixed solver solved the step again.";
+pub const RETRY_CPU: &str = "The GPU failed, so the CPU solved the step again.";
+
+/// Sets the solver variant of the calling thread: "cpu", "mixed" or "f32".
+pub fn select(solver: &str) -> Result<(), String> {
+    let (gpu, f32_solver) = match solver {
+        "cpu" => (false, false),
+        "mixed" => (true, false),
+        "f32" => (true, true),
+        _ => {
+            return Err(format!(
+                "The solver {solver} is unknown. Use cpu, mixed or f32."
+            ));
+        }
+    };
+    SOLVER.set(gpu);
+    F32_SOLVER.set(f32_solver);
+    Ok(())
+}
+
+fn available() -> bool {
+    GPU.with_borrow(|gpu| {
+        gpu.as_ref()
+            .is_some_and(|gpu| !gpu.lost.load(Ordering::Relaxed))
+    })
+}
+
+/// Starts the report of a solve with the element tangents on `tangent`: "cpu", "f32" or "mixed".
+pub fn start_report(tangent: &'static str) {
+    FAILURE.set(false);
+    let solver = match (SOLVER.get(), F32_SOLVER.get() && tangent == "f32") {
+        (false, _) => "cpu",
+        (true, false) => "mixed",
+        (true, true) => "f32",
+    };
+    REPORT.set(if (tangent != "cpu" || solver != "cpu") && !available() {
+        Report {
+            fallback: Some(NO_GPU),
+            ..Report::CPU
+        }
+    } else {
+        Report {
+            tangent,
+            solver,
+            fallback: None,
+        }
+    });
+}
+
+/// Records that the variant changed. Without `reason`, the change is part of the request, for
+/// example the linear solve that has no element tangents.
+pub fn fall_back(
+    tangent: Option<&'static str>,
+    solver: Option<&'static str>,
+    reason: Option<&'static str>,
+) {
+    let mut report = REPORT.get();
+    report.tangent = tangent.unwrap_or(report.tangent);
+    report.solver = solver.unwrap_or(report.solver);
+    if report.solver == "f32" && report.tangent != "f32" {
+        report.solver = "mixed";
+    }
+    report.fallback = reason.or(report.fallback);
+    REPORT.set(report);
+}
+
+/// Sets the report back, for example after a step that also fails with the next variant. The
+/// failure is then not a GPU failure.
+pub fn restore(report: Report) {
+    REPORT.set(report);
+}
+
+/// The variants of the last solve.
+pub fn report() -> Report {
+    REPORT.get()
+}
+
+/// The report as JSON: `{"tangent": "...", "solver": "...", "fallback": null | "..."}`.
+pub fn report_json() -> String {
+    let report = REPORT.get();
+    let fallback = report
+        .fallback
+        .map_or("null".to_string(), |reason| format!("\"{reason}\""));
+    format!(
+        "{{\"tangent\":\"{}\",\"solver\":\"{}\",\"fallback\":{fallback}}}",
+        report.tangent, report.solver
+    )
+}
+
+/// Records a GPU failure of the calling thread and returns `error`.
+pub fn fail(error: String) -> String {
+    FAILURE.set(true);
+    error
+}
+
+/// True if a GPU failure occurred since the last call. A failed step can run again on the next
+/// variant.
+pub fn take_failure() -> bool {
+    FAILURE.replace(false)
+}
+
+/// Goes to the next variant after a GPU failure: from the f32 solver to the mixed solver, else to
+/// the CPU. Returns true for the mixed solver.
+pub fn degrade(f32_solver: bool) -> bool {
+    if f32_solver && available() {
+        fall_back(None, Some("mixed"), Some(RETRY_MIXED));
+        return true;
+    }
+    SOLVER.set(false);
+    fall_back(Some("cpu"), Some("cpu"), Some(RETRY_CPU));
+    false
+}
+
+/// An out-of-memory and a validation error scope on the GPU of the calling thread.
+pub struct Scope(Option<(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard)>);
+
+/// Pushes a [`Scope`] if `on` and the GPU is open.
+pub fn scope(on: bool) -> Scope {
+    Scope(GPU.with_borrow(|gpu| {
+        let device = &gpu.as_ref().filter(|_| on)?.device;
+        let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        Some((
+            device.push_error_scope(wgpu::ErrorFilter::Validation),
+            memory,
+        ))
+    }))
+}
+
+impl Scope {
+    /// Pops the scopes. A captured error is a GPU failure.
+    pub async fn check(self) -> Result<(), String> {
+        let Some((validation, memory)) = self.0 else {
+            return Ok(());
+        };
+        let validation = validation.pop();
+        let memory = memory.pop();
+        match [validation.await, memory.await]
+            .into_iter()
+            .flatten()
+            .next()
+        {
+            Some(error) => Err(fail(error.to_string())),
+            None => Ok(()),
+        }
+    }
+}
+
+/// True if [`select`] selected the GPU and the GPU is open.
+pub fn solver() -> bool {
+    SOLVER.get() && available()
 }
 
 /// Selects the f32 V-cycle on the GPU for the linear solves of the calling thread.
 pub fn set_solver(gpu: bool) {
     SOLVER.set(gpu);
-}
-
-/// True if [`set_solver`] selected the GPU and the GPU is open.
-pub fn solver() -> bool {
-    SOLVER.get() && GPU.with_borrow(Option::is_some)
 }
 
 /// With [`set_solver`], selects the matrix assembly and the full linear solve on the GPU in f32
@@ -75,7 +333,8 @@ pub fn close() {
 }
 
 /// Opens the high-performance adapter and returns its name. The buffer size limits are those of
-/// the adapter, so that the matrix of a large mesh fits in one binding.
+/// the adapter, so that the matrix of a large mesh fits in one binding. Compiles all pipelines, so
+/// that the first solve has no shader compile time.
 pub async fn init() -> Result<String, String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::PRIMARY,
@@ -101,13 +360,60 @@ pub async fn init() -> Result<String, String> {
         .await
         .map_err(|error| error.to_string())?;
     let info = adapter.get_info();
-    GPU.set(Some(Rc::new(Gpu {
+    let lost = Arc::new(AtomicBool::new(false));
+    let flag = lost.clone();
+    device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Relaxed));
+    let gpu = Rc::new(Gpu {
         device,
         queue,
         solve: OnceCell::new(),
-    })));
+        tangent: RefCell::new(HashMap::new()),
+        lost,
+    });
+    GPU.set(Some(gpu.clone()));
+    phase_async("gpu warm-up", warm_up(&gpu)).await?;
     let text = format!("{} ({:?}, {})", info.name, info.backend, info.driver);
     Ok(text.replace(", )", ")").trim_start().to_string())
+}
+
+async fn warm_up(gpu: &Gpu) -> Result<(), String> {
+    gpu.solve.get_or_init(|| solve::Kernels::new(&gpu.device));
+    for (n, q) in [
+        (10, TET10_POINTS.len()),
+        (15, PENTA15_POINTS.len()),
+        (13, PYRA13_POINTS.len()),
+    ] {
+        for symmetric in [true, false] {
+            for mixed in [false, true] {
+                let source = tangent_source(n, q, symmetric, mixed);
+                gpu.pipeline(&source, "main");
+                if !mixed {
+                    gpu.pipeline(&source, "scatter");
+                }
+            }
+        }
+    }
+    let probe = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 16,
+        usage: wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    wait(gpu, map_read([probe.slice(..)])).await
+}
+
+fn tangent_source(n: usize, q: usize, symmetric: bool, mixed: bool) -> String {
+    let dofs = 3 * n;
+    let size = if symmetric {
+        dofs * (dofs + 1) / 2
+    } else {
+        dofs * dofs
+    };
+    format!(
+        "const N: u32 = {n}u;\nconst Q: u32 = {q}u;\nconst D: u32 = {dofs}u;\nconst DD: u32 = {size}u;\nconst K: u32 = {}u;\nconst SYMMETRIC: bool = {symmetric};\n{TANGENT}\n{}\n{SCATTER}",
+        size.div_ceil(64),
+        if mixed { MIXED } else { MATERIAL },
+    )
 }
 
 struct Batch {
@@ -121,7 +427,7 @@ struct Batch {
 }
 
 struct Kernel {
-    module: wgpu::ShaderModule,
+    source: String,
     pipeline: wgpu::ComputePipeline,
     points: usize,
     dofs: usize,
@@ -190,14 +496,26 @@ fn map_read<'a>(slices: impl IntoIterator<Item = wgpu::BufferSlice<'a>>) -> Read
 }
 
 /// Waits for a [`map_read`]. Natively this blocks. In the browser it waits for the buffer mapping.
+/// An error is a GPU failure.
 async fn wait(gpu: &Gpu, pending: Readback) -> Result<(), String> {
+    #[cfg(test)]
+    match test::FAILED_WAITS.get() {
+        (0, 0) => {}
+        (0, count) => {
+            test::FAILED_WAITS.set((0, count - 1));
+            return Err(fail("The test failed the readback.".to_string()));
+        }
+        (skip, count) => test::FAILED_WAITS.set((skip - 1, count)),
+    }
     #[cfg(not(target_arch = "wasm32"))]
     gpu.device
         .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|error| error.to_string())?;
-    #[cfg(target_arch = "wasm32")]
-    let _ = gpu;
-    pending.await
+        .map_err(|error| fail(error.to_string()))?;
+    pending.await.map_err(fail)?;
+    if gpu.lost.load(Ordering::Relaxed) {
+        return Err(fail("The GPU device was lost.".to_string()));
+    }
+    Ok(())
 }
 
 /// The GPU buffers of one mesh: the constant shape gradients and connectivity, and the data that
@@ -259,12 +577,10 @@ impl GpuTangent {
     ) -> Result<Self, String> {
         let gpu = GPU
             .with_borrow(Clone::clone)
+            .filter(|gpu| !gpu.lost.load(Ordering::Relaxed))
             .ok_or("Initialize the GPU first.")?;
         let device = &gpu.device;
-        let limits = device.limits();
-        let limit = limits
-            .max_storage_buffer_binding_size
-            .min(limits.max_buffer_size);
+        let limit = gpu.limit();
         let displacement_size = (12 * nodes.len()).max(16) as u64;
         if displacement_size > limit {
             return Err("The mesh has too many nodes for the GPU buffer limit.".to_string());
@@ -350,9 +666,7 @@ impl GpuTangent {
         const SLOT: usize = 256;
         let device = &self.gpu.device;
         let limits = device.limits();
-        let limit = limits
-            .max_storage_buffer_binding_size
-            .min(limits.max_buffer_size);
+        let limit = self.gpu.limit();
         if 36 * matrix.columns.len() as u64 > limit || matrix.columns.len() > u32::MAX as usize {
             return Err("The matrix is too large for the GPU buffer limit.".to_string());
         }
@@ -373,14 +687,7 @@ impl GpuTangent {
         let max_groups = limits.max_compute_workgroups_per_dimension as usize;
         for ((kernel, targets), colors) in self.kernels.iter_mut().zip(all_targets).zip(colors) {
             let Some(kernel) = kernel else { continue };
-            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: None,
-                layout: None,
-                module: &kernel.module,
-                entry_point: Some("scatter"),
-                compilation_options: Default::default(),
-                cache: None,
-            });
+            let pipeline = self.gpu.pipeline(&kernel.source, "scatter");
             let layout = pipeline.get_bind_group_layout(0);
             let pairs = (kernel.dofs / 3).pow(2);
             let mut bind_groups = Vec::new();
@@ -590,6 +897,7 @@ impl GpuTangent {
                 return;
             }
             for batch in batches() {
+                batch.readback.unmap();
                 encoder.copy_buffer_to_buffer(&batch.output, 0, &batch.readback, 0, None);
             }
             self.gpu.queue.submit([encoder.finish()]);
@@ -685,24 +993,8 @@ impl Setup<'_> {
             .max()
             .unwrap();
         let batch = (self.limit / (4 * element) as u64).clamp(1, 65_535) as usize;
-        let source = format!(
-            "const N: u32 = {N}u;\nconst Q: u32 = {Q}u;\nconst D: u32 = {dofs}u;\nconst DD: u32 = {size}u;\nconst K: u32 = {}u;\nconst SYMMETRIC: bool = {};\n{TANGENT}\n{}\n{SCATTER}",
-            size.div_ceil(64),
-            self.symmetric,
-            if self.mixed { MIXED } else { MATERIAL },
-        );
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: None,
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: None,
-            layout: None,
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let source = tangent_source(N, Q, self.symmetric, self.mixed);
+        let pipeline = self.gpu.pipeline(&source, "main");
         let layout = pipeline.get_bind_group_layout(0);
         let storage = |contents: &[u8]| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -784,7 +1076,7 @@ impl Setup<'_> {
             })
             .collect();
         Some(Kernel {
-            module,
+            source,
             pipeline,
             points: Q,
             dofs,

@@ -264,6 +264,21 @@ fn gpu_element_matrices_match_the_cpu_for_each_element_and_physics() {
     }
 }
 
+#[test]
+fn gpu_submit_after_a_submit_without_read_gives_the_cpu_matrix() {
+    if !gpu() {
+        return;
+    }
+    let mesh = single(0);
+    let displacement = deformed(&mesh.nodes, 1.0);
+    let (_, physics) = PHYSICS[0];
+    let cpu = mesh.assemble(physics, None, &displacement, None);
+    let mut gpu = mesh.device(physics, TangentDevice::GpuF32);
+    gpu.submit(false);
+    let result = mesh.assemble(physics, None, &displacement, Some(&mut gpu));
+    assert!(relative_difference(&result.matrix, &cpu.matrix) < 1e-4);
+}
+
 const HEX_TETS: [[usize; 4]; 6] = [
     [0, 1, 3, 7],
     [0, 3, 2, 7],
@@ -313,11 +328,14 @@ fn bar() -> Mesh {
     }
 }
 
-#[test]
-fn gpu_nonlinear_solve_matches_the_cpu_solve() {
-    if !gpu() {
-        return;
-    }
+struct Bar {
+    mesh: Mesh,
+    supports: Supports,
+    external: Vec<f64>,
+}
+
+/// The bar fixed at x = 0 with a load at the tip.
+fn bar_case() -> Bar {
     let mesh = bar();
     let supports = Supports {
         fixed_nodes: (0..mesh.nodes.len() as u32)
@@ -332,66 +350,235 @@ fn gpu_nonlinear_solve_matches_the_cpu_solve() {
     for &node in &tip {
         external[3 * node + 2] = -9.0 / tip.len() as f64;
     }
+    Bar {
+        mesh,
+        supports,
+        external,
+    }
+}
+
+impl Bar {
+    fn solve(
+        &self,
+        [large_rotation, large_strain, plasticity]: [bool; 3],
+        loads: &[Load],
+        device: TangentDevice,
+    ) -> NonlinearSolution {
+        crate::par::block_on(solve_nonlinear_device(
+            &self.mesh.nodes,
+            &self.mesh.tets,
+            &[],
+            &[],
+            &vec![true; self.mesh.tets.len()],
+            &[],
+            &[],
+            &vec![Lock::Free; self.mesh.nodes.len()],
+            None,
+            1.0,
+            MATERIAL,
+            None,
+            [0.0; 3],
+            &self.supports,
+            loads,
+            &self.external,
+            large_rotation,
+            large_strain,
+            plasticity,
+            &mut |_, _, _, _| false,
+            &mut |_, _, _| {},
+            device,
+        ))
+        .unwrap()
+    }
+}
+
+fn displacement_difference(actual: &NonlinearSolution, expected: &NonlinearSolution) -> f64 {
+    let (actual, expected) = (&actual.contact.displacement, &expected.contact.displacement);
+    let scale = expected
+        .iter()
+        .fold(0.0_f64, |scale, value| scale.max(value.abs()));
+    actual
+        .iter()
+        .zip(expected)
+        .map(|(actual, expected)| (actual - expected).abs())
+        .fold(0.0, f64::max)
+        / scale
+}
+
+#[test]
+fn gpu_nonlinear_solve_matches_the_cpu_solve() {
+    if !gpu() {
+        return;
+    }
+    let bar = bar_case();
     for (name, physics) in [PHYSICS[3], PHYSICS[1]] {
-        let [large_rotation, large_strain, plasticity] = physics;
-        let solve = |device| {
-            crate::par::block_on(solve_nonlinear_device(
-                &mesh.nodes,
-                &mesh.tets,
-                &[],
-                &[],
-                &vec![true; mesh.tets.len()],
-                &[],
-                &[],
-                &vec![Lock::Free; mesh.nodes.len()],
-                None,
-                1.0,
-                MATERIAL,
-                None,
-                [0.0; 3],
-                &supports,
-                &[],
-                &external,
-                large_rotation,
-                large_strain,
-                plasticity,
-                &mut |_, _, _, _| false,
-                &mut |_, _, _| {},
-                device,
-            ))
-            .unwrap()
-        };
-        let cpu = solve(TangentDevice::Cpu);
-        let scale = cpu
-            .contact
-            .displacement
-            .iter()
-            .fold(0.0_f64, |scale, value| scale.max(value.abs()));
-        for (device, solver, f32_solver) in [
-            (TangentDevice::GpuF32, false, false),
-            (TangentDevice::GpuMixed, false, false),
-            (TangentDevice::GpuF32, true, false),
-            (TangentDevice::GpuF32, true, true),
+        let cpu = bar.solve(physics, &[], TangentDevice::Cpu);
+        for (device, solver) in [
+            (TangentDevice::GpuF32, "cpu"),
+            (TangentDevice::GpuMixed, "cpu"),
+            (TangentDevice::GpuF32, "mixed"),
+            (TangentDevice::GpuF32, "f32"),
         ] {
-            crate::gpu::set_solver(solver);
-            crate::gpu::set_f32_solver(f32_solver);
-            let gpu = solve(device);
-            crate::gpu::set_solver(false);
-            crate::gpu::set_f32_solver(false);
-            let difference = (gpu.contact.displacement.iter())
-                .zip(&cpu.contact.displacement)
-                .map(|(gpu, cpu)| (gpu - cpu).abs())
-                .fold(0.0, f64::max)
-                / scale;
+            crate::gpu::select(solver).unwrap();
+            let gpu = bar.solve(physics, &[], device);
+            crate::gpu::select("cpu").unwrap();
+            let difference = displacement_difference(&gpu, &cpu);
             eprintln!(
-                "{name}, {device:?}, GPU solver {solver}, f32 solver {f32_solver}: {} and {} Newton iterations, relative difference {difference:e}",
+                "{name}, {device:?}, {solver} solver: {} and {} Newton iterations, relative difference {difference:e}",
                 gpu.iterations, cpu.iterations
             );
             assert!(gpu.iterations.abs_diff(cpu.iterations) <= 2);
             assert!(
                 difference < 1e-4,
-                "{name}, {device:?}, {solver}, {f32_solver}: {difference:e}"
+                "{name}, {device:?}, {solver}: {difference:e}"
             );
         }
     }
+}
+
+#[test]
+fn gpu_fallbacks_give_the_cpu_values_and_the_report() {
+    use crate::gpu::{self, Report, test};
+    if !gpu() {
+        return;
+    }
+    let bar = bar_case();
+    let pressure = [Load::Pressure {
+        faces: Vec::new(),
+        p: 1.0,
+    }];
+    let report = |tangent, solver, fallback| Report {
+        tangent,
+        solver,
+        fallback: Some(fallback),
+    };
+    type Case<'a> = (&'a str, usize, &'a [Load], fn(), Report);
+    let cases: [Case; 7] = [
+        (
+            "first readback fails",
+            3,
+            &[],
+            || test::fail_waits(0, 1),
+            report("f32", "mixed", gpu::RETRY_MIXED),
+        ),
+        (
+            "later readback fails",
+            3,
+            &[],
+            || test::fail_waits(20, 1),
+            report("f32", "mixed", gpu::RETRY_MIXED),
+        ),
+        (
+            "all readbacks fail",
+            3,
+            &[],
+            || test::fail_waits(0, usize::MAX),
+            report("cpu", "cpu", gpu::RETRY_CPU),
+        ),
+        (
+            "small buffer limit",
+            3,
+            &[],
+            || test::limit(1024),
+            report("cpu", "cpu", gpu::RETRY_CPU),
+        ),
+        (
+            "buckling matrix",
+            2,
+            &[],
+            || {},
+            report("f32", "mixed", gpu::BUCKLING),
+        ),
+        (
+            "pressure load",
+            3,
+            &pressure,
+            || {},
+            report("f32", "mixed", gpu::FOLLOWER),
+        ),
+        (
+            "lost device",
+            3,
+            &[],
+            test::lose,
+            report("cpu", "cpu", gpu::NO_GPU),
+        ),
+    ];
+    for (name, physics, loads, switch, expected) in cases {
+        let (_, physics) = PHYSICS[physics];
+        let cpu = bar.solve(physics, loads, TangentDevice::Cpu);
+        gpu::select("f32").unwrap();
+        switch();
+        gpu::start_report("f32");
+        let solution = bar.solve(physics, loads, TangentDevice::GpuF32);
+        gpu::select("cpu").unwrap();
+        test::fail_waits(0, 0);
+        test::limit(u64::MAX);
+        let difference = displacement_difference(&solution, &cpu);
+        eprintln!(
+            "{name}: {:?}, relative difference {difference:e}",
+            gpu::report()
+        );
+        assert_eq!(gpu::report(), expected, "{name}");
+        assert!(difference < 1e-4, "{name}: {difference:e}");
+    }
+    gpu::close();
+}
+
+#[test]
+fn gpu_linear_solve_runs_again_on_the_cpu_after_a_gpu_failure() {
+    use crate::gpu::{self, Report, test};
+    if !gpu() {
+        return;
+    }
+    let bar = bar_case();
+    let mesh = &bar.mesh;
+    let matrix = || {
+        crate::fem::assembly::assemble_mixed(
+            &mesh.nodes,
+            &mesh.tets,
+            &[],
+            &[],
+            &vec![true; mesh.tets.len()],
+            1.0,
+            [MATERIAL[0], MATERIAL[1], MATERIAL[2], MATERIAL[6]],
+            None,
+        )
+    };
+    let solve = |on_gpu| {
+        crate::par::block_on(crate::fem::contact::solve_mixed(
+            &mesh.nodes,
+            &mesh.tets,
+            &[],
+            &[],
+            &[],
+            &[],
+            &vec![Lock::Free; mesh.nodes.len()],
+            None,
+            matrix(),
+            &bar.external,
+            &bar.supports,
+            &mut |_, _, _, _| {},
+            on_gpu,
+        ))
+        .unwrap()
+        .displacement
+    };
+    let cpu = solve(false);
+    gpu::select("mixed").unwrap();
+    gpu::start_report("cpu");
+    test::fail_waits(0, 1);
+    let solution = solve(true);
+    test::fail_waits(0, 0);
+    gpu::select("cpu").unwrap();
+    gpu::close();
+    assert_eq!(
+        gpu::report(),
+        Report {
+            tangent: "cpu",
+            solver: "cpu",
+            fallback: Some(gpu::RETRY_CPU),
+        }
+    );
+    assert_eq!(solution, cpu);
 }
