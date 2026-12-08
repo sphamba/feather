@@ -132,18 +132,19 @@ A larger element size than 7.5 mm gives the same mesh, because the wall layers s
 
 ### Record
 
-| Field                                                     | Content                                                                                                                                        |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `platform`, `variant`, `commit`, `browser`, `gpu`         | The run. The browser runs also give the browser version and the WebGPU adapter                                                                 |
-| `case`, `size`, `mesh_size`, `threads`                    | The input                                                                                                                                      |
-| `dof`, `nodes`, `tets`, `prisms`, `pyramids`              | The mesh                                                                                                                                       |
-| `phases`                                                  | The `par::phase` times in s. `layer` includes `volume mesh`. In the linear case E, assembly, preconditioner, pcg and post are the linear solve |
-| `counts`                                                  | The number of calls of each phase, and `pcg iterations` (the PCG and GMRES iterations of the linear solves)                                    |
-| `mesh`, `solve`, `total`                                  | Wall times in s. `mesh` includes the STL import                                                                                                |
-| `newton`, `pcg`                                           | The number of linear solves (one for each Newton correction and each contact step) and the number of PCG iterations                            |
-| `kernels`                                                 | Native only: the PCG mat-vec, Chebyshev and vector operation times of `pcg::kernel_timing`                                                     |
-| `max_displacement`, `max_von_mises`, `max_plastic_strain` | The check values                                                                                                                               |
-| `load_fraction`, `open_faces`                             | The solved load fraction, and the lift faces that are fully open                                                                               |
+| Field                                                     | Content                                                                                                                                                                                                           |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `platform`, `variant`, `commit`, `browser`, `gpu`         | The run. The browser runs also give the browser version and the WebGPU adapter                                                                                                                                    |
+| `tangent`, `adapter`                                      | The tangent variant, and the adapter name that `initGpu` returns (empty for `cpu`)                                                                                                                                |
+| `case`, `size`, `mesh_size`, `threads`                    | The input                                                                                                                                                                                                         |
+| `dof`, `nodes`, `tets`, `prisms`, `pyramids`              | The mesh                                                                                                                                                                                                          |
+| `phases`                                                  | The `par::phase` times in s. `layer` includes `volume mesh`. In the linear case E, assembly, preconditioner, pcg and post are the linear solve. `gpu upload`, `gpu dispatch` and `gpu readback` are in `assembly` |
+| `counts`                                                  | The number of calls of each phase, and `pcg iterations` (the PCG and GMRES iterations of the linear solves)                                                                                                       |
+| `mesh`, `solve`, `total`                                  | Wall times in s. `mesh` includes the STL import                                                                                                                                                                   |
+| `newton`, `pcg`                                           | The number of linear solves (one for each Newton correction and each contact step) and the number of PCG iterations                                                                                               |
+| `kernels`                                                 | Native only: the PCG mat-vec, Chebyshev and vector operation times of `pcg::kernel_timing`                                                                                                                        |
+| `max_displacement`, `max_von_mises`, `max_plastic_strain` | The check values                                                                                                                                                                                                  |
+| `load_fraction`, `open_faces`                             | The solved load fraction, and the lift faces that are fully open                                                                                                                                                  |
 
 ### Lock
 
@@ -176,6 +177,28 @@ The matrix (default: all cases, all sizes, 1 and 8 threads, 3 runs) adds one JSO
 node scripts/bench.ts native --cases PL --sizes 20k,50k --threads 8 --runs 3 --variant simd --out perf/results/w1
 node scripts/bench.ts browser --cases PL --sizes 20k --threads 1,8 --variant simd --out perf/results/w1
 ```
+
+### GPU tangent
+
+`--tangent cpu|f32|mixed` (default `cpu`) sets the [element tangent variant](../architecture/gpu.md#variants). With `f32` or `mixed`, the variant name gets the suffix `-f32` or `-mixed`, thus the records go to `<platform>-<variant>-<tangent>.jsonl`. The linear case E has no Newton tangent and always uses the CPU, thus the GPU runs skip E.
+
+The native runner reads `FEATHER_TANGENT` and needs the features `threads,gpu`:
+
+```sh
+FEATHER_CASE=PL FEATHER_SIZE=20k FEATHER_THREADS=8 FEATHER_TANGENT=f32 \
+  flock "$FEATHER_LOCK" cargo test --release -p feather-core --features threads,gpu --test bench -- --ignored --nocapture
+```
+
+The browser runs need both packages with the `gpu` feature. The normal app build does not have it.
+
+```sh
+flock "$FEATHER_LOCK" wasm-pack build crates/core --target web --no-pack -- --features gpu
+FEATURES=gpu flock "$FEATHER_LOCK" bash scripts/build-threads.sh
+FEATHER_BENCH=1 flock "$FEATHER_LOCK" pnpm build
+node scripts/bench.ts browser --cases PL --sizes 20k --threads 8 --tangent mixed --variant gpu --out perf/results/w3
+```
+
+The worker calls `initGpu` once, then `benchRunAsync`. Without the `gpu` feature, it stops with an error.
 
 After a run that is longer than `--long-run` seconds (default 120), the next runs of the same case, size and thread count are skipped.
 

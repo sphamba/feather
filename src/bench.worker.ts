@@ -5,7 +5,9 @@ type Wasm = Pick<typeof import('@wasm'), 'benchRun'>
 
 self.addEventListener(
   'message',
-  async ({ data }: MessageEvent<{ case: string; size: string; threads: number }>) => {
+  async ({
+    data,
+  }: MessageEvent<{ case: string; size: string; threads: number; tangent: string }>) => {
     try {
       const { wasm, cores } = await loadCore<Wasm>(
         {
@@ -29,9 +31,19 @@ self.addEventListener(
       )
       if (cores !== data.threads) throw new Error(`The core loaded with ${cores} threads.`)
       const bytes = new Uint8Array(await (await fetch(cylinder)).arrayBuffer())
+      let adapter: unknown
+      let run = () => Promise.resolve(wasm.benchRun(bytes, data.case, data.size))
+      if (data.tangent !== 'cpu') {
+        const initGpu: unknown = Reflect.get(wasm, 'initGpu')
+        const benchRunAsync: unknown = Reflect.get(wasm, 'benchRunAsync')
+        if (typeof initGpu !== 'function' || typeof benchRunAsync !== 'function')
+          throw new Error('The bench build has no GPU support. Build it with the gpu feature.')
+        adapter = await initGpu()
+        run = () => benchRunAsync(bytes, data.case, data.size, data.tangent) as Promise<string>
+      }
       const started = performance.now()
-      const record = JSON.parse(wasm.benchRun(bytes, data.case, data.size))
-      postMessage({ ...record, wall: (performance.now() - started) / 1000 })
+      const record = JSON.parse(await run())
+      postMessage({ ...record, adapter, wall: (performance.now() - started) / 1000 })
     } catch (error) {
       postMessage({ error: String(error) })
     }

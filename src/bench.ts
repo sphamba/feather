@@ -30,6 +30,7 @@ worker.postMessage(
     case: params.get('case') ?? 'E',
     size: params.get('size') ?? '3.5k',
     threads: Number(params.get('threads') ?? 1),
+    tangent: params.get('tangent') ?? 'cpu',
   },
   { transfer: [] },
 )

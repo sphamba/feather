@@ -25,12 +25,17 @@ const { positionals, values } = parseArgs({
     runs: { type: 'string', default: '3' },
     'long-run': { type: 'string', default: '120' },
     variant: { type: 'string', default: 'baseline' },
+    tangent: { type: 'string', default: 'cpu' },
     out: { type: 'string', default: 'perf/results' },
     lock: { type: 'string', default: process.env.FEATHER_LOCK ?? '/tmp/feather-bench.lock' },
     chrome: { type: 'string', default: chrome },
   },
 })
 const [command, ...files] = positionals
+if (!['cpu', 'f32', 'mixed'].includes(values.tangent))
+  throw new Error('Use --tangent cpu, f32 or mixed.')
+const gpu = values.tangent !== 'cpu'
+const variant = gpu ? `${values.variant}-${values.tangent}` : values.variant
 const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root })
   .toString()
   .trim()
@@ -54,7 +59,7 @@ function runNative(output: string, kase: string, size: string, threads: string) 
       '-p',
       'feather-core',
       '--features',
-      'threads',
+      gpu ? 'threads,gpu' : 'threads',
       '--test',
       'bench',
       '--',
@@ -69,6 +74,7 @@ function runNative(output: string, kase: string, size: string, threads: string) 
         FEATHER_SIZE: size,
         FEATHER_THREADS: threads,
         FEATHER_VARIANT: values.variant,
+        FEATHER_TANGENT: values.tangent,
         FEATHER_OUT: output,
       },
     },
@@ -90,6 +96,8 @@ function runBrowser(output: string, kase: string, size: string, threads: string)
       threads,
       '--variant',
       values.variant,
+      '--tangent',
+      values.tangent,
       '--chrome',
       values.chrome,
     ],
@@ -184,7 +192,7 @@ async function browserRun(output: string, kase: string, size: string, threads: s
     const evaluate = async (expression: string) =>
       ((await send('Runtime.evaluate', { expression })) as { result?: { value?: string } }).result
         ?.value ?? ''
-    const query = new URLSearchParams({ case: kase, size, threads })
+    const query = new URLSearchParams({ case: kase, size, threads, tangent: values.tangent })
     await send('Page.navigate', {
       url: `http://127.0.0.1:${address.port}/feather/bench.html?${query}`,
     })
@@ -205,7 +213,7 @@ async function browserRun(output: string, kase: string, size: string, threads: s
     console.error(`gpu adapter ${JSON.stringify(record.gpu)}`)
     appendFileSync(
       output,
-      `${JSON.stringify({ platform: 'browser', variant: values.variant, commit, browser: version.Browser, ...record })}\n`,
+      `${JSON.stringify({ platform: 'browser', variant, commit, tangent: values.tangent, browser: version.Browser, ...record })}\n`,
     )
   } finally {
     browser.kill()
@@ -273,8 +281,12 @@ function compare(before: Record[], after: Record[]) {
 async function matrix(platform: 'native' | 'browser') {
   const directory = resolve(values.out)
   mkdirSync(directory, { recursive: true })
-  const output = join(directory, `${platform}-${values.variant}.jsonl`)
-  for (const kase of values.cases.split(','))
+  const output = join(directory, `${platform}-${variant}.jsonl`)
+  for (const kase of values.cases.split(',')) {
+    if (gpu && kase === 'E') {
+      console.error('Case E is linear and has no Newton tangent. The GPU run skips it.')
+      continue
+    }
     for (const size of values.sizes.split(','))
       for (const threads of values.threads.split(','))
         for (let run = 0; run < Number(values.runs); run++) {
@@ -286,6 +298,7 @@ async function matrix(platform: 'native' | 'browser') {
           )
           if (seconds > Number(values['long-run'])) break
         }
+  }
 }
 
 if (command === 'native' || command === 'browser') await matrix(command)
@@ -295,7 +308,7 @@ else if (command === 'compare' && files.length === 2)
   compare(readRecords(files[0]!), readRecords(files[1]!))
 else {
   console.error(`Usage:
-  node scripts/bench.ts native|browser [--cases E,PL] [--sizes 3.5k,20k] [--threads 1,8] [--runs 3] [--variant baseline] [--out perf/results]
+  node scripts/bench.ts native|browser [--cases E,PL] [--sizes 3.5k,20k] [--threads 1,8] [--runs 3] [--variant baseline] [--tangent cpu|f32|mixed] [--out perf/results]
   node scripts/bench.ts compare before.jsonl after.jsonl`)
   process.exit(1)
 }

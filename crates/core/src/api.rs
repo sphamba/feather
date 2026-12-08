@@ -1233,7 +1233,7 @@ impl Part {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn solve_with(
+    pub(crate) async fn solve_with(
         &mut self,
         material: Vec<f64>,
         gravity: Vec<f64>,

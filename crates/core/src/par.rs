@@ -101,13 +101,9 @@ pub fn count(name: &'static str, n: u64) {
 
 /// Adds the wall time of the future `f` to the named phase of the calling thread.
 pub async fn phase_async<T>(name: &'static str, f: impl Future<Output = T>) -> T {
-    #[cfg(not(target_arch = "wasm32"))]
-    let started = std::time::Instant::now();
+    let started = now();
     let result = f.await;
-    #[cfg(not(target_arch = "wasm32"))]
-    record(name, started.elapsed());
-    #[cfg(target_arch = "wasm32")]
-    let _ = name;
+    record(name, now().saturating_sub(started));
     result
 }
 

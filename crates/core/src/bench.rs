@@ -4,6 +4,7 @@
 use wasm_bindgen::prelude::*;
 
 use crate::api::load_stl;
+use crate::fem::nonlinear::TangentDevice;
 use crate::par::{now, take_counts, take_phases, threads};
 
 /// Name, large rotation and strain, plasticity, contact.
@@ -58,6 +59,31 @@ fn object(entries: impl IntoIterator<Item = (String, String)>) -> String {
 /// one JSON record. The runner adds the variant, the commit and the platform.
 #[wasm_bindgen(js_name = benchRun)]
 pub fn run(stl: &[u8], case: &str, size: &str) -> Result<String, JsError> {
+    crate::par::block_on(run_with(stl, case, size, TangentDevice::Cpu))
+}
+
+/// `run` with the element tangents on `tangent`: "cpu", "f32" or "mixed". The GPU variants need
+/// `initGpu` in the same thread first.
+#[cfg(feature = "gpu")]
+#[wasm_bindgen(js_name = benchRunAsync)]
+pub async fn run_async(
+    stl: Vec<u8>,
+    case: String,
+    size: String,
+    tangent: String,
+) -> Result<String, JsError> {
+    let tangent = tangent
+        .parse()
+        .map_err(|error: String| JsError::new(&error))?;
+    run_with(&stl, &case, &size, tangent).await
+}
+
+async fn run_with(
+    stl: &[u8],
+    case: &str,
+    size: &str,
+    tangent: TangentDevice,
+) -> Result<String, JsError> {
     let physics = CASES.iter().find(|(name, ..)| *name == case);
     if physics.is_none() && case != "M" {
         return Err(JsError::new("Unknown case."));
@@ -75,9 +101,9 @@ pub fn run(stl: &[u8], case: &str, size: &str) -> Result<String, JsError> {
     part.set_mesh_size(mesh_size)?;
     let mesh = part.mesh(Some(WALL), Some(INFILL), None, None, None, None)?;
     let meshed = now();
-    let solution = physics
-        .map(|&(_, large, plastic, contact)| {
-            part.solve(
+    let solution = match physics {
+        Some(&(_, large, plastic, contact)) => Some(
+            part.solve_with(
                 MATERIAL.to_vec(),
                 vec![0.0; 3],
                 1.0,
@@ -101,9 +127,12 @@ pub fn run(stl: &[u8], case: &str, size: &str) -> Result<String, JsError> {
                 None,
                 None,
                 None,
+                tangent,
             )
-        })
-        .transpose()?;
+            .await?,
+        ),
+        None => None,
+    };
     let finished = now();
     let phases = take_phases();
     let counts = take_counts();

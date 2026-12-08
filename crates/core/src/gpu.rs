@@ -38,6 +38,12 @@ thread_local! {
     static GPU: RefCell<Option<Rc<Gpu>>> = const { RefCell::new(None) };
 }
 
+/// Closes the GPU of the calling thread. A native thread that ends with an open device can stop
+/// the exit of the process.
+pub fn close() {
+    GPU.set(None);
+}
+
 /// Opens the high-performance adapter with the default limits and returns its name.
 pub async fn init() -> Result<String, String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {

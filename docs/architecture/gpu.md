@@ -45,7 +45,9 @@ Data flow:
 
 In the `f32` variant, the CPU computes the internal force while the GPU computes the tangents. A large mesh uses more than one dispatch, so that no buffer is larger than the default `maxStorageBufferBindingSize` (128 MiB). The kernels use no subgroups and no f16.
 
-`par::phase` records the phases `gpu upload`, `gpu dispatch` and `gpu readback` in the native build.
+`par::phase` records the phases `gpu upload`, `gpu dispatch` and `gpu readback`, also in Wasm. `gpu readback` is the wall time until the mapped data is available, thus it includes the wait for the GPU. The three phases are in the `assembly` phase. The [benchmark harness](../development/benchmarks.md#gpu-tangent) has the option `--tangent`.
+
+A native thread that opens the device must call `gpu::close()` before it ends. An open device in a thread-local can stop the exit of the process.
 
 ## Tests
 
