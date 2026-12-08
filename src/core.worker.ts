@@ -52,7 +52,14 @@ type Request = (
   | ({ type: 'refine'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
+  | { type: 'initGpu' }
 ) & { id: number }
+
+type SolveOutput = {
+  takePart(): Part | undefined
+  takeSolution(): Solution
+  free(): void
+}
 
 function toSolution(solution: Solution): SolutionData {
   const plastic = solution as PlasticSolution
@@ -173,41 +180,57 @@ async function handle(request: Request) {
         },
         { transfer: [] },
       )
-      return {
-        solution: toSolution(
-          Reflect.apply(currentPart.solve, currentPart, [
-            request.material,
-            request.gravity,
-            request.scale,
-            request.fixedFaces,
-            request.fixedEdges,
-            request.fixedVertices,
-            request.restsOnFaces,
-            request.liftFaces,
-            request.loadIds,
-            request.loadOffsets,
-            request.loadValues,
-            (stage: string, iteration: number, residual: number, p: number) => {
-              self.postMessage(
-                { id: request.id, progress: { stage, iteration, residual, p } },
-                { transfer: [] },
-              )
-              if (sharedStop) return Atomics.load(sharedStop, 0) !== 0
-            },
-            request.wallThickness,
-            request.infill,
-            request.largeRotation ?? false,
-            request.largeStrain ?? false,
-            request.plasticity ?? false,
-            request.fixedPoints,
-            request.fixedRadii,
-            request.restPoints,
-            request.liftPoints,
-            request.layered,
-            request.contacts,
-          ]),
-        ),
+      const args = [
+        request.material,
+        request.gravity,
+        request.scale,
+        request.fixedFaces,
+        request.fixedEdges,
+        request.fixedVertices,
+        request.restsOnFaces,
+        request.liftFaces,
+        request.loadIds,
+        request.loadOffsets,
+        request.loadValues,
+        (stage: string, iteration: number, residual: number, p: number) => {
+          self.postMessage(
+            { id: request.id, progress: { stage, iteration, residual, p } },
+            { transfer: [] },
+          )
+          if (sharedStop) return Atomics.load(sharedStop, 0) !== 0
+        },
+        request.wallThickness,
+        request.infill,
+        request.largeRotation ?? false,
+        request.largeStrain ?? false,
+        request.plasticity ?? false,
+        request.fixedPoints,
+        request.fixedRadii,
+        request.restPoints,
+        request.liftPoints,
+        request.layered,
+        request.contacts,
+      ]
+      if (!request.tangent || request.tangent === 'cpu')
+        return { solution: toSolution(Reflect.apply(currentPart.solve, currentPart, args)) }
+      const solveAsync: unknown = Reflect.get(currentPart, 'solveAsync')
+      if (typeof solveAsync !== 'function') throw new Error('This build has no GPU support.')
+      const part = currentPart
+      currentPart = undefined
+      const output: SolveOutput = await Reflect.apply(solveAsync, part, [...args, request.tangent])
+      try {
+        const returned = output.takePart()
+        if (currentPart) returned?.free()
+        else currentPart = returned
+        return { solution: toSolution(output.takeSolution()) }
+      } finally {
+        output.free()
       }
+    }
+    if (request.type === 'initGpu') {
+      const initGpu: unknown = Reflect.get(wasm, 'initGpu')
+      if (typeof initGpu !== 'function') throw new Error('This build has no GPU support.')
+      return { gpu: String(await initGpu()) }
     }
     const part = wasm.load_stl(request.bytes)
     try {

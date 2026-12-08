@@ -28,6 +28,38 @@ use crate::par::{
 };
 use crate::solver::{log_progress, pcg, pmg::Multigrid};
 
+#[cfg(feature = "gpu")]
+use crate::gpu::GpuTangent;
+#[cfg(not(feature = "gpu"))]
+enum GpuTangent {}
+
+/// Where the element tangents of the nonlinear assembly run. The internal force, the residual
+/// and the plastic state stay in f64 on the CPU.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TangentDevice {
+    #[default]
+    Cpu,
+    /// The GPU computes the material tangent and the element matrix in f32.
+    GpuF32,
+    /// The CPU computes the material tangent in f64. The GPU computes the element matrix in f32.
+    GpuMixed,
+}
+
+impl std::str::FromStr for TangentDevice {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, String> {
+        match name {
+            "cpu" => Ok(Self::Cpu),
+            "f32" => Ok(Self::GpuF32),
+            "mixed" => Ok(Self::GpuMixed),
+            _ => Err(format!(
+                "The tangent device {name} is unknown. Use cpu, f32 or mixed."
+            )),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NonlinearError {
     InvalidReference { point: usize },
@@ -64,9 +96,55 @@ pub struct NonlinearQuadratureState {
     pub equivalent_plastic_strain: f64,
 }
 
-pub struct SolidNonlinear<const Q: usize, const D: usize> {
+/// The tangent output of one element: the f64 element matrix, nothing, or the f32 material
+/// tangent of each quadrature point for the GPU.
+pub trait ElementTangent<const Q: usize, const D: usize> {
+    fn new() -> Self;
+    fn point(&mut self, point: usize, factor: f64, b: &[[f64; D]; 6], c: &[[f64; 6]; 6]);
+    fn geometric(&mut self, f: impl FnOnce() -> [[f64; D]; D]);
+}
+
+impl<const Q: usize, const D: usize> ElementTangent<Q, D> for [[f64; D]; D] {
+    fn new() -> Self {
+        [[0.0; D]; D]
+    }
+
+    fn point(&mut self, _: usize, factor: f64, b: &[[f64; D]; 6], c: &[[f64; 6]; 6]) {
+        add_btcb(self, b, c, factor);
+    }
+
+    fn geometric(&mut self, f: impl FnOnce() -> [[f64; D]; D]) {
+        for (values, geometric) in self.iter_mut().zip(f()) {
+            for (value, geometric) in values.iter_mut().zip(geometric) {
+                *value += geometric;
+            }
+        }
+    }
+}
+
+impl<const Q: usize, const D: usize> ElementTangent<Q, D> for () {
+    fn new() -> Self {}
+
+    fn point(&mut self, _: usize, _: f64, _: &[[f64; D]; 6], _: &[[f64; 6]; 6]) {}
+
+    fn geometric(&mut self, _: impl FnOnce() -> [[f64; D]; D]) {}
+}
+
+impl<const Q: usize, const D: usize> ElementTangent<Q, D> for [[[f32; 6]; 6]; Q] {
+    fn new() -> Self {
+        [[[0.0; 6]; 6]; Q]
+    }
+
+    fn point(&mut self, point: usize, _: f64, _: &[[f64; D]; 6], c: &[[f64; 6]; 6]) {
+        self[point] = c.map(|row| row.map(|value| value as f32));
+    }
+
+    fn geometric(&mut self, _: impl FnOnce() -> [[f64; D]; D]) {}
+}
+
+pub struct SolidNonlinear<const Q: usize, const D: usize, T = [[f64; D]; D]> {
     pub internal_force: [f64; D],
-    pub tangent: [[f64; D]; D],
+    pub tangent: T,
     pub quadrature: [NonlinearQuadratureState; Q],
     pub history: [MaterialHistory; Q],
     pub max_principal_strain: f64,
@@ -176,18 +254,19 @@ fn green_strain(deformation: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
 const IDENTITY_3: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 #[derive(Clone, Copy)]
+#[allow(clippy::large_enum_variant)]
 enum SolidLaw<'a> {
-    Elastic(&'a [[f64; 6]; 6]),
+    Elastic([[f64; 6]; 6]),
     NeoHookean(NeoHookean),
     Plastic(ElastoPlastic, PlasticKinematics, &'a [MaterialHistory]),
 }
 
-type Gradients<const N: usize> = fn(&[Point; N], [f64; 3]) -> ([[f64; 3]; N], f64);
+pub(crate) type Gradients<const N: usize> = fn(&[Point; N], [f64; 3]) -> ([[f64; 3]; N], f64);
 type Geometric<const N: usize, const Q: usize, const D: usize> =
     fn(&[Point; N], &[[f64; 6]; Q]) -> [[f64; D]; D];
 
 #[allow(clippy::too_many_arguments)]
-fn solid_nonlinear<const N: usize, const Q: usize, const D: usize>(
+fn solid_nonlinear<const N: usize, const Q: usize, const D: usize, T: ElementTangent<Q, D>>(
     reference: &[Point; N],
     displacement: &[f64; D],
     law: SolidLaw<'_>,
@@ -195,9 +274,9 @@ fn solid_nonlinear<const N: usize, const Q: usize, const D: usize>(
     weights: &[f64; Q],
     gradients: Gradients<N>,
     geometric: Geometric<N, Q, D>,
-) -> Result<SolidNonlinear<Q, D>, NonlinearError> {
+) -> Result<SolidNonlinear<Q, D, T>, NonlinearError> {
     let mut internal_force = [0.0; D];
-    let mut tangent = [[0.0; D]; D];
+    let mut tangent = T::new();
     let mut quadrature = [NonlinearQuadratureState {
         deformation_gradient: [[0.0; 3]; 3],
         second_piola: [[0.0; 3]; 3],
@@ -249,7 +328,7 @@ fn solid_nonlinear<const N: usize, const Q: usize, const D: usize>(
                 let stress_tensor = stress_tensor(stress);
                 (
                     stress_tensor,
-                    *d,
+                    d,
                     cauchy_stress(deformation, stress_tensor, determinant),
                     0.0,
                 )
@@ -281,10 +360,10 @@ fn solid_nonlinear<const N: usize, const Q: usize, const D: usize>(
         let stress = tensor_voigt(stress_tensor);
         let b = nonlinear_b::<D>(if small { IDENTITY_3 } else { deformation }, &gradients);
         let factor = det_j * weight;
-        for row in 0..D {
-            internal_force[row] += factor * (0..6).map(|i| b[i][row] * stress[i]).sum::<f64>();
+        for (row, force) in internal_force.iter_mut().enumerate() {
+            *force += factor * (0..6).map(|i| b[i][row] * stress[i]).sum::<f64>();
         }
-        add_btcb(&mut tangent, &b, &response_tangent, factor);
+        tangent.point(point, factor, &b, &response_tangent);
         second_piola[point] = stress;
         quadrature[point] = NonlinearQuadratureState {
             deformation_gradient: deformation,
@@ -296,12 +375,7 @@ fn solid_nonlinear<const N: usize, const Q: usize, const D: usize>(
     }
 
     if !small {
-        let geometric = geometric(reference, &second_piola);
-        for row in 0..D {
-            for column in 0..D {
-                tangent[row][column] += geometric[row][column];
-            }
-        }
+        tangent.geometric(|| geometric(reference, &second_piola));
     }
     Ok(SolidNonlinear {
         internal_force,
@@ -320,7 +394,7 @@ pub fn tet10_nonlinear(
     solid_nonlinear(
         reference,
         displacement,
-        SolidLaw::Elastic(d),
+        SolidLaw::Elastic(*d),
         &TET10_POINTS,
         &TET10_WEIGHTS,
         tet10_gradients,
@@ -370,7 +444,7 @@ pub fn penta15_nonlinear(
     solid_nonlinear(
         reference,
         displacement,
-        SolidLaw::Elastic(d),
+        SolidLaw::Elastic(*d),
         &PENTA15_POINTS,
         &PENTA15_WEIGHTS,
         penta15_gradients,
@@ -420,7 +494,7 @@ pub fn pyra13_nonlinear(
     solid_nonlinear(
         reference,
         displacement,
-        SolidLaw::Elastic(d),
+        SolidLaw::Elastic(*d),
         &PYRA13_POINTS,
         &PYRA13_WEIGHTS,
         pyra13_gradients,
@@ -520,10 +594,40 @@ fn plastic_laws(material: [f64; 7], infill: f64) -> (ElastoPlastic, ElastoPlasti
     )
 }
 
-fn scatter_solid<const N: usize, const Q: usize, const D: usize>(
+#[cfg(feature = "gpu")]
+fn gpu_params(
+    material: [f64; 7],
+    infill: f64,
+    layered: Option<Layered>,
+    large_rotation: bool,
+    large_strain: bool,
+    plasticity: bool,
+) -> [f32; 81] {
+    let kind = match (plasticity, large_strain, large_rotation) {
+        (false, false, _) => 0.0,
+        (false, true, _) => 1.0,
+        (true, false, false) => 2.0,
+        (true, false, true) => 3.0,
+        (true, true, _) => 4.0,
+    };
+    let (core, raw) = plastic_laws(material, infill);
+    let mut params = vec![kind];
+    params.extend(part_d(material[0], material[1], layered).as_flattened());
+    params.extend(
+        core_material(material[0], material[1], infill, material[6], layered).as_flattened(),
+    );
+    for law in [raw, core] {
+        params.extend([law.young, law.poisson, law.yield_stress, law.hardening]);
+    }
+    std::array::from_fn(|index| params[index] as f32)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scatter_solid<const N: usize, const Q: usize, const D: usize, T: Sync>(
     cells: &[[u32; N]],
     colors: &[Vec<u32>],
-    elements: &[SolidNonlinear<Q, D>],
+    elements: &[SolidNonlinear<Q, D, T>],
+    tangent: impl Fn(usize, usize, usize) -> f64 + Sync,
     row_offsets: &[usize],
     columns: &[usize],
     matrix_values: ColoredPtr<[[f64; 3]; 3]>,
@@ -551,9 +655,9 @@ fn scatter_solid<const N: usize, const Q: usize, const D: usize>(
                 let column = column as usize;
                 let offset = start + columns[start..end].binary_search(&column).unwrap();
                 let block = unsafe { &mut *matrix_values.add(offset) };
-                for i in 0..3 {
-                    for j in 0..3 {
-                        block[i][j] += element.tangent[3 * local_row + i][3 * local_column + j];
+                for (i, block_row) in block.iter_mut().enumerate() {
+                    for (j, value) in block_row.iter_mut().enumerate() {
+                        *value += tangent(index, 3 * local_row + i, 3 * local_column + j);
                     }
                 }
             }
@@ -563,6 +667,212 @@ fn scatter_solid<const N: usize, const Q: usize, const D: usize>(
 
 const ELEMENT_CHUNK: usize = 8;
 
+type Matrices = Solids<[[f64; 30]; 30], [[f64; 45]; 45], [[f64; 39]; 39]>;
+#[cfg(feature = "gpu")]
+type MaterialTangents = Solids<[[[f32; 6]; 6]; 4], [[[f32; 6]; 6]; 9], [[[f32; 6]; 6]; 36]>;
+
+type Laws<'l, 'a> = [&'l (dyn Fn(usize) -> SolidLaw<'a> + Sync); 3];
+
+#[allow(clippy::too_many_arguments)]
+fn solid_elements<'a, const N: usize, const Q: usize, const D: usize, T>(
+    nodes: &[Point],
+    displacement: &[f64],
+    cells: &[[u32; N]],
+    law: &(dyn Fn(usize) -> SolidLaw<'a> + Sync),
+    points: &[[f64; 3]; Q],
+    weights: &[f64; Q],
+    gradients: Gradients<N>,
+    geometric: Geometric<N, Q, D>,
+) -> Result<Vec<SolidNonlinear<Q, D, T>>, String>
+where
+    T: ElementTangent<Q, D> + Send + Sync,
+{
+    let elements: Vec<_> = (0..cells.len()).map(|_| OnceLock::new()).collect();
+    for_chunks(cells.len(), ELEMENT_CHUNK, |range| {
+        for index in range {
+            let cell = &cells[index];
+            let reference = cell.map(|node| nodes[node as usize]);
+            let local: [f64; D] =
+                std::array::from_fn(|i| displacement[3 * cell[i / 3] as usize + i % 3]);
+            let element = solid_nonlinear(
+                &reference,
+                &local,
+                law(index),
+                points,
+                weights,
+                gradients,
+                geometric,
+            )
+            .map_err(|error| error.to_string());
+            assert!(elements[index].set(element).is_ok());
+        }
+    });
+    elements
+        .into_iter()
+        .map(|element| element.into_inner().unwrap())
+        .collect()
+}
+
+struct Solids<T4, T9, T36> {
+    tets: Vec<SolidNonlinear<4, 30, T4>>,
+    prisms: Vec<SolidNonlinear<9, 45, T9>>,
+    pyramids: Vec<SolidNonlinear<36, 39, T36>>,
+}
+
+impl<T4, T9, T36> Solids<T4, T9, T36> {
+    fn store(self, assembly: &mut NonlinearAssembly) {
+        let strains = (self.tets.iter().map(|element| element.max_principal_strain))
+            .chain(
+                self.prisms
+                    .iter()
+                    .map(|element| element.max_principal_strain),
+            )
+            .chain(
+                self.pyramids
+                    .iter()
+                    .map(|element| element.max_principal_strain),
+            );
+        for strain in strains {
+            assembly.max_strain = assembly.max_strain.max(strain.abs());
+        }
+        assembly.tet_quadrature = self.tets.iter().map(|element| element.quadrature).collect();
+        assembly.prism_quadrature = self
+            .prisms
+            .iter()
+            .map(|element| element.quadrature)
+            .collect();
+        assembly.pyramid_quadrature = (self.pyramids.iter())
+            .map(|element| element.quadrature)
+            .collect();
+        assembly.tet_history = self.tets.iter().map(|element| element.history).collect();
+        assembly.prism_history = self.prisms.iter().map(|element| element.history).collect();
+        assembly.pyramid_history = self
+            .pyramids
+            .iter()
+            .map(|element| element.history)
+            .collect();
+    }
+}
+
+struct Cells<'m> {
+    nodes: &'m [Point],
+    tets: &'m [[u32; 10]],
+    prisms: &'m [[u32; 15]],
+    pyramids: &'m [[u32; 13]],
+}
+
+impl Cells<'_> {
+    fn solids<T4, T9, T36>(
+        &self,
+        displacement: &[f64],
+        laws: Laws<'_, '_>,
+    ) -> Result<Solids<T4, T9, T36>, String>
+    where
+        T4: ElementTangent<4, 30> + Send + Sync,
+        T9: ElementTangent<9, 45> + Send + Sync,
+        T36: ElementTangent<36, 39> + Send + Sync,
+    {
+        Ok(Solids {
+            tets: solid_elements(
+                self.nodes,
+                displacement,
+                self.tets,
+                laws[0],
+                &TET10_POINTS,
+                &TET10_WEIGHTS,
+                tet10_gradients,
+                tet10_geometric_stiffness,
+            )?,
+            prisms: solid_elements(
+                self.nodes,
+                displacement,
+                self.prisms,
+                laws[1],
+                &PENTA15_POINTS,
+                &PENTA15_WEIGHTS,
+                penta15_gradients,
+                penta15_geometric_stiffness,
+            )?,
+            pyramids: solid_elements(
+                self.nodes,
+                displacement,
+                self.pyramids,
+                laws[2],
+                &PYRA13_POINTS,
+                &PYRA13_WEIGHTS,
+                pyra13_gradients,
+                pyra13_geometric_stiffness,
+            )?,
+        })
+    }
+
+    #[cfg(feature = "gpu")]
+    fn scatter_gpu<T4: Sync, T9: Sync, T36: Sync>(
+        &self,
+        solids: Solids<T4, T9, T36>,
+        pattern: &Pattern,
+        assembly: &mut NonlinearAssembly,
+        gpu: &GpuTangent,
+    ) {
+        let tangent = [0, 1, 2].map(|kernel| gpu.tangent(kernel));
+        self.scatter(
+            &solids,
+            pattern,
+            assembly,
+            |index, row, column| f64::from(tangent[0][900 * index + 30 * row + column]),
+            |index, row, column| f64::from(tangent[1][2025 * index + 45 * row + column]),
+            |index, row, column| f64::from(tangent[2][1521 * index + 39 * row + column]),
+        );
+        solids.store(assembly);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scatter<T4: Sync, T9: Sync, T36: Sync>(
+        &self,
+        solids: &Solids<T4, T9, T36>,
+        pattern: &Pattern,
+        assembly: &mut NonlinearAssembly,
+        tet: impl Fn(usize, usize, usize) -> f64 + Sync,
+        prism: impl Fn(usize, usize, usize) -> f64 + Sync,
+        pyramid: impl Fn(usize, usize, usize) -> f64 + Sync,
+    ) {
+        let row_offsets = &assembly.matrix.row_offsets;
+        let columns = &assembly.matrix.columns;
+        let matrix_values = ColoredPtr::from_slice(&mut assembly.matrix.values);
+        let internal_force = ColoredPtr::from_slice(&mut assembly.internal_force);
+        scatter_solid(
+            self.tets,
+            &pattern.colors[0],
+            &solids.tets,
+            tet,
+            row_offsets,
+            columns,
+            matrix_values,
+            internal_force,
+        );
+        scatter_solid(
+            self.prisms,
+            &pattern.colors[1],
+            &solids.prisms,
+            prism,
+            row_offsets,
+            columns,
+            matrix_values,
+            internal_force,
+        );
+        scatter_solid(
+            self.pyramids,
+            &pattern.colors[2],
+            &solids.pyramids,
+            pyramid,
+            row_offsets,
+            columns,
+            matrix_values,
+            internal_force,
+        );
+    }
+}
+
 /// The matrix pattern and element colors of one mesh.
 struct Pattern {
     matrix: BsrMatrix,
@@ -570,7 +880,7 @@ struct Pattern {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn assemble_nonlinear(
+async fn assemble_nonlinear<'a>(
     nodes: &[Point],
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
@@ -584,18 +894,19 @@ fn assemble_nonlinear(
     large_rotation: bool,
     large_strain: bool,
     plasticity: bool,
-    committed_tet: &[[MaterialHistory; 4]],
-    committed_prism: &[[MaterialHistory; 9]],
-    committed_pyramid: &[[MaterialHistory; 36]],
+    committed_tet: &'a [[MaterialHistory; 4]],
+    committed_prism: &'a [[MaterialHistory; 9]],
+    committed_pyramid: &'a [[MaterialHistory; 36]],
     loads: &[Load],
     load_fraction: f64,
     displacement: &[f64],
     pattern: &Pattern,
+    gpu: Option<&mut GpuTangent>,
 ) -> Result<NonlinearAssembly, String> {
     assert_eq!(raw_tets.len(), tets.len());
     let current = deformed_nodes(nodes, displacement);
     let core = core_material(material[0], material[1], infill, material[6], layered);
-    let raw = part_d(material[0], material[1], layered);
+    let raw_d = part_d(material[0], material[1], layered);
     let core_law = NeoHookean {
         young: core_modulus(material[0], infill, material[6]),
         poisson: material[1],
@@ -629,164 +940,64 @@ fn assemble_nonlinear(
         pyramid_history: Vec::new(),
         max_strain: 0.0,
     };
-    let tet_elements: Vec<_> = (0..tets.len()).map(|_| OnceLock::new()).collect();
-    for_chunks(tets.len(), ELEMENT_CHUNK, |range| {
-        for index in range {
-            let tet = &tets[index];
-            let reference = tet.map(|node| nodes[node as usize]);
-            let local: [f64; 30] =
-                std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
-            let element = if plasticity {
-                tet10_plastic(
-                    &reference,
-                    &local,
-                    if raw_tets[index] {
-                        raw_plastic
-                    } else {
-                        core_plastic
-                    },
-                    kinematics,
-                    committed_tet[index],
-                )
-            } else if large_strain {
-                tet10_large_strain(
-                    &reference,
-                    &local,
-                    if raw_tets[index] { raw_law } else { core_law },
-                )
-            } else {
-                tet10_nonlinear(
-                    &reference,
-                    &local,
-                    if raw_tets[index] { &raw } else { &core },
-                )
-            }
-            .map_err(|error| error.to_string());
-            assert!(tet_elements[index].set(element).is_ok());
+    let law = |raw: bool, committed: &'a [MaterialHistory]| {
+        if plasticity {
+            SolidLaw::Plastic(
+                if raw { raw_plastic } else { core_plastic },
+                kinematics,
+                committed,
+            )
+        } else if large_strain {
+            SolidLaw::NeoHookean(if raw { raw_law } else { core_law })
+        } else {
+            SolidLaw::Elastic(if raw { raw_d } else { core })
         }
-    });
-    let tet_elements = tet_elements
-        .into_iter()
-        .map(|element| element.into_inner().unwrap())
-        .collect::<Result<Vec<Tet10Nonlinear>, String>>()?;
-    let prism_elements: Vec<_> = (0..prisms.len()).map(|_| OnceLock::new()).collect();
-    for_chunks(prisms.len(), ELEMENT_CHUNK, |range| {
-        for index in range {
-            let prism = &prisms[index];
-            let reference = prism.map(|node| nodes[node as usize]);
-            let local: [f64; 45] =
-                std::array::from_fn(|i| displacement[3 * prism[i / 3] as usize + i % 3]);
-            let element = if plasticity {
-                penta15_plastic(
-                    &reference,
-                    &local,
-                    raw_plastic,
-                    kinematics,
-                    committed_prism[index],
-                )
-            } else if large_strain {
-                penta15_large_strain(&reference, &local, raw_law)
-            } else {
-                penta15_nonlinear(&reference, &local, &raw)
-            }
-            .map_err(|error| error.to_string());
-            assert!(prism_elements[index].set(element).is_ok());
-        }
-    });
-    let prism_elements = prism_elements
-        .into_iter()
-        .map(|element| element.into_inner().unwrap())
-        .collect::<Result<Vec<Penta15Nonlinear>, String>>()?;
-    let pyramid_elements: Vec<_> = (0..pyramids.len()).map(|_| OnceLock::new()).collect();
-    for_chunks(pyramids.len(), ELEMENT_CHUNK, |range| {
-        for index in range {
-            let pyramid = &pyramids[index];
-            let reference = pyramid.map(|node| nodes[node as usize]);
-            let local: [f64; 39] =
-                std::array::from_fn(|i| displacement[3 * pyramid[i / 3] as usize + i % 3]);
-            let element = if plasticity {
-                pyra13_plastic(
-                    &reference,
-                    &local,
-                    raw_plastic,
-                    kinematics,
-                    committed_pyramid[index],
-                )
-            } else if large_strain {
-                pyra13_large_strain(&reference, &local, raw_law)
-            } else {
-                pyra13_nonlinear(&reference, &local, &raw)
-            }
-            .map_err(|error| error.to_string());
-            assert!(pyramid_elements[index].set(element).is_ok());
-        }
-    });
-    let pyramid_elements = pyramid_elements
-        .into_iter()
-        .map(|element| element.into_inner().unwrap())
-        .collect::<Result<Vec<Pyra13Nonlinear>, String>>()?;
-
-    let row_offsets = &assembly.matrix.row_offsets;
-    let columns = &assembly.matrix.columns;
-    let matrix_values = ColoredPtr::from_slice(&mut assembly.matrix.values);
-    let internal_force = ColoredPtr::from_slice(&mut assembly.internal_force);
-    scatter_solid(
+    };
+    let laws: Laws<'_, 'a> = [
+        &|index| law(raw_tets[index], &committed_tet[index]),
+        &|index| law(true, &committed_prism[index]),
+        &|index| law(true, &committed_pyramid[index]),
+    ];
+    let cells = Cells {
+        nodes,
         tets,
-        &pattern.colors[0],
-        &tet_elements,
-        row_offsets,
-        columns,
-        matrix_values,
-        internal_force,
-    );
-    scatter_solid(
         prisms,
-        &pattern.colors[1],
-        &prism_elements,
-        row_offsets,
-        columns,
-        matrix_values,
-        internal_force,
-    );
-    scatter_solid(
         pyramids,
-        &pattern.colors[2],
-        &pyramid_elements,
-        row_offsets,
-        columns,
-        matrix_values,
-        internal_force,
-    );
-    for element in &tet_elements {
-        assembly.max_strain = assembly.max_strain.max(element.max_principal_strain.abs());
+    };
+    match gpu {
+        None => {
+            let solids: Matrices = cells.solids(displacement, laws)?;
+            cells.scatter(
+                &solids,
+                pattern,
+                &mut assembly,
+                |index, row, column| solids.tets[index].tangent[row][column],
+                |index, row, column| solids.prisms[index].tangent[row][column],
+                |index, row, column| solids.pyramids[index].tangent[row][column],
+            );
+            solids.store(&mut assembly);
+        }
+        #[cfg(feature = "gpu")]
+        Some(gpu) => {
+            if gpu.mixed() {
+                let solids: MaterialTangents = cells.solids(displacement, laws)?;
+                gpu.upload_points(0, &solids.tets);
+                gpu.upload_points(1, &solids.prisms);
+                gpu.upload_points(2, &solids.pyramids);
+                gpu.submit();
+                gpu.read().await?;
+                cells.scatter_gpu(solids, pattern, &mut assembly, gpu);
+            } else {
+                gpu.upload_displacement(displacement);
+                gpu.submit();
+                let solids = cells.solids::<(), (), ()>(displacement, laws);
+                gpu.read().await?;
+                cells.scatter_gpu(solids?, pattern, &mut assembly, gpu);
+            }
+        }
+        #[cfg(not(feature = "gpu"))]
+        Some(gpu) => match *gpu {},
     }
-    for element in &prism_elements {
-        assembly.max_strain = assembly.max_strain.max(element.max_principal_strain.abs());
-    }
-    for element in &pyramid_elements {
-        assembly.max_strain = assembly.max_strain.max(element.max_principal_strain.abs());
-    }
-    assembly.tet_quadrature = tet_elements
-        .iter()
-        .map(|element| element.quadrature)
-        .collect();
-    assembly.prism_quadrature = prism_elements
-        .iter()
-        .map(|element| element.quadrature)
-        .collect();
-    assembly.pyramid_quadrature = pyramid_elements
-        .iter()
-        .map(|element| element.quadrature)
-        .collect();
-    assembly.tet_history = tet_elements.iter().map(|element| element.history).collect();
-    assembly.prism_history = prism_elements
-        .iter()
-        .map(|element| element.history)
-        .collect();
-    assembly.pyramid_history = pyramid_elements
-        .iter()
-        .map(|element| element.history)
-        .collect();
     for load in loads {
         if !large_rotation && !large_strain {
             break;
@@ -968,6 +1179,59 @@ pub fn solve_nonlinear_external(
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
     on_step: &mut dyn FnMut(f64, &[f64], usize),
 ) -> Result<NonlinearSolution, String> {
+    crate::par::block_on(solve_nonlinear_device(
+        nodes,
+        tets,
+        prisms,
+        pyramids,
+        raw_tets,
+        faces,
+        face_ids,
+        locks,
+        geometry,
+        infill,
+        material,
+        layered,
+        gravity,
+        supports,
+        loads,
+        external,
+        large_rotation,
+        large_strain,
+        plasticity,
+        progress,
+        on_step,
+        TangentDevice::Cpu,
+    ))
+}
+
+/// `solve_nonlinear_external` with the element tangents on `tangent`. With a GPU device, call
+/// [`crate::gpu::init`] on the same thread first. In the browser, await the result.
+#[allow(clippy::too_many_arguments)]
+pub async fn solve_nonlinear_device(
+    nodes: &[Point],
+    tets: &[[u32; 10]],
+    prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
+    raw_tets: &[bool],
+    faces: &[[u32; 6]],
+    face_ids: &[u32],
+    locks: &[Lock],
+    geometry: Option<&Geometry>,
+    infill: f64,
+    material: [f64; 7],
+    layered: Option<Layered>,
+    gravity: [f64; 3],
+    supports: &Supports,
+    loads: &[Load],
+    external: &[f64],
+    large_rotation: bool,
+    large_strain: bool,
+    plasticity: bool,
+    progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
+    on_step: &mut dyn FnMut(f64, &[f64], usize),
+    tangent: TangentDevice,
+) -> Result<NonlinearSolution, String> {
     let (supports, support_faces, support_face_ids) =
         resolve(nodes, faces, face_ids, locks, geometry, supports);
     let supports = &supports;
@@ -978,6 +1242,32 @@ pub fn solve_nonlinear_external(
             color_elements(prisms),
             color_elements(pyramids),
         ],
+    };
+    #[cfg(feature = "gpu")]
+    let mut gpu = match tangent {
+        TangentDevice::Cpu => None,
+        device => Some(GpuTangent::new(
+            nodes,
+            tets,
+            prisms,
+            pyramids,
+            raw_tets,
+            &gpu_params(
+                material,
+                infill,
+                layered,
+                large_rotation,
+                large_strain,
+                plasticity,
+            ),
+            plasticity,
+            device == TangentDevice::GpuMixed,
+        )?),
+    };
+    #[cfg(not(feature = "gpu"))]
+    let mut gpu: Option<GpuTangent> = match tangent {
+        TangentDevice::Cpu => None,
+        _ => return Err("This build has no GPU support.".to_string()),
     };
     let mut dead = mixed_dead_load_vector(
         nodes,
@@ -1209,6 +1499,10 @@ pub fn solve_nonlinear_external(
                     |solution| solution.pyramid_history.clone(),
                 )
             };
+            #[cfg(feature = "gpu")]
+            if let Some(gpu) = &gpu {
+                gpu.upload_history(&committed_tet, &committed_prism, &committed_pyramid);
+            }
             let active = cached
                 .as_ref()
                 .or_else(|| permanent.then(|| loaded.as_ref().unwrap()))
@@ -1218,7 +1512,7 @@ pub fn solve_nonlinear_external(
                         solution.contact.pairs.clone(),
                     )
                 });
-            let result = (|| {
+            let result = async {
                 let mut active_set = match active {
                     Some((active, pairs)) => ActiveSet::resume(active, pairs),
                     None => ActiveSet::new(&support_face_ids, supports),
@@ -1269,7 +1563,7 @@ pub fn solve_nonlinear_external(
                             return Err("The nonlinear solve was stopped.".to_string());
                         }
                     }
-                    let solved = (|| {
+                    let solved = async {
                         let mut displacement = displacement;
                         let mut initial_residual = None;
                         let mut correction_norm = f64::INFINITY;
@@ -1285,7 +1579,8 @@ pub fn solve_nonlinear_external(
                         };
                         for iteration in 0..=newton_limit {
                             let current = deformed_nodes(nodes, &displacement);
-                            let assembly = crate::par::phase("assembly", || {
+                            let assembly = crate::par::phase_async(
+                                "assembly",
                                 assemble_nonlinear(
                                     nodes,
                                     tets,
@@ -1307,8 +1602,10 @@ pub fn solve_nonlinear_external(
                                     target,
                                     &displacement,
                                     &pattern,
-                                )
-                            })?;
+                                    gpu.as_mut(),
+                                ),
+                            )
+                            .await?;
                             let (pressure, moment) = if large_rotation || large_strain {
                                 (
                                     follower_pressure_vector(
@@ -1472,7 +1769,8 @@ pub fn solve_nonlinear_external(
                             }
                         }
                         unreachable!()
-                    })()?;
+                    }
+                    .await?;
                     let (assembly, next_displacement, reaction, iterations) = solved;
                     newton_iterations += iterations;
                     displacement = next_displacement;
@@ -1524,7 +1822,8 @@ pub fn solve_nonlinear_external(
                     }
                 }
                 Err("The contact did not converge.".to_string())
-            })();
+            }
+            .await;
             match result {
                 Ok((
                     assembly,
@@ -1685,6 +1984,10 @@ pub fn solve_nonlinear_external(
     }
     unreachable!()
 }
+
+#[cfg(all(test, feature = "gpu"))]
+#[path = "nonlinear_gpu_tests.rs"]
+mod gpu_tests;
 
 #[cfg(test)]
 mod tests {

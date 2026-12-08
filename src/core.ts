@@ -34,6 +34,8 @@ export interface SolveInput {
   contacts?: Uint32Array
   /** E_z, nu_z, G_xz and the print direction. */
   layered?: Float64Array
+  /** Where the element tangents of the nonlinear assembly run. The GPU needs `initGpu` first. */
+  tangent?: 'cpu' | 'f32' | 'mixed'
 }
 
 export interface MeshConstraints {
@@ -88,6 +90,7 @@ type Response = {
   buckling?: BucklingData
   error?: string
   progress?: Progress
+  gpu?: string
 }
 type Pending = {
   worker: Worker
@@ -106,6 +109,7 @@ type Request =
   | ({ type: 'refine'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
+  | { type: 'initGpu' }
 
 function cancelledError() {
   const error = new Error('The operation was cancelled.')
@@ -347,6 +351,13 @@ export function createCore() {
     return response.buckling
   }
 
+  /** Opens the GPU in the worker and returns the adapter name. */
+  async function initGpu(): Promise<string> {
+    const response = await send((worker ??= start()), { type: 'initGpu' })
+    if (response.gpu === undefined) throw new Error('The core did not return the GPU.')
+    return response.gpu
+  }
+
   function cancelSolve() {
     for (const p of pending.values()) {
       if (p.sharedStop) {
@@ -376,6 +387,7 @@ export function createCore() {
     refinePart,
     solvePart,
     checkBuckling,
+    initGpu,
     cancelSolve,
     cancelBuckling: cancelSolve,
     dispose() {

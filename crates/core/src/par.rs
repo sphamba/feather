@@ -75,6 +75,27 @@ pub fn phase<T>(_: &'static str, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Adds the wall time of the future `f` to the named phase of the calling thread.
+pub async fn phase_async<T>(name: &'static str, f: impl Future<Output = T>) -> T {
+    #[cfg(not(target_arch = "wasm32"))]
+    let started = std::time::Instant::now();
+    let result = f.await;
+    #[cfg(not(target_arch = "wasm32"))]
+    record(name, started.elapsed());
+    #[cfg(target_arch = "wasm32")]
+    let _ = name;
+    result
+}
+
+/// Runs a future that does not wait. The CPU assembly and the native GPU readback do not wait.
+pub fn block_on<T>(future: impl Future<Output = T>) -> T {
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    match Box::pin(future).as_mut().poll(&mut context) {
+        std::task::Poll::Ready(value) => value,
+        std::task::Poll::Pending => panic!("The future waits. Use the async call."),
+    }
+}
+
 /// Returns and clears the phase times of the calling thread.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn take_phases() -> Vec<(&'static str, std::time::Duration)> {

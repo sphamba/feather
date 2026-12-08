@@ -26,6 +26,7 @@
 - [viewer](architecture/viewer.md): impostors, labels, print layers, print bed
 - [app](architecture/app.md): steps, store, study files, code structure
 - [platform](architecture/platform.md): worker, threads, WebAssembly, service worker
+- [gpu](architecture/gpu.md): GPU element tangents, variants, GPU tests
 
 ### Development
 

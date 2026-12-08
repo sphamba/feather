@@ -5,6 +5,7 @@ use wasm_bindgen::prelude::*;
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N, Layered};
 use crate::fem::loads::{Load, Target, target_polylines};
+use crate::fem::nonlinear::TangentDevice;
 use crate::fem::post::{post_process_mixed, post_process_nonlinear};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
 use crate::fem::supports::{Contact, Supports, SurfacePoint};
@@ -493,6 +494,39 @@ impl BucklingResult {
     pub fn modes(&self) -> Vec<f32> {
         self.modes.clone()
     }
+}
+
+/// The part and the result of [`Part::solve_async`].
+#[cfg(feature = "gpu")]
+#[wasm_bindgen]
+pub struct SolveOutput {
+    part: Option<Part>,
+    solution: Option<Result<Solution, JsError>>,
+}
+
+#[cfg(feature = "gpu")]
+#[wasm_bindgen]
+impl SolveOutput {
+    #[wasm_bindgen(js_name = takePart)]
+    pub fn take_part(&mut self) -> Option<Part> {
+        self.part.take()
+    }
+
+    #[wasm_bindgen(js_name = takeSolution)]
+    pub fn take_solution(&mut self) -> Result<Solution, JsError> {
+        self.solution
+            .take()
+            .unwrap_or_else(|| Err(JsError::new("The solution was taken.")))
+    }
+}
+
+/// Opens the GPU for the calling thread and returns the adapter name.
+#[cfg(feature = "gpu")]
+#[wasm_bindgen(js_name = initGpu)]
+pub async fn init_gpu() -> Result<String, JsError> {
+    crate::gpu::init()
+        .await
+        .map_err(|error| JsError::new(&error))
 }
 
 #[wasm_bindgen]
@@ -1086,6 +1120,132 @@ impl Part {
         layered: Option<Vec<f64>>,
         contacts: Option<Vec<u32>>,
     ) -> Result<Solution, JsError> {
+        crate::par::block_on(self.solve_with(
+            material,
+            gravity,
+            scale,
+            fixed_faces,
+            fixed_edges,
+            fixed_vertices,
+            rests_on_faces,
+            lift_faces,
+            load_ids,
+            load_offsets,
+            load_values,
+            callback,
+            wall_thickness,
+            infill,
+            large_rotation,
+            large_strain,
+            plasticity,
+            fixed_points,
+            fixed_radii,
+            rest_points,
+            lift_points,
+            layered,
+            contacts,
+            TangentDevice::Cpu,
+        ))
+    }
+
+    /// `solve` with the element tangents of the nonlinear assembly on `tangent`: "cpu", "f32" or
+    /// "mixed". An async export cannot borrow the part, so the output gives the part back.
+    #[cfg(feature = "gpu")]
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = solveAsync)]
+    pub async fn solve_async(
+        mut self,
+        material: Vec<f64>,
+        gravity: Vec<f64>,
+        scale: f64,
+        fixed_faces: Vec<u32>,
+        fixed_edges: Vec<u32>,
+        fixed_vertices: Vec<u32>,
+        rests_on_faces: Vec<u32>,
+        lift_faces: Vec<u32>,
+        load_ids: Vec<u32>,
+        load_offsets: Vec<u32>,
+        load_values: Vec<f64>,
+        callback: Option<SolveProgress>,
+        wall_thickness: Option<f64>,
+        infill: Option<f64>,
+        large_rotation: Option<bool>,
+        large_strain: Option<bool>,
+        plasticity: Option<bool>,
+        fixed_points: Option<Vec<f64>>,
+        fixed_radii: Option<Vec<f64>>,
+        rest_points: Option<Vec<f64>>,
+        lift_points: Option<Vec<f64>>,
+        layered: Option<Vec<f64>>,
+        contacts: Option<Vec<u32>>,
+        tangent: String,
+    ) -> SolveOutput {
+        let solution = match tangent.parse() {
+            Ok(device) => {
+                self.solve_with(
+                    material,
+                    gravity,
+                    scale,
+                    fixed_faces,
+                    fixed_edges,
+                    fixed_vertices,
+                    rests_on_faces,
+                    lift_faces,
+                    load_ids,
+                    load_offsets,
+                    load_values,
+                    callback,
+                    wall_thickness,
+                    infill,
+                    large_rotation,
+                    large_strain,
+                    plasticity,
+                    fixed_points,
+                    fixed_radii,
+                    rest_points,
+                    lift_points,
+                    layered,
+                    contacts,
+                    device,
+                )
+                .await
+            }
+            Err(error) => Err(JsError::new(&error)),
+        };
+        SolveOutput {
+            part: Some(self),
+            solution: Some(solution),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn solve_with(
+        &mut self,
+        material: Vec<f64>,
+        gravity: Vec<f64>,
+        scale: f64,
+        fixed_faces: Vec<u32>,
+        fixed_edges: Vec<u32>,
+        fixed_vertices: Vec<u32>,
+        rests_on_faces: Vec<u32>,
+        lift_faces: Vec<u32>,
+        load_ids: Vec<u32>,
+        load_offsets: Vec<u32>,
+        load_values: Vec<f64>,
+        callback: Option<SolveProgress>,
+        wall_thickness: Option<f64>,
+        infill: Option<f64>,
+        large_rotation: Option<bool>,
+        large_strain: Option<bool>,
+        plasticity: Option<bool>,
+        fixed_points: Option<Vec<f64>>,
+        fixed_radii: Option<Vec<f64>>,
+        rest_points: Option<Vec<f64>>,
+        lift_points: Option<Vec<f64>>,
+        layered: Option<Vec<f64>>,
+        contacts: Option<Vec<u32>>,
+        tangent: TangentDevice,
+    ) -> Result<Solution, JsError> {
         let wall_thickness = wall_thickness.unwrap_or(0.0);
         let infill = infill.unwrap_or(1.0);
         let plasticity = plasticity.unwrap_or(false);
@@ -1268,7 +1428,7 @@ impl Part {
             Nonlinear(Box<crate::fem::nonlinear::NonlinearSolution>),
         }
         let solution = if large_rotation || large_strain || plasticity {
-            crate::fem::nonlinear::solve_nonlinear_mixed(
+            crate::fem::nonlinear::solve_nonlinear_device(
                 &nodes,
                 &fe.tets,
                 &fe.prisms,
@@ -1284,11 +1444,15 @@ impl Part {
                 [gravity[0], gravity[1], gravity[2]],
                 &supports,
                 &loads,
+                &[],
                 large_rotation,
                 large_strain,
                 plasticity,
                 &mut progress,
+                &mut |_, _, _| {},
+                tangent,
             )
+            .await
             .map(|result| CompletedSolve::Nonlinear(Box::new(result)))
         } else if !fe.prisms.is_empty() || !fe.pyramids.is_empty() || infill < 1.0 {
             solve_linear_contact_mixed(

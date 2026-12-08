@@ -13,11 +13,31 @@ threads = ["dep:rayon", "dep:wasm-bindgen-rayon"]
 simd-kernel = []
 simd-spmv = []
 simd-vec = []
+gpu = ["dep:wgpu", "dep:bytemuck", "dep:wasm-bindgen-futures"]
 
 [dependencies]
 rayon = { version = "1.12", optional = true }
 robust = "1.2"
 wasm-bindgen = "0.2"
+bytemuck = { version = "1.25", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "31", optional = true, default-features = false, features = [
+  "std",
+  "wgsl",
+  "vulkan",
+  "metal",
+  "dx12",
+] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-rayon = { version = "1.3", optional = true }
+wgpu = { version = "31", optional = true, default-features = false, features = [
+  "std",
+  "wgsl",
+  "webgpu",
+] }
+
+[dev-dependencies]
+pollster = "1.0"
