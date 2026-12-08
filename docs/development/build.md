@@ -12,7 +12,7 @@ The scripts are in `package.json`.
 | `pnpm build`        | Build the two packages, do the type check, then build to `dist/`                  |
 | `pnpm preview`      | Serve `dist/`                                                                     |
 
-The two packages and the reasons for them are in [platform](../architecture/platform.md#webassembly-packages). `scripts/build-threads.sh` gives the `FEATURES` variable to Cargo, for example `FEATURES=gpu`. Refer to [gpu](../architecture/gpu.md#build).
+The two packages and the reasons for them are in [platform](../architecture/platform.md#webassembly-packages). The two scripts build with the `gpu` feature. `scripts/build-threads.sh` gives the `FEATURES` variable to Cargo, for example `FEATURES=gpu`. Refer to [gpu](../architecture/gpu.md#build).
 
 ## SIMD
 

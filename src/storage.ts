@@ -1,3 +1,5 @@
+import { DEFAULT_GPU, type GpuSettings } from './gpu'
+
 export interface StudySummary {
   meta: string
   supports: string
@@ -18,6 +20,7 @@ export interface StudyRecord {
 const LEGACY = 'current'
 const OPEN = 'feather-open-study'
 const CORES = 'feather-cores'
+const GPU = 'feather-gpu'
 
 function database() {
   return new Promise<IDBDatabase>((resolve, reject) => {
@@ -79,3 +82,18 @@ export const setOpenStudyId = (id: string | null) =>
 
 export const storedCores = () => Number(localStorage.getItem(CORES)) || undefined
 export const setStoredCores = (cores: number) => localStorage.setItem(CORES, String(cores))
+
+export function storedGpu(): GpuSettings {
+  try {
+    const { enabled, tangent, solver } = JSON.parse(localStorage.getItem(GPU) ?? '{}')
+    return {
+      enabled: enabled === true,
+      tangent: ['cpu', 'f32', 'mixed'].includes(tangent) ? tangent : 'auto',
+      solver: ['cpu', 'mixed', 'f32'].includes(solver) ? solver : 'auto',
+    }
+  } catch {
+    return { ...DEFAULT_GPU }
+  }
+}
+export const setStoredGpu = (settings: GpuSettings) =>
+  localStorage.setItem(GPU, JSON.stringify(settings))

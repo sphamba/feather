@@ -51,7 +51,9 @@ const db = vi.hoisted(() => ({
   files: new Map<string, Uint8Array>(),
   open: null as string | null,
 }))
-vi.mock('@/storage', () => ({
+vi.mock('@/storage', async (original) => ({
+  storedGpu: (await original<typeof import('@/storage')>()).storedGpu,
+  setStoredGpu: () => {},
   loadLegacyStudy: vi.fn<() => Promise<Uint8Array | undefined>>(async () => db.legacy),
   listStudies: vi.fn<() => Promise<StudyRecord[]>>(async () => [...db.records.values()]),
   loadStudy: vi.fn<(id: string) => Promise<Uint8Array | undefined>>(async (id: string) =>

@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { coreCount, setCores } from '@/core'
 import { detectCores } from '@/cores'
+import { gpuText } from '@/gpu'
 import { plural, useProjectStore } from '@/stores/project'
 
 const p = useProjectStore()
@@ -37,6 +38,31 @@ async function detect() {
     detecting.value = false
   }
 }
+const gpuStarting = ref(false)
+const gpuOn = computed(() => p.gpu.enabled && !p.gpu.error)
+const gpuHelp = computed(() =>
+  p.gpu.error
+    ? p.gpu.error
+    : !gpuOn.value
+      ? 'Runs parts of the solve on the graphics card.'
+      : p.gpuCase
+        ? gpuText(p.gpu, p.gpuCase)
+        : 'Generate the mesh to see what runs on the GPU.',
+)
+const tangents = { auto: 'Auto', cpu: 'CPU', f32: 'GPU f32', mixed: 'GPU mixed' }
+const solvers = { auto: 'Auto', cpu: 'CPU', mixed: 'GPU mixed', f32: 'GPU f32' }
+
+async function toggleGpu(event: Event) {
+  const input = event.currentTarget as HTMLInputElement
+  gpuStarting.value = true
+  try {
+    await p.setGpu(input.checked)
+  } finally {
+    gpuStarting.value = false
+    input.checked = gpuOn.value
+  }
+}
+
 type SolveMode = 'largeRotation' | 'largeStrain' | 'plasticity' | 'buckling'
 
 async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolean) {
@@ -178,6 +204,38 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
     </p>
     <p v-if="detectError" class="error" role="alert">{{ detectError }}</p>
   </div>
+  <div class="field" :aria-busy="gpuStarting">
+    <label class="toggle">
+      <input
+        :checked="gpuOn"
+        type="checkbox"
+        :disabled="!!p.gpu.error || gpuStarting || p.solve.running"
+        aria-describedby="gpu-help"
+        @change="toggleGpu"
+      />
+      Use the GPU
+    </label>
+    <p id="gpu-help" class="help" aria-live="polite">
+      {{ gpuStarting ? 'Starting the GPU…' : gpuHelp }}
+    </p>
+    <details class="fold">
+      <summary>Advanced</summary>
+      <div class="overrides">
+        <label for="gpu-tangent">Element tangent</label>
+        <select id="gpu-tangent" v-model="p.gpu.tangent" :disabled="!gpuOn || p.solve.running">
+          <option v-for="(text, value) in tangents" :key="value" :value="value">{{ text }}</option>
+        </select>
+        <label for="gpu-solver">Linear solve</label>
+        <select id="gpu-solver" v-model="p.gpu.solver" :disabled="!gpuOn || p.solve.running">
+          <option v-for="(text, value) in solvers" :key="value" :value="value">{{ text }}</option>
+        </select>
+      </div>
+      <p class="help">
+        Auto uses the size and the physics of the case. f32 is single precision. Mixed keeps the
+        material tangent or the outer solver iterations in double precision.
+      </p>
+    </details>
+  </div>
   <div class="field">
     <p v-if="p.solve.error" class="error" role="alert">{{ p.solve.error }}</p>
     <p v-if="p.bucklingCheck.error" class="error" role="alert">{{ p.bucklingCheck.error }}</p>
@@ -198,6 +256,14 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
 }
 .mesh {
   justify-self: start;
+}
+.overrides {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px 10px;
+  padding-top: 10px;
+  font-size: 14px;
 }
 .mesh-lines {
   display: flex;

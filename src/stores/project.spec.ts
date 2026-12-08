@@ -95,6 +95,7 @@ const core = vi.hoisted(() => ({
     >(),
   cancelSolve: vi.fn<() => void>(),
   cancelBuckling: vi.fn<() => void>(),
+  initGpu: vi.fn<() => Promise<string>>(),
   askConfirm: vi.fn<(options: ConfirmOptions) => Promise<boolean>>(),
 }))
 
@@ -112,6 +113,7 @@ vi.mock('@/core', () => ({
     checkBuckling: core.checkBuckling,
     cancelSolve: core.cancelSolve,
     cancelBuckling: core.cancelBuckling,
+    initGpu: core.initGpu,
     restoreMesh: vi.fn<() => Promise<void>>(async () => {}),
     dispose: () => {},
   }),
@@ -130,6 +132,7 @@ beforeEach(() => {
   core.checkBuckling.mockReset()
   core.cancelSolve.mockReset()
   core.cancelBuckling.mockReset()
+  core.initGpu.mockReset()
   core.askConfirm.mockReset()
 })
 
@@ -3010,4 +3013,21 @@ it('remeshes on a support kind change only when the face clips its zone', async 
   expect(p.volumeMesh).not.toBeNull()
   p.updateSupport(p.supports[1]!.id, { kind: 'fixed' })
   expect(p.volumeMesh).toBeNull()
+})
+
+it('solves with the GPU plan and on the CPU when the GPU does not start', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  core.initGpu.mockResolvedValue('adapter')
+  Object.assign(p.gpu, { enabled: true, error: '', tangent: 'f32', solver: 'mixed' })
+  p.plasticity = true
+
+  await p.runSolve()
+  expect(core.initGpu).toHaveBeenCalledOnce()
+  expect(core.solvePart.mock.calls[0]![0]).toMatchObject({ tangent: 'f32', solver: 'mixed' })
+
+  core.initGpu.mockRejectedValue(new Error('Device lost.'))
+  await p.runSolve()
+  expect(core.solvePart.mock.calls[1]![0].tangent).toBeUndefined()
+  expect(p.gpu.error).toBe('The GPU did not start (Device lost).')
 })

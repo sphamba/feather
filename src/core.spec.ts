@@ -34,6 +34,7 @@ class FakeWorker {
       mesh: { volumeMesh: generated },
       restoreMesh: { volumeMesh: generated },
       solve: { solution: {} },
+      initGpu: { gpu: 'test adapter' },
     }[message.type]
     queueMicrotask(() =>
       this.listeners.forEach((listener) => listener({ data: { id: message.id, ...reply } })),
@@ -43,8 +44,16 @@ class FakeWorker {
 }
 vi.stubGlobal('Worker', FakeWorker)
 
-const { cancelSolve, deleteFaces, loadStl, meshPart, restoreGeometry, restoreMesh, solvePart } =
-  createCore()
+const {
+  cancelSolve,
+  deleteFaces,
+  initGpu,
+  loadStl,
+  meshPart,
+  restoreGeometry,
+  restoreMesh,
+  solvePart,
+} = createCore()
 
 async function solveInNewWorker() {
   cancelSolve()
@@ -91,4 +100,17 @@ it('replays the face deletions and sends the generated mesh to a new worker befo
   const restored = await solveInNewWorker()
   expect(restored.map(({ type }) => type)).toEqual(['load', 'solve'])
   expect(restored[0]!.part).toBeUndefined()
+})
+
+const gpuOpenings = () =>
+  workers[workers.length - 1]!.messages.filter(({ type }) => type === 'initGpu').length
+
+it('opens the GPU once in each worker', async () => {
+  await loadStl(new Uint8Array([1]))
+  expect(await initGpu()).toBe('test adapter')
+  await initGpu()
+  expect(gpuOpenings()).toBe(1)
+  await solveInNewWorker()
+  await initGpu()
+  expect(gpuOpenings()).toBe(1)
 })

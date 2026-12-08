@@ -5,6 +5,7 @@ import {
   type StoredMesh,
   type StoredPart,
 } from './mesh'
+import type { Solver, Tangent } from './gpu'
 import { defaultCores } from './parallel'
 import { setStoredCores, storedCores } from './storage'
 
@@ -35,7 +36,9 @@ export interface SolveInput {
   /** E_z, nu_z, G_xz and the print direction. */
   layered?: Float64Array
   /** Where the element tangents of the nonlinear assembly run. The GPU needs `initGpu` first. */
-  tangent?: 'cpu' | 'f32' | 'mixed'
+  tangent?: Tangent
+  /** Where the linear solves run. The GPU needs `initGpu` first. */
+  solver?: Solver
 }
 
 export interface MeshConstraints {
@@ -148,6 +151,7 @@ export function createCore() {
   let retainedDeletions: Uint32Array[] = []
   let retainedMesh: GeneratedMesh | StoredMesh | undefined
   let nextId = 0
+  let gpu: { worker: Worker; name: Promise<string> } | undefined
 
   function rejectPending(error: Error, source?: Worker) {
     for (const [id, p] of pending) {
@@ -351,11 +355,20 @@ export function createCore() {
     return response.buckling
   }
 
-  /** Opens the GPU in the worker and returns the adapter name. */
-  async function initGpu(): Promise<string> {
-    const response = await send((worker ??= start()), { type: 'initGpu' })
-    if (response.gpu === undefined) throw new Error('The core did not return the GPU.')
-    return response.gpu
+  /** Opens the GPU once in each worker and returns the adapter name. */
+  function initGpu(): Promise<string> {
+    const target = (worker ??= start())
+    if (gpu?.worker !== target) {
+      const name = send(target, { type: 'initGpu' }).then((response) => {
+        if (response.gpu === undefined) throw new Error('The core did not return the GPU.')
+        return response.gpu
+      })
+      name.catch(() => {
+        if (gpu?.name === name) gpu = undefined
+      })
+      gpu = { worker: target, name }
+    }
+    return gpu.name
   }
 
   function cancelSolve() {

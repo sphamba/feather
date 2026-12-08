@@ -7,6 +7,11 @@ import SolveStep from './SolveStep.vue'
 
 const askConfirm = vi.hoisted(() => vi.fn<(options: unknown) => Promise<boolean>>())
 vi.mock('@/dialog', () => ({ askConfirm }))
+const initGpu = vi.hoisted(() => vi.fn<() => Promise<string>>())
+vi.mock('@/core', async (original) => {
+  const core = await original<typeof import('@/core')>()
+  return { ...core, createCore: () => ({ ...core.createCore(), initGpu }) }
+})
 
 const mounted: { app: App; host: HTMLElement }[] = []
 
@@ -17,6 +22,9 @@ afterEach(() => {
   }
   mounted.length = 0
   askConfirm.mockReset()
+  initGpu.mockReset()
+  localStorage.clear()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -153,4 +161,96 @@ it('leaves run controls and active progress to StepActions but keeps error alert
   expect(Array.from(host.querySelectorAll('[role="alert"]'), (alert) => alert.textContent)).toEqual(
     ['Solve failed.', 'Buckling failed.'],
   )
+})
+
+const gpuBox = (host: HTMLElement) =>
+  [...host.querySelectorAll('label')]
+    .find((label) => label.textContent?.trim() === 'Use the GPU')!
+    .querySelector('input')!
+
+const help = () => document.getElementById('gpu-help')!.textContent!.trim()
+
+it('disables the GPU with the reason when the browser has no WebGPU', () => {
+  const { host } = mountSolveStep()
+  const box = gpuBox(host)
+
+  expect(box.checked).toBe(false)
+  expect(box.disabled).toBe(true)
+  expect(document.getElementById(box.getAttribute('aria-describedby')!)!.textContent).toBe(
+    'This browser has no WebGPU.',
+  )
+})
+
+it('turns the GPU on, stores it and tells what runs on the GPU', async () => {
+  vi.stubGlobal('navigator', { ...navigator, gpu: {} })
+  initGpu.mockResolvedValue('adapter')
+  const { p, host } = mountSolveStep()
+  const box = gpuBox(host)
+
+  expect(box.disabled).toBe(false)
+  expect(help()).toBe('Runs parts of the solve on the graphics card.')
+  box.click()
+  await vi.waitFor(() => expect(p.gpu.enabled).toBe(true))
+  await nextTick()
+  expect(box.checked).toBe(true)
+  expect(initGpu).toHaveBeenCalledOnce()
+  expect(JSON.parse(localStorage.getItem('feather-gpu')!)).toEqual({
+    enabled: true,
+    tangent: 'auto',
+    solver: 'auto',
+  })
+  expect(help()).toBe('Generate the mesh to see what runs on the GPU.')
+
+  p.volumeMesh = {
+    nodeCount: 4000,
+    tetCount: 1,
+    prismCount: 0,
+    pyramidCount: 0,
+    passes: 1,
+  } as GeneratedMesh
+  p.plasticity = true
+  await nextTick()
+  expect(help()).toBe(
+    'The element tangents and the linear solve run on the GPU in single precision. The residual stays on the CPU in double precision.',
+  )
+})
+
+it('disables the GPU with the reason when the GPU does not start', async () => {
+  vi.stubGlobal('navigator', { ...navigator, gpu: {} })
+  initGpu.mockRejectedValue(new Error('No adapter.'))
+  const { p, host } = mountSolveStep()
+  const box = gpuBox(host)
+
+  box.click()
+  await vi.waitFor(() => expect(p.gpu.error).toBe('The GPU did not start (No adapter).'))
+  await nextTick()
+  expect(box.checked).toBe(false)
+  expect(box.disabled).toBe(true)
+  expect(document.getElementById('gpu-help')!.textContent!.trim()).toBe(p.gpu.error)
+})
+
+it('keeps the advanced overrides closed by default and stores them', async () => {
+  vi.stubGlobal('navigator', { ...navigator, gpu: {} })
+  localStorage.setItem('feather-gpu', JSON.stringify({ enabled: true, tangent: 'auto' }))
+  const { p, host } = mountSolveStep()
+  const details = host.querySelector('details')!
+  const tangent = host.querySelector<HTMLSelectElement>('#gpu-tangent')!
+
+  expect(details.open).toBe(false)
+  expect(details.querySelector('summary')!.textContent).toBe('Advanced')
+  expect(tangent.disabled).toBe(false)
+  expect([...tangent.options].map((option) => option.text)).toEqual([
+    'Auto',
+    'CPU',
+    'GPU f32',
+    'GPU mixed',
+  ])
+  expect(
+    [...host.querySelector<HTMLSelectElement>('#gpu-solver')!.options].map((o) => o.text),
+  ).toEqual(['Auto', 'CPU', 'GPU mixed', 'GPU f32'])
+  tangent.value = 'mixed'
+  tangent.dispatchEvent(new Event('change'))
+  await nextTick()
+  expect(p.gpu.tangent).toBe('mixed')
+  expect(JSON.parse(localStorage.getItem('feather-gpu')!).tangent).toBe('mixed')
 })

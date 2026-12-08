@@ -19,6 +19,7 @@ import {
   usageToPart,
   type Rotation,
 } from '@/orientation'
+import { gpuPlan, type GpuCase } from '@/gpu'
 import { checkRigidBody } from '@/rigid'
 import { localizedLoadRegion, surfaceNormal } from '@/viewer/load-region'
 import { loadResultant, UNITS } from '@/viewer/symbols'
@@ -33,6 +34,8 @@ import {
   removeStudy,
   saveStudy,
   setOpenStudyId,
+  setStoredGpu,
+  storedGpu,
   type StudyRecord,
   type StudySummary,
 } from '@/storage'
@@ -846,6 +849,9 @@ function makeSolveInput(
   }
 }
 
+const gpuError = (e: unknown) =>
+  `The GPU did not start (${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}).`
+
 export const useProjectStore = defineStore('project', () => {
   const {
     cancelBuckling,
@@ -854,6 +860,7 @@ export const useProjectStore = defineStore('project', () => {
     deleteFaces: deletePartFaces,
     dispose,
     faceSizes: partFaceSizes,
+    initGpu,
     loadStl,
     meshPart,
     refinePart,
@@ -960,6 +967,33 @@ export const useProjectStore = defineStore('project', () => {
   const showResultMeshLines = ref(false)
   const meshWarnings = computed(() => volumeMesh.value?.warnings ?? [])
   const solve = reactive({ running: false, progress: 0, stage: '', error: '' })
+  const gpu = reactive({
+    ...storedGpu(),
+    error: 'gpu' in navigator ? '' : 'This browser has no WebGPU.',
+  })
+  watch(() => ({ enabled: gpu.enabled, tangent: gpu.tangent, solver: gpu.solver }), setStoredGpu)
+  const gpuCase = computed<GpuCase | null>(
+    () =>
+      volumeMesh.value && {
+        dofs: volumeMesh.value.nodeCount * 3,
+        largeDeformation: largeRotation.value || largeStrain.value,
+        plasticity: plasticity.value,
+        contact: supports.value.some((support) => support.kind !== 'fixed'),
+        couplings: supports.value.some((support) => support.kind === 'contact'),
+        pressure: loads.value.some((load) => load.kind === 'pressure'),
+      },
+  )
+
+  async function setGpu(enabled: boolean) {
+    if (enabled)
+      try {
+        await initGpu()
+      } catch (e) {
+        gpu.error = gpuError(e)
+        return
+      }
+    gpu.enabled = enabled
+  }
   const result = ref<Result | null>(null)
   const workerHasResult = ref(false)
   const buckling = ref<BucklingData | null>(null)
@@ -1824,6 +1858,15 @@ export const useProjectStore = defineStore('project', () => {
         points.value,
         part.value!.mesh,
       )
+      const plan = gpuPlan({ ...gpu, enabled: gpu.enabled && !gpu.error }, gpuCase.value!)
+      if (plan.tangent !== 'cpu' || plan.solver !== 'cpu')
+        try {
+          await initGpu()
+          Object.assign(input, plan)
+        } catch (e) {
+          gpu.error = gpuError(e)
+        }
+      if (id !== solveId) return
       const solution = await solvePart(input, (stage, iteration, _residual, p) => {
         if (id !== solveId) return
         solve.stage =
@@ -2383,6 +2426,9 @@ export const useProjectStore = defineStore('project', () => {
     showResultMeshLines,
     meshWarnings,
     solve,
+    gpu,
+    gpuCase,
+    setGpu,
     result,
     buckling,
     bucklingMode,

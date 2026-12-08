@@ -58,6 +58,7 @@ type Request = (
 type SolveOutput = {
   takePart(): Part | undefined
   takeSolution(): Solution
+  gpuReport?(): string
   free(): void
 }
 
@@ -211,18 +212,22 @@ async function handle(request: Request) {
         request.layered,
         request.contacts,
       ]
-      if (!request.tangent || request.tangent === 'cpu')
+      const { tangent = 'cpu', solver = 'cpu' } = request
+      if (tangent === 'cpu' && solver === 'cpu')
         return { solution: toSolution(Reflect.apply(currentPart.solve, currentPart, args)) }
       const solveAsync: unknown = Reflect.get(currentPart, 'solveAsync')
       if (typeof solveAsync !== 'function') throw new Error('This build has no GPU support.')
       const part = currentPart
       currentPart = undefined
-      const output: SolveOutput = await Reflect.apply(solveAsync, part, [...args, request.tangent])
+      const output: SolveOutput = await Reflect.apply(solveAsync, part, [...args, tangent, solver])
       try {
         const returned = output.takePart()
         if (currentPart) returned?.free()
         else currentPart = returned
-        return { solution: toSolution(output.takeSolution()) }
+        const solution = toSolution(output.takeSolution())
+        const fallback = output.gpuReport && JSON.parse(output.gpuReport()).fallback
+        if (fallback) solution.warnings = [...solution.warnings, fallback]
+        return { solution }
       } finally {
         output.free()
       }

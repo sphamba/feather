@@ -5,8 +5,8 @@
   "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
-    "wasm": "wasm-pack build crates/core --target web --no-pack",
-    "wasm:threads": "bash scripts/build-threads.sh",
+    "wasm": "wasm-pack build crates/core --target web --no-pack -- --features gpu",
+    "wasm:threads": "FEATURES=gpu bash scripts/build-threads.sh",
     "dev": "pnpm wasm && pnpm wasm:threads && vite",
     "build": "pnpm wasm && pnpm wasm:threads && vue-tsc --build && vite build",
     "preview": "vite preview",

@@ -1,10 +1,10 @@
 # GPU
 
-The core can compute the element tangents of the nonlinear assembly and the V-cycle of the linear solves on the GPU with wgpu. The browser uses only WebGPU. The native tests use Vulkan, Metal or DX12. The app does not show the option yet.
+The core can compute the element tangents of the nonlinear assembly and the V-cycle of the linear solves on the GPU with wgpu. The browser uses only WebGPU. The native tests use Vulkan, Metal or DX12. The Solve step has the option. Refer to [App](#app).
 
 ## Build
 
-The Cargo feature `gpu` is off by default. It adds `wgpu`, `bytemuck` and `wasm-bindgen-futures`.
+The Cargo feature `gpu` is off by default. It adds `wgpu`, `bytemuck` and `wasm-bindgen-futures`. `pnpm wasm` and `pnpm wasm:threads` build the app packages with the feature.
 
 | Build                      | Command                                                                |
 | -------------------------- | ---------------------------------------------------------------------- |
@@ -98,6 +98,20 @@ A GPU failure is an error in the out-of-memory or validation error scope around 
 Each submit unmaps its readback buffers before the copy. A step that stops before its readback can leave a buffer mapped or with a pending map, and the next submit with this buffer is then a validation error.
 
 A native thread that opens the device must call `gpu::close()` before it ends. An open device in a thread-local can stop the exit of the process.
+
+## App
+
+`src/gpu.ts` has the rule that selects the variants from the degrees of freedom (3 for each node) and the physics of the case. The GPU is used only at or above the DOF count in `GPU_MIN_DOFS`.
+
+| Case                                                                           | Minimum DOFs | `tangent` | `solver` |
+| ------------------------------------------------------------------------------ | ------------ | --------- | -------- |
+| Linear                                                                         | 50 000       | `cpu`     | `mixed`  |
+| Nonlinear (large rotations, large strain or plasticity)                        | 5 000        | `f32`     | `f32`    |
+| Nonlinear with resting or contact supports                                     | 5 000        | `f32`     | `f32`    |
+| Nonlinear with contact pairs, or pressure with large rotations or large strain | 5 000        | `f32`     | `mixed`  |
+| Below the minimum                                                              |              | `cpu`     | `cpu`    |
+
+The overrides of the Advanced section replace the rule for each part. A linear solve always uses `cpu` for the tangent. The project store calls `initGpu` before the first GPU solve in each worker (`createCore().initGpu` keeps the result for the worker). If `initGpu` fails, the store disables the option with the reason and solves on the CPU. The worker adds the `fallback` sentence of `SolveOutput.gpuReport()` to the warnings of the result. The settings are in the local storage key `feather-gpu`.
 
 ## Tests
 
