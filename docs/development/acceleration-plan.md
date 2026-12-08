@@ -38,11 +38,12 @@ Use the material, supports and load of `docs/development/benchmarks.md`. Scale t
 - Same rules as `docs/development/benchmarks.md`: one run at a time, minimum of 3 runs, noise measured at each thread count, each change measured alone against the state before it.
 - Phases: the existing `par::phase` times, plus GPU upload, dispatch and readback times as separate phases.
 - Check for each run: Newton iterations, PCG iterations, maximum displacement, maximum von Mises stress, maximum plastic strain. Compare with the f64 CPU baseline.
+- Only one measurement or heavy command (build, test, benchmark run) runs at a time on the machine. Each one runs under `flock /tmp/claude-1000/fem/bench.lock`.
 - The browser runs use the production build (`pnpm build`) in headless Chrome with the flags that the environment check gives. The page must be cross-origin isolated.
 
 ## Waves
 
-One Paseo agent at a time. I check, commit and start the next wave.
+Implementations can run in parallel, in separate worktrees, when their changes merge easily. Measurements run one at a time. I check, merge, commit and start the next wave.
 
 | Wave | Content                                                                                                                                                                                                                                                                                                                        | Output                     |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------- |
