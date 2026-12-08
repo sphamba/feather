@@ -843,8 +843,10 @@ pub fn solve_from_with_tolerance(
 
     for iteration in 1..=max_iterations {
         crate::par::count("pcg iterations", 1);
-        timed(TimingKernel::OuterPcgMatVec, || {
-            matrix.mat_vec_into(&direction, &mut matrix_direction);
+        crate::par::phase("pcg mat-vec", || {
+            timed(TimingKernel::OuterPcgMatVec, || {
+                matrix.mat_vec_into(&direction, &mut matrix_direction);
+            })
         });
         let curvature = dot(&direction, &matrix_direction);
         if curvature <= 0.0 {
@@ -878,7 +880,9 @@ pub fn solve_from_with_tolerance(
             return Err(CONVERGENCE_ERROR.to_string());
         }
 
-        preconditioner.apply(&residual, &mut z);
+        crate::par::phase("pcg preconditioner", || {
+            preconditioner.apply(&residual, &mut z)
+        });
         let (next_rz, numerator) = timed(TimingKernel::VectorOps, || {
             map_reduce(
                 n_dof,

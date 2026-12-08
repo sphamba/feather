@@ -1,4 +1,5 @@
 use crate::fem::assembly::BsrMatrix;
+use crate::par::phase;
 #[cfg(test)]
 use crate::solver::pcg::{BlockJacobi, ColumnJacobi};
 use crate::solver::pcg::{
@@ -188,7 +189,9 @@ impl Chebyshev {
                 if step == 0 && x_is_zero {
                     self.residual.copy_from_slice(b);
                 } else {
-                    matrix.mat_vec_into(x, &mut self.matrix_x);
+                    phase("smooth mat-vec", || {
+                        matrix.mat_vec_into(x, &mut self.matrix_x)
+                    });
                     for_chunks_mut(&mut self.residual, VECTOR_CHUNK, |range, residual| {
                         for (i, residual) in residual.iter_mut().enumerate() {
                             let index = range.start + i;
@@ -196,8 +199,10 @@ impl Chebyshev {
                         }
                     });
                 }
-                self.preconditioner
-                    .apply(&self.residual, &mut self.scaled_residual);
+                phase("smooth jacobi", || {
+                    self.preconditioner
+                        .apply(&self.residual, &mut self.scaled_residual)
+                });
                 if step == 0 {
                     for_chunks_mut2(
                         &mut self.direction,

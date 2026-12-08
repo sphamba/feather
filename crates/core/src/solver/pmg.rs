@@ -1,5 +1,5 @@
 use crate::fem::assembly::BsrMatrix;
-use crate::par::map_reduce;
+use crate::par::{map_reduce, phase};
 use crate::solver::chebyshev::{Chebyshev, lambda_max};
 use crate::solver::pcg::{
     BlockJacobi, ColumnJacobi, DOF_CHUNK, IDENTITY_BLOCK, MOVEMENT_ERROR, Preconditioner,
@@ -374,31 +374,39 @@ impl<'a> Multigrid<'a> {
             .max()
             .map(|&node| node as usize + 1)
             .unwrap_or(0);
-        let transfer = Transfer::new_mixed(n_corners, tets, prisms, pyramids, projectors);
+        let transfer = phase("mg transfer", || {
+            Transfer::new_mixed(n_corners, tets, prisms, pyramids, projectors)
+        });
         #[cfg(not(target_arch = "wasm32"))]
         let coarse_matrix_started = std::time::Instant::now();
-        let coarse = transfer.coarse_matrix(matrix);
+        let coarse = phase("mg coarse matrix", || transfer.coarse_matrix(matrix));
         #[cfg(not(target_arch = "wasm32"))]
         let coarse_matrix_time = coarse_matrix_started.elapsed();
-        let coarse_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() && pyramids.is_empty() {
-            Box::new(BlockJacobi::new(&coarse, &projectors[..n_corners])?)
-        } else {
-            Box::new(ColumnJacobi::new(
-                &coarse,
-                &projectors[..n_corners],
-                prisms,
-                pyramids,
-                false,
-            )?)
-        };
-        let mut fine_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() && pyramids.is_empty() {
-            Box::new(BlockJacobi::new(matrix, projectors)?)
-        } else {
-            Box::new(ColumnJacobi::new(
-                matrix, projectors, prisms, pyramids, true,
-            )?)
-        };
-        let lambda = lambda_max(matrix, fine_jacobi.as_mut(), projectors);
+        let (coarse_jacobi, mut fine_jacobi) = phase("mg jacobi", || {
+            let coarse_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() && pyramids.is_empty()
+            {
+                Box::new(BlockJacobi::new(&coarse, &projectors[..n_corners])?)
+            } else {
+                Box::new(ColumnJacobi::new(
+                    &coarse,
+                    &projectors[..n_corners],
+                    prisms,
+                    pyramids,
+                    false,
+                )?)
+            };
+            let fine_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() && pyramids.is_empty() {
+                Box::new(BlockJacobi::new(matrix, projectors)?)
+            } else {
+                Box::new(ColumnJacobi::new(
+                    matrix, projectors, prisms, pyramids, true,
+                )?)
+            };
+            Ok::<_, String>((coarse_jacobi, fine_jacobi))
+        })?;
+        let lambda = phase("mg lambda", || {
+            lambda_max(matrix, fine_jacobi.as_mut(), projectors)
+        });
         if lambda <= 0.0 || !lambda.is_finite() {
             return Err(MOVEMENT_ERROR.to_string());
         }
@@ -454,6 +462,7 @@ impl<'a> Multigrid<'a> {
         let mut rz = dot(&self.coarse_residual, &self.coarse_preconditioned);
 
         for iteration in 0..COARSE_LIMIT {
+            crate::par::count("coarse iterations", 1);
             self.coarse
                 .mat_vec_into(&self.coarse_direction, &mut self.coarse_matrix_direction);
             let curvature = dot(&self.coarse_direction, &self.coarse_matrix_direction);
@@ -524,25 +533,31 @@ impl Preconditioner for Multigrid<'_> {
         for _ in 1..SMOOTHING_STEPS {
             self.smoother.smooth(self.matrix, r, z);
         }
-        self.matrix.mat_vec_into(z, &mut self.fine_residual);
-        for_chunks_mut(&mut self.fine_residual, VECTOR_CHUNK, |range, residual| {
-            for (i, residual) in residual.iter_mut().enumerate() {
-                *residual = r[range.start + i] - *residual;
-            }
+        phase("mg residual", || {
+            self.matrix.mat_vec_into(z, &mut self.fine_residual);
+            for_chunks_mut(&mut self.fine_residual, VECTOR_CHUNK, |range, residual| {
+                for (i, residual) in residual.iter_mut().enumerate() {
+                    *residual = r[range.start + i] - *residual;
+                }
+            });
         });
-        self.transfer
-            .restrict(&self.fine_residual, &mut self.coarse_rhs);
-        let ((), _coarse_elapsed) = timed_duration(|| self.coarse_solve());
+        phase("mg restrict", || {
+            self.transfer
+                .restrict(&self.fine_residual, &mut self.coarse_rhs)
+        });
+        let ((), _coarse_elapsed) = phase("mg coarse", || timed_duration(|| self.coarse_solve()));
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.coarse_time += _coarse_elapsed;
         }
-        self.transfer
-            .prolong(&self.coarse_solution, &mut self.fine_residual);
-        for_chunks_mut(z, VECTOR_CHUNK, |range, z| {
-            for (value, &correction) in z.iter_mut().zip(&self.fine_residual[range]) {
-                *value += correction;
-            }
+        phase("mg prolong", || {
+            self.transfer
+                .prolong(&self.coarse_solution, &mut self.fine_residual);
+            for_chunks_mut(z, VECTOR_CHUNK, |range, z| {
+                for (value, &correction) in z.iter_mut().zip(&self.fine_residual[range]) {
+                    *value += correction;
+                }
+            });
         });
         for _ in 0..SMOOTHING_STEPS {
             self.smoother.smooth(self.matrix, r, z);
