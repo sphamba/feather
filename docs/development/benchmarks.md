@@ -99,3 +99,90 @@ The total at 8 threads is 3.4 times shorter than the baseline.
 | Coarse solve    | About 1 s of pcg at 1 thread, 1.25 times faster at 8 threads. The coarse vectors have about 3 300 DOF, so each step is too small for the start cost of a parallel loop                                |
 | Element kernels | 5 times faster at 8 threads. The 8 cores run at a lower clock when all of them are busy                                                                                                               |
 | Web             | The times are native. A parallel loop starts more slowly on the web. If small meshes become slower in the app, set a minimum work for each parallel loop in `par.rs` and measure again in the browser |
+
+## Acceleration harness
+
+The SIMD and GPU study ([plan](acceleration-plan.md)) uses one harness for the native runs and the browser runs. `feather_core::bench::run` (`crates/core/src/bench.rs`) meshes `assets/cylinder.stl` and solves one case at one size. It returns one JSON record. The native runner and the browser runner use the same function, so the cases are the same.
+
+### Cases and sizes
+
+The material, the fixed face 0 and the force of 6 000 N on face 1 are the same as in [Case](#case). The wall is 1.2 mm and the infill is 20 %.
+
+| Case | Large rotation and strain | Plasticity | Contact                                 |
+| ---- | ------------------------- | ---------- | --------------------------------------- |
+| E    | no                        | no         | no                                      |
+| EL   | yes                       | no         | no                                      |
+| P    | no                        | yes        | no                                      |
+| PL   | yes                       | yes        | no                                      |
+| PLC  | yes                       | yes        | "Resting (can lift)" on the side face 2 |
+| M    | Only the mesh             |            |                                         |
+
+`Part::setMeshSize` sets `mesh::Params::h_global`. A size name is a global element size. A number in place of the size name is the element size in mm.
+
+| Size | Element size (mm) | DOF     | Nodes  | TET10  | Prisms | Pyramids |
+| ---- | ----------------- | ------- | ------ | ------ | ------ | -------- |
+| 3.5k | 7.5               | 3 582   | 1 194  | 227    | 240    | 0        |
+| 5k   | 3.6               | 4 983   | 1 661  | 392    | 312    | 0        |
+| 20k  | 1.8               | 19 230  | 6 410  | 2 477  | 600    | 210      |
+| 50k  | 1.2               | 47 985  | 15 995 | 6 976  | 1 468  | 256      |
+| 100k | 0.9               | 98 157  | 32 719 | 15 261 | 2 916  | 350      |
+| 200k | 0.68              | 203 337 | 67 779 | 33 568 | 5 589  | 521      |
+
+A larger element size than 7.5 mm gives the same mesh, because the wall layers set the smallest mesh.
+
+### Record
+
+| Field                                                     | Content                                                                                                                                        |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `platform`, `variant`, `commit`, `browser`, `gpu`         | The run. The browser runs also give the browser version and the WebGPU adapter                                                                 |
+| `case`, `size`, `mesh_size`, `threads`                    | The input                                                                                                                                      |
+| `dof`, `nodes`, `tets`, `prisms`, `pyramids`              | The mesh                                                                                                                                       |
+| `phases`                                                  | The `par::phase` times in s. `layer` includes `volume mesh`. In the linear case E, assembly, preconditioner, pcg and post are the linear solve |
+| `counts`                                                  | The number of calls of each phase, and `pcg iterations` (the PCG and GMRES iterations of the linear solves)                                    |
+| `mesh`, `solve`, `total`                                  | Wall times in s. `mesh` includes the STL import                                                                                                |
+| `newton`, `pcg`                                           | The number of linear solves (one for each Newton correction and each contact step) and the number of PCG iterations                            |
+| `kernels`                                                 | Native only: the PCG mat-vec, Chebyshev and vector operation times of `pcg::kernel_timing`                                                     |
+| `max_displacement`, `max_von_mises`, `max_plastic_strain` | The check values                                                                                                                               |
+| `load_fraction`, `open_faces`                             | The solved load fraction, and the lift faces that are fully open                                                                               |
+
+### Lock
+
+Other work on the machine changes the times. Each run and each heavy command (`cargo build`, `cargo test`, `wasm-pack`, `pnpm build`, a profiler) must hold the shared lock file:
+
+```sh
+flock "$FEATHER_LOCK" cargo build --release
+```
+
+`scripts/bench.ts` takes the lock for each run, not for all of the matrix. Thus other agents can build between the runs. Set `FEATHER_LOCK` to the shared lock file (default `/tmp/feather-bench.lock`).
+
+### Run
+
+One native run (the record goes to standard output, or is added to the file `FEATHER_OUT`):
+
+```sh
+FEATHER_CASE=PL FEATHER_SIZE=20k FEATHER_THREADS=8 FEATHER_VARIANT=baseline \
+  flock "$FEATHER_LOCK" cargo test --release -p feather-core --features threads --test bench -- --ignored --nocapture
+```
+
+The browser runs use a production build with the extra page `bench.html`. `FEATHER_BENCH=1` adds the page. The normal build does not have it.
+
+```sh
+FEATHER_BENCH=1 flock "$FEATHER_LOCK" pnpm build
+```
+
+The matrix (default: all cases, all sizes, 1 and 8 threads, 3 runs) adds one JSON line for each run to `<out>/<platform>-<variant>.jsonl`:
+
+```sh
+node scripts/bench.ts native --cases PL --sizes 20k,50k --threads 8 --runs 3 --variant simd --out perf/results/w1
+node scripts/bench.ts browser --cases PL --sizes 20k --threads 1,8 --variant simd --out perf/results/w1
+```
+
+After a run that is longer than `--long-run` seconds (default 120), the next runs of the same case, size and thread count are skipped.
+
+The browser runner serves `dist/` with the cross-origin isolation headers. It starts `chrome-headless-shell` (`--chrome`, default in the Playwright cache) with WebGPU on Vulkan, and drives it with the DevTools protocol. A new browser profile in `/tmp` is used for each run. The runner removes `DISPLAY` from the browser environment, because with an X display that is not available, the browser has no WebGPU adapter. The page runs the case in a Web Worker: 1 thread uses `pkg`, more threads use `pkg-threads`. The runner stops if the page is not cross-origin isolated.
+
+Compare two result files. The table gives the minimum time of each phase, the ratio and the noise of the first file (the largest time over the minimum), then the relative difference of the check values:
+
+```sh
+node scripts/bench.ts compare perf/results/w0-baseline/native-baseline.jsonl perf/results/w1/native-simd.jsonl
+```

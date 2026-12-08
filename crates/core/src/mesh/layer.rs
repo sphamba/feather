@@ -1038,8 +1038,7 @@ pub fn layered_mesh(
     } else {
         extent.iter().map(|value| value * value).sum::<f64>().sqrt() / 4.0
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    let surface_started = std::time::Instant::now();
+    let surface_started = crate::par::now();
     let mut size = SizeField::new(
         geometry,
         &bvh,
@@ -1186,8 +1185,7 @@ pub fn layered_mesh(
     };
     flip_around_face_nodes(&mut outer, shape, unseparated.nodes.len());
     progress("surface remeshing", 1);
-    #[cfg(not(target_arch = "wasm32"))]
-    crate::par::record("surface", surface_started.elapsed());
+    crate::par::record("surface", crate::par::now().saturating_sub(surface_started));
     let targets = std::sync::Mutex::new(IdMap::default());
     let cached_target = |point: Point| {
         let key = point.map(f64::to_bits);

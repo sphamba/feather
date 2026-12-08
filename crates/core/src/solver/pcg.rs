@@ -874,6 +874,7 @@ pub fn solve_from_with_tolerance(
     let max_iterations = (2 * n_dof).max(1000);
 
     for iteration in 1..=max_iterations {
+        crate::par::count("pcg iterations", 1);
         timed(TimingKernel::OuterPcgMatVec, || {
             matrix.mat_vec_into(&direction, &mut matrix_direction);
         });
@@ -1082,6 +1083,7 @@ pub fn solve_nonsymmetric_with_tolerance(
                 break;
             }
             total_iterations += 1;
+            crate::par::count("pcg iterations", 1);
             let vector = &basis[column * n_dof..(column + 1) * n_dof];
             preconditioner.apply(vector, &mut preconditioned);
             directions[column * n_dof..(column + 1) * n_dof].copy_from_slice(&preconditioned);

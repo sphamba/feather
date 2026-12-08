@@ -45,22 +45,40 @@ impl<T> ColoredPtr<T> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 thread_local! {
     static PHASES: std::cell::RefCell<Vec<(&'static str, std::time::Duration)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    static COUNTS: std::cell::RefCell<Vec<(&'static str, u64)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Adds the wall time of `f` to the named phase of the calling thread.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    fn performance_now() -> f64;
+}
+
+/// Returns the time from a fixed start. Only differences of two values have a meaning.
+pub fn now() -> std::time::Duration {
+    #[cfg(target_arch = "wasm32")]
+    return std::time::Duration::from_secs_f64(performance_now() / 1000.0);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed()
+    }
+}
+
+/// Adds the wall time of `f` to the named phase of the calling thread, and adds 1 to the
+/// count of the phase.
 pub fn phase<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
-    let started = std::time::Instant::now();
+    let started = now();
     let result = f();
-    record(name, started.elapsed());
+    record(name, now().saturating_sub(started));
     result
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn record(name: &'static str, elapsed: std::time::Duration) {
     PHASES.with_borrow_mut(
         |phases| match phases.iter_mut().find(|(key, _)| *key == name) {
@@ -68,11 +86,17 @@ pub fn record(name: &'static str, elapsed: std::time::Duration) {
             None => phases.push((name, elapsed)),
         },
     );
+    count(name, 1);
 }
 
-#[cfg(target_arch = "wasm32")]
-pub fn phase<T>(_: &'static str, f: impl FnOnce() -> T) -> T {
-    f()
+/// Adds `n` to the named count of the calling thread.
+pub fn count(name: &'static str, n: u64) {
+    COUNTS.with_borrow_mut(
+        |counts| match counts.iter_mut().find(|(key, _)| *key == name) {
+            Some((_, total)) => *total += n,
+            None => counts.push((name, n)),
+        },
+    );
 }
 
 /// Adds the wall time of the future `f` to the named phase of the calling thread.
@@ -97,9 +121,13 @@ pub fn block_on<T>(future: impl Future<Output = T>) -> T {
 }
 
 /// Returns and clears the phase times of the calling thread.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn take_phases() -> Vec<(&'static str, std::time::Duration)> {
     PHASES.take()
+}
+
+/// Returns and clears the counts of the calling thread.
+pub fn take_counts() -> Vec<(&'static str, u64)> {
+    COUNTS.take()
 }
 
 /// Returns the number of worker threads, 1 in the serial build.

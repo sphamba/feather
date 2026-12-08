@@ -229,6 +229,8 @@ pub struct Part {
     last_solve: Option<LastSolve>,
     /// Repairs made at load.
     warnings: Vec<String>,
+    /// `mesh::Params::h_global`.
+    mesh_size: f64,
 }
 
 #[wasm_bindgen]
@@ -744,6 +746,7 @@ impl Part {
         }
         Ok(mesh::Params {
             constraints,
+            h_global: self.mesh_size,
             ..mesh::Params::default()
         })
     }
@@ -773,6 +776,7 @@ impl Part {
             refine_backup: None,
             last_solve: None,
             warnings: Vec::new(),
+            mesh_size: 0.0,
         }
     }
 }
@@ -795,6 +799,16 @@ impl Part {
     #[wasm_bindgen(js_name = faceSizes)]
     pub fn face_sizes(&self) -> Vec<f64> {
         crate::geometry::simplify::face_sizes(&self.geometry)
+    }
+
+    /// Sets the global element size of the next meshes. 0 gives the default size.
+    #[wasm_bindgen(js_name = setMeshSize)]
+    pub fn set_mesh_size(&mut self, size: f64) -> Result<(), JsError> {
+        if !size.is_finite() || size < 0.0 {
+            return Err(JsError::new("The mesh size must not be negative."));
+        }
+        self.mesh_size = size;
+        Ok(())
     }
 
     #[wasm_bindgen(js_name = deleteFaces)]
@@ -1512,17 +1526,19 @@ impl Part {
         let (solution, post, load_fraction, max_strain, note, tet_quadrature, result_iterations) =
             match solution {
                 CompletedSolve::Linear(solution) => {
-                    let post = post_process_mixed(
-                        &nodes,
-                        &fe.tets,
-                        &fe.prisms,
-                        &fe.pyramids,
-                        &fe.raw_tets,
-                        &solution.displacement,
-                        [material[0], material[1], material[2], material[6]],
-                        layered,
-                        infill,
-                    );
+                    let post = crate::par::phase("post", || {
+                        post_process_mixed(
+                            &nodes,
+                            &fe.tets,
+                            &fe.prisms,
+                            &fe.pyramids,
+                            &fe.raw_tets,
+                            &solution.displacement,
+                            [material[0], material[1], material[2], material[6]],
+                            layered,
+                            infill,
+                        )
+                    });
                     (*solution, post, 1.0, 0.0, None, None, iterations)
                 }
                 CompletedSolve::Nonlinear(solution) => {
@@ -1936,6 +1952,7 @@ mod tests {
             refine_backup: None,
             last_solve: None,
             warnings: Vec::new(),
+            mesh_size: 0.0,
         };
 
         assert_eq!(part.vertex_positions(), vec![4.0, 5.0, 6.0, 1.0, 2.0, 3.0]);
@@ -2049,6 +2066,7 @@ mod tests {
                 refine_backup: None,
                 last_solve: None,
                 warnings: Vec::new(),
+                mesh_size: 0.0,
             };
             let solution = part
                 .solve(

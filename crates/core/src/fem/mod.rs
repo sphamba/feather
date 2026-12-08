@@ -74,9 +74,11 @@ pub fn solve_linear_contact_mixed(
     loads: &[Load],
     progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<contact::ContactSolution, String> {
-    let matrix = assemble_mixed(
-        nodes, tets, prisms, pyramids, raw_tets, infill, material, layered,
-    );
+    let matrix = crate::par::phase("assembly", || {
+        assemble_mixed(
+            nodes, tets, prisms, pyramids, raw_tets, infill, material, layered,
+        )
+    });
     let f = mixed_load_vector(
         nodes,
         tets,

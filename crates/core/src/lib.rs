@@ -1,4 +1,5 @@
 pub mod api;
+pub mod bench;
 pub mod fem;
 pub mod geometry;
 #[cfg(feature = "gpu")]

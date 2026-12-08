@@ -679,8 +679,9 @@ pub fn solve_mixed(
             active_set.constraints(nodes, faces, face_ids, locks, geometry, supports);
         pcg::project_in_place(&mut displacement, &projectors);
         couplings.enforce(&mut displacement);
-        let mut preconditioner =
-            Multigrid::new_mixed(&matrix, tets, prisms, pyramids, &projectors)?;
+        let mut preconditioner = crate::par::phase("preconditioner", || {
+            Multigrid::new_mixed(&matrix, tets, prisms, pyramids, &projectors)
+        })?;
         let stage = if contact {
             format!("Contact {step}")
         } else {
@@ -689,24 +690,26 @@ pub fn solve_mixed(
         if contact && step == 1 {
             progress(&stage, 0, f64::NAN, previous_p);
         }
-        displacement = pcg::solve_from_with_tolerance(
-            &matrix,
-            f,
-            &projectors,
-            &couplings,
-            &displacement,
-            if contact { 1e-8 } else { 1e-4 },
-            &mut preconditioner,
-            &mut |iteration, residual, p| {
-                let p = if contact {
-                    previous_p + (current_p - previous_p) * p
-                } else {
-                    p
-                };
-                last_iteration = iteration;
-                progress(&stage, iteration, residual, p);
-            },
-        )?;
+        displacement = crate::par::phase("pcg", || {
+            pcg::solve_from_with_tolerance(
+                &matrix,
+                f,
+                &projectors,
+                &couplings,
+                &displacement,
+                if contact { 1e-8 } else { 1e-4 },
+                &mut preconditioner,
+                &mut |iteration, residual, p| {
+                    let p = if contact {
+                        previous_p + (current_p - previous_p) * p
+                    } else {
+                        p
+                    };
+                    last_iteration = iteration;
+                    progress(&stage, iteration, residual, p);
+                },
+            )
+        })?;
         couplings.enforce(&mut displacement);
 
         let mut reaction = matrix.mat_vec(&displacement);

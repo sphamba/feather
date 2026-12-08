@@ -75,7 +75,12 @@ export default defineConfig({
   },
   build: {
     rolldownOptions: {
-      input: ['index.html', 'validation_report.html', 'fea_format_specification.html'],
+      input: [
+        'index.html',
+        'validation_report.html',
+        'fea_format_specification.html',
+        ...(process.env.FEATHER_BENCH ? ['bench.html'] : []),
+      ],
     },
   },
   server: {
