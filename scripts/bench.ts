@@ -35,7 +35,8 @@ const { positionals, values } = parseArgs({
 const [command, ...files] = positionals
 if (!['cpu', 'f32', 'mixed'].includes(values.tangent))
   throw new Error('Use --tangent cpu, f32 or mixed.')
-if (!['cpu', 'mixed'].includes(values.solver)) throw new Error('Use --solver cpu or mixed.')
+if (!['cpu', 'mixed', 'f32'].includes(values.solver))
+  throw new Error('Use --solver cpu, mixed or f32.')
 const gpu = values.tangent !== 'cpu' || values.solver !== 'cpu'
 const variant = [
   values.variant,
@@ -323,7 +324,7 @@ else if (command === 'compare' && files.length === 2)
   compare(readRecords(files[0]!), readRecords(files[1]!))
 else {
   console.error(`Usage:
-  node scripts/bench.ts native|browser [--cases E,PL] [--sizes 3.5k,20k] [--threads 1,8] [--runs 3] [--variant baseline] [--tangent cpu|f32|mixed] [--solver cpu|mixed] [--out perf/results]
+  node scripts/bench.ts native|browser [--cases E,PL] [--sizes 3.5k,20k] [--threads 1,8] [--runs 3] [--variant baseline] [--tangent cpu|f32|mixed] [--solver cpu|mixed|f32] [--out perf/results]
   node scripts/bench.ts compare before.jsonl after.jsonl`)
   process.exit(1)
 }

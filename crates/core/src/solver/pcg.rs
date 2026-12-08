@@ -10,7 +10,7 @@ use crate::par::{ColoredPtr, map_reduce};
 use super::log_progress;
 
 pub(crate) const MOVEMENT_ERROR: &str = "The part can move. Add a support.";
-const CONVERGENCE_ERROR: &str = "The linear solve did not converge.";
+pub(crate) const CONVERGENCE_ERROR: &str = "The linear solve did not converge.";
 pub(crate) const VECTOR_CHUNK: usize = 4096;
 pub(crate) const DOF_CHUNK: usize = 3 * VECTOR_CHUNK;
 pub(crate) const IDENTITY_BLOCK: [[f64; 3]; 3] =
@@ -641,6 +641,84 @@ fn invert_dense(mut a: Vec<f64>, n: usize) -> Result<Vec<f64>, String> {
     Ok(inverse)
 }
 
+/// The nodes of each block of [`ColumnJacobi`]: the block offsets and the nodes.
+pub(crate) fn column_blocks(
+    n_nodes: usize,
+    prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
+    quadratic: bool,
+) -> (Vec<usize>, Vec<u32>) {
+    let mut unique = BTreeSet::new();
+    for prism in prisms {
+        for i in 0..3 {
+            let mut corner = vec![prism[i], prism[i + 3]];
+            if quadratic {
+                corner.push(prism[i + 12]);
+            }
+            corner.sort_unstable();
+            unique.insert(corner);
+            if quadratic {
+                let mut middle = vec![prism[i + 6], prism[i + 9]];
+                middle.sort_unstable();
+                unique.insert(middle);
+            }
+        }
+    }
+    for pyramid in pyramids {
+        for [a, b, middle] in [[1, 2, 6], [3, 0, 8]] {
+            let mut column = vec![pyramid[a], pyramid[b]];
+            if quadratic {
+                column.push(pyramid[middle]);
+            }
+            column.sort_unstable();
+            unique.insert(column);
+        }
+        if quadratic {
+            let mut middle = vec![pyramid[5], pyramid[7]];
+            middle.sort_unstable();
+            unique.insert(middle);
+        }
+    }
+    // Merged inner wall nodes join columns into one block. On other meshes the columns can
+    // chain through the mesh, so a union stops at MAX_BLOCK_NODES.
+    let mut roots: Vec<u32> = (0..n_nodes as u32).collect();
+    let mut sizes = vec![1; n_nodes];
+    let root = |roots: &[u32], mut node: u32| {
+        while roots[node as usize] != node {
+            node = roots[node as usize];
+        }
+        node
+    };
+    let mut grouped = vec![false; n_nodes];
+    for column in &unique {
+        for &node in column {
+            grouped[node as usize] = true;
+            let (a, b) = (root(&roots, column[0]), root(&roots, node));
+            let (low, high) = (a.min(b) as usize, a.max(b) as usize);
+            if low != high && sizes[low] + sizes[high] <= MAX_BLOCK_NODES {
+                roots[high] = low as u32;
+                sizes[low] += sizes[high];
+            }
+        }
+    }
+    let mut groups: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for node in (0..n_nodes as u32).filter(|&node| grouped[node as usize]) {
+        groups.entry(root(&roots, node)).or_default().push(node);
+    }
+    let blocks: Vec<Vec<u32>> = groups.into_values().collect();
+    let mut block_offsets = vec![0];
+    let mut block_nodes = Vec::new();
+    for block in blocks {
+        block_nodes.extend(block);
+        block_offsets.push(block_nodes.len());
+    }
+    for node in (0..n_nodes as u32).filter(|node| !grouped[*node as usize]) {
+        block_nodes.push(node);
+        block_offsets.push(block_nodes.len());
+    }
+    (block_offsets, block_nodes)
+}
+
 const MAX_BLOCK_NODES: usize = 16;
 
 impl ColumnJacobi {
@@ -654,76 +732,12 @@ impl ColumnJacobi {
         if projectors.len() != matrix.n_nodes() {
             return Err("Invalid solver input dimensions.".to_string());
         }
-        let mut unique = BTreeSet::new();
-        for prism in prisms {
-            for i in 0..3 {
-                let mut corner = vec![prism[i], prism[i + 3]];
-                if quadratic {
-                    corner.push(prism[i + 12]);
-                }
-                corner.sort_unstable();
-                unique.insert(corner);
-                if quadratic {
-                    let mut middle = vec![prism[i + 6], prism[i + 9]];
-                    middle.sort_unstable();
-                    unique.insert(middle);
-                }
-            }
-        }
-        for pyramid in pyramids {
-            for [a, b, middle] in [[1, 2, 6], [3, 0, 8]] {
-                let mut column = vec![pyramid[a], pyramid[b]];
-                if quadratic {
-                    column.push(pyramid[middle]);
-                }
-                column.sort_unstable();
-                unique.insert(column);
-            }
-            if quadratic {
-                let mut middle = vec![pyramid[5], pyramid[7]];
-                middle.sort_unstable();
-                unique.insert(middle);
-            }
-        }
-        // Merged inner wall nodes join columns into one block. On other meshes the columns can
-        // chain through the mesh, so a union stops at MAX_BLOCK_NODES.
-        let mut roots: Vec<u32> = (0..matrix.n_nodes() as u32).collect();
-        let mut sizes = vec![1; matrix.n_nodes()];
-        let root = |roots: &[u32], mut node: u32| {
-            while roots[node as usize] != node {
-                node = roots[node as usize];
-            }
-            node
-        };
-        let mut grouped = vec![false; matrix.n_nodes()];
-        for column in &unique {
-            for &node in column {
-                grouped[node as usize] = true;
-                let (a, b) = (root(&roots, column[0]), root(&roots, node));
-                let (low, high) = (a.min(b) as usize, a.max(b) as usize);
-                if low != high && sizes[low] + sizes[high] <= MAX_BLOCK_NODES {
-                    roots[high] = low as u32;
-                    sizes[low] += sizes[high];
-                }
-            }
-        }
-        let mut groups: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        for node in (0..matrix.n_nodes() as u32).filter(|&node| grouped[node as usize]) {
-            groups.entry(root(&roots, node)).or_default().push(node);
-        }
-        let blocks: Vec<Vec<u32>> = groups.into_values().collect();
-        let mut block_offsets = vec![0];
-        let mut block_nodes = Vec::new();
+        let (block_offsets, block_nodes) =
+            column_blocks(matrix.n_nodes(), prisms, pyramids, quadratic);
         let mut inverse_offsets = vec![0];
-        for block in blocks {
-            inverse_offsets.push(inverse_offsets.last().unwrap() + (3 * block.len()).pow(2));
-            block_nodes.extend(block);
-            block_offsets.push(block_nodes.len());
-        }
-        for node in (0..matrix.n_nodes() as u32).filter(|node| !grouped[*node as usize]) {
-            inverse_offsets.push(inverse_offsets.last().unwrap() + 9);
-            block_nodes.push(node);
-            block_offsets.push(block_nodes.len());
+        for block in block_offsets.windows(2) {
+            inverse_offsets
+                .push(inverse_offsets.last().unwrap() + (3 * (block[1] - block[0])).pow(2));
         }
         let inverse_values = map_reduce(
             block_offsets.len() - 1,

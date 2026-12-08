@@ -1,16 +1,18 @@
-//! The f32 V-cycle of the linear solve: smoothing, residual and transfer on the GPU. The CPU does
-//! the coarse solve in f64.
+//! The f32 linear solve on the GPU: the V-cycle (smoothing, residual, transfer and a coarse CG with
+//! a fixed number of iterations) and, for a matrix on the GPU, the coarse matrix, the Jacobi blocks
+//! and a flexible PCG.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use wgpu::util::DeviceExt;
 
 use super::{GPU, Gpu, map_read, wait};
 use crate::fem::assembly::BsrMatrix;
+use crate::solver::pcg::{CONVERGENCE_ERROR, MOVEMENT_ERROR};
 
 const SOURCE: &str = include_str!("solve.wgsl");
-const ENTRY_POINTS: [&str; 7] = [
+const ENTRY_POINTS: [&str; 12] = [
     "mat_vec",
     "jacobi",
     "chebyshev",
@@ -18,10 +20,21 @@ const ENTRY_POINTS: [&str; 7] = [
     "dots",
     "restriction",
     "prolongation",
+    "dot_scalar",
+    "cg_solution",
+    "cg_direction",
+    "galerkin",
+    "gather",
 ];
+const COARSE_STEPS: usize = 57;
 const SLOT: u64 = 256;
 const SLOTS: usize = 128;
 const DOTS: usize = 256;
+
+thread_local! {
+    /// The level of the last solve. The next solve with the same pattern uploads only the values.
+    pub(super) static LEVEL: RefCell<Option<GpuLevel>> = const { RefCell::new(None) };
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kernel {
@@ -32,9 +45,14 @@ enum Kernel {
     Dots,
     Restriction,
     Prolongation,
+    DotScalar,
+    CgSolution,
+    CgDirection,
+    Galerkin,
+    Gather,
 }
 
-pub(super) struct Kernels([wgpu::ComputePipeline; 7]);
+pub(super) struct Kernels([wgpu::ComputePipeline; 12]);
 
 impl Kernels {
     fn new(device: &wgpu::Device) -> Self {
@@ -55,6 +73,11 @@ impl Kernels {
     }
 }
 
+enum Step<'a> {
+    Op(&'a Op),
+    Clear(&'a wgpu::Buffer),
+}
+
 struct Op {
     kernel: Kernel,
     bind_group: wgpu::BindGroup,
@@ -63,8 +86,68 @@ struct Op {
     params: [u32; 4],
 }
 
-/// One multigrid level on the GPU: the f32 matrix, the Jacobi blocks, the transfer lists and the
-/// vectors. `r` is the input of the V-cycle and `z` its output.
+/// The data of a level that stays the same for each Newton iteration on the same mesh.
+#[derive(PartialEq)]
+struct Pattern {
+    offsets: Vec<u32>,
+    columns: Vec<u32>,
+    restriction: Vec<u32>,
+    prolongation: Vec<u32>,
+    jacobi: Vec<u32>,
+    inverses: usize,
+    coarse_offsets: Vec<u32>,
+    coarse_columns: Vec<u32>,
+    coarse_jacobi: Vec<u32>,
+    coarse_inverses: usize,
+    /// The fine matrix values of a [`GpuLists`] level.
+    values: Option<wgpu::Buffer>,
+}
+
+/// The lists of a level whose fine matrix is already on the GPU. `rows` holds the row of each
+/// block of the fine matrix. `galerkin` is the index of the `galerkin` kernel. `fine_gather` and
+/// `coarse_gather` select the blocks of the Jacobi blocks of each level.
+pub struct GpuLists<'a> {
+    pub values: &'a wgpu::Buffer,
+    pub rows: &'a [u32],
+    pub galerkin: &'a [u32],
+    pub fine_gather: &'a [u32],
+    pub coarse_gather: &'a [u32],
+}
+
+/// The buffers of a [`GpuLists`] level: the lists, the gathered blocks and the PCG vectors. `outer`
+/// holds the r z of the two parities, p A p, z r_old and r r of the PCG.
+struct System {
+    rows: wgpu::Buffer,
+    galerkin: wgpu::Buffer,
+    fine_gather: wgpu::Buffer,
+    coarse_gather: wgpu::Buffer,
+    blocks: [usize; 3],
+    gathered: wgpu::Buffer,
+    x: wgpu::Buffer,
+    p: wgpu::Buffer,
+    previous: wgpu::Buffer,
+    outer: wgpu::Buffer,
+}
+
+impl System {
+    fn buffers(&self) -> [&wgpu::Buffer; 9] {
+        [
+            &self.rows,
+            &self.galerkin,
+            &self.fine_gather,
+            &self.coarse_gather,
+            &self.gathered,
+            &self.x,
+            &self.p,
+            &self.previous,
+            &self.outer,
+        ]
+    }
+}
+
+/// The two multigrid levels on the GPU: the f32 matrices, the Jacobi blocks, the transfer lists and
+/// the vectors. `r` is the input of the V-cycle and `z` its output. The coarse CG uses
+/// `coarse_rhs` as its residual and keeps r z and p A p in `scalars`.
 pub struct GpuLevel {
     gpu: Rc<Gpu>,
     nodes: usize,
@@ -84,24 +167,41 @@ pub struct GpuLevel {
     t: wgpu::Buffer,
     s: wgpu::Buffer,
     d: wgpu::Buffer,
+    coarse_offsets: wgpu::Buffer,
+    coarse_columns: wgpu::Buffer,
+    coarse_values: wgpu::Buffer,
+    coarse_jacobi: wgpu::Buffer,
+    coarse_inverses: wgpu::Buffer,
     coarse_rhs: wgpu::Buffer,
     coarse_solution: wgpu::Buffer,
+    coarse_z: wgpu::Buffer,
+    coarse_p: wgpu::Buffer,
+    coarse_q: wgpu::Buffer,
+    scalars: wgpu::Buffer,
     partials: wgpu::Buffer,
     staging: wgpu::Buffer,
-    pre: Vec<Op>,
-    post: Vec<Op>,
+    ops: Vec<Op>,
+    /// The indices in `ops` of the V-cycle.
+    cycle: Vec<usize>,
+    system: Option<System>,
+    pattern: Pattern,
 }
 
 /// The web backend frees a buffer only when the JS garbage collector runs, so a level for each
 /// Newton iteration fills the GPU memory unless the buffers are destroyed.
 impl Drop for GpuLevel {
     fn drop(&mut self) {
+        if self.pattern.values.is_none() {
+            self.values.destroy();
+        }
+        for buffer in self.system.iter().flat_map(System::buffers) {
+            buffer.destroy();
+        }
         for buffer in [
             &self.params,
             &self.projectors,
             &self.offsets,
             &self.columns,
-            &self.values,
             &self.jacobi,
             &self.inverses,
             &self.restriction,
@@ -111,8 +211,17 @@ impl Drop for GpuLevel {
             &self.t,
             &self.s,
             &self.d,
+            &self.coarse_offsets,
+            &self.coarse_columns,
+            &self.coarse_values,
+            &self.coarse_jacobi,
+            &self.coarse_inverses,
             &self.coarse_rhs,
             &self.coarse_solution,
+            &self.coarse_z,
+            &self.coarse_p,
+            &self.coarse_q,
+            &self.scalars,
             &self.partials,
             &self.staging,
         ] {
@@ -129,17 +238,48 @@ fn to_f32(values: &[f64]) -> Vec<f32> {
     values.iter().map(|&value| value as f32).collect()
 }
 
+/// Writes `values` as f32 to `buffer`. The threads convert the values directly into the staging
+/// memory of the queue.
+fn write_f32(queue: &wgpu::Queue, buffer: &wgpu::Buffer, values: &[f64]) {
+    const CHUNK: usize = 1 << 16;
+    let Some(size) = wgpu::BufferSize::new(4 * values.len() as u64) else {
+        return;
+    };
+    let Some(mut view) = queue.write_buffer_with(buffer, 0, size) else {
+        return;
+    };
+    let mut rest = view.slice(..).into_chunks::<4>().0;
+    let mut chunks = Vec::new();
+    while rest.len() > CHUNK {
+        let (chunk, tail) = rest.split_at(CHUNK);
+        chunks.push(chunk);
+        rest = tail;
+    }
+    chunks.push(rest);
+    crate::par::for_chunks_mut(&mut chunks, 1, |index, chunk| {
+        std::mem::take(&mut chunk[0]).write_iter(
+            values[index * CHUNK..]
+                .iter()
+                .take(CHUNK)
+                .map(|&value| (value as f32).to_ne_bytes()),
+        );
+    });
+}
+
 impl GpuLevel {
-    /// `jacobi` holds the block index and the f32 inverse blocks in the layout of the `jacobi`
-    /// kernel. `mid_offsets` and `mid_nodes` give the mid nodes of each corner node, and `edges`
-    /// the 2 corner nodes of each mid node.
+    /// `fine` and `coarse` hold the matrix of each level with its Jacobi block index and f32
+    /// inverse blocks in the layout of the `jacobi` kernel. `mid_offsets` and `mid_nodes` give the
+    /// mid nodes of each corner node, and `edges` the 2 corner nodes of each mid node. With
+    /// `lists`, the matrices give only the pattern and the Jacobi blocks come from
+    /// [`Self::set_jacobi`].
     pub fn new(
-        matrix: &BsrMatrix,
+        (matrix, jacobi): (&BsrMatrix, (&[u32], &[f32])),
+        (coarse, coarse_jacobi): (&BsrMatrix, (&[u32], &[f32])),
         projectors: &[[[f64; 3]; 3]],
-        jacobi: (&[u32], &[f32]),
         mid_offsets: &[usize],
         mid_nodes: &[u32],
         edges: &[[u32; 2]],
+        lists: Option<GpuLists>,
     ) -> Result<Self, String> {
         let gpu = GPU
             .with_borrow(Clone::clone)
@@ -149,11 +289,59 @@ impl GpuLevel {
         let limit = limits
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size);
-        if 36 * matrix.values.len() as u64 > limit || matrix.values.len() > u32::MAX as usize {
+        if 36 * matrix.columns.len() as u64 > limit || matrix.columns.len() > u32::MAX as usize {
             return Err("The matrix is too large for the GPU buffer limit.".to_string());
+        }
+        if let Some(lists) = &lists
+            && [
+                lists.galerkin.len(),
+                9 * (lists.fine_gather.len() + lists.coarse_gather.len()),
+            ]
+            .iter()
+            .any(|&n| 4 * n as u64 > limit)
+        {
+            return Err("The solver lists are too large for the GPU buffer limit.".to_string());
         }
         let nodes = matrix.n_nodes();
         let corners = mid_offsets.len() - 1;
+        let mut restriction = to_u32(mid_offsets.iter().copied());
+        restriction.extend(mid_nodes);
+        let pattern = Pattern {
+            offsets: to_u32(matrix.row_offsets.iter().copied()),
+            columns: to_u32(matrix.columns.iter().copied()),
+            restriction,
+            prolongation: edges.as_flattened().to_vec(),
+            jacobi: jacobi.0.to_vec(),
+            inverses: jacobi.1.len(),
+            coarse_offsets: to_u32(coarse.row_offsets.iter().copied()),
+            coarse_columns: to_u32(coarse.columns.iter().copied()),
+            coarse_jacobi: coarse_jacobi.0.to_vec(),
+            coarse_inverses: coarse_jacobi.1.len(),
+            values: lists.as_ref().map(|lists| lists.values.clone()),
+        };
+        let coarse_values = to_f32(coarse.values.as_flattened().as_flattened());
+        let values = matrix.values.as_flattened().as_flattened();
+        let projectors = to_f32(projectors.as_flattened().as_flattened());
+        if let Some(mut level) = LEVEL.take().filter(|level| level.pattern == pattern) {
+            crate::par::phase("gpu matrix", || {
+                write_f32(&gpu.queue, &level.values, values)
+            });
+            for (buffer, values) in [
+                (&level.projectors, &projectors[..]),
+                (&level.inverses, jacobi.1),
+                (&level.coarse_values, &coarse_values),
+                (&level.coarse_inverses, coarse_jacobi.1),
+            ] {
+                if !values.is_empty() {
+                    gpu.queue
+                        .write_buffer(buffer, 0, bytemuck::cast_slice(values));
+                }
+            }
+            level.slots.set(0);
+            level.ops.clear();
+            level.cycle.clear();
+            return Ok(level);
+        }
         let storage = |contents: &[u8]| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
@@ -162,7 +350,7 @@ impl GpuLevel {
                 } else {
                     contents
                 },
-                usage: wgpu::BufferUsages::STORAGE,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             })
         };
         let buffer = |floats: usize, usage| {
@@ -181,19 +369,29 @@ impl GpuLevel {
                     | wgpu::BufferUsages::COPY_SRC,
             )
         };
-        let values = crate::par::phase("gpu matrix", || {
-            let mut values = vec![0.0_f32; 9 * matrix.values.len()];
-            crate::par::for_chunks_mut(&mut values, 9 * 4096, |start, values| {
-                let blocks = &matrix.values[start / 9..(start + values.len()) / 9];
-                for (value, &entry) in values.iter_mut().zip(blocks.as_flattened().as_flattened()) {
-                    *value = entry as f32;
-                }
-            });
-            storage(bytemuck::cast_slice(&values))
-        });
-        let mut restriction = to_u32(mid_offsets.iter().copied());
-        restriction.extend(mid_nodes);
         let partials = (3 * nodes).div_ceil(DOTS);
+        let system = lists.map(|lists| {
+            let blocks = [
+                coarse.columns.len(),
+                lists.fine_gather.len(),
+                lists.coarse_gather.len(),
+            ];
+            System {
+                rows: storage(bytemuck::cast_slice(lists.rows)),
+                galerkin: storage(bytemuck::cast_slice(lists.galerkin)),
+                fine_gather: storage(bytemuck::cast_slice(lists.fine_gather)),
+                coarse_gather: storage(bytemuck::cast_slice(lists.coarse_gather)),
+                blocks,
+                gathered: vector(9 * (blocks[1] + blocks[2])),
+                x: vector(3 * nodes),
+                p: vector(3 * nodes),
+                previous: vector(3 * nodes),
+                outer: vector(5),
+            }
+        });
+        let gathered = system
+            .as_ref()
+            .map_or(0, |system| 9 * (system.blocks[1] + system.blocks[2]));
         gpu.solve.get_or_init(|| Kernels::new(device));
         Ok(Self {
             nodes,
@@ -203,36 +401,57 @@ impl GpuLevel {
                 SLOT as usize * SLOTS / 4,
                 wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             ),
-            projectors: storage(bytemuck::cast_slice(&to_f32(
-                projectors.as_flattened().as_flattened(),
-            ))),
-            offsets: storage(bytemuck::cast_slice(&to_u32(
-                matrix.row_offsets.iter().copied(),
-            ))),
-            columns: storage(bytemuck::cast_slice(&to_u32(
-                matrix.columns.iter().copied(),
-            ))),
-            values,
+            projectors: storage(bytemuck::cast_slice(&projectors)),
+            offsets: storage(bytemuck::cast_slice(&pattern.offsets)),
+            columns: storage(bytemuck::cast_slice(&pattern.columns)),
+            values: match &pattern.values {
+                Some(values) => values.clone(),
+                None => {
+                    let buffer = vector(values.len());
+                    crate::par::phase("gpu matrix", || write_f32(&gpu.queue, &buffer, values));
+                    buffer
+                }
+            },
             jacobi: storage(bytemuck::cast_slice(jacobi.0)),
             inverses: storage(bytemuck::cast_slice(jacobi.1)),
-            restriction: storage(bytemuck::cast_slice(&restriction)),
-            prolongation: storage(bytemuck::cast_slice(edges.as_flattened())),
+            restriction: storage(bytemuck::cast_slice(&pattern.restriction)),
+            prolongation: storage(bytemuck::cast_slice(&pattern.prolongation)),
             r: vector(3 * nodes),
             z: vector(3 * nodes),
             t: vector(3 * nodes),
             s: vector(3 * nodes),
             d: vector(3 * nodes),
+            coarse_offsets: storage(bytemuck::cast_slice(&pattern.coarse_offsets)),
+            coarse_columns: storage(bytemuck::cast_slice(&pattern.coarse_columns)),
+            coarse_values: if coarse_values.is_empty() {
+                vector(9 * coarse.columns.len())
+            } else {
+                storage(bytemuck::cast_slice(&coarse_values))
+            },
+            coarse_jacobi: storage(bytemuck::cast_slice(coarse_jacobi.0)),
+            coarse_inverses: storage(bytemuck::cast_slice(coarse_jacobi.1)),
             coarse_rhs: vector(3 * corners),
             coarse_solution: vector(3 * corners),
+            coarse_z: vector(3 * corners),
+            coarse_p: vector(3 * corners),
+            coarse_q: vector(3 * corners),
+            scalars: vector(4),
             partials: vector(partials),
             staging: buffer(
-                (3 * nodes).max(partials),
+                (3 * nodes).max(partials).max(gathered),
                 wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             ),
-            pre: Vec::new(),
-            post: Vec::new(),
+            ops: Vec::new(),
+            cycle: Vec::new(),
+            system,
+            pattern,
             gpu,
         })
+    }
+
+    /// Keeps the level for the next solve.
+    pub fn keep(self) {
+        LEVEL.set(Some(self));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -258,7 +477,11 @@ impl GpuLevel {
         self.gpu
             .queue
             .write_buffer(&self.params, slot, bytemuck::cast_slice(&params));
-        let groups = n.div_ceil(if kernel == Kernel::Dots { DOTS } else { 64 });
+        let groups = match kernel {
+            Kernel::Dots => n.div_ceil(DOTS),
+            Kernel::DotScalar => 1,
+            _ => n.div_ceil(64),
+        };
         if groups
             > self
                 .gpu
@@ -376,26 +599,34 @@ impl GpuLevel {
         )
     }
 
-    /// Runs the ops in one submit and reads back the first `floats` values of `source`.
+    /// Runs the steps in one submit and reads back the first `floats` values of `source`.
     async fn run<'a>(
         &self,
-        ops: impl IntoIterator<Item = &'a Op>,
-        clear: Option<&wgpu::Buffer>,
+        steps: impl IntoIterator<Item = Step<'a>>,
         source: &wgpu::Buffer,
         floats: usize,
     ) -> Result<Vec<f32>, String> {
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        if let Some(buffer) = clear {
-            encoder.clear_buffer(buffer, 0, None);
-        }
-        {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            for op in ops {
-                pass.set_pipeline(&self.kernels().0[op.kernel as usize]);
-                pass.set_bind_group(0, &op.bind_group, &[]);
-                pass.dispatch_workgroups(op.groups, 1, 1);
+        let mut pass = None;
+        for step in steps {
+            match step {
+                Step::Clear(buffer) => {
+                    pass = None;
+                    encoder.clear_buffer(buffer, 0, None);
+                }
+                Step::Op(op) => {
+                    let pass = pass.get_or_insert_with(|| {
+                        encoder
+                            .begin_compute_pass(&Default::default())
+                            .forget_lifetime()
+                    });
+                    pass.set_pipeline(&self.kernels().0[op.kernel as usize]);
+                    pass.set_bind_group(0, &op.bind_group, &[]);
+                    pass.dispatch_workgroups(op.groups, 1, 1);
+                }
             }
         }
+        drop(pass);
         let bytes = (4 * floats).max(4) as u64;
         encoder.copy_buffer_to_buffer(source, 0, &self.staging, 0, Some(bytes));
         self.gpu.queue.submit([encoder.finish()]);
@@ -420,7 +651,7 @@ impl GpuLevel {
     async fn dot(&self, ops: &[&Op]) -> Result<f64, String> {
         let partials = (3 * self.nodes).div_ceil(DOTS);
         let values = self
-            .run(ops.iter().copied(), None, &self.partials, partials)
+            .run(ops.iter().map(|&op| Step::Op(op)), &self.partials, partials)
             .await?;
         Ok(values.iter().map(|&value| f64::from(value)).sum())
     }
@@ -503,12 +734,12 @@ impl GpuLevel {
             }
             Ok(())
         };
-        let mut pre = Vec::new();
+        let mut ops = Vec::new();
         for index in 0..smoothing {
-            smooth(&mut pre, index == 0)?;
+            smooth(&mut ops, index == 0)?;
         }
-        pre.push(self.mat_vec(&self.z)?);
-        pre.push(self.op(
+        ops.push(self.mat_vec(&self.z)?);
+        ops.push(self.op(
             Kernel::Restriction,
             1.0,
             0.0,
@@ -522,7 +753,104 @@ impl GpuLevel {
                 (9, &self.coarse_rhs),
             ],
         )?);
-        let mut post = vec![self.op(
+        let corners = self.corners;
+        let dot = |x, t, slot| {
+            self.op(
+                Kernel::DotScalar,
+                0.0,
+                0.0,
+                3 * corners,
+                slot,
+                &[(7, x), (8, t), (9, &self.scalars)],
+            )
+        };
+        let preconditioner = || {
+            self.op(
+                Kernel::Jacobi,
+                0.0,
+                0.0,
+                corners,
+                0,
+                &[
+                    (1, &self.projectors),
+                    (5, &self.coarse_jacobi),
+                    (6, &self.coarse_inverses),
+                    (7, &self.coarse_rhs),
+                    (8, &self.coarse_q),
+                    (9, &self.coarse_z),
+                ],
+            )
+        };
+        ops.push(preconditioner()?);
+        ops.push(self.op(
+            Kernel::Axpby,
+            0.0,
+            1.0,
+            corners,
+            0,
+            &[
+                (1, &self.projectors),
+                (7, &self.coarse_z),
+                (9, &self.coarse_p),
+            ],
+        )?);
+        ops.push(dot(&self.coarse_rhs, &self.coarse_z, 0)?);
+        let mut cycle: Vec<usize> = (0..ops.len()).collect();
+        let mut steps = [Vec::new(), Vec::new()];
+        for (parity, step) in steps.iter_mut().enumerate() {
+            step.push(ops.len());
+            ops.push(self.op(
+                Kernel::MatVec,
+                0.0,
+                0.0,
+                corners,
+                0,
+                &[
+                    (2, &self.coarse_offsets),
+                    (3, &self.coarse_columns),
+                    (4, &self.coarse_values),
+                    (7, &self.coarse_p),
+                    (9, &self.coarse_q),
+                ],
+            )?);
+            ops.push(dot(&self.coarse_p, &self.coarse_q, 2)?);
+            ops.push(self.op(
+                Kernel::CgSolution,
+                0.0,
+                0.0,
+                corners,
+                parity,
+                &[
+                    (1, &self.projectors),
+                    (7, &self.coarse_p),
+                    (8, &self.coarse_q),
+                    (9, &self.coarse_rhs),
+                    (10, &self.coarse_solution),
+                    (11, &self.scalars),
+                ],
+            )?);
+            ops.push(preconditioner()?);
+            ops.push(dot(&self.coarse_rhs, &self.coarse_z, 1 - parity)?);
+            ops.push(self.op(
+                Kernel::CgDirection,
+                0.0,
+                0.0,
+                corners,
+                parity,
+                &[
+                    (7, &self.coarse_z),
+                    (9, &self.coarse_p),
+                    (11, &self.scalars),
+                ],
+            )?);
+            step.extend(step[0] + 1..ops.len());
+        }
+        for index in 0..COARSE_STEPS {
+            let step = &steps[index % 2];
+            cycle.extend(&step[..if index + 1 == COARSE_STEPS { 3 } else { 6 }]);
+        }
+        let post = ops.len();
+        ops.push(self.op(
             Kernel::Prolongation,
             0.0,
             0.0,
@@ -534,40 +862,229 @@ impl GpuLevel {
                 (7, &self.coarse_solution),
                 (9, &self.z),
             ],
-        )?];
+        )?);
         for _ in 0..smoothing {
-            smooth(&mut post, false)?;
+            smooth(&mut ops, false)?;
         }
-        self.pre = pre;
-        self.post = post;
+        cycle.extend(post..ops.len());
+        self.ops = ops;
+        self.cycle = cycle;
         Ok(())
     }
 
-    /// The pre-smoothing from z = 0 and the restricted residual of the V-cycle for `r`.
-    pub async fn restrict(&self, r: &[f64], coarse_rhs: &mut [f64]) -> Result<(), String> {
+    /// The steps of the V-cycle from `r` to `z`.
+    fn cycle(&self) -> impl Iterator<Item = Step<'_>> {
+        [Step::Clear(&self.z), Step::Clear(&self.coarse_solution)]
+            .into_iter()
+            .chain(self.cycle.iter().map(|&index| Step::Op(&self.ops[index])))
+    }
+
+    /// Writes the V-cycle for `r` to `z` in one submit.
+    pub async fn v_cycle(&self, r: &[f64], z: &mut [f64]) -> Result<(), String> {
         self.gpu
             .queue
             .write_buffer(&self.r, 0, bytemuck::cast_slice(&to_f32(r)));
-        let values = self
-            .run(&self.pre, Some(&self.z), &self.coarse_rhs, 3 * self.corners)
-            .await?;
-        for (value, &host) in coarse_rhs.iter_mut().zip(&values) {
-            *value = f64::from(host);
-        }
-        Ok(())
-    }
-
-    /// The coarse correction and the post-smoothing. Writes the result of the V-cycle to `z`.
-    pub async fn prolong(&self, coarse_solution: &[f64], z: &mut [f64]) -> Result<(), String> {
-        self.gpu.queue.write_buffer(
-            &self.coarse_solution,
-            0,
-            bytemuck::cast_slice(&to_f32(coarse_solution)),
-        );
-        let values = self.run(&self.post, None, &self.z, 3 * self.nodes).await?;
+        let values = self.run(self.cycle(), &self.z, 3 * self.nodes).await?;
         for (value, &host) in z.iter_mut().zip(&values) {
             *value = f64::from(host);
         }
         Ok(())
+    }
+
+    fn system(&self) -> Result<&System, String> {
+        self.system
+            .as_ref()
+            .ok_or_else(|| "The level has no GPU matrix.".to_string())
+    }
+
+    /// Computes the coarse matrix on the GPU and reads back the gathered blocks of the fine matrix,
+    /// then those of the coarse matrix.
+    pub async fn coarse_matrix(&self) -> Result<Vec<f32>, String> {
+        let system = self.system()?;
+        let [coarse, fine, coarse_gathered] = system.blocks;
+        let ops = [
+            self.op(
+                Kernel::Galerkin,
+                0.0,
+                0.0,
+                coarse,
+                self.corners,
+                &[
+                    (1, &self.projectors),
+                    (2, &system.rows),
+                    (3, &self.columns),
+                    (4, &self.values),
+                    (5, &system.galerkin),
+                    (9, &self.coarse_values),
+                ],
+            )?,
+            self.op(
+                Kernel::Gather,
+                0.0,
+                0.0,
+                fine,
+                0,
+                &[
+                    (4, &self.values),
+                    (5, &system.fine_gather),
+                    (9, &system.gathered),
+                ],
+            )?,
+            self.op(
+                Kernel::Gather,
+                0.0,
+                0.0,
+                coarse_gathered,
+                fine,
+                &[
+                    (4, &self.coarse_values),
+                    (5, &system.coarse_gather),
+                    (9, &system.gathered),
+                ],
+            )?,
+        ];
+        self.run(
+            ops.iter().map(Step::Op),
+            &system.gathered,
+            9 * (fine + coarse_gathered),
+        )
+        .await
+    }
+
+    /// Writes the Jacobi blocks of the fine and coarse levels in the layout of [`Self::new`].
+    pub fn set_jacobi(&mut self, fine: (&[u32], &[f32]), coarse: (&[u32], &[f32])) {
+        let device = &self.gpu.device;
+        let queue = &self.gpu.queue;
+        let write = |buffer: &mut wgpu::Buffer, contents: &[u8]| {
+            if buffer.size() == contents.len() as u64 {
+                queue.write_buffer(buffer, 0, contents);
+                return;
+            }
+            buffer.destroy();
+            *buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            });
+        };
+        write(&mut self.jacobi, bytemuck::cast_slice(fine.0));
+        write(&mut self.inverses, bytemuck::cast_slice(fine.1));
+        write(&mut self.coarse_jacobi, bytemuck::cast_slice(coarse.0));
+        write(&mut self.coarse_inverses, bytemuck::cast_slice(coarse.1));
+    }
+
+    /// Solves A x = b with the flexible PCG and the V-cycle of [`Self::smoother`] to the relative
+    /// residual `tolerance`, in one submit for each iteration.
+    pub async fn pcg(
+        &self,
+        b: &[f64],
+        tolerance: f64,
+        progress: &mut dyn FnMut(usize, f64, f64),
+    ) -> Result<Vec<f64>, String> {
+        let system = self.system()?;
+        let n_dof = 3 * self.nodes;
+        let b_norm = b.iter().map(|value| value * value).sum::<f64>().sqrt();
+        if b_norm == 0.0 {
+            return Ok(vec![0.0; n_dof]);
+        }
+        self.gpu
+            .queue
+            .write_buffer(&self.r, 0, bytemuck::cast_slice(&to_f32(b)));
+        let dot = |x, t, slot| {
+            self.op(
+                Kernel::DotScalar,
+                0.0,
+                0.0,
+                n_dof,
+                slot,
+                &[(7, x), (8, t), (9, &system.outer)],
+            )
+        };
+        let start = [
+            dot(&self.r, &self.z, 0)?,
+            self.axpby(0.0, 1.0, &self.z, &system.p)?,
+        ];
+        let mut steps = Vec::new();
+        for parity in 0..2 {
+            let before = [
+                self.mat_vec(&system.p)?,
+                dot(&system.p, &self.t, 2)?,
+                self.axpby(0.0, 1.0, &self.r, &system.previous)?,
+                self.op(
+                    Kernel::CgSolution,
+                    0.0,
+                    0.0,
+                    self.nodes,
+                    parity,
+                    &[
+                        (1, &self.projectors),
+                        (7, &system.p),
+                        (8, &self.t),
+                        (9, &self.r),
+                        (10, &system.x),
+                        (11, &system.outer),
+                    ],
+                )?,
+                dot(&self.r, &self.r, 4)?,
+            ];
+            let after = [
+                dot(&self.r, &self.z, 1 - parity)?,
+                dot(&self.z, &system.previous, 3)?,
+                self.op(
+                    Kernel::CgDirection,
+                    1.0,
+                    0.0,
+                    self.nodes,
+                    parity,
+                    &[(7, &self.z), (9, &system.p), (11, &system.outer)],
+                )?,
+            ];
+            steps.push((before, after));
+        }
+        self.run(
+            std::iter::once(Step::Clear(&system.x))
+                .chain(self.cycle())
+                .chain(start.iter().map(Step::Op)),
+            &system.outer,
+            5,
+        )
+        .await?;
+        for iteration in 1..=(2 * n_dof).max(1000) {
+            crate::par::count("pcg iterations", 1);
+            let parity = (iteration - 1) % 2;
+            let (before, after) = &steps[parity];
+            let outer = self
+                .run(
+                    before
+                        .iter()
+                        .map(Step::Op)
+                        .chain(self.cycle())
+                        .chain(after.iter().map(Step::Op)),
+                    &system.outer,
+                    5,
+                )
+                .await?;
+            let [rz, curvature, rr] = [outer[parity], outer[2], outer[4]].map(f64::from);
+            if curvature <= 0.0 {
+                return Err(MOVEMENT_ERROR.to_string());
+            }
+            if !curvature.is_finite() || rz <= 0.0 || !rz.is_finite() {
+                return Err(CONVERGENCE_ERROR.to_string());
+            }
+            let relative = rr.sqrt() / b_norm;
+            let p = crate::solver::log_progress(1.0, relative, tolerance);
+            if relative < tolerance {
+                progress(iteration, relative, p);
+                let x = self.run([], &system.x, n_dof).await?;
+                return Ok(x.into_iter().map(f64::from).collect());
+            }
+            if iteration % 10 == 0 {
+                progress(iteration, relative, p.min(1.0 - 1e-12));
+            }
+            if !relative.is_finite() {
+                return Err(CONVERGENCE_ERROR.to_string());
+            }
+        }
+        Err(CONVERGENCE_ERROR.to_string())
     }
 }

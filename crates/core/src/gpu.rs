@@ -12,6 +12,7 @@ use std::task::{Context, Poll, Waker};
 
 use wgpu::util::DeviceExt;
 
+use crate::fem::assembly::BsrMatrix;
 use crate::fem::element::tet10_gradients;
 use crate::fem::material::MaterialHistory;
 use crate::fem::nonlinear::{Gradients, SolidNonlinear, tensor_voigt};
@@ -26,11 +27,12 @@ use crate::par::{phase, phase_async};
 const TANGENT: &str = include_str!("gpu/tangent.wgsl");
 const MATERIAL: &str = include_str!("gpu/material.wgsl");
 const MIXED: &str = include_str!("gpu/mixed.wgsl");
+const SCATTER: &str = include_str!("gpu/scatter.wgsl");
 const HISTORY: usize = 13;
 const POINT: usize = 51;
 
 mod solve;
-pub use solve::GpuLevel;
+pub use solve::{GpuLevel, GpuLists};
 
 struct Gpu {
     device: wgpu::Device,
@@ -41,6 +43,7 @@ struct Gpu {
 thread_local! {
     static GPU: RefCell<Option<Rc<Gpu>>> = const { RefCell::new(None) };
     static SOLVER: Cell<bool> = const { Cell::new(false) };
+    static F32_SOLVER: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Selects the f32 V-cycle on the GPU for the linear solves of the calling thread.
@@ -53,9 +56,21 @@ pub fn solver() -> bool {
     SOLVER.get() && GPU.with_borrow(Option::is_some)
 }
 
+/// With [`set_solver`], selects the matrix assembly and the full linear solve on the GPU in f32
+/// for the f32 tangent variant.
+pub fn set_f32_solver(f32_solver: bool) {
+    F32_SOLVER.set(f32_solver);
+}
+
+/// True if [`set_f32_solver`] and [`solver`] are true.
+pub fn f32_solver() -> bool {
+    F32_SOLVER.get() && solver()
+}
+
 /// Closes the GPU of the calling thread. A native thread that ends with an open device can stop
 /// the exit of the process.
 pub fn close() {
+    solve::LEVEL.set(None);
     GPU.set(None);
 }
 
@@ -106,6 +121,7 @@ struct Batch {
 }
 
 struct Kernel {
+    module: wgpu::ShaderModule,
     pipeline: wgpu::ComputePipeline,
     points: usize,
     dofs: usize,
@@ -113,6 +129,16 @@ struct Kernel {
     size: usize,
     batches: Vec<Batch>,
     host: Vec<f32>,
+    /// The `scatter` pipeline and the bind group and workgroup counts of each color of each batch.
+    scatter: Option<Scatter>,
+}
+
+type Scatter = (wgpu::ComputePipeline, Vec<(wgpu::BindGroup, [u32; 2])>);
+
+/// The f32 BSR matrix of the `scatter` kernels and their buffers.
+struct Matrix {
+    values: wgpu::Buffer,
+    buffers: Vec<wgpu::Buffer>,
 }
 
 struct Mapping {
@@ -184,6 +210,36 @@ pub struct GpuTangent {
     displacement: wgpu::Buffer,
     kernels: [Option<Kernel>; 3],
     pending: Option<Readback>,
+    matrix: Option<Matrix>,
+}
+
+impl Drop for GpuTangent {
+    fn drop(&mut self) {
+        if let Some(matrix) = &self.matrix {
+            matrix.values.destroy();
+            for buffer in &matrix.buffers {
+                buffer.destroy();
+            }
+        }
+    }
+}
+
+/// The matrix block of each node pair of each cell.
+fn targets<const N: usize>(cells: &[[u32; N]], matrix: &BsrMatrix) -> Vec<u32> {
+    let mut targets = Vec::with_capacity(N * N * cells.len());
+    for cell in cells {
+        for &row in cell {
+            let start = matrix.row_offsets[row as usize];
+            let end = matrix.row_offsets[row as usize + 1];
+            for &column in cell {
+                let offset = matrix.columns[start..end]
+                    .binary_search(&(column as usize))
+                    .unwrap();
+                targets.push((start + offset) as u32);
+            }
+        }
+    }
+    targets
 }
 
 impl GpuTangent {
@@ -276,7 +332,139 @@ impl GpuTangent {
             displacement,
             kernels,
             pending: None,
+            matrix: None,
         })
+    }
+
+    /// Variant f32: makes [`Self::submit`] add the element tangents into an f32 BSR matrix with
+    /// the pattern of `matrix` on the GPU. `colors` holds the colors of the elements of each
+    /// kernel.
+    pub fn scatter_into(
+        &mut self,
+        matrix: &BsrMatrix,
+        tets: &[[u32; 10]],
+        prisms: &[[u32; 15]],
+        pyramids: &[[u32; 13]],
+        colors: &[Vec<Vec<u32>>; 3],
+    ) -> Result<(), String> {
+        const SLOT: usize = 256;
+        let device = &self.gpu.device;
+        let limits = device.limits();
+        let limit = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
+        if 36 * matrix.columns.len() as u64 > limit || matrix.columns.len() > u32::MAX as usize {
+            return Err("The matrix is too large for the GPU buffer limit.".to_string());
+        }
+        let values = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (36 * matrix.columns.len()).max(16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut buffers = Vec::new();
+        let all_targets = phase("gpu upload", || {
+            [
+                targets(tets, matrix),
+                targets(prisms, matrix),
+                targets(pyramids, matrix),
+            ]
+        });
+        let max_groups = limits.max_compute_workgroups_per_dimension as usize;
+        for ((kernel, targets), colors) in self.kernels.iter_mut().zip(all_targets).zip(colors) {
+            let Some(kernel) = kernel else { continue };
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: None,
+                layout: None,
+                module: &kernel.module,
+                entry_point: Some("scatter"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            let layout = pipeline.get_bind_group_layout(0);
+            let pairs = (kernel.dofs / 3).pow(2);
+            let mut bind_groups = Vec::new();
+            for batch in &kernel.batches {
+                let range = batch.start as u32..(batch.start + batch.count) as u32;
+                let mut order = Vec::with_capacity(batch.count);
+                let mut ranges = Vec::new();
+                for color in colors {
+                    let first = order.len();
+                    order.extend(
+                        color
+                            .iter()
+                            .filter(|element| range.contains(element))
+                            .map(|element| element - range.start),
+                    );
+                    if order.len() > first {
+                        ranges.push([first as u32, (order.len() - first) as u32, 0, 0]);
+                    }
+                }
+                let storage = |contents: &[u8]| {
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: None,
+                        contents,
+                        usage: wgpu::BufferUsages::STORAGE,
+                    })
+                };
+                let order = storage(bytemuck::cast_slice(&order));
+                let batch_targets = storage(bytemuck::cast_slice(
+                    &targets[pairs * batch.start..pairs * (batch.start + batch.count)],
+                ));
+                let mut slots = vec![0_u32; SLOT / 4 * ranges.len()];
+                for (slot, range) in slots.chunks_mut(SLOT / 4).zip(&ranges) {
+                    slot[..4].copy_from_slice(range);
+                }
+                let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: bytemuck::cast_slice(&slots),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+                for (index, range) in ranges.iter().enumerate() {
+                    let groups = (pairs * range[1] as usize).div_ceil(64);
+                    let x = groups.min(max_groups);
+                    let y = groups.div_ceil(x);
+                    if y > max_groups {
+                        return Err("The mesh has too many elements for the GPU.".to_string());
+                    }
+                    let entries = [
+                        (2, batch.output.as_entire_binding()),
+                        (6, order.as_entire_binding()),
+                        (7, batch_targets.as_entire_binding()),
+                        (8, values.as_entire_binding()),
+                        (
+                            9,
+                            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &uniform,
+                                offset: (SLOT * index) as u64,
+                                size: wgpu::BufferSize::new(16),
+                            }),
+                        ),
+                    ]
+                    .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
+                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: None,
+                        layout: &layout,
+                        entries: &entries,
+                    });
+                    bind_groups.push((bind_group, [x as u32, y as u32]));
+                }
+                buffers.extend([order, batch_targets, uniform]);
+            }
+            kernel.scatter = Some((pipeline, bind_groups));
+        }
+        if let Some(old) = self.matrix.replace(Matrix { values, buffers }) {
+            old.values.destroy();
+            for buffer in old.buffers {
+                buffer.destroy();
+            }
+        }
+        Ok(())
+    }
+
+    /// The f32 BSR matrix of [`Self::scatter_into`].
+    pub fn matrix(&self) -> Option<&wgpu::Buffer> {
+        self.matrix.as_ref().map(|matrix| &matrix.values)
     }
 
     pub fn mixed(&self) -> bool {
@@ -361,8 +549,9 @@ impl GpuTangent {
         }
     }
 
-    /// Starts the tangent kernels and the copies to the readback buffers.
-    pub fn submit(&mut self) {
+    /// Starts the tangent kernels and the copies to the readback buffers. With `matrix`, the
+    /// tangents go into the matrix of [`Self::scatter_into`] and there is no readback.
+    pub fn submit(&mut self, matrix: bool) {
         phase("gpu dispatch", || {
             let batches = || {
                 self.kernels
@@ -370,7 +559,11 @@ impl GpuTangent {
                     .flatten()
                     .flat_map(|kernel| &kernel.batches)
             };
+            let target = self.matrix.as_ref().filter(|_| matrix);
             let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+            if let Some(target) = target {
+                encoder.clear_buffer(&target.values, 0, None);
+            }
             {
                 let mut pass = encoder.begin_compute_pass(&Default::default());
                 for kernel in self.kernels.iter().flatten() {
@@ -379,7 +572,22 @@ impl GpuTangent {
                         pass.set_bind_group(0, &batch.bind_group, &[]);
                         pass.dispatch_workgroups(batch.count as u32, 1, 1);
                     }
+                    if target.is_none() {
+                        continue;
+                    }
+                    let Some((pipeline, bind_groups)) = &kernel.scatter else {
+                        continue;
+                    };
+                    pass.set_pipeline(pipeline);
+                    for (bind_group, [x, y]) in bind_groups {
+                        pass.set_bind_group(0, bind_group, &[]);
+                        pass.dispatch_workgroups(*x, *y, 1);
+                    }
                 }
+            }
+            if target.is_some() {
+                self.gpu.queue.submit([encoder.finish()]);
+                return;
             }
             for batch in batches() {
                 encoder.copy_buffer_to_buffer(&batch.output, 0, &batch.readback, 0, None);
@@ -478,7 +686,7 @@ impl Setup<'_> {
             .unwrap();
         let batch = (self.limit / (4 * element) as u64).clamp(1, 65_535) as usize;
         let source = format!(
-            "const N: u32 = {N}u;\nconst Q: u32 = {Q}u;\nconst D: u32 = {dofs}u;\nconst DD: u32 = {size}u;\nconst K: u32 = {}u;\nconst SYMMETRIC: bool = {};\n{TANGENT}\n{}",
+            "const N: u32 = {N}u;\nconst Q: u32 = {Q}u;\nconst D: u32 = {dofs}u;\nconst DD: u32 = {size}u;\nconst K: u32 = {}u;\nconst SYMMETRIC: bool = {};\n{TANGENT}\n{}\n{SCATTER}",
             size.div_ceil(64),
             self.symmetric,
             if self.mixed { MIXED } else { MATERIAL },
@@ -576,12 +784,14 @@ impl Setup<'_> {
             })
             .collect();
         Some(Kernel {
+            module,
             pipeline,
             points: Q,
             dofs,
             size,
             batches,
             host: vec![0.0; cells.len() * size],
+            scatter: None,
         })
     }
 }

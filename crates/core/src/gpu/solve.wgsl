@@ -19,6 +19,7 @@ struct Params {
 @group(0) @binding(8) var<storage, read> t: array<f32>;
 @group(0) @binding(9) var<storage, read_write> y: array<f32>;
 @group(0) @binding(10) var<storage, read_write> w: array<f32>;
+@group(0) @binding(11) var<storage, read> scalars: array<f32>;
 
 var<workgroup> partial: array<f32, 256>;
 
@@ -184,4 +185,123 @@ fn prolongation(@builtin(global_invocation_id) id: vec3<u32>) {
         v = project(node, 0.5 * (project(a, load_x(a)) + project(b, load_x(b))));
     }
     store_y(node, load_y(node) + v);
+}
+
+/// y[m] = x t over all n values, in one workgroup.
+@compute @workgroup_size(256)
+fn dot_scalar(@builtin(local_invocation_id) local: vec3<u32>) {
+    var value = 0.0;
+    for (var i = local.x; i < params.n; i += 256u) {
+        value += x[i] * t[i];
+    }
+    partial[local.x] = value;
+    workgroupBarrier();
+    for (var stride = 128u; stride > 0u; stride >>= 1u) {
+        if local.x < stride {
+            partial[local.x] += partial[local.x + stride];
+        }
+        workgroupBarrier();
+    }
+    if local.x == 0u {
+        y[params.m] = partial[0];
+    }
+}
+
+/// CG update with alpha = r z / p A p: w += alpha x, y = P (y - alpha t). `scalars` holds r z at
+/// m and p A p at 2. Alpha is 0 if the CG has stopped.
+@compute @workgroup_size(64)
+fn cg_solution(@builtin(global_invocation_id) id: vec3<u32>) {
+    let node = id.x;
+    if node >= params.n {
+        return;
+    }
+    let rz = scalars[params.m];
+    let curvature = scalars[2];
+    let alpha = select(0.0, rz / curvature, rz > 0.0 && curvature > 0.0);
+    let s = 3u * node;
+    let v = load_x(node);
+    w[s] += alpha * v.x;
+    w[s + 1u] += alpha * v.y;
+    w[s + 2u] += alpha * v.z;
+    let q = vec3<f32>(t[s], t[s + 1u], t[s + 2u]);
+    store_y(node, project(node, load_y(node) - alpha * q));
+}
+
+/// CG direction y = x + beta y, with beta = (the new r z at 1 - m - a z r_old at 3) over the old
+/// r z at m. a = 1 gives the flexible CG.
+@compute @workgroup_size(64)
+fn cg_direction(@builtin(global_invocation_id) id: vec3<u32>) {
+    let node = id.x;
+    if node >= params.n {
+        return;
+    }
+    let previous = scalars[params.m];
+    let next = scalars[1u - params.m];
+    let numerator = select(next, next - params.a * scalars[3], params.a != 0.0);
+    let beta = select(0.0, numerator / previous, previous > 0.0);
+    store_y(node, load_x(node) + beta * load_y(node));
+}
+
+fn block_at(node: u32) -> mat3x3<f32> {
+    let p = 9u * node;
+    return mat3x3<f32>(
+        projectors[p], projectors[p + 3u], projectors[p + 6u],
+        projectors[p + 1u], projectors[p + 4u], projectors[p + 7u],
+        projectors[p + 2u], projectors[p + 5u], projectors[p + 8u],
+    );
+}
+
+/// Coarse block k = the sum of w (P_i P_a) A_ab (P_b P_j) over its fine blocks, plus I - P_i if
+/// i = j. The weight is 1/2 for each mid node in a and b. `indices` holds (i, j, first, end) of
+/// each of the n coarse blocks, then the fine blocks. `offsets` holds the row of each fine block.
+/// The first m nodes are the corners.
+@compute @workgroup_size(64)
+fn galerkin(@builtin(global_invocation_id) id: vec3<u32>) {
+    let k = id.x;
+    if k >= params.n {
+        return;
+    }
+    let i = indices[4u * k];
+    let j = indices[4u * k + 1u];
+    let left = block_at(i);
+    let right = block_at(j);
+    var sum = mat3x3<f32>();
+    for (var c = indices[4u * k + 2u]; c < indices[4u * k + 3u]; c++) {
+        let f = indices[4u * params.n + c];
+        let a = offsets[f];
+        let b = columns[f];
+        let v = 9u * f;
+        let fine = mat3x3<f32>(
+            values[v], values[v + 3u], values[v + 6u],
+            values[v + 1u], values[v + 4u], values[v + 7u],
+            values[v + 2u], values[v + 5u], values[v + 8u],
+        );
+        let weight = select(0.5, 1.0, a < params.m) * select(0.5, 1.0, b < params.m);
+        sum += weight * ((left * block_at(a)) * fine * (block_at(b) * right));
+    }
+    if i == j {
+        sum += mat3x3<f32>(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) - left;
+    }
+    for (var row = 0u; row < 3u; row++) {
+        for (var column = 0u; column < 3u; column++) {
+            y[9u * k + 3u * row + column] = sum[column][row];
+        }
+    }
+}
+
+/// Block m + k of y = the block indices[k] of the matrix, or zero for 0xffffffff, for the n blocks.
+@compute @workgroup_size(64)
+fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
+    let k = id.x;
+    if k >= params.n {
+        return;
+    }
+    let block = indices[k];
+    for (var e = 0u; e < 9u; e++) {
+        var value = 0.0;
+        if block != 0xffffffffu {
+            value = values[9u * block + e];
+        }
+        y[9u * (params.m + k) + e] = value;
+    }
 }

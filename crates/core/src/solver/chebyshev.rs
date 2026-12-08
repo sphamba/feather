@@ -149,6 +149,26 @@ pub struct Chebyshev {
     direction: Vec<f64>,
 }
 
+/// The (a, b) of each Chebyshev step for the spectrum from `low` to `high`.
+#[cfg(feature = "gpu")]
+pub(crate) fn coefficients(degree: usize, low: f64, high: f64) -> Vec<(f64, f64)> {
+    let theta = 0.5 * (high + low);
+    let delta = 0.5 * (high - low);
+    let sigma = theta / delta;
+    let mut rho = 1.0 / sigma;
+    (0..degree)
+        .map(|step| {
+            if step == 0 {
+                return (0.0, 1.0 / theta);
+            }
+            let next_rho = 1.0 / (2.0 * sigma - rho);
+            let coefficients = (next_rho * rho, 2.0 * next_rho / delta);
+            rho = next_rho;
+            coefficients
+        })
+        .collect()
+}
+
 impl Chebyshev {
     pub fn new(
         matrix: &BsrMatrix,
@@ -177,21 +197,7 @@ impl Chebyshev {
     /// The (a, b) of each step, with `d = a d + b M⁻¹ (b - A x)`, as in [`Self::smooth`].
     #[cfg(feature = "gpu")]
     pub(crate) fn coefficients(&self) -> Vec<(f64, f64)> {
-        let theta = 0.5 * (self.high + self.low);
-        let delta = 0.5 * (self.high - self.low);
-        let sigma = theta / delta;
-        let mut rho = 1.0 / sigma;
-        (0..self.degree)
-            .map(|step| {
-                if step == 0 {
-                    return (0.0, 1.0 / theta);
-                }
-                let next_rho = 1.0 / (2.0 * sigma - rho);
-                let coefficients = (next_rho * rho, 2.0 * next_rho / delta);
-                rho = next_rho;
-                coefficients
-            })
-            .collect()
+        coefficients(self.degree, self.low, self.high)
     }
 
     pub fn smooth(&mut self, matrix: &BsrMatrix, b: &[f64], x: &mut [f64]) {

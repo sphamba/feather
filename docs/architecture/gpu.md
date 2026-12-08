@@ -41,7 +41,7 @@ Data flow:
 - Once for each solve: node coordinates, connectivity, raw or core flag of each tetrahedron and the material parameters.
 - Once for each load step (`f32` with plasticity): the committed plastic state.
 - Once for each Newton iteration: the displacement (`f32`), or C, F and S of each quadrature point (`mixed`).
-- The CPU reads back the f32 element matrices and adds them into the f64 BSR matrix with the same element colors as the CPU path. When the tangent is symmetric (all material kinds except the multiplicative plasticity), the GPU computes and returns only the upper triangle. This is the same rule as the CPU `add_btcb`.
+- The CPU reads back the f32 element matrices and adds them into the f64 BSR matrix (not with the [f32 solver](#f32-solver)) with the same element colors as the CPU path. When the tangent is symmetric (all material kinds except the multiplicative plasticity), the GPU computes and returns only the upper triangle. This is the same rule as the CPU `add_btcb`.
 
 In the `f32` variant, the CPU computes the internal force while the GPU computes the tangents. A large mesh uses more than one dispatch, so that no buffer is larger than the default `maxStorageBufferBindingSize` (128 MiB). The kernels use no subgroups and no f16.
 
@@ -58,13 +58,23 @@ In the `f32` variant, the CPU computes the internal force while the GPU computes
 | Coarse matrix, Jacobi inverses         | CPU, f64. The CPU converts them to f32             |
 | `lambda_max` (10 Lanczos steps)        | GPU, f32. The CPU adds the dot partials in f64     |
 | Chebyshev smoother, residual, transfer | GPU, f32 (`src/gpu/solve.wgsl`)                    |
-| Coarse CG                              | CPU, f64                                           |
+| Coarse CG                              | GPU, f32, 57 steps                                 |
 
-Each V-cycle has two submits and two waits: the pre-smoothing, the residual and the restriction, then the read of the coarse right-hand side. After the coarse CG, the CPU writes the coarse solution, and the GPU does the prolongation and the post-smoothing. The CPU reads z back. The fine matrix, the projectors, the Jacobi blocks and the transfer lists are uploaded once for each preconditioner. The device has the buffer size limits of the adapter, so that the f32 matrix of a large mesh fits in one binding.
+The coarse CG has a fixed number of steps (57) and the coarse Jacobi preconditioner. The dots reduce on the GPU, and the scalars of the CG stay in a GPU buffer. Thus each V-cycle is one submit and one wait. The CPU writes r and reads z back. With 20 or 30 steps, the outer PCG needs more iterations, and the PLC benchmark needs more Newton iterations. The device has the buffer size limits of the adapter, so that the f32 matrix of a large mesh fits in one binding.
 
 The outer PCG is flexible: `beta = z · (r - r_old) / (r_old · z_old)`. Thus a V-cycle that is not exactly the same linear operator at each iteration (f32 rounding, a coarse CG that stops on a tolerance) does not stop the convergence. The outer f64 PCG gives the requested tolerance, also `1e-8`. If a GPU operation fails, z is NaN and the PCG stops with the convergence error.
 
-A new `GpuLevel` is made at each Newton iteration. Its drop destroys all its buffers. In the browser, the GPU memory of a buffer is otherwise released only when the JS garbage collector runs. A failed buffer allocation in WebGPU does not give an error to Rust. The readback then gives zeros, lambda is 0 and the load step is cut.
+The `GpuLevel` stays in a thread-local after each solve. The next solve with the same matrix pattern, transfer lists and Jacobi blocks uses its buffers again and uploads only the matrix values, the projectors, the Jacobi inverses and the coarse matrix. A different pattern (another mesh, or a change between the V-cycle and the f32 solver) makes a new level. The drop of a level destroys all its buffers. In the browser, the GPU memory of a buffer is otherwise released only when the JS garbage collector runs. A failed buffer allocation in WebGPU does not give an error to Rust. The readback then gives zeros, lambda is 0 and the load step is cut.
+
+## f32 solver
+
+`gpu::set_f32_solver(true)` with `gpu::set_solver(true)` and the `f32` tangent selects the f32 solver for the Newton corrections (benchmark option `--solver f32`). The full linear solve runs on the GPU in f32:
+
+- The `scatter` kernel (`src/gpu/scatter.wgsl`) adds the f32 element tangents into an f32 BSR matrix on the GPU. One thread adds one 3×3 block. The element colors prevent write conflicts, because WGSL has no f32 atomics. There is no readback of the tangents.
+- The `galerkin` kernel computes the coarse matrix from the fine matrix. The `gather` kernel collects the blocks of the Jacobi blocks of both levels. The CPU reads them back and inverts them in f64.
+- The outer PCG is flexible and runs in f32 with one submit and one read of 5 scalars for each iteration. Its tolerance is at least `1e-5`.
+
+The Newton loop with the f64 residual on the CPU is the outer loop (inexact Newton). The CPU makes the lists of the matrix pattern once for each solve (`pmg::GpuSystem`, phase `gpu system`). A contact step with couplings (`Tied`) and a large-deformation solve with pressure or moment loads use the `mixed` path. In the f32 solver, the matrix of the contact solution is empty. If the lists are larger than the buffer limit of the device, the solve stops with an error.
 
 A native thread that opens the device must call `gpu::close()` before it ends. An open device in a thread-local can stop the exit of the process.
 
@@ -73,7 +83,7 @@ A native thread that opens the device must call `gpu::close()` before it ends. A
 | Test                                                              | Check                                                                                                                                                                                                                                                                              |
 | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `gpu_element_matrices_match_the_cpu_for_each_element_and_physics` | Each element type, both variants, five physics options: large rotation elastic, neo-Hookean, small-strain plastic, Green-Lagrange plastic and multiplicative plastic. Relative difference to the f64 matrix below `1e-4` (`f32`) and `1e-5` (`mixed`). The internal force is equal |
-| `gpu_nonlinear_solve_matches_the_cpu_solve`                       | Nonlinear solve of a TET10 bar with Green-Lagrange plasticity and with neo-Hookean material, both variants. Newton iterations within 2 of the CPU, displacement within `1e-4`                                                                                                      |
+| `gpu_nonlinear_solve_matches_the_cpu_solve`                       | Nonlinear solve of a TET10 bar with Green-Lagrange plasticity and with neo-Hookean material, both variants, also with the GPU V-cycle and the f32 solver. Newton iterations within 2 of the CPU, displacement within `1e-4`                                                        |
 | `gpu_v_cycle_matches_the_cpu_v_cycle`                             | One V-cycle on a TET10 with fixed and inclined projectors. Relative difference to the CPU V-cycle below `1e-5`                                                                                                                                                                     |
 | `gpu_solver_check_values_match_the_cpu_solver` (`tests/bench.rs`) | Cases E, PL and PLC at 3.5k (TET10, PENTA15, PYRA13, couplings) with the GPU V-cycle. Check values within `1e-4` of the CPU                                                                                                                                                        |
 

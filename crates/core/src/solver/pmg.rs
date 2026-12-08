@@ -230,14 +230,18 @@ impl Transfer {
         });
     }
 
-    pub fn coarse_matrix(&self, fine: &BsrMatrix) -> BsrMatrix {
-        assert_eq!(fine.n_nodes(), self.projectors.len());
-        let mut coarse = BsrMatrix::mixed_pattern(
+    fn coarse_pattern(&self) -> BsrMatrix {
+        BsrMatrix::mixed_pattern(
             self.n_corners,
             &self.coarse_tets,
             &self.coarse_prisms,
             &self.coarse_pyramids,
-        );
+        )
+    }
+
+    pub fn coarse_matrix(&self, fine: &BsrMatrix) -> BsrMatrix {
+        assert_eq!(fine.n_nodes(), self.projectors.len());
+        let mut coarse = self.coarse_pattern();
         coarse.values = map_reduce(
             self.n_corners,
             64,
@@ -352,7 +356,60 @@ pub struct Multigrid<'a> {
     #[cfg(not(target_arch = "wasm32"))]
     coarse_matrix_time: std::time::Duration,
     #[cfg(feature = "gpu")]
-    gpu: Option<crate::gpu::GpuLevel>,
+    gpu: KeptLevel,
+}
+
+/// Gives the GPU level back for the next solve when the multigrid is dropped.
+#[cfg(feature = "gpu")]
+struct KeptLevel(Option<crate::gpu::GpuLevel>);
+
+#[cfg(feature = "gpu")]
+impl Drop for KeptLevel {
+    fn drop(&mut self) {
+        if let Some(level) = self.0.take() {
+            level.keep();
+        }
+    }
+}
+
+type GpuBlocks = Option<(Vec<u32>, Vec<f32>)>;
+
+/// The Jacobi preconditioner of `matrix` and, with `gpu`, its blocks in the layout of the GPU.
+/// `quadratic` is true for the fine level, which has the mid nodes.
+fn jacobi(
+    matrix: &BsrMatrix,
+    projectors: &[Block],
+    prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
+    quadratic: bool,
+    gpu: bool,
+) -> Result<(Box<dyn Preconditioner>, GpuBlocks), String> {
+    let _ = gpu;
+    if prisms.is_empty() && pyramids.is_empty() {
+        let jacobi = BlockJacobi::new(matrix, projectors)?;
+        #[cfg(feature = "gpu")]
+        let blocks = gpu.then(|| jacobi.gpu_blocks());
+        #[cfg(not(feature = "gpu"))]
+        let blocks = None;
+        return Ok((Box::new(jacobi), blocks));
+    }
+    let jacobi = ColumnJacobi::new(matrix, projectors, prisms, pyramids, quadratic)?;
+    #[cfg(feature = "gpu")]
+    let blocks = gpu.then(|| jacobi.gpu_blocks());
+    #[cfg(not(feature = "gpu"))]
+    let blocks = None;
+    Ok((Box::new(jacobi), blocks))
+}
+
+/// The number of corner nodes. The corner nodes come first.
+fn corners(tets: &[[u32; 10]], prisms: &[[u32; 15]], pyramids: &[[u32; 13]]) -> usize {
+    tets.iter()
+        .flat_map(|tet| &tet[..4])
+        .chain(prisms.iter().flat_map(|prism| &prism[..6]))
+        .chain(pyramids.iter().flat_map(|pyramid| &pyramid[..5]))
+        .max()
+        .map(|&node| node as usize + 1)
+        .unwrap_or(0)
 }
 
 /// True if the linear solves of the calling thread use the f32 V-cycle on the GPU.
@@ -393,14 +450,7 @@ impl<'a> Multigrid<'a> {
         projectors: &[Block],
         gpu: bool,
     ) -> Result<Self, String> {
-        let n_corners = tets
-            .iter()
-            .flat_map(|tet| &tet[..4])
-            .chain(prisms.iter().flat_map(|prism| &prism[..6]))
-            .chain(pyramids.iter().flat_map(|pyramid| &pyramid[..5]))
-            .max()
-            .map(|&node| node as usize + 1)
-            .unwrap_or(0);
+        let n_corners = corners(tets, prisms, pyramids);
         let transfer = phase("mg transfer", || {
             Transfer::new_mixed(n_corners, tets, prisms, pyramids, projectors)
         });
@@ -409,50 +459,34 @@ impl<'a> Multigrid<'a> {
         let coarse = phase("mg coarse matrix", || transfer.coarse_matrix(matrix));
         #[cfg(not(target_arch = "wasm32"))]
         let coarse_matrix_time = coarse_matrix_started.elapsed();
-        let (coarse_jacobi, mut fine_jacobi, _blocks) = phase("mg jacobi", || {
-            let coarse_jacobi: Box<dyn Preconditioner> = if prisms.is_empty() && pyramids.is_empty()
-            {
-                Box::new(BlockJacobi::new(&coarse, &projectors[..n_corners])?)
-            } else {
-                Box::new(ColumnJacobi::new(
-                    &coarse,
-                    &projectors[..n_corners],
-                    prisms,
-                    pyramids,
-                    false,
-                )?)
-            };
-            let (fine_jacobi, blocks): (Box<dyn Preconditioner>, _) =
-                if prisms.is_empty() && pyramids.is_empty() {
-                    let jacobi = BlockJacobi::new(matrix, projectors)?;
-                    #[cfg(feature = "gpu")]
-                    let blocks = gpu.then(|| jacobi.gpu_blocks());
-                    #[cfg(not(feature = "gpu"))]
-                    let blocks = ();
-                    (Box::new(jacobi), blocks)
-                } else {
-                    let jacobi = ColumnJacobi::new(matrix, projectors, prisms, pyramids, true)?;
-                    #[cfg(feature = "gpu")]
-                    let blocks = gpu.then(|| jacobi.gpu_blocks());
-                    #[cfg(not(feature = "gpu"))]
-                    let blocks = ();
-                    (Box::new(jacobi), blocks)
-                };
-            Ok::<_, String>((coarse_jacobi, fine_jacobi, blocks))
-        })?;
+        let ((coarse_jacobi, _coarse_blocks), (mut fine_jacobi, _blocks)) =
+            phase("mg jacobi", || {
+                Ok::<_, String>((
+                    jacobi(
+                        &coarse,
+                        &projectors[..n_corners],
+                        prisms,
+                        pyramids,
+                        false,
+                        gpu,
+                    )?,
+                    jacobi(matrix, projectors, prisms, pyramids, true, gpu)?,
+                ))
+            })?;
         #[cfg(feature = "gpu")]
-        let mut level = match &_blocks {
-            Some((index, inverses)) => Some(phase("gpu upload", || {
+        let mut level = match (&_blocks, &_coarse_blocks) {
+            (Some(blocks), Some(coarse_blocks)) => Some(phase("gpu upload", || {
                 crate::gpu::GpuLevel::new(
-                    matrix,
+                    (matrix, (&blocks.0, &blocks.1)),
+                    (&coarse, (&coarse_blocks.0, &coarse_blocks.1)),
                     projectors,
-                    (index, inverses),
                     &transfer.mid_offsets,
                     &transfer.mid_nodes,
                     &transfer.edges,
+                    None,
                 )
             })?),
-            None => None,
+            _ => None,
         };
         #[cfg(not(feature = "gpu"))]
         let _ = gpu;
@@ -508,7 +542,7 @@ impl<'a> Multigrid<'a> {
             #[cfg(not(target_arch = "wasm32"))]
             coarse_matrix_time,
             #[cfg(feature = "gpu")]
-            gpu: level,
+            gpu: KeptLevel(level),
         })
     }
 
@@ -606,19 +640,6 @@ impl Multigrid<'_> {
         }
     }
 
-    #[cfg(feature = "gpu")]
-    async fn apply_gpu(&mut self, r: &[f64], z: &mut [f64]) -> Result<(), String> {
-        let Some(level) = &self.gpu else {
-            unreachable!()
-        };
-        crate::par::phase_async("mg gpu pre", level.restrict(r, &mut self.coarse_rhs)).await?;
-        self.timed_coarse_solve();
-        let Some(level) = &self.gpu else {
-            unreachable!()
-        };
-        crate::par::phase_async("mg gpu post", level.prolong(&self.coarse_solution, z)).await
-    }
-
     fn apply_cpu(&mut self, r: &[f64], z: &mut [f64]) {
         for_chunks_mut(z, VECTOR_CHUNK, |_, z| z.fill(0.0));
         self.smoother.smooth_from_zero(self.matrix, r, z);
@@ -665,15 +686,277 @@ impl Preconditioner for Multigrid<'_> {
         z: &'b mut [f64],
     ) -> Pin<Box<dyn Future<Output = ()> + 'b>> {
         #[cfg(feature = "gpu")]
-        if self.gpu.is_some() {
+        if self.gpu.0.is_some() {
             return Box::pin(async move {
-                if self.apply_gpu(r, z).await.is_err() {
+                let Some(level) = &self.gpu.0 else {
+                    unreachable!()
+                };
+                if crate::par::phase_async("mg gpu", level.v_cycle(r, z))
+                    .await
+                    .is_err()
+                {
                     z.fill(f64::NAN);
                 }
             });
         }
         self.apply_cpu(r, z);
         Box::pin(std::future::ready(()))
+    }
+}
+
+/// The f32 linear solve on the GPU for one mesh, with the matrix that the GPU assembles. The GPU
+/// computes the coarse matrix and gathers the blocks of the Jacobi preconditioners.
+#[cfg(feature = "gpu")]
+pub struct GpuSystem {
+    transfer: Transfer,
+    pattern: BsrMatrix,
+    coarse: BsrMatrix,
+    fine_blocks: BsrMatrix,
+    coarse_blocks: BsrMatrix,
+    fine_gather: Vec<u32>,
+    coarse_gather: Vec<u32>,
+    rows: Vec<u32>,
+    galerkin: Vec<u32>,
+}
+
+/// The blocks of `matrix` in the Jacobi blocks of [`ColumnJacobi`], and the index of each block in
+/// `matrix` or `u32::MAX`.
+#[cfg(feature = "gpu")]
+fn jacobi_pattern(
+    matrix: &BsrMatrix,
+    prisms: &[[u32; 15]],
+    pyramids: &[[u32; 13]],
+    quadratic: bool,
+) -> (BsrMatrix, Vec<u32>) {
+    let n = matrix.n_nodes();
+    let (offsets, mut nodes) = super::pcg::column_blocks(n, prisms, pyramids, quadratic);
+    let mut group = vec![0; n];
+    for (block, range) in offsets.windows(2).enumerate() {
+        nodes[range[0]..range[1]].sort_unstable();
+        for &node in &nodes[range[0]..range[1]] {
+            group[node as usize] = block;
+        }
+    }
+    let mut row_offsets = vec![0];
+    let mut columns = Vec::new();
+    let mut gather = Vec::new();
+    for (row, &block) in group.iter().enumerate() {
+        let start = matrix.row_offsets[row];
+        let row_columns = &matrix.columns[start..matrix.row_offsets[row + 1]];
+        for &column in &nodes[offsets[block]..offsets[block + 1]] {
+            let column = column as usize;
+            columns.push(column);
+            gather.push(
+                row_columns
+                    .binary_search(&column)
+                    .map_or(u32::MAX, |offset| (start + offset) as u32),
+            );
+        }
+        row_offsets.push(columns.len());
+    }
+    let pattern = BsrMatrix {
+        row_offsets,
+        columns,
+        values: Vec::new(),
+        n,
+    };
+    (pattern, gather)
+}
+
+#[cfg(feature = "gpu")]
+fn set_values(matrix: &mut BsrMatrix, values: &[f32]) {
+    matrix.values = values
+        .as_chunks::<9>()
+        .0
+        .iter()
+        .map(|block| {
+            std::array::from_fn(|row| {
+                std::array::from_fn(|column| f64::from(block[3 * row + column]))
+            })
+        })
+        .collect();
+}
+
+#[cfg(feature = "gpu")]
+impl GpuSystem {
+    pub fn new(
+        pattern: &BsrMatrix,
+        tets: &[[u32; 10]],
+        prisms: &[[u32; 15]],
+        pyramids: &[[u32; 13]],
+    ) -> Self {
+        let n_corners = corners(tets, prisms, pyramids);
+        let transfer = Transfer::new_mixed(
+            n_corners,
+            tets,
+            prisms,
+            pyramids,
+            &vec![IDENTITY_BLOCK; pattern.n_nodes()],
+        );
+        let mut coarse = transfer.coarse_pattern();
+        coarse.values = Vec::new();
+        let (fine_blocks, fine_gather) = jacobi_pattern(pattern, prisms, pyramids, true);
+        let (coarse_blocks, coarse_gather) = jacobi_pattern(&coarse, prisms, pyramids, false);
+        let (counts, list) = map_reduce(
+            n_corners,
+            64,
+            |range| {
+                let mut counts = Vec::new();
+                let mut list = Vec::new();
+                let mut pairs = Vec::new();
+                for i in range {
+                    let row = &coarse.columns[coarse.row_offsets[i]..coarse.row_offsets[i + 1]];
+                    let mids =
+                        &transfer.mid_nodes[transfer.mid_offsets[i]..transfer.mid_offsets[i + 1]];
+                    pairs.clear();
+                    for a in std::iter::once(i).chain(mids.iter().map(|&node| node as usize)) {
+                        let start = pattern.row_offsets[a];
+                        let end = pattern.row_offsets[a + 1];
+                        for (block, &b) in (start..).zip(&pattern.columns[start..end]) {
+                            let targets = if b < n_corners {
+                                [b as u32, u32::MAX]
+                            } else {
+                                transfer.edges[b - n_corners]
+                            };
+                            for j in targets.into_iter().filter(|&j| j != u32::MAX) {
+                                pairs.push((
+                                    row.binary_search(&(j as usize)).unwrap(),
+                                    block as u32,
+                                ));
+                            }
+                        }
+                    }
+                    pairs.sort_unstable();
+                    let mut cursor = 0;
+                    for k in 0..row.len() {
+                        let start = cursor;
+                        while cursor < pairs.len() && pairs[cursor].0 == k {
+                            cursor += 1;
+                        }
+                        counts.push((cursor - start) as u32);
+                    }
+                    list.extend(pairs.iter().map(|&(_, block)| block));
+                }
+                (counts, list)
+            },
+            |mut a, mut b| {
+                a.0.append(&mut b.0);
+                a.1.append(&mut b.1);
+                a
+            },
+        )
+        .unwrap_or_default();
+        let mut galerkin = Vec::with_capacity(4 * counts.len() + list.len());
+        let mut first = 0;
+        for i in 0..n_corners {
+            for k in coarse.row_offsets[i]..coarse.row_offsets[i + 1] {
+                galerkin.extend([i as u32, coarse.columns[k] as u32, first, first + counts[k]]);
+                first += counts[k];
+            }
+        }
+        galerkin.extend(list);
+        let rows = (0..pattern.n_nodes())
+            .flat_map(|row| {
+                std::iter::repeat_n(
+                    row as u32,
+                    pattern.row_offsets[row + 1] - pattern.row_offsets[row],
+                )
+            })
+            .collect();
+        Self {
+            transfer,
+            pattern: BsrMatrix {
+                row_offsets: pattern.row_offsets.clone(),
+                columns: pattern.columns.clone(),
+                values: Vec::new(),
+                n: pattern.n,
+            },
+            coarse,
+            fine_blocks,
+            coarse_blocks,
+            fine_gather,
+            coarse_gather,
+            rows,
+            galerkin,
+        }
+    }
+
+    /// Solves A x = b with the f32 matrix A in `values` and the f32 V-cycle, all on the GPU.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn solve(
+        &mut self,
+        values: &wgpu::Buffer,
+        prisms: &[[u32; 15]],
+        pyramids: &[[u32; 13]],
+        projectors: &[Block],
+        b: &[f64],
+        tolerance: f64,
+        progress: &mut dyn FnMut(usize, f64, f64),
+    ) -> Result<Vec<f64>, String> {
+        let level = crate::par::phase_async("preconditioner", async {
+            let mut level = phase("gpu upload", || {
+                crate::gpu::GpuLevel::new(
+                    (&self.pattern, (&[], &[])),
+                    (&self.coarse, (&[], &[])),
+                    projectors,
+                    &self.transfer.mid_offsets,
+                    &self.transfer.mid_nodes,
+                    &self.transfer.edges,
+                    Some(crate::gpu::GpuLists {
+                        values,
+                        rows: &self.rows,
+                        galerkin: &self.galerkin,
+                        fine_gather: &self.fine_gather,
+                        coarse_gather: &self.coarse_gather,
+                    }),
+                )
+            })?;
+            let gathered =
+                crate::par::phase_async("mg coarse matrix", level.coarse_matrix()).await?;
+            let (fine, coarse) = gathered.split_at(9 * self.fine_gather.len());
+            let (fine, coarse) = phase("mg jacobi", || {
+                set_values(&mut self.fine_blocks, fine);
+                set_values(&mut self.coarse_blocks, coarse);
+                Ok::<_, String>((
+                    jacobi(&self.fine_blocks, projectors, prisms, pyramids, true, true)?.1,
+                    jacobi(
+                        &self.coarse_blocks,
+                        &projectors[..self.coarse.n_nodes()],
+                        prisms,
+                        pyramids,
+                        false,
+                        true,
+                    )?
+                    .1,
+                ))
+            })?;
+            let (Some(fine), Some(coarse)) = (fine, coarse) else {
+                unreachable!()
+            };
+            level.set_jacobi((&fine.0, &fine.1), (&coarse.0, &coarse.1));
+            let (diagonal, off_diagonal) = crate::par::phase_async(
+                "mg lambda",
+                level.lanczos(&super::chebyshev::lanczos_start(projectors)),
+            )
+            .await?;
+            let lambda = super::chebyshev::largest_tridiagonal_eigenvalue(&diagonal, &off_diagonal);
+            if lambda <= 0.0 || !lambda.is_finite() {
+                return Err(MOVEMENT_ERROR.to_string());
+            }
+            level.smoother(
+                &super::chebyshev::coefficients(
+                    CHEBYSHEV_DEGREE,
+                    SPECTRUM_LOWER * lambda,
+                    SPECTRUM_UPPER * lambda,
+                ),
+                SMOOTHING_STEPS,
+            )?;
+            Ok(level)
+        })
+        .await?;
+        let x = crate::par::phase_async("pcg", level.pcg(b, tolerance, progress)).await;
+        level.keep();
+        x
     }
 }
 
@@ -780,12 +1063,17 @@ mod tests {
                 gpu,
             ))
             .unwrap();
-            assert_eq!(multigrid.gpu.is_some(), gpu);
+            assert_eq!(multigrid.gpu.0.is_some(), gpu);
             let mut z = vec![0.0; 30];
             multigrid.apply(&r, &mut z);
             z
         };
         let (cpu, gpu) = (v_cycle(false), v_cycle(true));
+        assert_eq!(
+            v_cycle(true),
+            gpu,
+            "The reused level must give the same V-cycle."
+        );
         crate::gpu::close();
         let scale = cpu
             .iter()

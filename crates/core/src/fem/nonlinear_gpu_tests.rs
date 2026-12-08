@@ -130,6 +130,7 @@ impl Mesh {
             displacement,
             &self.pattern(),
             gpu,
+            false,
         ))
         .unwrap()
     }
@@ -366,27 +367,30 @@ fn gpu_nonlinear_solve_matches_the_cpu_solve() {
             .displacement
             .iter()
             .fold(0.0_f64, |scale, value| scale.max(value.abs()));
-        for (device, solver) in [
-            (TangentDevice::GpuF32, false),
-            (TangentDevice::GpuMixed, false),
-            (TangentDevice::GpuF32, true),
+        for (device, solver, f32_solver) in [
+            (TangentDevice::GpuF32, false, false),
+            (TangentDevice::GpuMixed, false, false),
+            (TangentDevice::GpuF32, true, false),
+            (TangentDevice::GpuF32, true, true),
         ] {
             crate::gpu::set_solver(solver);
+            crate::gpu::set_f32_solver(f32_solver);
             let gpu = solve(device);
             crate::gpu::set_solver(false);
+            crate::gpu::set_f32_solver(false);
             let difference = (gpu.contact.displacement.iter())
                 .zip(&cpu.contact.displacement)
                 .map(|(gpu, cpu)| (gpu - cpu).abs())
                 .fold(0.0, f64::max)
                 / scale;
             eprintln!(
-                "{name}, {device:?}, GPU solver {solver}: {} and {} Newton iterations, relative difference {difference:e}",
+                "{name}, {device:?}, GPU solver {solver}, f32 solver {f32_solver}: {} and {} Newton iterations, relative difference {difference:e}",
                 gpu.iterations, cpu.iterations
             );
             assert!(gpu.iterations.abs_diff(cpu.iterations) <= 2);
             assert!(
                 difference < 1e-4,
-                "{name}, {device:?}, {solver}: {difference:e}"
+                "{name}, {device:?}, {solver}, {f32_solver}: {difference:e}"
             );
         }
     }

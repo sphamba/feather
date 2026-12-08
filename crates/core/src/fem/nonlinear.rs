@@ -666,6 +666,9 @@ fn scatter_solid<const N: usize, const Q: usize, const D: usize, T: Sync>(
                 }
             }
         }
+        if row_offsets.is_empty() {
+            return;
+        }
         for (local_row, &row) in cell.iter().enumerate() {
             let row = row as usize;
             let start = row_offsets[row];
@@ -855,7 +858,11 @@ impl Cells<'_> {
         prism: impl Fn(usize, usize, usize) -> f64 + Sync,
         pyramid: impl Fn(usize, usize, usize) -> f64 + Sync,
     ) {
-        let row_offsets = &assembly.matrix.row_offsets;
+        let row_offsets: &[usize] = if assembly.matrix.values.is_empty() {
+            &[]
+        } else {
+            &assembly.matrix.row_offsets
+        };
         let columns = &assembly.matrix.columns;
         let matrix_values = ColoredPtr::from_slice(&mut assembly.matrix.values);
         let internal_force = ColoredPtr::from_slice(&mut assembly.internal_force);
@@ -921,6 +928,7 @@ async fn assemble_nonlinear<'a>(
     displacement: &[f64],
     pattern: &Pattern,
     gpu: Option<&mut GpuTangent>,
+    on_gpu: bool,
 ) -> Result<NonlinearAssembly, String> {
     assert_eq!(raw_tets.len(), tets.len());
     let current = deformed_nodes(nodes, displacement);
@@ -946,7 +954,11 @@ async fn assemble_nonlinear<'a>(
         matrix: BsrMatrix {
             row_offsets: pattern.matrix.row_offsets.clone(),
             columns: pattern.matrix.columns.clone(),
-            values: vec![[[0.0; 3]; 3]; pattern.matrix.columns.len()],
+            values: if on_gpu {
+                Vec::new()
+            } else {
+                vec![[[0.0; 3]; 3]; pattern.matrix.columns.len()]
+            },
             n: pattern.matrix.n,
         },
         preconditioner_matrix: None,
@@ -1003,14 +1015,16 @@ async fn assemble_nonlinear<'a>(
                 gpu.upload_points(0, &solids.tets);
                 gpu.upload_points(1, &solids.prisms);
                 gpu.upload_points(2, &solids.pyramids);
-                gpu.submit();
+                gpu.submit(false);
                 gpu.read().await?;
                 cells.scatter_gpu(solids, pattern, &mut assembly, gpu);
             } else {
                 gpu.upload_displacement(displacement);
-                gpu.submit();
+                gpu.submit(on_gpu);
                 let solids = cells.solids::<(), (), ()>(displacement, laws);
-                gpu.read().await?;
+                if !on_gpu {
+                    gpu.read().await?;
+                }
                 cells.scatter_gpu(solids?, pattern, &mut assembly, gpu);
             }
         }
@@ -1282,6 +1296,27 @@ pub async fn solve_nonlinear_device(
             plasticity,
             device == TangentDevice::GpuMixed,
         )?),
+    };
+    #[cfg(feature = "gpu")]
+    let follower = (large_rotation || large_strain)
+        && loads
+            .iter()
+            .any(|load| matches!(load, Load::Pressure { .. } | Load::Moment { .. }));
+    #[cfg(feature = "gpu")]
+    let mut gpu_system = match &mut gpu {
+        Some(gpu) if !gpu.mixed() && crate::gpu::f32_solver() && !follower => {
+            crate::par::phase("gpu system", || {
+                gpu.scatter_into(&pattern.matrix, tets, prisms, pyramids, &pattern.colors)?;
+                Ok::<_, String>(crate::solver::pmg::GpuSystem::new(
+                    &pattern.matrix,
+                    tets,
+                    prisms,
+                    pyramids,
+                ))
+            })
+            .map(Some)?
+        }
+        _ => None,
     };
     #[cfg(not(feature = "gpu"))]
     let mut gpu: Option<GpuTangent> = match tangent {
@@ -1564,6 +1599,10 @@ pub async fn solve_nonlinear_device(
                     );
                     pcg::project_in_place(&mut displacement, &projectors);
                     couplings.enforce(&mut displacement);
+                    #[cfg(feature = "gpu")]
+                    let on_gpu = gpu_system.is_some() && couplings.is_empty();
+                    #[cfg(not(feature = "gpu"))]
+                    let on_gpu = false;
                     let map_progress = |newton_p: f64| {
                         let step_p = if contact {
                             contact_previous_p + (contact_current_p - contact_previous_p) * newton_p
@@ -1624,6 +1663,7 @@ pub async fn solve_nonlinear_device(
                                     &displacement,
                                     &pattern,
                                     gpu.as_mut(),
+                                    on_gpu,
                                 ),
                             )
                             .await?;
@@ -1724,23 +1764,6 @@ pub async fn solve_nonlinear_device(
                             } else {
                                 (residual_norm / first_residual).sqrt().min(0.1)
                             };
-                            let solver_matrix = assembly
-                                .preconditioner_matrix
-                                .as_ref()
-                                .unwrap_or(&assembly.matrix);
-                            let mut preconditioner = crate::par::phase_async(
-                                "preconditioner",
-                                Multigrid::new_async(
-                                    solver_matrix,
-                                    tets,
-                                    prisms,
-                                    pyramids,
-                                    &projectors,
-                                    crate::solver::pmg::gpu_solver()
-                                        && assembly.preconditioner_matrix.is_none(),
-                                ),
-                            )
-                            .await?;
                             let tolerance = tolerance.max(1e-8);
                             let mut correction_progress = |iteration, residual, p| {
                                 let newton_p =
@@ -1752,33 +1775,74 @@ pub async fn solve_nonlinear_device(
                                     map_progress(newton_p),
                                 );
                             };
-                            let correction = if assembly.preconditioner_matrix.is_some() {
-                                crate::par::phase("pcg", || {
-                                    pcg::solve_nonsymmetric_with_tolerance(
-                                        &assembly.matrix,
-                                        &residual,
-                                        &projectors,
-                                        &couplings,
-                                        tolerance,
-                                        &mut preconditioner,
-                                        &mut correction_progress,
+                            #[cfg(feature = "gpu")]
+                            let gpu_correction = match (&mut gpu_system, &gpu) {
+                                (Some(system), Some(gpu)) if on_gpu => Some(
+                                    system
+                                        .solve(
+                                            gpu.matrix().unwrap(),
+                                            prisms,
+                                            pyramids,
+                                            &projectors,
+                                            &residual,
+                                            tolerance.max(1e-5),
+                                            &mut correction_progress,
+                                        )
+                                        .await,
+                                ),
+                                _ => None,
+                            };
+                            #[cfg(not(feature = "gpu"))]
+                            let gpu_correction = None;
+                            let correction = match gpu_correction {
+                                Some(correction) => correction,
+                                None => {
+                                    let solver_matrix = assembly
+                                        .preconditioner_matrix
+                                        .as_ref()
+                                        .unwrap_or(&assembly.matrix);
+                                    let mut preconditioner = crate::par::phase_async(
+                                        "preconditioner",
+                                        Multigrid::new_async(
+                                            solver_matrix,
+                                            tets,
+                                            prisms,
+                                            pyramids,
+                                            &projectors,
+                                            crate::solver::pmg::gpu_solver()
+                                                && assembly.preconditioner_matrix.is_none(),
+                                        ),
                                     )
-                                })
-                            } else {
-                                crate::par::phase_async(
-                                    "pcg",
-                                    pcg::solve_from_with_tolerance_async(
-                                        &assembly.matrix,
-                                        &residual,
-                                        &projectors,
-                                        &couplings,
-                                        &[],
-                                        tolerance,
-                                        &mut preconditioner,
-                                        &mut correction_progress,
-                                    ),
-                                )
-                                .await
+                                    .await?;
+                                    if assembly.preconditioner_matrix.is_some() {
+                                        crate::par::phase("pcg", || {
+                                            pcg::solve_nonsymmetric_with_tolerance(
+                                                &assembly.matrix,
+                                                &residual,
+                                                &projectors,
+                                                &couplings,
+                                                tolerance,
+                                                &mut preconditioner,
+                                                &mut correction_progress,
+                                            )
+                                        })
+                                    } else {
+                                        crate::par::phase_async(
+                                            "pcg",
+                                            pcg::solve_from_with_tolerance_async(
+                                                &assembly.matrix,
+                                                &residual,
+                                                &projectors,
+                                                &couplings,
+                                                &[],
+                                                tolerance,
+                                                &mut preconditioner,
+                                                &mut correction_progress,
+                                            ),
+                                        )
+                                        .await
+                                    }
+                                }
                             }?;
                             newton_previous_p = newton_current_p;
                             correction_norm = pcg::dot(&correction, &correction).sqrt();

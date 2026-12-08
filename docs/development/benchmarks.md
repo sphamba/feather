@@ -202,13 +202,13 @@ The worker calls `initGpu` once, then `benchRunAsync`. Without the `gpu` feature
 
 ### GPU solver
 
-`--solver cpu|mixed` (default `cpu`, native `FEATHER_SOLVER`) sets the [V-cycle of the linear solves](../architecture/gpu.md#v-cycle). With `mixed`, the variant name gets the suffix `-solver-mixed`, and the record has `"solver":"mixed"`. The option also applies to case E. It can be used with each `--tangent` value:
+`--solver cpu|mixed|f32` (default `cpu`, native `FEATHER_SOLVER`) sets the [V-cycle of the linear solves](../architecture/gpu.md#v-cycle). With `mixed`, the variant name gets the suffix `-solver-mixed`, and the record has `"solver":"mixed"`. The option also applies to case E. `mixed` can be used with each `--tangent` value. `f32` is the [f32 solver](../architecture/gpu.md#f32-solver). It needs `--tangent f32`, and with another tangent it is the same as `mixed`:
 
 ```sh
 node scripts/bench.ts native --cases EL,PL --sizes 200k --threads 8 --tangent f32 --solver mixed --variant gpu --out perf/results/w4
 ```
 
-The phases `mg gpu pre`, `mg coarse` and `mg gpu post` are in `pcg preconditioner`. `gpu matrix` and `gpu upload` are in `preconditioner`.
+The phase `mg gpu` is in `pcg preconditioner`. `gpu matrix` and `gpu upload` are in `preconditioner`. With `f32`, `gpu system` is the setup of the matrix pattern on the GPU (once for each solve), and `pcg` is the full GPU PCG.
 
 After a run that is longer than `--long-run` seconds (default 120), the next runs of the same case, size and thread count are skipped.
 
