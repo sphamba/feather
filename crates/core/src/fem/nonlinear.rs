@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::contact::{ActiveSet, ActiveSetUpdate, ContactSolution, MAX_ACTIVE_SET_STEPS};
 use crate::fem::elastic::{Layered, core_material, core_modulus, core_strength_scale, part_d};
-use crate::fem::element::{det3, tet10_gradients};
+use crate::fem::element::{add_btcb, det3, tet10_gradients};
 use crate::fem::geometric::{
     add_element, penta15_geometric_stiffness, pyra13_geometric_stiffness, tet10_geometric_stiffness,
 };
@@ -283,14 +283,8 @@ fn solid_nonlinear<const N: usize, const Q: usize, const D: usize>(
         let factor = det_j * weight;
         for row in 0..D {
             internal_force[row] += factor * (0..6).map(|i| b[i][row] * stress[i]).sum::<f64>();
-            for column in 0..D {
-                tangent[row][column] += factor
-                    * (0..6)
-                        .flat_map(|i| (0..6).map(move |j| (i, j)))
-                        .map(|(i, j)| b[i][row] * response_tangent[i][j] * b[j][column])
-                        .sum::<f64>();
-            }
         }
+        add_btcb(&mut tangent, &b, &response_tangent, factor);
         second_piola[point] = stress;
         quadrature[point] = NonlinearQuadratureState {
             deformation_gradient: deformation,

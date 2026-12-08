@@ -400,11 +400,43 @@ pub(crate) fn dot(x: &[f64], y: &[f64]) -> f64 {
         map_reduce(
             x.len().min(y.len()),
             VECTOR_CHUNK,
-            |range| range.map(|i| x[i] * y[i]).sum(),
+            |range| {
+                if crate::simd::VEC {
+                    crate::simd::dot(&x[range.clone()], &y[range])
+                } else {
+                    range.map(|i| x[i] * y[i]).sum()
+                }
+            },
             |a, b| a + b,
         )
         .unwrap_or(0.0)
     })
+}
+
+fn rz_numerator(residual: &[f64], z: &[f64], old_residual: &[f64]) -> (f64, f64) {
+    let mut rz = 0.0;
+    let mut numerator = 0.0;
+    for ((residual, z), old_residual) in residual.iter().zip(z).zip(old_residual) {
+        rz += residual * z;
+        numerator += z * (residual - old_residual);
+    }
+    (rz, numerator)
+}
+
+fn rz_numerator_lanes(residual: &[f64], z: &[f64], old_residual: &[f64]) -> (f64, f64) {
+    use crate::simd::F64x2;
+    let (residual_pairs, residual_rest) = residual.as_chunks::<2>();
+    let (z_pairs, z_rest) = z.as_chunks::<2>();
+    let (old_pairs, old_rest) = old_residual.as_chunks::<2>();
+    let mut rz = F64x2::splat(0.0);
+    let mut numerator = F64x2::splat(0.0);
+    for ((residual, z), old_residual) in residual_pairs.iter().zip(z_pairs).zip(old_pairs) {
+        let (residual, z) = (F64x2::load(residual), F64x2::load(z));
+        rz = rz + residual * z;
+        numerator = numerator + z * (residual - F64x2::load(old_residual));
+    }
+    let (rest_rz, rest_numerator) = rz_numerator(residual_rest, z_rest, old_rest);
+    (rz.sum() + rest_rz, numerator.sum() + rest_numerator)
 }
 
 pub trait Preconditioner {
@@ -883,13 +915,16 @@ pub fn solve_from_with_tolerance(
                 n_dof,
                 VECTOR_CHUNK,
                 |range| {
-                    let mut rz = 0.0;
-                    let mut numerator = 0.0;
-                    for i in range {
-                        rz += residual[i] * z[i];
-                        numerator += z[i] * (residual[i] - old_residual[i]);
+                    let (residual, z, old_residual) = (
+                        &residual[range.clone()],
+                        &z[range.clone()],
+                        &old_residual[range],
+                    );
+                    if crate::simd::VEC {
+                        rz_numerator_lanes(residual, z, old_residual)
+                    } else {
+                        rz_numerator(residual, z, old_residual)
                     }
-                    (rz, numerator)
                 },
                 |(a_rz, a_numerator), (b_rz, b_numerator)| (a_rz + b_rz, a_numerator + b_numerator),
             )
@@ -1359,6 +1394,21 @@ mod tests {
         let serial = run(1);
         for threads in [2, 4, 8] {
             assert_eq!(run(threads), serial);
+        }
+    }
+
+    #[test]
+    fn lane_rz_numerator_matches_scalar() {
+        for len in [0, 1, 2, 7, 4097] {
+            let values = |a: usize, b: usize| -> Vec<f64> {
+                (0..len).map(|i| ((a * i % b) as f64 - 3.0) / 5.0).collect()
+            };
+            let (residual, z, old) = (values(7, 13), values(5, 11), values(3, 7));
+            let (rz, numerator) = rz_numerator(&residual, &z, &old);
+            let (lane_rz, lane_numerator) = rz_numerator_lanes(&residual, &z, &old);
+            let scale = 10.0 * len as f64;
+            assert!((lane_rz - rz).abs() <= 1e-14 * scale);
+            assert!((lane_numerator - numerator).abs() <= 1e-14 * scale);
         }
     }
 

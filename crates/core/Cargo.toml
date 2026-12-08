@@ -10,6 +10,9 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 threads = ["dep:rayon", "dep:wasm-bindgen-rayon"]
+simd-kernel = []
+simd-spmv = []
+simd-vec = []
 
 [dependencies]
 rayon = { version = "1.12", optional = true }

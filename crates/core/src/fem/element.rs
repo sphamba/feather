@@ -112,20 +112,78 @@ pub(crate) fn solid_stiffness<const N: usize, const Q: usize, const D: usize>(
     for (&natural, weight) in points.iter().zip(weights) {
         let (gradients, det_j) = gradients(positions, natural);
         let b = strain_displacement::<D>(&gradients);
-        let factor = det_j * weight;
-        for row in 0..D {
-            for column in 0..D {
-                let mut value = 0.0;
-                for i in 0..6 {
-                    for j in 0..6 {
-                        value += b[i][row] * d[i][j] * b[j][column];
-                    }
-                }
-                stiffness[row][column] += factor * value;
-            }
-        }
+        add_btcb(&mut stiffness, &b, d, det_j * weight);
     }
     stiffness
+}
+
+/// Adds `factor * B^T C B` to `target`.
+pub(crate) fn add_btcb<const D: usize>(
+    target: &mut [[f64; D]; D],
+    b: &[[f64; D]; 6],
+    c: &[[f64; 6]; 6],
+    factor: f64,
+) {
+    if crate::simd::KERNEL {
+        add_btcb_lanes(target, b, c, factor);
+    } else {
+        add_btcb_scalar(target, b, c, factor);
+    }
+}
+
+fn add_btcb_scalar<const D: usize>(
+    target: &mut [[f64; D]; D],
+    b: &[[f64; D]; 6],
+    c: &[[f64; 6]; 6],
+    factor: f64,
+) {
+    for row in 0..D {
+        for column in 0..D {
+            let mut value = 0.0;
+            for i in 0..6 {
+                for j in 0..6 {
+                    value += b[i][row] * c[i][j] * b[j][column];
+                }
+            }
+            target[row][column] += factor * value;
+        }
+    }
+}
+
+/// Same products and the same order of the sum as `add_btcb_scalar`, for two columns at a time.
+fn add_btcb_lanes<const D: usize>(
+    target: &mut [[f64; D]; D],
+    b: &[[f64; D]; 6],
+    c: &[[f64; 6]; 6],
+    factor: f64,
+) {
+    use crate::simd::F64x2;
+    let b_pairs: [&[[f64; 2]]; 6] = std::array::from_fn(|j| b[j].as_chunks::<2>().0);
+    let factor_pair = F64x2::splat(factor);
+    for (row, target) in target.iter_mut().enumerate() {
+        let bc: [[f64; 6]; 6] = std::array::from_fn(|i| c[i].map(|c| b[i][row] * c));
+        let bc_pairs = bc.map(|row| row.map(F64x2::splat));
+        let (pairs, last) = target.as_chunks_mut::<2>();
+        for (pair, target) in pairs.iter_mut().enumerate() {
+            let columns: [F64x2; 6] = std::array::from_fn(|j| F64x2::load(&b_pairs[j][pair]));
+            let mut value = F64x2::splat(0.0);
+            for bc in &bc_pairs {
+                for (bc, column) in bc.iter().zip(&columns) {
+                    value = value + *bc * *column;
+                }
+            }
+            (F64x2::load(target) + factor_pair * value).store(target);
+        }
+        if let [target] = last {
+            let mut value = 0.0;
+            for bc in &bc {
+                for (bc, b) in bc.iter().zip(b) {
+                    value += bc * b[D - 1];
+                }
+            }
+            *target += factor * value;
+        }
+    }
 }
 
 pub fn tet10_stiffness(positions: &[[f64; 3]; 10], d: &[[f64; 6]; 6]) -> [[f64; 30]; 30] {
@@ -189,6 +247,26 @@ pub fn tet10_stresses(
 mod tests {
     use super::*;
     use crate::fem::elastic::isotropic_d;
+
+    fn lane_btcb_matches_scalar<const D: usize>() {
+        let b: [[f64; D]; 6] = std::array::from_fn(|i| {
+            std::array::from_fn(|column| ((7 * i + 3 * column) % 11) as f64 / 3.0 - 1.5)
+        });
+        let c = isotropic_d(2000.0, 0.3);
+        let mut scalar: [[f64; D]; D] =
+            std::array::from_fn(|row| std::array::from_fn(|column| (row * column) as f64 / 9.0));
+        let mut lanes = scalar;
+        add_btcb_scalar(&mut scalar, &b, &c, 0.37);
+        add_btcb_lanes(&mut lanes, &b, &c, 0.37);
+        assert_eq!(lanes, scalar);
+    }
+
+    #[test]
+    fn lane_btcb_is_identical_to_scalar_for_even_and_odd_sizes() {
+        lane_btcb_matches_scalar::<30>();
+        lane_btcb_matches_scalar::<39>();
+        lane_btcb_matches_scalar::<45>();
+    }
 
     const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
     const CORNERS: [[f64; 3]; 5] = [

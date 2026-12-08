@@ -85,19 +85,46 @@ impl BsrMatrix {
         let mat_vec_rows = |start: usize, values: &mut [f64]| {
             let rows = start / 3..(start + values.len()) / 3;
             for (row, y) in rows.zip(values.chunks_mut(3)) {
-                y.fill(0.0);
-                for block in self.row_offsets[row]..self.row_offsets[row + 1] {
-                    let column = self.columns[block];
-                    let k = &self.values[block];
-                    for i in 0..3 {
-                        for j in 0..3 {
-                            y[i] += k[i][j] * x[3 * column + j];
-                        }
-                    }
-                }
+                y.copy_from_slice(&if crate::simd::SPMV {
+                    self.row_lanes(row, x)
+                } else {
+                    self.row(row, x)
+                });
             }
         };
         for_chunks_mut(y, 192, mat_vec_rows);
+    }
+
+    fn row(&self, row: usize, x: &[f64]) -> [f64; 3] {
+        let mut y = [0.0; 3];
+        for block in self.row_offsets[row]..self.row_offsets[row + 1] {
+            let column = self.columns[block];
+            let k = &self.values[block];
+            for i in 0..3 {
+                for j in 0..3 {
+                    y[i] += k[i][j] * x[3 * column + j];
+                }
+            }
+        }
+        y
+    }
+
+    /// Each row of a block is a two-lane product for columns 0 and 1 and a scalar product for
+    /// column 2.
+    fn row_lanes(&self, row: usize, x: &[f64]) -> [f64; 3] {
+        use crate::simd::F64x2;
+        let mut pairs = [F64x2::splat(0.0); 3];
+        let mut last = [0.0; 3];
+        for block in self.row_offsets[row]..self.row_offsets[row + 1] {
+            let column = 3 * self.columns[block];
+            let x = &x[column..column + 3];
+            let x_pair = F64x2::load(x.first_chunk().unwrap());
+            for ((pair, last), k) in pairs.iter_mut().zip(&mut last).zip(&self.values[block]) {
+                *pair = *pair + F64x2::load(k.first_chunk().unwrap()) * x_pair;
+                *last += k[2] * x[2];
+            }
+        }
+        std::array::from_fn(|i| pairs[i].sum() + last[i])
     }
 }
 
@@ -286,6 +313,26 @@ mod tests {
         let mut actual = vec![f64::NAN; x.len()];
         matrix.mat_vec_into(&x, &mut actual);
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn lane_mat_vec_rows_match_scalar_rows() {
+        let (nodes, tets) = one_tet();
+        let matrix = assemble(&nodes, &tets, &isotropic_d(2000.0, 0.3));
+        let x: Vec<f64> = (0..30).map(|i| i as f64 / 7.0 - 2.0).collect();
+        for row in 0..matrix.n_nodes() {
+            let scalar = matrix.row(row, &x);
+            let lanes = matrix.row_lanes(row, &x);
+            let scale: f64 = matrix.values[matrix.row_offsets[row]..matrix.row_offsets[row + 1]]
+                .iter()
+                .flatten()
+                .flatten()
+                .map(|k| k.abs() * 2.0)
+                .sum();
+            for i in 0..3 {
+                assert!((lanes[i] - scalar[i]).abs() <= 1e-14 * scale, "row {row}");
+            }
+        }
     }
 
     #[test]
