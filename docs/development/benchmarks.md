@@ -194,7 +194,7 @@ The browser runs need both packages with the `gpu` feature. The normal app build
 ```sh
 flock "$FEATHER_LOCK" wasm-pack build crates/core --target web --no-pack -- --features gpu
 FEATURES=gpu flock "$FEATHER_LOCK" bash scripts/build-threads.sh
-FEATHER_BENCH=1 flock "$FEATHER_LOCK" pnpm build
+FEATHER_BENCH=1 flock "$FEATHER_LOCK" pnpm exec vite build
 node scripts/bench.ts browser --cases PL --sizes 20k --threads 8 --tangent mixed --variant gpu --out perf/results/w3
 ```
 
@@ -202,7 +202,7 @@ The worker calls `initGpu` once, then `benchRunAsync`. Without the `gpu` feature
 
 After a run that is longer than `--long-run` seconds (default 120), the next runs of the same case, size and thread count are skipped.
 
-The browser runner serves `dist/` with the cross-origin isolation headers. It starts `chrome-headless-shell` (`--chrome`, default in the Playwright cache) with WebGPU on Vulkan, and drives it with the DevTools protocol. A new browser profile in `/tmp` is used for each run. The runner removes `DISPLAY` from the browser environment, because with an X display that is not available, the browser has no WebGPU adapter. The page runs the case in a Web Worker: 1 thread uses `pkg`, more threads use `pkg-threads`. The runner stops if the page is not cross-origin isolated.
+The browser runner serves `dist/` with the cross-origin isolation headers. It starts `chrome-headless-shell` (`--chrome`, default in the Playwright cache) with WebGPU on Vulkan, and drives it with the DevTools protocol. A new browser profile in `/tmp` is used for each run, or the directory `FEATHER_PROFILE` when it is set. The runner removes `DISPLAY` from the browser environment, because with an X display that is not available, the browser has no WebGPU adapter. The page runs the case in a Web Worker: 1 thread uses `pkg`, more threads use `pkg-threads`. The runner stops if the page is not cross-origin isolated.
 
 Compare two result files. The table gives the minimum time of each phase, the ratio and the noise of the first file (the largest time over the minimum), then the relative difference of the check values:
 

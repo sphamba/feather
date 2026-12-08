@@ -34,14 +34,14 @@ The browser hides the adapter name, thus `initGpu` returns only `(BrowserWebGpu)
 | `f32`   | Internal force, residual, material update, plastic state, scatter                                             | Full element tangent from the displacement and the committed plastic state: material tangent (elastic, J2 return map, neo-Hookean, multiplicative), B^T C B and the geometric term |
 | `mixed` | Internal force, residual, material update and material tangent C per quadrature point, plastic state, scatter | B^T C B and the geometric term from C, F and S of each quadrature point                                                                                                            |
 
-All element types of the nonlinear assembly run on the GPU: TET10, PENTA15 and PYRA13. The kernels are `src/gpu/tangent.wgsl` (common), `src/gpu/material.wgsl` (`f32`) and `src/gpu/mixed.wgsl` (`mixed`). One invocation computes 64 entries of one element matrix.
+All element types of the nonlinear assembly run on the GPU: TET10, PENTA15 and PYRA13. The kernels are `src/gpu/tangent.wgsl` (common), `src/gpu/material.wgsl` (`f32`) and `src/gpu/mixed.wgsl` (`mixed`). One workgroup of 64 invocations computes one element matrix.
 
 Data flow:
 
 - Once for each solve: node coordinates, connectivity, raw or core flag of each tetrahedron and the material parameters.
 - Once for each load step (`f32` with plasticity): the committed plastic state.
 - Once for each Newton iteration: the displacement (`f32`), or C, F and S of each quadrature point (`mixed`).
-- The CPU reads back the f32 element matrices and adds them into the f64 BSR matrix with the same element colors as the CPU path.
+- The CPU reads back the f32 element matrices and adds them into the f64 BSR matrix with the same element colors as the CPU path. When the tangent is symmetric (all material kinds except the multiplicative plasticity), the GPU computes and returns only the upper triangle. This is the same rule as the CPU `add_btcb`.
 
 In the `f32` variant, the CPU computes the internal force while the GPU computes the tangents. A large mesh uses more than one dispatch, so that no buffer is larger than the default `maxStorageBufferBindingSize` (128 MiB). The kernels use no subgroups and no f16.
 

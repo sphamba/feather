@@ -142,7 +142,7 @@ async function browserRun(output: string, kase: string, size: string, threads: s
   const server = await serve(dist)
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('The server did not start.')
-  const profile = mkdtempSync(join(tmpdir(), 'feather-bench-'))
+  const profile = process.env.FEATHER_PROFILE ?? mkdtempSync(join(tmpdir(), 'feather-bench-'))
   const port = 9300 + Math.floor(Math.random() * 600)
   const env = { ...process.env }
   delete env.DISPLAY
@@ -219,7 +219,7 @@ async function browserRun(output: string, kase: string, size: string, threads: s
     browser.kill()
     server.close()
     await sleep(500)
-    rmSync(profile, { recursive: true, force: true })
+    if (!process.env.FEATHER_PROFILE) rmSync(profile, { recursive: true, force: true })
   }
 }
 

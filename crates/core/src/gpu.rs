@@ -80,6 +80,8 @@ struct Batch {
 struct Kernel {
     pipeline: wgpu::ComputePipeline,
     points: usize,
+    dofs: usize,
+    /// The number of stored entries of one element matrix.
     size: usize,
     batches: Vec<Batch>,
     host: Vec<f32>,
@@ -115,6 +117,7 @@ pub struct GpuTangent {
     gpu: Rc<Gpu>,
     mixed: bool,
     history: bool,
+    symmetric: bool,
     displacement: wgpu::Buffer,
     kernels: [Option<Kernel>; 3],
     pending: Option<Readback>,
@@ -153,6 +156,7 @@ impl GpuTangent {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let symmetric = params[0] != 4.0;
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::cast_slice(params),
@@ -171,6 +175,7 @@ impl GpuTangent {
                 0
             },
             mixed,
+            symmetric,
         };
         let kernels = phase("gpu upload", || {
             [
@@ -204,6 +209,7 @@ impl GpuTangent {
             gpu: gpu.clone(),
             mixed,
             history: plasticity && !mixed,
+            symmetric,
             displacement,
             kernels,
             pending: None,
@@ -241,12 +247,10 @@ impl GpuTangent {
                 pyramids.as_flattened(),
             ];
             for (kernel, history) in self.kernels.iter().zip(histories) {
-                self.upload(kernel, history, |history| {
-                    let mut values = Vec::with_capacity(HISTORY);
-                    values.extend(tensor_voigt(history.plastic_strain));
-                    values.extend(tensor_voigt(history.plastic_inverse_c));
-                    values.push(history.equivalent_plastic_strain);
-                    values
+                self.upload(kernel, history, |history, values| {
+                    values.extend(tensor_voigt(history.plastic_strain).map(|v| v as f32));
+                    values.extend(tensor_voigt(history.plastic_inverse_c).map(|v| v as f32));
+                    values.push(history.equivalent_plastic_strain as f32);
                 });
             }
         });
@@ -264,24 +268,30 @@ impl GpuTangent {
                 .iter()
                 .flat_map(|element| element.tangent.iter().zip(&element.quadrature))
                 .collect();
-            self.upload(&self.kernels[kernel], &points, |(c, state)| {
-                let mut values: Vec<f64> = c.as_flattened().iter().map(|&v| v.into()).collect();
-                values.extend(state.deformation_gradient.as_flattened());
-                values.extend(tensor_voigt(state.second_piola));
-                values
+            self.upload(&self.kernels[kernel], &points, |(c, state), values| {
+                values.extend(c.as_flattened());
+                values.extend(
+                    state
+                        .deformation_gradient
+                        .as_flattened()
+                        .iter()
+                        .map(|&v| v as f32),
+                );
+                values.extend(tensor_voigt(state.second_piola).map(|v| v as f32));
             });
         });
     }
 
-    fn upload<T>(&self, kernel: &Option<Kernel>, points: &[T], pack: impl Fn(&T) -> Vec<f64>) {
+    fn upload<T>(&self, kernel: &Option<Kernel>, points: &[T], pack: impl Fn(&T, &mut Vec<f32>)) {
         let Some(kernel) = kernel else { return };
+        let mut values = Vec::new();
         for batch in &kernel.batches {
-            let values: Vec<f32> = points
-                [kernel.points * batch.start..kernel.points * (batch.start + batch.count)]
-                .iter()
-                .flat_map(&pack)
-                .map(|value| value as f32)
-                .collect();
+            values.clear();
+            for point in
+                &points[kernel.points * batch.start..kernel.points * (batch.start + batch.count)]
+            {
+                pack(point, &mut values);
+            }
             self.gpu
                 .queue
                 .write_buffer(&batch.input, 0, bytemuck::cast_slice(&values));
@@ -358,7 +368,12 @@ impl GpuTangent {
                             .slice(..)
                             .get_mapped_range()
                             .map_err(|error| error.to_string())?;
-                        kernel.host[range].copy_from_slice(bytemuck::cast_slice(&view));
+                        let host: &mut [u8] = bytemuck::cast_slice_mut(&mut kernel.host[range]);
+                        // Dereferencing the view on the web first copies the data to a new vector.
+                        #[cfg(target_arch = "wasm32")]
+                        view.as_uint8array().copy_to(host);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        host.copy_from_slice(&view);
                     }
                     batch.readback.unmap();
                 }
@@ -368,11 +383,24 @@ impl GpuTangent {
         .await
     }
 
-    /// The row-major element matrices of `kernel` from the last [`Self::read`].
-    pub fn tangent(&self, kernel: usize) -> &[f32] {
-        self.kernels[kernel]
+    /// Entry (`index`, `row`, `column`): the element matrices of `kernel` from the last
+    /// [`Self::read`]. A symmetric matrix holds only the upper triangle, column by column.
+    pub fn tangent(&self, kernel: usize) -> impl Fn(usize, usize, usize) -> f32 + Sync + '_ {
+        let (host, dofs, size) = self.kernels[kernel]
             .as_ref()
-            .map_or(&[], |kernel| &kernel.host)
+            .map_or((&[][..], 0, 0), |kernel| {
+                (&kernel.host[..], kernel.dofs, kernel.size)
+            });
+        let symmetric = self.symmetric;
+        move |index, row, column| {
+            let offset = if symmetric {
+                let (row, column) = (row.min(column), row.max(column));
+                column * (column + 1) / 2 + row
+            } else {
+                dofs * row + column
+            };
+            host[size * index + offset]
+        }
     }
 }
 
@@ -383,6 +411,7 @@ struct Setup<'a> {
     displacement: &'a wgpu::Buffer,
     input: usize,
     mixed: bool,
+    symmetric: bool,
 }
 
 impl Setup<'_> {
@@ -399,7 +428,12 @@ impl Setup<'_> {
             return None;
         }
         let device = &self.gpu.device;
-        let size = 9 * N * N;
+        let dofs = 3 * N;
+        let size = if self.symmetric {
+            dofs * (dofs + 1) / 2
+        } else {
+            dofs * dofs
+        };
         let point = 3 * N + 1;
         let element = [size, Q * point, Q * self.input, N + 1]
             .into_iter()
@@ -407,9 +441,9 @@ impl Setup<'_> {
             .unwrap();
         let batch = (self.limit / (4 * element) as u64).clamp(1, 65_535) as usize;
         let source = format!(
-            "const N: u32 = {N}u;\nconst Q: u32 = {Q}u;\nconst D: u32 = {}u;\nconst K: u32 = {}u;\n{TANGENT}\n{}",
-            3 * N,
+            "const N: u32 = {N}u;\nconst Q: u32 = {Q}u;\nconst D: u32 = {dofs}u;\nconst DD: u32 = {size}u;\nconst K: u32 = {}u;\nconst SYMMETRIC: bool = {};\n{TANGENT}\n{}",
             size.div_ceil(64),
+            self.symmetric,
             if self.mixed { MIXED } else { MATERIAL },
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -507,6 +541,7 @@ impl Setup<'_> {
         Some(Kernel {
             pipeline,
             points: Q,
+            dofs,
             size,
             batches,
             host: vec![0.0; cells.len() * size],

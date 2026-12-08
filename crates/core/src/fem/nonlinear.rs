@@ -833,14 +833,14 @@ impl Cells<'_> {
         assembly: &mut NonlinearAssembly,
         gpu: &GpuTangent,
     ) {
-        let tangent = [0, 1, 2].map(|kernel| gpu.tangent(kernel));
+        let [tet, prism, pyramid] = [0, 1, 2].map(|kernel| gpu.tangent(kernel));
         self.scatter(
             &solids,
             pattern,
             assembly,
-            |index, row, column| f64::from(tangent[0][900 * index + 30 * row + column]),
-            |index, row, column| f64::from(tangent[1][2025 * index + 45 * row + column]),
-            |index, row, column| f64::from(tangent[2][1521 * index + 39 * row + column]),
+            |index, row, column| f64::from(tet(index, row, column)),
+            |index, row, column| f64::from(prism(index, row, column)),
+            |index, row, column| f64::from(pyramid(index, row, column)),
         );
         solids.store(assembly);
     }

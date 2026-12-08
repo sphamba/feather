@@ -1,9 +1,9 @@
-// The host adds N, Q, D and K = ceil(D * D / THREADS) before this source.
-// One workgroup computes the tangent of one element.
+// The host adds N, Q, D, DD, K = ceil(DD / THREADS) and SYMMETRIC before this source.
+// One workgroup computes the tangent of one element. A symmetric tangent has DD = D (D + 1) / 2
+// entries: the upper triangle, column by column. Else it has DD = D * D entries, row by row.
 
 const THREADS: u32 = 64u;
 const G: u32 = 3u * N + 1u;
-const DD: u32 = D * D;
 
 // [kind, raw D (36), core D (36), raw law (4), core law (4)].
 // Kind: 0 elastic, 1 neo-Hookean, 2 small-strain plastic, 3 Green-Lagrange plastic, 4 multiplicative plastic.
@@ -64,8 +64,18 @@ fn integrate(e: u32, t: u32) {
         for (var k = 0u; k < K; k++) {
             let i = t + k * THREADS;
             if i < DD {
-                let row = i / D;
-                let column = i % D;
+                var row = i / D;
+                var column = i % D;
+                if SYMMETRIC {
+                    column = u32((sqrt(8.0 * f32(i) + 1.0) - 1.0) * 0.5);
+                    if (column + 1u) * (column + 2u) / 2u <= i {
+                        column += 1u;
+                    }
+                    if column * (column + 1u) / 2u > i {
+                        column -= 1u;
+                    }
+                    row = i - column * (column + 1u) / 2u;
+                }
                 var value = 0.0;
                 for (var j = 0u; j < 6u; j++) {
                     value += b[j * D + row] * cb[j * D + column];
