@@ -457,7 +457,7 @@ impl<T: Preconditioner + ?Sized> Preconditioner for Box<T> {
 /// The Jacobi blocks in the layout of the GPU `jacobi` kernel: (block start, block size, row in
 /// the block, inverse offset) for each node, then the nodes of the blocks, and the f32 inverses.
 #[cfg(feature = "gpu")]
-fn gpu_blocks(
+pub(crate) fn gpu_blocks(
     block_offsets: &[usize],
     block_nodes: &[u32],
     inverse_offsets: &[usize],

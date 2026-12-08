@@ -1021,11 +1021,15 @@ async fn assemble_nonlinear<'a>(
             } else {
                 gpu.upload_displacement(displacement);
                 gpu.submit(on_gpu);
-                let solids = cells.solids::<(), (), ()>(displacement, laws);
+                let solids = crate::par::phase("internal force", || {
+                    cells.solids::<(), (), ()>(displacement, laws)
+                })?;
                 if !on_gpu {
                     gpu.read().await?;
                 }
-                cells.scatter_gpu(solids?, pattern, &mut assembly, gpu);
+                crate::par::phase("internal force scatter", || {
+                    cells.scatter_gpu(solids, pattern, &mut assembly, gpu)
+                });
             }
         }
         #[cfg(not(feature = "gpu"))]
@@ -1589,14 +1593,16 @@ pub async fn solve_nonlinear_device(
                     ..supports.clone()
                 };
                 for contact_step in 1..=MAX_ACTIVE_SET_STEPS {
-                    let (projectors, couplings) = active_set.constraints(
-                        nodes,
-                        &support_faces,
-                        &support_face_ids,
-                        locks,
-                        geometry,
-                        &deformed(&displacement),
-                    );
+                    let (projectors, couplings) = crate::par::phase("contact constraints", || {
+                        active_set.constraints(
+                            nodes,
+                            &support_faces,
+                            &support_face_ids,
+                            locks,
+                            geometry,
+                            &deformed(&displacement),
+                        )
+                    });
                     pcg::project_in_place(&mut displacement, &projectors);
                     couplings.enforce(&mut displacement);
                     #[cfg(feature = "gpu")]
@@ -1781,8 +1787,6 @@ pub async fn solve_nonlinear_device(
                                     system
                                         .solve(
                                             gpu.matrix().unwrap(),
-                                            prisms,
-                                            pyramids,
                                             &projectors,
                                             &residual,
                                             tolerance.max(1e-5),
@@ -1867,17 +1871,19 @@ pub async fn solve_nonlinear_device(
                     let (assembly, next_displacement, reaction, iterations) = solved;
                     newton_iterations += iterations;
                     displacement = next_displacement;
-                    match active_set.update(
-                        nodes,
-                        &support_faces,
-                        &support_face_ids,
-                        locks,
-                        geometry,
-                        &deformed(&displacement),
-                        &couplings,
-                        &displacement,
-                        &reaction,
-                    )? {
+                    match crate::par::phase("contact update", || {
+                        active_set.update(
+                            nodes,
+                            &support_faces,
+                            &support_face_ids,
+                            locks,
+                            geometry,
+                            &deformed(&displacement),
+                            &couplings,
+                            &displacement,
+                            &reaction,
+                        )
+                    })? {
                         ActiveSetUpdate::Converged {
                             active,
                             gaps,

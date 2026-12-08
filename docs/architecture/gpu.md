@@ -56,7 +56,7 @@ In the `f32` variant, the CPU computes the internal force while the GPU computes
 | Outer PCG, residual, stop test         | CPU, f64                                           |
 | Couplings (`Tied`)                     | CPU, f64. The coupling columns use the GPU V-cycle |
 | Coarse matrix, Jacobi inverses         | CPU, f64. The CPU converts them to f32             |
-| `lambda_max` (10 Lanczos steps)        | GPU, f32. The CPU adds the dot partials in f64     |
+| `lambda_max` (10 Lanczos steps)        | GPU, f32, one submit. The CPU reads r z and p A p  |
 | Chebyshev smoother, residual, transfer | GPU, f32 (`src/gpu/solve.wgsl`)                    |
 | Coarse CG                              | GPU, f32, 57 steps                                 |
 
@@ -71,7 +71,7 @@ The `GpuLevel` stays in a thread-local after each solve. The next solve with the
 `gpu::set_f32_solver(true)` with `gpu::set_solver(true)` and the `f32` tangent selects the f32 solver for the Newton corrections (benchmark option `--solver f32`). The full linear solve runs on the GPU in f32:
 
 - The `scatter` kernel (`src/gpu/scatter.wgsl`) adds the f32 element tangents into an f32 BSR matrix on the GPU. One thread adds one 3×3 block. The element colors prevent write conflicts, because WGSL has no f32 atomics. There is no readback of the tangents.
-- The `galerkin` kernel computes the coarse matrix from the fine matrix. The `gather` kernel collects the blocks of the Jacobi blocks of both levels. The CPU reads them back and inverts them in f64.
+- The `galerkin` kernel computes the coarse matrix from the fine matrix. The `invert` kernel inverts the Jacobi blocks of both levels in f32 (Gauss-Jordan, one thread for each block). There is no readback. The CPU makes the lists of the Jacobi blocks once for each solve.
 - The outer PCG is flexible and runs in f32 with one submit and one read of 5 scalars for each iteration. Its tolerance is at least `1e-5`.
 
 The Newton loop with the f64 residual on the CPU is the outer loop (inexact Newton). The CPU makes the lists of the matrix pattern once for each solve (`pmg::GpuSystem`, phase `gpu system`). A contact step with couplings (`Tied`) and a large-deformation solve with pressure or moment loads use the `mixed` path. In the f32 solver, the matrix of the contact solution is empty. If the lists are larger than the buffer limit of the device, the solve stops with an error.

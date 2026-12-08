@@ -127,30 +127,6 @@ fn axpby(@builtin(global_invocation_id) id: vec3<u32>) {
     store_y(node, project(node, select(params.a * load_y(node) + scaled, scaled, params.a == 0.0)));
 }
 
-/// y[group] = the sum of x t over the 256 values of the workgroup.
-@compute @workgroup_size(256)
-fn dots(
-    @builtin(global_invocation_id) id: vec3<u32>,
-    @builtin(local_invocation_id) local: vec3<u32>,
-    @builtin(workgroup_id) group: vec3<u32>,
-) {
-    var value = 0.0;
-    if id.x < params.n {
-        value = x[id.x] * t[id.x];
-    }
-    partial[local.x] = value;
-    workgroupBarrier();
-    for (var stride = 128u; stride > 0u; stride >>= 1u) {
-        if local.x < stride {
-            partial[local.x] += partial[local.x + stride];
-        }
-        workgroupBarrier();
-    }
-    if local.x == 0u {
-        y[group.x] = partial[0];
-    }
-}
-
 /// Coarse value y = P_c (P_c r_c + 0.5 Σ P_m r_m) of the fine residual r = x - a t for the n
 /// corner nodes. `indices` holds the mid-node offsets of the corners, then the mid nodes.
 @compute @workgroup_size(64)
@@ -289,19 +265,62 @@ fn galerkin(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-/// Block m + k of y = the block indices[k] of the matrix, or zero for 0xffffffff, for the n blocks.
+/// y = the inverse of P K P + I - P for the Jacobi block of each of the n blocks of the matrix K, in
+/// place at the inverse offset of the block. `indices` holds (list start, block size, inverse
+/// offset, 0) for each block. The list of a block holds its nodes, then the index of the matrix
+/// block of each pair of nodes, row by row, or 0xffffffff. The blocks are symmetric positive
+/// definite, so the Gauss-Jordan elimination has no pivoting.
 @compute @workgroup_size(64)
-fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
-    let k = id.x;
-    if k >= params.n {
+fn invert(@builtin(global_invocation_id) id: vec3<u32>) {
+    let b = id.x;
+    if b >= params.n {
         return;
     }
-    let block = indices[k];
-    for (var e = 0u; e < 9u; e++) {
-        var value = 0.0;
-        if block != 0xffffffffu {
-            value = values[9u * block + e];
+    let list = indices[4u * b];
+    let size = indices[4u * b + 1u];
+    let first = indices[4u * b + 2u];
+    let width = 3u * size;
+    for (var r = 0u; r < size; r++) {
+        let left = block_at(indices[list + r]);
+        for (var c = 0u; c < size; c++) {
+            let f = indices[list + size + size * r + c];
+            var sum = mat3x3<f32>();
+            if f != 0xffffffffu {
+                let v = 9u * f;
+                let k = mat3x3<f32>(
+                    values[v], values[v + 3u], values[v + 6u],
+                    values[v + 1u], values[v + 4u], values[v + 7u],
+                    values[v + 2u], values[v + 5u], values[v + 8u],
+                );
+                sum = left * k * block_at(indices[list + c]);
+            }
+            if r == c {
+                sum += mat3x3<f32>(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) - left;
+            }
+            for (var i = 0u; i < 3u; i++) {
+                for (var j = 0u; j < 3u; j++) {
+                    y[first + width * (3u * r + i) + 3u * c + j] = sum[j][i];
+                }
+            }
         }
-        y[9u * (params.m + k) + e] = value;
+    }
+    for (var k = 0u; k < width; k++) {
+        let row = first + width * k;
+        let scale = 1.0 / y[row + k];
+        y[row + k] = 1.0;
+        for (var j = 0u; j < width; j++) {
+            y[row + j] *= scale;
+        }
+        for (var i = 0u; i < width; i++) {
+            if i == k {
+                continue;
+            }
+            let other = first + width * i;
+            let factor = y[other + k];
+            y[other + k] = 0.0;
+            for (var j = 0u; j < width; j++) {
+                y[other + j] -= factor * y[row + j];
+            }
+        }
     }
 }

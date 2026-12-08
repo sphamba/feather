@@ -395,7 +395,7 @@ fn jacobi(
     }
     let jacobi = ColumnJacobi::new(matrix, projectors, prisms, pyramids, quadratic)?;
     #[cfg(feature = "gpu")]
-    let blocks = gpu.then(|| jacobi.gpu_blocks());
+    let blocks = gpu.then(|| phase("jacobi layout", || jacobi.gpu_blocks()));
     #[cfg(not(feature = "gpu"))]
     let blocks = None;
     Ok((Box::new(jacobi), blocks))
@@ -705,76 +705,59 @@ impl Preconditioner for Multigrid<'_> {
 }
 
 /// The f32 linear solve on the GPU for one mesh, with the matrix that the GPU assembles. The GPU
-/// computes the coarse matrix and gathers the blocks of the Jacobi preconditioners.
+/// computes the coarse matrix and the inverse blocks of the Jacobi preconditioners.
 #[cfg(feature = "gpu")]
 pub struct GpuSystem {
     transfer: Transfer,
     pattern: BsrMatrix,
     coarse: BsrMatrix,
-    fine_blocks: BsrMatrix,
-    coarse_blocks: BsrMatrix,
-    fine_gather: Vec<u32>,
-    coarse_gather: Vec<u32>,
+    jacobi: [Vec<u32>; 2],
+    invert: [(Vec<u32>, usize); 2],
+    inverses: [usize; 2],
     rows: Vec<u32>,
     galerkin: Vec<u32>,
 }
 
-/// The blocks of `matrix` in the Jacobi blocks of [`ColumnJacobi`], and the index of each block in
-/// `matrix` or `u32::MAX`.
+/// The Jacobi blocks of [`ColumnJacobi`] for `matrix`: the index of the GPU `jacobi` kernel, the
+/// list of the GPU `invert` kernel with the number of blocks, and the number of inverse values.
 #[cfg(feature = "gpu")]
-fn jacobi_pattern(
+fn jacobi_lists(
     matrix: &BsrMatrix,
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
     quadratic: bool,
-) -> (BsrMatrix, Vec<u32>) {
-    let n = matrix.n_nodes();
-    let (offsets, mut nodes) = super::pcg::column_blocks(n, prisms, pyramids, quadratic);
-    let mut group = vec![0; n];
-    for (block, range) in offsets.windows(2).enumerate() {
-        nodes[range[0]..range[1]].sort_unstable();
-        for &node in &nodes[range[0]..range[1]] {
-            group[node as usize] = block;
+) -> (Vec<u32>, (Vec<u32>, usize), usize) {
+    let (offsets, nodes) = super::pcg::column_blocks(matrix.n_nodes(), prisms, pyramids, quadratic);
+    let blocks = offsets.len() - 1;
+    let mut inverse_offsets = vec![0];
+    for block in offsets.windows(2) {
+        inverse_offsets.push(inverse_offsets.last().unwrap() + (3 * (block[1] - block[0])).pow(2));
+    }
+    let index = super::pcg::gpu_blocks(&offsets, &nodes, &inverse_offsets, &[]).0;
+    let mut order: Vec<usize> = (0..blocks).collect();
+    order.sort_by_key(|&block| offsets[block + 1] - offsets[block]);
+    let mut invert = vec![0; 4 * blocks];
+    for (b, block) in order.into_iter().enumerate() {
+        let block_nodes = &nodes[offsets[block]..offsets[block + 1]];
+        let header = [
+            invert.len() as u32,
+            block_nodes.len() as u32,
+            inverse_offsets[block] as u32,
+            0,
+        ];
+        invert[4 * b..4 * b + 4].copy_from_slice(&header);
+        invert.extend(block_nodes);
+        for &row in block_nodes {
+            let start = matrix.row_offsets[row as usize];
+            let columns = &matrix.columns[start..matrix.row_offsets[row as usize + 1]];
+            invert.extend(block_nodes.iter().map(|&column| {
+                columns
+                    .binary_search(&(column as usize))
+                    .map_or(u32::MAX, |offset| (start + offset) as u32)
+            }));
         }
     }
-    let mut row_offsets = vec![0];
-    let mut columns = Vec::new();
-    let mut gather = Vec::new();
-    for (row, &block) in group.iter().enumerate() {
-        let start = matrix.row_offsets[row];
-        let row_columns = &matrix.columns[start..matrix.row_offsets[row + 1]];
-        for &column in &nodes[offsets[block]..offsets[block + 1]] {
-            let column = column as usize;
-            columns.push(column);
-            gather.push(
-                row_columns
-                    .binary_search(&column)
-                    .map_or(u32::MAX, |offset| (start + offset) as u32),
-            );
-        }
-        row_offsets.push(columns.len());
-    }
-    let pattern = BsrMatrix {
-        row_offsets,
-        columns,
-        values: Vec::new(),
-        n,
-    };
-    (pattern, gather)
-}
-
-#[cfg(feature = "gpu")]
-fn set_values(matrix: &mut BsrMatrix, values: &[f32]) {
-    matrix.values = values
-        .as_chunks::<9>()
-        .0
-        .iter()
-        .map(|block| {
-            std::array::from_fn(|row| {
-                std::array::from_fn(|column| f64::from(block[3 * row + column]))
-            })
-        })
-        .collect();
+    (index, (invert, blocks), inverse_offsets[blocks])
 }
 
 #[cfg(feature = "gpu")]
@@ -795,8 +778,10 @@ impl GpuSystem {
         );
         let mut coarse = transfer.coarse_pattern();
         coarse.values = Vec::new();
-        let (fine_blocks, fine_gather) = jacobi_pattern(pattern, prisms, pyramids, true);
-        let (coarse_blocks, coarse_gather) = jacobi_pattern(&coarse, prisms, pyramids, false);
+        let (fine_jacobi, fine_invert, fine_inverses) =
+            jacobi_lists(pattern, prisms, pyramids, true);
+        let (coarse_jacobi, coarse_invert, coarse_inverses) =
+            jacobi_lists(&coarse, prisms, pyramids, false);
         let (counts, list) = map_reduce(
             n_corners,
             64,
@@ -872,22 +857,18 @@ impl GpuSystem {
                 n: pattern.n,
             },
             coarse,
-            fine_blocks,
-            coarse_blocks,
-            fine_gather,
-            coarse_gather,
+            jacobi: [fine_jacobi, coarse_jacobi],
+            invert: [fine_invert, coarse_invert],
+            inverses: [fine_inverses, coarse_inverses],
             rows,
             galerkin,
         }
     }
 
     /// Solves A x = b with the f32 matrix A in `values` and the f32 V-cycle, all on the GPU.
-    #[allow(clippy::too_many_arguments)]
     pub async fn solve(
         &mut self,
         values: &wgpu::Buffer,
-        prisms: &[[u32; 15]],
-        pyramids: &[[u32; 13]],
         projectors: &[Block],
         b: &[f64],
         tolerance: f64,
@@ -896,8 +877,8 @@ impl GpuSystem {
         let level = crate::par::phase_async("preconditioner", async {
             let mut level = phase("gpu upload", || {
                 crate::gpu::GpuLevel::new(
-                    (&self.pattern, (&[], &[])),
-                    (&self.coarse, (&[], &[])),
+                    (&self.pattern, (&self.jacobi[0], &[])),
+                    (&self.coarse, (&self.jacobi[1], &[])),
                     projectors,
                     &self.transfer.mid_offsets,
                     &self.transfer.mid_nodes,
@@ -906,34 +887,15 @@ impl GpuSystem {
                         values,
                         rows: &self.rows,
                         galerkin: &self.galerkin,
-                        fine_gather: &self.fine_gather,
-                        coarse_gather: &self.coarse_gather,
+                        invert: [
+                            (&self.invert[0].0, self.invert[0].1),
+                            (&self.invert[1].0, self.invert[1].1),
+                        ],
+                        inverses: self.inverses,
                     }),
                 )
             })?;
-            let gathered =
-                crate::par::phase_async("mg coarse matrix", level.coarse_matrix()).await?;
-            let (fine, coarse) = gathered.split_at(9 * self.fine_gather.len());
-            let (fine, coarse) = phase("mg jacobi", || {
-                set_values(&mut self.fine_blocks, fine);
-                set_values(&mut self.coarse_blocks, coarse);
-                Ok::<_, String>((
-                    jacobi(&self.fine_blocks, projectors, prisms, pyramids, true, true)?.1,
-                    jacobi(
-                        &self.coarse_blocks,
-                        &projectors[..self.coarse.n_nodes()],
-                        prisms,
-                        pyramids,
-                        false,
-                        true,
-                    )?
-                    .1,
-                ))
-            })?;
-            let (Some(fine), Some(coarse)) = (fine, coarse) else {
-                unreachable!()
-            };
-            level.set_jacobi((&fine.0, &fine.1), (&coarse.0, &coarse.1));
+            phase("mg jacobi", || level.setup())?;
             let (diagonal, off_diagonal) = crate::par::phase_async(
                 "mg lambda",
                 level.lanczos(&super::chebyshev::lanczos_start(projectors)),
