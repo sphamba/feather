@@ -100,7 +100,15 @@ pub struct NonlinearQuadratureState {
 /// tangent of each quadrature point for the GPU.
 pub trait ElementTangent<const Q: usize, const D: usize> {
     fn new() -> Self;
-    fn point(&mut self, point: usize, factor: f64, b: &[[f64; D]; 6], c: &[[f64; 6]; 6]);
+    /// `symmetric` tells that `c` is symmetric.
+    fn point(
+        &mut self,
+        point: usize,
+        factor: f64,
+        b: &[[f64; D]; 6],
+        c: &[[f64; 6]; 6],
+        symmetric: bool,
+    );
     fn geometric(&mut self, f: impl FnOnce() -> [[f64; D]; D]);
 }
 
@@ -109,8 +117,15 @@ impl<const Q: usize, const D: usize> ElementTangent<Q, D> for [[f64; D]; D] {
         [[0.0; D]; D]
     }
 
-    fn point(&mut self, _: usize, factor: f64, b: &[[f64; D]; 6], c: &[[f64; 6]; 6]) {
-        add_btcb(self, b, c, factor);
+    fn point(
+        &mut self,
+        _: usize,
+        factor: f64,
+        b: &[[f64; D]; 6],
+        c: &[[f64; 6]; 6],
+        symmetric: bool,
+    ) {
+        add_btcb(self, b, c, factor, symmetric);
     }
 
     fn geometric(&mut self, f: impl FnOnce() -> [[f64; D]; D]) {
@@ -125,7 +140,7 @@ impl<const Q: usize, const D: usize> ElementTangent<Q, D> for [[f64; D]; D] {
 impl<const Q: usize, const D: usize> ElementTangent<Q, D> for () {
     fn new() -> Self {}
 
-    fn point(&mut self, _: usize, _: f64, _: &[[f64; D]; 6], _: &[[f64; 6]; 6]) {}
+    fn point(&mut self, _: usize, _: f64, _: &[[f64; D]; 6], _: &[[f64; 6]; 6], _: bool) {}
 
     fn geometric(&mut self, _: impl FnOnce() -> [[f64; D]; D]) {}
 }
@@ -135,7 +150,7 @@ impl<const Q: usize, const D: usize> ElementTangent<Q, D> for [[[f32; 6]; 6]; Q]
         [[[0.0; 6]; 6]; Q]
     }
 
-    fn point(&mut self, point: usize, _: f64, _: &[[f64; D]; 6], c: &[[f64; 6]; 6]) {
+    fn point(&mut self, point: usize, _: f64, _: &[[f64; D]; 6], c: &[[f64; 6]; 6], _: bool) {
         self[point] = c.map(|row| row.map(|value| value as f32));
     }
 
@@ -288,6 +303,10 @@ fn solid_nonlinear<const N: usize, const Q: usize, const D: usize, T: ElementTan
     let mut second_piola = [[0.0; 6]; Q];
     let mut max_principal_strain = f64::NEG_INFINITY;
     let small = matches!(law, SolidLaw::Plastic(_, PlasticKinematics::SmallStrain, _));
+    let symmetric = !matches!(
+        law,
+        SolidLaw::Plastic(_, PlasticKinematics::Multiplicative, _)
+    );
 
     for (point, (&natural, weight)) in points.iter().zip(weights).enumerate() {
         let (gradients, det_j) = gradients(reference, natural);
@@ -363,7 +382,7 @@ fn solid_nonlinear<const N: usize, const Q: usize, const D: usize, T: ElementTan
         for (row, force) in internal_force.iter_mut().enumerate() {
             *force += factor * (0..6).map(|i| b[i][row] * stress[i]).sum::<f64>();
         }
-        tangent.point(point, factor, &b, &response_tangent);
+        tangent.point(point, factor, &b, &response_tangent, symmetric);
         second_piola[point] = stress;
         quadrature[point] = NonlinearQuadratureState {
             deformation_gradient: deformation,

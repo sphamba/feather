@@ -626,7 +626,7 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
     )
     .unwrap();
     const BLOCK_JACOBI_ITERATIONS: usize = 1002;
-    const EXPECTED_ITERATIONS: usize = 96;
+    const EXPECTED_ITERATIONS: usize = 98;
     assert!(5 * iterations < BLOCK_JACOBI_ITERATIONS);
     assert!(
         50 * iterations.abs_diff(EXPECTED_ITERATIONS) <= EXPECTED_ITERATIONS,

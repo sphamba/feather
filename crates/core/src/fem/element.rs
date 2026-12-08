@@ -112,22 +112,24 @@ pub(crate) fn solid_stiffness<const N: usize, const Q: usize, const D: usize>(
     for (&natural, weight) in points.iter().zip(weights) {
         let (gradients, det_j) = gradients(positions, natural);
         let b = strain_displacement::<D>(&gradients);
-        add_btcb(&mut stiffness, &b, d, det_j * weight);
+        add_btcb(&mut stiffness, &b, d, det_j * weight, true);
     }
     stiffness
 }
 
-/// Adds `factor * B^T C B` to `target`.
+/// Adds `factor * B^T C B` to `target` as `B^T (C B)`. With `symmetric`, `C` must be symmetric:
+/// the function computes the upper triangle and adds it to the two triangles.
 pub(crate) fn add_btcb<const D: usize>(
     target: &mut [[f64; D]; D],
     b: &[[f64; D]; 6],
     c: &[[f64; 6]; 6],
     factor: f64,
+    symmetric: bool,
 ) {
     if crate::simd::KERNEL {
-        add_btcb_lanes(target, b, c, factor);
+        add_btcb_lanes(target, b, c, factor, symmetric);
     } else {
-        add_btcb_scalar(target, b, c, factor);
+        add_btcb_scalar(target, b, c, factor, symmetric);
     }
 }
 
@@ -136,53 +138,101 @@ fn add_btcb_scalar<const D: usize>(
     b: &[[f64; D]; 6],
     c: &[[f64; 6]; 6],
     factor: f64,
+    symmetric: bool,
 ) {
-    for row in 0..D {
-        for column in 0..D {
+    let mut cb = [[0.0; D]; 6];
+    for (cb, c) in cb.iter_mut().zip(c) {
+        for (column, cb) in cb.iter_mut().enumerate() {
             let mut value = 0.0;
-            for i in 0..6 {
-                for j in 0..6 {
-                    value += b[i][row] * c[i][j] * b[j][column];
-                }
+            for (c, b) in c.iter().zip(b) {
+                value += c * b[column];
             }
-            target[row][column] += factor * value;
+            *cb = factor * value;
+        }
+    }
+    for row in 0..D {
+        for column in if symmetric { row } else { 0 }..D {
+            let mut value = 0.0;
+            for (b, cb) in b.iter().zip(&cb) {
+                value += b[row] * cb[column];
+            }
+            add_entry(target, row, column, value, symmetric);
         }
     }
 }
 
-/// Same products and the same order of the sum as `add_btcb_scalar`, for two columns at a time.
+/// Same products and the same order of the sums as `add_btcb_scalar`, for two columns at a time.
 fn add_btcb_lanes<const D: usize>(
     target: &mut [[f64; D]; D],
     b: &[[f64; D]; 6],
     c: &[[f64; 6]; 6],
     factor: f64,
+    symmetric: bool,
 ) {
     use crate::simd::F64x2;
-    let b_pairs: [&[[f64; 2]]; 6] = std::array::from_fn(|j| b[j].as_chunks::<2>().0);
     let factor_pair = F64x2::splat(factor);
-    for (row, target) in target.iter_mut().enumerate() {
-        let bc: [[f64; 6]; 6] = std::array::from_fn(|i| c[i].map(|c| b[i][row] * c));
-        let bc_pairs = bc.map(|row| row.map(F64x2::splat));
-        let (pairs, last) = target.as_chunks_mut::<2>();
-        for (pair, target) in pairs.iter_mut().enumerate() {
-            let columns: [F64x2; 6] = std::array::from_fn(|j| F64x2::load(&b_pairs[j][pair]));
+    let b_pairs: [&[[f64; 2]]; 6] = std::array::from_fn(|j| b[j].as_chunks::<2>().0);
+    let mut cb = [[0.0; D]; 6];
+    for (cb, c) in cb.iter_mut().zip(c) {
+        let c_pair = c.map(F64x2::splat);
+        let (pairs, last) = cb.as_chunks_mut::<2>();
+        for (pair, cb) in pairs.iter_mut().enumerate() {
             let mut value = F64x2::splat(0.0);
-            for bc in &bc_pairs {
-                for (bc, column) in bc.iter().zip(&columns) {
-                    value = value + *bc * *column;
-                }
+            for (c, b) in c_pair.iter().zip(&b_pairs) {
+                value = value + *c * F64x2::load(&b[pair]);
             }
-            (F64x2::load(target) + factor_pair * value).store(target);
+            (factor_pair * value).store(cb);
         }
-        if let [target] = last {
+        if let [cb] = last {
             let mut value = 0.0;
-            for bc in &bc {
-                for (bc, b) in bc.iter().zip(b) {
-                    value += bc * b[D - 1];
-                }
+            for (c, b) in c.iter().zip(b) {
+                value += c * b[D - 1];
             }
-            *target += factor * value;
+            *cb = factor * value;
         }
+    }
+    let cb_pairs: [&[[f64; 2]]; 6] = std::array::from_fn(|i| cb[i].as_chunks::<2>().0);
+    for row in 0..D {
+        let b_row: [F64x2; 6] = std::array::from_fn(|i| F64x2::splat(b[i][row]));
+        let first = if symmetric { row / 2 } else { 0 };
+        for pair in first..D / 2 {
+            let mut value = F64x2::splat(0.0);
+            for (b, cb) in b_row.iter().zip(&cb_pairs) {
+                value = value + *b * F64x2::load(&cb[pair]);
+            }
+            if symmetric {
+                for (lane, value) in value.lanes().into_iter().enumerate() {
+                    let column = 2 * pair + lane;
+                    if column >= row {
+                        add_entry(target, row, column, value, true);
+                    }
+                }
+            } else {
+                let target = &mut target[row].as_chunks_mut::<2>().0[pair];
+                (F64x2::load(target) + value).store(target);
+            }
+        }
+        if D % 2 == 1 {
+            let mut value = 0.0;
+            for (b, cb) in b.iter().zip(&cb) {
+                value += b[row] * cb[D - 1];
+            }
+            add_entry(target, row, D - 1, value, symmetric);
+        }
+    }
+}
+
+#[inline(always)]
+fn add_entry<const D: usize>(
+    target: &mut [[f64; D]; D],
+    row: usize,
+    column: usize,
+    value: f64,
+    symmetric: bool,
+) {
+    target[row][column] += value;
+    if symmetric && column != row {
+        target[column][row] += value;
     }
 }
 
@@ -248,17 +298,31 @@ mod tests {
     use super::*;
     use crate::fem::elastic::isotropic_d;
 
-    fn lane_btcb_matches_scalar<const D: usize>() {
-        let b: [[f64; D]; 6] = std::array::from_fn(|i| {
+    fn btcb_inputs<const D: usize>() -> ([[f64; D]; 6], [[f64; D]; D]) {
+        let b = std::array::from_fn(|i| {
             std::array::from_fn(|column| ((7 * i + 3 * column) % 11) as f64 / 3.0 - 1.5)
         });
-        let c = isotropic_d(2000.0, 0.3);
-        let mut scalar: [[f64; D]; D] =
+        let target =
             std::array::from_fn(|row| std::array::from_fn(|column| (row * column) as f64 / 9.0));
-        let mut lanes = scalar;
-        add_btcb_scalar(&mut scalar, &b, &c, 0.37);
-        add_btcb_lanes(&mut lanes, &b, &c, 0.37);
-        assert_eq!(lanes, scalar);
+        (b, target)
+    }
+
+    fn nonsymmetric_c() -> [[f64; 6]; 6] {
+        let mut c = isotropic_d(2000.0, 0.3);
+        c[0][4] += 37.0;
+        c[5][1] -= 21.0;
+        c
+    }
+
+    fn lane_btcb_matches_scalar<const D: usize>() {
+        let (b, start) = btcb_inputs::<D>();
+        for (c, symmetric) in [(isotropic_d(2000.0, 0.3), true), (nonsymmetric_c(), false)] {
+            let mut scalar = start;
+            let mut lanes = start;
+            add_btcb_scalar(&mut scalar, &b, &c, 0.37, symmetric);
+            add_btcb_lanes(&mut lanes, &b, &c, 0.37, symmetric);
+            assert_eq!(lanes, scalar);
+        }
     }
 
     #[test]
@@ -266,6 +330,42 @@ mod tests {
         lane_btcb_matches_scalar::<30>();
         lane_btcb_matches_scalar::<39>();
         lane_btcb_matches_scalar::<45>();
+    }
+
+    fn btcb_matches_triple_product<const D: usize>() {
+        let (b, start) = btcb_inputs::<D>();
+        for (c, symmetric) in [(isotropic_d(2000.0, 0.3), true), (nonsymmetric_c(), false)] {
+            let mut expected = start;
+            for (row, expected) in expected.iter_mut().enumerate() {
+                for (column, expected) in expected.iter_mut().enumerate() {
+                    let mut value = 0.0;
+                    for i in 0..6 {
+                        for j in 0..6 {
+                            value += b[i][row] * c[i][j] * b[j][column];
+                        }
+                    }
+                    *expected += 0.37 * value;
+                }
+            }
+            let scale = expected
+                .iter()
+                .flatten()
+                .fold(0.0_f64, |m, v| m.max(v.abs()));
+            for add in [add_btcb_scalar::<D>, add_btcb_lanes::<D>] {
+                let mut actual = start;
+                add(&mut actual, &b, &c, 0.37, symmetric);
+                for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten()) {
+                    assert!((actual - expected).abs() <= 1e-12 * scale);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn btcb_matches_the_triple_product() {
+        btcb_matches_triple_product::<30>();
+        btcb_matches_triple_product::<39>();
+        btcb_matches_triple_product::<45>();
     }
 
     const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];

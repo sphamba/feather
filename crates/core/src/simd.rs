@@ -5,7 +5,6 @@
 const WASM_SIMD: bool = cfg!(all(target_arch = "wasm32", target_feature = "simd128"));
 pub(crate) const KERNEL: bool = WASM_SIMD && cfg!(feature = "simd-kernel");
 pub(crate) const SPMV: bool = WASM_SIMD && cfg!(feature = "simd-spmv");
-pub(crate) const VEC: bool = WASM_SIMD && cfg!(feature = "simd-vec");
 
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 mod lanes {
@@ -121,48 +120,5 @@ impl F64x2 {
     pub(crate) fn sum(self) -> f64 {
         let [a, b] = self.lanes();
         a + b
-    }
-}
-
-/// Dot product with four partial sums in two vectors. The order of the sum is not the
-/// order of the scalar loop.
-pub(crate) fn dot(x: &[f64], y: &[f64]) -> f64 {
-    assert_eq!(x.len(), y.len());
-    let (x_pairs, x_rest) = x.as_chunks::<2>();
-    let (y_pairs, y_rest) = y.as_chunks::<2>();
-    let (x_quads, x_pair) = x_pairs.as_chunks::<2>();
-    let (y_quads, y_pair) = y_pairs.as_chunks::<2>();
-    let mut even = F64x2::splat(0.0);
-    let mut odd = F64x2::splat(0.0);
-    for ([x0, x1], [y0, y1]) in x_quads.iter().zip(y_quads) {
-        even = even + F64x2::load(x0) * F64x2::load(y0);
-        odd = odd + F64x2::load(x1) * F64x2::load(y1);
-    }
-    for (x, y) in x_pair.iter().zip(y_pair) {
-        even = even + F64x2::load(x) * F64x2::load(y);
-    }
-    (even + odd).sum() + x_rest.iter().zip(y_rest).map(|(x, y)| x * y).sum::<f64>()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lane_dot_matches_scalar_dot() {
-        for len in [0, 1, 2, 3, 5, 8, 4099] {
-            let x: Vec<f64> = (0..len)
-                .map(|i| ((7 * i % 13) as f64 - 6.0) / 3.0)
-                .collect();
-            let y: Vec<f64> = (0..len)
-                .map(|i| ((5 * i % 11) as f64 - 5.0) / 7.0)
-                .collect();
-            let scalar: f64 = x.iter().zip(&y).map(|(x, y)| x * y).sum();
-            let scale: f64 = x.iter().zip(&y).map(|(x, y)| (x * y).abs()).sum();
-            assert!(
-                (dot(&x, &y) - scalar).abs() <= 1e-14 * scale,
-                "length {len}"
-            );
-        }
     }
 }

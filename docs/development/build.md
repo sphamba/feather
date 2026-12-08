@@ -18,22 +18,26 @@ The two packages and the reasons for them are in [platform](../architecture/plat
 
 The two packages use the Wasm `simd128` target feature. `.cargo/config.toml` sets it for `pkg`. `scripts/build-threads.sh` sets it in `RUSTFLAGS` for `pkg-threads`, because `RUSTFLAGS` replaces the flags of the configuration file. With this flag, the compiler makes vector code from simple loops. A browser without Wasm SIMD cannot load the packages.
 
-Hand-written `f64x2` code is behind Cargo features of `crates/core`. Each feature is off by default.
+Hand-written `f64x2` code is behind Cargo features of `crates/core`. The two features are on by default.
 
-| Feature       | Code                                                                                    | Results                  |
-| ------------- | --------------------------------------------------------------------------------------- | ------------------------ |
-| `simd-kernel` | `B^T C B` product of the element stiffness and of the nonlinear tangent (`add_btcb`)    | Identical to scalar code |
-| `simd-spmv`   | Row product of the BSR 3×3 matrix-vector product                                        | Rounding differences     |
-| `simd-vec`    | Dot product and the two dot products of the PCG step (all dots of the solvers use them) | Rounding differences     |
+| Feature       | Code                                                                                 | Results                  |
+| ------------- | ------------------------------------------------------------------------------------ | ------------------------ |
+| `simd-kernel` | `B^T C B` product of the element stiffness and of the nonlinear tangent (`add_btcb`) | Identical to scalar code |
+| `simd-spmv`   | Row product of the BSR 3×3 matrix-vector product                                     | Rounding differences     |
 
 A feature changes the code only on `wasm32` with `simd128`. On other targets, the scalar code runs. The lane code (`crates/core/src/simd.rs`) has a scalar pair version for other targets, so the native tests compare the lane code with the scalar code.
 
-To build with features:
+To build without the hand-written code, use `--no-default-features`:
 
 ```sh
-wasm-pack build crates/core --target web --no-pack -- --features simd-kernel,simd-vec
-FEATURES=simd-kernel,simd-vec pnpm wasm:threads
+wasm-pack build crates/core --target web --no-pack -- --no-default-features
 ```
+
+`add_btcb` calculates `B^T (C B)`. When `C` is symmetric, it calculates only the upper triangle of the result and adds it to the two triangles. The tangent of the multiplicative plasticity is not symmetric, so this tangent uses the full product.
+
+## Wasm optimization
+
+`crates/core/Cargo.toml` gives the `wasm-opt` flags of the release build (`[package.metadata.wasm-pack.profile.release]`). By default, `wasm-opt -O` inlines each function that has one caller, at all sizes. Then the element kernels go into the async solve function. The solve function runs one time, and V8 does not replace a running Wasm function with optimized code. Thus the kernels stay in the baseline tier. In the scalar build, the nonlinear assembly is then 1.6 times slower, and with the lane code up to 1.1 times slower. `--one-caller-inline-max-function-size 1000` prevents this inlining of large functions.
 
 ## Outputs
 

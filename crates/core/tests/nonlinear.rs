@@ -813,8 +813,8 @@ fn ls_6_legacy_displacements_match_fixed_bitwise_fingerprints() {
         tip_displacement(&mesh, &linear, 2),
         tip_displacement(&mesh, &nonlinear.contact.displacement, 2),
     );
-    assert_eq!(linear_hash, 0x2aaa383b5a69bfed);
-    assert_eq!(nonlinear_hash, 0x4d7a8e6eb87c97fd);
+    assert_eq!(linear_hash, 0x3a4f56d9a0e79029);
+    assert_eq!(nonlinear_hash, 0xca85029952223647);
 }
 
 #[cfg(feature = "threads")]

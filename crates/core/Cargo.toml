@@ -9,11 +9,17 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
+default = ["simd-kernel", "simd-spmv"]
 threads = ["dep:rayon", "dep:wasm-bindgen-rayon"]
 simd-kernel = []
 simd-spmv = []
-simd-vec = []
 gpu = ["dep:wgpu", "dep:bytemuck", "dep:wasm-bindgen-futures"]
+
+# By default, `wasm-opt` inlines each function that has one caller, at all sizes. Then the element
+# kernels go into the async solve. The solve runs one time, and V8 does not replace a running Wasm
+# function with optimized code. Thus the kernels stay in the baseline tier.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O", "--one-caller-inline-max-function-size", "1000"]
 
 [dependencies]
 rayon = { version = "1.12", optional = true }
