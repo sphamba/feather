@@ -1,10 +1,12 @@
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::shape::{tri6_derivatives, tri6_values};
 use crate::fem::supports::{
-    Supports, constraints, contact_slots, contact_values, nodal_constraints, nodal_contact_values,
-    project_constraints, resolve, rigid_body_held, support_data,
+    SupportData, Supports, contact_data, contact_slots, contact_values, nodal_contact_values,
+    project_constraints, resolve, rigid_body_held, selected_constraints, support_data,
 };
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot, unit};
@@ -26,12 +28,8 @@ pub struct ContactSolution {
     pub pairs: Vec<ContactPair>,
 }
 
-fn active_supports(supports: &Supports, face_ids: &[u32], active: &[bool]) -> (Supports, Vec<u32>) {
-    let mut current = supports.clone();
-    current
-        .rests_on_faces
-        .extend(supports.lift_faces.iter().copied());
-    let active_face_ids = face_ids
+fn active_face_ids(supports: &Supports, face_ids: &[u32], active: &[bool]) -> Vec<u32> {
+    face_ids
         .iter()
         .zip(active)
         .map(|(&id, &active)| {
@@ -41,8 +39,7 @@ fn active_supports(supports: &Supports, face_ids: &[u32], active: &[bool]) -> (S
                 u32::MAX
             }
         })
-        .collect();
-    (current, active_face_ids)
+        .collect()
 }
 
 /// A node of one side of a "Contact" and the nearest point of a face of the other side. The gap is
@@ -248,7 +245,11 @@ pub(crate) struct ActiveSet {
     history: Vec<Vec<bool>>,
     nodal_active: Option<Vec<Vec<bool>>>,
     pairs: Vec<ContactPair>,
+    data: RefCell<Vec<CachedData>>,
 }
+
+/// A result of [`contact_data`] with its face ids and deformed positions.
+type CachedData = (Vec<u32>, Vec<Point>, Rc<SupportData>);
 
 impl ActiveSet {
     pub(crate) fn new(face_ids: &[u32], supports: &Supports) -> Self {
@@ -265,7 +266,36 @@ impl ActiveSet {
             active,
             nodal_active: None,
             pairs,
+            data: RefCell::default(),
         }
+    }
+
+    /// [`contact_data`] of `face_ids`. Only the deformed positions of `supports` and the face ids
+    /// change during the life of the set. A contact step uses the same data many times.
+    fn data(
+        &self,
+        nodes: &[Point],
+        faces: &[[u32; 6]],
+        face_ids: &[u32],
+        locks: &[Lock],
+        geometry: Option<&Geometry>,
+        supports: &Supports,
+    ) -> Rc<SupportData> {
+        let mut cache = self.data.borrow_mut();
+        if let Some((_, _, data)) = cache
+            .iter()
+            .find(|(ids, deformed, _)| ids[..] == *face_ids && *deformed == supports.deformed)
+        {
+            return data.clone();
+        }
+        let data = Rc::new(contact_data(
+            nodes, faces, face_ids, locks, geometry, supports,
+        ));
+        if cache.len() == 2 {
+            cache.remove(0);
+        }
+        cache.push((face_ids.to_vec(), supports.deformed.clone(), data.clone()));
+        data
     }
 
     fn face_states(
@@ -300,20 +330,12 @@ impl ActiveSet {
         geometry: Option<&Geometry>,
         supports: &Supports,
     ) -> Vec<Vec<Point>> {
-        if let Some(nodal_active) = &self.nodal_active {
-            nodal_constraints(
-                nodes,
-                faces,
-                face_ids,
-                locks,
-                geometry,
-                supports,
-                nodal_active,
-            )
-        } else {
-            let (current, active_face_ids) = active_supports(supports, face_ids, &self.active);
-            constraints(nodes, faces, &active_face_ids, locks, geometry, &current)
-        }
+        let ids = match &self.nodal_active {
+            Some(_) => face_ids.to_vec(),
+            None => active_face_ids(supports, face_ids, &self.active),
+        };
+        let data = self.data(nodes, faces, &ids, locks, geometry, supports);
+        selected_constraints(nodes, supports, &data, self.nodal_active.as_deref())
     }
 
     /// The "Contact" pairs on the current positions, with their state.
@@ -381,17 +403,9 @@ impl ActiveSet {
     ) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
         let walls = contact_slots(supports).len();
         let slots = walls + 2 * supports.contacts.len();
-        let (mut gaps, mut forces) = nodal_contact_values(
-            nodes,
-            faces,
-            face_ids,
-            locks,
-            geometry,
-            supports,
-            displacement,
-            reaction,
-            active,
-        );
+        let data = self.data(nodes, faces, face_ids, locks, geometry, supports);
+        let (mut gaps, mut forces) =
+            nodal_contact_values(nodes, supports, &data, displacement, reaction, active);
         for (gaps, forces) in gaps.iter_mut().zip(&mut forces) {
             gaps.resize(slots, 0.0);
             forces.resize(slots, 0.0);
@@ -431,11 +445,13 @@ impl ActiveSet {
             pair.gap = pair.gap_at(nodes, displacement);
             pair.force = forces.get(&(pair.node, pair.side)).copied().unwrap_or(0.0);
         }
+        let data = self.data(nodes, faces, face_ids, locks, geometry, supports);
         let (gaps, forces) = contact_values(
             nodes,
             faces,
             face_ids,
             supports,
+            &data,
             displacement,
             &wall_reaction,
         );
@@ -533,8 +549,7 @@ impl ActiveSet {
                     pairs,
                 });
             }
-            let directions =
-                nodal_constraints(nodes, faces, face_ids, locks, geometry, supports, &next);
+            let directions = selected_constraints(nodes, supports, &data, Some(&next));
             if !rigid_body_held(nodes, &directions) {
                 return Err("The part lifts off. Add a support or change the loads.".to_string());
             }
@@ -609,8 +624,9 @@ impl ActiveSet {
             self.nodal_active = Some(nodes_active);
             return Ok(ActiveSetUpdate::Continue { changed });
         }
-        let (following, active_face_ids) = active_supports(supports, face_ids, &next);
-        let directions = constraints(nodes, faces, &active_face_ids, locks, geometry, &following);
+        let ids = active_face_ids(supports, face_ids, &next);
+        let data = self.data(nodes, faces, &ids, locks, geometry, supports);
+        let directions = selected_constraints(nodes, supports, &data, None);
         if !rigid_body_held(nodes, &directions) {
             return Err("The part lifts off. Add a support or change the loads.".to_string());
         }

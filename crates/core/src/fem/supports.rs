@@ -192,6 +192,9 @@ const TRI6_NATURAL: [[f64; 2]; 6] = [
     [0.0, 0.5],
 ];
 
+/// The fixed nodes, the rest face ids and the normals of each node on each rest face.
+pub(crate) type SupportData = (Vec<bool>, Vec<u32>, Vec<Vec<Vec<Point>>>);
+
 pub(crate) fn support_data(
     nodes: &[Point],
     faces: &[[u32; 6]],
@@ -199,7 +202,7 @@ pub(crate) fn support_data(
     locks: &[Lock],
     geometry: Option<&Geometry>,
     supports: &Supports,
-) -> (Vec<bool>, Vec<u32>, Vec<Vec<Vec<Point>>>) {
+) -> SupportData {
     let mut fixed = vec![false; nodes.len()];
     for (face, &id) in faces.iter().zip(face_ids) {
         if supports.fixed_faces.contains(&id) {
@@ -356,17 +359,31 @@ pub(crate) fn support_data(
     (fixed, rest_faces, normals)
 }
 
-fn selected_constraints(
+/// [`support_data`] with the lift faces also as rest faces. The slots are the ones of
+/// [`contact_slots`].
+pub(crate) fn contact_data(
     nodes: &[Point],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
     supports: &Supports,
+) -> SupportData {
+    let mut current = supports.clone();
+    current
+        .rests_on_faces
+        .extend(supports.lift_faces.iter().copied());
+    support_data(nodes, faces, face_ids, locks, geometry, &current)
+}
+
+/// The constraint directions of each node from `data`. With `active`, a lift slot holds a node
+/// only where `active` is set.
+pub(crate) fn selected_constraints(
+    nodes: &[Point],
+    supports: &Supports,
+    (fixed, rest_faces, normals): &SupportData,
     active: Option<&[Vec<bool>]>,
 ) -> Vec<Vec<Point>> {
-    let (fixed, rest_faces, normals) =
-        support_data(nodes, faces, face_ids, locks, geometry, supports);
     let mut constraints = Vec::with_capacity(nodes.len());
     for node in 0..nodes.len() {
         if fixed[node] {
@@ -412,32 +429,8 @@ pub(crate) fn constraints(
     geometry: Option<&Geometry>,
     supports: &Supports,
 ) -> Vec<Vec<Point>> {
-    selected_constraints(nodes, faces, face_ids, locks, geometry, supports, None)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn nodal_constraints(
-    nodes: &[Point],
-    faces: &[[u32; 6]],
-    face_ids: &[u32],
-    locks: &[Lock],
-    geometry: Option<&Geometry>,
-    supports: &Supports,
-    active: &[Vec<bool>],
-) -> Vec<Vec<Point>> {
-    let mut current = supports.clone();
-    current
-        .rests_on_faces
-        .extend(supports.lift_faces.iter().copied());
-    selected_constraints(
-        nodes,
-        faces,
-        face_ids,
-        locks,
-        geometry,
-        &current,
-        Some(active),
-    )
+    let data = support_data(nodes, faces, face_ids, locks, geometry, supports);
+    selected_constraints(nodes, supports, &data, None)
 }
 
 pub(crate) fn project_constraints(constraints: &[Vec<Point>]) -> Vec<[[f64; 3]; 3]> {
@@ -478,22 +471,16 @@ pub fn projectors(
     ))
 }
 
+/// Gap and normal force of each lift face. `data` is the [`contact_data`] of the faces.
 pub(crate) fn contact_values(
     nodes: &[Point],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     supports: &Supports,
+    (_, slots, normals): &SupportData,
     displacement: &[f64],
     reaction: &[f64],
 ) -> (Vec<f64>, Vec<f64>) {
-    let lifting = Supports {
-        rests_on_faces: supports.lift_faces.clone(),
-        lift_faces: supports.lift_faces.clone(),
-        point_normals: supports.point_normals.clone(),
-        deformed: supports.deformed.clone(),
-        ..Supports::default()
-    };
-    let (_, lift_ids, normals) = support_data(nodes, faces, face_ids, &[], None, &lifting);
     let values: Vec<_> = (0..faces.len()).map(|_| OnceLock::new()).collect();
     for_chunks(faces.len(), 4096, |range| {
         for index in range {
@@ -501,7 +488,9 @@ pub(crate) fn contact_values(
             let id = face_ids[index];
             let mut gap = 0.0;
             let mut force = 0.0;
-            if let Ok(slot) = lift_ids.binary_search(&id) {
+            if supports.lift_faces.contains(&id)
+                && let Ok(slot) = slots.binary_search(&id)
+            {
                 let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
                 let derivatives = tri6_derivatives(1.0 / 3.0, 1.0 / 3.0);
                 let mut tangents = [[0.0; 3]; 2];
@@ -548,7 +537,8 @@ pub(crate) fn contact_values(
         .unzip()
 }
 
-/// Ids of the slots of [`nodal_contact_values`] and of the active state of [`nodal_constraints`].
+/// Ids of the slots of [`nodal_contact_values`] and of the active state of
+/// [`selected_constraints`].
 pub(crate) fn contact_slots(supports: &Supports) -> Vec<u32> {
     let mut ids = supports.rests_on_faces.clone();
     ids.extend(&supports.lift_faces);
@@ -596,24 +586,14 @@ fn multipliers(normals: &[Point], reaction: Point) -> Vec<f64> {
 /// Gap and normal force of each node on each slot of [`contact_slots`]. The gap is for the lift
 /// slots only. The forces are on the slots that hold the node: the "Resting" slots and the lift
 /// slots that `active` sets.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn nodal_contact_values(
     nodes: &[Point],
-    faces: &[[u32; 6]],
-    face_ids: &[u32],
-    locks: &[Lock],
-    geometry: Option<&Geometry>,
     supports: &Supports,
+    (fixed, rest_faces, normals): &SupportData,
     displacement: &[f64],
     reaction: &[f64],
     active: &[Vec<bool>],
 ) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
-    let mut current = supports.clone();
-    current
-        .rests_on_faces
-        .extend(supports.lift_faces.iter().copied());
-    let (fixed, rest_faces, normals) =
-        support_data(nodes, faces, face_ids, locks, geometry, &current);
     let values: Vec<_> = (0..nodes.len()).map(|_| OnceLock::new()).collect();
     for_chunks(nodes.len(), 4096, |range| {
         for node in range {
@@ -827,15 +807,8 @@ mod tests {
             ..Supports::default()
         };
         let active = vec![vec![true]; nodes.len()];
-        let held = nodal_constraints(
-            &nodes,
-            &faces,
-            &[0, 0],
-            &[Lock::Free; 9],
-            None,
-            &lift,
-            &active,
-        );
+        let data = contact_data(&nodes, &faces, &[0, 0], &[Lock::Free; 9], None, &lift);
+        let held = selected_constraints(&nodes, &lift, &data, Some(&active));
         assert_eq!(held[0].len(), 1);
     }
 
@@ -882,12 +855,14 @@ mod tests {
             ..Supports::default()
         };
         let directions = constraints(&nodes, &faces, &face_ids, &[], None, &supports);
+        let data = contact_data(&nodes, &faces, &face_ids, &[], None, &supports);
         let run = || {
             let contact = contact_values(
                 &nodes,
                 &faces,
                 &face_ids,
                 &supports,
+                &data,
                 &displacement,
                 &reaction,
             );
