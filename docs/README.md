@@ -26,14 +26,14 @@
 - [viewer](architecture/viewer.md): impostors, labels, print layers, print bed
 - [app](architecture/app.md): steps, store, study files, code structure
 - [platform](architecture/platform.md): worker, threads, WebAssembly, service worker
-- [gpu](architecture/gpu.md): GPU element tangents, variants, GPU tests
+- [gpu](architecture/gpu.md): GPU element tangents and linear solves, variants, fallbacks, app rule
 
 ### Development
 
 - [setup](development/setup.md): tools, first run, layout, hooks
-- [build](development/build.md): scripts, outputs, deployment
+- [build](development/build.md): scripts, features, SIMD, Wasm sizes, outputs, deployment
 - [tests](development/tests.md): test commands and CI
-- [benchmarks](development/benchmarks.md): the parallel performance numbers
+- [benchmarks](development/benchmarks.md): bench harness, thread speed-up, GPU break-even points
 - [validation](development/validation.md): the validation cases and the report
 
 ### Design

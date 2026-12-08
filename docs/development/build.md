@@ -4,15 +4,43 @@
 
 The scripts are in `package.json`.
 
-| Command             | Function                                                                          |
-| ------------------- | --------------------------------------------------------------------------------- |
-| `pnpm wasm`         | Build the single-thread package `crates/core/pkg`                                 |
-| `pnpm wasm:threads` | Build the threaded package `crates/core/pkg-threads` (`scripts/build-threads.sh`) |
-| `pnpm dev`          | Build the two packages, then start the development server                         |
-| `pnpm build`        | Build the two packages, do the type check, then build to `dist/`                  |
-| `pnpm preview`      | Serve `dist/`                                                                     |
+| Command             | Function                                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `pnpm wasm`         | Build the single-thread package `crates/core/pkg` with the `gpu` feature                                          |
+| `pnpm wasm:threads` | Build the threaded package `crates/core/pkg-threads` with the features `threads,gpu` (`scripts/build-threads.sh`) |
+| `pnpm dev`          | Build the two packages, then start the development server                                                         |
+| `pnpm build`        | Build the two packages, do the type check, then build to `dist/`                                                  |
+| `pnpm preview`      | Serve `dist/`                                                                                                     |
 
-The two packages and the reasons for them are in [platform](../architecture/platform.md#webassembly-packages). The two scripts build with the `gpu` feature. `scripts/build-threads.sh` gives the `FEATURES` variable to Cargo, for example `FEATURES=gpu`. Refer to [gpu](../architecture/gpu.md#build).
+The two packages and the reasons for them are in [platform](../architecture/platform.md#webassembly-packages). `scripts/build-threads.sh` adds the `FEATURES` variable to the feature `threads`, for example `FEATURES=gpu`. Refer to [gpu](../architecture/gpu.md#build).
+
+## Features
+
+The Cargo features of `crates/core`:
+
+| Feature       | Default | Function                                                                                                                     |
+| ------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `simd-kernel` | on      | Hand-written `f64x2` code of the element kernels. Refer to [SIMD](#simd)                                                     |
+| `simd-spmv`   | on      | Hand-written `f64x2` code of the BSR matrix-vector product. Refer to [SIMD](#simd)                                           |
+| `threads`     | off     | Rayon thread pool (`wasm-bindgen-rayon` in the browser). `pkg-threads` and the native multi-thread tests use it              |
+| `gpu`         | off     | wgpu device, GPU element tangents and GPU linear solves. The two app packages use it. Refer to [gpu](../architecture/gpu.md) |
+
+The native checks use the same features:
+
+```sh
+cargo clippy --all-targets --features threads,gpu -- -D warnings
+cargo clippy -p feather-core --target wasm32-unknown-unknown --lib --features gpu -- -D warnings
+cargo test --release -p feather-core --features threads,gpu
+```
+
+## Sizes
+
+Size of `feather_core_bg.wasm` after `wasm-opt`:
+
+| Package       | With `gpu` | Without `gpu` |
+| ------------- | ---------- | ------------- |
+| `pkg`         | 2.73 MB    | 2.09 MB       |
+| `pkg-threads` | 3.42 MB    | 2.82 MB       |
 
 ## SIMD
 

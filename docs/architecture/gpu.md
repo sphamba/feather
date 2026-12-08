@@ -2,6 +2,8 @@
 
 The core can compute the element tangents of the nonlinear assembly and the V-cycle of the linear solves on the GPU with wgpu. The browser uses only WebGPU. The native tests use Vulkan, Metal or DX12. The Solve step has the option. Refer to [App](#app).
 
+The mesh, the internal force, the stress recovery and the contact search stay on the CPU. There is no WebGL2 path and no double-single emulation. If WebGPU is not available, the Solve step disables the option and the CPU solves. The break-even points are measured on a desktop PC only, not on phones.
+
 ## Build
 
 The Cargo feature `gpu` is off by default. It adds `wgpu`, `bytemuck` and `wasm-bindgen-futures`. `pnpm wasm` and `pnpm wasm:threads` build the app packages with the feature.
@@ -48,11 +50,11 @@ Data flow:
 
 In the `f32` variant, the CPU computes the internal force while the GPU computes the tangents. A large mesh uses more than one dispatch, so that no buffer is larger than the buffer binding limit of the device. The kernels use no subgroups and no f16.
 
-`par::phase` records the phases `gpu upload`, `gpu dispatch` and `gpu readback`, also in Wasm. `gpu readback` is the wall time until the mapped data is available, thus it includes the wait for the GPU. The three phases are in the `assembly` phase. The [benchmark harness](../development/benchmarks.md#gpu-tangent) has the option `--tangent`.
+`par::phase` records the phases `gpu upload`, `gpu dispatch` and `gpu readback`, also in Wasm. `gpu readback` is the wall time until the mapped data is available, thus it includes the wait for the GPU. The three phases are in the `assembly` phase. The [benchmark harness](../development/benchmarks.md#gpu-variants) has the option `--tangent`.
 
 ## V-cycle
 
-`gpu::select("mixed")` (solver `"mixed"` of `solveAsync`) selects the f32 V-cycle on the GPU for the linear solves of the calling thread. The benchmark harness has the option [`--solver`](../development/benchmarks.md#gpu-solver). All solves with a symmetric matrix use it: case E, the Newton corrections and the linear contact solves. GMRES (nonsymmetric matrix) stays on the CPU.
+`gpu::select("mixed")` (solver `"mixed"` of `solveAsync`) selects the f32 V-cycle on the GPU for the linear solves of the calling thread. The benchmark harness has the option [`--solver`](../development/benchmarks.md#gpu-variants). All solves with a symmetric matrix use it: case E, the Newton corrections and the linear contact solves. GMRES (nonsymmetric matrix) stays on the CPU.
 
 | Part                                   | Device                                             |
 | -------------------------------------- | -------------------------------------------------- |
@@ -97,11 +99,11 @@ A GPU failure is an error in the out-of-memory or validation error scope around 
 
 Each submit unmaps its readback buffers before the copy. A step that stops before its readback can leave a buffer mapped or with a pending map, and the next submit with this buffer is then a validation error.
 
-A native thread that opens the device must call `gpu::close()` before it ends. An open device in a thread-local can stop the exit of the process.
+A native thread that opens the device must call `gpu::close()` before it ends. An open device in a thread-local can stop the exit of the process. The NVIDIA driver can block for all time when one thread destroys its device while other threads of the same process use their devices. Thus the unit tests open the GPU with `gpu::test::open()`: the tests open one device at a time, and the drop of the returned value closes the GPU, also after a panic.
 
 ## App
 
-`src/gpu.ts` has the rule that selects the variants from the degrees of freedom (3 for each node), the physics of the case and the thread count. The rule selects the same solver as the core, and the minimum DOF count in `GPU_MIN_DOFS` depends on this solver. The values are the measured break-even points in Chrome.
+`src/gpu.ts` has the rule that selects the variants from the degrees of freedom (3 for each node), the physics of the case and the thread count. The rule selects the same solver as the core, and the minimum DOF count in `GPU_MIN_DOFS` depends on this solver. The values are the break-even points of the bench cases in headless Chrome. The data and the method to measure them again are in [benchmarks](../development/benchmarks.md#gpu-break-even).
 
 | Case                                                                                    | `tangent` | `solver` | Minimum DOFs, 2 or more threads | Minimum DOFs, 1 thread |
 | --------------------------------------------------------------------------------------- | --------- | -------- | ------------------------------- | ---------------------- |
@@ -119,7 +121,7 @@ The overrides of the Advanced section replace the rule for each part. A linear s
 | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `gpu_element_matrices_match_the_cpu_for_each_element_and_physics`             | Each element type, both variants, five physics options: large rotation elastic, neo-Hookean, small-strain plastic, Green-Lagrange plastic and multiplicative plastic. Relative difference to the f64 matrix below `1e-4` (`f32`) and `1e-5` (`mixed`). The internal force is equal |
 | `gpu_nonlinear_solve_matches_the_cpu_solve`                                   | Nonlinear solve of a TET10 bar with Green-Lagrange plasticity and with neo-Hookean material, both variants, also with the GPU V-cycle and the f32 solver. Newton iterations within 2 of the CPU, displacement within `1e-4`                                                        |
-| `gpu_fallbacks_give_the_cpu_values_and_the_report`                            | Failed readbacks (first, later, all), a small buffer limit, the buckling rule, a pressure load and a lost device. Displacement within `1e-4` of the CPU and the expected report. The test switches are in `gpu::test`                                                              |
+| `gpu_fallbacks_give_the_cpu_values_and_the_report`                            | Failed readbacks (first, later, all), a small buffer limit, the small-deformation rule, a pressure load and a lost device. Displacement within `1e-4` of the CPU and the expected report. The test switches are in `gpu::test`                                                     |
 | `gpu_linear_solve_runs_again_on_the_cpu_after_a_gpu_failure`                  | Linear solve with a failed readback. Same displacement as the CPU and the report `cpu`, `cpu`                                                                                                                                                                                      |
 | `gpu_contact_step_with_tied_nodes_uses_the_mixed_solver` (`tests/contact.rs`) | Large-rotation contact with tied nodes and the `f32` solver. Report `f32`, `mixed`, displacement within `1e-4` of the CPU                                                                                                                                                          |
 | `gpu_submit_after_a_submit_without_read_gives_the_cpu_matrix`                 | Element matrices after a submit without a read. Relative difference to the f64 matrix below `1e-4`                                                                                                                                                                                 |

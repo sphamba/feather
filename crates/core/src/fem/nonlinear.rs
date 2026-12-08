@@ -1337,7 +1337,7 @@ pub async fn solve_nonlinear_device(
             let reason = if follower {
                 Some(crate::gpu::FOLLOWER)
             } else if !large_rotation && !large_strain {
-                Some(crate::gpu::BUCKLING)
+                Some(crate::gpu::SMALL_DEFORMATION)
             } else {
                 None
             };

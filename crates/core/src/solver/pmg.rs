@@ -1011,10 +1011,9 @@ mod tests {
     #[cfg(feature = "gpu")]
     #[test]
     fn gpu_v_cycle_matches_the_cpu_v_cycle() {
-        if let Err(error) = pollster::block_on(crate::gpu::init()) {
-            eprintln!("Test skipped. There is no GPU adapter: {error}");
+        let Some(_gpu) = crate::gpu::test::open() else {
             return;
-        }
+        };
         let (nodes, tets) = one_tet();
         let mut projectors = [IDENTITY; 10];
         projectors[..3].fill([[0.0; 3]; 3]);

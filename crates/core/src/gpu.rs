@@ -104,6 +104,37 @@ thread_local! {
 #[cfg(test)]
 pub mod test {
     use std::cell::Cell;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    /// The GPU of one test. Its drop closes the GPU, also after a panic.
+    pub struct Device {
+        _serial: MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Device {
+        fn drop(&mut self) {
+            super::close();
+        }
+    }
+
+    /// Opens the GPU for one test, or gives `None` if there is no adapter. The tests open one
+    /// device at a time, because the NVIDIA driver can block when one thread destroys its device
+    /// while other threads use their devices.
+    pub fn open() -> Option<Device> {
+        let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        match pollster::block_on(super::init()) {
+            Ok(adapter) => {
+                eprintln!("GPU adapter: {adapter}");
+                Some(Device { _serial: serial })
+            }
+            Err(error) => {
+                eprintln!("Test skipped. There is no GPU adapter: {error}");
+                None
+            }
+        }
+    }
 
     thread_local! {
         pub(super) static LIMIT: Cell<u64> = const { Cell::new(u64::MAX) };
@@ -150,14 +181,14 @@ pub const NO_GPU: &str = "The GPU is not available, so the CPU solved the model.
 pub const TANGENT_FAILED: &str =
     "The GPU could not calculate the element tangents of this mesh, so the CPU calculated them.";
 pub const SYSTEM_FAILED: &str =
-    "The GPU could not hold the f32 solver of this mesh, so the mixed solver solved the model.";
+    "The GPU f32 linear solve could not start for this mesh, so the app used GPU mixed.";
 pub const FOLLOWER: &str =
-    "Pressure and moment loads with large deformation need the mixed solver.";
-pub const BUCKLING: &str =
-    "The buckling check needs the matrix of this solution, so the mixed solver solved the model.";
-pub const TIED: &str = "A contact step with tied nodes needs the mixed solver.";
+    "Pressure and moment loads with large deformation need GPU mixed for the linear solve.";
+pub const SMALL_DEFORMATION: &str =
+    "Plasticity without large deformation needs GPU mixed for the linear solve.";
+pub const TIED: &str = "Contact between faces of the part needs GPU mixed for the linear solve.";
 pub const RETRY_MIXED: &str =
-    "The f32 solver on the GPU failed, so the mixed solver solved the step again.";
+    "The GPU f32 linear solve failed, so GPU mixed solved the step again.";
 pub const RETRY_CPU: &str = "The GPU failed, so the CPU solved the step again.";
 
 /// Sets the solver variant of the calling thread: "cpu", "mixed" or "f32".

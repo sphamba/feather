@@ -25,19 +25,6 @@ const PHYSICS: [(&str, [bool; 3]); 5] = [
     ("multiplicative plastic", [false, true, true]),
 ];
 
-fn gpu() -> bool {
-    match pollster::block_on(crate::gpu::init()) {
-        Ok(adapter) => {
-            eprintln!("GPU adapter: {adapter}");
-            true
-        }
-        Err(error) => {
-            eprintln!("Test skipped. There is no GPU adapter: {error}");
-            false
-        }
-    }
-}
-
 #[derive(Default)]
 struct Mesh {
     nodes: Vec<Point>,
@@ -228,9 +215,9 @@ fn relative_difference(actual: &BsrMatrix, expected: &BsrMatrix) -> f64 {
 
 #[test]
 fn gpu_element_matrices_match_the_cpu_for_each_element_and_physics() {
-    if !gpu() {
+    let Some(_gpu) = crate::gpu::test::open() else {
         return;
-    }
+    };
     for kind in 0..3 {
         let mesh = single(kind);
         let displacement = deformed(&mesh.nodes, 1.0);
@@ -266,9 +253,9 @@ fn gpu_element_matrices_match_the_cpu_for_each_element_and_physics() {
 
 #[test]
 fn gpu_submit_after_a_submit_without_read_gives_the_cpu_matrix() {
-    if !gpu() {
+    let Some(_gpu) = crate::gpu::test::open() else {
         return;
-    }
+    };
     let mesh = single(0);
     let displacement = deformed(&mesh.nodes, 1.0);
     let (_, physics) = PHYSICS[0];
@@ -407,9 +394,9 @@ fn displacement_difference(actual: &NonlinearSolution, expected: &NonlinearSolut
 
 #[test]
 fn gpu_nonlinear_solve_matches_the_cpu_solve() {
-    if !gpu() {
+    let Some(_gpu) = crate::gpu::test::open() else {
         return;
-    }
+    };
     let bar = bar_case();
     for (name, physics) in [PHYSICS[3], PHYSICS[1]] {
         let cpu = bar.solve(physics, &[], TangentDevice::Cpu);
@@ -439,9 +426,9 @@ fn gpu_nonlinear_solve_matches_the_cpu_solve() {
 #[test]
 fn gpu_fallbacks_give_the_cpu_values_and_the_report() {
     use crate::gpu::{self, Report, test};
-    if !gpu() {
+    let Some(_gpu) = crate::gpu::test::open() else {
         return;
-    }
+    };
     let bar = bar_case();
     let pressure = [Load::Pressure {
         faces: Vec::new(),
@@ -487,7 +474,7 @@ fn gpu_fallbacks_give_the_cpu_values_and_the_report() {
             2,
             &[],
             || {},
-            report("f32", "mixed", gpu::BUCKLING),
+            report("f32", "mixed", gpu::SMALL_DEFORMATION),
         ),
         (
             "pressure load",
@@ -522,15 +509,14 @@ fn gpu_fallbacks_give_the_cpu_values_and_the_report() {
         assert_eq!(gpu::report(), expected, "{name}");
         assert!(difference < 1e-4, "{name}: {difference:e}");
     }
-    gpu::close();
 }
 
 #[test]
 fn gpu_linear_solve_runs_again_on_the_cpu_after_a_gpu_failure() {
     use crate::gpu::{self, Report, test};
-    if !gpu() {
+    let Some(_gpu) = crate::gpu::test::open() else {
         return;
-    }
+    };
     let bar = bar_case();
     let mesh = &bar.mesh;
     let matrix = || {
