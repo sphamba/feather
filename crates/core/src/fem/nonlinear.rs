@@ -1858,7 +1858,15 @@ pub async fn solve_nonlinear_device(
                                                 &mut correction_progress,
                                             )
                                             .await
-                                            .map_err(crate::gpu::fail),
+                                            .map_err(|error| {
+                                                // An indefinite matrix also stops the CPU PCG.
+                                                // The load step cut handles it, not a retry.
+                                                if error == crate::solver::pcg::MOVEMENT_ERROR {
+                                                    error
+                                                } else {
+                                                    crate::gpu::fail(error)
+                                                }
+                                            }),
                                     ),
                                     _ => None,
                                 };

@@ -25,7 +25,7 @@ export interface GpuCase {
 /** The measured break-even points in Chrome, for each solver and for 1 or more threads. */
 export const GPU_MIN_DOFS = {
   f32: { one: 3_500, many: 5_000 },
-  mixed: { one: 10_000, many: 12_000 },
+  mixed: { one: 10_000, many: 20_000 },
 }
 
 const CPU_PLAN: GpuPlan = { tangent: 'cpu', solver: 'cpu' }

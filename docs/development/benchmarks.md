@@ -241,4 +241,4 @@ The minimum DOF counts of the app rule (`GPU_MIN_DOFS` in `src/gpu.ts`, refer to
 | Nonlinear with contact (PLC)              | `f32`/`f32`                  | 4 983               | 4 600               | not measured          | as nonlinear       |
 | Nonlinear with contact and couplings      | `f32`/`mixed`                | 19 230              | 13 000              | not measured          | as linear          |
 
-The rule uses the `f32` solver from 5 000 DOF (3 500 DOF with 1 thread), and the `mixed` solver from 12 000 DOF (10 000 DOF with 1 thread). To measure the break-even again, run each case at 3.5k, 5k, 20k, 50k and 100k with `cpu`/`cpu` and with the variant of the rule, at 1 and 8 threads.
+The rule uses the `f32` solver from 5 000 DOF (3 500 DOF with 1 thread), and the `mixed` solver from 20 000 DOF (10 000 DOF with 1 thread). With 8 threads, the `mixed` solver gives only 1.00 (E) and 1.13 (P) of the `cpu` speed at 19 230 DOF in the final runs, thus the rule uses 20 000 DOF and not the estimate. To measure the break-even again, run each case at 3.5k, 5k, 20k, 50k and 100k with `cpu`/`cpu` and with the variant of the rule, at 1 and 8 threads.
