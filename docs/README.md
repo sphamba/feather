@@ -34,6 +34,7 @@
 - [build](development/build.md): scripts, features, SIMD, Wasm sizes, outputs, deployment
 - [tests](development/tests.md): test commands and CI
 - [benchmarks](development/benchmarks.md): bench harness, thread speed-up, GPU break-even points
+- [performance](development/performance.md): speed with SIMD and with the GPU for each case and size
 - [validation](development/validation.md): the validation cases and the report
 
 ### Design

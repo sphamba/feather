@@ -104,6 +104,8 @@ The total at 8 threads is 3.4 times shorter than the baseline.
 
 One harness does the native runs and the browser runs. `feather_core::bench::run` (`crates/core/src/bench.rs`) meshes `assets/cylinder.stl` and solves one case at one size. It returns one JSON record. The native runner and the browser runner use the same function, so the cases are the same.
 
+The results of this harness for the SIMD and GPU code are in [Performance](performance.md).
+
 ### Cases and sizes
 
 The material, the fixed face 0 and the force of 6 000 N on face 1 are the same as in [Thread case](#thread-case). The load gives plastic flow in P and PL at all sizes, and PLC has an active contact set. The wall is 1.2 mm and the infill is 20 %.
