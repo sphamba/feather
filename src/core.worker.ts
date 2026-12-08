@@ -58,7 +58,7 @@ type Request = (
 type SolveOutput = {
   takePart(): Part | undefined
   takeSolution(): Solution
-  gpuReport?(): string
+  gpuReport(): string
   free(): void
 }
 
@@ -224,10 +224,9 @@ async function handle(request: Request) {
         const returned = output.takePart()
         if (currentPart) returned?.free()
         else currentPart = returned
-        const solution = toSolution(output.takeSolution())
-        const fallback = output.gpuReport && JSON.parse(output.gpuReport()).fallback
-        if (fallback) solution.warnings = [...solution.warnings, fallback]
-        return { solution }
+        return {
+          solution: { ...toSolution(output.takeSolution()), gpu: JSON.parse(output.gpuReport()) },
+        }
       } finally {
         output.free()
       }

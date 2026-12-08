@@ -102,6 +102,7 @@ const core = vi.hoisted(() => ({
 vi.mock('@/dialog', () => ({ askConfirm: core.askConfirm }))
 
 vi.mock('@/core', () => ({
+  coreCount: () => 1,
   createCore: () => ({
     loadStl: core.loadStl,
     meshPart: core.meshPart,
@@ -3022,12 +3023,18 @@ it('solves with the GPU plan and on the CPU when the GPU does not start', async 
   Object.assign(p.gpu, { enabled: true, error: '', tangent: 'f32', solver: 'mixed' })
   p.plasticity = true
 
+  core.solvePart.mockResolvedValueOnce({
+    ...solution(),
+    gpu: { tangent: 'f32', solver: 'mixed', fallback: 'Reason.' },
+  })
   await p.runSolve()
   expect(core.initGpu).toHaveBeenCalledOnce()
   expect(core.solvePart.mock.calls[0]![0]).toMatchObject({ tangent: 'f32', solver: 'mixed' })
+  expect(p.solve.gpu).toEqual({ tangent: 'f32', solver: 'mixed', fallback: 'Reason.' })
 
   core.initGpu.mockRejectedValue(new Error('Device lost.'))
   await p.runSolve()
   expect(core.solvePart.mock.calls[1]![0].tangent).toBeUndefined()
+  expect(p.solve.gpu).toBeNull()
   expect(p.gpu.error).toBe('The GPU did not start (Device lost).')
 })

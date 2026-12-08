@@ -211,8 +211,22 @@ it('turns the GPU on, stores it and tells what runs on the GPU', async () => {
   p.plasticity = true
   await nextTick()
   expect(help()).toBe(
-    'The element tangents and the linear solve run on the GPU in single precision. The residual stays on the CPU in double precision.',
+    'The element tangents and the multigrid preconditioner run on the GPU in single precision. The residual and the outer iterations of the linear solve stay on the CPU in double precision.',
   )
+})
+
+it('shows the GPU variants of the last solve and the fallback', async () => {
+  const { p, host } = mountSolveStep()
+  p.solve.gpu = { tangent: 'f32', solver: 'mixed', fallback: null }
+  await nextTick()
+  expect(host.querySelector('[role="status"]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+    'Last solve: element tangent GPU f32, linear solve GPU mixed.',
+  )
+  expect(host.querySelector('[aria-label="GPU warnings"]')).toBeNull()
+
+  p.solve.gpu = { tangent: 'cpu', solver: 'cpu', fallback: 'The GPU failed.' }
+  await nextTick()
+  expect(host.querySelector('[aria-label="GPU warnings"]')!.textContent).toBe('The GPU failed.')
 })
 
 it('disables the GPU with the reason when the GPU does not start', async () => {

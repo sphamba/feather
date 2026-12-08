@@ -46,7 +46,7 @@ const gpuHelp = computed(() =>
     : !gpuOn.value
       ? 'Runs parts of the solve on the graphics card.'
       : p.gpuCase
-        ? gpuText(p.gpu, p.gpuCase)
+        ? gpuText(p.gpu, { ...p.gpuCase, threads: isolated ? cores.value : 1 })
         : 'Generate the mesh to see what runs on the GPU.',
 )
 const tangents = { auto: 'Auto', cpu: 'CPU', f32: 'GPU f32', mixed: 'GPU mixed' }
@@ -218,6 +218,15 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
     <p id="gpu-help" class="help" aria-live="polite">
       {{ gpuStarting ? 'Starting the GPU…' : gpuHelp }}
     </p>
+    <template v-if="p.solve.gpu">
+      <p class="help" role="status">
+        Last solve: element tangent {{ tangents[p.solve.gpu.tangent] }}, linear solve
+        {{ solvers[p.solve.gpu.solver] }}.
+      </p>
+      <ul v-if="p.solve.gpu.fallback" class="warnings" aria-label="GPU warnings">
+        <li>{{ p.solve.gpu.fallback }}</li>
+      </ul>
+    </template>
     <details class="fold">
       <summary>Advanced</summary>
       <div class="overrides">

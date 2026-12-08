@@ -4,6 +4,9 @@ export interface GpuPlan {
   tangent: Tangent
   solver: Solver
 }
+export interface GpuReport extends GpuPlan {
+  fallback: string | null
+}
 export interface GpuSettings {
   enabled: boolean
   tangent: Tangent | 'auto'
@@ -13,15 +16,17 @@ export interface GpuCase {
   dofs: number
   largeDeformation: boolean
   plasticity: boolean
-  /** Resting or contact supports. */
-  contact: boolean
   /** Contact pairs, which tie the two sides. */
   couplings: boolean
   pressure: boolean
+  threads: number
 }
 
-/** Placeholder values until the measured break-even points are known. */
-export const GPU_MIN_DOFS = { linear: 50_000, nonlinear: 5_000, contact: 5_000 }
+/** The measured break-even points in Chrome, for each solver and for 1 or more threads. */
+export const GPU_MIN_DOFS = {
+  f32: { one: 3_500, many: 5_000 },
+  mixed: { one: 10_000, many: 12_000 },
+}
 
 const CPU_PLAN: GpuPlan = { tangent: 'cpu', solver: 'cpu' }
 
@@ -29,17 +34,16 @@ export const DEFAULT_GPU: GpuSettings = { enabled: false, tangent: 'auto', solve
 
 export const nonlinear = (c: GpuCase) => c.largeDeformation || c.plasticity
 
-export const minDofs = (c: GpuCase) =>
-  GPU_MIN_DOFS[!nonlinear(c) ? 'linear' : c.contact ? 'contact' : 'nonlinear']
+/** The core uses `mixed` for linear solves, small deformation, contact pairs and follower loads. */
+const ruleSolver = (c: GpuCase): 'f32' | 'mixed' =>
+  !c.largeDeformation || c.couplings || c.pressure ? 'mixed' : 'f32'
 
-/** The parts that the rule puts on the GPU. The core uses `mixed` for couplings and follower loads. */
+export const minDofs = (c: GpuCase) => GPU_MIN_DOFS[ruleSolver(c)][c.threads > 1 ? 'many' : 'one']
+
+/** The parts that the rule puts on the GPU. */
 export function gpuRule(c: GpuCase): GpuPlan {
   if (c.dofs < minDofs(c)) return CPU_PLAN
-  if (!nonlinear(c)) return { tangent: 'cpu', solver: 'mixed' }
-  return {
-    tangent: 'f32',
-    solver: c.couplings || (c.pressure && c.largeDeformation) ? 'mixed' : 'f32',
-  }
+  return { tangent: nonlinear(c) ? 'f32' : 'cpu', solver: ruleSolver(c) }
 }
 
 export function gpuPlan(settings: GpuSettings, c: GpuCase): GpuPlan {
@@ -47,7 +51,12 @@ export function gpuPlan(settings: GpuSettings, c: GpuCase): GpuPlan {
   const rule = gpuRule(c)
   return {
     tangent: !nonlinear(c) ? 'cpu' : settings.tangent === 'auto' ? rule.tangent : settings.tangent,
-    solver: settings.solver === 'auto' ? rule.solver : settings.solver,
+    solver:
+      settings.solver === 'auto'
+        ? rule.solver
+        : settings.solver === 'f32'
+          ? ruleSolver(c)
+          : settings.solver,
   }
 }
 

@@ -5,7 +5,7 @@ import {
   type StoredMesh,
   type StoredPart,
 } from './mesh'
-import type { Solver, Tangent } from './gpu'
+import type { GpuReport, Solver, Tangent } from './gpu'
 import { defaultCores } from './parallel'
 import { setStoredCores, storedCores } from './storage'
 
@@ -79,6 +79,8 @@ export interface SolutionData {
   warnings: string[]
   deformationGradients?: Float32Array
   coreDeformationGradients?: Float32Array
+  /** The GPU variants that ran, only for a solve with the GPU. */
+  gpu?: GpuReport
 }
 
 type MeshProgress = { stage: string; pass: number }

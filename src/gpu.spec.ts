@@ -2,43 +2,30 @@ import { expect, it } from 'vitest'
 import { DEFAULT_GPU, GPU_MIN_DOFS, gpuPlan, gpuRule, gpuText, type GpuCase } from './gpu'
 
 const linear: GpuCase = {
-  dofs: GPU_MIN_DOFS.linear,
+  dofs: GPU_MIN_DOFS.mixed.many,
   largeDeformation: false,
   plasticity: false,
-  contact: false,
   couplings: false,
   pressure: false,
+  threads: 8,
 }
-const large = { ...linear, dofs: GPU_MIN_DOFS.nonlinear, largeDeformation: true }
+const large = { ...linear, dofs: GPU_MIN_DOFS.f32.many, largeDeformation: true }
+const plastic = { ...linear, plasticity: true }
 const on = { ...DEFAULT_GPU, enabled: true }
 
 it.each([
-  ['a small linear case', { ...linear, dofs: GPU_MIN_DOFS.linear - 1 }, 'cpu', 'cpu'],
+  ['a small linear case', { ...linear, dofs: GPU_MIN_DOFS.mixed.many - 1 }, 'cpu', 'cpu'],
   ['a linear case', linear, 'cpu', 'mixed'],
-  ['a linear contact case', { ...linear, contact: true, couplings: true }, 'cpu', 'mixed'],
-  ['a small nonlinear case', { ...large, dofs: GPU_MIN_DOFS.nonlinear - 1 }, 'cpu', 'cpu'],
+  ['a linear case on 1 thread', { ...linear, dofs: 10_000, threads: 1 }, 'cpu', 'mixed'],
+  ['a linear contact case', { ...linear, couplings: true }, 'cpu', 'mixed'],
+  ['a small large deformation case', { ...large, dofs: 4_999 }, 'cpu', 'cpu'],
   ['a large deformation case', large, 'f32', 'f32'],
-  ['a plastic case', { ...large, largeDeformation: false, plasticity: true }, 'f32', 'f32'],
-  [
-    'a small nonlinear contact case',
-    { ...large, contact: true, dofs: GPU_MIN_DOFS.contact - 1 },
-    'cpu',
-    'cpu',
-  ],
-  ['a nonlinear case with resting supports', { ...large, contact: true }, 'f32', 'f32'],
-  [
-    'a nonlinear case with contact pairs',
-    { ...large, contact: true, couplings: true },
-    'f32',
-    'mixed',
-  ],
-  ['a pressure at large deformation', { ...large, pressure: true }, 'f32', 'mixed'],
-  [
-    'a pressure with small-strain plasticity',
-    { ...large, largeDeformation: false, plasticity: true, pressure: true },
-    'f32',
-    'f32',
-  ],
+  ['a large deformation case on 1 thread', { ...large, dofs: 3_500, threads: 1 }, 'f32', 'f32'],
+  ['a small plastic case', { ...plastic, dofs: 11_999 }, 'cpu', 'cpu'],
+  ['a plastic case', plastic, 'f32', 'mixed'],
+  ['a small case with contact pairs', { ...large, couplings: true }, 'cpu', 'cpu'],
+  ['a case with contact pairs', { ...large, couplings: true, dofs: 12_000 }, 'f32', 'mixed'],
+  ['a pressure at large deformation', { ...large, pressure: true, dofs: 12_000 }, 'f32', 'mixed'],
 ] as const)('maps %s to the tangent %s and the solver %s', (_, c, tangent, solver) => {
   expect(gpuRule(c)).toEqual({ tangent, solver })
 })
@@ -55,16 +42,17 @@ it('applies the overrides and keeps the linear tangent on the CPU', () => {
     tangent: 'cpu',
     solver: 'mixed',
   })
+  expect(gpuPlan({ ...settings, solver: 'f32' }, { ...large, pressure: true }).solver).toBe('mixed')
 })
 
 it('tells what runs on the GPU', () => {
   expect(gpuText(on, large)).toBe(
     'The element tangents and the linear solve run on the GPU in single precision. The residual stays on the CPU in double precision.',
   )
-  expect(gpuText(on, { ...large, pressure: true })).toBe(
+  expect(gpuText(on, { ...large, pressure: true, dofs: 12_000 })).toBe(
     'The element tangents and the multigrid preconditioner run on the GPU in single precision. The residual and the outer iterations of the linear solve stay on the CPU in double precision.',
   )
-  expect(gpuText({ ...on, tangent: 'mixed' }, { ...large, pressure: true })).toBe(
+  expect(gpuText({ ...on, tangent: 'mixed' }, { ...large, pressure: true, dofs: 12_000 })).toBe(
     'The element matrices and the multigrid preconditioner run on the GPU in single precision. The residual, the material tangent and the outer iterations of the linear solve stay on the CPU in double precision.',
   )
   expect(gpuText(on, linear)).toBe(

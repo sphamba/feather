@@ -101,17 +101,17 @@ A native thread that opens the device must call `gpu::close()` before it ends. A
 
 ## App
 
-`src/gpu.ts` has the rule that selects the variants from the degrees of freedom (3 for each node) and the physics of the case. The GPU is used only at or above the DOF count in `GPU_MIN_DOFS`.
+`src/gpu.ts` has the rule that selects the variants from the degrees of freedom (3 for each node), the physics of the case and the thread count. The rule selects the same solver as the core, and the minimum DOF count in `GPU_MIN_DOFS` depends on this solver. The values are the measured break-even points in Chrome.
 
-| Case                                                                           | Minimum DOFs | `tangent` | `solver` |
-| ------------------------------------------------------------------------------ | ------------ | --------- | -------- |
-| Linear                                                                         | 50 000       | `cpu`     | `mixed`  |
-| Nonlinear (large rotations, large strain or plasticity)                        | 5 000        | `f32`     | `f32`    |
-| Nonlinear with resting or contact supports                                     | 5 000        | `f32`     | `f32`    |
-| Nonlinear with contact pairs, or pressure with large rotations or large strain | 5 000        | `f32`     | `mixed`  |
-| Below the minimum                                                              |              | `cpu`     | `cpu`    |
+| Case                                                                                    | `tangent` | `solver` | Minimum DOFs, 2 or more threads | Minimum DOFs, 1 thread |
+| --------------------------------------------------------------------------------------- | --------- | -------- | ------------------------------- | ---------------------- |
+| Large rotations or large strain                                                         | `f32`     | `f32`    | 5 000                           | 3 500                  |
+| Large rotations or large strain with contact pairs or pressure                          | `f32`     | `mixed`  | 12 000                          | 10 000                 |
+| Plasticity without large rotations or large strain (the core needs the buckling matrix) | `f32`     | `mixed`  | 12 000                          | 10 000                 |
+| Linear                                                                                  | `cpu`     | `mixed`  | 12 000                          | 10 000                 |
+| Below the minimum                                                                       | `cpu`     | `cpu`    |                                 |                        |
 
-The overrides of the Advanced section replace the rule for each part. A linear solve always uses `cpu` for the tangent. The project store calls `initGpu` before the first GPU solve in each worker (`createCore().initGpu` keeps the result for the worker). If `initGpu` fails, the store disables the option with the reason and solves on the CPU. The worker adds the `fallback` sentence of `SolveOutput.gpuReport()` to the warnings of the result. The settings are in the local storage key `feather-gpu`.
+The overrides of the Advanced section replace the rule for each part. A linear solve always uses `cpu` for the tangent. The project store calls `initGpu` when the user turns on the option, and again before the first GPU solve in a new worker (`createCore().initGpu` keeps the result for the worker). `initGpu` also compiles the pipelines, so the first solve does not include this time. If `initGpu` fails, the store disables the option with the reason and solves on the CPU. The worker adds the JSON of `SolveOutput.gpuReport()` to the solution. The Solve step shows the variants of the last solve and the `fallback` sentence, if any. The settings are in the local storage key `feather-gpu`.
 
 ## Tests
 

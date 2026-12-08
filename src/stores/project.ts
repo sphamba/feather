@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, markRaw, onScopeDispose, reactive, ref, shallowRef, toRaw, watch } from 'vue'
 import {
+  coreCount,
   createCore,
   type BucklingData,
   type GeneratedMesh,
@@ -19,7 +20,7 @@ import {
   usageToPart,
   type Rotation,
 } from '@/orientation'
-import { gpuPlan, type GpuCase } from '@/gpu'
+import { gpuPlan, type GpuCase, type GpuReport } from '@/gpu'
 import { checkRigidBody } from '@/rigid'
 import { localizedLoadRegion, surfaceNormal } from '@/viewer/load-region'
 import { loadResultant, UNITS } from '@/viewer/symbols'
@@ -966,19 +967,24 @@ export const useProjectStore = defineStore('project', () => {
   const showInitialShape = ref(true)
   const showResultMeshLines = ref(false)
   const meshWarnings = computed(() => volumeMesh.value?.warnings ?? [])
-  const solve = reactive({ running: false, progress: 0, stage: '', error: '' })
+  const solve = reactive({
+    running: false,
+    progress: 0,
+    stage: '',
+    error: '',
+    gpu: null as GpuReport | null,
+  })
   const gpu = reactive({
     ...storedGpu(),
     error: 'gpu' in navigator ? '' : 'This browser has no WebGPU.',
   })
   watch(() => ({ enabled: gpu.enabled, tangent: gpu.tangent, solver: gpu.solver }), setStoredGpu)
-  const gpuCase = computed<GpuCase | null>(
+  const gpuCase = computed<Omit<GpuCase, 'threads'> | null>(
     () =>
       volumeMesh.value && {
         dofs: volumeMesh.value.nodeCount * 3,
         largeDeformation: largeRotation.value || largeStrain.value,
         plasticity: plasticity.value,
-        contact: supports.value.some((support) => support.kind !== 'fixed'),
         couplings: supports.value.some((support) => support.kind === 'contact'),
         pressure: loads.value.some((load) => load.kind === 'pressure'),
       },
@@ -1828,6 +1834,7 @@ export const useProjectStore = defineStore('project', () => {
       progress: 0,
       stage: volumeMesh.value ? 'Solve' : 'Generate mesh',
       error: '',
+      gpu: null,
     })
     outdated.value = result.value !== null
     try {
@@ -1858,7 +1865,10 @@ export const useProjectStore = defineStore('project', () => {
         points.value,
         part.value!.mesh,
       )
-      const plan = gpuPlan({ ...gpu, enabled: gpu.enabled && !gpu.error }, gpuCase.value!)
+      const plan = gpuPlan(
+        { ...gpu, enabled: gpu.enabled && !gpu.error },
+        { ...gpuCase.value!, threads: globalThis.crossOriginIsolated ? coreCount() : 1 },
+      )
       if (plan.tangent !== 'cpu' || plan.solver !== 'cpu')
         try {
           await initGpu()
@@ -1876,6 +1886,7 @@ export const useProjectStore = defineStore('project', () => {
         solve.progress = Math.max(solve.progress, p)
       })
       if (id !== solveId) return
+      solve.gpu = solution.gpu ?? null
       if (keepResult) {
         workerHasResult.value = true
         return
