@@ -8,6 +8,8 @@ FEAther is a web application that runs fully in the browser. The user interface 
 
 Use it [here](https://sphamba.github.io/feather/).
 
+<p align="center"><img src="https://github.com/user-attachments/assets/853e18ff-c566-47f8-b9aa-26f60bfd4a61" alt="FEAther results step: von Mises stress on a bracket, with the weak points and their safety factors" width="100%"></p>
+
 ## Features
 
 - Load an .stl part
