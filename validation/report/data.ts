@@ -23,6 +23,7 @@ export interface Quantity {
   name: string
   reference: number
   expected_rate: number | null
+  limit: number
 }
 export interface CaseResult {
   id: string
@@ -52,6 +53,7 @@ export const PHYSICS = [
   ['large_rotation', 'Large rotation'],
   ['large_strain', 'Large strain'],
   ['buckling', 'Buckling'],
+  ['contact', 'Contact'],
 ] as const
 
 export const physicsName = (physics: string) =>

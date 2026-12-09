@@ -9,6 +9,7 @@ use feather_core::fem::quadrature::{
 use feather_core::fem::shape::{tet10_derivatives, tet10_values, tri6_derivatives, tri6_values};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
+use feather_core::mesh::layer::layered_mesh;
 use feather_core::mesh::tet10::tet10;
 use feather_core::mesh::{self, Constraints, Lock, Params, Point};
 use feather_core::stl;
@@ -40,6 +41,9 @@ pub const Y0: u32 = 3;
 pub const Z0: u32 = 5;
 pub const INNER: u32 = 7;
 pub const OUTER: u32 = 8;
+/// The end faces of the second bar of `bar_pair`: the contact face, then the far end.
+pub const X2: u32 = 9;
+pub const X3: u32 = 10;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Family {
@@ -242,6 +246,9 @@ pub struct App {
     pub face_ids: Vec<u32>,
     /// The validation id of each STL face id.
     pub ids: HashMap<u32, u32>,
+    /// The cells with the filament material. The other tets have the infill material.
+    pub raw_tets: Vec<bool>,
+    pub infill: f64,
 }
 
 /// The bytes of an ASCII STL with these triangles.
@@ -258,13 +265,15 @@ fn ascii_stl(triangles: &[[Point; 3]]) -> Vec<u8> {
     text.into_bytes()
 }
 
-/// The app mesh path at infill 100 %, `Part::mesh`: the mesher with the default settings at the
-/// size `diag/(4n)` and the curved TET10 mesh. `n = 1` is the default size. Each STL face must
-/// get 1 validation id from `classify`.
+/// The app mesh path of `Part::mesh`: the mesher with the default settings at the size
+/// `diag/(4n)`. `n = 1` is the default size. With the wall thickness and an infill below 100 %,
+/// the layer mesh of the walls and the core, else the curved TET10 mesh at infill 100 %. Each STL
+/// face must get 1 validation id from `classify`.
 fn production(
     triangles: &[[Point; 3]],
     n: usize,
     points: Vec<Point>,
+    walls: Option<(f64, f64)>,
     classify: &dyn Fn(Point, Point) -> u32,
 ) -> Result<Mesh, String> {
     let mut surface = stl::parse(&ascii_stl(triangles)).map_err(|error| error.to_string())?;
@@ -292,18 +301,47 @@ fn production(
         },
         ..Params::default()
     };
-    let linear =
-        mesh::mesh(&geometry, &params, None, &mut |_, _| {}).map_err(|error| error.to_string())?;
-    let solid = tet10(&linear, &geometry, &Bvh::new(&geometry.mesh));
-    let mut mesh = Mesh {
-        nodes: solid.nodes,
-        tets: solid.tets,
-        prisms: Vec::new(),
-        pyramids: Vec::new(),
-        faces: solid.faces.iter().map(|face| face.to_vec()).collect(),
-        face_ids: Vec::new(),
-        volume: 0.0,
-        app: None,
+    let (mut mesh, locks, faces, face_ids, raw_tets, infill) = match walls {
+        Some((thickness, infill)) => {
+            let layer = layered_mesh(&geometry, &params, None, thickness, &mut |_, _| {})
+                .map_err(|error| error.to_string())?;
+            let mesh = Mesh {
+                nodes: layer.nodes,
+                tets: layer.tets,
+                prisms: layer.prisms,
+                pyramids: layer.pyramids,
+                faces: layer.faces.iter().map(|face| face.to_vec()).collect(),
+                face_ids: Vec::new(),
+                volume: 0.0,
+                app: None,
+            };
+            let (faces, ids) = (layer.faces, layer.face_ids);
+            (mesh, layer.locks, faces, ids, layer.raw_tets, infill)
+        }
+        None => {
+            let linear = mesh::mesh(&geometry, &params, None, &mut |_, _| {})
+                .map_err(|error| error.to_string())?;
+            let solid = tet10(&linear, &geometry, &Bvh::new(&geometry.mesh));
+            let mesh = Mesh {
+                nodes: solid.nodes,
+                tets: solid.tets,
+                prisms: Vec::new(),
+                pyramids: Vec::new(),
+                faces: solid.faces.iter().map(|face| face.to_vec()).collect(),
+                face_ids: Vec::new(),
+                volume: 0.0,
+                app: None,
+            };
+            let raw_tets = vec![true; mesh.tets.len()];
+            (
+                mesh,
+                solid.locks,
+                solid.faces,
+                solid.face_ids,
+                raw_tets,
+                1.0,
+            )
+        }
     };
     mesh.volume = mesh.check_jacobians()?;
     mesh.face_ids = mesh
@@ -315,17 +353,19 @@ fn production(
         })
         .collect();
     let mut ids = HashMap::new();
-    for (&stl_id, &id) in solid.face_ids.iter().zip(&mesh.face_ids) {
+    for (&stl_id, &id) in face_ids.iter().zip(&mesh.face_ids) {
         if *ids.entry(stl_id).or_insert(id) != id {
             return Err(format!("The STL face {stl_id} has 2 validation ids."));
         }
     }
     mesh.app = Some(App {
         geometry,
-        locks: solid.locks,
-        faces: solid.faces,
-        face_ids: solid.face_ids,
+        locks,
+        faces,
+        face_ids,
         ids,
+        raw_tets,
+        infill,
     });
     Ok(mesh)
 }
@@ -342,17 +382,7 @@ fn bar_id(normal: Point) -> u32 {
 /// root points of `sliding_root` are nodes.
 pub fn bar(family: Family, size: Point, cells: [usize; 3]) -> Result<Mesh, String> {
     if family == Family::Production {
-        let corner = |bits: usize| std::array::from_fn(|k| size[k] * (bits >> k & 1) as f64);
-        let mut triangles = Vec::new();
-        for axis in 0..3 {
-            let (u, v) = (1 << ((axis + 1) % 3), 1 << ((axis + 2) % 3));
-            for base in [0, 1 << axis] {
-                let quad = [base, base | u, base | u | v, base | v].map(corner);
-                triangles.extend([[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]]);
-            }
-        }
-        let points = vec![[0.0, 0.5 * size[1], 0.0], [0.0, 0.5 * size[1], size[2]]];
-        return production(&triangles, cells[1], points, &|_, normal| bar_id(normal));
+        return production_bar(size, cells[1], None);
     }
     let key = |[p, q, r]: [i64; 3]| [r, p, q, 0];
     let quarters = [cells[0], cells[1], cells[2]].map(|count| 4.0 * count as f64);
@@ -364,6 +394,53 @@ pub fn bar(family: Family, size: Point, cells: [usize; 3]) -> Result<Mesh, Strin
         }],
         &|key| std::array::from_fn(|axis| key[axis] as f64 / quarters[axis] * size[axis]),
         &|_, normal| bar_id(normal),
+    )
+}
+
+/// The 12 triangles of the box `[low, high]`.
+fn box_triangles(low: Point, high: Point) -> Vec<[Point; 3]> {
+    let corner = |bits: usize| std::array::from_fn(|k| [low, high][bits >> k & 1][k]);
+    let mut triangles = Vec::new();
+    for axis in 0..3 {
+        let (u, v) = (1 << ((axis + 1) % 3), 1 << ((axis + 2) % 3));
+        for base in [0, 1 << axis] {
+            let quad = [base, base | u, base | u | v, base | v].map(corner);
+            triangles.extend([[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]]);
+        }
+    }
+    triangles
+}
+
+/// The Production mesh of the box `[0, size]` with `n`, and the walls and the infill of the app.
+/// The 2 root points of `sliding_root` are nodes.
+pub fn production_bar(size: Point, n: usize, walls: Option<(f64, f64)>) -> Result<Mesh, String> {
+    let points = vec![[0.0, 0.5 * size[1], 0.0], [0.0, 0.5 * size[1], size[2]]];
+    let triangles = box_triangles([0.0; 3], size);
+    production(&triangles, n, points, walls, &|_, normal| bar_id(normal))
+}
+
+/// 2 Production bars `[0, size]` on the x axis with the gap `gap` between them. The end faces are
+/// `X0`, `X1` (the first bar), `X2` and `X3` (the second bar).
+pub fn bar_pair(size: Point, gap: f64, n: usize) -> Result<Mesh, String> {
+    let second = [size[0] + gap, 0.0, 0.0];
+    let ends = [0.0, size[0], second[0], second[0] + size[0]];
+    let triangles = [
+        box_triangles([0.0; 3], size),
+        box_triangles(second, [ends[3], size[1], size[2]]),
+    ]
+    .concat();
+    production(
+        &triangles,
+        n,
+        Vec::new(),
+        None,
+        &|center, normal| match ends
+            .iter()
+            .position(|end| (center[0] - end).abs() < 1e-9 * ends[3])
+        {
+            Some(index) if normal[0].abs() > 0.5 => [X0, X1, X2, X3][index],
+            _ => bar_id(normal),
+        },
     )
 }
 
@@ -413,7 +490,7 @@ pub fn sphere(family: Family, radii: [f64; 2], n: usize, m: usize) -> Result<Mes
             }
         }
         let corner = unit([1.0; 3]).map(|value| inner * value);
-        return production(&triangles, n, vec![corner], &classify);
+        return production(&triangles, n, vec![corner], None, &classify);
     }
     let side = 4 * n as i64;
     let x = |[p, q, r]: [i64; 3]| [side, p, q, r];

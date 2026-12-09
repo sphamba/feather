@@ -218,6 +218,7 @@ fn case_json(case: &Case, families: Vec<Json>) -> Json {
                                 "expected_rate",
                                 Json::Number(quantity.expected_rate.unwrap_or(f64::NAN)),
                             ),
+                            ("limit", Json::Number(quantity.limit)),
                         ])
                     })
                     .collect(),
@@ -249,6 +250,10 @@ fn main() -> Result<(), String> {
     let mut out = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
+        if flag == "--quick" {
+            level_count = 1;
+            continue;
+        }
         let value = args
             .next()
             .ok_or_else(|| format!("{flag} needs a value."))?;
@@ -279,6 +284,7 @@ fn main() -> Result<(), String> {
         cases::large_rotation::cases(),
         cases::large_strain::cases(),
         cases::buckling::cases(),
+        cases::contact::cases(),
     ]
     .into_iter()
     .flatten()
@@ -293,6 +299,7 @@ fn main() -> Result<(), String> {
         .collect();
 
     let mut results = Vec::new();
+    let mut failures = Vec::new();
     for case in &cases {
         let started = std::time::Instant::now();
         let mut family_results = Vec::new();
@@ -338,6 +345,20 @@ fn main() -> Result<(), String> {
                     level.newton,
                     level.steps,
                 );
+                if k == 0 {
+                    for (quantity, &value) in case.quantities.iter().zip(&level.values) {
+                        let error = error(value, quantity.reference);
+                        if error.is_nan() || error > quantity.limit {
+                            failures.push(format!(
+                                "{} {} {}: error {error:.3e} is above the limit {:.0e}.",
+                                case.id,
+                                family.name(),
+                                quantity.name,
+                                quantity.limit
+                            ));
+                        }
+                    }
+                }
                 levels.push(level);
             }
             family_results.push(family_json(case, family, &levels, level_count - count));
@@ -360,5 +381,12 @@ fn main() -> Result<(), String> {
         ]);
         std::fs::write(&out, format!("{json}\n")).map_err(|error| format!("{out}: {error}"))?;
     }
-    Ok(())
+    for failure in &failures {
+        eprintln!("{failure}");
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{} errors are above their limit.", failures.len()))
+    }
 }

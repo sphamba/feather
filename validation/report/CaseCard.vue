@@ -134,7 +134,7 @@ const response = computed(() => {
             entry.quantity.expected_rate === null
               ? 'No expected rate.'
               : `Expected rate $${entry.quantity.expected_rate}$.`
-          }`"
+          } Error limit ${power(entry.quantity.limit, 0)} at the first level.`"
         />
       </p>
       <p v-if="entry.exact" class="exact">

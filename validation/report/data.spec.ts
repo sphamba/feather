@@ -27,7 +27,7 @@ const item: CaseResult = {
   physics: 'large_rotation',
   title: 'Test',
   parameters: {},
-  quantities: [{ name: 'u', reference: 1, expected_rate: 2 }],
+  quantities: [{ name: 'u', reference: 1, expected_rate: 2, limit: 1 }],
   curve: { columns: [], reference: [] },
   families: [
     { family: 'tet10', note: '', levels: [level(2, 4e-2), level(1, 1e-2)], rates: { u: [2] } },

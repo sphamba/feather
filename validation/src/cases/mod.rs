@@ -1,4 +1,5 @@
 pub mod buckling;
+pub mod contact;
 pub mod large_rotation;
 pub mod large_strain;
 pub mod linear;
@@ -7,11 +8,12 @@ pub mod plasticity;
 use std::time::Instant;
 
 use feather_core::fem::assembly::{BsrMatrix, assemble_mixed};
-use feather_core::fem::elastic::Layered;
+use feather_core::fem::contact::ContactPair;
+use feather_core::fem::elastic::{INFILL_MODULUS_N, Layered};
 use feather_core::fem::loads::Load;
 use feather_core::fem::nonlinear::solve_nonlinear_external;
-use feather_core::fem::solve_linear_contact;
 use feather_core::fem::supports::{Supports, SurfacePoint, projectors};
+use feather_core::fem::{solve_linear_contact, solve_linear_contact_mixed};
 use feather_core::mesh::Point;
 use feather_core::solver::pcg::{Couplings, solve_from_with_tolerance};
 use feather_core::solver::pmg::Multigrid;
@@ -29,6 +31,8 @@ pub struct Quantity {
     pub name: &'static str,
     pub reference: f64,
     pub expected_rate: Option<f64>,
+    /// The highest error of each family at the first level. A higher error fails the run.
+    pub limit: f64,
 }
 
 pub struct Level {
@@ -74,6 +78,7 @@ pub struct Solution {
     pub curve: Vec<Vec<f64>>,
     pub matrix: Option<BsrMatrix>,
     pub projectors: Vec<[[f64; 3]; 3]>,
+    pub pairs: Vec<ContactPair>,
 }
 
 /// Face ids of the root nodes that hold the rigid body modes of a beam with a sliding root.
@@ -133,7 +138,7 @@ fn constraints(
 
 /// The supports of the app on a Production mesh: the clamps and the sliding faces on the STL face
 /// ids, and a resting point with radius 0 on each node of a sliding id with no STL face.
-fn app_supports(mesh: &Mesh, fixed: &[u32], sliding: &[(u32, Point)]) -> Supports {
+pub fn app_supports(mesh: &Mesh, fixed: &[u32], sliding: &[(u32, Point)]) -> Supports {
     let mut supports = Supports {
         fixed_faces: fixed.iter().flat_map(|&id| mesh.app_ids(id)).collect(),
         ..Supports::default()
@@ -154,11 +159,11 @@ fn app_supports(mesh: &Mesh, fixed: &[u32], sliding: &[(u32, Point)]) -> Support
     supports
 }
 
-/// The linear solve of `Part::solve` on a Production mesh. The loads use the STL face ids.
-fn solve_app(
+/// The linear solve of `Part::solve` on a Production mesh, with the walls and the infill of the
+/// mesh. The loads use the STL face ids.
+pub fn solve_app(
     mesh: &Mesh,
-    fixed: &[u32],
-    sliding: &[(u32, Point)],
+    supports: &Supports,
     loads: &[Load],
     (young, poisson, layered): Material,
 ) -> Result<Solution, String> {
@@ -168,26 +173,49 @@ fn solve_app(
         .as_ref()
         .ok_or("The mesh is not a Production mesh.")?;
     let mut iterations = 0;
-    let solution = solve_linear_contact(
-        &mesh.nodes,
-        &mesh.tets,
-        &app.faces,
-        &app.face_ids,
-        &app.locks,
-        Some(&app.geometry),
-        [young, poisson, 0.0],
-        layered,
-        [0.0; 3],
-        &app_supports(mesh, fixed, sliding),
-        loads,
-        &mut |_, iteration, _, _| iterations = iterations.max(iteration),
-    )?;
+    let mut progress = |_: &str, iteration, _, _| iterations = iterations.max(iteration);
+    let solution = if mesh.prisms.is_empty() && mesh.pyramids.is_empty() && app.infill >= 1.0 {
+        solve_linear_contact(
+            &mesh.nodes,
+            &mesh.tets,
+            &app.faces,
+            &app.face_ids,
+            &app.locks,
+            Some(&app.geometry),
+            [young, poisson, 0.0],
+            layered,
+            [0.0; 3],
+            supports,
+            loads,
+            &mut progress,
+        )?
+    } else {
+        solve_linear_contact_mixed(
+            &mesh.nodes,
+            &mesh.tets,
+            &mesh.prisms,
+            &mesh.pyramids,
+            &app.faces,
+            &app.face_ids,
+            &app.locks,
+            Some(&app.geometry),
+            &app.raw_tets,
+            app.infill,
+            [young, poisson, 0.0, INFILL_MODULUS_N],
+            layered,
+            [0.0; 3],
+            supports,
+            loads,
+            &mut progress,
+        )?
+    };
     Ok(Solution {
         displacement: solution.displacement,
         iterations,
         seconds: started.elapsed().as_secs_f64(),
         matrix: Some(solution.matrix),
         projectors: solution.projectors,
+        pairs: solution.pairs,
         ..Solution::default()
     })
 }
@@ -216,7 +244,7 @@ pub fn solve_material(
     material: Material,
 ) -> Result<Solution, String> {
     if mesh.app.is_some() {
-        return solve_app(mesh, fixed, sliding, loads, material);
+        return solve_app(mesh, &app_supports(mesh, fixed, sliding), loads, material);
     }
     let started = Instant::now();
     let (supports, faces, face_ids) = constraints(mesh, fixed, sliding);

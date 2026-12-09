@@ -35,6 +35,7 @@ pub fn cases() -> Vec<Case> {
             name: "critical_load",
             reference: critical_load(),
             expected_rate: None,
+            limit: 0.02,
         }],
         base: 1,
         levels: [4, 4, 3, 4, 4],

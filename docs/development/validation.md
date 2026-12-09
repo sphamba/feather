@@ -4,12 +4,24 @@ The validation cases compare the solver with analytical and reference values on 
 
 ## Run
 
-| Command                                                                                 | Function                                       |
-| --------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `pnpm validation`                                                                       | Run all the cases to `validation/results.json` |
-| `cargo run --release -p feather-validation -- --case <id> --levels <k> --family <name>` | Run one case, fewer levels or one family       |
+| Command                                                                                 | Function                                                                                     |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `cargo run --release -p feather-validation -- --quick`                                  | Quick run: the first (coarsest) level of all cases, less than 1 min. CI runs it              |
+| `pnpm validation`                                                                       | Full run: all the levels of all the cases to `validation/results.json`, approximately 1 hour |
+| `cargo run --release -p feather-validation -- --case <id> --levels <k> --family <name>` | Run one case, fewer levels or one family                                                     |
 
-The run has no random input, and the thread count does not change the meshes. There is no pass or fail limit, and CI does not run the cases.
+The run has no random input, and the thread count does not change the meshes.
+
+## Error limits
+
+Each quantity has an error limit (`limit` in `validation/src/cases/*.rs`) for the first level of each family. Each run, quick or full, checks this level. It prints each error above its limit, writes the `--out` file, and then exits with an error. The limit is the smallest value of the 1-2-5 series that is at least 1.25 times the highest error of the families at that level. The cases that are exact for each mesh get `1e-6`. When a solver or a case change moves an error, run the case again and set the limit with the same rule.
+
+## Regenerate the report
+
+1. Run `pnpm validation` on a computer with no other heavy load. The solve times go into the report.
+2. Make sure that the run passes and that the rates in the output are as expected.
+3. Run `pnpm build`. The report page `validation_report.html` imports `validation/results.json` at build time.
+4. Commit `validation/results.json`.
 
 ## Files
 

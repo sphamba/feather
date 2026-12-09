@@ -1,13 +1,13 @@
 use std::f64::consts::PI;
 
-use feather_core::fem::elastic::Layered;
+use feather_core::fem::elastic::{INFILL_MODULUS_N, Layered, core_modulus};
 use feather_core::fem::loads::Load;
 
 use super::{
     Case, Level, Material, POISSON, Quantity, YOUNG, add_traction, level, sample, sliding_root,
     solve, solve_material, stress, surface_mean,
 };
-use crate::meshes::{Family, INNER, X0, X1, Y0, Z0, bar, dot, sphere, unit};
+use crate::meshes::{Family, INNER, X0, X1, Y0, Z0, bar, dot, production_bar, sphere, unit};
 
 pub const SHEAR: f64 = YOUNG / (2.0 * (1.0 + POISSON));
 pub const SIDE: f64 = 10.0;
@@ -30,6 +30,10 @@ const PLA: [f64; 5] = [2900.0, 0.36, 2500.0, 0.36, 920.0];
 /// Angle in degrees from the bar axis x to the print direction, in the x-z plane. At 30°,
 /// cos²θ ≠ sin²θ, thus all the terms of the transformed compliance are in the values.
 const OFF_AXIS: f64 = 30.0;
+/// The app default walls: 3 walls of 0.4 mm.
+const WALL: f64 = 1.2;
+const INFILL: f64 = 0.2;
+const BEAM_MOMENT: f64 = BEAM_FORCE * BEAM_LENGTH;
 
 /// The PLA preset with the print direction in the x-z plane at `angle` degrees from x.
 fn pla(angle: f64) -> Material {
@@ -67,6 +71,10 @@ pub fn cases() -> Vec<Case> {
     let compliance = c.powi(4) / young_z
         + (1.0 / shear_z - 2.0 * poisson_z / young_z) * s * s * c * c
         + s.powi(4) / young;
+    let core = SIDE - 2.0 * WALL;
+    let young_core = core_modulus(YOUNG, INFILL, INFILL_MODULUS_N);
+    let axial = YOUNG * (AREA - core * core) + young_core * core * core;
+    let flexural = (YOUNG * (SIDE.powi(4) - core.powi(4)) + young_core * core.powi(4)) / 12.0;
     let shell = PRESSURE * INNER_RADIUS.powi(3) / (OUTER_RADIUS.powi(3) - INNER_RADIUS.powi(3));
     vec![
         Case {
@@ -85,11 +93,13 @@ pub fn cases() -> Vec<Case> {
                     name: "end_displacement",
                     reference: BAR_FORCE * BAR_LENGTH / (YOUNG * AREA),
                     expected_rate: None,
+                    limit: 1e-6,
                 },
                 Quantity {
                     name: "stress",
                     reference: BAR_FORCE / AREA,
                     expected_rate: None,
+                    limit: 1e-6,
                 },
             ],
             base: 1,
@@ -118,6 +128,7 @@ pub fn cases() -> Vec<Case> {
                     reference: BEAM_FORCE * BEAM_LENGTH.powi(3) / (3.0 * YOUNG * inertia)
                         + BEAM_FORCE * BEAM_LENGTH / (5.0 / 6.0 * SHEAR * AREA),
                     expected_rate: None,
+                    limit: 0.05,
                 },
                 Quantity {
                     name: "bending_deflection",
@@ -127,6 +138,7 @@ pub fn cases() -> Vec<Case> {
                             * (span * span * arm / 2.0 - span.powi(3) / 6.0)
                     },
                     expected_rate: Some(2.0),
+                    limit: 0.01,
                 },
             ],
             base: 1,
@@ -154,11 +166,13 @@ pub fn cases() -> Vec<Case> {
                     name: "twist",
                     reference: TORQUE * SHAFT_LENGTH / (k1 * SHEAR * SIDE.powi(4)),
                     expected_rate: Some(2.0),
+                    limit: 0.2,
                 },
                 Quantity {
                     name: "shear_stress",
                     reference: TORQUE / (k2 * SIDE.powi(3)),
                     expected_rate: Some(2.0),
+                    limit: 0.5,
                 },
             ],
             base: 1,
@@ -187,11 +201,13 @@ pub fn cases() -> Vec<Case> {
                             + (1.0 + POISSON) * OUTER_RADIUS.powi(3)
                                 / (2.0 * INNER_RADIUS.powi(2))),
                     expected_rate: Some(2.0),
+                    limit: 0.1,
                 },
                 Quantity {
                     name: "hoop_stress",
                     reference: shell * (1.0 + OUTER_RADIUS.powi(3) / (2.0 * INNER_RADIUS.powi(3))),
                     expected_rate: Some(2.0),
+                    limit: 1.0,
                 },
             ],
             base: 1,
@@ -215,6 +231,7 @@ pub fn cases() -> Vec<Case> {
                     name: "end_displacement",
                     reference: bar_stress * BAR_LENGTH * compliance,
                     expected_rate: None,
+                    limit: 1e-6,
                 },
                 Quantity {
                     name: "coupling_shear_strain",
@@ -225,12 +242,14 @@ pub fn cases() -> Vec<Case> {
                             - 2.0 * s * s * (1.0 / young + poisson_z / young_z)
                             - (c * c - s * s) / shear_z),
                     expected_rate: None,
+                    limit: 1e-6,
                 },
                 Quantity {
                     name: "lateral_strain",
                     reference: -bar_stress
                         * (poisson_z * c * c / young_z + poisson * s * s / young),
                     expected_rate: None,
+                    limit: 1e-6,
                 },
             ],
             base: 1,
@@ -260,11 +279,13 @@ pub fn cases() -> Vec<Case> {
                     name: "twist",
                     reference: TORQUE * SHAFT_LENGTH / (or_k1 * shear_z * SIDE.powi(4)),
                     expected_rate: Some(2.0),
+                    limit: 0.2,
                 },
                 Quantity {
                     name: "shear_stress",
                     reference: TORQUE / (or_k2 * SIDE.powi(3)),
                     expected_rate: Some(2.0),
+                    limit: 0.5,
                 },
             ],
             base: 1,
@@ -273,6 +294,42 @@ pub fn cases() -> Vec<Case> {
             curve: &[],
             reference_curve: Vec::new(),
             run: layered_torsion,
+        },
+        Case {
+            id: "WI-1",
+            physics: "linear",
+            title: "Bar with walls and infill in tension and bending",
+            parameters: vec![
+                ("E", YOUNG),
+                ("nu", POISSON),
+                ("a", SIDE),
+                ("L", BEAM_LENGTH),
+                ("t", WALL),
+                ("r", INFILL),
+                ("m", INFILL_MODULUS_N),
+                ("P", BAR_FORCE),
+                ("M", BEAM_MOMENT),
+            ],
+            quantities: vec![
+                Quantity {
+                    name: "axial_strain",
+                    reference: BAR_FORCE / axial,
+                    expected_rate: None,
+                    limit: 1e-3,
+                },
+                Quantity {
+                    name: "curvature",
+                    reference: BEAM_MOMENT / flexural,
+                    expected_rate: None,
+                    limit: 1e-3,
+                },
+            ],
+            base: 1,
+            levels: [0, 0, 0, 0, 4],
+            notes: [None; 5],
+            curve: &[],
+            reference_curve: Vec::new(),
+            run: walls_infill,
         },
     ]
 }
@@ -434,5 +491,39 @@ fn sphere_pressure(family: Family, n: usize) -> Result<Level, String> {
         n,
         &solution,
         vec![radial, (trace - normal) / 2.0],
+    ))
+}
+
+/// One solve with the force `P` and the moment `M` on the end face. On the centroid line, the
+/// tension gives `u_x` and the bending gives `u_z`. The band from 3L/8 to 5L/8 is far from the end
+/// walls, so the state there is the composite section solution.
+fn walls_infill(_: Family, n: usize) -> Result<Level, String> {
+    let size = [BEAM_LENGTH, SIDE, SIDE];
+    let mut mesh = production_bar(size, n, Some((WALL, INFILL)))?;
+    let sliding = sliding_root(&mut mesh, SIDE);
+    let faces = mesh.app_ids(X1);
+    let loads = [
+        Load::Force {
+            faces: faces.clone(),
+            f: [BAR_FORCE, 0.0, 0.0],
+        },
+        Load::Moment {
+            faces,
+            m: [0.0, BEAM_MOMENT, 0.0],
+        },
+    ];
+    let solution = solve_material(&mesh, &[], &sliding, &[], &loads, (YOUNG, POISSON, None))?;
+    let u = &solution.displacement;
+    let (start, end) = (3.0 * BEAM_LENGTH / 8.0, 5.0 * BEAM_LENGTH / 8.0);
+    let start = (start, sample(&mesh, u, [start, SIDE / 2.0, SIDE / 2.0])?);
+    let end = (end, sample(&mesh, u, [end, SIDE / 2.0, SIDE / 2.0])?);
+    let span = end.0 - start.0;
+    let strain = (end.1.displacement[0] - start.1.displacement[0]) / span;
+    let bending = end.1.displacement[2] - start.1.displacement[2] - start.1.gradient[2][0] * span;
+    Ok(level(
+        &mesh,
+        n,
+        &solution,
+        vec![strain, 2.0 * bending.abs() / (span * span)],
     ))
 }

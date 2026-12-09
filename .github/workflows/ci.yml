@@ -43,6 +43,7 @@ jobs:
       - run: cargo test -p feather-core
       - run: cargo test -p feather-validation
       - run: cargo test -p feather-core --features threads -- thread
+      - run: cargo run --release -p feather-validation -- --quick
       - run: pnpm build
       - run: pnpm test
       - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

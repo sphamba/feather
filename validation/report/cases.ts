@@ -24,6 +24,9 @@ export const LABELS: Record<string, [string, string]> = {
   shear_force: ['Shear force', 'N'],
   coupling_shear_strain: ['Shear strain $\\gamma_{xz}$', ''],
   lateral_strain: ['Lateral strain $\\varepsilon_{yy}$', ''],
+  axial_strain: ['Axial strain $\\varepsilon_{xx}$', ''],
+  curvature: ['Curvature $\\kappa$', '1/mm'],
+  contact_force: ['Contact force $R$', 'N'],
 }
 
 export const label = (name: string) => {
@@ -50,6 +53,7 @@ export interface CaseText {
     | 'stretch'
     | 'shear'
     | 'column'
+    | 'contact'
   description: string
   /** Display TeX, one formula for each line. */
   formula: string[]
@@ -128,6 +132,20 @@ export const CASES: Record<string, CaseText> = {
       "The reference is the Saint-Venant solution of an orthotropic rectangular shaft. The scale $z' = rz$ gives the isotropic stress function equation with $G_{xz}$ on the rectangle $a \\times ra$. $\\theta$ is the twist of a band at mid-length. $\\tau_{xz}$ is at the middle of the side $y = a$.",
     ],
   },
+  'WI-1': {
+    shape: 'bar',
+    description:
+      'A bar with a square section $a$ and the app wall model: walls of thickness $t$ and an infill core with the density $r$. The walls are prisms of the filament material. The core has the infill modulus $E_c$. The root face slides on $x = 0$. 2 root points stop the rigid body motion. A force $P$ and a moment $M$ are on the other end face.',
+    formula: [
+      'c = a - 2t, \\quad E_c = E r^m',
+      '\\varepsilon_{xx} = \\frac{P}{E (a^2 - c^2) + E_c c^2}',
+      '\\kappa = \\frac{12 M}{E (a^4 - c^4) + E_c c^4}',
+    ],
+    notes: [
+      'The walls and the core have the same $\\nu$. Thus plane sections stay plane, and the composite section gives the exact strain and curvature away from the ends. The values are on the centroid line between $x = 3L/8$ and $x = 5L/8$.',
+      'Each tet gets the filament or the infill material from the wall distance at its centroid. Where the wall prisms collapse into tets, the material boundary is not on the wall surface. This error decreases with $h$, but not at a constant rate. Thus the values have no expected rate.',
+    ],
+  },
   'PL-1': {
     shape: 'bar',
     description:
@@ -201,6 +219,19 @@ export const CASES: Record<string, CaseText> = {
     ],
     notes: [
       'The value is the first eigenvalue of the linear buckling analysis. The clamped 3D column and the shear model differ by approximately $3 \\times 10^{-3}$. Thus the critical load has no expected rate.',
+    ],
+  },
+  'CT-1': {
+    shape: 'contact',
+    description:
+      '2 bars with a square section $a$ on the x axis, with a gap $g$ between them. The far end faces slide on $x = 0$ and $x = 2L + g$. The faces on $y = 0$ and $z = 0$ slide. A force $P$ on the end face of the first bar closes the gap. The app frictionless contact is between the 2 end faces at the gap.',
+    formula: [
+      'R = \\frac{1}{2} \\left( P - \\frac{gEA}{L} \\right)',
+      '\\delta = \\frac{(P - R) L}{EA}, \\quad \\sigma = -\\frac{R}{A}',
+    ],
+    notes: [
+      'The stress in each bar is homogeneous. $\\delta$ is the mean x displacement of the loaded face. $R$ is the sum of the forces of the active contact pairs. $\\sigma$ is $\\sigma_{xx}$ at the middle of the second bar.',
+      'The 2 contact faces have different meshes. Thus the node-to-surface contact is not exact on each mesh, but its error stays small.',
     ],
   },
 }

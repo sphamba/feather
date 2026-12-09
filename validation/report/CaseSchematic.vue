@@ -29,6 +29,12 @@ const arrow = `url(#${id}-arrow)`
 
     <template v-if="['bar', 'cantilever', 'torsion', 'bending'].includes(shape)">
       <rect x="60" y="55" width="200" height="40" class="body" />
+      <template v-if="parameters.t !== undefined">
+        <rect x="66" y="61" width="188" height="28" class="dim" stroke-dasharray="4 3" />
+        <text x="160" y="46" text-anchor="middle">
+          Walls t = {{ parameters.t }}, infill r = {{ parameters.r }}
+        </text>
+      </template>
       <template v-if="shape === 'cantilever' || shape === 'torsion'">
         <rect x="44" y="35" width="16" height="80" :fill="hatch" />
         <line x1="60" x2="60" y1="35" y2="115" class="edge" />
@@ -39,7 +45,7 @@ const arrow = `url(#${id}-arrow)`
       </template>
       <template v-if="shape === 'bar'">
         <line x1="262" x2="304" y1="75" y2="75" class="load" :marker-end="arrow" />
-        <text x="292" y="66">P</text>
+        <text x="292" y="66">{{ parameters.M === undefined ? 'P' : 'P, M' }}</text>
       </template>
       <template v-else-if="shape === 'cantilever'">
         <line x1="260" x2="260" y1="12" y2="52" class="load" :marker-end="arrow" />
@@ -140,6 +146,22 @@ const arrow = `url(#${id}-arrow)`
         <text x="176" y="24">γ = {{ parameters.gamma }}</text>
       </template>
       <text x="140" y="84" text-anchor="middle">a = {{ parameters.a }}</text>
+    </template>
+
+    <template v-else-if="shape === 'contact'">
+      <rect x="28" y="45" width="8" height="60" :fill="hatch" />
+      <circle v-for="y in [61, 75, 89]" :key="y" cx="43" :cy="y" r="6" class="roller" />
+      <rect x="50" y="55" width="104" height="40" class="body" />
+      <rect x="166" y="55" width="104" height="40" class="body" />
+      <circle v-for="y in [61, 75, 89]" :key="y" cx="277" :cy="y" r="6" class="roller" />
+      <rect x="284" y="45" width="8" height="60" :fill="hatch" />
+      <line x1="100" x2="150" y1="75" y2="75" class="load" :marker-end="arrow" />
+      <text x="104" y="70">P</text>
+      <text x="160" y="44" text-anchor="middle">g = {{ parameters.g }}</text>
+      <text x="160" y="124" text-anchor="middle">
+        L = {{ parameters.L }}, a = {{ parameters.a }}
+      </text>
+      <text x="160" y="142" text-anchor="middle">Frictionless contact in the gap</text>
     </template>
 
     <template v-else>

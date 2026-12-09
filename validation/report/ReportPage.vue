@@ -49,7 +49,8 @@ const cases = computed(() => results.cases.filter((item) => tabOf(item.physics) 
         Each case has an analytical reference solution. Each case runs a convergence study on
         hand-built meshes of 4 element families: TET10, PENTA15, PYRA13 and a conforming mix of the
         3. The levels have <MathText text="$n$, $2n$, $4n$ and $8n$" /> divisions. The Production
-        series uses the app mesher and the app solve path on some of the cases.
+        series uses the app mesher and the app solve path on some of the cases. Each quantity has an
+        error limit for the first level of each family. A higher error fails the validation run.
       </p>
       <ul>
         <li>

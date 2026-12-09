@@ -51,11 +51,13 @@ pub fn cases() -> Vec<Case> {
                 name: "tip_x",
                 reference: x,
                 expected_rate: None,
+                limit: 0.01,
             },
             Quantity {
                 name: "tip_z",
                 reference: z,
                 expected_rate: None,
+                limit: 2e-3,
             },
         ],
         base: 1,
