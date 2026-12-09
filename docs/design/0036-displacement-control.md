@@ -1,0 +1,72 @@
+# Displacement control
+
+Status: Done
+
+A displacement item moves a region of the part by a set distance. The solve gives the reaction force: the force that the item applies to the part to move it by this distance.
+
+## 1. Item
+
+The Supports and loads step has a third category, **Displacement**, next to **Support** and **Load**. The item applies to faces, edges, vertices and picked points.
+
+| Control          | Rule                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ |
+| Direction        | An axis, the face normal or a custom vector, as for a force.                                                 |
+| Magnitude        | In mm. The default is 1 mm.                                                                                  |
+| Radius           | On an edge, a vertex or a point, the region rule of a fixed support. The default is the default load radius. |
+| Other directions | **Free** (default) or **Fixed**.                                                                             |
+
+- **Free** sets only the component along the direction. The region can move freely across the direction.
+- **Fixed** sets all 3 components. The other 2 components are zero.
+
+Thus the region moves as a rigid translation. It cannot turn.
+
+The rigid-body check counts a displacement item as a fixed support. With **Free**, the item holds only its direction. A study with displacement items and no force or pressure is valid.
+
+These conflicts give an item error:
+
+- An entity is in a fixed support and in a displacement item.
+- An entity is in 2 displacement items.
+
+## 2. Nodes
+
+`resolve` in `supports.rs` gives the nodes of each item with the region rule of a fixed support. A node that is fixed, or that is in an item before it, is not in the item. Thus a fixed support wins over a displacement item, and an earlier item wins over a later item.
+
+## 3. Linear solve
+
+The projector `P` of a node of an item removes the set directions. With **Fixed**, these are the 3 axes. With **Free**, the item direction is the first vector of the basis, before the directions of the other supports at the node.
+
+`ū` is the set displacement at each node (`Supports::prescribed`), and zero at the other nodes. The solve:
+
+1. `f_eff = f − K ū`.
+2. The projected PCG solves `P K P w = P f_eff` for `w`.
+3. `u = w + ū`.
+
+`f_eff` is large on the item nodes. The PCG relative tolerance is `1e-8` when a displacement item is set, the same as for the contact solve. At the default `1e-4`, the reaction force has an error of some 5 %.
+
+## 4. Reaction force
+
+`r = K u − f` is the reaction at each node. The reaction force of an item is the sum of the constrained part `r − P r` on its nodes (`Supports::reactions`). It is the force that the item applies to the part, in N, in the part frame. A pull along the item direction gives a positive component along the direction.
+
+The Results step shows one line for each item: "Reaction force: X N". If the reaction force is not along the direction, the line also shows the component along the direction.
+
+## 5. Nonlinear solves
+
+The forces and the displacements ramp with the same load fraction. Each load step sets `ū` to the load fraction × the set values after the projection. The convergence norm adds the norm of the reactions on the constrained directions, so a study with no force has a load norm that is not zero.
+
+The safety factor scales the forces and the displacements. The buckling check uses the static stress of the solve, thus it includes the displacements.
+
+## 6. Study file
+
+The format version is 1.2.0. A displacement item is in `loads` with `kind: "displacement"`, `unit: "mm"`, `vector`, `others` (`free` or `fixed`) and an optional `radius`. `results.reactions` keeps the reaction force of each item. Files of an earlier version load without a change. Refer to the [study format](../reference/fea-format/README.md).
+
+## 7. Validation
+
+DC-1 is the LE-2 cantilever with a displacement item on the tip face. The reaction force agrees with the beam force to 2 %. Refer to [0033](0033-validation.md).
+
+## 8. Limits
+
+- The item cannot turn the region.
+- The vector cannot be zero.
+- The contact ties do not include `ū`.
+- The plastic unload holds the item nodes at zero.
+- At a node that is also in a resting support, the reaction force includes the reaction of the resting support.

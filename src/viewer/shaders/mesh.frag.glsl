@@ -120,6 +120,7 @@ void main() {
     : baseState == 1u ? vec3(0.2, 0.65, 0.95)
     : (zone & 2u) != 0u ? vec3(0.118, 0.620, 0.416)
     : (zone & 4u) != 0u ? vec3(0.890, 0.659, 0.106)
+    : (zone & 16u) != 0u ? vec3(0.553, 0.247, 0.820)
     : vec3(0.95, 0.45, 0.12);
   vec3 shaded = baseState == 0u && zone == 0u ? base : mix(base, tint, 0.45);
   float opacity = uXray ? 0.35 : uGhost ? 0.3 : 1.0;

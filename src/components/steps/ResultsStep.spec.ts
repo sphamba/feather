@@ -2,7 +2,7 @@ import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
 import type { BucklingData, ModalData } from '@/core'
-import { useProjectStore, type Result } from '@/stores/project'
+import { useProjectStore, type Load, type Result } from '@/stores/project'
 import ResultsStep from './ResultsStep.vue'
 
 const viewerMocks = vi.hoisted(() => ({
@@ -475,4 +475,30 @@ it('groups the safety card and stats without an inline outdated note', () => {
   expect(host.textContent).not.toContain('Outdated: a new simulation is in progress.')
   expect(Array.from(field.children).map((child) => child.tagName)).toEqual(['DIV', 'DIV', 'DL'])
   expect(field.querySelector<HTMLInputElement>('#weak-points')!.value).toBe('1')
+})
+
+it('shows the reaction force of each displacement and its component along the displacement', async () => {
+  const host = render(3, 'material', false, undefined, {
+    reactions: [
+      { id: 1, force: [0, 0, -12.5] },
+      { id: 2, force: [3, 0, -4] },
+    ],
+  })
+  const p = useProjectStore(getActivePinia())
+  p.loads = [1, 2].map((id): Load => ({
+    id,
+    kind: 'displacement',
+    target: { type: 'face', ids: [id] },
+    unit: 'mm',
+    vector: [0, 0, -1],
+    others: 'free',
+  }))
+  await nextTick()
+  const rows = [...host.querySelectorAll('dl > div')]
+    .map((row) => row.textContent!.replace(/\s+/g, ' ').trim())
+    .filter((text) => text.startsWith('Reaction force'))
+  expect(rows).toEqual([
+    'Reaction force 1 ? 12.5 N',
+    'Reaction force 2 ? 5 N (4 N along the displacement)',
+  ])
 })

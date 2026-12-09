@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onUnmounted } from 'vue'
+import { computed, onUnmounted } from 'vue'
 import KindIcon from '@/components/KindIcon.vue'
 import InfoTip from '@/components/InfoTip.vue'
 import {
@@ -26,6 +26,15 @@ function open(item: Support | Load) {
   p.openItem(item.id)
   window.dispatchEvent(new CustomEvent('show-item', { detail: item.id }))
 }
+
+const loadGroups = computed(() =>
+  (['Loads', 'Displacements'] as const)
+    .map((label) => ({
+      label,
+      loads: p.loads.filter((l) => (l.kind === 'displacement') === (label === 'Displacements')),
+    }))
+    .filter((group) => group.loads.length),
+)
 
 onUnmounted(() => (p.hoverId = null))
 </script>
@@ -72,11 +81,11 @@ onUnmounted(() => (p.hoverId = null))
       </li>
     </ul>
   </div>
-  <div v-if="p.loads.length" class="field">
-    <span class="label">Loads</span>
+  <div v-for="group in loadGroups" :key="group.label" class="field">
+    <span class="label">{{ group.label }}</span>
     <ul class="items">
       <li
-        v-for="l in p.loads"
+        v-for="l in group.loads"
         :key="l.id"
         :class="{
           open: p.openId === l.id,
@@ -90,7 +99,9 @@ onUnmounted(() => (p.hoverId = null))
         @focusout="leave(l.id)"
       >
         <button class="target" :aria-label="`Open ${LOAD_KINDS[l.kind].label}`" @click="open(l)">
-          <span class="ico load"><KindIcon kind="load" /></span>
+          <span class="ico" :class="l.kind === 'displacement' ? 'displacement' : 'load'"
+            ><KindIcon :kind="l.kind === 'displacement' ? 'displacement' : 'load'"
+          /></span>
           <b>{{ LOAD_KINDS[l.kind].label }}</b>
           <small>{{ valueText(l) }} · {{ targetText(l.target) }}</small>
         </button>
@@ -205,6 +216,9 @@ onUnmounted(() => (p.hoverId = null))
 }
 .load {
   background: #2747d8;
+}
+.displacement {
+  background: var(--displacement);
 }
 li b {
   font-size: 14px;

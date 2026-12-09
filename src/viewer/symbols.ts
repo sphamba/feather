@@ -1,6 +1,6 @@
 import { faceAreas, type PartMesh } from '@/mesh'
 import { usageToPart, type Rotation } from '@/orientation'
-import type { Load, Support, SupportKind, SupportTarget, Unit } from '@/stores/project'
+import type { Load, Support, SupportTarget, Unit } from '@/stores/project'
 import { localizedLoadRegion, rayHit, regionSamples, surfaceNormal } from './load-region'
 
 export const UNITS = { mm: 1, cm: 10, m: 1000, inch: 25.4 }
@@ -22,7 +22,7 @@ export function loadResultant(
     )
 
   const vector: [number, number, number] = [0, 0, 0]
-  if (mesh) {
+  if (mesh && load.kind === 'pressure') {
     const areas = faceAreas(mesh)
     const pressure =
       load.value *
@@ -84,6 +84,7 @@ export function loadArrows(
     inward: boolean
   }[] = []
   for (const load of loads) {
+    if (load.kind === 'displacement') continue
     const {
       samples: selected,
       area,
@@ -146,11 +147,16 @@ const positionAt = (positions: Float32Array, offset: number): Vector => [
   positions[offset + 2]!,
 ]
 
-export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: number): Float32Array {
-  const unit = (vector: Vector): Vector => {
-    const length = Math.hypot(...vector)
-    return length > 0 ? (vector.map((value) => value / length) as Vector) : [0, 0, 1]
-  }
+const unit = (vector: Vector): Vector => {
+  const length = Math.hypot(...vector)
+  return length > 0 ? (vector.map((value) => value / length) as Vector) : [0, 0, 1]
+}
+
+function glyphSamples<T>(
+  items: { target: SupportTarget; radius?: number; clip: boolean; tag: T }[],
+  mesh: PartMesh,
+  radius: number,
+) {
   const normals = new Map<string, Vector>()
   for (let offset = 0; offset + 2 < mesh.positions.length; offset += 3) {
     const key = positionAt(mesh.positions, offset).join(',')
@@ -160,23 +166,16 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
     normals.set(key, sum)
   }
   const normalAt = (position: Vector): Vector => unit(normals.get(position.join(',')) ?? [0, 0, 1])
-  const samples: { position: Vector; normal: Vector; kind: SupportKind }[] = []
-  for (const support of supports) {
-    if (support.kind === 'contact') continue
+  const samples: { position: Vector; normal: Vector; tag: T }[] = []
+  for (const support of items) {
     const ids = new Set(support.target.ids)
     const zone =
       support.target.type === 'face' || support.radius! > 0
-        ? targetSamples(
-            support.target,
-            support.radius,
-            support.kind !== 'fixed',
-            mesh,
-            radius * 0.05,
-          ).samples
+        ? targetSamples(support.target, support.radius, support.clip, mesh, radius * 0.05).samples
         : []
     if (zone.length) {
       for (const { position, normal } of zone)
-        samples.push({ position: position as Vector, normal: normal as Vector, kind: support.kind })
+        samples.push({ position: position as Vector, normal: normal as Vector, tag: support.tag })
     } else if (support.target.type === 'vertex') {
       for (const id of ids) {
         if ((id + 1) * 3 > mesh.vertexPositions.length) continue
@@ -184,7 +183,7 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
         const normal = normals.has(position.join(','))
           ? normalAt(position)
           : (surfaceNormal(mesh, position) as Vector)
-        samples.push({ position, normal, kind: support.kind })
+        samples.push({ position, normal, tag: support.tag })
       }
     } else {
       for (const id of ids) {
@@ -212,18 +211,28 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
             const normalA = normalAt(edge.a)
             const normalB = normalAt(edge.b)
             const normal = normalA.map((value, axis) => value + normalB[axis]!) as Vector
-            samples.push({ position, normal: unit(normal), kind: support.kind })
+            samples.push({ position, normal: unit(normal), tag: support.tag })
             break
           }
         }
       }
     }
   }
+  return samples
+}
 
+export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: number): Float32Array {
+  const samples = glyphSamples(
+    supports
+      .filter((support) => support.kind !== 'contact')
+      .map(({ target, radius, kind }) => ({ target, radius, clip: kind !== 'fixed', tag: kind })),
+    mesh,
+    radius,
+  )
   const segments: number[] = []
   const line = (a: Vector, b: Vector) => segments.push(...a, ...b)
   const length = radius * 0.16
-  for (const { position, normal, kind } of samples) {
+  for (const { position, normal, tag: kind } of samples) {
     const reference: Vector = Math.abs(normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]
     const projection = reference.reduce((sum, value, axis) => sum + value * normal[axis]!, 0)
     const tangent = unit(
@@ -264,6 +273,50 @@ export function supportGlyphs(supports: Support[], mesh: PartMesh, radius: numbe
           point((center + 0.1 * Math.cos(a)) * length, (0.5 + 0.1 * Math.sin(a)) * length),
           point((center + 0.1 * Math.cos(b)) * length, (0.5 + 0.1 * Math.sin(b)) * length),
         )
+      }
+    }
+  }
+  return new Float32Array(segments)
+}
+
+/** An open double head marks a set displacement. A square at the tail marks fixed other directions. */
+export function displacementGlyphs(
+  loads: Load[],
+  mesh: PartMesh,
+  rotation: Rotation,
+  radius: number,
+): Float32Array {
+  const segments: number[] = []
+  const length = radius * 0.2
+  for (const load of loads) {
+    if (load.kind !== 'displacement' || !load.vector.some((value) => value !== 0)) continue
+    const direction = unit(usageToPart(load.vector, rotation))
+    const reference: Vector = Math.abs(direction[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]
+    const projection = reference.reduce((sum, value, axis) => sum + value * direction[axis]!, 0)
+    const side = unit(
+      reference.map((value, axis) => value - projection * direction[axis]!) as Vector,
+    )
+    const target = [{ target: load.target, radius: load.radius, clip: false, tag: 0 }]
+    for (const { position, normal } of glyphSamples(target, mesh, radius)) {
+      const outward = direction.reduce((dot, value, axis) => dot + value * normal[axis]!, 0) >= 0
+      const point = (along: number, across: number): Vector =>
+        position.map(
+          (value, axis) =>
+            value +
+            direction[axis]! * (along - (outward ? 0 : 1)) * length +
+            side[axis]! * across * length,
+        ) as Vector
+      const line = (a: Vector, b: Vector) => segments.push(...a, ...b)
+      line(point(0, 0), point(1, 0))
+      for (const at of [1, 0.8]) {
+        line(point(at - 0.15, 0.12), point(at, 0))
+        line(point(at - 0.15, -0.12), point(at, 0))
+      }
+      if (load.others === 'fixed') {
+        line(point(0, -0.1), point(0, 0.1))
+        line(point(0, 0.1), point(0.2, 0.1))
+        line(point(0.2, 0.1), point(0.2, -0.1))
+        line(point(0.2, -0.1), point(0, -0.1))
       }
     }
   }

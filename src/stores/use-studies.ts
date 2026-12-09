@@ -346,6 +346,7 @@ export function useStudies(
           maxVonMises: result.value.maxVonMises,
           maxVonMisesAt: result.value.maxVonMisesAt,
           loadFraction: result.value.loadFraction,
+          reactions: result.value.reactions,
           note: result.value.note,
           solver: result.value.solver ?? __SOLVER_VERSION__,
           warnings: result.value.warnings,

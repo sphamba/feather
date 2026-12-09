@@ -8,7 +8,7 @@ The mesh has quadratic elements: TET10 in the core, PENTA15 and PYRA13 in the wa
 
 ## Supports and loads
 
-`supports.rs` gives a 3 × 3 projector at each node that removes the blocked directions. The solver works on the projected system, so a support needs no change of the matrix layout. At a node, "Resting" puts the face normals into groups by angle (`FACE_ANGLE_DEG`) and blocks one direction for each group. Thus a node on a sharp edge inside a "Resting" face can move only along the edge. "Resting (can lift)" adds all face normals at a node into one normal, because each node has one contact state for each face. "Resting (can lift)" and "Contact" are unilateral, and `contact.rs` solves them with an active set (at most `MAX_ACTIVE_SET_STEPS` steps). "Contact" is frictionless between two regions of the part. `loads.rs` gives the force and pressure vectors and the weight. Refer to [0010](../design/0010-supports-loads.md).
+`supports.rs` gives a 3 × 3 projector at each node that removes the blocked directions. The solver works on the projected system, so a support needs no change of the matrix layout. At a node, "Resting" puts the face normals into groups by angle (`FACE_ANGLE_DEG`) and blocks one direction for each group. Thus a node on a sharp edge inside a "Resting" face can move only along the edge. "Resting (can lift)" adds all face normals at a node into one normal, because each node has one contact state for each face. "Resting (can lift)" and "Contact" are unilateral, and `contact.rs` solves them with an active set (at most `MAX_ACTIVE_SET_STEPS` steps). "Contact" is frictionless between two regions of the part. A displacement item sets the displacement `ū` of its nodes: the solve uses `f − K ū`, then adds `ū`. The reaction force of each item is the sum of `r − P r` on its nodes, with `r = K u − f`. `loads.rs` gives the force and pressure vectors and the weight. Refer to [0010](../design/0010-supports-loads.md) and [0036](../design/0036-displacement-control.md).
 
 ## Linear solve
 
@@ -42,5 +42,6 @@ With the `threads` feature, the assembly, the matrix products and the smoothers 
 
 - The material is isotropic, or transversely isotropic with the layered material. The plasticity and the large strain laws are isotropic (refer to [materials](materials.md)).
 - The contact has no friction.
+- A displacement item moves its region as a translation only. The contact ties do not include the set displacement.
 - The buckling check does not include the nonlinear effects before the buckling load.
 - The vibration check has no prestress, no damping and no contact.

@@ -66,6 +66,7 @@ fn parallel_phase_times() {
                         None,
                         None,
                         None,
+                        None,
                     )
                     .unwrap(),
                 );

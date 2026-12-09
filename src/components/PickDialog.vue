@@ -37,6 +37,11 @@ const forceUnits = [
   ['N', 'N'],
   ['kg', 'kg'],
 ] as const
+const otherDirections = [
+  ['free', 'Free'],
+  ['fixed', 'Fixed'],
+] as const
+const CHOICES = { support: 'Support', load: 'Load', displacement: 'Displacement' }
 const pressureSenses = [
   ['push', 'Push'],
   ['pull', 'Pull'],
@@ -49,7 +54,9 @@ const support = computed(() =>
   item.value && !('unit' in item.value) ? (item.value as Support) : undefined,
 )
 const load = computed(() => (item.value && 'unit' in item.value ? item.value : undefined))
-const force = computed(() => (load.value?.kind === 'force' ? load.value : undefined))
+const force = computed(() => (load.value && 'vector' in load.value ? load.value : undefined))
+const displacement = computed(() => (load.value?.kind === 'displacement' ? load.value : undefined))
+const vectorName = computed(() => (displacement.value ? 'Displacement' : 'Force'))
 const target = computed(() => item.value?.target ?? p.selection)
 const title = computed(() => targetText(target.value, baseVertices()))
 const error = computed(() => (item.value ? validateSupportOrLoad(item.value, baseVertices()) : ''))
@@ -201,7 +208,7 @@ const radiusItem = computed(() =>
     ? undefined
     : (support.value ?? force.value),
 )
-const radiusMin = computed(() => (support.value ? 0 : 0.01))
+const radiusMin = computed(() => (support.value || displacement.value ? 0 : 0.01))
 const diagonal = () => (p.part ? Math.hypot(...p.part.size) : 0)
 
 function radiusT(radius = 0) {
@@ -211,7 +218,7 @@ function radiusT(radius = 0) {
 
 function setRadius(radius: number) {
   const entry = radiusItem.value
-  if (!entry || !Number.isFinite(radius) || radius < 0 || (!support.value && radius <= 0))
+  if (!entry || !Number.isFinite(radius) || radius < 0 || (radiusMin.value > 0 && radius <= 0))
     return false
   if ('unit' in entry) p.updateLoad(entry.id, { radius })
   else p.updateSupport(entry.id, { radius })
@@ -260,9 +267,7 @@ onUnmounted(() => {
         ‹
       </button>
       <b>{{ title }}</b>
-      <span v-if="p.pick?.choice" :class="p.pick.choice">
-        · {{ p.pick.choice === 'support' ? 'Support' : 'Load' }}
-      </span>
+      <span v-if="p.pick?.choice" :class="p.pick.choice"> · {{ CHOICES[p.pick.choice] }} </span>
       <button type="button" class="icon-btn close" aria-label="Close" @click="p.closePick()">
         ×
       </button>
@@ -289,6 +294,18 @@ onUnmounted(() => {
         <b>Load</b>
         <small>Pushes or pulls</small>
       </button>
+      <button
+        type="button"
+        class="choice displacement"
+        @click="
+          p.pick!.choice = 'displacement';
+          chooseLoad('displacement')
+        "
+      >
+        <KindIcon kind="displacement" />
+        <b>Displacement</b>
+        <small>Moves the area by a set distance</small>
+      </button>
     </div>
 
     <div v-else-if="p.pick.choice === 'support'" class="group cards" role="group" aria-label="Kind">
@@ -313,7 +330,7 @@ onUnmounted(() => {
     </div>
 
     <template v-else>
-      <div class="group">
+      <div v-if="!displacement" class="group">
         <SegmentedControl
           :model-value="load?.kind"
           :options="loadKinds"
@@ -333,17 +350,19 @@ onUnmounted(() => {
             type="number"
             min="0"
             step="any"
-            :aria-label="`Force in ${force.unit}`"
+            :aria-label="`${vectorName} in ${force.unit}`"
             @change="updateMagnitude"
             @keydown.enter="enter($event, updateMagnitude)"
           />
+          <span v-if="displacement" class="help">mm</span>
           <SegmentedControl
+            v-else
             :model-value="force.unit"
             :options="forceUnits"
             label="Force unit"
             @update:model-value="p.updateLoad(force.id, { unit: $event })"
           />
-          <small class="help">
+          <small v-if="!displacement" class="help">
             = {{ fmt(force.unit === 'N' ? magnitude / 9.81 : magnitude * 9.81) }}
             {{ force.unit === 'N' ? 'kg' : 'N' }}
           </small>
@@ -393,11 +412,20 @@ onUnmounted(() => {
                 :value="component"
                 type="number"
                 step="any"
-                :aria-label="`Force ${'XYZ'[i]} in ${force.unit}`"
+                :aria-label="`${vectorName} ${'XYZ'[i]} in ${force.unit}`"
                 @change="updateVector(i, $event)"
               />
             </label>
           </div>
+        </div>
+        <div v-if="displacement" class="row">
+          <span class="help">Other directions</span>
+          <SegmentedControl
+            :model-value="displacement.others"
+            :options="otherDirections"
+            label="Other directions"
+            @update:model-value="p.updateLoad(displacement.id, { others: $event })"
+          />
         </div>
       </template>
       <div v-else-if="load?.kind === 'pressure'" class="row">
@@ -449,7 +477,7 @@ onUnmounted(() => {
         class="radius"
         :value="radiusValue"
         type="number"
-        :min="support ? 0 : 0.01"
+        :min="radiusMin"
         step="any"
         @change="typeRadius"
       />
@@ -540,6 +568,10 @@ header .load {
   color: var(--filament);
   font-weight: 600;
 }
+header .displacement {
+  color: var(--displacement);
+  font-weight: 600;
+}
 svg {
   font-size: 22px;
 }
@@ -573,6 +605,12 @@ svg {
   border-color: #b9c6f5;
   background: var(--filament-tint);
   color: var(--filament);
+}
+.choice.displacement {
+  grid-column: 1 / -1;
+  border-color: #d6c1ef;
+  background: var(--displacement-tint);
+  color: var(--displacement);
 }
 .group {
   display: grid;

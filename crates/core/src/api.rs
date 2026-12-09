@@ -9,7 +9,7 @@ use crate::fem::loads::{Load, Target, target_polylines};
 use crate::fem::nonlinear::{NonlinearQuadratureState, NonlinearSolution, TangentDevice};
 use crate::fem::post::{Post, post_process_mixed, post_process_nonlinear};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
-use crate::fem::supports::{Contact, Supports, SurfacePoint};
+use crate::fem::supports::{Contact, Displacement, Supports, SurfacePoint};
 use crate::fem::{solve_linear_contact, solve_linear_contact_mixed_async};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Edge, Face, Geometry, RenderMesh, Vertex, edge_triangles, render_surface};
@@ -187,6 +187,51 @@ fn solve_contacts(values: &[u32]) -> Result<Vec<Contact>, &'static str> {
         rest = next;
     }
     Ok(contacts)
+}
+
+/// Reads the displacements from `[nF, F..., nE, E..., nV, V..., nP, P (x, y, z)..., radius, dx, dy,
+/// dz, fixed]` blocks. `fixed` is 1 if all 3 components are set.
+fn solve_displacements(values: &[f64]) -> Result<Vec<Displacement>, &'static str> {
+    const INVALID: &str = "Invalid displacement data.";
+    if values.iter().any(|value| !value.is_finite()) {
+        return Err(INVALID);
+    }
+    let mut items = Vec::new();
+    let mut rest = values;
+    while !rest.is_empty() {
+        let mut take = |width: usize| -> Result<Vec<f64>, &'static str> {
+            let (&count, after) = rest.split_first().ok_or(INVALID)?;
+            if count < 0.0 || count.fract() != 0.0 || after.len() < width * count as usize {
+                return Err(INVALID);
+            }
+            let (taken, next) = after.split_at(width * count as usize);
+            rest = next;
+            Ok(taken.to_vec())
+        };
+        let ids = |values: Vec<f64>| values.into_iter().map(|id| id as u32).collect();
+        let faces = ids(take(1)?);
+        let edges = ids(take(1)?);
+        let vertices = ids(take(1)?);
+        let points = take(3)?.as_chunks::<3>().0.to_vec();
+        let [radius, dx, dy, dz, fixed, next @ ..] = rest else {
+            return Err(INVALID);
+        };
+        if *radius < 0.0 || [dx, dy, dz].iter().all(|value| **value == 0.0) {
+            return Err("A displacement must not be zero and its radius must not be negative.");
+        }
+        items.push(Displacement {
+            faces,
+            edges,
+            vertices,
+            points,
+            radius: *radius,
+            value: [*dx, *dy, *dz],
+            fixed: *fixed != 0.0,
+            nodes: Vec::new(),
+        });
+        rest = next;
+    }
+    Ok(items)
 }
 
 fn take_ids(values: &[u32]) -> Result<(&[u32], &[u32]), &'static str> {
@@ -654,6 +699,7 @@ impl SolveResult {
                 .plastic_strain
                 .iter()
                 .fold(0.0_f64, |maximum, &value| maximum.max(value)),
+            reactions: self.contact.reactions.iter().flatten().copied().collect(),
         }
     }
 }
@@ -1044,10 +1090,17 @@ pub struct Solution {
     plastic_strain: Vec<f32>,
     volume_plastic_strain: Vec<f32>,
     max_plastic_strain: f64,
+    reactions: Vec<f64>,
 }
 
 #[wasm_bindgen]
 impl Solution {
+    /// The reaction force in N on each displacement, 3 values per item.
+    #[wasm_bindgen(getter)]
+    pub fn reactions(&self) -> Vec<f64> {
+        self.reactions.clone()
+    }
+
     #[wasm_bindgen(getter)]
     pub fn displacement(&self) -> Vec<f32> {
         self.displacement.clone()
@@ -1643,6 +1696,7 @@ impl Part {
         lift_points: Option<Vec<f64>>,
         layered: Option<Vec<f64>>,
         contacts: Option<Vec<u32>>,
+        displacements: Option<Vec<f64>>,
     ) -> Result<Solution, JsError> {
         crate::par::block_on(self.solve_with(
             material,
@@ -1668,6 +1722,7 @@ impl Part {
             lift_points,
             layered,
             contacts,
+            displacements,
             TangentDevice::Cpu,
         ))
     }
@@ -1705,6 +1760,7 @@ impl Part {
         lift_points: Option<Vec<f64>>,
         layered: Option<Vec<f64>>,
         contacts: Option<Vec<u32>>,
+        displacements: Option<Vec<f64>>,
         tangent: String,
         solver: String,
     ) -> SolveOutput {
@@ -1737,6 +1793,7 @@ impl Part {
                     lift_points,
                     layered,
                     contacts,
+                    displacements,
                     device,
                 )
                 .await
@@ -1777,6 +1834,7 @@ impl Part {
         lift_points: Option<Vec<f64>>,
         layered: Option<Vec<f64>>,
         contacts: Option<Vec<u32>>,
+        displacements: Option<Vec<f64>>,
         tangent: TangentDevice,
     ) -> Result<Solution, JsError> {
         #[cfg(feature = "gpu")]
@@ -1819,6 +1877,8 @@ impl Part {
             rest_points: solve_surface_points(rest_points)?,
             lift_points: solve_surface_points(lift_points)?,
             contacts: solve_contacts(&contacts.unwrap_or_default()).map_err(JsError::new)?,
+            displacements: solve_displacements(&displacements.unwrap_or_default())
+                .map_err(JsError::new)?,
             ..Supports::default()
         };
         let large_rotation = large_rotation.unwrap_or(false);
@@ -2347,6 +2407,7 @@ mod tests {
                     None,
                     None,
                     None,
+                    None,
                 )
                 .unwrap();
             assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
@@ -2433,6 +2494,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap();
 
@@ -2459,6 +2521,7 @@ mod tests {
                 None,
                 Some(1.0),
                 Some(0.2),
+                None,
                 None,
                 None,
                 None,

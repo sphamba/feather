@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import type { SupportKind } from '@/stores/project'
 
-defineProps<{ kind: SupportKind | 'load' }>()
+defineProps<{ kind: SupportKind | 'load' | 'displacement' }>()
 </script>
 
 <template>
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path v-if="kind === 'load'" d="M12 4v15M6 13l6 6 6-6" />
+    <path v-else-if="kind === 'displacement'" d="M12 2v18M7 10l5 5 5-5M7 15l5 5 5-5M8 2h8" />
     <path
       v-else-if="kind === 'fixed'"
       d="M12 2.5L5 16.5L19 16.5ZM8.5 16.5L5 21.75M13.75 16.5L10.25 21.75M19 16.5L15.5 21.75"

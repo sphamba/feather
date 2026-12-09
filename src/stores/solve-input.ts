@@ -59,8 +59,25 @@ export function makeSolveInput(
     loadIds.push(...ids)
     loadValues.push(...values)
   }
+  const displacements: number[] = []
   for (const load of loads) {
     const { type, ids } = load.target
+    if (load.kind === 'displacement') {
+      const own = ids.filter((id) => !isPoint(type, id))
+      const list = (of: SupportTarget['type']) => (type === of ? [own.length, ...own] : [0])
+      const picked = ids.filter((id) => isPoint(type, id))
+      displacements.push(
+        ...list('face'),
+        ...list('edge'),
+        ...list('vertex'),
+        picked.length,
+        ...picked.flatMap(pointAt),
+        (load.radius ?? 0) * UNITS[unit],
+        ...usageToPart(load.vector, rotation),
+        +(load.others === 'fixed'),
+      )
+      continue
+    }
     if (load.kind === 'pressure') {
       const pressure =
         load.value * (load.unit === 'kPa' ? 0.001 : 1) * (load.sense === 'push' ? -1 : 1)
@@ -117,6 +134,7 @@ export function makeSolveInput(
     loadIds: new Uint32Array(loadIds),
     loadOffsets: new Uint32Array(loadOffsets),
     loadValues: new Float64Array(loadValues),
+    ...(displacements.length && { displacements: new Float64Array(displacements) }),
     wallThickness,
     infill,
     largeRotation: largeRotation || largeStrain,

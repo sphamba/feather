@@ -1,5 +1,6 @@
 pub mod buckling;
 pub mod contact;
+pub mod displacement;
 pub mod large_rotation;
 pub mod large_strain;
 pub mod linear;
@@ -80,6 +81,7 @@ pub struct Solution {
     pub matrix: Option<BsrMatrix>,
     pub projectors: Vec<[[f64; 3]; 3]>,
     pub pairs: Vec<ContactPair>,
+    pub reactions: Vec<Point>,
 }
 
 /// Face ids of the root nodes that hold the rigid body modes of a beam with a sliding root.
@@ -217,6 +219,7 @@ pub fn solve_app(
         matrix: Some(solution.matrix),
         projectors: solution.projectors,
         pairs: solution.pairs,
+        reactions: solution.reactions,
         ..Solution::default()
     })
 }

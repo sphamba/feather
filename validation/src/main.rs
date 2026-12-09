@@ -286,6 +286,7 @@ fn main() -> Result<(), String> {
         cases::buckling::cases(),
         cases::modal::cases(),
         cases::contact::cases(),
+        cases::displacement::cases(),
     ]
     .into_iter()
     .flatten()

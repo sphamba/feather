@@ -1,7 +1,9 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import { checkRigidBody } from '@/rigid'
+import { checkRigidBody, type Vector3 } from '@/rigid'
 import { loadResultant } from '@/viewer/symbols'
+import { usageToPart } from '@/orientation'
 import {
+  displacementConflict,
   isSupport,
   LOAD_KINDS,
   meshConstraints,
@@ -44,8 +46,24 @@ export function useSupports(
       : part.value?.mesh,
   )
 
+  const rigidSupports = computed(() => [
+    ...supports.value,
+    ...loads.value.flatMap((load) => {
+      if (load.kind !== 'displacement') return []
+      const vector = usageToPart(load.vector, rotation.value)
+      const length = Math.hypot(...vector)
+      return [
+        {
+          ...load,
+          kind: 'fixed' as const,
+          ...(load.others === 'free' &&
+            length > 0 && { directions: [vector.map((value) => value / length) as Vector3] }),
+        },
+      ]
+    }),
+  ])
   const rigidBody = computed(() =>
-    rigidMesh.value ? checkRigidBody(rigidMesh.value, supports.value, rotation.value) : null,
+    rigidMesh.value ? checkRigidBody(rigidMesh.value, rigidSupports.value, rotation.value) : null,
   )
   const freeMode = computed(() =>
     rigidBody.value && !rigidBody.value.held && supports.value.length
@@ -54,13 +72,16 @@ export function useSupports(
   )
   const supportChecks = computed(() => {
     const itemChecks = [...supports.value, ...loads.value].map((item) => {
-      const problem = validateSupportOrLoad(
-        item,
-        part.value ? part.value.mesh.vertexPositions.length / 3 : Infinity,
-      )
+      const problem =
+        validateSupportOrLoad(
+          item,
+          part.value ? part.value.mesh.vertexPositions.length / 3 : Infinity,
+        ) || (isSupport(item) ? '' : displacementConflict(item, supports.value, loads.value))
       const name = isSupport(item)
         ? `${SUPPORT_KINDS[item.kind]} support`
-        : `${LOAD_KINDS[item.kind].label} load`
+        : item.kind === 'displacement'
+          ? 'Displacement'
+          : `${LOAD_KINDS[item.kind].label} load`
       return {
         ok: !problem,
         text: problem ? `${name}: ${problem}` : `${name} is valid.`,
@@ -74,11 +95,17 @@ export function useSupports(
         .flatMap((support) => support.target.ids),
     )
     const loadOnFixedFace = loads.value.some(
-      (load) => load.target.type === 'face' && load.target.ids.some((id) => fixedFaces.has(id)),
+      (load) =>
+        load.kind !== 'displacement' &&
+        load.target.type === 'face' &&
+        load.target.ids.some((id) => fixedFaces.has(id)),
     )
     return [
       { ok: supports.value.length > 0, text: 'At least one support is set.' },
-      { ok: loads.value.length > 0 || selfWeight.value, text: 'At least one load is set.' },
+      {
+        ok: loads.value.length > 0 || selfWeight.value,
+        text: 'At least one load or displacement is set.',
+      },
       {
         ok: rigid?.held ?? false,
         text: rigid?.message ?? 'Add supports to prevent all rigid-body motions.',
@@ -183,7 +210,7 @@ export function useSupports(
       screen: null,
       addMore: false,
       ...pick.value,
-      choice: isSupport(item) ? 'support' : 'load',
+      choice: isSupport(item) ? 'support' : item.kind === 'displacement' ? 'displacement' : 'load',
     }
   }
   function openItem(id: number) {
@@ -233,14 +260,24 @@ export function useSupports(
   const newLoad = (kind: LoadKind, target: SupportTarget, id: number): Load =>
     kind === 'pressure'
       ? { id, target, kind, value: LOAD_KINDS.pressure.value, unit: 'kPa', sense: 'push' }
-      : {
-          id,
-          target,
-          kind,
-          unit: 'N',
-          vector: [0, 0, -LOAD_KINDS.force.value],
-          ...(target.type === 'face' ? {} : { radius: defaultLoadRadius() }),
-        }
+      : kind === 'displacement'
+        ? {
+            id,
+            target,
+            kind,
+            unit: 'mm',
+            vector: [0, 0, -LOAD_KINDS.displacement.value],
+            others: 'free',
+            ...(target.type === 'face' ? {} : { radius: defaultLoadRadius() || undefined }),
+          }
+        : {
+            id,
+            target,
+            kind,
+            unit: 'N',
+            vector: [0, 0, -LOAD_KINDS.force.value],
+            ...(target.type === 'face' ? {} : { radius: defaultLoadRadius() }),
+          }
 
   function addLoad(kind: LoadKind, target: SupportTarget) {
     const load = newLoad(kind, target, nextId++)
@@ -273,7 +310,7 @@ export function useSupports(
       return
     }
     if (
-      load.kind === 'force' &&
+      load.kind !== 'pressure' &&
       update.target &&
       update.target.type !== 'face' &&
       load.radius === undefined &&

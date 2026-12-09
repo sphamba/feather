@@ -19,6 +19,8 @@ export interface RigidSupport {
   kind: 'fixed' | 'rests' | 'lift' | 'contact'
   target: { type: 'face' | 'edge' | 'vertex'; ids: number[] }
   radius?: number
+  /** The held directions of a fixed support, all 3 axes if not set. */
+  directions?: Vector3[]
 }
 
 export interface RigidBodyResult {
@@ -180,14 +182,14 @@ export function checkRigidBody(
   const rows: number[][] = []
 
   for (const support of supports) {
-    const { kind, target } = support
+    const { kind, target, directions = DIRECTIONS } = support
     if (kind === 'contact') continue
     const region = regionPoints(mesh, support)
     if (region?.length) {
       for (let offset = 0; offset + 5 < region.length; offset += 6) {
         const p = point(region, offset)
         if (!p) continue
-        if (kind === 'fixed') for (const d of DIRECTIONS) addRow(rows, p, d, center, scale)
+        if (kind === 'fixed') for (const d of directions) addRow(rows, p, d, center, scale)
         else addRow(rows, p, point(region, offset + 3) ?? [0, 0, 0], center, scale)
       }
       continue
@@ -197,7 +199,7 @@ export function checkRigidBody(
       if (kind !== 'fixed') continue
       for (const id of ids) {
         const p = point(mesh.vertexPositions, id * 3)
-        if (p) for (const d of DIRECTIONS) addRow(rows, p, d, center, scale)
+        if (p) for (const d of directions) addRow(rows, p, d, center, scale)
       }
       continue
     }
@@ -209,7 +211,7 @@ export function checkRigidBody(
       const p = point(positions, offset)
       if (!p) continue
       if (kind === 'fixed') {
-        for (const d of DIRECTIONS) addRow(rows, p, d, center, scale)
+        for (const d of directions) addRow(rows, p, d, center, scale)
       } else if (target.type === 'face') {
         const normal = point(mesh.normals, offset)
         if (normal) addRow(rows, p, normal, center, scale)

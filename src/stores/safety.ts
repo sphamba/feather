@@ -38,6 +38,8 @@ export interface Result {
   maxVonMises: number
   maxVonMisesAt: [number, number, number]
   loadFraction: number
+  /** The reaction force in N on each displacement item, in the usage frame. */
+  reactions?: { id: number; force: [number, number, number] }[]
   note?: string
   /** The solver version of a result from a study file of another solver version. Empty if the file does not tell it. */
   solver?: string

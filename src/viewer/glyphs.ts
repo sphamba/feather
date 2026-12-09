@@ -15,8 +15,8 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
   protected glyphs?: {
     vao: WebGLVertexArrayObject
     buffer: WebGLBuffer
-    count: number
-    fixedCount: number
+    /** The instance counts of the fixed, the other and the displacement glyphs. */
+    counts: number[]
   }
   protected symbolBuildDistance = 0
   protected symbolTimer = 0
@@ -90,7 +90,7 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
     this.symbolQueued = false
   }
 
-  private uploadSymbols({ arrows: data, fixed, other }: SymbolResult) {
+  private uploadSymbols({ arrows: data, fixed, other, displacement }: SymbolResult) {
     this.freeArrows()
     this.freeGlyphs()
     if (data.length) {
@@ -108,10 +108,10 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
       gl.vertexAttribI4ui(2, 0, 0, 0, 0)
       this.arrows = { vao, buffer, count: data.length / 6 }
     }
-    if (fixed.length || other.length) {
-      const glyphs = new Float32Array(fixed.length + other.length)
-      glyphs.set(fixed)
-      glyphs.set(other, fixed.length)
+    const groups = [fixed, other, displacement]
+    if (groups.some((group) => group.length)) {
+      const glyphs = new Float32Array(groups.reduce((sum, group) => sum + group.length, 0))
+      groups.reduce((offset, group) => (glyphs.set(group, offset), offset + group.length), 0)
       const gl = this.gl
       const vao = gl.createVertexArray()
       const buffer = gl.createBuffer()
@@ -124,12 +124,7 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
         gl.vertexAttribDivisor(location, 1)
       }
       gl.vertexAttribI4ui(2, 0, 0, 0, 0)
-      this.glyphs = {
-        vao,
-        buffer,
-        count: glyphs.length / 6,
-        fixedCount: fixed.length / 6,
-      }
+      this.glyphs = { vao, buffer, counts: groups.map((group) => group.length / 6) }
     }
     this.request()
   }

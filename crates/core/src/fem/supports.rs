@@ -28,6 +28,23 @@ pub struct Contact {
     pub b_faces: Vec<u32>,
 }
 
+/// A set displacement of faces, edges, vertices and points. The region rule of a fixed support
+/// gives the nodes. With `fixed`, all 3 components are set, else only the component along
+/// `value`.
+#[derive(Clone, Default)]
+pub struct Displacement {
+    pub faces: Vec<u32>,
+    pub edges: Vec<u32>,
+    pub vertices: Vec<u32>,
+    pub points: Vec<Point>,
+    pub radius: f64,
+    pub value: Point,
+    pub fixed: bool,
+    /// The nodes that the item holds, without the fixed nodes and the nodes of the items before
+    /// it. `resolve` sets them.
+    pub nodes: Vec<u32>,
+}
+
 #[derive(Clone, Default)]
 pub struct Supports {
     pub fixed_faces: Vec<u32>,
@@ -49,9 +66,41 @@ pub struct Supports {
     /// the undeformed lift face at the point nearest to the deformed node.
     pub deformed: Vec<Point>,
     pub contacts: Vec<Contact>,
+    pub displacements: Vec<Displacement>,
 }
 
 impl Supports {
+    /// The set displacement of each node, scaled by `fraction`.
+    pub(crate) fn prescribed(&self, node_count: usize, fraction: f64) -> Vec<f64> {
+        let mut values = vec![0.0; 3 * node_count];
+        for item in &self.displacements {
+            for &node in &item.nodes {
+                for component in 0..3 {
+                    values[3 * node as usize + component] = fraction * item.value[component];
+                }
+            }
+        }
+        values
+    }
+
+    /// The sum of the constrained part `r - P r` of `reaction` on the nodes of each displacement.
+    pub(crate) fn reactions(&self, reaction: &[f64], projectors: &[[[f64; 3]; 3]]) -> Vec<Point> {
+        self.displacements
+            .iter()
+            .map(|item| {
+                let mut sum = [0.0; 3];
+                for &node in &item.nodes {
+                    let node = node as usize;
+                    let r: Point = std::array::from_fn(|i| reaction[3 * node + i]);
+                    for (i, row) in projectors[node].iter().enumerate() {
+                        sum[i] += r[i] - dot(*row, r);
+                    }
+                }
+                sum
+            })
+            .collect()
+    }
+
     /// True if a support can open: "Resting (can lift)" or "Contact".
     pub(crate) fn unilateral(&self) -> bool {
         !self.lift_faces.is_empty() || !self.contacts.is_empty()
@@ -93,8 +142,49 @@ pub fn resolve(
     if supports.fixed_radii.iter().all(|&radius| radius <= 0.0)
         && supports.rest_points.is_empty()
         && supports.lift_points.is_empty()
+        && supports.displacements.is_empty()
     {
         return (resolved, all_faces, all_ids);
+    }
+    if !supports.displacements.is_empty() {
+        let fixed = |supports: &Supports| {
+            let (resolved, ..) = resolve(nodes, faces, face_ids, locks, geometry, supports);
+            support_data(nodes, faces, face_ids, locks, geometry, &resolved).0
+        };
+        let mut taken = fixed(&Supports {
+            fixed_faces: supports.fixed_faces.clone(),
+            fixed_edges: supports.fixed_edges.clone(),
+            fixed_vertices: supports.fixed_vertices.clone(),
+            fixed_points: supports.fixed_points.clone(),
+            fixed_radii: supports.fixed_radii.clone(),
+            fixed_nodes: supports.fixed_nodes.clone(),
+            ..Supports::default()
+        });
+        for item in &mut resolved.displacements {
+            let held = fixed(&Supports {
+                fixed_faces: item.faces.clone(),
+                fixed_edges: item.edges.clone(),
+                fixed_vertices: item.vertices.clone(),
+                fixed_points: item.points.clone(),
+                fixed_radii: vec![
+                    item.radius;
+                    item.edges.len() + item.vertices.len() + item.points.len()
+                ],
+                ..Supports::default()
+            });
+            item.nodes = (0..nodes.len() as u32)
+                .filter(|&node| held[node as usize] && !taken[node as usize])
+                .collect();
+            for &node in &item.nodes {
+                taken[node as usize] = true;
+            }
+        }
+        if supports.fixed_radii.iter().all(|&radius| radius <= 0.0)
+            && supports.rest_points.is_empty()
+            && supports.lift_points.is_empty()
+        {
+            return (resolved, all_faces, all_ids);
+        }
     }
     let adjacency = face_adjacency(faces);
     let targets = supports
@@ -384,13 +474,21 @@ pub(crate) fn selected_constraints(
     (fixed, rest_faces, normals): &SupportData,
     active: Option<&[Vec<bool>]>,
 ) -> Vec<Vec<Point>> {
+    let mut set: Vec<Option<&Displacement>> = vec![None; nodes.len()];
+    for item in &supports.displacements {
+        for &node in &item.nodes {
+            set[node as usize] = Some(item);
+        }
+    }
     let mut constraints = Vec::with_capacity(nodes.len());
     for node in 0..nodes.len() {
-        if fixed[node] {
+        if fixed[node] || set[node].is_some_and(|item| item.fixed) {
             constraints.push(vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
             continue;
         }
-        let mut basis: Vec<Point> = Vec::new();
+        let mut basis: Vec<Point> = set[node]
+            .map(|item| vec![unit(item.value)])
+            .unwrap_or_default();
         for (slot, directions) in normals[node].iter().enumerate() {
             if active.is_some_and(|active| !active[node][slot])
                 && supports.lift_faces.contains(&rest_faces[slot])

@@ -1397,6 +1397,10 @@ impl NonlinearProblem<'_> {
             .iter()
             .map(|value| loaded.load_fraction * value)
             .collect::<Vec<_>>();
+        let mut supports = self.supports.clone();
+        for item in &mut supports.displacements {
+            item.value = item.value.map(|value| loaded.load_fraction * value);
+        }
         let linear = crate::fem::contact::solve_mixed(
             self.nodes,
             self.tets,
@@ -1408,7 +1412,7 @@ impl NonlinearProblem<'_> {
             self.geometry,
             matrix,
             &external,
-            &self.supports,
+            &supports,
             &mut |_, iteration, residual, _| {
                 let _ = progress(stage, iteration, residual, 1.0);
             },
@@ -1505,6 +1509,15 @@ impl NonlinearProblem<'_> {
             reaction[index] -= external;
             residual[index] = -reaction[index];
             external_norm_squared += external * external;
+        }
+        if !self.supports.displacements.is_empty() {
+            let mut free = reaction.clone();
+            pcg::project_in_place(&mut free, &pass.projectors);
+            external_norm_squared += reaction
+                .iter()
+                .zip(&free)
+                .map(|(reaction, free)| (reaction - free).powi(2))
+                .sum::<f64>();
         }
         pcg::project_in_place(&mut residual, &pass.projectors);
         pass.couplings.project_in_place(&mut residual);
@@ -2147,6 +2160,13 @@ impl NonlinearSolver<'_, '_> {
                 )
             });
             pcg::project_in_place(&mut displacement, &projectors);
+            for (value, set) in displacement.iter_mut().zip(
+                problem
+                    .supports
+                    .prescribed(problem.nodes.len(), step.target),
+            ) {
+                *value += set;
+            }
             couplings.enforce(&mut displacement);
             let pass = ContactPass {
                 step,
@@ -2200,6 +2220,7 @@ impl NonlinearSolver<'_, '_> {
                     }
                     let solution = NonlinearSolution {
                         contact: ContactSolution {
+                            reactions: problem.supports.reactions(&reaction, &pass.projectors),
                             displacement,
                             active,
                             gaps,
@@ -2305,7 +2326,7 @@ impl NonlinearSolver<'_, '_> {
                 residual_norm
             };
             let tolerance_norm = if step.target == 0.0 {
-                self.problem.full_load_norm
+                self.problem.full_load_norm.max(external_norm)
             } else {
                 external_norm
             };

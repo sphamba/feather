@@ -63,6 +63,19 @@ const needsLargeRotation = computed(() => {
   return maximum > Math.PI / 36
 })
 
+const reactions = computed(() =>
+  (p.result?.reactions ?? []).map(({ id, force }) => {
+    const item = p.loads.find((load) => load.id === id)
+    const vector = item && 'vector' in item ? item.vector : [0, 0, 0]
+    const size = Math.hypot(...force)
+    const length = Math.hypot(...vector)
+    const along = length
+      ? force.reduce((sum, value, axis) => sum + (value * vector[axis]!) / length, 0)
+      : size
+    return { id, size, along: Math.abs(along - size) > 1e-3 * size ? along : null }
+  }),
+)
+
 async function exportVtu() {
   const { result, part } = p
   if (!result || !part) return
@@ -314,6 +327,19 @@ async function applyOption(option: PrintOption) {
             />
           </dt>
           <dd>{{ fmt(p.result.maxVonMises) }} MPa</dd>
+        </div>
+        <div v-for="(reaction, i) in reactions" :key="reaction.id">
+          <dt>
+            Reaction force{{ reactions.length > 1 ? ` ${i + 1}` : ''
+            }}<InfoTip
+              text="The force that the displacement item applies to the part to move it by the set distance."
+            />
+          </dt>
+          <dd>
+            {{ fmt(reaction.size) }} N<small v-if="reaction.along !== null">
+              ({{ fmt(reaction.along) }} N along the displacement)</small
+            >
+          </dd>
         </div>
       </dl>
     </div>
@@ -592,6 +618,9 @@ async function applyOption(option: PrintOption) {
 .stats div {
   background: var(--panel);
   padding: 10px 12px;
+}
+.stats div:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 .stats dt {
   color: var(--muted);

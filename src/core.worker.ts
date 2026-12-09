@@ -89,6 +89,7 @@ function toSolution(solution: Solution): SolutionData {
       iterations: solution.iterations,
       openFaces: solution.openFaces,
       loadFraction: solution.loadFraction,
+      reactions: solution.reactions,
       maxStrain: solution.maxStrain,
       maxPlasticStrain: plastic.maxPlasticStrain,
       note: solution.note,
@@ -219,6 +220,7 @@ async function handle(request: Request) {
         request.liftPoints,
         request.layered,
         request.contacts,
+        request.displacements,
       ]
       const { tangent = 'cpu', solver = 'cpu' } = request
       if (tangent === 'cpu' && solver === 'cpu')

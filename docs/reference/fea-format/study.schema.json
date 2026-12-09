@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sphamba.github.io/feather/study.schema.json",
   "$comment": "SPDX-License-Identifier: MIT",
-  "title": "FEAther study.json, format version 1.1.0",
+  "title": "FEAther study.json, format version 1.2.0",
   "description": "The settings, the supports, the loads and the scalar results of a FEAther study file (.fea). Refer to README.md in this directory.",
   "type": "object",
   "required": [
@@ -108,7 +108,13 @@
     "supports": { "type": "array", "items": { "$ref": "#/$defs/support" } },
     "loads": {
       "type": "array",
-      "items": { "anyOf": [{ "$ref": "#/$defs/force" }, { "$ref": "#/$defs/pressure" }] }
+      "items": {
+        "anyOf": [
+          { "$ref": "#/$defs/force" },
+          { "$ref": "#/$defs/pressure" },
+          { "$ref": "#/$defs/displacement" }
+        ]
+      }
     },
     "solve": {
       "type": "object",
@@ -167,7 +173,19 @@
         "maxStrain": { "$ref": "#/$defs/number" },
         "maxPlasticStrain": { "$ref": "#/$defs/number" },
         "openFaces": { "$ref": "#/$defs/ids" },
-        "solver": { "type": "string" }
+        "solver": { "type": "string" },
+        "reactions": {
+          "description": "The reaction force in N on each displacement item, in the usage frame.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "force"],
+            "properties": {
+              "id": { "type": "integer" },
+              "force": { "$ref": "#/$defs/point" }
+            }
+          }
+        }
       }
     },
     "buckling": {
@@ -249,6 +267,19 @@
         "unit": { "enum": ["N", "kg"] },
         "vector": { "$ref": "#/$defs/point" },
         "radius": { "$ref": "#/$defs/number" }
+      }
+    },
+    "displacement": {
+      "type": "object",
+      "required": ["id", "kind", "target", "unit", "vector", "others"],
+      "properties": {
+        "id": { "type": "integer" },
+        "kind": { "const": "displacement" },
+        "target": { "$ref": "#/$defs/target" },
+        "unit": { "const": "mm" },
+        "vector": { "$ref": "#/$defs/point" },
+        "radius": { "$ref": "#/$defs/number" },
+        "others": { "enum": ["free", "fixed"] }
       }
     },
     "pressure": {

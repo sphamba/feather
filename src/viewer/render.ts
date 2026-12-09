@@ -7,6 +7,12 @@ import { dot, modelView, stacked, type Program } from './scene'
 
 const GL = WebGL2RenderingContext
 const FORCE_ARROW_LINE_WIDTH = 8
+/** The colors of the fixed, the other and the displacement glyphs. */
+const GLYPH_COLORS: [number, number, number][] = [
+  [0.118, 0.62, 0.416],
+  [0.89, 0.659, 0.106],
+  [0.553, 0.247, 0.82],
+]
 /** Label id of the first labeled result marker. The next markers go down from it. */
 export const MARKER_LABEL = -2
 
@@ -294,7 +300,7 @@ export abstract class ViewerRender extends ViewerInteraction {
         gl.bindVertexArray(this.arrows.vao)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.arrows.count)
       }
-      if (this.glyphs?.count) {
+      if (this.glyphs) {
         u = use(p.arrow, {})
         gl.uniformMatrix4fv(u.uView!, false, partView)
         gl.uniformMatrix4fv(u.uProj!, false, proj)
@@ -303,24 +309,15 @@ export abstract class ViewerRender extends ViewerInteraction {
         gl.uniform1f(u.uHeadSize!, 0)
         gl.bindVertexArray(this.glyphs.vao)
         gl.bindBuffer(GL.ARRAY_BUFFER, this.glyphs.buffer)
-        for (const location of [0, 1])
-          gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
-        if (this.glyphs.fixedCount) {
-          gl.uniform4f(u.uColor!, 0.118, 0.62, 0.416, 1)
-          gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.glyphs.fixedCount)
-        }
-        if (this.glyphs.count > this.glyphs.fixedCount) {
-          for (const location of [0, 1])
-            gl.vertexAttribPointer(
-              location,
-              3,
-              GL.FLOAT,
-              false,
-              24,
-              this.glyphs.fixedCount * 24 + location * 12,
-            )
-          gl.uniform4f(u.uColor!, 0.89, 0.659, 0.106, 1)
-          gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.glyphs.count - this.glyphs.fixedCount)
+        let first = 0
+        for (const [group, count] of this.glyphs.counts.entries()) {
+          if (count) {
+            for (const location of [0, 1])
+              gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, first * 24 + location * 12)
+            gl.uniform4f(u.uColor!, ...GLYPH_COLORS[group]!, 1)
+            gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, count)
+          }
+          first += count
         }
       }
       const ghost = this.ghostView(partView)

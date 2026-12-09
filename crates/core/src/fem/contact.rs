@@ -26,6 +26,8 @@ pub struct ContactSolution {
     pub matrix: BsrMatrix,
     pub projectors: Vec<[[f64; 3]; 3]>,
     pub pairs: Vec<ContactPair>,
+    /// The reaction force on the nodes of each displacement, see [`Supports::reactions`].
+    pub reactions: Vec<Point>,
 }
 
 fn active_face_ids(supports: &Supports, face_ids: &[u32], active: &[bool]) -> Vec<u32> {
@@ -694,6 +696,11 @@ pub async fn solve_mixed(
     let contact = supports.unilateral();
     let mut active_set = ActiveSet::new(face_ids, supports);
     let mut displacement = vec![0.0; 3 * nodes.len()];
+    let prescribed = supports.prescribed(nodes.len(), 1.0);
+    let mut shifted = matrix.mat_vec(&prescribed);
+    for (value, load) in shifted.iter_mut().zip(f) {
+        *value = load - *value;
+    }
     let mut initial_changes = None;
     let mut previous_p = 0.0;
     let mut current_p = 0.0;
@@ -728,11 +735,15 @@ pub async fn solve_mixed(
                     "pcg",
                     pcg::solve_from_with_tolerance_async(
                         &matrix,
-                        f,
+                        &shifted,
                         &projectors,
                         &couplings,
                         &displacement,
-                        if contact { 1e-8 } else { 1e-4 },
+                        if contact || !supports.displacements.is_empty() {
+                            1e-8
+                        } else {
+                            1e-4
+                        },
                         &mut preconditioner,
                         &mut |iteration, residual, p| {
                             let p = if contact {
@@ -759,6 +770,9 @@ pub async fn solve_mixed(
             }
             break solved?;
         };
+        for (value, set) in displacement.iter_mut().zip(&prescribed) {
+            *value += set;
+        }
         couplings.enforce(&mut displacement);
 
         let mut reaction = matrix.mat_vec(&displacement);
@@ -786,6 +800,7 @@ pub async fn solve_mixed(
                     progress(&stage, last_iteration, f64::NAN, 1.0);
                 }
                 return Ok(ContactSolution {
+                    reactions: supports.reactions(&reaction, &projectors),
                     displacement,
                     active,
                     gaps,

@@ -41,6 +41,7 @@ type ResultScalars = Pick<
   | 'maxVonMises'
   | 'maxVonMisesAt'
   | 'loadFraction'
+  | 'reactions'
   | 'note'
   | 'solver'
   | 'warnings'
@@ -118,6 +119,7 @@ const NUMBER_KEYS = new Set([
   'maxVonMises',
   'maxVonMisesAt',
   'loadFraction',
+  'force',
   'maxStrain',
   'maxPlasticStrain',
   'factors',

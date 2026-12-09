@@ -78,10 +78,11 @@ const labels = ref<
 const items = computed(() => new Map([...p.supports, ...p.loads].map((item) => [item.id, item])))
 
 function iconKind(item: Support | Load) {
-  return 'unit' in item ? 'load' : item.kind
+  return item.kind === 'displacement' ? item.kind : 'unit' in item ? 'load' : item.kind
 }
 
 function labelKind(item: Support | Load) {
+  if (item.kind === 'displacement') return item.kind
   return 'unit' in item ? 'load' : item.kind === 'fixed' ? 'fixed' : 'resting'
 }
 
@@ -737,6 +738,10 @@ canvas {
 .label-lines .resting,
 .view-label.resting {
   --c: #a87400;
+}
+.label-lines .displacement,
+.view-label.displacement {
+  --c: var(--displacement);
 }
 .label-lines .error,
 .view-label.error {

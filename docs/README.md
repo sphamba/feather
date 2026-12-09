@@ -74,6 +74,7 @@
 - [0033](design/0033-validation.md): Validation report (Done)
 - [0034](design/0034-layered-material.md): Layered material (Done)
 - [0035](design/0035-print-advice.md): Print advice (Done)
+- [0036](design/0036-displacement-control.md): Displacement control (Done)
 
 ## Design docs that are not done
 

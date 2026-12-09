@@ -20,6 +20,7 @@ export const LABELS: Record<string, [string, string]> = {
   frequency_1: ['First bending frequency $f_1$', 'Hz'],
   frequency_2: ['Second bending frequency $f_2$', 'Hz'],
   force: ['Force', 'N'],
+  reaction_force: ['Reaction force $R$', 'N'],
   moment: ['Moment', 'N·mm'],
   end_rotation: ['End rotation', 'rad'],
   pressure: ['Pressure', 'MPa'],
@@ -248,6 +249,17 @@ export const CASES: Record<string, CaseText> = {
     notes: [
       'The stress in each bar is homogeneous. $\\delta$ is the mean x displacement of the loaded face. $R$ is the sum of the forces of the active contact pairs. $\\sigma$ is $\\sigma_{xx}$ at the middle of the second bar.',
       'The 2 contact faces have different meshes. Thus the node-to-surface contact is not exact on each mesh, but its error stays small.',
+    ],
+  },
+  'DC-1': {
+    shape: 'cantilever',
+    description:
+      'The LE-2 cantilever. A displacement item with Free other directions sets the deflection $\\delta$ of the tip face. $\\delta$ is the beam deflection under the force $P$.',
+    formula: [
+      'R = \\frac{\\delta}{\\frac{L^3}{3EI} + \\frac{L}{\\kappa GA}} = P, \\quad \\kappa = \\frac{5}{6}',
+    ],
+    notes: [
+      '$R$ is the reaction force of the item along z. The set tip face cannot rotate and the clamped root is stiffer than the shear term of the beam formula. Thus $R$ is 1 % to 2 % above $P$ and has no expected rate. The limit is the LE-2 limit 5 %.',
     ],
   },
 }

@@ -6208,6 +6208,110 @@
           }
         }
       ]
+    },
+    {
+      "id": "DC-1",
+      "physics": "linear",
+      "title": "Cantilever with a set tip deflection",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "a": 10,
+        "L": 100,
+        "delta": 2.0156,
+        "kappa": 0.8333333333333334
+      },
+      "quantities": [
+        {
+          "name": "reaction_force",
+          "reference": 10,
+          "expected_rate": null,
+          "limit": 0.05
+        }
+      ],
+      "curve": {
+        "columns": [],
+        "reference": []
+      },
+      "families": [
+        {
+          "family": "production",
+          "note": "",
+          "levels": [
+            {
+              "n": 1,
+              "h": 2.9692416627070526,
+              "dofs": 2097,
+              "cells": 382,
+              "solve_time": 0.066574291,
+              "pcg_iterations": 31,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "reaction_force": 10.19291734981221
+              },
+              "errors": {
+                "reaction_force": 0.019291734981221074
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 2.8677726230104716,
+              "dofs": 2430,
+              "cells": 424,
+              "solve_time": 0.064774383,
+              "pcg_iterations": 21,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "reaction_force": 10.14062641177168
+              },
+              "errors": {
+                "reaction_force": 0.014062641177167911
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 2.2628880453240416,
+              "dofs": 5103,
+              "cells": 863,
+              "solve_time": 0.152836014,
+              "pcg_iterations": 26,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "reaction_force": 10.112164414331374
+              },
+              "errors": {
+                "reaction_force": 0.011216441433137447
+              },
+              "curve": []
+            },
+            {
+              "n": 8,
+              "h": 1.2781595059580368,
+              "dofs": 26484,
+              "cells": 4789,
+              "solve_time": 0.611326818,
+              "pcg_iterations": 27,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "reaction_force": 10.085759821218161
+              },
+              "errors": {
+                "reaction_force": 0.00857598212181614
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "reaction_force": [9.092505552009408, 0.9546095526615437, 0.46989744979880677]
+          }
+        }
+      ]
     }
   ]
 }

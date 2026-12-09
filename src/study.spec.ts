@@ -116,6 +116,9 @@ vi.mock('@/core', async () => {
           input.fixedRadii,
           input.restPoints,
           input.liftPoints,
+          input.layered,
+          input.contacts,
+          input.displacements,
         ),
       )
       return {
@@ -328,6 +331,39 @@ it('opens an old study with the isotropic solve and the preset or isotropic laye
     expect([opened.modalEnabled, opened.bucklingModes, opened.modalModes]).toEqual([false, 3, 3])
     expect(opened.modal).toBeNull()
   }
+}, 300_000)
+
+it('saves and opens a study with a displacement and its reaction force, and opens a 1.1.0 file', async () => {
+  const store = useProjectStore()
+  await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
+  store.infill = 100
+  const [fixed, moved] = endFaces(store)
+  store.addSupport('fixed', { type: 'face', ids: [fixed!] })
+  store.addLoad('displacement', { type: 'face', ids: [moved!] })
+  store.updateLoad(store.loads[0]!.id, { others: 'fixed' })
+  await store.runSolve()
+  expect(store.solve.error).toBe('')
+  const [reaction] = store.result!.reactions!
+  expect(reaction!.id).toBe(store.loads[0]!.id)
+  expect(reaction!.force[2]).toBeLessThan(0)
+  expect(store.result!.maxDeformation).toBeCloseTo(1, 3)
+
+  const before = state(store)
+  const bytes = (await store.exportStudy())!
+  const json = studyJson(bytes)
+  expect(json.formatVersion).toBe('1.2.0')
+  expect(json.loads[0]).toMatchObject({ kind: 'displacement', unit: 'mm', others: 'fixed' })
+  expect(json.results.reactions).toEqual([reaction])
+  expect(await validate(bytes)).toEqual(VALID)
+  expect(differences(state(await open(bytes)), before)).toEqual([])
+
+  const older = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  const oldBytes = edit((await older.exportStudy())!, (study) => (study.formatVersion = '1.1.0'))
+  expect(await validate(oldBytes)).toEqual(VALID)
+  const opened = await open(oldBytes)
+  expect(opened.error).toBe('')
+  expect(opened.studyNote).toBe('')
+  expect(opened.loads.map((load) => load.kind)).toEqual(['force'])
 }, 300_000)
 
 it('saves and opens a study with deleted faces with the same geometry, and restores the part', async () => {

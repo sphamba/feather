@@ -11,6 +11,7 @@ export const SUPPORT_KINDS = {
 export const LOAD_KINDS = {
   force: { label: 'Force', unit: 'N', value: 10 },
   pressure: { label: 'Pressure', unit: 'kPa', value: 100 },
+  displacement: { label: 'Displacement', unit: 'mm', value: 1 },
 }
 
 export type SupportKind = keyof typeof SUPPORT_KINDS
@@ -28,7 +29,7 @@ export interface PickState {
   /** Entity under `point`. */
   pointId?: number
   screen: [number, number] | null
-  choice: 'support' | 'load' | null
+  choice: 'support' | 'load' | 'displacement' | null
   addMore: boolean
   /** Clicks pick the side B faces of the open contact. */
   sideB?: boolean
@@ -57,7 +58,16 @@ export type Load = {
       vector: [number, number, number]
       radius?: number
     }
+  | {
+      kind: 'displacement'
+      unit: 'mm'
+      vector: [number, number, number]
+      radius?: number
+      /** Free sets only the component along `vector`. Fixed also holds the other 2 at zero. */
+      others: 'free' | 'fixed'
+    }
 )
+export type DisplacementItem = Extract<Load, { kind: 'displacement' }>
 
 export function isSupport(item: Support | Load): item is Support {
   return item.kind in SUPPORT_KINDS
@@ -67,7 +77,7 @@ export const validRadius = (radius: number | undefined) => Number.isFinite(radiu
 
 export function valueText(item: Support | Load) {
   if (isSupport(item)) return SUPPORT_KINDS[item.kind]
-  return `${fmt(item.kind === 'force' ? Math.hypot(...item.vector) : item.value)} ${item.unit}`
+  return `${fmt('vector' in item ? Math.hypot(...item.vector) : item.value)} ${item.unit}`
 }
 
 export function targetText(target: SupportTarget, baseVertices = Infinity) {
@@ -110,9 +120,35 @@ export function validateSupportOrLoad(item: Support | Load, baseVertices = Infin
     return ''
   }
   if (!item.vector.every(Number.isFinite) || !item.vector.some((value) => value !== 0))
-    return 'Set a force vector that is not zero.'
+    return `Set a ${item.kind === 'force' ? 'force vector' : 'displacement'} that is not zero.`
+  if (item.kind === 'displacement') {
+    if (
+      item.target.type !== 'face' &&
+      item.radius !== undefined &&
+      !(Number.isFinite(item.radius) && item.radius >= 0)
+    )
+      return 'Enter a radius of zero or more.'
+    return ''
+  }
   if (item.target.type !== 'face' && !validRadius(item.radius))
     return 'Enter a radius greater than zero.'
+  return ''
+}
+
+const shares = (a: SupportTarget, b: SupportTarget) =>
+  a.type === b.type && a.ids.some((id) => b.ids.includes(id))
+
+/** The conflict of a displacement with a fixed support or with another displacement. */
+export function displacementConflict(item: Load, supports: Support[], loads: Load[]): string {
+  if (item.kind !== 'displacement') return ''
+  if (supports.some((s) => s.kind === 'fixed' && shares(s.target, item.target)))
+    return 'An entity is also in a fixed support.'
+  if (
+    loads.some(
+      (l) => l.kind === 'displacement' && l.id !== item.id && shares(l.target, item.target),
+    )
+  )
+    return 'An entity is also in another displacement.'
   return ''
 }
 
@@ -127,7 +163,7 @@ export function meshConstraints(
   const zones: number[] = []
   const items = [
     ...supports.map((s) => ({ ...s, clip: s.kind !== 'fixed' })),
-    ...loads.map((l) => ({ ...l, radius: l.kind === 'force' ? l.radius : 0, clip: false })),
+    ...loads.map((l) => ({ ...l, radius: 'radius' in l ? l.radius : 0, clip: false })),
   ]
   const clips = (type: 'edge' | 'vertex', ids: number[], radius: number) => {
     if (!mesh) return 1

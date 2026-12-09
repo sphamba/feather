@@ -37,6 +37,8 @@ Each support glyph is a set of line segments. The glyph length `L` is 0.16 × th
 | Resting (can lift) | A half circle with radius 0.25 and centre `(0, 0.25)`. Its apex touches the face. A base line at `z = 0.25` and 3 diagonals from `(x, 0.25)` to `(x - 0.1, 0.4)`, `x` = -0.15, 0.05, 0.25 |
 | Contact            | No glyph                                                                                                                                                                                  |
 
+A displacement item has a purple glyph with the length `0.2` × the view radius, along the item direction. It is a shaft with 2 open heads at the end and at 0.8 of the length. With **Fixed** other directions, a square of `0.2` × the length is at the base. The glyph starts at the surface and points away from it. If the direction points into the part, the glyph ends at the surface.
+
 A Web Worker (`symbols.worker.ts`) builds the symbols with the functions in `symbols.ts`, so no frame waits for a build. The viewer sends the part mesh to the worker only when the part changes.
 
 - A change of the supports, the loads, the part, the unit or the rotation starts a build at once.

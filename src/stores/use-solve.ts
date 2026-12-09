@@ -2,6 +2,7 @@ import { computed, markRaw, reactive, ref, watch, type Ref } from 'vue'
 import { coreCount, type createCore, type GeneratedMesh } from '@/core'
 import { gpuPlan, type GpuCase, type GpuReport } from '@/gpu'
 import { storedMesh } from '@/mesh'
+import { partToUsage, type Vector3 } from '@/orientation'
 import { setStoredGpu, storedGpu } from '@/storage'
 import { autoDeformationScale } from '@/viewer/result'
 import type { StressResult } from './safety'
@@ -220,6 +221,8 @@ export function useSolve(
       }
       solve.stage = 'Solve'
       const mesh = volumeMesh.value!
+      const displacementIds = loads.value.flatMap((l) => (l.kind === 'displacement' ? [l.id] : []))
+      const solveRotation = rotation.value
       const input = makeSolveInput(
         supports.value,
         loads.value,
@@ -306,6 +309,15 @@ export function useSolve(
         maxVonMises: solution.maxVonMises,
         maxVonMisesAt: at(solution.maxVonMisesAt),
         loadFraction: solution.loadFraction,
+        ...(displacementIds.length && {
+          reactions: displacementIds.map((id, i) => ({
+            id,
+            force: partToUsage(
+              Array.from(solution.reactions!.subarray(i * 3, i * 3 + 3)) as Vector3,
+              solveRotation,
+            ),
+          })),
+        }),
         maxStrain: solution.maxStrain,
         maxPlasticStrain: solution.maxPlasticStrain,
         note: solution.note,

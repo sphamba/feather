@@ -28,6 +28,10 @@ import {
   type SupportTarget,
 } from './project'
 import { regionSamples } from '@/viewer/load-region'
+import { displacementGlyphs } from '@/viewer/symbols'
+import { makeSolveInput } from './solve-input'
+import { valuesOf } from './material'
+import { displacementConflict } from './supports'
 
 it('groups digits in threes with a narrow no-break space from 4 digits on each side', () => {
   const cases = {
@@ -1119,6 +1123,117 @@ it('reports load selection, value, vector and radius errors', () => {
   }
   for (const value of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
     expect(validateSupportOrLoad({ ...pressure, value })).toBe('Enter a value greater than zero.')
+})
+
+it('validates displacements and reports their conflicts', () => {
+  const item: Load = {
+    id: 3,
+    kind: 'displacement',
+    target: { type: 'face', ids: [1] },
+    unit: 'mm',
+    vector: [0, 0, -1],
+    others: 'free',
+  }
+  expect(validateSupportOrLoad(item)).toBe('')
+  expect(validateSupportOrLoad({ ...item, vector: [0, 0, 0] })).toBe(
+    'Set a displacement that is not zero.',
+  )
+  const edge: Load = { ...item, target: { type: 'edge', ids: [2] } }
+  expect(validateSupportOrLoad(edge)).toBe('')
+  expect(validateSupportOrLoad({ ...edge, radius: 0 })).toBe('')
+  expect(validateSupportOrLoad({ ...edge, radius: -1 })).toBe('Enter a radius of zero or more.')
+
+  const fixed: Support = { id: 1, kind: 'fixed', target: { type: 'face', ids: [0, 1] } }
+  const rests: Support = { ...fixed, kind: 'rests' }
+  expect(displacementConflict(item, [rests], [item])).toBe('')
+  expect(displacementConflict(item, [fixed], [item])).toBe('An entity is also in a fixed support.')
+  expect(displacementConflict(item, [], [item, { ...item, id: 4 }])).toBe(
+    'An entity is also in another displacement.',
+  )
+  expect(displacementConflict(item, [], [item, { ...item, id: 4, target: edge.target }])).toBe('')
+})
+
+it('passes one displacement block per item to the solve, and no force for it', () => {
+  const loads: Load[] = [
+    {
+      id: 1,
+      kind: 'displacement',
+      target: { type: 'face', ids: [4, 5] },
+      unit: 'mm',
+      vector: [0, 0, -2],
+      others: 'free',
+    },
+    {
+      id: 2,
+      kind: 'displacement',
+      target: { type: 'vertex', ids: [3, 8] },
+      unit: 'mm',
+      vector: [1, 0, 0],
+      radius: 0.5,
+      others: 'fixed',
+    },
+  ]
+  const input = (items: Load[]) =>
+    makeSolveInput(
+      [],
+      items,
+      identityRotation(),
+      'cm',
+      valuesOf(FILAMENTS[0]!),
+      null,
+      false,
+      1,
+      1,
+      false,
+      false,
+      false,
+      8,
+      [1, 2, 3],
+    )
+  const solveInput = input(loads)
+  expect(solveInput.loadValues).toHaveLength(0)
+  expect([...solveInput.displacements!]).toEqual([
+    2, 4, 5, 0, 0, 0, 0, 0, 0, -2, 0, 0, 0, 1, 3, 1, 10, 20, 30, 5, 1, 0, 0, 1,
+  ])
+  expect(input([]).displacements).toBeUndefined()
+})
+
+it('allows a study with displacements and no load, and draws one arrow for each sample', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addLoad('displacement', { type: 'face', ids: [1] })
+  expect(p.loads[0]).toMatchObject({ unit: 'mm', vector: [0, 0, -1], others: 'free' })
+  expect(p.canGo(3)).toBe(true)
+  p.addLoad('displacement', { type: 'face', ids: [1] })
+  expect(p.itemErrors.get(p.loads[1]!.id)).toBe(
+    'Displacement: An entity is also in another displacement.',
+  )
+  expect(p.canGo(3)).toBe(false)
+
+  const mesh = glyphMesh()
+  const glyphs = (vector: [number, number, number], others: 'free' | 'fixed') =>
+    displacementGlyphs(
+      [
+        {
+          id: 1,
+          kind: 'displacement',
+          target: { type: 'vertex', ids: [0] },
+          unit: 'mm',
+          vector,
+          others,
+        },
+      ],
+      mesh,
+      identityRotation(),
+      10,
+    )
+  const free = glyphs([0, 0, 1], 'free')
+  expect(free).toHaveLength(5 * 6)
+  expect(Array.from(free.slice(0, 6), (value) => +value.toFixed(6))).toEqual([0, 0, 0, 0, 0, 2])
+  const inward = glyphs([0, 0, -1], 'free')
+  expect(Array.from(inward.slice(0, 6), (value) => +value.toFixed(6))).toEqual([0, 0, 2, 0, 0, 0])
+  expect(glyphs([0, 0, 1], 'fixed')).toHaveLength(9 * 6)
 })
 
 it('checks each item and reports its first validation problem', () => {

@@ -220,7 +220,13 @@ export const useProjectStore = defineStore('project', () => {
   const summaries = computed(() => [
     part.value ? `${part.value.name}, ${sizeMm.value!.map(fmt).join(' × ')} mm` : '',
     `${filament.value}, ${infill.value} %, ${fmt(wallThickness.value)} mm walls`,
-    `${plural(supports.value.length, 'support')}, ${plural(loads.value.length, 'load')}`,
+    [
+      plural(supports.value.length, 'support'),
+      plural(loads.value.filter((l) => l.kind !== 'displacement').length, 'load'),
+      ...[loads.value.filter((l) => l.kind === 'displacement').length]
+        .filter(Boolean)
+        .map((count) => plural(count, 'displacement')),
+    ].join(', '),
     meshing.value
       ? `Generating mesh, ${Math.round(meshProgress.value * 100)} %`
       : solve.running

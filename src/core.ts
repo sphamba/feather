@@ -33,6 +33,8 @@ export interface SolveInput {
   restPoints?: Float64Array
   liftPoints?: Float64Array
   contacts?: Uint32Array
+  /** Per item: the face, edge and vertex ids and the points, each with its count first, then the radius, the displacement in mm and 1 if the other directions are fixed. */
+  displacements?: Float64Array
   /** E_z, nu_z, G_xz and the print direction. */
   layered?: Float64Array
   /** Where the element tangents of the nonlinear assembly run. The GPU needs `initGpu` first. */
@@ -79,6 +81,8 @@ export interface SolutionData {
   iterations: number
   openFaces: Uint32Array
   loadFraction: number
+  /** The reaction force in N on each displacement item, 3 values per item. */
+  reactions?: Float64Array
   maxStrain: number
   maxPlasticStrain: number
   note?: string

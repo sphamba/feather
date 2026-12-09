@@ -162,7 +162,7 @@ export abstract class ViewerPicking extends ViewerSlicing {
             segments,
             item.target,
             item.radius ?? 0,
-            item.kind === 'fixed' ? 2 : item.kind === 'force' ? 8 : 4,
+            { fixed: 2, force: 8, displacement: 16 }[item.kind as string] ?? 4,
           )
       this.appliedZones = { mesh, mask, segments }
     }
