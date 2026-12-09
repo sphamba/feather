@@ -46,6 +46,65 @@ pub const PENTA15_WEIGHTS: [f64; 9] = [
     5.0 / 54.0,
 ];
 
+const fn tet10_mass_quadrature() -> ([[f64; 3]; 36], [f64; 36]) {
+    let mut points = [[0.0; 3]; 36];
+    let mut weights = [0.0; 36];
+    let mut k = 0;
+    while k < 4 {
+        let w = (1.0 + GAUSS_4[k]) / 2.0;
+        let mut j = 0;
+        while j < 3 {
+            let v = (1.0 + GAUSS_3[j]) / 2.0;
+            let mut i = 0;
+            while i < 3 {
+                let u = (1.0 + GAUSS_3[i]) / 2.0;
+                let point = 9 * k + 3 * j + i;
+                points[point] = [u * (1.0 - v) * (1.0 - w), v * (1.0 - w), w];
+                weights[point] = GAUSS_3_WEIGHTS[i] * GAUSS_3_WEIGHTS[j] * GAUSS_4_WEIGHTS[k] / 8.0
+                    * (1.0 - v)
+                    * (1.0 - w)
+                    * (1.0 - w);
+                i += 1;
+            }
+            j += 1;
+        }
+        k += 1;
+    }
+    (points, weights)
+}
+
+const fn penta15_mass_quadrature() -> ([[f64; 3]; 27], [f64; 27]) {
+    let mut points = [[0.0; 3]; 27];
+    let mut weights = [0.0; 27];
+    let mut k = 0;
+    while k < 3 {
+        let mut j = 0;
+        while j < 3 {
+            let v = (1.0 + GAUSS_3[j]) / 2.0;
+            let mut i = 0;
+            while i < 3 {
+                let u = (1.0 + GAUSS_3[i]) / 2.0;
+                let point = 9 * k + 3 * j + i;
+                points[point] = [u * (1.0 - v), v, GAUSS_3[k]];
+                weights[point] =
+                    GAUSS_3_WEIGHTS[i] * GAUSS_3_WEIGHTS[j] * GAUSS_3_WEIGHTS[k] / 4.0 * (1.0 - v);
+                i += 1;
+            }
+            j += 1;
+        }
+        k += 1;
+    }
+    (points, weights)
+}
+
+const TET10_MASS_QUADRATURE: ([[f64; 3]; 36], [f64; 36]) = tet10_mass_quadrature();
+const PENTA15_MASS_QUADRATURE: ([[f64; 3]; 27], [f64; 27]) = penta15_mass_quadrature();
+/// Collapsed Gauss rules. They integrate products of two quadratic shape functions exactly.
+pub const TET10_MASS_POINTS: [[f64; 3]; 36] = TET10_MASS_QUADRATURE.0;
+pub const TET10_MASS_WEIGHTS: [f64; 36] = TET10_MASS_QUADRATURE.1;
+pub const PENTA15_MASS_POINTS: [[f64; 3]; 27] = PENTA15_MASS_QUADRATURE.0;
+pub const PENTA15_MASS_WEIGHTS: [f64; 27] = PENTA15_MASS_QUADRATURE.1;
+
 const fn pyra13_quadrature() -> ([[f64; 3]; 36], [f64; 36]) {
     let mut points = [[0.0; 3]; 36];
     let mut weights = [0.0; 36];

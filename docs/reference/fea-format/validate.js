@@ -319,7 +319,7 @@ export async function validateStudy(entries, schema) {
       for (const [array, { type: arrayType, components }] of Object.entries(arrays)) {
         const known =
           spec[section]?.[array] ??
-          (section === 'PointData' && /^buckling_mode_[1-9]\d*$/.test(array)
+          (section === 'PointData' && /^(buckling|vibration)_mode_[1-9]\d*$/.test(array)
             ? /** @type {ArraySpec} */ (['Float32', 3, 'optional'])
             : null)
         if (!known) warnings.push(`${name} ${section} ${array}: FEAther does not use this array`)

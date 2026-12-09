@@ -119,6 +119,25 @@ it('keeps Back in the full bar while Solve runs', () => {
   expect(button(host, 'Back')).toBeDefined()
 })
 
+it('shows the vibration progress and stops the vibration check', async () => {
+  const { p, host } = mountActions(3)
+  const stopModal = vi.spyOn(p, 'stopModal').mockImplementation(() => {})
+  const stopBuckling = vi.spyOn(p, 'stopBuckling').mockImplementation(() => {})
+  p.solve.running = true
+  p.modalCheck.running = true
+  p.modalCheck.progress = 0.4
+  p.modalCheck.stage = 'Mode 3 of 3'
+  await nextTick()
+
+  const bar = host.querySelector<HTMLElement>('[role="progressbar"]')!
+  expect(bar.getAttribute('aria-label')).toBe('Vibration progress')
+  expect(bar.getAttribute('aria-valuenow')).toBe('40')
+  expect(host.querySelector('.run-status')!.textContent).toBe('Mode 3 of 3')
+  button(host, 'Stop')!.click()
+  expect(stopModal).toHaveBeenCalledOnce()
+  expect(stopBuckling).not.toHaveBeenCalled()
+})
+
 it('hands off from static solve progress to buckling progress and Stop', async () => {
   const { p, host } = mountActions(3)
   const stopSolve = vi.spyOn(p, 'stopSolve').mockImplementation(() => {})

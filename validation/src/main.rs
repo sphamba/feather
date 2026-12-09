@@ -284,6 +284,7 @@ fn main() -> Result<(), String> {
         cases::large_rotation::cases(),
         cases::large_strain::cases(),
         cases::buckling::cases(),
+        cases::modal::cases(),
         cases::contact::cases(),
     ]
     .into_iter()

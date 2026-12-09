@@ -263,6 +263,31 @@ pub(crate) fn solid_self_weight<const N: usize, const Q: usize, const D: usize>(
     force
 }
 
+pub(crate) fn solid_mass<const N: usize, const Q: usize, const D: usize>(
+    positions: &[Point; N],
+    density: f64,
+    points: &[[f64; 3]; Q],
+    weights: &[f64; Q],
+    values: Values<N>,
+    gradients: Gradients<N>,
+) -> [[f64; D]; D] {
+    let mut mass = [[0.0; D]; D];
+    for (&natural, weight) in points.iter().zip(weights) {
+        let values = values(natural[0], natural[1], natural[2]);
+        let (_, det_j) = gradients(positions, natural);
+        let factor = density * det_j * weight;
+        for a in 0..N {
+            for b in 0..N {
+                let value = values[a] * values[b] * factor;
+                for component in 0..3 {
+                    mass[3 * a + component][3 * b + component] += value;
+                }
+            }
+        }
+    }
+    mass
+}
+
 pub(crate) fn solid_stresses<const N: usize, const Q: usize, const D: usize>(
     positions: &[Point; N],
     d: &[[f64; 6]; 6],

@@ -3,7 +3,7 @@ import { initSync, load_stl } from '@wasm'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { isReactive, nextTick } from 'vue'
-import type { BucklingData, MeshConstraints, SolutionData, SolveInput } from '@/core'
+import type { BucklingData, MeshConstraints, ModalData, SolutionData, SolveInput } from '@/core'
 import type { ConfirmOptions } from '@/dialog'
 import { identityRotation, partToUsage, turnRotation, type Rotation } from '@/orientation'
 import { faceAreas, meanNormal, toMesh, type GeneratedMesh, type PartMesh } from '@/mesh'
@@ -93,6 +93,13 @@ const core = vi.hoisted(() => ({
         onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
       ) => Promise<BucklingData>
     >(),
+  checkModal:
+    vi.fn<
+      (
+        modes: number,
+        onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
+      ) => Promise<ModalData>
+    >(),
   cancelSolve: vi.fn<() => void>(),
   cancelBuckling: vi.fn<() => void>(),
   initGpu: vi.fn<() => Promise<string>>(),
@@ -112,6 +119,7 @@ vi.mock('@/core', () => ({
     restoreGeometry: core.restoreGeometry,
     solvePart: core.solvePart,
     checkBuckling: core.checkBuckling,
+    checkModal: core.checkModal,
     cancelSolve: core.cancelSolve,
     cancelBuckling: core.cancelBuckling,
     initGpu: core.initGpu,
@@ -131,6 +139,7 @@ beforeEach(() => {
   core.restoreGeometry.mockReset()
   core.solvePart.mockReset()
   core.checkBuckling.mockReset()
+  core.checkModal.mockReset()
   core.cancelSolve.mockReset()
   core.cancelBuckling.mockReset()
   core.initGpu.mockReset()
@@ -1720,6 +1729,58 @@ it('runs buckling after the static solve when the switch is on', async () => {
   expect(p.bucklingCheck).toMatchObject({ running: false, progress: 1, stage: 'Done' })
   expect(p.buckling).toBe(checked)
   expect(p.step).toBe(4)
+})
+
+it('runs the vibration check after buckling with the mode counts of each option', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  const order: string[] = []
+  core.checkBuckling.mockImplementation(async (modes) => {
+    order.push(`buckling ${modes}`)
+    return { factors: new Float64Array([2]), modes: new Float32Array(9) }
+  })
+  const modal = { frequencies: new Float64Array([120, 300]), modes: new Float32Array(18) }
+  core.checkModal.mockImplementation(async (modes, onProgress) => {
+    order.push(`modal ${modes}`)
+    onProgress?.('Mode 2 of 2', 10, 0.1, 0.4)
+    expect(p.modalCheck).toMatchObject({ running: true, progress: 0.4, stage: 'Mode 2 of 2' })
+    return modal
+  })
+  await p.setSolveMode('buckling', true)
+  await p.setSolveMode('modal', true)
+  p.bucklingModes = 5
+  p.modalModes = 2
+  await p.runSolve()
+
+  expect(order).toEqual(['buckling 5', 'modal 2'])
+  expect(p.modal).toBe(modal)
+  expect([p.bucklingMode, p.modalMode]).toEqual([null, 0])
+  expect(p.modalCheck).toMatchObject({ running: false, progress: 1, stage: 'Done', error: '' })
+})
+
+it('gives the vibration error and stops a running vibration check', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  core.checkModal.mockRejectedValueOnce(new Error('The part can move freely.'))
+  await p.checkModal()
+  expect(p.modalCheck.error).toBe('The vibration check failed: The part can move freely.')
+
+  let finish!: (value: ModalData) => void
+  core.checkModal.mockImplementationOnce(
+    () =>
+      new Promise<ModalData>((resolve) => {
+        finish = resolve
+      }),
+  )
+  const running = p.checkModal()
+  await vi.waitFor(() => expect(p.modalCheck.running).toBe(true))
+  p.stopModal()
+  finish({ frequencies: new Float64Array([1]), modes: new Float32Array(9) })
+  await running
+  expect(core.cancelBuckling).toHaveBeenCalledTimes(1)
+  expect(p.modal).toBeNull()
+  expect(p.canCheckBuckling).toBe(false)
 })
 
 it('stops the automatic buckling check and keeps the static result', async () => {

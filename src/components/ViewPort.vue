@@ -23,7 +23,7 @@ import {
 import {
   MARKER_LABEL,
   MESH_UPLOAD_SPINNER_TRIANGLES,
-  normalizedBucklingMode,
+  normalizedMode,
   Viewer,
   type LabelAnchor,
 } from '@/viewer/viewer'
@@ -199,29 +199,33 @@ const maximum = computed(() => {
   if (field.value === 'deformation') return result.value?.maxDeformation ?? 0
   return result.value?.maxPlasticStrain ?? 0
 })
-const bucklingMaximum = computed(() => {
-  const buckling = p.buckling
-  const mode = p.bucklingMode
+const shownMode = () =>
+  p.modalMode !== null
+    ? { data: p.modal, mode: p.modalMode, animate: p.modalPlaying }
+    : { data: p.buckling, mode: p.bucklingMode, animate: false }
+const modeMaximum = computed(() => {
+  const { data, mode } = shownMode()
   const part = p.part
-  if (!buckling || mode === null || !part) return null
+  if (!data || mode === null || !part) return null
   const [lo, hi] = usageBounds(part.mesh.positions, p.rotation)
   const diagonal = Math.hypot(...lo.map((value, axis) => hi[axis]! - value))
-  return normalizedBucklingMode(buckling, mode, diagonal)?.max ?? null
+  return normalizedMode(data, mode, diagonal)?.max ?? null
 })
 const stressCapped = computed(
   () =>
-    bucklingMaximum.value === null &&
+    modeMaximum.value === null &&
     field.value === 'stress' &&
     (result.value?.maxVonMises ?? 0) > p.strengthXY,
 )
 const legendMaximum = computed(
   () =>
-    bucklingMaximum.value ??
-    (field.value === 'plasticStrain' ? 100 * maximum.value : maximum.value),
+    modeMaximum.value ?? (field.value === 'plasticStrain' ? 100 * maximum.value : maximum.value),
 )
 const legendLabel = computed(() =>
-  bucklingMaximum.value !== null
-    ? 'Buckling mode |φ|'
+  modeMaximum.value !== null
+    ? p.modalMode !== null
+      ? 'Vibration mode |φ|'
+      : 'Buckling mode |φ|'
     : field.value === 'stress'
       ? 'Von Mises stress (MPa)'
       : field.value === 'safetyFactor'
@@ -234,7 +238,7 @@ const legendLabel = computed(() =>
 )
 const legends = computed(() => {
   const regions = stressRegions.value
-  if (regions && bucklingMaximum.value === null)
+  if (regions && modeMaximum.value === null)
     return [
       {
         label: 'Von Mises stress walls (MPa)',
@@ -340,8 +344,9 @@ function showItem(event: Event) {
   if (item) viewer?.turnTo(item.target, free)
 }
 
-function updateBuckling() {
-  viewer?.setBuckling(p.bucklingMode === null ? null : p.buckling, p.bucklingMode ?? 0)
+function updateModeShape() {
+  const { data, mode, animate } = shownMode()
+  viewer?.setModeShape(mode === null ? null : data, mode ?? 0, animate)
 }
 
 function showLayers(v: Viewer | undefined, step: number) {
@@ -388,7 +393,7 @@ onMounted(() => {
   updateSupportsAndLoads()
   updateHighlight()
   updateResults()
-  updateBuckling()
+  updateModeShape()
   updateLayers()
   p.setThumbnailCapture(thumbnail)
   window.addEventListener('show-weak-point', showWeakPoint)
@@ -440,7 +445,10 @@ watch(displayedMesh, async (mesh) => {
   updateResults()
   p.uploadingMesh = false
 })
-watch(() => [p.buckling, p.bucklingMode] as const, updateBuckling)
+watch(
+  () => [p.buckling, p.bucklingMode, p.modal, p.modalMode, p.modalPlaying] as const,
+  updateModeShape,
+)
 watch(() => [p.step, p.printDirection, p.lineWidth, p.unit] as const, updateLayers, {
   deep: true,
 })

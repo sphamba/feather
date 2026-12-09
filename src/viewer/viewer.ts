@@ -18,7 +18,7 @@ import vertexVert from './shaders/vertex.vert.glsl?raw'
 import { resultColorMap } from './result'
 import { ViewerRender } from './render'
 
-export { normalizedBucklingMode, nodeDisplacement, motionView } from './deformation'
+export { normalizedMode, nodeDisplacement, motionView } from './deformation'
 export { MESH_UPLOAD_SPINNER_TRIANGLES } from './geometry'
 export { MAX_LEADERS, highlightCenter } from './picking'
 export { MARKER_LABEL } from './render'

@@ -11,7 +11,7 @@ import type { LabelAnchor } from '@/viewer/viewer'
 const viewerMocks = vi.hoisted(() => ({
   setResultMarkers: vi.fn<(positions: number[][], labelPoints?: number[][]) => void>(),
   setVolumeMesh: vi.fn<(mesh: unknown) => void>(),
-  setBuckling: vi.fn<(result: BucklingData | null, mode: number) => void>(),
+  setModeShape: vi.fn<(result: BucklingData | null, mode: number) => void>(),
   setField: vi.fn<(field: ResultField, max: number) => void>(),
   setDeformation: vi.fn<(scale: number) => void>(),
   setResult: vi.fn<(fields: unknown) => void>(),
@@ -45,7 +45,7 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
         {},
         {
           get: (_, key) => {
-            if (key === 'setBuckling') return viewerMocks.setBuckling
+            if (key === 'setModeShape') return viewerMocks.setModeShape
             if (key === 'setVolumeMesh') return viewerMocks.setVolumeMesh
             if (key === 'setField') return viewerMocks.setField
             if (key === 'setResultMarkers') return viewerMocks.setResultMarkers
@@ -82,7 +82,7 @@ afterEach(() => {
   document.body.replaceChildren()
   viewerMocks.setResultMarkers.mockClear()
   viewerMocks.setVolumeMesh.mockClear()
-  viewerMocks.setBuckling.mockClear()
+  viewerMocks.setModeShape.mockClear()
   viewerMocks.setField.mockClear()
   viewerMocks.setDeformation.mockClear()
   viewerMocks.setResult.mockClear()
@@ -397,18 +397,18 @@ it('shows the normalized phi legend only for an available buckling mode', async 
   p.step = 4
   await nextTick()
 
-  expect(viewerMocks.setBuckling).toHaveBeenLastCalledWith(p.buckling, 1)
+  expect(viewerMocks.setModeShape).toHaveBeenLastCalledWith(p.buckling, 1, false)
   expect(host.querySelector('.legend b')!.textContent).toBe('Buckling mode |φ|')
   expect(host.querySelector('.ends')!.textContent).toBe('012')
   expect(host.querySelector('.legend')!.textContent).not.toMatch(/MPa|mm/)
 
   p.bucklingMode = 0
   await nextTick()
-  expect(viewerMocks.setBuckling).toHaveBeenLastCalledWith(p.buckling, 0)
+  expect(viewerMocks.setModeShape).toHaveBeenLastCalledWith(p.buckling, 0, false)
 
   p.buckling = null
   await nextTick()
-  expect(viewerMocks.setBuckling).toHaveBeenLastCalledWith(null, 0)
+  expect(viewerMocks.setModeShape).toHaveBeenLastCalledWith(null, 0, false)
   expect(p.bucklingMode).toBeNull()
   expect(host.querySelector('.legend b')!.textContent).toBe('Von Mises stress (MPa)')
   expect(host.querySelector('.ends')!.textContent).toBe('02040')

@@ -53,6 +53,12 @@ export interface BucklingData {
   modes: Float32Array
 }
 
+/** Natural frequencies in Hz, and the surface modes in the order of the frequencies. */
+export interface ModalData {
+  frequencies: Float64Array
+  modes: Float32Array
+}
+
 export interface SolutionData {
   displacement: Float32Array
   volumeDisplacement: Float32Array
@@ -93,6 +99,7 @@ type Response = {
   volumeMesh?: GeneratedMesh
   solution?: SolutionData
   buckling?: BucklingData
+  modal?: ModalData
   error?: string
   /** The core panicked, so the worker must not be used again. */
   restart?: boolean
@@ -116,6 +123,7 @@ type Request =
   | ({ type: 'refine'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
+  | { type: 'checkModal'; modes: number }
   | { type: 'initGpu' }
 
 function cancelledError() {
@@ -377,6 +385,18 @@ export function createCore() {
     return response.buckling
   }
 
+  async function checkModal(
+    modes: number,
+    onProgress?: (stage: string, iteration: number, residual: number, p: number) => void,
+  ): Promise<ModalData> {
+    const response = await request({ type: 'checkModal', modes }, [], (progress) => {
+      if ('iteration' in progress)
+        onProgress?.(progress.stage, progress.iteration, progress.residual, progress.p)
+    })
+    if (!response.modal) throw new Error('The core did not return a vibration result.')
+    return response.modal
+  }
+
   /** Opens the GPU once in each worker and returns the adapter name. */
   function initGpu(): Promise<string> {
     const target = (worker ??= start())
@@ -422,6 +442,7 @@ export function createCore() {
     refinePart,
     solvePart,
     checkBuckling,
+    checkModal,
     initGpu,
     cancelSolve,
     cancelBuckling: cancelSolve,

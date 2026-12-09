@@ -1,6 +1,6 @@
 # Solver
 
-The solve turns the mesh, the material, the supports and the loads into the nodal displacements and stresses. The entry points are `Part::solve` and `Part::check_buckling` in `crates/core/src/api.rs`. The element code is in `crates/core/src/fem/`. The linear algebra is in `crates/core/src/solver/`.
+The solve turns the mesh, the material, the supports and the loads into the nodal displacements and stresses. The entry points are `Part::solve`, `Part::check_buckling` and `Part::check_modal` in `crates/core/src/api.rs`. The element code is in `crates/core/src/fem/`. The linear algebra is in `crates/core/src/solver/`.
 
 ## Elements
 
@@ -30,6 +30,10 @@ Large strain switches on Large rotations. Refer to [0018](../design/0018-solve-s
 
 The buckling check is linear. `buckling.rs` builds the geometric stiffness from the static stress and solves the eigenvalue problem with LOBPCG (`lobpcg.rs`), with the p-multigrid as preconditioner. It gives the smallest load factors and their mode shapes. The nonlinear buckling solve of [0014](../design/0014-buckling.md) section 3 is not in the code.
 
+## Modal analysis
+
+The vibration check is linear and uses the last static solve only for the mesh and the supports. `modal.rs` assembles the consistent mass matrix and finds the lowest natural frequencies of `K φ = ω² M φ` with LOBPCG on `M φ = θ K φ`, `ω² = 1 / θ`, with the same preconditioner as the buckling check. Fixed supports hold the part. Resting supports, also Resting (can lift), hold the normal in both directions. Contacts and loads have no effect. Refer to [0037](../design/0037-modal-analysis.md).
+
 ## Threads
 
 With the `threads` feature, the assembly, the matrix products and the smoothers use rayon. The results do not depend on the thread count. Refer to [platform](platform.md).
@@ -39,3 +43,4 @@ With the `threads` feature, the assembly, the matrix products and the smoothers 
 - The material is isotropic, or transversely isotropic with the layered material. The plasticity and the large strain laws are isotropic (refer to [materials](materials.md)).
 - The contact has no friction.
 - The buckling check does not include the nonlinear effects before the buckling load.
+- The vibration check has no prestress, no damping and no contact.

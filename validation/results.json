@@ -5708,6 +5708,374 @@
       ]
     },
     {
+      "id": "MD-1",
+      "physics": "modal",
+      "title": "Free vibration of a cantilever",
+      "parameters": {
+        "E": 2000,
+        "nu": 0.3,
+        "rho": 1.2e-9,
+        "b": 10,
+        "h": 15,
+        "L": 200
+      },
+      "quantities": [
+        {
+          "name": "frequency_1",
+          "reference": 52.13683271252699,
+          "expected_rate": null,
+          "limit": 0.01
+        },
+        {
+          "name": "frequency_2",
+          "reference": 326.7359533119074,
+          "expected_rate": null,
+          "limit": 0.02
+        }
+      ],
+      "curve": {
+        "columns": [],
+        "reference": []
+      },
+      "families": [
+        {
+          "family": "tet10",
+          "note": "The finest level is not run. It is out of the time budget.",
+          "levels": [
+            {
+              "n": 1,
+              "h": 6.299605249474366,
+              "dofs": 1107,
+              "cells": 120,
+              "solve_time": 0.14894658,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.52581367552352,
+                "frequency_2": 325.9123791082734
+              },
+              "errors": {
+                "frequency_1": 0.00746077087461957,
+                "frequency_2": 0.002520610894778998
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247371826,
+              "dofs": 6075,
+              "cells": 960,
+              "solve_time": 0.356507089,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.27985976682428,
+                "frequency_2": 323.9254272844568
+              },
+              "errors": {
+                "frequency_1": 0.002743301555848572,
+                "frequency_2": 0.00860182664001964
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.5749013123685915,
+              "dofs": 39123,
+              "cells": 7680,
+              "solve_time": 3.71207651,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.22450287788909,
+                "frequency_2": 323.53879157501655
+              },
+              "errors": {
+                "frequency_1": 0.0016815399171924332,
+                "frequency_2": 0.009785154356241861
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "frequency_1": [1.443411484476822, 0.7061301916768283],
+            "frequency_2": [-1.7708696283070415, -0.18595155316571674]
+          }
+        },
+        {
+          "family": "penta15",
+          "note": "The finest level is not run. It is out of the time budget.",
+          "levels": [
+            {
+              "n": 1,
+              "h": 9.085602964160703,
+              "dofs": 807,
+              "cells": 40,
+              "solve_time": 0.149904378,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.442803240314625,
+                "frequency_2": 325.1359245367631
+              },
+              "errors": {
+                "frequency_1": 0.005868605971419513,
+                "frequency_2": 0.0048970086056518355
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 4.542801482080328,
+              "dofs": 4155,
+              "cells": 320,
+              "solve_time": 0.617366839,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.26823889206801,
+                "frequency_2": 323.83713201959847
+              },
+              "errors": {
+                "frequency_1": 0.002520409712373088,
+                "frequency_2": 0.008872060949906122
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 2.2714007410402695,
+              "dofs": 25683,
+              "cells": 2560,
+              "solve_time": 5.7679313709999995,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.22339902874997,
+                "frequency_2": 323.5338214896477
+              },
+              "errors": {
+                "frequency_1": 0.0016603677615072796,
+                "frequency_2": 0.00980036567693812
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "frequency_1": [1.2193595720844892, 0.6021554489159819],
+            "frequency_2": [-0.8573685453234273, -0.14356630424655625]
+          }
+        },
+        {
+          "family": "pyra13",
+          "note": "The finest level is not run. It is out of the time budget.",
+          "levels": [
+            {
+              "n": 1,
+              "h": 6.2996052494744035,
+              "dofs": 1284,
+              "cells": 120,
+              "solve_time": 0.148053767,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.397505646036095,
+                "frequency_2": 324.98349773163187
+              },
+              "errors": {
+                "frequency_1": 0.004999784604224219,
+                "frequency_2": 0.005363522325939444
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.1498026247373407,
+              "dofs": 7983,
+              "cells": 960,
+              "solve_time": 0.937240662,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.2516206896238,
+                "frequency_2": 323.7298582005437
+              },
+              "errors": {
+                "frequency_1": 0.0022016676335083556,
+                "frequency_2": 0.009200380554673924
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.5749013123682685,
+              "dofs": 56355,
+              "cells": 7680,
+              "solve_time": 12.533415345,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.217394506135754,
+                "frequency_2": 323.49296083885577
+              },
+              "errors": {
+                "frequency_1": 0.0015451992270602392,
+                "frequency_2": 0.009925422776953524
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "frequency_1": [1.183269249168123, 0.5108038332793332],
+            "frequency_2": [-0.7785127796181524, -0.10943501918438413]
+          }
+        },
+        {
+          "family": "mix",
+          "note": "The finest level is not run. It is out of the time budget.",
+          "levels": [
+            {
+              "n": 1,
+              "h": 6.299605249474366,
+              "dofs": 1107,
+              "cells": 120,
+              "solve_time": 0.150619295,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.52581367552352,
+                "frequency_2": 325.9123791082734
+              },
+              "errors": {
+                "frequency_1": 0.00746077087461957,
+                "frequency_2": 0.002520610894778998
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.6056239257685703,
+              "dofs": 5706,
+              "cells": 640,
+              "solve_time": 0.494936477,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.26308624060411,
+                "frequency_2": 323.7979123811246
+              },
+              "errors": {
+                "frequency_1": 0.0024215803206393597,
+                "frequency_2": 0.008992095608095168
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 1.8028119628843369,
+              "dofs": 37167,
+              "cells": 5120,
+              "solve_time": 5.412887873,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.2192448178285,
+                "frequency_2": 323.50439930030205
+              },
+              "errors": {
+                "frequency_1": 0.0015806887571387417,
+                "frequency_2": 0.009890414503972406
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "frequency_1": [2.016584645897637, 0.6153955318139497],
+            "frequency_2": [-2.2793235486229215, -0.13737361008186613]
+          }
+        },
+        {
+          "family": "production",
+          "note": "The finest level is not run. It is out of the time budget.",
+          "levels": [
+            {
+              "n": 1,
+              "h": 3.5652316649207725,
+              "dofs": 3633,
+              "cells": 662,
+              "solve_time": 0.460191579,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.39938702591949,
+                "frequency_2": 325.01362507722934
+              },
+              "errors": {
+                "frequency_1": 0.0050358700314646265,
+                "frequency_2": 0.005271315315073077
+              },
+              "curve": []
+            },
+            {
+              "n": 2,
+              "h": 3.5652316649207725,
+              "dofs": 3633,
+              "cells": 662,
+              "solve_time": 0.457802291,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.39938702591949,
+                "frequency_2": 325.01362507722934
+              },
+              "errors": {
+                "frequency_1": 0.0050358700314646265,
+                "frequency_2": 0.005271315315073077
+              },
+              "curve": []
+            },
+            {
+              "n": 4,
+              "h": 2.9111364357780394,
+              "dofs": 6417,
+              "cells": 1216,
+              "solve_time": 0.516085573,
+              "pcg_iterations": 0,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "frequency_1": 52.333159189174744,
+                "frequency_2": 324.26958873254995
+              },
+              "errors": {
+                "frequency_1": 0.0037656003718189697,
+                "frequency_2": 0.007548494600479473
+              },
+              "curve": []
+            }
+          ],
+          "rates": {
+            "frequency_1": [null, 1.4341380856704522],
+            "frequency_2": [null, -1.7715536237626346]
+          }
+        }
+      ]
+    },
+    {
       "id": "CT-1",
       "physics": "contact",
       "title": "2 bars close a gap",

@@ -159,32 +159,33 @@ pub fn check(
     if !result.converged {
         return Err("The buckling check did not converge.".to_string());
     }
-    let mut buckling = Vec::new();
-    for (theta, mut mode) in result
+    let mut buckling: Vec<_> = result
         .eigenvalues
         .into_iter()
         .zip(result.eigenvectors)
         .filter(|(theta, _)| *theta > 0.0)
-    {
-        let scale = mode
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|u| u.iter().map(|value| value * value).sum::<f64>())
-            .fold(0.0, f64::max)
-            .sqrt();
-        if scale > 0.0 {
-            for value in &mut mode {
-                *value /= scale;
-            }
-            buckling.push((1.0 / theta, mode));
-        }
-    }
+        .filter_map(|(theta, mut mode)| normalize(&mut mode).then(|| (1.0 / theta, mode)))
+        .collect();
     buckling.sort_by(|a, b| a.0.total_cmp(&b.0));
     Ok(Buckling {
         factors: buckling.iter().map(|(factor, _)| *factor).collect(),
         modes: buckling.into_iter().map(|(_, mode)| mode).collect(),
     })
+}
+
+/// Scales `mode` to a largest nodal displacement of 1. Returns false for a zero mode.
+pub(crate) fn normalize(mode: &mut [f64]) -> bool {
+    let scale = mode
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|u| u.iter().map(|value| value * value).sum::<f64>())
+        .fold(0.0, f64::max)
+        .sqrt();
+    if scale > 0.0 {
+        mode.iter_mut().for_each(|value| *value /= scale);
+    }
+    scale > 0.0
 }
 
 pub fn surface_modes(modes: &[Vec<f64>], surface_nodes: &[u32]) -> Vec<f32> {

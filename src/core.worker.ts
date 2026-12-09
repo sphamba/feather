@@ -1,6 +1,7 @@
-import type { BucklingResult, Part, Solution } from '@wasm'
+import type { BucklingResult, ModalResult, Part, Solution } from '@wasm'
 import type {
   BucklingData,
+  ModalData,
   MeshOptions,
   SolutionData,
   SolveInput,
@@ -54,6 +55,7 @@ type Request = (
   | ({ type: 'refine'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
+  | { type: 'checkModal'; modes: number }
   | { type: 'initGpu' }
 ) & { id: number }
 
@@ -107,6 +109,14 @@ function toBuckling(result: BucklingResult): BucklingData {
   }
 }
 
+function toModal(result: ModalResult): ModalData {
+  try {
+    return { frequencies: result.frequencies, modes: result.modes }
+  } finally {
+    result.free()
+  }
+}
+
 async function handle(request: Request) {
   try {
     const { wasm, cores } = await ready
@@ -149,21 +159,17 @@ async function handle(request: Request) {
       else currentPart.restoreOriginal()
       return { mesh: toMesh(currentPart, false) }
     }
-    if (request.type === 'checkBuckling') {
-      if (!currentPart) throw new Error('Import a part before you check buckling.')
-      return {
-        buckling: toBuckling(
-          currentPart.checkBuckling(
-            request.modes,
-            (stage: string, iteration: number, residual: number, p: number) => {
-              self.postMessage(
-                { id: request.id, progress: { stage, iteration, residual, p } },
-                { transfer: [] },
-              )
-            },
-          ),
-        ),
+    if (request.type === 'checkBuckling' || request.type === 'checkModal') {
+      if (!currentPart) throw new Error('Import a part before you check buckling or vibration.')
+      const progress = (stage: string, iteration: number, residual: number, p: number) => {
+        self.postMessage(
+          { id: request.id, progress: { stage, iteration, residual, p } },
+          { transfer: [] },
+        )
       }
+      return request.type === 'checkBuckling'
+        ? { buckling: toBuckling(currentPart.checkBuckling(request.modes, progress)) }
+        : { modal: toModal(currentPart.checkModal(request.modes, progress)) }
     }
     if (request.type === 'solve') {
       if (!currentPart) throw new Error('Import a part before you solve it.')
@@ -261,7 +267,7 @@ async function handle(request: Request) {
 
 self.addEventListener('message', async (e: MessageEvent<Request>) => {
   const reply = await handle(e.data)
-  const data = reply.mesh ?? reply.volumeMesh ?? reply.solution ?? reply.buckling
+  const data = reply.mesh ?? reply.volumeMesh ?? reply.solution ?? reply.buckling ?? reply.modal
   const buffers = new Set<ArrayBuffer>()
   if (data)
     for (const value of Object.values(data))

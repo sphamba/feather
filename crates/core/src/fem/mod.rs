@@ -6,6 +6,7 @@ pub mod element;
 pub mod geometric;
 pub mod loads;
 pub mod material;
+pub mod modal;
 pub mod nonlinear;
 pub mod post;
 pub mod prism;

@@ -90,6 +90,7 @@ export function useStudies(
     clearVolumeMesh,
     result,
     buckling,
+    modal,
     study,
     outdated,
     field,
@@ -100,8 +101,12 @@ export function useStudies(
     largeStrain,
     plasticity,
     bucklingEnabled,
+    modalEnabled,
+    bucklingModes,
+    modalModes,
     solve,
     bucklingCheck,
+    modalCheck,
     clearResultAndStudy,
   }: Deps,
 ) {
@@ -247,6 +252,9 @@ export function useStudies(
     largeStrain.value = json.solve.largeStrain
     plasticity.value = json.solve.plasticity
     bucklingEnabled.value = json.solve.buckling
+    modalEnabled.value = json.solve.modal ?? false
+    bucklingModes.value = json.solve.bucklingModes ?? 3
+    modalModes.value = json.solve.modalModes ?? 3
     restoreNextId()
     scale.value = 5
   }
@@ -263,6 +271,7 @@ export function useStudies(
         result.value = withSafety(restored.result)
         outdated.value = restored.result.solver !== undefined
         buckling.value = restored.buckling && markRaw(restored.buckling)
+        modal.value = restored.modal && markRaw(restored.modal)
         scale.value = autoDeformationScale(
           restored.result.mesh.positions,
           restored.result.fields.displacement,
@@ -304,6 +313,9 @@ export function useStudies(
         largeStrain: largeStrain.value,
         plasticity: plasticity.value,
         buckling: bucklingEnabled.value,
+        modal: modalEnabled.value,
+        bucklingModes: bucklingModes.value,
+        modalModes: modalModes.value,
       },
     }
   }
@@ -342,6 +354,7 @@ export function useStudies(
           openFaces: result.value.openFaces,
         },
         buckling: buckling.value && { factors: buckling.value.factors },
+        modal: modal.value && { frequencies: modal.value.frequencies },
         convergence: study.value,
       },
       stl: part.value.bytes,
@@ -350,6 +363,7 @@ export function useStudies(
       mesh,
       result: result.value,
       buckling: buckling.value,
+      modal: modal.value,
     })
   }
 
@@ -474,7 +488,12 @@ export function useStudies(
   let saveFailed = false
   let touched = false
   const busy = computed(
-    () => meshing.value || solve.running || bucklingCheck.running || simplifying.value,
+    () =>
+      meshing.value ||
+      solve.running ||
+      bucklingCheck.running ||
+      modalCheck.running ||
+      simplifying.value,
   )
   async function writeNow() {
     clearTimeout(saveTimer)
@@ -531,6 +550,9 @@ export function useStudies(
       largeStrain,
       plasticity,
       bucklingEnabled,
+      modalEnabled,
+      bucklingModes,
+      modalModes,
       study,
     ],
     () => autosave(),

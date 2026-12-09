@@ -114,6 +114,7 @@ All the fields are required, but `app`.
 | `mesh`          | object or null | The mesh data that is not in `results.vtu` (3.11)               |
 | `results`       | object or null | The scalar results (3.12)                                       |
 | `buckling`      | object or null | The buckling factors (3.13)                                     |
+| `modal`         | object or null | Optional. The natural frequencies (3.15)                        |
 | `convergence`   | array          | The convergence study (3.14)                                    |
 
 ### 3.3 part
@@ -231,15 +232,18 @@ A pressure:
 
 ### 3.10 solve
 
-All the fields are booleans, are required, and have the default `false`.
+The first 5 fields are booleans, are required, and have the default `false`. The last 3 fields are optional. A file without them uses the default.
 
-| Field           | Content                                                      |
-| --------------- | ------------------------------------------------------------ |
-| `selfWeight`    | Add the weight of the part. Gravity is −Z in the usage frame |
-| `largeRotation` | Solve with large rotations                                   |
-| `largeStrain`   | Solve with large strains                                     |
-| `plasticity`    | Solve with plasticity                                        |
-| `buckling`      | Find the buckling modes                                      |
+| Field           | Content                                                        |
+| --------------- | -------------------------------------------------------------- |
+| `selfWeight`    | Add the weight of the part. Gravity is −Z in the usage frame   |
+| `largeRotation` | Solve with large rotations                                     |
+| `largeStrain`   | Solve with large strains                                       |
+| `plasticity`    | Solve with plasticity                                          |
+| `buckling`      | Find the buckling modes                                        |
+| `modal`         | Find the vibration modes. Boolean, default `false`             |
+| `bucklingModes` | The number of buckling modes. Integer from 1 to 10, default 3  |
+| `modalModes`    | The number of vibration modes. Integer from 1 to 10, default 3 |
 
 ### 3.11 mesh
 
@@ -301,6 +305,16 @@ Mode `n` of `factors[n - 1]` is the array `buckling_mode_<n>` in `results.vtu`.
 | `safetyFactor` | number or string              |           | Yes      | The smallest safety factor                                                            |
 | `at`           | array of 3 numbers or strings | part unit | Yes      | The position of the smallest safety factor                                            |
 | `moved`        | boolean                       |           | No       | `true` if the position moved more than 10 % of the part diagonal from the item before |
+
+### 3.15 modal
+
+`modal` is optional. It is `null` or missing if the study has no vibration result. Else it has one field:
+
+| Field         | Type                        | Unit | Content                                  |
+| ------------- | --------------------------- | ---- | ---------------------------------------- |
+| `frequencies` | array of numbers or strings | Hz   | The natural frequencies, from the lowest |
+
+Mode `n` of `frequencies[n - 1]` is the array `vibration_mode_<n>` in `results.vtu`. Refer to `docs/design/0037-modal-analysis.md`.
 
 ## 4. part.stl
 
@@ -385,6 +399,7 @@ The column "When" tells when the file has an array:
 | `PointData` | `deformation_gradient`      | Float32 | 9          |      | Optional | The deformation gradient, row by row. Nonlinear solve only     |
 | `PointData` | `core_deformation_gradient` | Float32 | 9          |      | Optional | The core deformation gradient. Nonlinear solve only            |
 | `PointData` | `buckling_mode_<n>`         | Float32 | 3          | mm   | Optional | Buckling mode `n`, from 1, on the surface. 0 inside            |
+| `PointData` | `vibration_mode_<n>`        | Float32 | 3          | mm   | Optional | Vibration mode `n`, from 1, on the surface. 0 inside           |
 | `FieldData` | `boundary_faces`            | UInt32  | 6          |      | Always   | The nodes of each boundary triangle (6.5)                      |
 | `FieldData` | `boundary_face_id`          | UInt32  | 1          |      | Always   | The part face id of each boundary triangle                     |
 
@@ -425,6 +440,7 @@ The ids in `study.json` and `results.vtu` refer to the cells of `part.vtp`.
 | `node_tag` ids in `results.vtu`          | A corner, an edge or a face of `part.vtp`, from the kind                                                             |
 | `boundary_face_id` in `results.vtu`      | A `face_id` value of `part.vtp`                                                                                      |
 | `buckling.factors[n − 1]`                | The array `buckling_mode_<n>` of `results.vtu`                                                                       |
+| `modal.frequencies[n − 1]`               | The array `vibration_mode_<n>` of `results.vtu`                                                                      |
 
 The ids must stay the same between the files. Thus a reader must read the processed part from `part.vtp`. It must not find the faces again from `part.stl`.
 
@@ -500,6 +516,7 @@ A study file can hold a study in each state of the app. The table shows what eac
 | Result with buckling | `current: true`  | object    | object           | items           | Also the arrays `buckling_mode_<n>`           |
 | Convergence study    | `current: true`  | object    | `null` or object | 2 or more items | The mesh of the last result                   |
 
+- A result with a vibration check also has `modal` and the arrays `vibration_mode_<n>`, the same as `buckling`.
 - A part with no setup is a study with no mesh, no support and no load.
 - An outdated result is a result that does not agree with the setup. FEAther shows it, and a new solve makes a new mesh.
 

@@ -256,7 +256,7 @@ export abstract class ViewerRender extends ViewerInteraction {
         ...this.resultMarkers.map((item) => [item, [0.85, 0.1, 0.1], 24] as const),
         [this.hoverPoint, [0.08, 0.4, 0.8], 16] as const,
       ]) {
-        if (!marker || this.buckling) continue
+        if (!marker || this.modeShape) continue
         const hidden = !!this.slice && dot(marker.position, this.clip) + this.clip[3]! > 0
         if (hidden) {
           gl.disable(GL.DEPTH_TEST)
@@ -488,7 +488,7 @@ export abstract class ViewerRender extends ViewerInteraction {
       }
       this.options.onOverlay?.({ box, gizmo: gizmoAxes(view) })
     }
-    if ((this.buckling || this.motion) && !this.reducedMotion.matches) this.request()
+    if ((this.modeShape?.animate || this.motion) && !this.reducedMotion.matches) this.request()
   }
 
   /** Label anchors with a throttled ray test for the anchors behind the part (spec section 3). */
@@ -505,7 +505,7 @@ export abstract class ViewerRender extends ViewerInteraction {
           ? [{ id, point, ends: entityPoints(mesh, target).map((end) => ({ point: end })) }]
           : []
       }),
-      ...(this.buckling ? [] : this.resultMarkers).flatMap(({ position }, index) => {
+      ...(this.modeShape ? [] : this.resultMarkers).flatMap(({ position }, index) => {
         const at = this.markerLabelPoints[index]
         return at
           ? [

@@ -3,6 +3,7 @@ pub mod contact;
 pub mod large_rotation;
 pub mod large_strain;
 pub mod linear;
+pub mod modal;
 pub mod plasticity;
 
 use std::time::Instant;

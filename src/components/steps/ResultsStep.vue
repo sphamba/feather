@@ -71,21 +71,26 @@ async function exportVtu() {
 
 const buckling = computed(() => p.buckling)
 const bucklingCheck = computed(() => p.bucklingCheck)
-const bucklingMode = computed({
-  get: () => String((p.bucklingMode ?? 0) + 1),
-  set: (value: string) => {
-    p.bucklingMode = Number(value) - 1
+const modeList = (values: ArrayLike<number> | undefined, text: (value: number) => string) =>
+  Array.from(values ?? [], (value, index) => [index, value] as const)
+    .filter(([, value]) => Number.isFinite(value) && value > 0)
+    .map(([index, value]) => [index, `Mode ${index + 1}, ${text(value)}`] as const)
+const bucklingModes = computed(() =>
+  modeList(buckling.value?.factors, (factor) => `${fmt(factor)}× the load`),
+)
+const modal = computed(() => p.modal)
+const modalCheck = computed(() => p.modalCheck)
+const modalModes = computed(() =>
+  modeList(modal.value?.frequencies, (frequency) => `${fmt(frequency)} Hz`),
+)
+const hasModalMode = computed(() => (modal.value?.modes.length ?? 0) > 0)
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const selectedMode = computed({
+  get: () => (showField.value === 'vibration' ? p.modalMode : p.bucklingMode) ?? 0,
+  set: (value: number) => {
+    if (showField.value === 'vibration') p.modalMode = value
+    else p.bucklingMode = value
   },
-})
-const bucklingModes = computed(() => {
-  const modes: (readonly [string, string])[] = []
-  buckling.value?.factors.forEach((factor, index) => {
-    if (Number.isFinite(factor) && factor > 0) {
-      const value = String(index + 1)
-      modes.push([value, value])
-    }
-  })
-  return modes
 })
 const bucklingFactor = computed(() => {
   const factor = buckling.value?.factors.find((value) => Number.isFinite(value) && value > 0)
@@ -94,6 +99,13 @@ const bucklingFactor = computed(() => {
 const hasBucklingMode = computed(
   () => (buckling.value?.modes.length ?? 0) > 0 && bucklingModes.value.length > 0,
 )
+type ShowField =
+  | 'stress'
+  | 'deformation'
+  | 'safetyFactor'
+  | 'plasticStrain'
+  | 'buckling'
+  | 'vibration'
 const bucklingClass = computed(() =>
   bucklingFactor.value === null
     ? 'safe'
@@ -119,20 +131,21 @@ const showFields = computed(() => [
     ? [['plasticStrain', 'Plastic deformation'] as const]
     : []),
   ...(hasBucklingMode.value ? [['buckling', 'Buckling'] as const] : []),
+  ...(hasModalMode.value ? [['vibration', 'Vibration'] as const] : []),
 ])
-const showField = computed({
-  get: () => (p.bucklingMode === null ? p.field : 'buckling'),
-  set: (value: 'stress' | 'deformation' | 'safetyFactor' | 'plasticStrain' | 'buckling') => {
-    if (value === 'buckling') {
-      const selected = bucklingModes.value.find(([mode]) => Number(mode) - 1 === p.bucklingMode)
-      const first = selected ?? bucklingModes.value[0]
-      p.bucklingMode = first ? Number(first[0]) - 1 : null
-    } else {
+const showField = computed<ShowField>({
+  get: () => (p.modalMode !== null ? 'vibration' : p.bucklingMode !== null ? 'buckling' : p.field),
+  set: (value) => {
+    if (value === 'buckling') p.bucklingMode = bucklingModes.value[0]?.[0] ?? null
+    else if (value === 'vibration') p.modalMode = modalModes.value[0]?.[0] ?? null
+    else {
       p.field = value
       p.bucklingMode = null
+      p.modalMode = null
     }
   },
 })
+const modeShown = computed(() => showField.value === 'buckling' || showField.value === 'vibration')
 const colorModes = [
   ['continuous', 'Continuous'],
   ['bands', 'Bands'],
@@ -241,6 +254,19 @@ async function applyOption(option: PrintOption) {
         <template v-else>No buckling under this load.</template>
       </p>
       <p v-if="bucklingCheck.error" class="error" role="alert">{{ bucklingCheck.error }}</p>
+      <template v-if="modal">
+        <p class="help" role="status">
+          <template v-if="modalModes.length"
+            >Lowest natural frequency: {{ fmt(modal.frequencies[0]!) }} Hz.</template
+          >
+          <template v-else>No vibration mode found.</template>
+        </p>
+        <p class="help">
+          Resting supports hold the part in both directions. The loads and the contacts do not
+          change the frequencies.
+        </p>
+      </template>
+      <p v-if="modalCheck.error" class="error" role="alert">{{ modalCheck.error }}</p>
       <p v-if="needsLargeRotation" class="help" role="status">
         The part turns a lot. Solve again with Large rotations for an accurate result.
       </p>
@@ -343,10 +369,26 @@ async function applyOption(option: PrintOption) {
     <div class="field">
       <span class="label">Show</span>
       <SegmentedControl v-model="showField" :options="showFields" label="Show" />
-      <template v-if="showField === 'buckling'">
-        <span class="label">Buckling mode</span>
-        <SegmentedControl v-model="bucklingMode" :options="bucklingModes" label="Buckling mode" />
-      </template>
+      <div v-if="modeShown" class="row">
+        <label class="help" for="mode">Mode</label>
+        <select id="mode" v-model="selectedMode">
+          <option
+            v-for="[index, text] in showField === 'vibration' ? modalModes : bucklingModes"
+            :key="index"
+            :value="index"
+          >
+            {{ text }}
+          </option>
+        </select>
+        <button
+          v-if="showField === 'vibration' && !reducedMotion"
+          class="btn ghost"
+          type="button"
+          @click="p.modalPlaying = !p.modalPlaying"
+        >
+          {{ p.modalPlaying ? 'Pause' : 'Play' }}
+        </button>
+      </div>
       <div class="row">
         <span class="help">Color scale</span>
         <SegmentedControl v-model="colorMode" :options="colorModes" label="Color scale" />
@@ -356,7 +398,7 @@ async function applyOption(option: PrintOption) {
         <input id="bands" v-model.number="p.bands" type="range" min="2" max="20" step="1" />
         <output for="bands">{{ p.bands }}</output>
       </div>
-      <div v-if="showField !== 'buckling'" class="row">
+      <div v-if="!modeShown" class="row">
         <span class="help"
           ><label for="scale">Deformation scale</label
           ><InfoTip

@@ -17,6 +17,8 @@ export const LABELS: Record<string, [string, string]> = {
   stretch: ['Stretch at the full force', ''],
   shear_strain: ['Shear strain at the full force', ''],
   critical_load: ['Critical load', 'N'],
+  frequency_1: ['First bending frequency $f_1$', 'Hz'],
+  frequency_2: ['Second bending frequency $f_2$', 'Hz'],
   force: ['Force', 'N'],
   moment: ['Moment', 'N·mm'],
   end_rotation: ['End rotation', 'rad'],
@@ -53,6 +55,7 @@ export interface CaseText {
     | 'stretch'
     | 'shear'
     | 'column'
+    | 'vibration'
     | 'contact'
   description: string
   /** Display TeX, one formula for each line. */
@@ -219,6 +222,19 @@ export const CASES: Record<string, CaseText> = {
     ],
     notes: [
       'The value is the first eigenvalue of the linear buckling analysis. The clamped 3D column and the shear model differ by approximately $3 \\times 10^{-3}$. Thus the critical load has no expected rate.',
+    ],
+  },
+  'MD-1': {
+    shape: 'vibration',
+    description:
+      'A cantilever with a rectangle section $b \\times 1.5b$ and $L/b = 20$. The root is clamped. The part has no load. The check gives the lowest 3 natural frequencies.',
+    formula: [
+      'f_n = \\frac{\\beta_n^2}{2\\pi L^2} \\sqrt{\\frac{EI}{\\rho A}}, \\quad 1 + \\cos\\beta_n \\cosh\\beta_n = 0',
+      '\\beta_1 = 1.8751, \\quad \\beta_2 = 4.6941',
+    ],
+    notes: [
+      '$f_1$ and $f_2$ are the first and the third mode. They bend about the weak axis. The second mode bends about the strong axis.',
+      'The Euler-Bernoulli beam has no shear deformation and no rotary inertia. At $L/b = 20$ they decrease $f_1$ by approximately 0.15 % and $f_2$ by approximately 1 %. Each family converges to these values below the reference. Thus the frequencies have no expected rate. The limits are 1 % for $f_1$ and 2 % for $f_2$ on the first level.',
     ],
   },
   'CT-1': {

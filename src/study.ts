@@ -1,4 +1,11 @@
-import type { BucklingData, GeneratedMesh, PartMesh, StoredMesh, StoredPart } from './core'
+import type {
+  BucklingData,
+  GeneratedMesh,
+  ModalData,
+  PartMesh,
+  StoredMesh,
+  StoredPart,
+} from './core'
 import type { Rotation } from './orientation'
 import type {
   Load,
@@ -58,6 +65,9 @@ export interface StudyJson {
     largeStrain: boolean
     plasticity: boolean
     buckling: boolean
+    modal?: boolean
+    bucklingModes?: number
+    modalModes?: number
   }
   mesh:
     | (Pick<GeneratedMesh, 'passes' | 'warnings' | 'wallVolume' | 'coreVolume'> & {
@@ -66,6 +76,7 @@ export interface StudyJson {
     | null
   results: ResultScalars | null
   buckling: { factors: Float64Array } | null
+  modal?: { frequencies: Float64Array } | null
   convergence: StudyEntry[]
 }
 
@@ -78,6 +89,7 @@ export interface SavedStudy {
   mesh: GeneratedMesh | null
   result: Result | null
   buckling: BucklingData | null
+  modal: ModalData | null
 }
 
 export interface OpenedStudy {
@@ -209,6 +221,7 @@ async function studyVtu(
   mesh: GeneratedMesh,
   result: Result | null,
   buckling: BucklingData | null,
+  modal: ModalData | null,
   scale: number,
 ) {
   const count = mesh.nodeCount
@@ -232,16 +245,19 @@ async function studyVtu(
       if (data?.length === count * size) points.push(await dataArray(name, 'Float32', size, data))
   }
   const surface = surfaceNodes.length * 3
-  const modes = buckling?.modes ?? new Float32Array()
-  for (let mode = 0; mode < modes.length / surface; mode++)
-    points.push(
-      await dataArray(
-        `buckling_mode_${mode + 1}`,
-        'Float32',
-        3,
-        scatter(modes.subarray(mode * surface, (mode + 1) * surface), surfaceNodes, count, 3),
-      ),
-    )
+  for (const [name, modes] of [
+    ['buckling_mode', buckling?.modes],
+    ['vibration_mode', modal?.modes],
+  ] as const)
+    for (let mode = 0; modes && mode < modes.length / surface; mode++)
+      points.push(
+        await dataArray(
+          `${name}_${mode + 1}`,
+          'Float32',
+          3,
+          scatter(modes.subarray(mode * surface, (mode + 1) * surface), surfaceNodes, count, 3),
+        ),
+      )
   const fieldData =
     (await dataArray('boundary_faces', 'UInt32', 6, mesh.boundaryTriangles)) +
     (await dataArray(
@@ -254,7 +270,7 @@ async function studyVtu(
 }
 
 export async function writeStudy(study: SavedStudy): Promise<Uint8Array> {
-  const { mesh, result, scale, buckling } = study
+  const { mesh, result, scale, buckling, modal } = study
   const json = JSON.stringify(
     study.json,
     (_, value) =>
@@ -271,7 +287,7 @@ export async function writeStudy(study: SavedStudy): Promise<Uint8Array> {
     'part.stl': study.stl,
     'part.vtp': encoder.encode(await partVtp(study.part, scale)),
     ...(mesh && {
-      'results.vtu': encoder.encode(await studyVtu(mesh, result, buckling, scale)),
+      'results.vtu': encoder.encode(await studyVtu(mesh, result, buckling, modal, scale)),
     }),
   })
 }
@@ -349,7 +365,7 @@ export async function readStudy(
   return { json, stl, part, mesh, points, scale, note }
 }
 
-/** The solve result and the buckling result of an opened study, on the restored mesh. */
+/** The solve result and the buckling and vibration results of an opened study, on the restored mesh. */
 export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
   const { points, scale } = study
   const json = study.json as StudyJson & { results: ResultScalars }
@@ -392,12 +408,19 @@ export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
         volumePermanentDisplacement && gather(volumePermanentDisplacement, nodes, 3),
     },
   }
+  const modes = (name: string) => {
+    const list: Float32Array[] = []
+    for (let mode = 1; array(`${name}_${mode}`); mode++)
+      list.push(gather(array(`${name}_${mode}`)!, nodes, 3))
+    const all = new Float32Array(list.length * nodes.length * 3)
+    list.forEach((mode, i) => all.set(mode, i * nodes.length * 3))
+    return all
+  }
   const factors = json.buckling && Float64Array.from(json.buckling.factors)
-  const modes: Float32Array[] = []
-  for (let mode = 1; array(`buckling_mode_${mode}`); mode++)
-    modes.push(gather(array(`buckling_mode_${mode}`)!, nodes, 3))
-  const all = new Float32Array(modes.length * nodes.length * 3)
-  modes.forEach((mode, i) => all.set(mode, i * nodes.length * 3))
-  const buckling: BucklingData | null = factors && { factors, modes: all }
-  return { result, buckling }
+  const buckling: BucklingData | null = factors && { factors, modes: modes('buckling_mode') }
+  const frequencies = json.modal && Float64Array.from(json.modal.frequencies)
+  const modal: ModalData | null = frequencies
+    ? { frequencies, modes: modes('vibration_mode') }
+    : null
+  return { result, buckling, modal }
 }

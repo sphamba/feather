@@ -229,7 +229,7 @@ export abstract class ViewerInteraction extends ViewerGeometry {
     this.reducedMotion.addEventListener(
       'change',
       () => {
-        this.bucklingStarted = performance.now()
+        this.modeStarted = performance.now()
         this.request()
       },
       { signal },

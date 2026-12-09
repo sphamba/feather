@@ -7,18 +7,29 @@ withDefaults(defineProps<{ picking?: boolean }>(), {
 })
 const emit = defineEmits<{ donePicking: []; showChecks: []; home: [] }>()
 const p = useProjectStore()
-const running = computed(() => p.solve.running || p.bucklingCheck.running)
-const active = computed(() => (p.bucklingCheck.running ? p.bucklingCheck : p.solve))
+const running = computed(() => p.solve.running || p.bucklingCheck.running || p.modalCheck.running)
+const active = computed(() =>
+  p.modalCheck.running ? p.modalCheck : p.bucklingCheck.running ? p.bucklingCheck : p.solve,
+)
+const progressLabel = computed(() =>
+  p.modalCheck.running
+    ? 'Vibration progress'
+    : p.bucklingCheck.running
+      ? 'Buckling progress'
+      : 'Solve progress',
+)
 const percent = computed(() => Math.round(active.value.progress * 100))
 const problems = computed(() =>
   p.step === 2 && p.part ? p.supportChecks.filter((check) => !check.ok).length : 0,
 )
 const runDisabled = computed(
-  () => !p.canSolve || p.meshing || p.solve.running || p.bucklingCheck.running,
+  () =>
+    !p.canSolve || p.meshing || p.solve.running || p.bucklingCheck.running || p.modalCheck.running,
 )
 
 function stop() {
-  if (p.bucklingCheck.running) p.stopBuckling()
+  if (p.modalCheck.running) p.stopModal()
+  else if (p.bucklingCheck.running) p.stopBuckling()
   else p.stopSolve()
 }
 </script>
@@ -55,7 +66,7 @@ function stop() {
           :aria-valuenow="percent"
           aria-valuemin="0"
           aria-valuemax="100"
-          :aria-label="p.bucklingCheck.running ? 'Buckling progress' : 'Solve progress'"
+          :aria-label="progressLabel"
         >
           <i :style="{ width: `${percent}%` }" />
         </div>

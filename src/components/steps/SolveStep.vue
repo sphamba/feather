@@ -13,7 +13,12 @@ const cores = ref(coreCount())
 const detecting = ref(false)
 const detectError = ref('')
 const coresBusy = computed(
-  () => detecting.value || p.meshing || p.solve.running || p.bucklingCheck.running,
+  () =>
+    detecting.value ||
+    p.meshing ||
+    p.solve.running ||
+    p.bucklingCheck.running ||
+    p.modalCheck.running,
 )
 
 function applyCores(value: number) {
@@ -66,7 +71,24 @@ async function toggleGpu(event: Event) {
   }
 }
 
-type SolveMode = 'largeRotation' | 'largeStrain' | 'plasticity' | 'buckling'
+type SolveMode = 'largeRotation' | 'largeStrain' | 'plasticity' | 'buckling' | 'modal'
+const modeOptions = [
+  ['buckling', 'Buckling', 'Runs a linear buckling check after the static solve.', 'bucklingModes'],
+  [
+    'modal',
+    'Modal',
+    'Finds the natural frequencies after the static solve. The loads do not change them.',
+    'modalModes',
+  ],
+] as const
+const enabled = (mode: 'buckling' | 'modal') =>
+  mode === 'buckling' ? p.bucklingEnabled : p.modalEnabled
+
+function changeModes(event: Event, key: 'bucklingModes' | 'modalModes') {
+  const input = event.currentTarget as HTMLInputElement
+  p[key] = Math.min(Math.max(1, Math.round(Number(input.value)) || 1), 10)
+  input.value = String(p[key])
+}
 
 async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolean) {
   const input = event.currentTarget as HTMLInputElement
@@ -74,8 +96,8 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
   input.checked =
     mode === 'largeRotation'
       ? p.largeRotation || p.largeStrain
-      : mode === 'buckling'
-        ? p.bucklingEnabled
+      : mode === 'buckling' || mode === 'modal'
+        ? enabled(mode)
         : p[mode]
 }
 </script>
@@ -172,17 +194,29 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
       longer.
     </p>
   </div>
-  <div class="field">
+  <div v-for="[mode, label, help, key] in modeOptions" :key="mode" class="field">
     <label class="toggle">
       <input
-        :checked="p.bucklingEnabled"
+        :checked="enabled(mode)"
         type="checkbox"
         role="switch"
-        @click="toggleSolveMode($event, 'buckling', !p.bucklingEnabled)"
+        @click="toggleSolveMode($event, mode, !enabled(mode))"
       />
-      Buckling
+      {{ label }}
     </label>
-    <p class="help">Runs a linear buckling check after the static solve.</p>
+    <p class="help">{{ help }}</p>
+    <div v-if="enabled(mode)" class="row">
+      <label :for="key">Modes</label>
+      <input
+        :id="key"
+        :value="p[key]"
+        type="number"
+        min="1"
+        max="10"
+        step="1"
+        @change="changeModes($event, key)"
+      />
+    </div>
   </div>
   <div v-if="isolated" class="field" :aria-busy="detecting">
     <label class="label" for="cores">Cores</label>
@@ -261,6 +295,7 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
   <div class="field">
     <p v-if="p.solve.error" class="error" role="alert">{{ p.solve.error }}</p>
     <p v-if="p.bucklingCheck.error" class="error" role="alert">{{ p.bucklingCheck.error }}</p>
+    <p v-if="p.modalCheck.error" class="error" role="alert">{{ p.modalCheck.error }}</p>
   </div>
 </template>
 

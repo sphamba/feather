@@ -51,7 +51,35 @@ const switches = [
   { label: 'Large strain', mode: 'largeStrain', state: 'largeStrain' },
   { label: 'Plasticity', mode: 'plasticity', state: 'plasticity' },
   { label: 'Buckling', mode: 'buckling', state: 'bucklingEnabled' },
+  { label: 'Modal', mode: 'modal', state: 'modalEnabled' },
 ] as const
+
+it.each([
+  ['Buckling', 'bucklingModes'],
+  ['Modal', 'modalModes'],
+] as const)(
+  'shows the %s mode count under the option and keeps it from 1 to 10',
+  async (label, key) => {
+    const { p, host } = mountSolveStep()
+    expect(host.querySelector(`#${key}`)).toBeNull()
+    solveSwitch(host, label).click()
+    await nextTick()
+    const input = host.querySelector<HTMLInputElement>(`#${key}`)!
+    expect(input.value).toBe('3')
+    expect([input.min, input.max]).toEqual(['1', '10'])
+    for (const [typed, expected] of [
+      ['12', 10],
+      ['0', 1],
+      ['4.6', 5],
+      ['', 1],
+    ] as const) {
+      input.value = typed
+      input.dispatchEvent(new Event('change'))
+      expect(p[key]).toBe(expected)
+      expect(input.value).toBe(String(expected))
+    }
+  },
+)
 
 it.each(switches)(
   'turns $label on and off with real input clicks',
@@ -153,13 +181,14 @@ it('leaves run controls and active progress to StepActions but keeps error alert
   p.bucklingCheck.progress = 0.65
   p.bucklingCheck.stage = 'Buckling modes'
   p.bucklingCheck.error = 'Buckling failed.'
+  p.modalCheck.error = 'Vibration failed.'
   await nextTick()
 
   expect(host.textContent).not.toContain('Run simulation')
   expect(host.textContent).not.toContain('Buckling modes')
   expect(host.querySelector('[role="progressbar"]')).toBeNull()
   expect(Array.from(host.querySelectorAll('[role="alert"]'), (alert) => alert.textContent)).toEqual(
-    ['Solve failed.', 'Buckling failed.'],
+    ['Solve failed.', 'Buckling failed.', 'Vibration failed.'],
   )
 })
 

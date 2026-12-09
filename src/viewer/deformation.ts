@@ -1,4 +1,4 @@
-import type { BucklingData } from '@/core'
+import type { BucklingData, ModalData } from '@/core'
 import type { Vector3, Rotation } from '@/orientation'
 import { resultColorMap, warpDisplacement, type ResultField, type ResultFields } from './result'
 import { modelView, ViewerScene } from './scene'
@@ -7,10 +7,14 @@ const GL = WebGL2RenderingContext
 const fieldValues = (fields: ResultFields, field: ResultField) =>
   (field === 'stress' ? fields.stressUsage : undefined) ?? fields[field] ?? fields.stress
 
-export function normalizedBucklingMode(result: BucklingData, mode: number, diagonal: number) {
-  const count = result.factors.length
+export type ModeData = BucklingData | ModalData
+
+/** The selected mode, scaled to a largest displacement of 10 % of `diagonal`. */
+export function normalizedMode(result: ModeData, mode: number, diagonal: number) {
+  const values = 'factors' in result ? result.factors : result.frequencies
+  const count = values.length
   if (!count || mode < 0 || mode >= count || result.modes.length % count !== 0) return null
-  const factor = result.factors[mode]!
+  const factor = values[mode]!
   if (!Number.isFinite(factor) || factor <= 0) return null
   const length = result.modes.length / count
   if (length % 3 !== 0) return null
@@ -39,9 +43,10 @@ export function nodeDisplacement(
   return nodes
 }
 
-type ActiveBuckling = NonNullable<ReturnType<typeof normalizedBucklingMode>> & {
-  result: BucklingData
+type ActiveMode = NonNullable<ReturnType<typeof normalizedMode>> & {
+  result: ModeData
   mode: number
+  animate: boolean
 }
 
 export type Marker = { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; position: Vector3 }
@@ -84,8 +89,8 @@ export abstract class ViewerDeformation extends ViewerScene {
   protected fieldMax = 1
   private resultMax = 1
   private deformation = 0
-  protected buckling: ActiveBuckling | null = null
-  protected bucklingStarted = 0
+  protected modeShape: ActiveMode | null = null
+  protected modeStarted = 0
   protected reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
   protected motion?: { mode: number[]; center: number[]; start: number }
   protected motionTimer = 0
@@ -126,13 +131,13 @@ export abstract class ViewerDeformation extends ViewerScene {
     const surface = this.volumeMesh
     if (!this.resultFields || surface?.resultBuffers.length !== 2) return
     const displacement =
-      this.buckling?.displacement ?? warpDisplacement(this.resultFields, this.field)
+      this.modeShape?.displacement ?? warpDisplacement(this.resultFields, this.field)
     const gl = this.gl
     for (const [buffer, data] of [
       [surface.resultBuffers[0]!, displacement],
       [
         surface.resultBuffers[1]!,
-        this.buckling?.scalar ?? fieldValues(this.resultFields, this.field),
+        this.modeShape?.scalar ?? fieldValues(this.resultFields, this.field),
       ],
       [
         surface.lineDisplacement,
@@ -148,7 +153,7 @@ export abstract class ViewerDeformation extends ViewerScene {
     if (this.field === field && this.resultMax === max) return
     this.field = field
     this.resultMax = max
-    this.fieldMax = this.buckling?.max ?? max
+    this.fieldMax = this.modeShape?.max ?? max
     this.capStale = true
     const gl = this.gl
     gl.bindTexture(GL.TEXTURE_2D, this.colorMap)
@@ -167,24 +172,30 @@ export abstract class ViewerDeformation extends ViewerScene {
     this.request()
   }
 
-  setBuckling(result: BucklingData | null, mode = 0) {
-    if (result === this.buckling?.result && mode === this.buckling.mode) return
+  /** Shows a mode shape. With `animate`, it oscillates unless the user prefers reduced motion. */
+  setModeShape(result: ModeData | null, mode = 0, animate = false) {
+    if (
+      result === this.modeShape?.result &&
+      mode === this.modeShape.mode &&
+      animate === this.modeShape.animate
+    )
+      return
     const box = this.partBox
     const diagonal = box ? Math.hypot(...box[0].map((value, axis) => box[1][axis]! - value)) : 0
-    const normalized = result ? normalizedBucklingMode(result, mode, diagonal) : null
-    this.buckling = result && normalized ? { result, mode, ...normalized } : null
+    const normalized = result ? normalizedMode(result, mode, diagonal) : null
+    this.modeShape = result && normalized ? { result, mode, animate, ...normalized } : null
     this.labelAnchors = undefined
-    this.bucklingStarted = performance.now()
-    this.fieldMax = this.buckling?.max ?? this.resultMax
+    this.modeStarted = performance.now()
+    this.fieldMax = this.modeShape?.max ?? this.resultMax
     this.capStale = true
     this.uploadResult()
     this.request()
   }
 
   protected displayDeformation() {
-    if (!this.buckling) return this.deformation
-    if (this.reducedMotion.matches) return 1
-    const time = ((performance.now() - this.bucklingStarted) / 1600) * Math.PI * 2
+    if (!this.modeShape) return this.deformation
+    if (!this.modeShape.animate || this.reducedMotion.matches) return 1
+    const time = ((performance.now() - this.modeStarted) / 1600) * Math.PI * 2
     return 0.5 - 0.5 * Math.cos(time)
   }
 

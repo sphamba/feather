@@ -1,6 +1,7 @@
 import { ref, type Ref } from 'vue'
 
 const SYMBOLS: Record<string, string> = {
+  beta: 'β',
   gamma: 'γ',
   delta: 'δ',
   Delta: 'Δ',
@@ -11,6 +12,7 @@ const SYMBOLS: Record<string, string> = {
   mu: 'μ',
   nu: 'ν',
   pi: 'π',
+  rho: 'ρ',
   sigma: 'σ',
   tau: 'τ',
   varphi: 'φ',
@@ -22,6 +24,7 @@ const SYMBOLS: Record<string, string> = {
   sum: 'Σ',
   sin: 'sin',
   cos: 'cos',
+  cosh: 'cosh',
   tanh: 'tanh',
   ln: 'ln',
   max: 'max',

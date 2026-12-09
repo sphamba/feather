@@ -6,8 +6,17 @@ import StepIcon from './StepIcon.vue'
 const props = withDefaults(defineProps<{ peek?: boolean }>(), { peek: false })
 const emit = defineEmits<{ current: [] }>()
 const p = useProjectStore()
-const running = computed(() => p.solve.running || p.bucklingCheck.running)
-const active = computed(() => (p.bucklingCheck.running ? p.bucklingCheck : p.solve))
+const running = computed(() => p.solve.running || p.bucklingCheck.running || p.modalCheck.running)
+const active = computed(() =>
+  p.modalCheck.running ? p.modalCheck : p.bucklingCheck.running ? p.bucklingCheck : p.solve,
+)
+const progressLabel = computed(() =>
+  p.modalCheck.running
+    ? 'Vibration progress'
+    : p.bucklingCheck.running
+      ? 'Buckling progress'
+      : 'Solve progress',
+)
 const percent = computed(() => Math.round(active.value.progress * 100))
 const SHORT = ['Part', 'Material', 'Loads', 'Solve', 'Results']
 const STATE_TEXT = { done: 'Done', failed: 'Failed', 'not-done': 'Not done' }
@@ -66,7 +75,7 @@ function stateText(i: number) {
     :aria-valuenow="percent"
     aria-valuemin="0"
     aria-valuemax="100"
-    :aria-label="p.bucklingCheck.running ? 'Buckling progress' : 'Solve progress'"
+    :aria-label="progressLabel"
   >
     <i :style="{ width: `${percent}%` }" />
   </div>

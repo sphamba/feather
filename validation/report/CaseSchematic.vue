@@ -164,6 +164,17 @@ const arrow = `url(#${id}-arrow)`
       <text x="160" y="142" text-anchor="middle">Frictionless contact in the gap</text>
     </template>
 
+    <template v-else-if="shape === 'vibration'">
+      <rect x="44" y="35" width="16" height="80" :fill="hatch" />
+      <rect x="60" y="62" width="200" height="26" class="body" />
+      <path d="M 60 75 C 140 75 200 64 260 40" class="dim" stroke-dasharray="4 3" fill="none" />
+      <line x1="60" x2="260" y1="132" y2="132" class="dim" />
+      <text x="160" y="148" text-anchor="middle">L = {{ parameters.L }}</text>
+      <text x="160" y="112" text-anchor="middle">
+        b × h = {{ parameters.b }} × {{ parameters.h }}, ρ = {{ parameters.rho }}
+      </text>
+    </template>
+
     <template v-else>
       <rect x="120" y="140" width="40" height="12" :fill="hatch" />
       <rect x="132" y="30" width="16" height="110" class="body" />

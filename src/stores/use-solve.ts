@@ -15,7 +15,7 @@ import type { useSupports } from './use-supports'
 const gpuError = (e: unknown) =>
   `The GPU did not start (${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}).`
 
-/** The solve settings, the GPU settings, the solve, the mesh refinement and the buckling check. */
+/** The solve settings, the GPU settings, the solve, the mesh refinement and the buckling and vibration checks. */
 export function useSolve(
   core: ReturnType<typeof createCore>,
   step: Ref<number>,
@@ -46,6 +46,8 @@ export function useSolve(
     result,
     buckling,
     bucklingMode,
+    modal,
+    modalMode,
     study,
     outdated,
     scale,
@@ -57,6 +59,7 @@ export function useSolve(
     cancelBuckling,
     cancelSolve,
     checkBuckling: checkBucklingPart,
+    checkModal: checkModalPart,
     initGpu,
     refinePart,
     restoreMesh,
@@ -66,8 +69,10 @@ export function useSolve(
   const largeStrain = ref(false)
   const plasticity = ref(false)
   const bucklingEnabled = ref(false)
+  const modalEnabled = ref(false)
+  const bucklingModes = ref(3)
+  const modalModes = ref(3)
   let solveId = 0
-  let bucklingId = 0
   const solve = reactive({
     running: false,
     progress: 0,
@@ -101,25 +106,74 @@ export function useSolve(
       }
     gpu.enabled = enabled
   }
-  const bucklingCheck = reactive({ running: false, progress: 0, stage: '', error: '' })
+  /** A mode check after the solve. Each new check or clear makes older replies stale. */
+  function modeCheck<T>(
+    name: string,
+    value: Ref<T | null>,
+    mode: Ref<number | null>,
+    count: Ref<number>,
+    run: typeof checkBucklingPart | typeof checkModalPart,
+  ) {
+    let id = 0
+    const state = reactive({ running: false, progress: 0, stage: '', error: '' })
+    function clear() {
+      id++
+      value.value = null
+      mode.value = null
+      if (state.running) {
+        workerHasResult.value = false
+        cancelBuckling()
+      }
+      Object.assign(state, { running: false, progress: 0, stage: '', error: '' })
+    }
+    async function check() {
+      if (!canCheckBuckling.value) return
+      const current = ++id
+      value.value = null
+      Object.assign(state, { running: true, progress: 0, stage: '', error: '' })
+      try {
+        const checked = await run(count.value, (stage, _iteration, _residual, p) => {
+          if (current !== id) return
+          state.stage = stage
+          state.progress = Math.max(state.progress, p)
+        })
+        if (current !== id) return
+        value.value = markRaw(checked) as T
+        Object.assign(state, { progress: 1, stage: 'Done' })
+      } catch (e) {
+        if (current === id && !(e instanceof Error && e.name === 'AbortError'))
+          state.error = `The ${name} check failed: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`
+      } finally {
+        if (current === id) state.running = false
+      }
+    }
+    return { state, clear, check }
+  }
+  const bucklingRun = modeCheck(
+    'buckling',
+    buckling,
+    bucklingMode,
+    bucklingModes,
+    checkBucklingPart,
+  )
+  const modalRun = modeCheck('vibration', modal, modalMode, modalModes, checkModalPart)
+  const bucklingCheck = bucklingRun.state
+  const modalCheck = modalRun.state
+  const checkBuckling = bucklingRun.check
+  const checkModal = modalRun.check
   const canCheckBuckling = computed(
     () =>
       result.value !== null &&
       workerHasResult.value &&
       !outdated.value &&
       !meshing.value &&
-      !bucklingCheck.running,
+      !bucklingCheck.running &&
+      !modalCheck.running,
   )
 
   function clearBuckling() {
-    bucklingId++
-    buckling.value = null
-    bucklingMode.value = null
-    if (bucklingCheck.running) {
-      workerHasResult.value = false
-      cancelBuckling()
-    }
-    Object.assign(bucklingCheck, { running: false, progress: 0, stage: '', error: '' })
+    bucklingRun.clear()
+    modalRun.clear()
   }
 
   function clearResultAndStudy() {
@@ -138,7 +192,14 @@ export function useSolve(
 
   /** With `keepResult`, only gives the solve state to the core again, for example after an open. */
   async function runSolve(addToStudy = false, keepResult = false) {
-    if (!canSolve.value || solve.running || meshing.value || bucklingCheck.running) return
+    if (
+      !canSolve.value ||
+      solve.running ||
+      meshing.value ||
+      bucklingCheck.running ||
+      modalCheck.running
+    )
+      return
     const id = ++solveId
     Object.assign(solve, {
       running: true,
@@ -272,6 +333,7 @@ export function useSolve(
       Object.assign(solve, { progress: 1, stage: 'Done' })
       outdated.value = false
       if (bucklingEnabled.value) await checkBuckling()
+      if (modalEnabled.value) await checkModal()
       step.value = 4
     } catch (e) {
       if (id === solveId && !(e instanceof Error && e.name === 'AbortError'))
@@ -285,10 +347,16 @@ export function useSolve(
   }
 
   async function setSolveMode(
-    mode: 'largeRotation' | 'largeStrain' | 'plasticity' | 'buckling',
+    mode: 'largeRotation' | 'largeStrain' | 'plasticity' | 'buckling' | 'modal',
     value: boolean,
   ) {
-    const target = { largeRotation, largeStrain, plasticity, buckling: bucklingEnabled }[mode]
+    const target = {
+      largeRotation,
+      largeStrain,
+      plasticity,
+      buckling: bucklingEnabled,
+      modal: modalEnabled,
+    }[mode]
     if (value === target.value) return
     target.value = value
   }
@@ -307,7 +375,8 @@ export function useSolve(
       !volumeMesh.value ||
       meshing.value ||
       solve.running ||
-      bucklingCheck.running
+      bucklingCheck.running ||
+      modalCheck.running
     )
       return
     if (!workerHasResult.value) {
@@ -364,31 +433,8 @@ export function useSolve(
     }
   }
 
-  async function checkBuckling() {
-    if (!canCheckBuckling.value) return
-    const id = ++bucklingId
-    buckling.value = null
-    Object.assign(bucklingCheck, { running: true, progress: 0, stage: '', error: '' })
-    try {
-      const checked = await checkBucklingPart(3, (stage, _iteration, _residual, p) => {
-        if (id !== bucklingId) return
-        bucklingCheck.stage = stage
-        bucklingCheck.progress = Math.max(bucklingCheck.progress, p)
-      })
-      if (id !== bucklingId) return
-      buckling.value = markRaw(checked)
-      Object.assign(bucklingCheck, { progress: 1, stage: 'Done' })
-    } catch (e) {
-      if (id === bucklingId && !(e instanceof Error && e.name === 'AbortError'))
-        bucklingCheck.error = `The buckling check failed: ${e instanceof Error ? e.message : e}.`
-    } finally {
-      if (id === bucklingId) bucklingCheck.running = false
-    }
-  }
-
-  function stopBuckling() {
-    clearBuckling()
-  }
+  const stopBuckling = bucklingRun.clear
+  const stopModal = modalRun.clear
 
   function stopSolve() {
     workerHasResult.value = false
@@ -404,11 +450,15 @@ export function useSolve(
     largeStrain,
     plasticity,
     bucklingEnabled,
+    modalEnabled,
+    bucklingModes,
+    modalModes,
     solve,
     gpu,
     gpuCase,
     setGpu,
     bucklingCheck,
+    modalCheck,
     canCheckBuckling,
     clearResultAndStudy,
     runSolve,
@@ -416,7 +466,9 @@ export function useSolve(
     runLargeRotationSolve,
     refine,
     checkBuckling,
+    checkModal,
     stopBuckling,
+    stopModal,
     stopSolve,
   }
 }

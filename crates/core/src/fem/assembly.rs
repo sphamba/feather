@@ -221,7 +221,7 @@ pub(crate) fn add_elements<C>(
     });
 }
 
-fn add_computed_elements<const N: usize, C>(
+pub(crate) fn add_computed_elements<const N: usize, C>(
     matrix: &mut BsrMatrix,
     cells: &[C],
     compute_stiffness: impl Fn(usize) -> [[f64; N]; N] + Sync,

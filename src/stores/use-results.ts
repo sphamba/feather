@@ -1,5 +1,5 @@
 import { computed, markRaw, reactive, ref, watch } from 'vue'
-import type { BucklingData } from '@/core'
+import type { BucklingData, ModalData } from '@/core'
 import { askConfirm } from '@/dialog'
 import { usageBounds } from '@/orientation'
 import type { ResultField } from '@/viewer/result'
@@ -26,7 +26,7 @@ export interface StudyEntry {
   moved?: boolean
 }
 
-/** The result, its safety, its view settings, the buckling modes and the convergence study. */
+/** The result, its safety, its view settings, the buckling and vibration modes and the convergence study. */
 export function useResults(
   { part, rotation }: ReturnType<typeof usePart>,
   {
@@ -60,6 +60,12 @@ export function useResults(
     },
     { immediate: true, flush: 'sync' },
   )
+  const modal = ref<ModalData | null>(null)
+  const modalMode = ref<number | null>(null)
+  const modalPlaying = ref(true)
+  watch(modal, (value) => (modalMode.value = value?.modes.length ? 0 : null), { flush: 'sync' })
+  watch(modalMode, (mode) => mode !== null && (bucklingMode.value = null), { flush: 'sync' })
+  watch(bucklingMode, (mode) => mode !== null && (modalMode.value = null), { flush: 'sync' })
   const study = ref<StudyEntry[]>([])
   const studyStarted = computed(() => study.value.length >= 2)
   const outdated = ref(false)
@@ -198,6 +204,9 @@ export function useResults(
     result,
     buckling,
     bucklingMode,
+    modal,
+    modalMode,
+    modalPlaying,
     study,
     studyStarted,
     outdated,

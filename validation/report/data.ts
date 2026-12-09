@@ -53,6 +53,7 @@ export const PHYSICS = [
   ['large_rotation', 'Large rotation'],
   ['large_strain', 'Large strain'],
   ['buckling', 'Buckling'],
+  ['modal', 'Modal analysis'],
   ['contact', 'Contact'],
 ] as const
 

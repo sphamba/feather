@@ -118,7 +118,10 @@
         "largeRotation": { "type": "boolean" },
         "largeStrain": { "type": "boolean" },
         "plasticity": { "type": "boolean" },
-        "buckling": { "type": "boolean" }
+        "buckling": { "type": "boolean" },
+        "modal": { "type": "boolean" },
+        "bucklingModes": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "modalModes": { "type": "integer", "minimum": 1, "maximum": 10 }
       }
     },
     "mesh": {
@@ -172,6 +175,13 @@
       "required": ["factors"],
       "properties": {
         "factors": { "type": "array", "items": { "$ref": "#/$defs/number" } }
+      }
+    },
+    "modal": {
+      "type": ["object", "null"],
+      "required": ["frequencies"],
+      "properties": {
+        "frequencies": { "type": "array", "items": { "$ref": "#/$defs/number" } }
       }
     },
     "convergence": {

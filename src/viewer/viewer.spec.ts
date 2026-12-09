@@ -649,7 +649,7 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
     layerStep: 0,
     layerPitch: 0.4,
     layerOrigin: 0,
-    buckling: null,
+    modeShape: null,
     stateOffset: { edge: 0 },
     showEdges: true,
     picking: false,
@@ -818,8 +818,8 @@ it('picks cube vertex 5 through pointer hover and click with a compatible entity
     programs: { pickFace, pickEdge, pickVertex },
     rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1],
     deformation: 0,
-    buckling: null,
-    bucklingStarted: 0,
+    modeShape: null,
+    modeStarted: 0,
     reducedMotion: { addEventListener: noop, matches: true },
     entityTexture,
     entityState: new Uint8Array(part.faceCount + part.edgeCount + part.vertexPositions.length / 3),
@@ -911,7 +911,7 @@ it('uses permanent displacement only for plastic warp, preserves buckling warp a
       surfaceNodes: new Uint32Array([0]),
       nodeCount: 1,
     },
-    buckling: null,
+    modeShape: null,
     field: 'plasticStrain',
     fieldMax: 1,
     resultMax: 1,
@@ -959,16 +959,16 @@ it('uses permanent displacement only for plastic warp, preserves buckling warp a
   expect(uploads()).toEqual([permanentDisplacement, plasticStrain, permanentDisplacement])
 
   gl.bufferData.mockClear()
-  viewer.setBuckling({
+  viewer.setModeShape({
     factors: new Float64Array([2]),
     modes: new Float32Array([0, 3, 4]),
   })
-  const buckling = viewer['buckling']!
+  const buckling = viewer['modeShape']!
   expect(buckling).not.toBeNull()
   expect(uploads()).toEqual([buckling.displacement, buckling.scalar, buckling.displacement])
 
   gl.bufferData.mockClear()
-  viewer.setBuckling(null)
+  viewer.setModeShape(null)
   expect(uploads()).toEqual([permanentDisplacement, plasticStrain, permanentDisplacement])
 
   viewer.setDeformation(5)
@@ -1030,7 +1030,7 @@ it('builds slice caps with field values and the selected displacement', async ()
       [1, 1, 1],
     ],
     sliceGpu: gpu,
-    buckling: null,
+    modeShape: null,
     deformation: 1,
     unit: 'mm',
     field: 'plasticStrain',
@@ -1086,8 +1086,8 @@ it('builds slice caps with field values and the selected displacement', async ()
 it('normalizes the selected buckling mode and uses its magnitude as the scalar', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', vi.fn<() => void>())
-  const { normalizedBucklingMode } = await import('./viewer')
-  const mode = normalizedBucklingMode(
+  const { normalizedMode } = await import('./viewer')
+  const mode = normalizedMode(
     {
       factors: new Float64Array([2, 4]),
       modes: new Float32Array([0, 1, 0, 0, 0, 0, 3, 4, 0, 0, 0, 0]),
@@ -1101,6 +1101,28 @@ it('normalizes the selected buckling mode and uses its magnitude as the scalar',
   expect(mode.displacement[2]).toBe(0)
   expect(Array.from(mode.scalar)).toEqual([2, 0])
   expect(mode.max).toBe(2)
+})
+
+it('holds buckling modes still and animates vibration modes unless the user prefers reduced motion', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+  vi.stubGlobal('matchMedia', vi.fn<() => void>())
+  const { Viewer, normalizedMode } = await import('./viewer')
+  const modal = { frequencies: new Float64Array([120]), modes: new Float32Array([0, 0, 2]) }
+  expect(normalizedMode(modal, 0, 10)!.max).toBeCloseTo(1)
+  const reducedMotion = { matches: false }
+  const viewer = Object.assign(Object.create(Viewer.prototype), {
+    deformation: 0,
+    modeStarted: 0,
+    reducedMotion,
+    modeShape: { animate: false },
+  })
+  const now = vi.spyOn(performance, 'now').mockReturnValue(400)
+  expect(viewer['displayDeformation']()).toBe(1)
+  viewer['modeShape'] = { animate: true }
+  expect(viewer['displayDeformation']()).toBeCloseTo(0.5)
+  reducedMotion.matches = true
+  expect(viewer['displayDeformation']()).toBe(1)
+  now.mockRestore()
 })
 
 it('computes highlight centers from face, edge and vertex render positions', async () => {

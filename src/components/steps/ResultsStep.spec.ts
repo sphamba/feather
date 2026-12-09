@@ -1,12 +1,13 @@
 import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
-import type { BucklingData } from '@/core'
+import type { BucklingData, ModalData } from '@/core'
 import { useProjectStore, type Result } from '@/stores/project'
 import ResultsStep from './ResultsStep.vue'
 
 const viewerMocks = vi.hoisted(() => ({
-  setBuckling: vi.fn<(result: BucklingData | null, mode: number) => void>(),
+  setModeShape:
+    vi.fn<(result: BucklingData | ModalData | null, mode: number, animate: boolean) => void>(),
 }))
 
 vi.mock('@/viewer/viewer', async (importOriginal) => {
@@ -18,7 +19,7 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
         {},
         {
           get: (_, key) => {
-            if (key === 'setBuckling') return viewerMocks.setBuckling
+            if (key === 'setModeShape') return viewerMocks.setModeShape
             return vi.fn<() => void>()
           },
         },
@@ -28,9 +29,10 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
 })
 
 vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
+const media = vi.hoisted(() => ({ reduced: false }))
 vi.stubGlobal(
   'matchMedia',
-  vi.fn(() => ({ matches: false })),
+  vi.fn((query: string) => ({ matches: query.includes('reduced-motion') && media.reduced })),
 )
 
 const apps: App[] = []
@@ -38,7 +40,7 @@ const apps: App[] = []
 afterEach(() => {
   for (const app of apps) app.unmount()
   apps.length = 0
-  viewerMocks.setBuckling.mockClear()
+  viewerMocks.setModeShape.mockClear()
 })
 
 function render(
@@ -136,12 +138,89 @@ it('offers only the available positive buckling modes and selects through the st
     modes: new Float32Array([1, 0, 0, 0, 1, 0]),
   })
   const p = useProjectStore()
-  const buttons = host.querySelectorAll('[aria-label="Buckling mode"] button')
-  expect(Array.from(buttons, (button) => button.textContent)).toEqual(['1', '2'])
+  const select = host.querySelector<HTMLSelectElement>('#mode')!
+  expect(Array.from(select.options, (option) => option.textContent?.trim())).toEqual([
+    'Mode 1, 2× the load',
+    'Mode 2, 4× the load',
+  ])
   expect(p.bucklingMode).toBe(0)
 
-  buttons[1]!.dispatchEvent(new Event('click'))
+  select.selectedIndex = 1
+  select.dispatchEvent(new Event('change'))
   expect(p.bucklingMode).toBe(1)
+  expect(host.textContent).not.toContain('Pause')
+})
+
+async function renderModal() {
+  const host = render(5, 'material')
+  const p = useProjectStore()
+  const modal = {
+    frequencies: new Float64Array([124, 310]),
+    modes: new Float32Array([1, 0, 0, 0, 1, 0]),
+  }
+  p.modal = modal
+  p.step = 4
+  const viewApp = createApp((await import('../ViewPort.vue')).default)
+  apps.push(viewApp)
+  viewApp.use(getActivePinia()!)
+  viewApp.mount(document.createElement('div'))
+  await nextTick()
+  return { host, p, modal }
+}
+
+it('lists the vibration modes in Hz and animates them with a play and pause toggle', async () => {
+  const { host, p, modal } = await renderModal()
+  const select = host.querySelector<HTMLSelectElement>('#mode')!
+  expect(Array.from(select.options, (option) => option.textContent?.trim())).toEqual([
+    'Mode 1, 124 Hz',
+    'Mode 2, 310 Hz',
+  ])
+  expect(host.textContent).toContain('Lowest natural frequency: 124 Hz.')
+  expect(host.textContent).toContain('The loads and the contacts do not change the frequencies.')
+  expect(viewerMocks.setModeShape).toHaveBeenLastCalledWith(modal, 0, true)
+
+  const toggle = Array.from(host.querySelectorAll('button')).find(
+    (button) => button.textContent?.trim() === 'Pause',
+  )!
+  toggle.click()
+  await nextTick()
+  expect(p.modalPlaying).toBe(false)
+  expect(toggle.textContent?.trim()).toBe('Play')
+  expect(viewerMocks.setModeShape).toHaveBeenLastCalledWith(modal, 0, false)
+
+  select.selectedIndex = 1
+  select.dispatchEvent(new Event('change'))
+  await nextTick()
+  expect(p.modalMode).toBe(1)
+  expect(viewerMocks.setModeShape).toHaveBeenLastCalledWith(modal, 1, false)
+})
+
+it('shows buckling and vibration in Show and keeps one mode shape at a time', async () => {
+  const { host, p, modal } = await renderModal()
+  p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(3) }
+  await nextTick()
+  const click = (label: string) =>
+    Array.from(host.querySelectorAll('[aria-label="Show"] button'))
+      .find((button) => button.textContent?.trim() === label)!
+      .dispatchEvent(new Event('click'))
+  click('Buckling')
+  await nextTick()
+  expect([p.bucklingMode, p.modalMode]).toEqual([0, null])
+  click('Vibration')
+  await nextTick()
+  expect([p.bucklingMode, p.modalMode]).toEqual([null, 0])
+  expect(viewerMocks.setModeShape).toHaveBeenLastCalledWith(modal, 0, true)
+})
+
+it('hides the play toggle when the user prefers reduced motion', async () => {
+  media.reduced = true
+  try {
+    const { host } = await renderModal()
+    expect(host.querySelector('#mode')).not.toBeNull()
+    expect(host.textContent).not.toMatch(/Pause|Play/)
+  } finally {
+    media.reduced = false
+  }
 })
 
 it('returns to normal results without deleting buckling data', async () => {
@@ -158,7 +237,7 @@ it('returns to normal results without deleting buckling data', async () => {
   viewApp.mount(document.createElement('div'))
   await nextTick()
   expect(p.bucklingMode).toBe(0)
-  expect(viewerMocks.setBuckling).toHaveBeenLastCalledWith(buckling, 0)
+  expect(viewerMocks.setModeShape).toHaveBeenLastCalledWith(buckling, 0, false)
 
   const deformation = Array.from(host.querySelectorAll('[aria-label="Show"] button')).find(
     (button) => button.textContent?.trim() === 'Deformation',
@@ -167,12 +246,12 @@ it('returns to normal results without deleting buckling data', async () => {
   deformation!.dispatchEvent(new Event('click'))
   await nextTick()
 
-  expect(host.querySelector('[aria-label="Buckling mode"]')).toBeNull()
+  expect(host.querySelector('#mode')).toBeNull()
   expect(host.querySelector('#scale')).not.toBeNull()
   expect(host.querySelector('.buckling-result')).not.toBeNull()
   expect(p.bucklingMode).toBeNull()
   expect(p.buckling).toBe(buckling)
-  expect(viewerMocks.setBuckling).toHaveBeenLastCalledWith(null, 0)
+  expect(viewerMocks.setModeShape).toHaveBeenLastCalledWith(null, 0, false)
 })
 
 it.each([

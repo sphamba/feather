@@ -131,6 +131,9 @@ vi.mock('@/core', async () => {
     checkBuckling: vi.fn<Core['checkBuckling']>(async (modes: number) =>
       core.plain(core.part!.checkBuckling(modes, undefined)),
     ),
+    checkModal: vi.fn<Core['checkModal']>(async (modes: number) =>
+      core.plain(core.part!.checkModal(modes, undefined)),
+    ),
     faceSizes: vi.fn<Core['faceSizes']>(async () => core.part!.faceSizes()),
     deleteFaces: vi.fn<Core['deleteFaces']>(async (faces: number[]) => {
       core.part!.deleteFaces(Uint32Array.from(faces))
@@ -186,6 +189,9 @@ const SETTINGS = [
   'largeStrain',
   'plasticity',
   'bucklingEnabled',
+  'modalEnabled',
+  'bucklingModes',
+  'modalModes',
   'study',
   'scale',
   'step',
@@ -199,6 +205,7 @@ function state(store: Store) {
     volumeMesh: store.volumeMesh,
     result: store.result,
     buckling: store.buckling,
+    modal: store.modal,
   }
 }
 
@@ -303,6 +310,8 @@ it('opens an old study with the isotropic solve and the preset or isotropic laye
   const files = unzip((await store.exportStudy())!)
   const json = JSON.parse(new TextDecoder().decode(files['study.json']))
   delete json.material.layered
+  for (const key of ['modal', 'bucklingModes', 'modalModes']) delete json.solve[key]
+  delete json.modal
   for (const key of ['Ez', 'nuZ', 'Gxz']) delete json.material.values[key]
   for (const [preset, layer] of [
     ['PLA', { Ez: 2500, nuZ: 0.36, Gxz: 920 }],
@@ -316,6 +325,8 @@ it('opens an old study with the isotropic solve and the preset or isotropic laye
     expect(opened.layered).toBe(false)
     expect(opened.result).not.toBeNull()
     expect(opened.material).toMatchObject(layer)
+    expect([opened.modalEnabled, opened.bucklingModes, opened.modalModes]).toEqual([false, 3, 3])
+    expect(opened.modal).toBeNull()
   }
 }, 300_000)
 
@@ -357,11 +368,16 @@ it('opens an old study with a simplified geometry', async () => {
   expect([...opened.part!.mesh.faceIds]).toEqual([...edited.faceIds])
 }, 300_000)
 
-it('saves and opens the bracket with buckling modes', async () => {
+it('saves and opens the bracket with buckling and vibration modes', async () => {
   const store = await solved('bracket.stl', new Uint8Array(readFileSync('assets/bracket.stl')), {
     bucklingEnabled: true,
+    bucklingModes: 4,
+    modalEnabled: true,
+    modalModes: 2,
   })
-  expect(store.buckling?.modes.length).toBeGreaterThan(0)
+  expect(store.buckling?.factors.length).toBe(4)
+  expect(store.modal?.frequencies.length).toBe(2)
+  expect(store.modal!.modes.length).toBe(2 * store.result!.surfaceNodes.length * 3)
   const before = state(store)
   const bytes = (await store.exportStudy())!
   expect(await validate(bytes)).toEqual(VALID)

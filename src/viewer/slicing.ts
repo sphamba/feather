@@ -170,7 +170,7 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
   protected updateCap() {
     this.capStale = false
     if (!this.slice) return
-    if (this.buckling) {
+    if (this.modeShape) {
       const gpu = this.ensureSliceGpu()
       gpu.capCount = 0
       return

@@ -7,6 +7,7 @@ use feather_core::fem::buckling::{self, Buckling};
 use feather_core::fem::contact::ContactSolution;
 use feather_core::fem::elastic::{INFILL_MODULUS_N, isotropic_d};
 use feather_core::fem::loads::{Load, load_vector};
+use feather_core::fem::modal::{self, Modal, RIGID_BODY_ERROR};
 use feather_core::fem::solve_linear_contact;
 use feather_core::fem::supports::Supports;
 use feather_core::mesh::{Lock, boundary_triangles};
@@ -489,4 +490,85 @@ fn active_contact_matches_bilateral_resting_support() {
         "active-contact factor {active} differs from bilateral factor {bilateral} by {:.3}%",
         100.0 * difference
     );
+}
+
+#[test]
+fn more_than_three_buckling_modes_come_in_order() {
+    let solution = fixed_solution();
+    let result = check(
+        mesh(),
+        &solution.displacement,
+        &solution.matrix,
+        &solution.projectors,
+        5,
+    );
+    eprintln!("five fixed-column factors={:?}", result.factors);
+    assert_eq!(result.factors.len(), 5);
+    assert!(result.factors.windows(2).all(|pair| pair[0] <= pair[1]));
+    let ratio = result.factors[0] / fixed_buckling().factors[0];
+    assert!((ratio - 1.0).abs() <= 0.01, "first factor ratio {ratio}");
+}
+
+const DENSITY: f64 = 1.2e-9;
+
+fn vibration(supports: &Supports, mode_count: usize) -> Result<Modal, String> {
+    let mesh = mesh();
+    modal::check(
+        &mesh.nodes,
+        &mesh.tets,
+        &[],
+        &[],
+        &vec![true; mesh.tets.len()],
+        &mesh.faces,
+        &mesh.face_ids,
+        &vec![Lock::Free; mesh.nodes.len()],
+        None,
+        supports,
+        1.0,
+        [E, NU, DENSITY, INFILL_MODULUS_N],
+        None,
+        mode_count,
+        &mut |_, _, _, _| {},
+    )
+}
+
+#[test]
+fn cantilever_frequencies_match_euler_bernoulli() {
+    let result = vibration(
+        &Supports {
+            fixed_faces: vec![0],
+            ..Supports::default()
+        },
+        3,
+    )
+    .expect("vibration check");
+    let analytic = 1.875_104_f64.powi(2) / (2.0 * PI)
+        * (E * B.powi(4) / 12.0 / (DENSITY * B * B * L.powi(4))).sqrt();
+    eprintln!(
+        "cantilever frequencies={:?} Hz, Euler-Bernoulli={analytic:.6} Hz",
+        result.frequencies
+    );
+    assert_eq!(result.frequencies.len(), 3);
+    assert_eq!(result.modes.len(), 3);
+    for frequency in &result.frequencies[..2] {
+        let ratio = frequency / analytic;
+        assert!((ratio - 1.0).abs() <= 0.03, "frequency ratio {ratio}");
+    }
+    assert!(result.frequencies[2] > 1.5 * result.frequencies[1]);
+}
+
+#[test]
+fn a_free_part_reports_rigid_body_modes() {
+    for supports in [
+        Supports::default(),
+        Supports {
+            rests_on_faces: vec![0],
+            ..Supports::default()
+        },
+    ] {
+        let error = vibration(&supports, 1)
+            .err()
+            .expect("a free part has no result");
+        assert_eq!(error, RIGID_BODY_ERROR);
+    }
 }
