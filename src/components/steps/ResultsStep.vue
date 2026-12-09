@@ -1,7 +1,17 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick } from 'vue'
 import { download, downloadStudy } from '@/files'
-import { fmt, plural, UNITS, useProjectStore, verdictClass } from '@/stores/project'
+import {
+  faceName,
+  fmt,
+  plural,
+  printCandidates,
+  printOptions,
+  UNITS,
+  useProjectStore,
+  verdictClass,
+  type PrintOption,
+} from '@/stores/project'
 import { resultVtu } from '@/vtu'
 import ConvergenceChart from '../ConvergenceChart.vue'
 import InfoTip from '../InfoTip.vue'
@@ -136,6 +146,49 @@ const colorMode = computed<'continuous' | 'bands'>({
 const refineLimited = computed(() => p.meshWarnings.includes('The mesh is at the size limit.'))
 const safetyClass = computed(() => (p.result ? verdictClass(p.result.minSafetyFactor) : 'safe'))
 const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
+
+const advice = computed(() => {
+  const { result, part } = p
+  if (!result || !part || p.outdated) return null
+  const [best, ...others] = printOptions(
+    result,
+    printCandidates(part.mesh, p.printRotation),
+    p.material,
+    p.infill,
+    p.targetSafety,
+  )
+  if (!best) return null
+  const reaches = best.safetyFactor >= p.targetSafety
+  const unchanged = best.face === null && best.infill === p.infill
+  if (reaches && unchanged) return null
+  const goal = !reaches
+    ? ''
+    : result.minSafetyFactor < p.targetSafety
+      ? 'To get the target SF: '
+      : best.infill < p.infill
+        ? 'To use less material: '
+        : 'For a higher SF: '
+  return { best, others: others.slice(0, 3), reaches, unchanged, goal }
+})
+const where = (option: PrintOption) =>
+  option.face === null
+    ? 'the current print direction'
+    : `${faceName(p.part!.mesh, option, p.rotation)} on the plate`
+const optionText = (option: PrintOption) =>
+  `${option.infill} % infill, ${where(option)}, SF ≈ ${fmt(option.safetyFactor)}.`
+
+function changeTarget(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (input.valueAsNumber > 0) p.targetSafety = input.valueAsNumber
+  else input.value = String(p.targetSafety)
+}
+
+async function applyOption(option: PrintOption) {
+  await p.goTo(1)
+  if (p.step !== 1) return
+  await nextTick()
+  window.dispatchEvent(new CustomEvent('apply-print', { detail: option }))
+}
 </script>
 
 <template>
@@ -157,6 +210,52 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
           Estimate only, not certified.
           <a :href="`${base}validation_report.html`" target="_blank" rel="noopener">Validation</a>
         </p>
+      </div>
+      <div v-if="!p.outdated" class="advice">
+        <div class="row">
+          <span class="help"
+            ><label for="target-sf">Target SF</label
+            ><InfoTip
+              text="Rough estimate from the current stresses and simple infill laws. A new print direction uses the same stresses. Solve again to get the safety factor."
+          /></span>
+          <input
+            id="target-sf"
+            :value="p.targetSafety"
+            type="number"
+            min="0.01"
+            step="any"
+            @change="changeTarget"
+          />
+        </div>
+        <template v-if="advice">
+          <div class="advice-line">
+            <p v-if="advice.reaches">
+              <b>Rough estimate.</b> {{ advice.goal }}{{ optionText(advice.best) }}
+            </p>
+            <p v-else>
+              <b>Rough estimate.</b> The design is not strong enough for the target SF. The best is
+              SF ≈ {{ fmt(advice.best.safetyFactor) }} at {{ advice.best.infill }} % infill, with
+              {{ where(advice.best) }}. Change the shape, the material or the loads.
+            </p>
+            <button
+              v-if="!advice.unchanged"
+              class="btn ghost small"
+              type="button"
+              @click="applyOption(advice.best)"
+            >
+              Apply
+            </button>
+          </div>
+          <details v-if="advice.others.length" class="fold">
+            <summary>Other options</summary>
+            <div v-for="option in advice.others" :key="option.face ?? -1" class="advice-line">
+              <p><b>Rough estimate.</b> {{ optionText(option) }}</p>
+              <button class="btn ghost small" type="button" @click="applyOption(option)">
+                Apply
+              </button>
+            </div>
+          </details>
+        </template>
       </div>
       <div class="row">
         <span class="help"
@@ -339,6 +438,24 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
 </template>
 
 <style scoped>
+.advice {
+  display: grid;
+  gap: 8px;
+}
+.advice input {
+  width: 6em;
+}
+.advice-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  font-size: 14px;
+}
+.advice-line p {
+  margin: 0;
+}
 .toggle {
   display: flex;
   align-items: center;

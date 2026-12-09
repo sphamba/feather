@@ -1665,6 +1665,16 @@ it('makes the result outdated at a print direction change only for a layered mat
   expect(p.outdated).toBe(true)
 })
 
+it('makes the result outdated at an infill change', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  expect(p.outdated).toBe(false)
+
+  p.infill = 30
+  expect(p.outdated).toBe(true)
+})
+
 it('uses active Custom values in the solve request and self-weight', async () => {
   const p = await readyForSolve()
   p.editMaterial('E', 4000)

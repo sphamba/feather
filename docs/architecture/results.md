@@ -8,6 +8,10 @@ The core returns the displacement and the 6 stress components at each node. The 
 
 The safety factor is a linear check. It does not tell how a crack grows.
 
+## Print advice
+
+`printOptions` in `src/stores/advice.ts` estimates the least infill and a print direction that give the target safety factor, from the current stresses. It examines the current direction and the directions that put a large flat face on the plate. The Results step shows the best option and 3 other options, each with **Apply**. Refer to [0035](../design/0035-print-advice.md).
+
 ## Stress colours
 
 The stress colour scale stops at the strength, so a stress above the strength shows the top colour and the legend shows "≥". With walls and infill, `stressScaleTops` in `src/viewer/result.ts` gives one scale for each region with the same fraction `k` of its strength. Thus the same colour gives the same usage in the walls and in the infill. The infill legend shows only with the slice. Refer to [0023](../design/0023-stress-range.md) and [0028](../design/0028-stress-legends.md).

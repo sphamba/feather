@@ -63,6 +63,7 @@ export function useResults(
   const study = ref<StudyEntry[]>([])
   const studyStarted = computed(() => study.value.length >= 2)
   const outdated = ref(false)
+  const targetSafety = ref(2)
   const field = ref<ResultField>('stress')
   const bands = ref(0)
   const weakPointCount = ref(1)
@@ -178,6 +179,14 @@ export function useResults(
   )
 
   watch(
+    infill,
+    () => {
+      if (result.value) outdated.value = true
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
     [printDirection, strengthXY, strengthZ, shearZ, infill, () => active.infillExponent],
     () => {
       if (result.value) result.value = withSafety(result.value)
@@ -192,6 +201,7 @@ export function useResults(
     study,
     studyStarted,
     outdated,
+    targetSafety,
     field,
     bands,
     weakPointCount,

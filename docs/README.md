@@ -73,6 +73,7 @@
 - [0032](design/0032-landing.md): Start page (Done)
 - [0033](design/0033-validation.md): Validation report (Done)
 - [0034](design/0034-layered-material.md): Layered material (Done)
+- [0035](design/0035-print-advice.md): Print advice (Done)
 
 ## Design docs that are not done
 

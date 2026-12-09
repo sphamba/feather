@@ -5,7 +5,14 @@ import TurnControls from '@/components/TurnControls.vue'
 import { materialCurves } from '@/material-chart'
 import { meanNormal, placeOnPlate, plateSize } from '@/mesh'
 import { interpolateRotation, type Rotation } from '@/orientation'
-import { FILAMENTS, fmt, UNITS, useProjectStore, type MaterialKey } from '@/stores/project'
+import {
+  FILAMENTS,
+  fmt,
+  UNITS,
+  useProjectStore,
+  type MaterialKey,
+  type PrintOption,
+} from '@/stores/project'
 import { Viewer } from '@/viewer/viewer'
 import InfoTip from '../InfoTip.vue'
 
@@ -122,6 +129,7 @@ function changeLineWidth(event: Event) {
 }
 
 const canvas = useTemplateRef('canvas')
+const scene = useTemplateRef('scene')
 const hover = ref<number | null>(null)
 const hoverText = computed(() => {
   if (hover.value === null || !p.part) return ''
@@ -135,7 +143,34 @@ const plateCm = computed(() =>
 let viewer: Viewer | undefined
 let frame = 0
 let current = [...p.printRotation] as Rotation
+let turnTime = 300
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+
+function tween(time: number, update: (t: number) => void) {
+  return new Promise<void>((done) => {
+    const began = performance.now()
+    const animate = (now: number) => {
+      const t = Math.min(1, (now - began) / time)
+      update(t)
+      if (t < 1) frame = requestAnimationFrame(animate)
+      else done()
+    }
+    frame = requestAnimationFrame(animate)
+  })
+}
+
+async function applyPrint(event: Event) {
+  const { infill, face } = (event as CustomEvent<PrintOption>).detail
+  scene.value?.scrollIntoView({ block: 'center', behavior: reduced.matches ? 'auto' : 'smooth' })
+  if (!reduced.matches) {
+    const from = p.infill
+    await tween(400, (t) => (p.infill = Math.round(from + (infill - from) * t)))
+  }
+  p.infill = infill
+  if (face === null) return
+  turnTime = 600
+  p.setPrintFace(face)
+}
 
 function show(rotation: Rotation, preserveCamera = true) {
   if (p.part) viewer?.setMesh(placeOnPlate(p.part.mesh, rotation), preserveCamera)
@@ -165,8 +200,10 @@ onMounted(() => {
   viewer.setPicking(true)
   show(current, false)
   updateLayers()
+  window.addEventListener('apply-print', applyPrint)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('apply-print', applyPrint)
   cancelAnimationFrame(frame)
   viewer?.dispose()
 })
@@ -186,19 +223,17 @@ watch(
     cancelAnimationFrame(frame)
     const start = [...current] as Rotation
     const end = [...value] as Rotation
+    const time = turnTime
+    turnTime = 300
     if (reduced.matches) {
       current = end
       show(current)
       return
     }
-    const began = performance.now()
-    const animate = (now: number) => {
-      const t = Math.min(1, (now - began) / 300)
+    void tween(time, (t) => {
       current = interpolateRotation(start, end, t)
       show(current)
-      if (t < 1) frame = requestAnimationFrame(animate)
-    }
-    frame = requestAnimationFrame(animate)
+    })
   },
 )
 </script>
@@ -272,7 +307,7 @@ watch(
   <div class="field">
     <span class="label">Print direction</span>
     <p class="help">Click a face to put it on the plate. Drag to turn the view.</p>
-    <div class="plate-scene">
+    <div ref="scene" class="plate-scene">
       <canvas ref="canvas" aria-hidden="true" />
       <p v-if="hoverText" class="plate-hover">{{ hoverText }}</p>
     </div>

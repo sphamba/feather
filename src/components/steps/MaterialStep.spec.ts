@@ -1,10 +1,17 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
+import type { GeneratedMesh } from '@/core'
 import { placeOnPlate, type PartMesh } from '@/mesh'
 import { identityRotation, turnRotation, type Vector3 } from '@/orientation'
-import { useProjectStore, type MaterialKey } from '@/stores/project'
+import {
+  updateSafety,
+  useProjectStore,
+  type MaterialKey,
+  type StressResult,
+} from '@/stores/project'
 import MaterialStep from './MaterialStep.vue'
+import ResultsStep from './ResultsStep.vue'
 
 const viewer = vi.hoisted(() => ({
   setPlate: vi.fn<(size: number, sizeMm: number) => void>(),
@@ -385,4 +392,75 @@ it('clips the linear-only line above the y range and ignores the Plasticity swit
   p.plasticity = true
   await nextTick()
   expect(linear.getAttribute('points')).toBe(points.join(' '))
+})
+
+it('applies an option in the Material step with the infill and the face at once for reduced motion', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  const bottomAndSide = [
+    [0, 0, 0, 0, 1, 0, 1, 1, 0],
+    [0, 0, 0, 1, 1, 0, 1, 0, 0],
+    [1, 0, 0, 1, 1, 0, 1, 1, 1],
+    [1, 0, 0, 1, 1, 1, 1, 0, 1],
+  ]
+  const mesh: PartMesh = {
+    positions: new Float32Array(bottomAndSide.flat()),
+    normals: new Float32Array(36),
+    indices: new Uint32Array(Array.from({ length: 12 }, (_, i) => i)),
+    faceIds: new Uint32Array([0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]),
+    edgePositions: new Float32Array(),
+    edgeIds: new Uint32Array(),
+    triangleFace: new Uint32Array([0, 0, 1, 1]),
+    vertexPositions: new Float32Array(),
+    faceCount: 2,
+    edgeCount: 0,
+  }
+  p.part = { name: 'part', triangles: 4, size: [1, 1, 1], mesh, bytes: new Uint8Array() }
+  await nextTick()
+  p.step = 4
+  const stress = {
+    mesh: { positions: new Float32Array(3), wallVolume: 1, coreVolume: 1 } as GeneratedMesh,
+    stressComponents: new Float32Array([0, 0, 10, 0, 0, 0, 0, 0, 0.2, 0, 0, 0]),
+    coreStressComponents: new Float32Array([0, 0, 0.2, 0, 0, 0, 0, 0, 0.2, 0, 0, 0]),
+    nodeRegions: new Uint8Array([0, 1]),
+    nodePositions: new Float32Array(6),
+    surfaceNodes: new Uint32Array([0, 1]),
+    warnings: [],
+    maxStrain: 0,
+    maxPlasticStrain: 0,
+    maxDeformation: 1,
+    maxVonMises: 10,
+    loadFraction: 1,
+    fields: {},
+  } as unknown as StressResult
+  p.result = updateSafety(stress, p.printDirection, 45, 26, 14, 0.2)
+
+  const results = document.createElement('div')
+  const material = document.body.appendChild(document.createElement('div'))
+  hosts.push(material)
+  for (const [component, host] of [
+    [ResultsStep, results],
+    [MaterialStep, material],
+  ] as const) {
+    const app = createApp(component)
+    apps.push(app)
+    app.use(pinia)
+    app.mount(host)
+  }
+  const scroll = vi.fn<() => void>()
+  material.querySelector<HTMLElement>('.plate-scene')!.scrollIntoView = scroll
+  const line = results.querySelector('.advice-line')!
+  expect(line.textContent).toContain(
+    'Rough estimate. To use less material: 10 % infill, the 2nd largest flat face (+X side) on the plate, SF ≈',
+  )
+  line.querySelector('button')!.click()
+  await new Promise((resolve) => setTimeout(resolve))
+
+  expect(p.step).toBe(1)
+  expect(scroll).toHaveBeenCalled()
+  expect(p.infill).toBe(10)
+  expect(p.printDirection.map((value) => Math.round(value))).toEqual([-1, 0, 0])
+  expect(p.outdated).toBe(true)
 })

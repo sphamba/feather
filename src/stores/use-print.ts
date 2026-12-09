@@ -1,5 +1,5 @@
 import { computed, reactive, ref, watch } from 'vue'
-import { meanNormal } from '@/mesh'
+import { meanNormal, type PartMesh } from '@/mesh'
 import {
   identityRotation,
   multiply,
@@ -18,6 +18,13 @@ import {
   type MaterialValues,
 } from './material'
 import type { usePart } from './use-part'
+
+/** The print rotation that puts `face` on the plate, or null if the face is not flat. */
+export function faceOnPlate(mesh: PartMesh, face: number, rotation: Rotation): Rotation | null {
+  const { normal, flat } = meanNormal(mesh, face)
+  if (!flat) return null
+  return multiply(rotationBetween(partToUsage(normal, rotation), [0, 0, -1]), rotation)
+}
 
 /** Material and print settings. */
 export function usePrint({ part, unit }: ReturnType<typeof usePart>) {
@@ -65,12 +72,9 @@ export function usePrint({ part, unit }: ReturnType<typeof usePart>) {
   }
 
   function setPrintFace(face: number) {
-    if (!part.value) return
-    const { normal, flat } = meanNormal(part.value.mesh, face)
-    if (!flat) return
-    const currentNormal = partToUsage(normal, printRotation.value)
-    const correction = rotationBetween(currentNormal, [0, 0, -1])
-    printRotation.value = multiply(correction, printRotation.value)
+    const rotation = part.value && faceOnPlate(part.value.mesh, face, printRotation.value)
+    if (!rotation) return
+    printRotation.value = rotation
     printFace.value = face
   }
 
