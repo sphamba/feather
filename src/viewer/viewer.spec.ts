@@ -1119,7 +1119,9 @@ it('holds buckling modes still and animates vibration modes unless the user pref
   const now = vi.spyOn(performance, 'now').mockReturnValue(400)
   expect(viewer['displayDeformation']()).toBe(1)
   viewer['modeShape'] = { animate: true }
-  expect(viewer['displayDeformation']()).toBeCloseTo(0.5)
+  expect(viewer['displayDeformation']()).toBeCloseTo(1)
+  now.mockReturnValue(1200)
+  expect(viewer['displayDeformation']()).toBeCloseTo(-1)
   reducedMotion.matches = true
   expect(viewer['displayDeformation']()).toBe(1)
   now.mockRestore()

@@ -196,7 +196,7 @@ export abstract class ViewerDeformation extends ViewerScene {
     if (!this.modeShape) return this.deformation
     if (!this.modeShape.animate || this.reducedMotion.matches) return 1
     const time = ((performance.now() - this.modeStarted) / 1600) * Math.PI * 2
-    return 0.5 - 0.5 * Math.cos(time)
+    return Math.sin(time)
   }
 
   setDeformation(k: number) {
