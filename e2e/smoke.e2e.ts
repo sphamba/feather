@@ -1,0 +1,40 @@
+import { expect, test } from '@playwright/test'
+
+const verdict = /^(Strong enough|Near the limit|Will break)\./
+
+test('the example meshes, solves and shows a verdict', async ({ page }) => {
+  test.setTimeout(300_000)
+  await page.goto('')
+  await page.getByRole('button', { name: 'Try an example' }).click()
+  const outdated = page.getByText('These results come from another solver version.')
+  await expect(outdated).toBeVisible()
+
+  await page.getByRole('button', { name: /^Solve, step 4 of 5/ }).click()
+  await page.getByRole('button', { name: 'Regenerate mesh' }).click()
+  await expect(page.getByRole('button', { name: 'Regenerate mesh' })).toBeEnabled({
+    timeout: 120_000,
+  })
+  await expect(page.getByText(/^\d[\d ]* nodes,/)).toBeVisible()
+
+  await page.getByRole('button', { name: 'Run simulation' }).click()
+  const results = page.getByRole('region', { name: '5. Results' })
+  await expect(results.getByText('Minimum safety factor')).toBeVisible({ timeout: 240_000 })
+  await expect(results.getByText(verdict)).toBeVisible()
+  await expect(outdated).toBeHidden()
+})
+
+test('a bad STL shows an error and the app stays usable', async ({ page }) => {
+  await page.goto('')
+  await page.getByLabel('Select STL file').setInputFiles({
+    name: 'open.stl',
+    mimeType: 'model/stl',
+    buffer: Buffer.from(
+      'solid open\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid open\n',
+    ),
+  })
+  await expect(page.getByRole('alert')).toContainText('This file cannot be read')
+
+  await page.getByRole('button', { name: 'Try an example' }).click()
+  await expect(page.getByRole('button', { name: /^Part, step 1 of 5, Done/ })).toBeVisible()
+  await expect(page.getByRole('alert')).toBeHidden()
+})

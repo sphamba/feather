@@ -10,6 +10,9 @@
 | `cargo test -p feather-core`                       | All the tests of `feather-core`, without `threads`                    |
 | `cargo test --release -- --ignored`                | The benchmarks and the long tests (`#[ignore]`)                       |
 | `pnpm validation`                                  | The validation cases. Refer to [validation](validation.md).           |
+| `pnpm e2e`                                         | The Playwright smoke tests (`e2e/*.e2e.ts`) in Chromium. Local only.  |
+
+Before the first `pnpm e2e`, run `pnpm exec playwright install chromium`. `pnpm e2e` builds the app and starts `vite preview`. CI does not run it.
 
 The test profile in `Cargo.toml` compiles the Rust tests with optimization. The debug assertions stay on.
 

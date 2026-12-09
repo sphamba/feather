@@ -53,6 +53,8 @@ pnpm build
 pnpm test
 ```
 
+The Playwright smoke tests are local only: run `pnpm exec playwright install chromium` once, then `pnpm e2e`.
+
 Refer to [tests](docs/development/tests.md) and [benchmarks](docs/development/benchmarks.md).
 
 ## Validation

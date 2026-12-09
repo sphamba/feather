@@ -15,7 +15,8 @@
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "validation": "cargo run --release -p feather-validation -- --out validation/results.json"
+    "validation": "cargo run --release -p feather-validation -- --out validation/results.json",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@mathjax/mathjax-newcm-font": "^4.1.3",
