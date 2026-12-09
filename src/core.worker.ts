@@ -229,6 +229,7 @@ async function handle(request: Request) {
         request.layered,
         request.contacts,
         request.displacements,
+        request.arcLength ?? false,
       ]
       const { tangent = 'cpu', solver = 'cpu' } = request
       if (tangent === 'cpu' && solver === 'cpu')

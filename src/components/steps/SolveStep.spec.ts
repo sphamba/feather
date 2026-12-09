@@ -49,6 +49,7 @@ function solveSwitch(host: HTMLElement, label: string) {
 const switches = [
   { label: 'Large rotations', mode: 'largeRotation', state: 'largeRotation' },
   { label: 'Large strain', mode: 'largeStrain', state: 'largeStrain' },
+  { label: 'Follow snap-through (arc-length)', mode: 'arcLength', state: 'arcLength' },
   { label: 'Plasticity', mode: 'plasticity', state: 'plasticity' },
   { label: 'Buckling', mode: 'buckling', state: 'bucklingEnabled' },
   { label: 'Modal', mode: 'modal', state: 'modalEnabled' },
@@ -140,6 +141,21 @@ it('includes large rotations in large strain and disables the rotation switch', 
   expect(rotations.disabled).toBe(true)
   expect(rotations.parentElement!.nextElementSibling!.textContent).toBe(
     'Large strain includes large rotations.',
+  )
+})
+
+it('includes large rotations in the snap-through path and disables the rotation switch', async () => {
+  const { p, host } = mountSolveStep()
+  const rotations = solveSwitch(host, 'Large rotations')
+
+  solveSwitch(host, 'Follow snap-through (arc-length)').click()
+  await nextTick()
+
+  expect(p.largeRotation).toBe(false)
+  expect(rotations.checked).toBe(true)
+  expect(rotations.disabled).toBe(true)
+  expect(rotations.parentElement!.nextElementSibling!.textContent).toBe(
+    'The snap-through path includes large rotations.',
   )
 })
 

@@ -30,6 +30,10 @@ export const LABELS: Record<string, [string, string]> = {
   axial_strain: ['Axial strain $\\varepsilon_{xx}$', ''],
   curvature: ['Curvature $\\kappa$', '1/mm'],
   contact_force: ['Contact force $R$', 'N'],
+  upper_limit: ['Upper limit load $q_0$', 'N/mm'],
+  lower_limit: ['Lower limit load $q_0$', 'N/mm'],
+  apex_deflection: ['Apex deflection at the full load', 'mm'],
+  q0: ['Load amplitude $q_0$', 'N/mm'],
 }
 
 export const label = (name: string) => {
@@ -58,6 +62,7 @@ export interface CaseText {
     | 'column'
     | 'vibration'
     | 'contact'
+    | 'arch'
   description: string
   /** Display TeX, one formula for each line. */
   formula: string[]
@@ -260,6 +265,20 @@ export const CASES: Record<string, CaseText> = {
     ],
     notes: [
       '$R$ is the reaction force of the item along z. The set tip face cannot rotate and the clamped root is stiffer than the shear term of the beam formula. Thus $R$ is 1 % to 2 % above $P$ and has no expected rate. The limit is the LE-2 limit 5 %.',
+    ],
+  },
+  'AL-1': {
+    shape: 'arch',
+    description:
+      'A shallow arch with the shape $w_0 = \\frac{e}{2}(1 - \\cos kx)$, $k = 2\\pi/L$, and a rectangle section $b \\times h$. The 2 end faces are clamped. The load $q_0 \\cos kx$ for each length is on the top face. It pushes the middle down and the ends up. $e = 5r$, with the radius of gyration $r = h/\\sqrt{12}$. The solve follows the load path with arc-length control.',
+    formula: [
+      'Q = \\frac{2 q_0}{E I k^4 r}, \\quad \\bar e = \\frac{e}{r}, \\quad \\bar\\eta = \\frac{\\eta}{r}',
+      'Q = \\bar e - \\bar\\eta + \\frac{\\bar\\eta (\\bar e^2 - \\bar\\eta^2)}{16}',
+      '\\text{Limit points at } \\bar\\eta = \\pm\\sqrt{(\\bar e^2 - 16)/3}, \\quad \\text{apex deflection } e - \\eta',
+    ],
+    notes: [
+      'The load has the shape of the first symmetric mode of the clamped arch. Thus the shallow-arch equation has an exact solution with this mode only. The method is the method of Fung and Kaplan (NACA TN 2840, 1952) for hinged arches. At $\\bar e = 5$ the antisymmetric buckling load is not reached. At the full load $Q = 2\\bar e$, the apex deflection is $2e$.',
+      'The shallow beam has no shear deformation, and its sections are normal to the axis. The 3D solid has shear, and its end faces and mesh planes are vertical. Thus the 3D arch is softer. Each family gives limit loads 2 % to 2.3 % below the reference on the second level, and the error does not go down with the mesh size. The load steps also set the resolution of the limit loads to approximately 0.5 %. Thus the limit loads have no expected rate. The apex deflection error goes down with the mesh size. The limits are 5 % for the limit loads and 2 % for the apex deflection.',
     ],
   },
 }

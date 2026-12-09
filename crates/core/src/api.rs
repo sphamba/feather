@@ -481,27 +481,28 @@ impl History {
         self.scalars.len() / 4
     }
 
-    /// Keeps the steps up to the largest load fraction.
-    fn truncate_to_peak(&mut self, loads: usize, reactions: usize) {
-        if self.steps() == 0 {
+    /// Keeps the steps up to the last step at `load_fraction`, the result.
+    fn truncate_to_result(&mut self, load_fraction: f64, loads: usize, reactions: usize) {
+        let Some(steps) = self
+            .scalars
+            .iter()
+            .step_by(4)
+            .rposition(|&fraction| fraction == load_fraction)
+            .map(|step| step + 1)
+        else {
             return;
-        }
-        let fractions = self.scalars.iter().step_by(4).collect::<Vec<_>>();
-        let peak = 1 + fractions
-            .windows(2)
-            .take_while(|pair| pair[1] > pair[0])
-            .count();
+        };
         let nodes = self.displacement.len() / 3 / self.steps();
         let core = self.core_stress_components.len() / 6 / self.steps();
         let plastic = self.plastic_strain.len() / self.steps();
-        self.scalars.truncate(4 * peak);
-        self.displacement.truncate(3 * nodes * peak);
-        self.stress.truncate(nodes * peak);
-        self.stress_components.truncate(6 * nodes * peak);
-        self.core_stress_components.truncate(6 * core * peak);
-        self.plastic_strain.truncate(plastic * peak);
-        self.loads.truncate(6 * loads * peak);
-        self.reactions.truncate(3 * reactions * peak);
+        self.scalars.truncate(4 * steps);
+        self.displacement.truncate(3 * nodes * steps);
+        self.stress.truncate(nodes * steps);
+        self.stress_components.truncate(6 * nodes * steps);
+        self.core_stress_components.truncate(6 * core * steps);
+        self.plastic_strain.truncate(plastic * steps);
+        self.loads.truncate(6 * loads * steps);
+        self.reactions.truncate(3 * reactions * steps);
     }
 }
 
@@ -531,6 +532,7 @@ struct SolveInput<'a> {
     large_rotation: bool,
     large_strain: bool,
     plasticity: bool,
+    arc_length: bool,
     surface_nodes: Vec<u32>,
 }
 
@@ -691,6 +693,7 @@ impl SolveInput<'_> {
                 self.large_rotation,
                 self.large_strain,
                 self.plasticity,
+                self.arc_length,
                 progress,
                 &mut |load_fraction, step, _| {
                     let post = self.nonlinear_post(step);
@@ -804,7 +807,11 @@ impl SolveInput<'_> {
                 let post = crate::par::phase("post", || self.nonlinear_post(&solution));
                 let reactions = self.supports.displacements.len();
                 match &solution.permanent_displacement {
-                    None => history.truncate_to_peak(self.loads.len(), reactions),
+                    None => history.truncate_to_result(
+                        solution.load_fraction,
+                        self.loads.len(),
+                        reactions,
+                    ),
                     Some(permanent)
                         if history.scalars.iter().step_by(4).next_back() > Some(&0.0) =>
                     {
@@ -2010,6 +2017,7 @@ impl Part {
         layered: Option<Vec<f64>>,
         contacts: Option<Vec<u32>>,
         displacements: Option<Vec<f64>>,
+        arc_length: Option<bool>,
     ) -> Result<Solution, JsError> {
         crate::par::block_on(self.solve_with(
             material,
@@ -2036,6 +2044,7 @@ impl Part {
             layered,
             contacts,
             displacements,
+            arc_length,
             TangentDevice::Cpu,
         ))
     }
@@ -2074,6 +2083,7 @@ impl Part {
         layered: Option<Vec<f64>>,
         contacts: Option<Vec<u32>>,
         displacements: Option<Vec<f64>>,
+        arc_length: Option<bool>,
         tangent: String,
         solver: String,
     ) -> SolveOutput {
@@ -2107,6 +2117,7 @@ impl Part {
                     layered,
                     contacts,
                     displacements,
+                    arc_length,
                     device,
                 )
                 .await
@@ -2148,6 +2159,7 @@ impl Part {
         layered: Option<Vec<f64>>,
         contacts: Option<Vec<u32>>,
         displacements: Option<Vec<f64>>,
+        arc_length: Option<bool>,
         tangent: TangentDevice,
     ) -> Result<Solution, JsError> {
         #[cfg(feature = "gpu")]
@@ -2194,7 +2206,8 @@ impl Part {
                 .map_err(JsError::new)?,
             ..Supports::default()
         };
-        let large_rotation = large_rotation.unwrap_or(false);
+        let arc_length = arc_length.unwrap_or(false);
+        let large_rotation = large_rotation.unwrap_or(false) || arc_length;
         let large_strain = large_strain.unwrap_or(false);
         // The plastic and neo-Hookean laws are isotropic. They use E_xy and nu_xy.
         let layered = solve_layered(
@@ -2247,6 +2260,7 @@ impl Part {
             large_rotation,
             large_strain,
             plasticity,
+            arc_length,
             surface_nodes,
         };
         let mut history = History::default();
@@ -2725,6 +2739,7 @@ mod tests {
                     None,
                     None,
                     None,
+                    None,
                 )
                 .unwrap();
             assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
@@ -2812,6 +2827,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap();
 
@@ -2838,6 +2854,7 @@ mod tests {
                 None,
                 Some(1.0),
                 Some(0.2),
+                None,
                 None,
                 None,
                 None,
@@ -2985,6 +3002,7 @@ mod tests {
                 None,
                 (force == 0.0)
                     .then(|| vec![1.0, top as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0]),
+                None,
             )
             .unwrap()
         };

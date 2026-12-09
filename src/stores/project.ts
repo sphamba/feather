@@ -141,6 +141,7 @@ export const useProjectStore = defineStore('project', () => {
   const {
     largeRotation,
     largeStrain,
+    arcLength,
     plasticity,
     bucklingEnabled,
     modalEnabled,
@@ -332,6 +333,7 @@ export const useProjectStore = defineStore('project', () => {
     selfWeight,
     largeRotation,
     largeStrain,
+    arcLength,
     plasticity,
     bucklingEnabled,
     modalEnabled,

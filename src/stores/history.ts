@@ -34,12 +34,11 @@ export interface HistoryCurve {
 
 export const stepCount = (history: LoadHistory) => history.scalars.length / 4
 
-/** The step at the result: the step with the largest load fraction. */
-export function peakStep(history: LoadHistory) {
-  let peak = 0
-  for (let step = 1; step < stepCount(history); step++)
-    if (history.scalars[step * 4]! > history.scalars[peak * 4]!) peak = step
-  return peak
+/** The step at the result: the last step at its load fraction. The unload steps come after it. */
+export function resultStep(history: LoadHistory, loadFraction: number) {
+  let step = stepCount(history) - 1
+  while (step > 0 && history.scalars[step * 4] !== loadFraction) step--
+  return step
 }
 
 /** The history of a solution, with a zero load step first. `loadItems` has the load id of each core load. */
@@ -109,8 +108,8 @@ export function solutionHistory(
 }
 
 /** The force-displacement curve of each item, along the force at the result, or along the displacement of a displacement item. */
-export function historyCurves(history: LoadHistory): HistoryCurve[] {
-  const peak = peakStep(history)
+export function historyCurves(history: LoadHistory, loadFraction: number): HistoryCurve[] {
+  const peak = resultStep(history, loadFraction)
   const at = (values: number[], step: number) => values.slice(step * 3, step * 3 + 3)
   return history.items.flatMap((item) => {
     const direction = at(item.reaction ? item.displacement : item.force, peak)

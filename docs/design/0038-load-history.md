@@ -45,7 +45,7 @@ The time is a step index, with fractions between the steps. Between two steps, t
 | Color scale         | Stays at the result               |
 | Slice               | Stays at the result               |
 
-At the step of the result, the app shows the result itself. A new result moves the time bar to the step of the result.
+The step of the result is the last step at the load fraction of the result. With arc-length control, the steps before it can go down and up ([0039](0039-arc-length.md)). At the step of the result, the app shows the result itself. A new result moves the time bar to the step of the result.
 
 ## 4. File
 

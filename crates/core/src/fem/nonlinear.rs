@@ -1206,6 +1206,7 @@ pub fn solve_nonlinear_mixed(
         large_rotation,
         large_strain,
         plasticity,
+        false,
         progress,
         &mut |_, _, _| {},
     )
@@ -1213,7 +1214,8 @@ pub fn solve_nonlinear_mixed(
 
 /// `solve_nonlinear_mixed` with a dead load vector `external` added to the loads. `on_step` gets
 /// the load fraction, the solution and the Newton iterations of each converged load step, also of
-/// the nonlinear unload steps.
+/// the nonlinear unload steps. With `arc_length`, the load fraction follows the load path through
+/// limit points: it can go down and up again.
 #[allow(clippy::too_many_arguments)]
 pub fn solve_nonlinear_external(
     nodes: &[Point],
@@ -1235,6 +1237,7 @@ pub fn solve_nonlinear_external(
     large_rotation: bool,
     large_strain: bool,
     plasticity: bool,
+    arc_length: bool,
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
     on_step: &mut dyn FnMut(f64, &NonlinearSolution, usize),
 ) -> Result<NonlinearSolution, String> {
@@ -1258,6 +1261,7 @@ pub fn solve_nonlinear_external(
         large_rotation,
         large_strain,
         plasticity,
+        arc_length,
         progress,
         on_step,
         TangentDevice::Cpu,
@@ -1282,6 +1286,8 @@ struct NonlinearProblem<'a> {
     large_rotation: bool,
     large_strain: bool,
     plasticity: bool,
+    /// Follow the load path through limit points with arc-length control.
+    arc_length: bool,
     supports: Supports,
     support_faces: Vec<[u32; 6]>,
     support_face_ids: Vec<u32>,
@@ -1446,15 +1452,38 @@ impl NonlinearProblem<'_> {
         }
     }
 
-    /// Assembles at `displacement`. Returns the assembly, the reaction, the projected residual and
-    /// the norm of the external load.
+    /// The load per load fraction `full_load` less the stiffness times the set displacements, on the
+    /// free directions, and the set displacements at the full load.
+    fn path_load(
+        &self,
+        assembly: &NonlinearAssembly,
+        pass: &ContactPass<'_>,
+        mut full_load: Vec<f64>,
+    ) -> (Vec<f64>, Vec<f64>) {
+        let prescribed = self.supports.prescribed(self.nodes.len(), 1.0);
+        if !self.supports.displacements.is_empty() {
+            for (value, stiffness) in full_load
+                .iter_mut()
+                .zip(assembly.matrix.mat_vec(&prescribed))
+            {
+                *value -= stiffness;
+            }
+        }
+        pcg::project_in_place(&mut full_load, &pass.projectors);
+        pass.couplings.project_in_place(&mut full_load);
+        (full_load, prescribed)
+    }
+
+    /// Assembles at `displacement` and `load_fraction`. Returns the assembly, the reaction, the
+    /// projected residual, the norm of the external load and the external load at the full load.
     async fn residual(
         &self,
         devices: &mut Devices,
         pass: &ContactPass<'_>,
         displacement: &[f64],
+        load_fraction: f64,
         on_gpu: bool,
-    ) -> Result<(NonlinearAssembly, Vec<f64>, Vec<f64>, f64), String> {
+    ) -> Result<(NonlinearAssembly, Vec<f64>, Vec<f64>, f64, Vec<f64>), String> {
         let step = pass.step;
         let current = deformed_nodes(self.nodes, displacement);
         #[cfg(feature = "gpu")]
@@ -1479,7 +1508,7 @@ impl NonlinearProblem<'_> {
                 &step.committed_prism,
                 &step.committed_pyramid,
                 self.loads,
-                step.target,
+                load_fraction,
                 displacement,
                 &self.pattern,
                 devices.gpu.as_mut(),
@@ -1492,20 +1521,14 @@ impl NonlinearProblem<'_> {
         let assembly = assembly?;
         let (pressure, moment) = if self.large_rotation || self.large_strain {
             (
-                follower_pressure_vector(
-                    &current,
-                    self.faces,
-                    self.face_ids,
-                    self.loads,
-                    step.target,
-                ),
+                follower_pressure_vector(&current, self.faces, self.face_ids, self.loads, 1.0),
                 follower_moment_vector(
                     self.nodes,
                     &current,
                     self.faces,
                     self.face_ids,
                     self.loads,
-                    step.target,
+                    1.0,
                 ),
             )
         } else {
@@ -1514,8 +1537,11 @@ impl NonlinearProblem<'_> {
         let mut reaction = assembly.internal_force.clone();
         let mut residual = vec![0.0; displacement.len()];
         let mut external_norm_squared = 0.0_f64;
+        let full = (0..residual.len())
+            .map(|index| self.dead[index] + pressure[index] + moment[index])
+            .collect::<Vec<_>>();
         for index in 0..residual.len() {
-            let external = step.target * self.dead[index] + pressure[index] + moment[index];
+            let external = load_fraction * full[index];
             reaction[index] -= external;
             residual[index] = -reaction[index];
             external_norm_squared += external * external;
@@ -1531,7 +1557,13 @@ impl NonlinearProblem<'_> {
         }
         pcg::project_in_place(&mut residual, &pass.projectors);
         pass.couplings.project_in_place(&mut residual);
-        Ok((assembly, reaction, residual, external_norm_squared.sqrt()))
+        Ok((
+            assembly,
+            reaction,
+            residual,
+            external_norm_squared.sqrt(),
+            full,
+        ))
     }
 
     async fn preconditioner<'m>(
@@ -1558,7 +1590,8 @@ impl NonlinearProblem<'_> {
     }
 }
 
-/// Solves the Newton correction on the CPU. A follower load makes the matrix nonsymmetric.
+/// Solves the Newton correction on the CPU. A follower load makes the matrix nonsymmetric. After a
+/// limit point of the load path, the matrix is not positive definite.
 async fn cpu_correction(
     assembly: &NonlinearAssembly,
     residual: &[f64],
@@ -1567,7 +1600,7 @@ async fn cpu_correction(
     preconditioner: &mut Multigrid<'_>,
     progress: &mut dyn FnMut(usize, f64, f64),
 ) -> Result<Vec<f64>, String> {
-    if assembly.preconditioner_matrix.is_some() {
+    if assembly.preconditioner_matrix.is_some() || pass.step.arc.is_some() {
         crate::par::phase("pcg", || {
             pcg::solve_nonsymmetric_with_tolerance(
                 &assembly.matrix,
@@ -1674,7 +1707,9 @@ impl Devices {
                 .loads
                 .iter()
                 .any(|load| matches!(load, Load::Pressure { .. } | Load::Moment { .. }));
-        let reason = if follower {
+        let reason = if problem.arc_length {
+            Some(crate::gpu::ARC_LENGTH)
+        } else if follower {
             Some(crate::gpu::FOLLOWER)
         } else if !problem.large_rotation && !problem.large_strain {
             Some(crate::gpu::SMALL_DEFORMATION)
@@ -1762,6 +1797,55 @@ struct LoadStep {
     committed_tet: Vec<[MaterialHistory; 4]>,
     committed_prism: Vec<[MaterialHistory; 9]>,
     committed_pyramid: Vec<[MaterialHistory; 36]>,
+    /// With arc-length control, the load fraction is an unknown of the step and `target` is
+    /// `base`.
+    arc: Option<ArcStep>,
+}
+
+/// The constraint `|u - start| = length` of an arc-length step.
+struct ArcStep {
+    length: f64,
+    start: Vec<f64>,
+    /// The increment of the last step. It selects the direction of the first iteration.
+    direction: Vec<f64>,
+}
+
+impl ArcStep {
+    /// The load fraction change of a Newton iteration with the correction `correction` at the
+    /// fixed load and the displacement change `tangent` per load fraction. Of the two roots of the
+    /// constraint, it takes the root that keeps the direction of the increment.
+    fn load_change(
+        &self,
+        displacement: &[f64],
+        correction: &[f64],
+        tangent: &[f64],
+    ) -> Result<f64, String> {
+        let increment = displacement
+            .iter()
+            .zip(&self.start)
+            .map(|(value, start)| value - start)
+            .collect::<Vec<_>>();
+        let offset = increment
+            .iter()
+            .zip(correction)
+            .map(|(increment, correction)| increment + correction)
+            .collect::<Vec<_>>();
+        let a = pcg::dot(tangent, tangent);
+        if a.is_nan() || a <= 0.0 {
+            return Err("The load does not move the part.".to_string());
+        }
+        let b = 2.0 * pcg::dot(tangent, &offset);
+        let c = pcg::dot(&offset, &offset) - self.length * self.length;
+        let root = (b * b - 4.0 * a * c).max(0.0).sqrt();
+        let direction = if pcg::dot(&increment, &increment).sqrt() > 1e-3 * self.length {
+            pcg::dot(tangent, &increment)
+        } else if self.direction.is_empty() {
+            1.0
+        } else {
+            pcg::dot(tangent, &self.direction)
+        };
+        Ok((-b + direction.signum() * root) / (2.0 * a))
+    }
 }
 
 impl LoadStep {
@@ -1794,8 +1878,12 @@ impl ContactPass<'_> {
     }
 }
 
+/// The maximum number of load steps with arc-length control.
+const MAX_ARC_STEPS: usize = 200;
+
 /// The load stepping state. The steps go up to the full load. With plasticity, they then go down
-/// to zero load for the permanent deformation.
+/// to zero load for the permanent deformation. With arc-length control, the steps after the first
+/// step have a fixed length of the displacement increment, and the load fraction can go down.
 struct LoadPath {
     cached: Option<NonlinearSolution>,
     loaded: Option<NonlinearSolution>,
@@ -1809,11 +1897,29 @@ struct LoadPath {
     permanent_step_size: Option<f64>,
     permanent_steps: usize,
     unload_share: f64,
+    arc_length: Option<f64>,
+    max_arc_length: f64,
+    /// A load step goes from the last arc-length step to the full load.
+    finishing: bool,
+    /// The largest load fraction before the load goes down.
+    peak: f64,
 }
 
 impl LoadPath {
     fn next_step(&mut self, problem: &NonlinearProblem) -> LoadStep {
-        let target = if self.permanent {
+        let arc = self
+            .arc_length
+            .filter(|_| !self.permanent && !self.finishing)
+            .and_then(|length| {
+                Some(ArcStep {
+                    length,
+                    start: self.cached.as_ref()?.contact.displacement.clone(),
+                    direction: self.last_increment.clone(),
+                })
+            });
+        let target = if arc.is_some() {
+            self.load_fraction
+        } else if self.permanent {
             self.permanent_step_size
                 .map_or(0.0, |step| (self.load_fraction - step).max(0.0))
         } else {
@@ -1847,7 +1953,8 @@ impl LoadPath {
             } else {
                 40
             },
-            line_search: self.permanent || (problem.plasticity && self.cached.is_some()),
+            line_search: self.permanent
+                || (problem.plasticity && self.cached.is_some() && arc.is_none()),
             committed_tet: committed.map_or_else(
                 || vec![[MaterialHistory::default(); 4]; problem.tets.len()],
                 |solution| solution.tet_history.clone(),
@@ -1860,6 +1967,7 @@ impl LoadPath {
                 || vec![[MaterialHistory::default(); 36]; problem.pyramids.len()],
                 |solution| solution.pyramid_history.clone(),
             ),
+            arc,
         }
     }
 
@@ -1880,7 +1988,8 @@ impl LoadPath {
             },
             |solution| {
                 let mut displacement = solution.contact.displacement.clone();
-                if plasticity && !self.permanent && self.last_step_size > 0.0 {
+                if plasticity && !self.permanent && step.arc.is_none() && self.last_step_size > 0.0
+                {
                     let scale = (step.target - step.base) / self.last_step_size;
                     for (value, increment) in displacement.iter_mut().zip(&self.last_increment) {
                         *value += scale * increment;
@@ -1915,7 +2024,7 @@ fn without_permanent(mut loaded: NonlinearSolution) -> NonlinearSolution {
     loaded
 }
 
-type NewtonResult = Result<(NonlinearAssembly, Vec<f64>, Vec<f64>, usize), String>;
+type NewtonResult = Result<(NonlinearAssembly, Vec<f64>, Vec<f64>, usize, f64), String>;
 
 struct NonlinearSolver<'a, 'p> {
     problem: NonlinearProblem<'a>,
@@ -2012,7 +2121,16 @@ impl NonlinearSolver<'_, '_> {
         iterations: usize,
         on_step: &mut dyn FnMut(f64, &NonlinearSolution, usize),
     ) -> Option<NonlinearSolution> {
-        path.load_fraction = step.target;
+        if step.arc.is_some() && solution.load_fraction > 1.0 {
+            path.finishing = true;
+            path.step_size = 1.0 - path.load_fraction;
+            path.step_number -= 1;
+            return None;
+        }
+        if solution.load_fraction >= path.load_fraction && path.peak == path.load_fraction {
+            path.peak = solution.load_fraction;
+        }
+        path.load_fraction = solution.load_fraction;
         path.cuts = 0;
         on_step(path.load_fraction, &solution, iterations);
         if path.permanent {
@@ -2038,6 +2156,13 @@ impl NonlinearSolver<'_, '_> {
         }
         let remaining = 1.0 - path.load_fraction;
         let step_size = step.target - step.base;
+        if let Some(arc) = &step.arc {
+            path.arc_length = Some(if iterations < 5 {
+                (1.5 * arc.length).min(path.max_arc_length)
+            } else {
+                arc.length
+            });
+        }
         path.step_size = if self.problem.plasticity && remaining > 0.0 {
             0.5_f64.min(remaining)
         } else if iterations < 5 && remaining > 0.0 {
@@ -2055,9 +2180,30 @@ impl NonlinearSolver<'_, '_> {
                     step.overall_progress(step.target),
                 );
             }
-            return self.end_loading(path, solution, None);
+            let note = self.problem.arc_length.then(|| {
+                if path.peak < 1.0 {
+                    format!(
+                        "The load went down after {:.1} % and came back to 100 % of the load in {} steps.",
+                        100.0 * path.peak,
+                        path.step_number
+                    )
+                } else {
+                    format!(
+                        "The load path got to 100 % of the load in {} steps.",
+                        path.step_number
+                    )
+                }
+            });
+            return self.end_loading(path, solution, note);
         }
-        if self.problem.plasticity {
+        if self.problem.arc_length && path.step_number >= MAX_ARC_STEPS {
+            let note = format!(
+                "The load path stopped after {MAX_ARC_STEPS} steps at {:.1} % of the load.",
+                100.0 * path.load_fraction
+            );
+            return self.end_loading(path, solution, Some(note));
+        }
+        if self.problem.plasticity || self.problem.arc_length {
             path.last_increment = solution.contact.displacement.clone();
             if let Some(previous) = &path.cached {
                 for (value, previous) in path
@@ -2068,7 +2214,12 @@ impl NonlinearSolver<'_, '_> {
                     *value -= previous;
                 }
             }
-            path.last_step_size = step_size;
+            path.last_step_size = if step.arc.is_some() { 0.0 } else { step_size };
+        }
+        if self.problem.arc_length && path.arc_length.is_none() && !path.finishing {
+            let length = pcg::dot(&path.last_increment, &path.last_increment).sqrt();
+            path.arc_length = (length > 0.0).then_some(length);
+            path.max_arc_length = 2.0 * length;
         }
         path.cached = Some(solution);
         None
@@ -2115,15 +2266,25 @@ impl NonlinearSolver<'_, '_> {
                     100.0 * path.load_fraction
                 )));
             };
-            let note = format!(
-                "The solve stopped at {:.1} % of the load. The part can snap through or buckle at this load.",
-                100.0 * solution.load_fraction
-            );
+            let note = if self.problem.arc_length {
+                format!(
+                    "The solve stopped at {:.1} % of the load. A step of the load path did not converge.",
+                    100.0 * solution.load_fraction
+                )
+            } else {
+                format!(
+                    "The solve stopped at {:.1} % of the load. The part can snap through or buckle at this load.",
+                    100.0 * solution.load_fraction
+                )
+            };
             return self.end_loading(path, solution, Some(note)).map(Ok);
         }
         path.cuts += 1;
         path.step_number -= 1;
-        path.step_size = 0.5 * (step.target - path.load_fraction);
+        match &step.arc {
+            Some(arc) => path.arc_length = Some(0.5 * arc.length),
+            None => path.step_size = 0.5 * (step.target - path.load_fraction),
+        }
         None
     }
 
@@ -2149,6 +2310,7 @@ impl NonlinearSolver<'_, '_> {
             None => ActiveSet::new(&problem.support_face_ids, &problem.supports),
         };
         let mut displacement = path.initial(step, problem.nodes.len(), problem.plasticity);
+        let mut load_fraction = step.target;
         let mut newton_iterations = 0;
         let mut initial_changes = None;
         let mut contact_previous_p = 0.0;
@@ -2169,7 +2331,7 @@ impl NonlinearSolver<'_, '_> {
             for (value, set) in displacement.iter_mut().zip(
                 problem
                     .supports
-                    .prescribed(problem.nodes.len(), step.target),
+                    .prescribed(problem.nodes.len(), load_fraction),
             ) {
                 *value += set;
             }
@@ -2192,10 +2354,12 @@ impl NonlinearSolver<'_, '_> {
                     return Err("The nonlinear solve was stopped.".to_string());
                 }
             }
-            let (assembly, next_displacement, reaction, iterations) =
-                self.newton_with_fallback(&pass, &displacement).await?;
+            let (assembly, next_displacement, reaction, iterations, next_load_fraction) = self
+                .newton_with_fallback(&pass, &displacement, load_fraction)
+                .await?;
             newton_iterations += iterations;
             displacement = next_displacement;
+            load_fraction = next_load_fraction;
             let problem = &self.problem;
             match crate::par::phase("contact update", || {
                 active_set.update(
@@ -2242,7 +2406,7 @@ impl NonlinearSolver<'_, '_> {
                         tet_history: assembly.tet_history,
                         prism_history: assembly.prism_history,
                         pyramid_history: assembly.pyramid_history,
-                        load_fraction: step.target,
+                        load_fraction,
                         max_strain: assembly.max_strain,
                         note: None,
                         iterations: self.outer_iterations,
@@ -2270,6 +2434,7 @@ impl NonlinearSolver<'_, '_> {
         &mut self,
         pass: &ContactPass<'_>,
         displacement: &[f64],
+        load_fraction: f64,
     ) -> NewtonResult {
         #[cfg(feature = "gpu")]
         let mut f32_failed = None;
@@ -2285,7 +2450,7 @@ impl NonlinearSolver<'_, '_> {
             };
             #[cfg(not(feature = "gpu"))]
             let on_gpu = false;
-            let attempt = self.newton(pass, displacement, on_gpu).await;
+            let attempt = self.newton(pass, displacement, load_fraction, on_gpu).await;
             #[cfg(feature = "gpu")]
             match (&attempt, f32_failed) {
                 (Err(_), _) if crate::gpu::take_failure() => {
@@ -2310,10 +2475,13 @@ impl NonlinearSolver<'_, '_> {
         &mut self,
         pass: &ContactPass<'_>,
         start: &[f64],
+        mut load_fraction: f64,
         on_gpu: bool,
     ) -> NewtonResult {
         let step = pass.step;
         let mut displacement = start.to_vec();
+        let mut last_load_fraction = load_fraction;
+        let mut last_change = 0.0;
         let mut initial_residual = None;
         let mut correction_norm = f64::INFINITY;
         let mut newton_previous_p = 0.0;
@@ -2322,9 +2490,15 @@ impl NonlinearSolver<'_, '_> {
         let mut last_residual_norm = 0.0;
         let mut backtracks = 0;
         for iteration in 0..=step.newton_limit {
-            let (assembly, reaction, residual, external_norm) = self
+            let (assembly, reaction, residual, external_norm, full_load) = self
                 .problem
-                .residual(&mut self.devices, pass, &displacement, on_gpu)
+                .residual(
+                    &mut self.devices,
+                    pass,
+                    &displacement,
+                    load_fraction,
+                    on_gpu,
+                )
                 .await?;
             let residual_norm = pcg::dot(&residual, &residual).sqrt();
             let residual_ratio = if external_norm > 0.0 {
@@ -2332,7 +2506,7 @@ impl NonlinearSolver<'_, '_> {
             } else {
                 residual_norm
             };
-            let tolerance_norm = if step.target == 0.0 {
+            let tolerance_norm = if load_fraction == 0.0 || step.arc.is_some() {
                 self.problem.full_load_norm.max(external_norm)
             } else {
                 external_norm
@@ -2345,7 +2519,7 @@ impl NonlinearSolver<'_, '_> {
                 let newton_stage = format!("{}, Newton iteration {iteration}", pass.stage);
                 let _ =
                     (self.progress)(&newton_stage, iteration, residual_ratio, pass.progress(1.0));
-                return Ok((assembly, displacement, reaction, iteration));
+                return Ok((assembly, displacement, reaction, iteration, load_fraction));
             }
             if iteration == step.newton_limit {
                 return Err(format!(
@@ -2365,6 +2539,8 @@ impl NonlinearSolver<'_, '_> {
                     *correction *= 0.5;
                     *value += *correction;
                 }
+                last_change *= 0.5;
+                load_fraction = last_load_fraction + last_change;
                 backtracks += 1;
                 continue;
             }
@@ -2406,11 +2582,11 @@ impl NonlinearSolver<'_, '_> {
             };
             #[cfg(not(feature = "gpu"))]
             let gpu_correction = None;
-            let correction = match gpu_correction {
-                Some(correction) => correction,
+            let (correction, tangent) = match gpu_correction {
+                Some(correction) => (correction, None),
                 None => {
                     let mut preconditioner = self.problem.preconditioner(&assembly, pass).await?;
-                    cpu_correction(
+                    let correction = cpu_correction(
                         &assembly,
                         &residual,
                         pass,
@@ -2418,12 +2594,48 @@ impl NonlinearSolver<'_, '_> {
                         &mut preconditioner,
                         &mut correction_progress,
                     )
-                    .await
+                    .await;
+                    let tangent = match &step.arc {
+                        Some(_) if correction.is_ok() => {
+                            let (load, prescribed) =
+                                self.problem.path_load(&assembly, pass, full_load);
+                            Some(
+                                cpu_correction(
+                                    &assembly,
+                                    &load,
+                                    pass,
+                                    tolerance,
+                                    &mut preconditioner,
+                                    &mut |_, _, _| {},
+                                )
+                                .await
+                                .map(|mut tangent| {
+                                    for (value, prescribed) in tangent.iter_mut().zip(prescribed) {
+                                        *value += prescribed;
+                                    }
+                                    tangent
+                                }),
+                            )
+                        }
+                        _ => None,
+                    };
+                    (correction, tangent)
                 }
             };
             #[cfg(feature = "gpu")]
             scope.check().await?;
-            let correction = correction?;
+            let mut correction = correction?;
+            let change = match &step.arc {
+                Some(arc) => {
+                    let tangent = tangent.ok_or("The load path needs the CPU linear solve.")??;
+                    let change = arc.load_change(&displacement, &correction, &tangent)?;
+                    for (value, tangent) in correction.iter_mut().zip(tangent) {
+                        *value += change * tangent;
+                    }
+                    change
+                }
+                None => 0.0,
+            };
             newton_previous_p = newton_current_p;
             correction_norm = pcg::dot(&correction, &correction).sqrt();
             if !correction_norm.is_finite() {
@@ -2433,11 +2645,14 @@ impl NonlinearSolver<'_, '_> {
                 last_displacement.clone_from(&displacement);
                 last_correction.clone_from(&correction);
                 last_residual_norm = residual_norm;
+                last_load_fraction = load_fraction;
+                last_change = change;
                 backtracks = 0;
             }
             for (value, correction) in displacement.iter_mut().zip(correction) {
                 *value += correction;
             }
+            load_fraction += change;
         }
         unreachable!("the Newton loop returns")
     }
@@ -2466,6 +2681,7 @@ pub async fn solve_nonlinear_device(
     large_rotation: bool,
     large_strain: bool,
     plasticity: bool,
+    arc_length: bool,
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
     on_step: &mut dyn FnMut(f64, &NonlinearSolution, usize),
     tangent: TangentDevice,
@@ -2489,6 +2705,7 @@ pub async fn solve_nonlinear_device(
         large_rotation,
         large_strain,
         plasticity,
+        arc_length,
         supports,
         support_faces,
         support_face_ids,
@@ -2531,6 +2748,10 @@ pub async fn solve_nonlinear_device(
         permanent_step_size: None,
         permanent_steps: 0,
         unload_share,
+        arc_length: None,
+        max_arc_length: 0.0,
+        finishing: false,
+        peak: 0.0,
     };
     NonlinearSolver {
         problem,
@@ -2825,6 +3046,7 @@ mod tests {
                 loads,
                 external,
                 true,
+                false,
                 false,
                 false,
                 &mut |_, _, _, _| false,

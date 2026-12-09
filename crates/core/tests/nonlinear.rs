@@ -5,12 +5,16 @@ use feather_core::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N, isotropic_
 use feather_core::fem::loads::Load;
 use feather_core::fem::material::NeoHookean;
 use feather_core::fem::nonlinear::{
-    NonlinearSolution, solve_nonlinear, tet10_large_strain, tet10_nonlinear,
+    NonlinearSolution, solve_nonlinear, solve_nonlinear_external, tet10_large_strain,
+    tet10_nonlinear,
 };
 use feather_core::fem::solve_linear;
-use feather_core::fem::supports::Supports;
+use feather_core::fem::supports::{Contact, Supports};
 use feather_core::mesh::{Lock, boundary_triangles};
 
+/// The load `q₀ cos kx` of the shallow-arch solution at `Q = 2ē`, the full load of AL-1, as 2
+/// forces `q₀L/π`. The upper limit point is at `Q = 5.65`.
+const ARCH_FORCE: f64 = 35.4;
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 const HEX_TETS: [[usize; 4]; 6] = [
     [0, 1, 3, 7],
@@ -589,6 +593,208 @@ fn unstable_shallow_arch_returns_partial_step_with_note() {
         100.0 * result.load_fraction
     );
     assert_eq!(result.note.as_deref(), Some(expected.as_str()));
+}
+
+/// A clamped arch of span 60, depth 2 along `y` and width 4, with the shape `e(1 − cos 2πx/60)/2` and the
+/// rise `e = 5r`, `r = 2/√12`. The top faces of the middle half have the id 6, and the top faces
+/// of the 2 end quarters have the id 7.
+fn arch() -> Mesh {
+    let mut mesh = structured_box([60.0, 2.0, 4.0], [16, 1, 1]);
+    let rise = 10.0 / 12f64.sqrt();
+    for position in &mut mesh.nodes {
+        position[1] += 0.5 * rise * (1.0 - (2.0 * PI * position[0] / 60.0).cos());
+    }
+    for (face, id) in mesh.faces.iter().zip(&mut mesh.face_ids) {
+        let center_x = face
+            .iter()
+            .map(|&node| mesh.nodes[node as usize][0])
+            .sum::<f64>()
+            / 6.0;
+        if *id == 3 {
+            *id = if (15.0..45.0).contains(&center_x) {
+                6
+            } else {
+                7
+            };
+        }
+    }
+    mesh
+}
+
+/// The arc-length solve with a dead force `force` along `−y` on the faces with the id 6 and
+/// along `+y` on the faces with the id 7. It gives the load fraction of each step.
+fn solve_arc(
+    mesh: &Mesh,
+    supports: &Supports,
+    force: f64,
+    yield_stress: f64,
+) -> (NonlinearSolution, Vec<f64>) {
+    let mut fractions = Vec::new();
+    let solution = solve_nonlinear_external(
+        &mesh.nodes,
+        &mesh.tets,
+        &[],
+        &[],
+        &vec![true; mesh.tets.len()],
+        &mesh.faces,
+        &mesh.face_ids,
+        &vec![Lock::Free; mesh.nodes.len()],
+        None,
+        1.0,
+        [
+            2000.0,
+            0.3,
+            0.0,
+            yield_stress,
+            100.0,
+            INFILL_STRENGTH_N,
+            INFILL_MODULUS_N,
+        ],
+        None,
+        [0.0; 3],
+        supports,
+        &[
+            Load::Force {
+                faces: vec![6],
+                f: [0.0, -force, 0.0],
+            },
+            Load::Force {
+                faces: vec![7],
+                f: [0.0, force, 0.0],
+            },
+        ],
+        &[],
+        true,
+        false,
+        yield_stress < 1e300,
+        true,
+        &mut |_, _, _, _| false,
+        &mut |fraction, _, _| fractions.push(fraction),
+    )
+    .unwrap();
+    (solution, fractions)
+}
+
+/// The highest load fraction before the load goes down.
+fn upper_limit(fractions: &[f64]) -> f64 {
+    let peak = fractions
+        .windows(2)
+        .position(|pair| pair[1] < pair[0])
+        .expect("the load does not go down");
+    fractions[peak]
+}
+
+fn clamped_ends() -> Supports {
+    Supports {
+        fixed_faces: vec![0, 1],
+        ..Supports::default()
+    }
+}
+
+#[test]
+fn arc_length_follows_a_shallow_arch_through_its_limit_points() {
+    let mesh = arch();
+    let (result, fractions) = solve_arc(&mesh, &clamped_ends(), ARCH_FORCE, 1e300);
+    let peak = upper_limit(&fractions);
+    assert!(peak < 1.0);
+    assert_eq!(fractions.last(), Some(&1.0));
+    assert_eq!(result.load_fraction, 1.0);
+    let note = result.note.unwrap();
+    assert!(
+        note.starts_with(&format!(
+            "The load went down after {:.1} % and came back",
+            100.0 * peak
+        )),
+        "{note}"
+    );
+    let apex = apex_nodes(&mesh, 30.0);
+    let deflection = apex
+        .iter()
+        .map(|&node| result.contact.displacement[3 * node as usize + 1])
+        .sum::<f64>()
+        / apex.len() as f64;
+    let rise = 10.0 / 12f64.sqrt();
+    assert!(
+        (deflection / (2.0 * rise) + 1.0).abs() < 0.1,
+        "apex deflection {deflection}"
+    );
+}
+
+#[test]
+fn arc_length_path_yields_and_unloads_to_the_permanent_shape() {
+    let mesh = arch();
+    let (result, fractions) = solve_arc(&mesh, &clamped_ends(), ARCH_FORCE, 16.0);
+    assert!(upper_limit(&fractions) < 1.0);
+    assert_eq!(result.load_fraction, 1.0);
+    let permanent = result.permanent_displacement.unwrap();
+    let largest = |values: &[f64]| values.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    assert!(largest(&permanent) > 0.0);
+    assert!(largest(&permanent) < largest(&result.contact.displacement));
+}
+
+/// The top of the stop is at `y = −2`. The apex gets to it after the lower limit point.
+#[test]
+fn arc_length_path_snaps_the_arch_onto_a_contact_stop() {
+    let mut mesh = arch();
+    let stop = structured_box([10.0, 2.0, 4.0], [2, 1, 1]);
+    let offset = mesh.nodes.len() as u32;
+    mesh.nodes
+        .extend(stop.nodes.iter().map(|&[x, y, z]| [x + 25.0, y - 4.0, z]));
+    mesh.tets
+        .extend(stop.tets.iter().map(|tet| tet.map(|node| node + offset)));
+    mesh.faces
+        .extend(stop.faces.iter().map(|face| face.map(|node| node + offset)));
+    mesh.face_ids.extend(stop.face_ids.iter().map(|id| id + 10));
+    let corners: BTreeSet<u32> = mesh.tets.iter().flat_map(|tet| tet[..4].to_vec()).collect();
+    let count = mesh.nodes.len() as u32;
+    let order: Vec<u32> = (0..count)
+        .filter(|node| corners.contains(node))
+        .chain((0..count).filter(|node| !corners.contains(node)))
+        .collect();
+    let mut index = vec![0; order.len()];
+    for (new, &old) in order.iter().enumerate() {
+        index[old as usize] = new as u32;
+    }
+    mesh.nodes = order.iter().map(|&old| mesh.nodes[old as usize]).collect();
+    mesh.tets = mesh
+        .tets
+        .iter()
+        .map(|tet| tet.map(|node| index[node as usize]))
+        .collect();
+    mesh.faces = mesh
+        .faces
+        .iter()
+        .map(|face| face.map(|node| index[node as usize]))
+        .collect();
+    let supports = Supports {
+        fixed_faces: vec![0, 1, 12],
+        contacts: vec![Contact {
+            faces: vec![2],
+            b_faces: vec![13],
+            ..Contact::default()
+        }],
+        ..Supports::default()
+    };
+    let (result, fractions) = solve_arc(&mesh, &supports, ARCH_FORCE, 1e300);
+    assert!(upper_limit(&fractions) < 1.0);
+    assert_eq!(result.load_fraction, 1.0);
+    assert!(result.contact.active.iter().any(|&active| active));
+    let apex = apex_nodes(&mesh, 30.0);
+    for node in apex {
+        let [_, y, _] = mesh.nodes[node as usize];
+        let bottom = y + result.contact.displacement[3 * node as usize + 1];
+        assert!(bottom > -2.01 || y > 3.5, "node {node} at y = {bottom}");
+    }
+}
+
+/// The arch nodes on the plane `x`.
+fn apex_nodes(mesh: &Mesh, x: f64) -> Vec<u32> {
+    (0..mesh.nodes.len() as u32)
+        .filter(|&node| {
+            let [px, py, _] = mesh.nodes[node as usize];
+            (px - x).abs() < 1e-9 && py > 2.5
+        })
+        .collect()
 }
 
 fn unit_tet_positions() -> [[f64; 3]; 10] {

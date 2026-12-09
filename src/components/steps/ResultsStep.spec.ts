@@ -439,6 +439,20 @@ it('shows the load fraction of a partial result', () => {
   ).toContain('The result is at 62.5 % of the load')
 })
 
+it.each([
+  [1, 'The load went down after 67.9 % and came back to 100 % of the load in 18 steps.'],
+  [0.452, 'The load path stopped after 200 steps at 45.2 % of the load.'],
+])('shows the note of the load path at %s of the load', async (loadFraction, note) => {
+  const host = render(2.5, 'material', false, undefined, { loadFraction, note })
+  useProjectStore().arcLength = true
+  await nextTick()
+  const messages = Array.from(host.querySelectorAll('p'), (p) =>
+    p.textContent!.replace(/\s+/g, ' ').trim(),
+  )
+  expect(messages).toContain(note)
+  expect(messages).not.toContain('The result is at 45.2 % of the load')
+})
+
 it('shows mesh warnings without reporting an error', () => {
   const warning = 'The mesh volume is different from the part volume by 1.2 %.'
   const host = render(2.5, 'material', false, undefined, { warnings: [warning] })

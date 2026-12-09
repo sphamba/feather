@@ -99,6 +99,7 @@ export function useStudies(
     withSafety,
     largeRotation,
     largeStrain,
+    arcLength,
     plasticity,
     bucklingEnabled,
     modalEnabled,
@@ -251,6 +252,7 @@ export function useStudies(
     largeRotation.value = json.solve.largeRotation
     largeStrain.value = json.solve.largeStrain
     plasticity.value = json.solve.plasticity
+    arcLength.value = json.solve.arcLength ?? false
     bucklingEnabled.value = json.solve.buckling
     modalEnabled.value = json.solve.modal ?? false
     bucklingModes.value = json.solve.bucklingModes ?? 3
@@ -312,6 +314,7 @@ export function useStudies(
         largeRotation: largeRotation.value,
         largeStrain: largeStrain.value,
         plasticity: plasticity.value,
+        ...(arcLength.value && { arcLength: true }),
         buckling: bucklingEnabled.value,
         modal: modalEnabled.value,
         bucklingModes: bucklingModes.value,
@@ -553,6 +556,7 @@ export function useStudies(
       selfWeight,
       largeRotation,
       largeStrain,
+      arcLength,
       plasticity,
       bucklingEnabled,
       modalEnabled,

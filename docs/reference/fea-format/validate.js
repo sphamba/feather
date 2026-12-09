@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // @ts-check
 /**
- * Validator of FEAther study files (.fea), format version 1.3.0 and older versions that it can migrate.
+ * Validator of FEAther study files (.fea), format version 1.4.0 and older versions that it can migrate.
  * See README.md in this directory. No dependency: the caller unzips the file.
  */
 
-export const FORMAT_VERSION = '1.3.0'
+export const FORMAT_VERSION = '1.4.0'
 /** @param {unknown} version @returns {number[]} the major and the minor number, or none */
 const numbers = (version) =>
   (typeof version === 'string' && /^(\d+)\.(\d+)\.\d+$/.exec(version)?.slice(1).map(Number)) || []

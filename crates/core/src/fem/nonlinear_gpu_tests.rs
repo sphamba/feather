@@ -371,6 +371,7 @@ impl Bar {
             large_rotation,
             large_strain,
             plasticity,
+            false,
             &mut |_, _, _, _| false,
             &mut |_, _, _| {},
             device,

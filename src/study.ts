@@ -68,6 +68,7 @@ export interface StudyJson {
     plasticity: boolean
     buckling: boolean
     modal?: boolean
+    arcLength?: boolean
     bucklingModes?: number
     modalModes?: number
   }

@@ -186,6 +186,7 @@ pub const FOLLOWER: &str =
     "Pressure and moment loads with large deformation need GPU mixed for the linear solve.";
 pub const SMALL_DEFORMATION: &str =
     "Plasticity without large deformation needs GPU mixed for the linear solve.";
+pub const ARC_LENGTH: &str = "The snap-through path needs GPU mixed for the linear solve.";
 pub const TIED: &str = "Contact between faces of the part needs GPU mixed for the linear solve.";
 pub const RETRY_MIXED: &str =
     "The GPU f32 linear solve failed, so GPU mixed solved the step again.";

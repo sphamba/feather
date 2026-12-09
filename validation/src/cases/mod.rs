@@ -1,3 +1,4 @@
+pub mod arc_length;
 pub mod buckling;
 pub mod contact;
 pub mod displacement;
@@ -295,6 +296,8 @@ pub struct Nonlinear {
     pub large_rotation: bool,
     pub large_strain: bool,
     pub hardening: Option<f64>,
+    /// Follow the load path through limit points. The curve has each converged step.
+    pub arc_length: bool,
 }
 
 /// The nonlinear solve of `feather_core::fem::nonlinear` with the dead load vector `f` and the
@@ -369,6 +372,7 @@ pub fn solve_nonlinear(
         kind.large_rotation,
         kind.large_strain,
         kind.hardening.is_some(),
+        kind.arc_length,
         &mut |name, iteration, _, _| {
             if name != stage {
                 pcg += stage_iterations;
@@ -378,7 +382,7 @@ pub fn solve_nonlinear(
             false
         },
         &mut |fraction, solution, iterations| {
-            if fraction <= peak {
+            if fraction <= peak && !kind.arc_length {
                 return;
             }
             peak = fraction;

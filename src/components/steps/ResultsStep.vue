@@ -13,7 +13,7 @@ import {
   verdictClass,
   type PrintOption,
 } from '@/stores/project'
-import { historyCurves, lerp, peakStep, stepAt, stepCount } from '@/stores/history'
+import { historyCurves, lerp, resultStep, stepAt, stepCount } from '@/stores/history'
 import { resultVtu } from '@/vtu'
 import ConvergenceChart from '../ConvergenceChart.vue'
 import InfoTip from '../InfoTip.vue'
@@ -43,7 +43,7 @@ function surfaceNormal(
 
 const needsLargeRotation = computed(() => {
   const result = p.result
-  if (p.largeRotation || p.largeStrain || p.plasticity || !result) return false
+  if (p.largeRotation || p.largeStrain || p.arcLength || p.plasticity || !result) return false
   const positions = result.mesh?.positions
   const indices = result.mesh?.indices
   const displacement = result.fields?.displacement
@@ -87,7 +87,7 @@ const itemName = (id: number) => {
 }
 const curves = computed(() =>
   history.value
-    ? historyCurves(history.value).map((curve, index) => ({
+    ? historyCurves(history.value, p.result!.loadFraction).map((curve, index) => ({
         ...curve,
         label: itemName(curve.id),
         color: COLORS[index % COLORS.length]!,
@@ -104,7 +104,7 @@ const timeText = computed(() => {
   if (!value) return ''
   const [step, weight] = stepAt(value, p.time)
   const load = `Load ${fmt(100 * lerp(value.scalars, 4, step, weight)[0]!)} %`
-  return p.time > peakStep(value) ? `${load}, unloading` : load
+  return p.time > resultStep(value, p.result!.loadFraction) ? `${load}, unloading` : load
 })
 const historyChart = computed(() => {
   const [step, weight] = stepAt(history.value!, p.time)
@@ -350,7 +350,7 @@ async function applyOption(option: PrintOption) {
         Solve with Large rotations
       </button>
       <p
-        v-if="p.largeRotation && !p.largeStrain && p.result.maxStrain > 0.03"
+        v-if="(p.largeRotation || p.arcLength) && !p.largeStrain && p.result.maxStrain > 0.03"
         class="help"
         role="status"
       >
@@ -366,7 +366,11 @@ async function applyOption(option: PrintOption) {
       >
         The permanent deformation is not available.
       </p>
-      <p v-if="p.result.loadFraction < 1" class="help" role="status">
+      <p
+        v-if="p.result.loadFraction < 1 || (p.arcLength && p.result.note)"
+        class="help"
+        role="status"
+      >
         {{ p.result.note ?? `The result is at ${fmt(p.result.loadFraction * 100)} % of the load` }}
       </p>
       <ul v-if="p.result.warnings.length" class="warnings" aria-label="Mesh warnings">

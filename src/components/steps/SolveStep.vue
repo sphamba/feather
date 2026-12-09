@@ -71,7 +71,7 @@ async function toggleGpu(event: Event) {
   }
 }
 
-type SolveMode = 'largeRotation' | 'largeStrain' | 'plasticity' | 'buckling' | 'modal'
+type SolveMode = 'largeRotation' | 'largeStrain' | 'arcLength' | 'plasticity' | 'buckling' | 'modal'
 const modeOptions = [
   ['buckling', 'Buckling', 'Runs a linear buckling check after the static solve.', 'bucklingModes'],
   [
@@ -95,7 +95,7 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
   await p.setSolveMode(mode, value)
   input.checked =
     mode === 'largeRotation'
-      ? p.largeRotation || p.largeStrain
+      ? p.largeRotation || p.largeStrain || p.arcLength
       : mode === 'buckling' || mode === 'modal'
         ? enabled(mode)
         : p[mode]
@@ -150,8 +150,8 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
   <div class="field">
     <label class="toggle">
       <input
-        :checked="p.largeRotation || p.largeStrain"
-        :disabled="p.largeStrain"
+        :checked="p.largeRotation || p.largeStrain || p.arcLength"
+        :disabled="p.largeStrain || p.arcLength"
         type="checkbox"
         role="switch"
         @click="toggleSolveMode($event, 'largeRotation', !p.largeRotation)"
@@ -159,9 +159,25 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
       Large rotations
     </label>
     <p v-if="p.largeStrain" class="help">Large strain includes large rotations.</p>
+    <p v-else-if="p.arcLength" class="help">The snap-through path includes large rotations.</p>
     <p v-else class="help">
       Useful for compliant mechanisms and thin flexures that bend a lot. The strain must stay small.
       The solve takes about 10 times longer.
+    </p>
+  </div>
+  <div class="field">
+    <label class="toggle">
+      <input
+        :checked="p.arcLength"
+        type="checkbox"
+        role="switch"
+        @click="toggleSolveMode($event, 'arcLength', !p.arcLength)"
+      />
+      Follow snap-through (arc-length)
+    </label>
+    <p class="help">
+      Useful for arches, domes and snap-fit features that snap through. The load can go down and up
+      again along the path. The solve stops at the full load or after 200 steps.
     </p>
   </div>
   <div class="field">

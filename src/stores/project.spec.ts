@@ -1187,6 +1187,7 @@ it('passes one displacement block per item to the solve, and no force for it', (
       false,
       false,
       false,
+      false,
       8,
       [1, 2, 3],
     )
@@ -1583,6 +1584,7 @@ it('resets the study settings to the defaults when a new STL is loaded', async (
     selfWeight: p.selfWeight,
     largeRotation: p.largeRotation,
     largeStrain: p.largeStrain,
+    arcLength: p.arcLength,
     plasticity: p.plasticity,
     bucklingEnabled: p.bucklingEnabled,
     scale: p.scale,
@@ -1611,6 +1613,7 @@ it('resets the study settings to the defaults when a new STL is loaded', async (
     selfWeight: true,
     largeRotation: true,
     largeStrain: true,
+    arcLength: true,
     plasticity: true,
     bucklingEnabled: true,
     scale: 1,
@@ -1732,6 +1735,24 @@ it('uses finite kinematics for large strain without large rotations', async () =
   expect(core.solvePart.mock.calls[0]![0]).toMatchObject({
     largeRotation: true,
     largeStrain: true,
+  })
+})
+
+it('follows snap-through with large rotations and sends the option only when it is on', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+
+  await p.runSolve()
+  expect(core.solvePart.mock.calls[0]![0]).not.toHaveProperty('arcLength')
+
+  await p.setSolveMode('arcLength', true)
+  await p.runSolve()
+
+  expect(p.largeRotation).toBe(false)
+  expect(core.solvePart.mock.calls[1]![0]).toMatchObject({
+    largeRotation: true,
+    largeStrain: false,
+    arcLength: true,
   })
 })
 
@@ -2938,6 +2959,7 @@ it('keeps the result and study when a parameter changes in Solve', async () => {
 it.each([
   ['largeRotation', 'largeRotation'],
   ['largeStrain', 'largeStrain'],
+  ['arcLength', 'arcLength'],
   ['plasticity', 'plasticity'],
   ['buckling', 'bucklingEnabled'],
 ] as const)('sets %s without asking or clearing the result and study', async (mode, property) => {

@@ -467,6 +467,7 @@ watch(
       p.scale,
       p.largeRotation,
       p.largeStrain,
+      p.arcLength,
       p.plasticity,
       p.volumeMesh,
       p.rotation,

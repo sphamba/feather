@@ -120,6 +120,7 @@ vi.mock('@/core', async () => {
           input.layered,
           input.contacts,
           input.displacements,
+          input.arcLength ?? false,
         ),
       )
       return {
@@ -191,6 +192,7 @@ const SETTINGS = [
   'selfWeight',
   'largeRotation',
   'largeStrain',
+  'arcLength',
   'plasticity',
   'bucklingEnabled',
   'modalEnabled',
@@ -355,7 +357,7 @@ it('saves and opens a study with a displacement and its reaction force, and open
   expect(json.formatVersion).toBe(FORMAT_VERSION)
   expect(json.loads[0]).toMatchObject({ kind: 'displacement', unit: 'mm', others: 'fixed' })
   expect(json.results.reactions).toEqual([reaction])
-  const [curve] = historyCurves(store.result!.history!)
+  const [curve] = historyCurves(store.result!.history!, store.result!.loadFraction)
   expect(curve!.reaction).toBe(true)
   expect(curve!.points[0]).toEqual([0, 0])
   expect(curve!.points[1]![0]).toBeCloseTo(1, 9)

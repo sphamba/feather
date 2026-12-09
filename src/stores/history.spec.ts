@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { SolutionData } from '@/core'
 import { identityRotation } from '@/orientation'
-import { historyCurves, peakStep, resultAt, solutionHistory, stepAt } from './history'
+import { historyCurves, resultAt, resultStep, solutionHistory, stepAt } from './history'
 import type { Result } from './safety'
 import type { Load } from './supports'
 
@@ -47,8 +47,8 @@ it('starts a linear history at zero load and gives a straight curve to the resul
   )!
   expect([...history.scalars]).toEqual([0, 0, 0, 0, 1, 2, 30, 0])
   expect([...history.displacement.subarray(0, 6)]).toEqual([0, 0, 0, 0, 0, 0])
-  expect(peakStep(history)).toBe(1)
-  expect(historyCurves(history)).toEqual([
+  expect(resultStep(history, 1)).toBe(1)
+  expect(historyCurves(history, 1)).toEqual([
     {
       id: 7,
       reaction: false,
@@ -69,8 +69,8 @@ it('gives the reaction curve of a displacement along its direction, also for the
     [],
     identityRotation(),
   )!
-  expect(peakStep(history)).toBe(2)
-  const [curve] = historyCurves(history)
+  expect(resultStep(history, 1)).toBe(2)
+  const [curve] = historyCurves(history, 1)
   expect(curve!.reaction).toBe(true)
   expect(curve!.points.map((point) => point.map((value) => +value.toFixed(9)))).toEqual([
     [0, 0],
@@ -80,6 +80,24 @@ it('gives the reaction curve of a displacement along its direction, also for the
   ])
   expect(stepAt(history, 2.5)).toEqual([2, 0.5])
   expect(stepAt(history, 3)).toEqual([2, 1])
+})
+
+it('puts the result at the end of a load path that goes down and up again', () => {
+  const fractions = [0.5, 0.8, 0.4, 1, 0.5, 0]
+  const history = solutionHistory(
+    solution(
+      fractions.flatMap((fraction) => [fraction, fraction, 10, 0]),
+      {
+        historyReactions: new Float64Array(18),
+      },
+    ),
+    [moved],
+    [],
+    identityRotation(),
+  )!
+  expect(resultStep(history, 1)).toBe(4)
+  expect(resultStep(history, 0.4)).toBe(3)
+  expect(historyCurves(history, 1)[0]!.points).toHaveLength(7)
 })
 
 it('interpolates the fields, the maxima and the reactions between the steps', () => {

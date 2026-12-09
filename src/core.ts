@@ -28,6 +28,7 @@ export interface SolveInput {
   largeRotation?: boolean
   largeStrain?: boolean
   plasticity?: boolean
+  arcLength?: boolean
   fixedPoints?: Float64Array
   fixedRadii?: Float64Array
   restPoints?: Float64Array

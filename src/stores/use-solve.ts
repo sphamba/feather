@@ -69,6 +69,7 @@ export function useSolve(
   } = core
   const largeRotation = ref(false)
   const largeStrain = ref(false)
+  const arcLength = ref(false)
   const plasticity = ref(false)
   const bucklingEnabled = ref(false)
   const modalEnabled = ref(false)
@@ -91,7 +92,7 @@ export function useSolve(
     () =>
       volumeMesh.value && {
         dofs: volumeMesh.value.nodeCount * 3,
-        largeDeformation: largeRotation.value || largeStrain.value,
+        largeDeformation: largeRotation.value || largeStrain.value || arcLength.value,
         plasticity: plasticity.value,
         couplings: supports.value.some((support) => support.kind === 'contact'),
         pressure: loads.value.some((load) => load.kind === 'pressure'),
@@ -237,6 +238,7 @@ export function useSolve(
         largeRotation.value,
         largeStrain.value,
         plasticity.value,
+        arcLength.value,
         part.value!.mesh.vertexPositions.length / 3,
         points.value,
         part.value!.mesh,
@@ -361,12 +363,13 @@ export function useSolve(
   }
 
   async function setSolveMode(
-    mode: 'largeRotation' | 'largeStrain' | 'plasticity' | 'buckling' | 'modal',
+    mode: 'largeRotation' | 'largeStrain' | 'arcLength' | 'plasticity' | 'buckling' | 'modal',
     value: boolean,
   ) {
     const target = {
       largeRotation,
       largeStrain,
+      arcLength,
       plasticity,
       buckling: bucklingEnabled,
       modal: modalEnabled,
@@ -462,6 +465,7 @@ export function useSolve(
   return {
     largeRotation,
     largeStrain,
+    arcLength,
     plasticity,
     bucklingEnabled,
     modalEnabled,

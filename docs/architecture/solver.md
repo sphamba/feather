@@ -16,15 +16,16 @@ The linear system uses a block sparse matrix (3 × 3 blocks) and a projected fle
 
 ## Nonlinear solves
 
-The Solve step has three opt-in switches. Each one selects a Total Lagrangian Newton solve with load steps (`nonlinear.rs`). Each Newton step uses the same linear solver.
+The Solve step has four opt-in switches. Each one selects a Total Lagrangian Newton solve with load steps (`nonlinear.rs`). Each Newton step uses the same linear solver.
 
-| Switch          | Model                                             | Code                           | Design                                                                                          |
-| --------------- | ------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- |
-| Large rotations | Large displacement, small strain                  | `nonlinear.rs`, `geometric.rs` | [0013](../design/0013-large-rotation.md)                                                        |
-| Large strain    | Compressible neo-Hookean (`neo_hookean_point`)    | `material.rs`                  | [0017](../design/0017-nonlinear-material.md) section 2                                          |
-| Plasticity      | J2 radial return with hardening (`radial_return`) | `material.rs`                  | [0017](../design/0017-nonlinear-material.md) section 3, [0029](../design/0029-plastic-solve.md) |
+| Switch              | Model                                             | Code                           | Design                                                                                          |
+| ------------------- | ------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Large rotations     | Large displacement, small strain                  | `nonlinear.rs`, `geometric.rs` | [0013](../design/0013-large-rotation.md)                                                        |
+| Large strain        | Compressible neo-Hookean (`neo_hookean_point`)    | `material.rs`                  | [0017](../design/0017-nonlinear-material.md) section 2                                          |
+| Follow snap-through | Large rotations with arc-length control           | `nonlinear.rs` (`ArcStep`)     | [0039](../design/0039-arc-length.md)                                                            |
+| Plasticity          | J2 radial return with hardening (`radial_return`) | `material.rs`                  | [0017](../design/0017-nonlinear-material.md) section 3, [0029](../design/0029-plastic-solve.md) |
 
-Large strain switches on Large rotations. Refer to [0018](../design/0018-solve-switches.md).
+Large strain and Follow snap-through switch on Large rotations. Refer to [0018](../design/0018-solve-switches.md).
 
 ## Buckling
 
@@ -43,5 +44,6 @@ With the `threads` feature, the assembly, the matrix products and the smoothers 
 - The material is isotropic, or transversely isotropic with the layered material. The plasticity and the large strain laws are isotropic (refer to [materials](materials.md)).
 - The contact has no friction.
 - A displacement item moves its region as a translation only. The contact ties do not include the set displacement.
+- The arc-length path has no GPU linear solve and no detection of bifurcation points.
 - The buckling check does not include the nonlinear effects before the buckling load.
 - The vibration check has no prestress, no damping and no contact.

@@ -175,6 +175,40 @@ const arrow = `url(#${id}-arrow)`
       </text>
     </template>
 
+    <template v-else-if="shape === 'arch'">
+      <rect x="28" y="80" width="12" height="44" :fill="hatch" />
+      <rect x="280" y="80" width="12" height="44" :fill="hatch" />
+      <path
+        d="M 40 96 C 100 96 120 56 160 56 C 200 56 220 96 280 96 L 280 108 C 220 108 200 68 160 68 C 120 68 100 108 40 108 Z"
+        class="body"
+      />
+      <line
+        v-for="x in [130, 160, 190]"
+        :key="x"
+        :x1="x"
+        :x2="x"
+        y1="20"
+        y2="52"
+        class="load"
+        :marker-end="arrow"
+      />
+      <line
+        v-for="x in [62, 258]"
+        :key="x"
+        :x1="x"
+        :x2="x"
+        y1="136"
+        y2="110"
+        class="load"
+        :marker-end="arrow"
+      />
+      <text x="200" y="28">q₀ cos kx</text>
+      <line x1="40" x2="280" y1="150" y2="150" class="dim" />
+      <text x="160" y="146" text-anchor="middle">
+        L = {{ parameters.L }}, e = {{ parameters.e?.toFixed(2) }}
+      </text>
+    </template>
+
     <template v-else>
       <rect x="120" y="140" width="40" height="12" :fill="hatch" />
       <rect x="132" y="30" width="16" height="110" class="body" />

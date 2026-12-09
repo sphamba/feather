@@ -201,6 +201,7 @@ fn tension(family: Family, n: usize) -> Result<Level, String> {
         large_rotation: false,
         large_strain: false,
         hardening: Some(BAR_HARDENING),
+        arc_length: false,
     };
     let measure = |u: &[f64]| vec![surface_mean(&mesh, X1, u, |_, _, u| u[0])];
     let solution = solve_nonlinear(
@@ -234,6 +235,7 @@ fn bending(family: Family, n: usize) -> Result<Level, String> {
         large_rotation: false,
         large_strain: false,
         hardening: Some(0.0),
+        arc_length: false,
     };
     let measure = |u: &[f64]| {
         vec![-12.0 / (SIDE * SIDE) * surface_mean(&mesh, X1, u, |x, _, u| u[0] * (x[2] - middle))]
@@ -260,6 +262,7 @@ fn sphere_pressure(family: Family, n: usize) -> Result<Level, String> {
         large_rotation: false,
         large_strain: false,
         hardening: Some(0.0),
+        arc_length: false,
     };
     let measure = |u: &[f64]| {
         vec![surface_mean(&mesh, INNER, u, |x, _, u| {

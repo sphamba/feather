@@ -95,6 +95,7 @@ fn cantilever(family: Family, n: usize) -> Result<Level, String> {
         large_rotation: true,
         large_strain: false,
         hardening: None,
+        arc_length: false,
     };
     let measure = |u: &[f64]| {
         [0, 2]

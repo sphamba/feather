@@ -14,6 +14,7 @@ const ELASTIC: Nonlinear = Nonlinear {
     large_rotation: true,
     large_strain: true,
     hardening: None,
+    arc_length: false,
 };
 
 /// Uniaxial nominal stress of the neo-Hookean law of `docs/design/0017-nonlinear-material.md`,

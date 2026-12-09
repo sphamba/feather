@@ -5,7 +5,7 @@ import { usageBounds } from '@/orientation'
 import type { ResultField } from '@/viewer/result'
 import { UNITS } from '@/viewer/symbols'
 import { fmt } from './format'
-import { peakStep, resultAt } from './history'
+import { resultAt, resultStep } from './history'
 import {
   failureMode,
   findWeakPoints,
@@ -82,7 +82,8 @@ export function useResults(
   const time = ref(0)
   const shownResult = computed(() => {
     const value = result.value
-    if (!value?.history || time.value === peakStep(value.history)) return value
+    if (!value?.history || time.value === resultStep(value.history, value.loadFraction))
+      return value
     return withSafety(resultAt(value, time.value, UNITS[unit.value]))
   })
   const weakPoints = computed(() =>
@@ -180,7 +181,7 @@ export function useResults(
 
   watch(
     () => result.value?.history,
-    (history) => (time.value = history ? peakStep(history) : 0),
+    (history) => (time.value = history ? resultStep(history, result.value!.loadFraction) : 0),
     { flush: 'sync' },
   )
 
