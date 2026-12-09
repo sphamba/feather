@@ -19,7 +19,7 @@ import {
 } from './vtu'
 import { unzipSync, zipSync } from 'fflate'
 import schema from '../docs/reference/fea-format/study.schema.json'
-import { type VtkFile, validateStudy } from '../docs/reference/fea-format/validate.js'
+import { type VtkFile, migrate, validateStudy } from '../docs/reference/fea-format/validate.js'
 
 export { FORMAT_VERSION } from '../docs/reference/fea-format/validate.js'
 
@@ -35,6 +35,7 @@ type ResultScalars = Pick<
   | 'maxVonMisesAt'
   | 'loadFraction'
   | 'note'
+  | 'solver'
   | 'warnings'
   | 'maxStrain'
   | 'maxPlasticStrain'
@@ -43,6 +44,7 @@ type ResultScalars = Pick<
 
 export interface StudyJson {
   formatVersion: string
+  app?: { version: string }
   part: { name: string; unit: Unit; simplify: { enabled: boolean; t: number } }
   orientation: { rotation: Rotation; printRotation: Rotation; printFace: number | null }
   material: { preset: string; values: MaterialValues; layered?: boolean }
@@ -85,6 +87,8 @@ export interface OpenedStudy {
   mesh: StoredMesh | null
   points: Record<string, VtkArray>
   scale: number
+  /** A message for the user about the format version, else empty. */
+  note: string
 }
 
 const NUMBERS = new Map<unknown, number>([
@@ -288,9 +292,10 @@ export async function readStudy(
   }
   const { errors, files } = await validateStudy(entries, schema)
   if (errors.length) throw new Error(errors.slice(0, 3).join(', '))
-  const json: StudyJson = JSON.parse(
-    new TextDecoder().decode(entries['study.json']),
-    (key, value) => (NUMBER_KEYS.has(key) ? reviveNumber(value) : value),
+  const { json, note }: { json: StudyJson; note: string } = migrate(
+    JSON.parse(new TextDecoder().decode(entries['study.json']), (key, value) =>
+      NUMBER_KEYS.has(key) ? reviveNumber(value) : value,
+    ),
   )
   const scale = units[json.part.unit]
   const stl = entries['part.stl']!
@@ -309,7 +314,7 @@ export async function readStudy(
     edgeOffsets: Uint32Array.from(lineOffsets, (_, i) => (i ? lineOffsets[i - 1]! : 0)),
     corners: Uint32Array.from(verts),
   }
-  if (!json.mesh) return { json, stl, part, mesh: null, points: {}, scale }
+  if (!json.mesh) return { json, stl, part, mesh: null, points: {}, scale, note }
   const vtu = files['results.vtu']!
   const connectivity: Int32Array = vtkData(vtu, 'Cells', 'connectivity')
   const offsets: Int32Array = vtkData(vtu, 'Cells', 'offsets')
@@ -341,13 +346,14 @@ export async function readStudy(
     boundaryTriangles: vtkData(vtu, 'FieldData', 'boundary_faces'),
     faceIds: vtkData(vtu, 'FieldData', 'boundary_face_id'),
   }
-  return { json, stl, part, mesh, points, scale }
+  return { json, stl, part, mesh, points, scale, note }
 }
 
 /** The solve result and the buckling result of an opened study, on the restored mesh. */
 export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
   const { points, scale } = study
   const json = study.json as StudyJson & { results: ResultScalars }
+  const { solver = '', ...scalars } = json.results
   const nodes = mesh.surfaceNodes
   const count = mesh.nodeCount
   const array = (name: string) => points[name] as Float32Array | undefined
@@ -363,7 +369,8 @@ export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
     )
   })
   const result: StressResult = {
-    ...json.results,
+    ...scalars,
+    ...(solver !== __SOLVER_VERSION__ && { solver }),
     mesh,
     stressComponents: fromVtkStress(array('stress')!),
     coreStressComponents: core ? fromVtkStress(core) : new Float32Array(),
@@ -372,7 +379,7 @@ export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
     volumeDisplacement,
     volumePermanentDisplacement,
     surfaceNodes: nodes,
-    openFaces: Uint32Array.from(json.results.openFaces),
+    openFaces: Uint32Array.from(scalars.openFaces),
     volumePlasticStrain,
     deformationGradients: array('deformation_gradient') ?? new Float32Array(),
     coreDeformationGradients: array('core_deformation_gradient') ?? new Float32Array(),

@@ -1,11 +1,49 @@
 // SPDX-License-Identifier: MIT
 // @ts-check
 /**
- * Validator of FEAther study files (.fea), format version 1.0.0.
+ * Validator of FEAther study files (.fea), format version 1.1.0 and older versions that it can migrate.
  * See README.md in this directory. No dependency: the caller unzips the file.
  */
 
-export const FORMAT_VERSION = '1.0.0'
+export const FORMAT_VERSION = '1.1.0'
+/** @param {unknown} version @returns {number[]} the major and the minor number, or none */
+const numbers = (version) =>
+  (typeof version === 'string' && /^(\d+)\.(\d+)\.\d+$/.exec(version)?.slice(1).map(Number)) || []
+const [MAJOR = 0, MINOR = 0] = numbers(FORMAT_VERSION)
+
+/**
+ * The steps that change a study.json to the subsequent format version, by the version that they read.
+ * Each step sets `formatVersion`.
+ * @type {Record<string, (json: any) => any>}
+ */
+export const MIGRATIONS = {}
+
+/**
+ * Changes study.json to the current major version with the steps of MIGRATIONS.
+ * Throws an error with a message for the user if FEAther cannot read the version.
+ * `note` is not empty if the study comes from a newer minor version.
+ * @param {any} json
+ * @returns {{ json: any, note: string }}
+ */
+export function migrate(json) {
+  for (let step; (step = MIGRATIONS[json?.formatVersion]);) json = step(json)
+  const version = json?.formatVersion
+  const [major, minor = 0] = numbers(version)
+  if (major === undefined)
+    throw new Error('study.json: the text has no formatVersion, it is not a FEAther study')
+  if (major > MAJOR)
+    throw new Error(
+      `This study was saved by a newer version of FEAther (format ${version}). Open it in the newest version of the app.`,
+    )
+  if (major < MAJOR) throw new Error(`study.json: FEAther cannot read format version ${version}`)
+  return {
+    json,
+    note:
+      minor > MINOR
+        ? `This study was saved by a newer version of FEAther (format ${version}). FEAther ignores the data that it does not know.`
+        : '',
+  }
+}
 
 const TYPES = {
   Int8: Int8Array,
@@ -243,13 +281,12 @@ export async function validateStudy(entries, schema) {
     errors.push('study.json: the text is not valid JSON')
     return report
   }
-  const version = json?.formatVersion
-  if (version !== FORMAT_VERSION) {
-    errors.push(
-      typeof version === 'string'
-        ? `study.json: the study has format version ${version}, and this validator reads version ${FORMAT_VERSION}`
-        : 'study.json: the text has no formatVersion, it is not a FEAther study',
-    )
+  try {
+    const migrated = migrate(json)
+    json = migrated.json
+    if (migrated.note) warnings.push(migrated.note)
+  } catch (e) {
+    errors.push(e instanceof Error ? e.message : String(e))
     return report
   }
   const checked = walk(json, schema, schema)

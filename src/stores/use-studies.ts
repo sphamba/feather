@@ -32,6 +32,12 @@ const newId = () =>
     n.toString(16).padStart(8, '0'),
   ).join('')
 
+/** A message that is a full sentence shows as it is, else after `prefix`. */
+const failure = (prefix: string, e: unknown) => {
+  const text = e instanceof Error ? e.message : String(e)
+  return text.endsWith('.') ? text : `${prefix}: ${text}.`
+}
+
 type Deps = ReturnType<typeof usePart> &
   ReturnType<typeof useGeometry> &
   ReturnType<typeof usePrint> &
@@ -103,6 +109,8 @@ export function useStudies(
   const studies = ref<StudyRecord[]>([])
   const studiesLoading = ref(true)
   const studyId = ref<string | null>(null)
+  /** A message for the user about the format version of the open study, else empty. */
+  const studyNote = ref('')
   let importId = 0
   let importing = false
   const reading = ref(0)
@@ -148,6 +156,7 @@ export function useStudies(
     if (saveTimer !== undefined) await writeNow()
     clearResultAndStudy()
     studyId.value = null
+    studyNote.value = opened?.note ?? ''
     const request = ++importId
     importing = true
     openId.value = null
@@ -181,7 +190,7 @@ export function useStudies(
       setOpenStudyId(studyId.value)
     } catch (e) {
       if (request === importId && !(e instanceof Error && e.name === 'AbortError')) {
-        error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
+        error.value = failure('This file cannot be read', e)
         part.value = null
       }
     } finally {
@@ -201,7 +210,7 @@ export function useStudies(
       try {
         opened = await readStudy(bytes, UNITS)
       } catch (e) {
-        error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
+        error.value = failure('This file cannot be read', e)
         return
       }
       await importBytes(opened.json.part.name, opened.stl, opened)
@@ -252,6 +261,7 @@ export function useStudies(
       if (json.results) {
         const restored = restoreResult(opened, mesh)
         result.value = withSafety(restored.result)
+        outdated.value = restored.result.solver !== undefined
         buckling.value = restored.buckling && markRaw(restored.buckling)
         scale.value = autoDeformationScale(
           restored.result.mesh.positions,
@@ -304,6 +314,7 @@ export function useStudies(
     return writeStudy({
       json: {
         formatVersion: FORMAT_VERSION,
+        app: { version: __APP_VERSION__ },
         ...setup(),
         part: { name: part.value.name, ...setup().part },
         mesh: mesh && {
@@ -324,6 +335,7 @@ export function useStudies(
           maxVonMisesAt: result.value.maxVonMisesAt,
           loadFraction: result.value.loadFraction,
           note: result.value.note,
+          solver: result.value.solver ?? __SOLVER_VERSION__,
           warnings: result.value.warnings,
           maxStrain: result.value.maxStrain,
           maxPlasticStrain: result.value.maxPlasticStrain,
@@ -378,7 +390,7 @@ export function useStudies(
       const opened = await readStudy(bytes, UNITS)
       await importBytes(opened.json.part.name, opened.stl, opened, id)
     } catch (e) {
-      error.value = `This study cannot be opened: ${e instanceof Error ? e.message : e}.`
+      error.value = failure('This study cannot be opened', e)
     } finally {
       reading.value--
     }
@@ -530,6 +542,7 @@ export function useStudies(
     studies,
     studiesLoading,
     studyId,
+    studyNote,
     loading,
     importBytes,
     importFile,

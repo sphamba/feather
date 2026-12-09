@@ -13,7 +13,7 @@ import ViewPort from './components/ViewPort.vue'
 import { dataArray } from './vtu'
 import { autoDeformationScale } from './viewer/result'
 import schema from '../docs/reference/fea-format/study.schema.json'
-import { validateStudy } from '../docs/reference/fea-format/validate.js'
+import { MIGRATIONS, validateStudy } from '../docs/reference/fea-format/validate.js'
 
 type Core = ReturnType<typeof import('./core').createCore>
 
@@ -393,7 +393,7 @@ it.each([
       json.formatVersion = '2.0.0'
       return zip({ ...entries, 'study.json': new TextEncoder().encode(JSON.stringify(json)) })
     },
-    'format version 2.0.0',
+    'This study was saved by a newer version of FEAther (format 2.0.0). Open it in the newest version of the app.',
   ],
   [
     'a support on a face that does not exist',
@@ -572,6 +572,9 @@ function edit(bytes: Uint8Array, change: (json: Json) => unknown, vtu?: (text: s
   return zip(entries)
 }
 
+const studyJson = (bytes: Uint8Array) =>
+  JSON.parse(new TextDecoder().decode(unzip(bytes)['study.json']))
+
 const withoutArray = (name: string) => (text: string) =>
   text.replace(new RegExp(`<DataArray[^>]*Name="${name}"[^>]*>[^<]*</DataArray>\\n`), '')
 
@@ -646,6 +649,77 @@ it('gives errors for damaged files, and warnings only for extra data', async () 
   const opened = await open(zip(entries))
   expect(opened.error).toBe('')
   expect(opened.step).toBe(4)
+}, 300_000)
+
+it('migrates an older format version, and opens a newer minor version with a note', async () => {
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  const before = state(store)
+  const bytes = (await store.exportStudy())!
+  const older = edit(bytes, (json) => {
+    json.formatVersion = '0.9.0'
+    json.part.units = json.part.unit
+    delete json.part.unit
+  })
+  expect((await validate(older)).errors).toEqual([
+    'study.json: FEAther cannot read format version 0.9.0',
+  ])
+  MIGRATIONS['0.9.0'] = ({ part: { units, ...part }, ...json }) => ({
+    ...json,
+    formatVersion: '1.0.0',
+    part: { ...part, unit: units },
+  })
+  try {
+    expect(await validate(older)).toEqual(VALID)
+    const opened = await open(older)
+    expect(opened.error).toBe('')
+    expect(opened.studyNote).toBe('')
+    expect(differences(state(opened), before)).toEqual([])
+  } finally {
+    delete MIGRATIONS['0.9.0']
+  }
+
+  const note =
+    'This study was saved by a newer version of FEAther (format 1.99.0). FEAther ignores the data that it does not know.'
+  const newer = edit(bytes, (json) => ((json.formatVersion = '1.99.0'), (json.future = true)))
+  expect(await validate(newer)).toEqual({
+    errors: [],
+    warnings: [note, 'study.json /future: FEAther does not use this property'],
+  })
+  const opened = await open(newer)
+  expect(opened.error).toBe('')
+  expect(opened.studyNote).toBe(note)
+  expect(differences(state(opened), before)).toEqual([])
+}, 300_000)
+
+it('marks the results of another solver version as outdated, and keeps that version at the save', async () => {
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  const bytes = (await store.exportStudy())!
+  expect(studyJson(bytes).app).toEqual({ version: __APP_VERSION__ })
+  expect(studyJson(bytes).results.solver).toBe(__SOLVER_VERSION__)
+  expect((await open(bytes)).outdated).toBe(false)
+
+  for (const [change, solver] of [
+    [(study: Json) => (study.results.solver = '0.0.1'), '0.0.1'],
+    [
+      (study: Json) => {
+        study.formatVersion = '1.0.0'
+        delete study.app
+        delete study.results.solver
+      },
+      '',
+    ],
+  ] as const) {
+    const older = edit(bytes, change)
+    expect(await validate(older)).toEqual(VALID)
+    const opened = await open(older)
+    expect(opened.error).toBe('')
+    expect(opened.outdated).toBe(true)
+    expect(opened.result!.solver).toBe(solver)
+    expect(studyJson((await opened.exportStudy())!).results.solver).toBe(solver)
+    await opened.runSolve()
+    expect(opened.outdated).toBe(false)
+    expect(studyJson((await opened.exportStudy())!).results.solver).toBe(__SOLVER_VERSION__)
+  }
 }, 300_000)
 
 const saved = () => vi.waitUntil(() => storage.saveStudy.mock.lastCall?.[1], { timeout: 60_000 })

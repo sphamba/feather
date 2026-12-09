@@ -63,6 +63,12 @@ function specification(): Plugin {
 
 export default defineConfig({
   base: '/feather/',
+  define: {
+    __APP_VERSION__: JSON.stringify(JSON.parse(readFileSync('package.json', 'utf8')).version),
+    __SOLVER_VERSION__: JSON.stringify(
+      /^version = "(.+)"/m.exec(readFileSync('crates/core/Cargo.toml', 'utf8'))![1],
+    ),
+  },
   plugins: [vue(), specification(), serviceWorker()],
   resolve: {
     alias: {

@@ -39,6 +39,8 @@ export interface Result {
   maxVonMisesAt: [number, number, number]
   loadFraction: number
   note?: string
+  /** The solver version of a result from a study file of another solver version. Empty if the file does not tell it. */
+  solver?: string
   warnings: string[]
   maxStrain: number
   maxPlasticStrain: number

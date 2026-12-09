@@ -30,11 +30,11 @@ Each request to the core has an id. The store ignores the answer of an earlier r
 
 ## Study file
 
-`writeStudy` in `src/study.ts` writes the `.fea` zip with `fflate`. `exportStudy` in the store collects the state. `results.vtu` uses the writer of **Export .vtu** with the extra arrays that the restore needs. `part.vtp` holds the processed part, so the ids stay the same after an app update.
+`writeStudy` in `src/study.ts` writes the `.fea` zip with `fflate`. `exportStudy` in the store collects the state. `results.vtu` uses the writer of **Export .vtu** with the extra arrays that the restore needs. `part.vtp` holds the processed part, so the ids stay the same after an app update. `exportStudy` writes `app.version` (the version in `package.json`) and `results.solver` (the version of `crates/core`). The Vite `define` constants `__APP_VERSION__` and `__SOLVER_VERSION__` give these versions.
 
-`readStudy` unzips the file and calls `validateStudy` of the published validator with the JSON Schema. An error stops the open and shows the first 3 errors. Warnings (extra data) do not stop the open. The format is in the [.fea specification](../reference/fea-format/README.md).
+`readStudy` unzips the file and calls `validateStudy` of the published validator with the JSON Schema. An error stops the open and shows the first 3 errors. Warnings (extra data) do not stop the open. Then `readStudy` calls `migrate` of the validator, which applies the migration steps to an older format version. A newer minor version gives a note (`studyNote`), and the step section shows it. A newer major version stops the open. The format is in the [.fea specification](../reference/fea-format/README.md).
 
-On open, the store sets the inputs, reads the part, the mesh and the fields, then computes the derived data with the same code as after a solve. It shows the latest step that the state reaches and that `canGo` permits. A new solve with the same setup uses the stored mesh.
+On open, the store sets the inputs, reads the part, the mesh and the fields, then computes the derived data with the same code as after a solve. If `results.solver` is missing or is not the current solver version, the result keeps that version in `Result.solver`, and the store marks the result as outdated. The Results step tells the user to solve again. A save keeps that version until a new solve. It shows the latest step that the state reaches and that `canGo` permits. A new solve with the same setup uses the stored mesh.
 
 ## Studies in the browser
 
@@ -47,5 +47,6 @@ The app keeps many studies in IndexedDB (`src/storage.ts`), so a page reload doe
 - Each save gets a WebP thumbnail from the viewer (`snapshot`).
 - If a save fails, the app keeps the last saved bytes and shows an error with a **Download .fea** button.
 - A study of the old single-record format opens as a new study, and the same transaction deletes the old record.
+- A study in the browser opens with `readStudy`, so the same version rules and migration steps apply as for a `.fea` file.
 
 Refer to [0032](../design/0032-landing.md).

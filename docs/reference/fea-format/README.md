@@ -1,6 +1,6 @@
 # FEAther study file format (.fea)
 
-Format version `1.0.0`
+Format version `1.1.0`
 
 This specification tells how a FEAther study file (`.fea`) is made. Use it to read or write a study file with another tool. Section 1 gives an overview. Sections 2 to 14 are the full reference.
 
@@ -25,7 +25,8 @@ This is a short `study.json`. The part is a beam in mm. One face is fixed, and a
 
 ```json
 {
-  "formatVersion": "1.0.0",
+  "formatVersion": "1.1.0",
+  "app": { "version": "0.1.0" },
   "part": { "name": "beam.stl", "unit": "mm", "simplify": { "enabled": false, "t": 0.1 } },
   "orientation": {
     "rotation": [1, 0, 0, 0, 1, 0, 0, 0, 1],
@@ -96,23 +97,24 @@ JSON has no `NaN` and no infinity. A writer must write these numbers as the stri
 
 ### 3.2 Top level
 
-All the fields are required.
+All the fields are required, but `app`.
 
-| Field           | Type           | Content                                                        |
-| --------------- | -------------- | -------------------------------------------------------------- |
-| `formatVersion` | string         | `"1.0.0"`. Refer to section 10                                 |
-| `part`          | object         | The part name, the unit and the simplification (3.3)           |
-| `orientation`   | object         | The view rotation, the print rotation and the print face (3.4) |
-| `material`      | object         | The material (3.5)                                             |
-| `print`         | object         | The print settings (3.6)                                       |
-| `points`        | array          | The points that the user added on the surface (3.7)            |
-| `supports`      | array          | The supports (3.8)                                             |
-| `loads`         | array          | The loads (3.9)                                                |
-| `solve`         | object         | The solve switches (3.10)                                      |
-| `mesh`          | object or null | The mesh data that is not in `results.vtu` (3.11)              |
-| `results`       | object or null | The scalar results (3.12)                                      |
-| `buckling`      | object or null | The buckling factors (3.13)                                    |
-| `convergence`   | array          | The convergence study (3.14)                                   |
+| Field           | Type           | Content                                                         |
+| --------------- | -------------- | --------------------------------------------------------------- |
+| `formatVersion` | string         | `"1.1.0"`. Refer to section 10                                  |
+| `app`           | object         | Optional. `version`: the version of the app that wrote the file |
+| `part`          | object         | The part name, the unit and the simplification (3.3)            |
+| `orientation`   | object         | The view rotation, the print rotation and the print face (3.4)  |
+| `material`      | object         | The material (3.5)                                              |
+| `print`         | object         | The print settings (3.6)                                        |
+| `points`        | array          | The points that the user added on the surface (3.7)             |
+| `supports`      | array          | The supports (3.8)                                              |
+| `loads`         | array          | The loads (3.9)                                                 |
+| `solve`         | object         | The solve switches (3.10)                                       |
+| `mesh`          | object or null | The mesh data that is not in `results.vtu` (3.11)               |
+| `results`       | object or null | The scalar results (3.12)                                       |
+| `buckling`      | object or null | The buckling factors (3.13)                                     |
+| `convergence`   | array          | The convergence study (3.14)                                    |
 
 ### 3.3 part
 
@@ -273,8 +275,9 @@ All the fields are required.
 | `maxStrain`          | number or string              |           | The largest strain of a nonlinear solve, else 0                                                 |
 | `maxPlasticStrain`   | number or string              |           | The largest plastic strain, else 0                                                              |
 | `openFaces`          | array of integers             |           | The face ids of `lift` supports that lifted off, and the faces of `contact` supports that touch |
+| `solver`             | string                        |           | Optional. The version of the solver that calculated the results                                 |
 
-All the fields are required, but `note`. The positions are in the part frame. FEAther calculates the safety factor values again when it opens a study, from the stresses in `results.vtu`.
+All the fields are required, but `note` and `solver`. If `solver` is missing or is not the version of the FEAther solver, FEAther shows the results as outdated, and tells the user to solve again. The positions are in the part frame. FEAther calculates the safety factor values again when it opens a study, from the stresses in `results.vtu`.
 
 ### 3.13 buckling
 
@@ -462,7 +465,27 @@ A reader that uses VTK can read the files with no change. A reader with its own 
 
 ## 10. Version
 
-`formatVersion` is the version of the format, with 3 numbers. This specification describes version `1.0.0` only. A reader must not open a file with a version that it does not know. FEAther shows an error for such a file.
+`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.1.0`.
+
+| Change | Content                                                                                         | Example            |
+| ------ | ----------------------------------------------------------------------------------------------- | ------------------ |
+| Patch  | No change of the layout, for example a better text in this specification                        | `1.1.0` to `1.1.1` |
+| Minor  | An addition that an older reader can ignore (section 12), for example an optional field         | `1.1.0` to `1.2.0` |
+| Major  | A change that an older reader cannot read, for example a field with a new name, type or meaning | `1.1.0` to `2.0.0` |
+
+Each change of the layout increases the version and adds a migration step to `MIGRATIONS` in `validate.js`. A step changes a `study.json` of one version to the subsequent version. A minor change can have no step, because its new fields are optional.
+
+When a reader opens a file:
+
+- If the version is older, the reader applies the migration steps in sequence, then reads the file.
+- If the major version is the same and the minor version is newer, the reader opens the file and ignores the data that it does not know. FEAther shows a note.
+- If the major version is newer, the reader must not open the file. FEAther shows: "This study was saved by a newer version of FEAther (format 2.0.0). Open it in the newest version of the app."
+- If the major version is older and no migration step goes to the current major version, the reader must not open the file.
+
+| Version | Changes                                        |
+| ------- | ---------------------------------------------- |
+| `1.0.0` | The first version                              |
+| `1.1.0` | The optional fields `app` and `results.solver` |
 
 ## 11. Study states
 
@@ -495,7 +518,7 @@ This data is valid. A reader must ignore it. The validator gives a warning for i
 This directory holds a validator, with no dependency:
 
 - [`study.schema.json`](study.schema.json): the JSON Schema of `study.json`.
-- [`validate.js`](validate.js): an ES module. `validateStudy(entries, schema)` takes the unzipped entries (entry name to bytes) and the schema. It returns the errors and the warnings. It checks the entries, `study.json` against the schema, the VTK arrays and their sizes, and the ids between the files. The module does not unzip. It uses `DecompressionStream` to read the VTK data.
+- [`validate.js`](validate.js): an ES module. `validateStudy(entries, schema)` takes the unzipped entries (entry name to bytes) and the schema. It returns the errors and the warnings. It checks the format version and applies the migration steps (`migrate`, section 10), then it checks the entries, `study.json` against the schema, the VTK arrays and their sizes, and the ids between the files. The module does not unzip. It uses `DecompressionStream` to read the VTK data.
 - [`validate-cli.js`](validate-cli.js): a command for Node.js. It unzips with [fflate](https://github.com/101arrowz/fflate) and shows the result of each file.
 
 ```sh

@@ -40,8 +40,10 @@ const status = computed(() => {
   if (p.step === 4 && p.outdated)
     return p.solve.running
       ? 'Outdated: a new simulation is in progress.'
-      : 'Outdated: run the simulation again in the Solve step.'
-  return ''
+      : p.result?.solver !== undefined
+        ? 'These results come from another solver version. Solve again to update them.'
+        : 'Outdated: run the simulation again in the Solve step.'
+  return p.studyNote
 })
 </script>
 
