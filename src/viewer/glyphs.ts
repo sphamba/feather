@@ -15,8 +15,15 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
   protected glyphs?: {
     vao: WebGLVertexArrayObject
     buffer: WebGLBuffer
-    /** The instance counts of the fixed, the other and the displacement glyphs. */
+    /** The instance counts of the fixed, the other, the displacement arrow, the mark and the ghost line glyphs. */
     counts: number[]
+  }
+  /** The displacement ghost: face triangles, then vertex points. */
+  protected ghost?: {
+    vao: WebGLVertexArrayObject
+    buffer: WebGLBuffer
+    fill: number
+    points: number
   }
   protected symbolBuildDistance = 0
   protected symbolTimer = 0
@@ -90,7 +97,17 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
     this.symbolQueued = false
   }
 
-  private uploadSymbols({ arrows: data, fixed, other, displacement }: SymbolResult) {
+  private uploadSymbols(result: SymbolResult) {
+    const {
+      arrows: data,
+      fixed,
+      other,
+      displacement,
+      marks,
+      ghostFill,
+      ghostLines,
+      ghostPoints,
+    } = result
     this.freeArrows()
     this.freeGlyphs()
     if (data.length) {
@@ -108,7 +125,7 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
       gl.vertexAttribI4ui(2, 0, 0, 0, 0)
       this.arrows = { vao, buffer, count: data.length / 6 }
     }
-    const groups = [fixed, other, displacement]
+    const groups = [fixed, other, displacement, marks, ghostLines]
     if (groups.some((group) => group.length)) {
       const glyphs = new Float32Array(groups.reduce((sum, group) => sum + group.length, 0))
       groups.reduce((offset, group) => (glyphs.set(group, offset), offset + group.length), 0)
@@ -126,10 +143,28 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
       gl.vertexAttribI4ui(2, 0, 0, 0, 0)
       this.glyphs = { vao, buffer, counts: groups.map((group) => group.length / 6) }
     }
+    if (ghostFill.length || ghostPoints.length) {
+      const gl = this.gl
+      const vao = gl.createVertexArray()
+      const buffer = gl.createBuffer()
+      gl.bindVertexArray(vao)
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+      const ghost = new Float32Array(ghostFill.length + ghostPoints.length)
+      ghost.set(ghostFill)
+      ghost.set(ghostPoints, ghostFill.length)
+      gl.bufferData(GL.ARRAY_BUFFER, ghost, GL.STATIC_DRAW)
+      gl.enableVertexAttribArray(0)
+      this.ghost = { vao, buffer, fill: ghostFill.length / 3, points: ghostPoints.length / 3 }
+    }
     this.request()
   }
 
   protected freeGlyphs() {
+    if (this.ghost) {
+      this.gl.deleteVertexArray(this.ghost.vao)
+      this.gl.deleteBuffer(this.ghost.buffer)
+      this.ghost = undefined
+    }
     if (this.glyphs) {
       this.gl.deleteVertexArray(this.glyphs.vao)
       this.gl.deleteBuffer(this.glyphs.buffer)

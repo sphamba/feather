@@ -70,3 +70,9 @@ DC-1 is the LE-2 cantilever with a displacement item on the tip face. The reacti
 - The contact ties do not include `ū`.
 - The plastic unload holds the item nodes at zero.
 - At a node that is also in a resting support, the reaction force includes the reaction of the resting support.
+
+## 9. View
+
+Each displacement item has purple arrows along its direction, with one head. The arrow length is proportional to the set displacement, compared with the largest displacement item. With **Fixed** other directions, a small square is at the tail of each arrow.
+
+A purple ghost shows the target moved by the set displacement at true scale: a transparent fill and a boundary line for a face, a line for an edge, a dot for a vertex or a picked point. The ghost shows the target, not the region of the radius. The ghost does not show in the Results step. Refer to [viewer](../architecture/viewer.md#symbols).

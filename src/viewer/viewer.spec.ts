@@ -1453,6 +1453,10 @@ it('builds the symbols in a worker, debounces the zoom and drops a build that a 
         fixed: new Float32Array(6),
         other: new Float32Array(),
         displacement: new Float32Array(),
+        marks: new Float32Array(),
+        ghostFill: new Float32Array(),
+        ghostLines: new Float32Array(),
+        ghostPoints: new Float32Array(),
       },
     })
   const wheel = () =>

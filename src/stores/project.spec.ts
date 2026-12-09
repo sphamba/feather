@@ -28,7 +28,7 @@ import {
   type SupportTarget,
 } from './project'
 import { regionSamples } from '@/viewer/load-region'
-import { displacementGlyphs } from '@/viewer/symbols'
+import { displacementArrows, displacementGhosts } from '@/viewer/symbols'
 import { makeSolveInput } from './solve-input'
 import { valuesOf } from './material'
 import { displacementConflict } from './supports'
@@ -1198,6 +1198,13 @@ it('passes one displacement block per item to the solve, and no force for it', (
   expect(input([]).displacements).toBeUndefined()
 })
 
+const item = (
+  vector: [number, number, number],
+  others: 'free' | 'fixed' = 'free',
+  target: Load['target'] = { type: 'vertex', ids: [0] },
+): Load => ({ id: 1, kind: 'displacement', target, unit: 'mm', vector, others })
+const round = (values: Float32Array) => Array.from(values, (value) => +value.toFixed(6))
+
 it('allows a study with displacements and no load, and draws one arrow for each sample', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
@@ -1212,28 +1219,42 @@ it('allows a study with displacements and no load, and draws one arrow for each 
   expect(p.canGo(3)).toBe(false)
 
   const mesh = glyphMesh()
-  const glyphs = (vector: [number, number, number], others: 'free' | 'fixed') =>
-    displacementGlyphs(
-      [
-        {
-          id: 1,
-          kind: 'displacement',
-          target: { type: 'vertex', ids: [0] },
-          unit: 'mm',
-          vector,
-          others,
-        },
-      ],
-      mesh,
-      identityRotation(),
-      10,
-    )
-  const free = glyphs([0, 0, 1], 'free')
-  expect(free).toHaveLength(5 * 6)
-  expect(Array.from(free.slice(0, 6), (value) => +value.toFixed(6))).toEqual([0, 0, 0, 0, 0, 2])
-  const inward = glyphs([0, 0, -1], 'free')
-  expect(Array.from(inward.slice(0, 6), (value) => +value.toFixed(6))).toEqual([0, 0, 2, 0, 0, 0])
-  expect(glyphs([0, 0, 1], 'fixed')).toHaveLength(9 * 6)
+  const arrows = (loads: Load[]) => displacementArrows(loads, mesh, identityRotation(), 10)
+
+  const free = arrows([item([0, 0, 1])])
+  expect(round(free.arrows)).toEqual([0, 0, 0.04, 0, 0, 4.04])
+  expect(free.marks).toHaveLength(0)
+  expect(round(arrows([item([0, 0, -1])]).arrows)).toEqual([0, 0, 4.04, 0, 0, 0.04])
+  const fixed = arrows([item([0, 0, 1], 'fixed')])
+  expect(fixed.marks).toHaveLength(4 * 6)
+  for (let z = 2; z < fixed.marks.length; z += 3)
+    expect(fixed.marks[z]).toBeGreaterThanOrEqual(0.04 - 1e-6)
+  const scaled = arrows([item([0, 0, 2]), item([0, 0, 0.5], 'free', { type: 'edge', ids: [0] })])
+  const lengths = Array.from({ length: scaled.arrows.length / 6 }, (_, k) =>
+    Math.hypot(
+      ...[0, 1, 2].map((axis) => scaled.arrows[k * 6 + 3 + axis]! - scaled.arrows[k * 6 + axis]!),
+    ),
+  )
+  expect(lengths[0]).toBeCloseTo(4)
+  for (const length of lengths.slice(1)) expect(length).toBeCloseTo(1)
+  expect(arrows([item([0, 0, 0])]).arrows).toHaveLength(0)
+
+  const ghosts = (
+    target: Load['target'],
+    unit: 'mm' | 'cm' = 'mm',
+    rotation = identityRotation(),
+  ) => displacementGhosts([item([0.01, 0, 5], 'free', target)], mesh, rotation, unit)
+  const face = ghosts({ type: 'face', ids: [0] })
+  expect(round(face.fill)).toEqual([0.01, 0, 5, 2.01, 0, 5, 0.01, 2, 5])
+  expect(face.lines).toHaveLength(3 * 6)
+  expect(round(ghosts({ type: 'edge', ids: [0] }).lines)).toEqual([0.01, 0, 5, 2.01, 0, 5])
+  expect(round(ghosts({ type: 'vertex', ids: [0] }, 'cm').points)).toEqual([0.001, 0, 0.5])
+  expect(round(ghosts({ type: 'vertex', ids: [0] }, 'mm', RX_NEG90).points)).toEqual(
+    round(new Float32Array(usageToPart([0.01, 0, 5], RX_NEG90))),
+  )
+  expect(displacementGhosts([item([0, 0, 0])], mesh, identityRotation(), 'mm').points).toHaveLength(
+    0,
+  )
 })
 
 it('checks each item and reports its first validation problem', () => {

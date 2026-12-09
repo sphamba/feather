@@ -7,12 +7,19 @@ import { dot, modelView, stacked, type Program } from './scene'
 
 const GL = WebGL2RenderingContext
 const FORCE_ARROW_LINE_WIDTH = 8
-/** The colors of the fixed, the other and the displacement glyphs. */
+const PURPLE: [number, number, number] = [0.553, 0.247, 0.82]
+/** The colors of the glyph groups: fixed, other, displacement arrow, mark and ghost line. */
 const GLYPH_COLORS: [number, number, number][] = [
   [0.118, 0.62, 0.416],
   [0.89, 0.659, 0.106],
-  [0.553, 0.247, 0.82],
+  PURPLE,
+  PURPLE,
+  PURPLE,
 ]
+const ARROW_HEAD = 2.5
+const GHOST_LINES = 4
+/** Premultiplied purple. The part hides the ghost, so the hidden parts show faintly. */
+const ghostColor = (alpha: number) => [...PURPLE.map((value) => value * alpha), alpha]
 /** Label id of the first labeled result marker. The next markers go down from it. */
 export const MARKER_LABEL = -2
 
@@ -289,13 +296,54 @@ export abstract class ViewerRender extends ViewerInteraction {
       gl.disable(GL.SAMPLE_ALPHA_TO_COVERAGE)
       gl.depthMask(false)
       gl.enable(GL.BLEND)
+      if (this.ghost) {
+        const { vao, buffer, fill, points } = this.ghost
+        gl.bindVertexArray(vao)
+        gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+        if (fill) {
+          u = use(p.line, {})
+          gl.uniformMatrix4fv(u.uView!, false, partView)
+          gl.uniformMatrix4fv(u.uProj!, false, proj)
+          gl.uniform1f(u.uDeformation!, 0)
+          this.clipUniforms(u, false)
+          gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
+          gl.vertexAttribDivisor(0, 0)
+          gl.enable(GL.POLYGON_OFFSET_FILL)
+          gl.polygonOffset(-1, -1)
+          for (const [func, alpha] of [
+            [GL.GREATER, 0.08],
+            [GL.LEQUAL, 0.25],
+          ] as const) {
+            gl.depthFunc(func)
+            gl.uniform4fv(u.uColor!, ghostColor(alpha))
+            gl.drawArrays(GL.TRIANGLES, 0, fill)
+          }
+          gl.disable(GL.POLYGON_OFFSET_FILL)
+        }
+        if (points) {
+          u = use(p.vertex, { uEntityState: this.entityTexture! })
+          gl.uniformMatrix4fv(u.uView!, false, partView)
+          gl.uniformMatrix4fv(u.uProj!, false, proj)
+          gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
+          gl.uniform2f(u.uViewport!, w, h)
+          gl.uniform1f(u.uWidth!, 12 * devicePixelRatio)
+          gl.uniform1i(u.uSizeByState!, 0)
+          gl.uniform1i(u.uXray!, 0)
+          gl.uniform1i(u.uMarker!, 1)
+          gl.uniform3fv(u.uMarkerColor!, PURPLE)
+          gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, fill * 12)
+          gl.vertexAttribDivisor(0, 1)
+          gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, points)
+          gl.uniform1i(u.uMarker!, 0)
+        }
+      }
       if (this.arrows?.count) {
         u = use(p.arrow, {})
         gl.uniformMatrix4fv(u.uView!, false, partView)
         gl.uniformMatrix4fv(u.uProj!, false, proj)
         gl.uniform2f(u.uViewport!, w, h)
         gl.uniform1f(u.uWidth!, FORCE_ARROW_LINE_WIDTH * devicePixelRatio)
-        gl.uniform1f(u.uHeadSize!, 2.5)
+        gl.uniform1f(u.uHeadSize!, ARROW_HEAD)
         gl.uniform4f(u.uColor!, 0.153, 0.278, 0.847, 1)
         gl.bindVertexArray(this.arrows.vao)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.arrows.count)
@@ -306,7 +354,6 @@ export abstract class ViewerRender extends ViewerInteraction {
         gl.uniformMatrix4fv(u.uProj!, false, proj)
         gl.uniform2f(u.uViewport!, w, h)
         gl.uniform1f(u.uWidth!, FORCE_ARROW_LINE_WIDTH * devicePixelRatio)
-        gl.uniform1f(u.uHeadSize!, 0)
         gl.bindVertexArray(this.glyphs.vao)
         gl.bindBuffer(GL.ARRAY_BUFFER, this.glyphs.buffer)
         let first = 0
@@ -314,6 +361,13 @@ export abstract class ViewerRender extends ViewerInteraction {
           if (count) {
             for (const location of [0, 1])
               gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, first * 24 + location * 12)
+            gl.uniform1f(u.uHeadSize!, group === 2 ? ARROW_HEAD : 0)
+            if (group === GHOST_LINES) {
+              gl.depthFunc(GL.GREATER)
+              gl.uniform4fv(u.uColor!, ghostColor(0.3))
+              gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, count)
+              gl.depthFunc(GL.LEQUAL)
+            }
             gl.uniform4f(u.uColor!, ...GLYPH_COLORS[group]!, 1)
             gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, count)
           }

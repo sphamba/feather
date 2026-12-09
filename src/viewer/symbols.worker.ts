@@ -1,7 +1,7 @@
 import type { PartMesh } from '@/mesh'
 import type { Rotation } from '@/orientation'
 import type { Load, Support, Unit } from '@/stores/project'
-import { displacementGlyphs, loadArrows, supportGlyphs } from './symbols'
+import { displacementArrows, displacementGhosts, loadArrows, supportGlyphs } from './symbols'
 
 export interface SymbolRequest {
   generation: number
@@ -21,6 +21,10 @@ export interface SymbolResult {
   fixed: Float32Array
   other: Float32Array
   displacement: Float32Array
+  marks: Float32Array
+  ghostFill: Float32Array
+  ghostLines: Float32Array
+  ghostPoints: Float32Array
 }
 
 let mesh: PartMesh
@@ -33,19 +37,27 @@ self.addEventListener('message', ({ data }: MessageEvent<SymbolRequest>) => {
       mesh,
       data.glyphRadius,
     )
+  const { arrows: displacement, marks } = displacementArrows(
+    data.loads,
+    mesh,
+    data.rotation,
+    data.arrowRadius,
+  )
+  const ghost = displacementGhosts(data.loads, mesh, data.rotation, data.unit)
   const result: SymbolResult = {
     generation: data.generation,
     arrows: loadArrows(data.loads, mesh, data.rotation, data.unit, data.arrowRadius),
     fixed: glyphs(true),
     other: glyphs(false),
-    displacement: displacementGlyphs(data.loads, mesh, data.rotation, data.glyphRadius),
+    displacement,
+    marks,
+    ghostFill: ghost.fill,
+    ghostLines: ghost.lines,
+    ghostPoints: ghost.points,
   }
   self.postMessage(result, {
-    transfer: [
-      result.arrows.buffer,
-      result.fixed.buffer,
-      result.other.buffer,
-      result.displacement.buffer,
-    ],
+    transfer: Object.values(result).flatMap((value) =>
+      value instanceof Float32Array ? [value.buffer] : [],
+    ),
   })
 })

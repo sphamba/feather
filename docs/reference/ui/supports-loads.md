@@ -20,6 +20,8 @@ The axis buttons show the sign of the force, for example **−Z**. **Flip** reve
 
 A displacement has **Other directions**: **Free** (default) lets the target move across the direction, **Fixed** holds it. The target moves as a rigid translation. On an edge, a vertex or a point, the radius rule is the rule of a fixed support. Refer to [0036](../../design/0036-displacement-control.md).
 
+In the 3D view, a displacement has purple arrows with one head. Their length is proportional to the displacement, compared with the largest displacement. With **Fixed**, a small square is at the tail of each arrow. A purple ghost shows the target at its moved position, at true scale: a transparent face, a line for an edge, or a dot for a vertex or a point. The arrows and the ghost show in this step and in the Solve step, not in the Results step.
+
 Enter in the force, pressure or displacement value field applies the value and closes the dialog. If the value is not valid, the field shows the old value again and the dialog stays open.
 
 Refer to [solver](../../architecture/solver.md#supports-and-loads) for the models and [viewer](../../architecture/viewer.md#symbols) for the symbols.
