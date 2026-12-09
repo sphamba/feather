@@ -78,7 +78,7 @@ The first option is the advice. The UI shows the next 3 options in the closed "O
 
 - When the first option has the current infill and the current direction, and it reaches the target, the UI shows no advice.
 - When no option reaches the target, the UI shows: "The design is not strong enough for the target SF. The best is SF ≈ X at Y % infill, with Z. Change the shape, the material or the loads." Z is "the current print direction" or a face name with "on the plate", for example "the 2nd largest flat face (+X side) on the plate". **Apply** sets this best option.
-- Each line starts with "Rough estimate."
+- The advice is in its own "Improve printing parameters" section, below the results. One grey note under the options says that the values are rough estimates.
 - When the result is outdated, the UI shows no advice.
 - **Apply** opens the Material step and moves the print view into view. It changes the infill in approximately 400 ms, then turns the part in approximately 600 ms. With reduced motion, it sets the two values at once. The result becomes outdated. The app does not solve again.
 

@@ -453,7 +453,7 @@ it('applies an option in the Material step with the infill and the face at once 
   material.querySelector<HTMLElement>('.plate-scene')!.scrollIntoView = scroll
   const line = results.querySelector('.advice-line')!
   expect(line.textContent).toContain(
-    'Rough estimate. To use less material: 10 % infill, the 2nd largest flat face (+X side) on the plate, SF ≈',
+    'To use less material: 10 % infill, the 2nd largest flat face (+X side) on the plate, SF ≈',
   )
   line.querySelector('button')!.click()
   await new Promise((resolve) => setTimeout(resolve))
