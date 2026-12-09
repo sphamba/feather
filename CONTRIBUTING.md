@@ -78,3 +78,5 @@ When a change moves an error above its limit, set the limit again with the rule 
 ## Releases
 
 A release is a semver tag `vX.Y.Z` on `main`. The maintainer creates the tags. The first tag is `v0.1.0`.
+
+After a change of the solver version (`crates/core/Cargo.toml`), make the example study again. In the app, open **Try an example**, go to **Solve**, click **Regenerate mesh** and **Run simulation**, then **Refine simulation** one time. Click **Export FEAther study** and replace `assets/simple_bracket.fea` with the file. A test in `src/components/steps/PartStep.spec.ts` fails until you do this.

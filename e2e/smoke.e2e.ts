@@ -6,8 +6,11 @@ test('the example meshes, solves and shows a verdict', async ({ page }) => {
   test.setTimeout(300_000)
   await page.goto('')
   await page.getByRole('button', { name: 'Try an example' }).click()
+  const results = page.getByRole('region', { name: '5. Results' })
+  await expect(results.getByText(verdict)).toBeVisible()
   const outdated = page.getByText('These results come from another solver version.')
-  await expect(outdated).toBeVisible()
+  await expect(outdated).toBeHidden()
+  await expect(page.getByRole('button', { name: /^Results, step 5 of 5, Done/ })).toBeVisible()
 
   await page.getByRole('button', { name: /^Solve, step 4 of 5/ }).click()
   await page.getByRole('button', { name: 'Regenerate mesh' }).click()
@@ -17,7 +20,6 @@ test('the example meshes, solves and shows a verdict', async ({ page }) => {
   await expect(page.getByText(/^\d[\d ]* nodes,/)).toBeVisible()
 
   await page.getByRole('button', { name: 'Run simulation' }).click()
-  const results = page.getByRole('region', { name: '5. Results' })
   await expect(results.getByText('Minimum safety factor')).toBeVisible({ timeout: 240_000 })
   await expect(results.getByText(verdict)).toBeVisible()
   await expect(outdated).toBeHidden()

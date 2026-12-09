@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { strFromU8, unzipSync } from 'fflate'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
@@ -47,6 +49,11 @@ it('opens the example study', async () => {
   const file = importFile.mock.calls[0]![0]
   expect(file.name).toBe('simple_bracket.fea')
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes)
+})
+
+it('has example results from the current solver version', () => {
+  const files = unzipSync(readFileSync('assets/simple_bracket.fea'))
+  expect(JSON.parse(strFromU8(files['study.json']!)).results.solver).toBe(__SOLVER_VERSION__)
 })
 
 function setPart(repairs?: string[]) {
