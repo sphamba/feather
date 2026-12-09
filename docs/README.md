@@ -75,6 +75,7 @@
 - [0034](design/0034-layered-material.md): Layered material (Done)
 - [0035](design/0035-print-advice.md): Print advice (Done)
 - [0036](design/0036-displacement-control.md): Displacement control (Done)
+- [0038](design/0038-load-history.md): Load history (Done)
 
 ## Design docs that are not done
 

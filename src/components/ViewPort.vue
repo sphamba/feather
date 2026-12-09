@@ -164,6 +164,7 @@ function kickLabels() {
 const overlay = ref<ViewerOverlay | null>(null)
 const GIZMO_COLORS = ['#dc2626', '#16a34a', '#2563eb']
 const result = computed(() => p.result as Result | null)
+const shown = computed(() => p.shownResult as Result | null)
 const meshAt = (step: number) =>
   step === 4 && result.value ? result.value.mesh : step === 3 ? p.volumeMesh : null
 const displayedMesh = computed(() => meshAt(p.step))
@@ -266,11 +267,11 @@ function resultPoint(value: Result, position: [number, number, number], node: nu
 }
 
 function showResults(v: Viewer, step: number) {
-  const value = result.value
+  const value = shown.value
   if (step !== 4 || !value?.fields) {
     v.setResult(null)
     v.setDeformation(0)
-    v.setSlice(null, value, p.rotation)
+    v.setSlice(null, result.value, p.rotation)
     v.setResultMarkers([])
     return
   }
@@ -278,7 +279,7 @@ function showResults(v: Viewer, step: number) {
   v.setField(field.value, maximum.value)
   v.setBands(p.bands)
   v.setDeformation(currentDeformation.value)
-  v.setSlice(v === viewer ? p.slice : null, value, p.rotation)
+  v.setSlice(v === viewer ? p.slice : null, result.value, p.rotation)
   v.setResultMarkers(
     field.value === 'plasticStrain'
       ? []
@@ -457,7 +458,7 @@ watch(
   () =>
     [
       p.step,
-      p.result,
+      p.shownResult,
       p.weakPointCount,
       p.strengthXY,
       p.infill,

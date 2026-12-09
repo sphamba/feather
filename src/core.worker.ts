@@ -96,6 +96,14 @@ function toSolution(solution: Solution): SolutionData {
       warnings: solution.warnings,
       deformationGradients: solution.deformationGradients,
       coreDeformationGradients: solution.coreDeformationGradients,
+      historyScalars: solution.historyScalars,
+      historyDisplacement: solution.historyDisplacement,
+      historyStress: solution.historyStress,
+      historyStressComponents: solution.historyStressComponents,
+      historyCoreStressComponents: solution.historyCoreStressComponents,
+      historyPlasticStrain: solution.historyPlasticStrain,
+      historyLoads: solution.historyLoads,
+      historyReactions: solution.historyReactions,
     }
   } finally {
     solution.free()

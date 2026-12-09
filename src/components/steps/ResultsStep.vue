@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { download, downloadStudy } from '@/files'
 import {
   faceName,
   fmt,
+  LOAD_KINDS,
   plural,
   printCandidates,
   printOptions,
@@ -12,9 +13,11 @@ import {
   verdictClass,
   type PrintOption,
 } from '@/stores/project'
+import { historyCurves, lerp, peakStep, stepAt, stepCount } from '@/stores/history'
 import { resultVtu } from '@/vtu'
 import ConvergenceChart from '../ConvergenceChart.vue'
 import InfoTip from '../InfoTip.vue'
+import LineChart, { chartTicks } from '../LineChart.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 
 const p = useProjectStore()
@@ -64,7 +67,7 @@ const needsLargeRotation = computed(() => {
 })
 
 const reactions = computed(() =>
-  (p.result?.reactions ?? []).map(({ id, force }) => {
+  (p.shownResult?.reactions ?? []).map(({ id, force }) => {
     const item = p.loads.find((load) => load.id === id)
     const vector = item && 'vector' in item ? item.vector : [0, 0, 0]
     const size = Math.hypot(...force)
@@ -75,6 +78,60 @@ const reactions = computed(() =>
     return { id, size, along: Math.abs(along - size) > 1e-3 * size ? along : null }
   }),
 )
+
+const history = computed(() => p.result?.history)
+const COLORS = ['var(--ink)', 'var(--displacement)', 'var(--filament-dark)', 'var(--muted)']
+const itemName = (id: number) => {
+  const index = p.loads.findIndex((load) => load.id === id)
+  return index < 0 ? 'Removed item' : `${LOAD_KINDS[p.loads[index]!.kind].label} ${index + 1}`
+}
+const curves = computed(() =>
+  history.value
+    ? historyCurves(history.value).map((curve, index) => ({
+        ...curve,
+        label: itemName(curve.id),
+        color: COLORS[index % COLORS.length]!,
+        dash: index < COLORS.length ? undefined : '4 3',
+      }))
+    : [],
+)
+const curveItem = ref<number | null>(null)
+const shownCurves = computed(() =>
+  curves.value.filter((curve) => curveItem.value === null || curve.id === curveItem.value),
+)
+const timeText = computed(() => {
+  const value = history.value
+  if (!value) return ''
+  const [step, weight] = stepAt(value, p.time)
+  const load = `Load ${fmt(100 * lerp(value.scalars, 4, step, weight)[0]!)} %`
+  return p.time > peakStep(value) ? `${load}, unloading` : load
+})
+const historyChart = computed(() => {
+  const [step, weight] = stepAt(history.value!, p.time)
+  const values = shownCurves.value.flatMap((curve) => curve.points)
+  const axis = (index: 0 | 1, title: string) => {
+    const ticks = chartTicks(
+      Math.min(0, ...values.map((point) => point[index])),
+      Math.max(0, ...values.map((point) => point[index])),
+    )
+    return { min: ticks[0]!, max: ticks[ticks.length - 1]!, ticks, title, format: fmt }
+  }
+  return {
+    ariaLabel: `Force against displacement for each load item. ${timeText.value}.`,
+    x: axis(0, 'Displacement along the item (mm)'),
+    y: axis(1, 'Force along the item (N)'),
+    series: shownCurves.value.map(({ label, color, dash, points }) => ({
+      label,
+      color,
+      dash,
+      points: points.map(([x, y]) => ({ x, y })),
+    })),
+    markers: shownCurves.value.map(({ label, color, points }) => {
+      const [x, y] = lerp(points.flat(), 2, step, weight)
+      return { x: x!, y: y!, color, title: `${label}: ${fmt(x!)} mm, ${fmt(y!)} N` }
+    }),
+  }
+})
 
 async function exportVtu() {
   const { result, part } = p
@@ -318,7 +375,7 @@ async function applyOption(option: PrintOption) {
       <dl class="stats">
         <div>
           <dt>Maximum deformation</dt>
-          <dd>{{ fmt(p.result.maxDeformation) }} mm</dd>
+          <dd>{{ fmt(p.shownResult!.maxDeformation) }} mm</dd>
         </div>
         <div>
           <dt>
@@ -326,7 +383,7 @@ async function applyOption(option: PrintOption) {
               text="One stress value that combines all the stress directions. Compare it with the strength of the material."
             />
           </dt>
-          <dd>{{ fmt(p.result.maxVonMises) }} MPa</dd>
+          <dd>{{ fmt(p.shownResult!.maxVonMises) }} MPa</dd>
         </div>
         <div v-for="(reaction, i) in reactions" :key="reaction.id">
           <dt>
@@ -342,6 +399,38 @@ async function applyOption(option: PrintOption) {
           </dd>
         </div>
       </dl>
+    </div>
+    <div v-if="history && curves.length" class="field">
+      <span class="label"
+        >Load history<InfoTip
+          text="The force on each load item as a function of the displacement of its nodes, for each load step. Move the time bar to show the part at a different load."
+      /></span>
+      <div class="row">
+        <label class="help" for="curve-item">Items</label>
+        <select id="curve-item" v-model="curveItem">
+          <option :value="null">All items</option>
+          <option v-for="curve in curves" :key="curve.id" :value="curve.id">
+            {{ curve.label }}
+          </option>
+        </select>
+      </div>
+      <LineChart v-bind="historyChart" />
+      <div class="row">
+        <span class="help"
+          ><label for="time">Time</label
+          ><InfoTip
+            text="Shows the deformation, the stress and the weak points at this point of the load history. The safety factor and the verdict stay at the full load."
+        /></span>
+        <input
+          id="time"
+          v-model.number="p.time"
+          type="range"
+          min="0"
+          :max="stepCount(history) - 1"
+          step="any"
+        />
+        <output for="time">{{ timeText }}</output>
+      </div>
     </div>
     <div v-if="!p.outdated" class="field advice">
       <span class="label">Improve printing parameters</span>

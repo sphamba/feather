@@ -1,6 +1,6 @@
 # FEAther study file format (.fea)
 
-Format version `1.2.0`
+Format version `1.3.0`
 
 This specification tells how a FEAther study file (`.fea`) is made. Use it to read or write a study file with another tool. Section 1 gives an overview. Sections 2 to 14 are the full reference.
 
@@ -25,7 +25,7 @@ This is a short `study.json`. The part is a beam in mm. One face is fixed, and a
 
 ```json
 {
-  "formatVersion": "1.2.0",
+  "formatVersion": "1.3.0",
   "app": { "version": "0.1.0" },
   "part": { "name": "beam.stl", "unit": "mm", "simplify": { "enabled": false, "t": 0.1 } },
   "orientation": {
@@ -101,7 +101,7 @@ All the fields are required, but `app`.
 
 | Field           | Type           | Content                                                         |
 | --------------- | -------------- | --------------------------------------------------------------- |
-| `formatVersion` | string         | `"1.2.0"`. Refer to section 10                                  |
+| `formatVersion` | string         | `"1.3.0"`. Refer to section 10                                  |
 | `app`           | object         | Optional. `version`: the version of the app that wrote the file |
 | `part`          | object         | The part name, the unit and the simplification (3.3)            |
 | `orientation`   | object         | The view rotation, the print rotation and the print face (3.4)  |
@@ -295,8 +295,29 @@ All the fields are required.
 | `openFaces`          | array of integers             |           | The face ids of `lift` supports that lifted off, and the faces of `contact` supports that touch                                |
 | `solver`             | string                        |           | Optional. The version of the solver that calculated the results                                                                |
 | `reactions`          | array of objects              | N         | Optional. One item for each displacement: `id`, the id of the displacement, and `force`, the reaction force in the usage frame |
+| `history`            | object                        |           | Optional. The load history (3.12.1)                                                                                            |
 
-All the fields are required, but `note`, `solver` and `reactions`. If `solver` is missing or is not the version of the FEAther solver, FEAther shows the results as outdated, and tells the user to solve again. The positions are in the part frame. FEAther calculates the safety factor values again when it opens a study, from the stresses in `results.vtu`.
+All the fields are required, but `note`, `solver`, `reactions` and `history`. If `solver` is missing or is not the version of the FEAther solver, FEAther shows the results as outdated, and tells the user to solve again. The positions are in the part frame. FEAther calculates the safety factor values again when it opens a study, from the stresses in `results.vtu`.
+
+#### 3.12.1 history
+
+`history` has the converged load steps of the solve, from zero load. Step 0 has zero load. A linear solve has 2 steps: zero load and the result. A nonlinear solve has each converged load step. With plasticity, the unload steps to zero load follow the step of the result.
+
+| Field     | Type                        | Content                                                                                                                                      |
+| --------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scalars` | array of numbers or strings | 4 values for each step: the load fraction, the maximum deformation in mm, the maximum von Mises stress in MPa and the maximum plastic strain |
+| `items`   | array of objects            | One item for each load and each displacement, in the order of `loads`                                                                        |
+
+Each object of `items` has these fields:
+
+| Field          | Type                        | Unit | Content                                                                                    |
+| -------------- | --------------------------- | ---- | ------------------------------------------------------------------------------------------ |
+| `id`           | integer                     |      | The id of the load or of the displacement                                                  |
+| `reaction`     | boolean                     |      | `true` for a displacement. Then `force` is its reaction force                              |
+| `displacement` | array of numbers or strings | mm   | 3 values for each step: the mean displacement of the nodes of the item, in the usage frame |
+| `force`        | array of numbers or strings | N    | 3 values for each step: the force that the item applies to the part, in the usage frame    |
+
+The force of a load is the load fraction × the load. The force of a pressure on a part with large rotations is the pressure × the deformed area. The surface fields of each step are the arrays `history_<field>_<step>` in `results.vtu` (6.3). The step of the result is the step with the largest load fraction. FEAther does not save the force-displacement curves. It calculates them from `items`.
 
 ### 3.13 buckling
 
@@ -395,28 +416,33 @@ The column "When" tells when the file has an array:
 - Result: the file has the array if `results` is not `null`.
 - Optional: the file can have the array if `results` is not `null`.
 
-| Section     | Array                       | Type    | Components | Unit | When     | Content                                                        |
-| ----------- | --------------------------- | ------- | ---------- | ---- | -------- | -------------------------------------------------------------- |
-| `Points`    | `Points`                    | Float64 | 3          | mm   | Always   | The node positions in the part frame                           |
-| `Cells`     | `connectivity`              | Int32   | 1          |      | Always   | The nodes of the cells                                         |
-| `Cells`     | `offsets`                   | Int32   | 1          |      | Always   | The end of each cell in `connectivity`                         |
-| `Cells`     | `types`                     | UInt8   | 1          |      | Always   | The VTK cell type (6.1)                                        |
-| `CellData`  | `region`                    | UInt8   | 1          |      | Always   | The cell region code (6.2)                                     |
-| `PointData` | `node_tag`                  | UInt32  | 2          |      | Always   | The part entity of the node: a kind and an id (6.4)            |
-| `PointData` | `displacement`              | Float32 | 3          | mm   | Result   | The displacement                                               |
-| `PointData` | `von_mises`                 | Float32 | 1          | MPa  | Result   | The von Mises stress. A reader can ignore it                   |
-| `PointData` | `stress`                    | Float32 | 6          | MPa  | Result   | The stress tensor in the order XX, YY, ZZ, XY, YZ, XZ          |
-| `PointData` | `region`                    | UInt8   | 1          |      | Result   | The point region code (6.2)                                    |
-| `PointData` | `surface_von_mises`         | Float32 | 1          | MPa  | Result   | The mean von Mises stress of the node on the surface, 0 inside |
-| `PointData` | `core_stress`               | Float32 | 6          | MPa  | Optional | The core stress of each node, in the order of `stress`         |
-| `PointData` | `plastic_strain`            | Float32 | 1          |      | Optional | The equivalent plastic strain. With plasticity only            |
-| `PointData` | `permanent_displacement`    | Float32 | 3          | mm   | Optional | The displacement after unload. With plasticity only            |
-| `PointData` | `deformation_gradient`      | Float32 | 9          |      | Optional | The deformation gradient, row by row. Nonlinear solve only     |
-| `PointData` | `core_deformation_gradient` | Float32 | 9          |      | Optional | The core deformation gradient. Nonlinear solve only            |
-| `PointData` | `buckling_mode_<n>`         | Float32 | 3          | mm   | Optional | Buckling mode `n`, from 1, on the surface. 0 inside            |
-| `PointData` | `vibration_mode_<n>`        | Float32 | 3          | mm   | Optional | Vibration mode `n`, from 1, on the surface. 0 inside           |
-| `FieldData` | `boundary_faces`            | UInt32  | 6          |      | Always   | The nodes of each boundary triangle (6.5)                      |
-| `FieldData` | `boundary_face_id`          | UInt32  | 1          |      | Always   | The part face id of each boundary triangle                     |
+| Section     | Array                        | Type    | Components | Unit | When     | Content                                                                         |
+| ----------- | ---------------------------- | ------- | ---------- | ---- | -------- | ------------------------------------------------------------------------------- |
+| `Points`    | `Points`                     | Float64 | 3          | mm   | Always   | The node positions in the part frame                                            |
+| `Cells`     | `connectivity`               | Int32   | 1          |      | Always   | The nodes of the cells                                                          |
+| `Cells`     | `offsets`                    | Int32   | 1          |      | Always   | The end of each cell in `connectivity`                                          |
+| `Cells`     | `types`                      | UInt8   | 1          |      | Always   | The VTK cell type (6.1)                                                         |
+| `CellData`  | `region`                     | UInt8   | 1          |      | Always   | The cell region code (6.2)                                                      |
+| `PointData` | `node_tag`                   | UInt32  | 2          |      | Always   | The part entity of the node: a kind and an id (6.4)                             |
+| `PointData` | `displacement`               | Float32 | 3          | mm   | Result   | The displacement                                                                |
+| `PointData` | `von_mises`                  | Float32 | 1          | MPa  | Result   | The von Mises stress. A reader can ignore it                                    |
+| `PointData` | `stress`                     | Float32 | 6          | MPa  | Result   | The stress tensor in the order XX, YY, ZZ, XY, YZ, XZ                           |
+| `PointData` | `region`                     | UInt8   | 1          |      | Result   | The point region code (6.2)                                                     |
+| `PointData` | `surface_von_mises`          | Float32 | 1          | MPa  | Result   | The mean von Mises stress of the node on the surface, 0 inside                  |
+| `PointData` | `core_stress`                | Float32 | 6          | MPa  | Optional | The core stress of each node, in the order of `stress`                          |
+| `PointData` | `plastic_strain`             | Float32 | 1          |      | Optional | The equivalent plastic strain. With plasticity only                             |
+| `PointData` | `permanent_displacement`     | Float32 | 3          | mm   | Optional | The displacement after unload. With plasticity only                             |
+| `PointData` | `deformation_gradient`       | Float32 | 9          |      | Optional | The deformation gradient, row by row. Nonlinear solve only                      |
+| `PointData` | `core_deformation_gradient`  | Float32 | 9          |      | Optional | The core deformation gradient. Nonlinear solve only                             |
+| `PointData` | `buckling_mode_<n>`          | Float32 | 3          | mm   | Optional | Buckling mode `n`, from 1, on the surface. 0 inside                             |
+| `PointData` | `vibration_mode_<n>`         | Float32 | 3          | mm   | Optional | Vibration mode `n`, from 1, on the surface. 0 inside                            |
+| `PointData` | `history_displacement_<s>`   | Float32 | 3          | mm   | Optional | The displacement at load step `s`, from 0, on the surface. 0 inside             |
+| `PointData` | `history_von_mises_<s>`      | Float32 | 1          | MPa  | Optional | The mean von Mises stress at load step `s`, on the surface. 0 inside            |
+| `PointData` | `history_stress_<s>`         | Float32 | 6          | MPa  | Optional | The stress at load step `s`, in the order of `stress`, on the surface. 0 inside |
+| `PointData` | `history_core_stress_<s>`    | Float32 | 6          | MPa  | Optional | The core stress at load step `s`, on the surface. 0 inside                      |
+| `PointData` | `history_plastic_strain_<s>` | Float32 | 1          |      | Optional | The plastic strain at load step `s`, on the surface. With plasticity only       |
+| `FieldData` | `boundary_faces`             | UInt32  | 6          |      | Always   | The nodes of each boundary triangle (6.5)                                       |
+| `FieldData` | `boundary_face_id`           | UInt32  | 1          |      | Always   | The part face id of each boundary triangle                                      |
 
 FEAther writes `Points` as Float64 in both VTK files. A reader must also accept Float32 `Points`. Each `PointData` array has one tuple for each point. Each `CellData` array has one value for each cell. A missing `plastic_strain` array means zero plastic strain.
 
@@ -456,6 +482,8 @@ The ids in `study.json` and `results.vtu` refer to the cells of `part.vtp`.
 | `boundary_face_id` in `results.vtu`      | A `face_id` value of `part.vtp`                                                                                      |
 | `buckling.factors[n − 1]`                | The array `buckling_mode_<n>` of `results.vtu`                                                                       |
 | `modal.frequencies[n − 1]`               | The array `vibration_mode_<n>` of `results.vtu`                                                                      |
+| Step `s` of `results.history`            | The arrays `history_<field>_<s>` of `results.vtu`                                                                    |
+| `results.history.items[i].id`            | The `id` of an item of `loads`                                                                                       |
 
 The ids must stay the same between the files. Thus a reader must read the processed part from `part.vtp`. It must not find the faces again from `part.stl`.
 
@@ -490,6 +518,7 @@ A reader that uses VTK can read the files with no change. A reader with its own 
 | Force `vector`                                               | Usage frame | N or kg     |
 | Displacement `vector`                                        | Usage frame | mm          |
 | `results.reactions`                                          | Usage frame | N           |
+| `results.history.items`                                      | Usage frame | mm and N    |
 
 - The part frame is the frame of `part.stl`. The part unit is `part.unit`: 1 part unit is 1 mm, 10 mm (`cm`), 1 000 mm (`m`) or 25.4 mm (`inch`).
 - Stresses and strengths are in MPa.
@@ -498,7 +527,7 @@ A reader that uses VTK can read the files with no change. A reader with its own 
 
 ## 10. Version
 
-`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.2.0`.
+`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.3.0`.
 
 | Change | Content                                                                                         | Example            |
 | ------ | ----------------------------------------------------------------------------------------------- | ------------------ |
@@ -520,6 +549,7 @@ When a reader opens a file:
 | `1.0.0` | The first version                                                         |
 | `1.1.0` | The optional fields `app` and `results.solver`                            |
 | `1.2.0` | Displacement items in `loads`, and the optional field `results.reactions` |
+| `1.3.0` | The optional field `results.history` and the arrays `history_<field>_<s>` |
 
 ## 11. Study states
 
@@ -535,6 +565,7 @@ A study file can hold a study in each state of the app. The table shows what eac
 | Convergence study    | `current: true`  | object    | `null` or object | 2 or more items | The mesh of the last result                   |
 
 - A result with a vibration check also has `modal` and the arrays `vibration_mode_<n>`, the same as `buckling`.
+- A result has `results.history` and the arrays `history_<field>_<s>`. A file of version 1.2.0 or older has no history. FEAther then shows no load history chart.
 - A part with no setup is a study with no mesh, no support and no load.
 - An outdated result is a result that does not agree with the setup. FEAther shows it, and a new solve makes a new mesh.
 

@@ -3,7 +3,9 @@ import type { BucklingData, ModalData } from '@/core'
 import { askConfirm } from '@/dialog'
 import { usageBounds } from '@/orientation'
 import type { ResultField } from '@/viewer/result'
+import { UNITS } from '@/viewer/symbols'
 import { fmt } from './format'
+import { peakStep, resultAt } from './history'
 import {
   failureMode,
   findWeakPoints,
@@ -28,7 +30,7 @@ export interface StudyEntry {
 
 /** The result, its safety, its view settings, the buckling and vibration modes and the convergence study. */
 export function useResults(
-  { part, rotation }: ReturnType<typeof usePart>,
+  { part, rotation, unit }: ReturnType<typeof usePart>,
   {
     active,
     infill,
@@ -76,8 +78,17 @@ export function useResults(
   const weakPointSpacing = computed(() =>
     part.value ? Math.hypot(...part.value.size) * 0.1 : Infinity,
   )
+  /** The position on the load history: a step index, with fractions between the steps. */
+  const time = ref(0)
+  const shownResult = computed(() => {
+    const value = result.value
+    if (!value?.history || time.value === peakStep(value.history)) return value
+    return withSafety(resultAt(value, time.value, UNITS[unit.value]))
+  })
   const weakPoints = computed(() =>
-    result.value ? findWeakPoints(result.value, weakPointCount.value, weakPointSpacing.value) : [],
+    shownResult.value
+      ? findWeakPoints(shownResult.value, weakPointCount.value, weakPointSpacing.value)
+      : [],
   )
   const scale = ref(5)
   const slice = reactive({ on: false, axis: 'x' as SliceAxis, offset: 0, flip: false })
@@ -168,6 +179,12 @@ export function useResults(
   )
 
   watch(
+    () => result.value?.history,
+    (history) => (time.value = history ? peakStep(history) : 0),
+    { flush: 'sync' },
+  )
+
+  watch(
     () => slice.axis,
     () => {
       const range = sliceRange.value
@@ -202,6 +219,8 @@ export function useResults(
 
   return {
     result,
+    time,
+    shownResult,
     buckling,
     bucklingMode,
     modal,

@@ -22,7 +22,7 @@ export function makeSolveInput(
   baseVertices = Infinity,
   points: number[] = [],
   mesh: PartMesh | null = null,
-): SolveInput {
+): SolveInput & { loadItems: number[] } {
   const isPoint = (type: SupportTarget['type'], id: number) =>
     type === 'vertex' && id >= baseVertices
   const rawPointAt = (id: number) =>
@@ -54,7 +54,9 @@ export function makeSolveInput(
   const loadIds: number[] = []
   const loadOffsets: number[] = []
   const loadValues: number[] = []
-  const pushLoad = (ids: number[], values: number[]) => {
+  const loadItems: number[] = []
+  const pushLoad = (item: number, ids: number[], values: number[]) => {
+    loadItems.push(item)
     loadOffsets.push(loadIds.length)
     loadIds.push(...ids)
     loadValues.push(...values)
@@ -81,20 +83,20 @@ export function makeSolveInput(
     if (load.kind === 'pressure') {
       const pressure =
         load.value * (load.unit === 'kPa' ? 0.001 : 1) * (load.sense === 'push' ? -1 : 1)
-      pushLoad(ids, [0, pressure, 0, 0])
+      pushLoad(load.id, ids, [0, pressure, 0, 0])
       continue
     }
     const resultant = loadResultant(load, null, rotation, unit)
     if (type === 'face') {
-      pushLoad(ids, [1, ...resultant])
+      pushLoad(load.id, ids, [1, ...resultant])
       continue
     }
     const radius = (load.radius ?? 0) * UNITS[unit]
     const share = (count: number) => resultant.map((value) => (value * count) / ids.length)
     const own = ids.filter((id) => !isPoint(type, id))
-    if (own.length) pushLoad(own, [type === 'edge' ? 2 : 3, ...share(own.length), radius])
+    if (own.length) pushLoad(load.id, own, [type === 'edge' ? 2 : 3, ...share(own.length), radius])
     for (const id of ids.filter((id) => isPoint(type, id)))
-      pushLoad([], [4, ...share(1), radius, ...pointAt(id)])
+      pushLoad(load.id, [], [4, ...share(1), radius, ...pointAt(id)])
   }
   const fixedVertices = supportIds('fixed', 'vertex')
   return {
@@ -134,6 +136,7 @@ export function makeSolveInput(
     loadIds: new Uint32Array(loadIds),
     loadOffsets: new Uint32Array(loadOffsets),
     loadValues: new Float64Array(loadValues),
+    loadItems,
     ...(displacements.length && { displacements: new Float64Array(displacements) }),
     wallThickness,
     infill,

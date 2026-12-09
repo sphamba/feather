@@ -5,6 +5,7 @@ import { storedMesh } from '@/mesh'
 import { partToUsage, type Vector3 } from '@/orientation'
 import { setStoredGpu, storedGpu } from '@/storage'
 import { autoDeformationScale } from '@/viewer/result'
+import { solutionHistory } from './history'
 import type { StressResult } from './safety'
 import { makeSolveInput } from './solve-input'
 import { meshFraction, type useMesh } from './use-mesh'
@@ -326,6 +327,7 @@ export function useSolve(
         volumePlasticStrain: solution.volumePlasticStrain,
         deformationGradients: solution.deformationGradients,
         coreDeformationGradients: solution.coreDeformationGradients,
+        history: solutionHistory(solution, loads.value, input.loadItems, solveRotation),
         fields: {
           displacement,
           deformation: solution.deformation,

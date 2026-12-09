@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // @ts-check
 /**
- * Validator of FEAther study files (.fea), format version 1.2.0 and older versions that it can migrate.
+ * Validator of FEAther study files (.fea), format version 1.3.0 and older versions that it can migrate.
  * See README.md in this directory. No dependency: the caller unzips the file.
  */
 
-export const FORMAT_VERSION = '1.2.0'
+export const FORMAT_VERSION = '1.3.0'
 /** @param {unknown} version @returns {number[]} the major and the minor number, or none */
 const numbers = (version) =>
   (typeof version === 'string' && /^(\d+)\.(\d+)\.\d+$/.exec(version)?.slice(1).map(Number)) || []
@@ -251,6 +251,18 @@ const RESULT_ARRAYS = {
   },
 }
 
+/**
+ * The components of each surface field of a load step, in the arrays `history_<field>_<step>`.
+ * @type {Record<string, number>}
+ */
+const HISTORY_ARRAYS = {
+  displacement: 3,
+  von_mises: 1,
+  stress: 6,
+  core_stress: 6,
+  plastic_strain: 1,
+}
+
 const CELL_NODES = { 24: 10, 26: 15, 27: 13 }
 
 /** @param {VtkFile} file @param {string} section @param {string} name */
@@ -317,11 +329,16 @@ export async function validateStudy(entries, schema) {
     if (file.type !== type) errors.push(`${name}: the VTK file type is not ${type}`)
     for (const [section, arrays] of Object.entries(file.arrays))
       for (const [array, { type: arrayType, components }] of Object.entries(arrays)) {
+        const history = /^history_(\w+)_(0|[1-9]\d*)$/.exec(array)?.[1]
         const known =
           spec[section]?.[array] ??
-          (section === 'PointData' && /^(buckling|vibration)_mode_[1-9]\d*$/.test(array)
-            ? /** @type {ArraySpec} */ (['Float32', 3, 'optional'])
-            : null)
+          (section !== 'PointData'
+            ? null
+            : /^(buckling|vibration)_mode_[1-9]\d*$/.test(array)
+              ? /** @type {ArraySpec} */ (['Float32', 3, 'optional'])
+              : history && Object.prototype.hasOwnProperty.call(HISTORY_ARRAYS, history)
+                ? /** @type {ArraySpec} */ (['Float32', HISTORY_ARRAYS[history], 'optional'])
+                : null)
         if (!known) warnings.push(`${name} ${section} ${array}: FEAther does not use this array`)
         else if (!known[0].split(' ').includes(arrayType) || known[1] !== components)
           errors.push(

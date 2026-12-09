@@ -81,7 +81,7 @@ fn tensor_voigt(tensor: [[f64; 3]; 3]) -> [f64; 6] {
     ]
 }
 
-fn von_mises(stress: [f64; 6]) -> f64 {
+pub(crate) fn von_mises(stress: [f64; 6]) -> f64 {
     (0.5 * ((stress[0] - stress[1]).powi(2)
         + (stress[1] - stress[2]).powi(2)
         + (stress[2] - stress[0]).powi(2))

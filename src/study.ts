@@ -7,6 +7,7 @@ import type {
   StoredPart,
 } from './core'
 import type { Rotation } from './orientation'
+import { stepCount, type LoadHistory } from './stores/history'
 import type {
   Load,
   MaterialValues,
@@ -75,7 +76,7 @@ export interface StudyJson {
         current: boolean
       })
     | null
-  results: ResultScalars | null
+  results: (ResultScalars & { history?: Pick<LoadHistory, 'scalars' | 'items'> }) | null
   buckling: { factors: Float64Array } | null
   modal?: { frequencies: Float64Array } | null
   convergence: StudyEntry[]
@@ -120,6 +121,8 @@ const NUMBER_KEYS = new Set([
   'maxVonMisesAt',
   'loadFraction',
   'force',
+  'scalars',
+  'displacement',
   'maxStrain',
   'maxPlasticStrain',
   'factors',
@@ -245,6 +248,32 @@ async function studyVtu(
     ]
     for (const [name, data, size] of optional)
       if (data?.length === count * size) points.push(await dataArray(name, 'Float32', size, data))
+    const history = result.history
+    for (let step = 0; history && step < stepCount(history); step++) {
+      const steps: [string, Float32Array | undefined, number][] = [
+        ['displacement', history.displacement, 3],
+        ['von_mises', history.stress, 1],
+        ['stress', toVtkStress(history.stressComponents), 6],
+        [
+          'core_stress',
+          history.coreStressComponents && toVtkStress(history.coreStressComponents),
+          6,
+        ],
+        ['plastic_strain', history.plasticStrain, 1],
+      ]
+      for (const [name, data, size] of steps) {
+        const values = data?.subarray(step * surfaceNodes.length * size)
+        if (values)
+          points.push(
+            await dataArray(
+              `history_${name}_${step}`,
+              'Float32',
+              size,
+              scatter(values, surfaceNodes, count, size),
+            ),
+          )
+      }
+    }
   }
   const surface = surfaceNodes.length * 3
   for (const [name, modes] of [
@@ -370,8 +399,8 @@ export async function readStudy(
 /** The solve result and the buckling and vibration results of an opened study, on the restored mesh. */
 export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
   const { points, scale } = study
-  const json = study.json as StudyJson & { results: ResultScalars }
-  const { solver = '', ...scalars } = json.results
+  const json = study.json as StudyJson & { results: NonNullable<StudyJson['results']> }
+  const { solver = '', history, ...scalars } = json.results
   const nodes = mesh.surfaceNodes
   const count = mesh.nodeCount
   const array = (name: string) => points[name] as Float32Array | undefined
@@ -380,6 +409,16 @@ export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
   const volumePlasticStrain = array('plastic_strain') ?? new Float32Array(count)
   const volumePermanentDisplacement = unscaled('permanent_displacement')
   const core = array('core_stress')
+  const series = (name: string, first: number, size: number) => {
+    const list: Float32Array[] = []
+    for (let index = first; array(`${name}_${index}`); index++)
+      list.push(gather(array(`${name}_${index}`)!, nodes, size))
+    const all = new Float32Array(list.length * nodes.length * size)
+    list.forEach((item, i) => all.set(item, i * nodes.length * size))
+    return all
+  }
+  const optional = (values: Float32Array) => (values.length ? values : undefined)
+  const coreHistory = optional(series('history_core_stress', 0, 6))
   const deformation = new Float32Array(nodes.length)
   nodes.forEach((node, i) => {
     deformation[i] = Math.hypot(
@@ -401,6 +440,15 @@ export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
     volumePlasticStrain,
     deformationGradients: array('deformation_gradient') ?? new Float32Array(),
     coreDeformationGradients: array('core_deformation_gradient') ?? new Float32Array(),
+    history: history && {
+      scalars: Float64Array.from(history.scalars),
+      items: history.items,
+      displacement: series('history_displacement', 0, 3),
+      stress: series('history_von_mises', 0, 1),
+      stressComponents: fromVtkStress(series('history_stress', 0, 6)),
+      coreStressComponents: coreHistory && fromVtkStress(coreHistory),
+      plasticStrain: optional(series('history_plastic_strain', 0, 1)),
+    },
     fields: {
       displacement: gather(volumeDisplacement, nodes, 3),
       deformation,
@@ -410,14 +458,7 @@ export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
         volumePermanentDisplacement && gather(volumePermanentDisplacement, nodes, 3),
     },
   }
-  const modes = (name: string) => {
-    const list: Float32Array[] = []
-    for (let mode = 1; array(`${name}_${mode}`); mode++)
-      list.push(gather(array(`${name}_${mode}`)!, nodes, 3))
-    const all = new Float32Array(list.length * nodes.length * 3)
-    list.forEach((mode, i) => all.set(mode, i * nodes.length * 3))
-    return all
-  }
+  const modes = (name: string) => series(name, 1, 3)
   const factors = json.buckling && Float64Array.from(json.buckling.factors)
   const buckling: BucklingData | null = factors && { factors, modes: modes('buckling_mode') }
   const frequencies = json.modal && Float64Array.from(json.modal.frequencies)

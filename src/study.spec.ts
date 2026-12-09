@@ -10,10 +10,11 @@ import type { StudyRecord } from './storage'
 import { useProjectStore } from './stores/project'
 import { unzipSync as unzip, zipSync as zip } from 'fflate'
 import ViewPort from './components/ViewPort.vue'
+import { historyCurves } from './stores/history'
 import { dataArray } from './vtu'
 import { autoDeformationScale } from './viewer/result'
 import schema from '../docs/reference/fea-format/study.schema.json'
-import { MIGRATIONS, validateStudy } from '../docs/reference/fea-format/validate.js'
+import { FORMAT_VERSION, MIGRATIONS, validateStudy } from '../docs/reference/fea-format/validate.js'
 
 type Core = ReturnType<typeof import('./core').createCore>
 
@@ -351,19 +352,37 @@ it('saves and opens a study with a displacement and its reaction force, and open
   const before = state(store)
   const bytes = (await store.exportStudy())!
   const json = studyJson(bytes)
-  expect(json.formatVersion).toBe('1.2.0')
+  expect(json.formatVersion).toBe(FORMAT_VERSION)
   expect(json.loads[0]).toMatchObject({ kind: 'displacement', unit: 'mm', others: 'fixed' })
   expect(json.results.reactions).toEqual([reaction])
+  const [curve] = historyCurves(store.result!.history!)
+  expect(curve!.reaction).toBe(true)
+  expect(curve!.points[0]).toEqual([0, 0])
+  expect(curve!.points[1]![0]).toBeCloseTo(1, 9)
+  expect(curve!.points[1]![1]).toBeCloseTo(-reaction!.force[2], 6)
+  expect(json.results.history.scalars).toHaveLength(8)
   expect(await validate(bytes)).toEqual(VALID)
   expect(differences(state(await open(bytes)), before)).toEqual([])
 
   const older = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
-  const oldBytes = edit((await older.exportStudy())!, (study) => (study.formatVersion = '1.1.0'))
+  const oldBytes = edit(
+    (await older.exportStudy())!,
+    (study) => {
+      study.formatVersion = '1.1.0'
+      delete study.results.history
+    },
+    (text) => text.replace(/<DataArray[^>]*Name="history_[^>]*>[^<]*<\/DataArray>\n/g, ''),
+  )
+  expect(unzip(oldBytes)['results.vtu']!.length).toBeLessThan(
+    unzip((await older.exportStudy())!)['results.vtu']!.length,
+  )
   expect(await validate(oldBytes)).toEqual(VALID)
   const opened = await open(oldBytes)
   expect(opened.error).toBe('')
   expect(opened.studyNote).toBe('')
   expect(opened.loads.map((load) => load.kind)).toEqual(['force'])
+  expect(opened.result!.history).toBeUndefined()
+  expect(opened.shownResult).toBe(opened.result)
 }, 300_000)
 
 it('saves and opens a study with deleted faces with the same geometry, and restores the part', async () => {
@@ -489,6 +508,35 @@ it('shows the deformed mesh and the field after an open over a solved study', as
   expect(view.mesh).toBe(store.result!.mesh)
   expect(view.fields).toBe(store.result!.fields)
   expect(store.scale).toBe(scale)
+  app.unmount()
+}, 300_000)
+
+it('moves the view, the maximum values and the weak points with the time bar, but not the verdict', async () => {
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  const app = createApp(ViewPort).use(getActivePinia()!)
+  app.mount(document.createElement('div'))
+  const result = store.result!
+  expect(store.time).toBe(1)
+  expect(store.shownResult).toBe(result)
+  const [verdict, failure, weak] = [store.verdict, store.failureText, store.weakPoints[0]!]
+  store.time = 0.5
+  await nextTick()
+  const shown = store.shownResult!
+  expect(view.fields).toBe(shown.fields)
+  expect(shown.maxDeformation).toBeCloseTo(result.maxDeformation / 2, 9)
+  expect(shown.maxVonMises).toBeCloseTo(result.maxVonMises / 2, 9)
+  expect(
+    differences(
+      shown.fields.displacement,
+      result.fields.displacement.map((value) => value / 2),
+    ),
+  ).toEqual([])
+  expect(store.weakPoints[0]!.safetyFactor).toBeGreaterThanOrEqual(2 * weak.safetyFactor * 0.9999)
+  expect([store.verdict, store.failureText]).toEqual([verdict, failure])
+  expect(store.result).toBe(result)
+  store.time = 1
+  await nextTick()
+  expect(view.fields).toBe(result.fields)
   app.unmount()
 }, 300_000)
 

@@ -581,6 +581,8 @@ pub struct NonlinearSolution {
     pub max_strain: f64,
     pub note: Option<String>,
     pub iterations: u32,
+    /// The reaction on each displacement at zero load after a linear unload.
+    pub permanent_reactions: Vec<Point>,
 }
 
 struct NonlinearAssembly {
@@ -1210,7 +1212,8 @@ pub fn solve_nonlinear_mixed(
 }
 
 /// `solve_nonlinear_mixed` with a dead load vector `external` added to the loads. `on_step` gets
-/// the load fraction, the displacement and the Newton iterations of each converged load step.
+/// the load fraction, the solution and the Newton iterations of each converged load step, also of
+/// the nonlinear unload steps.
 #[allow(clippy::too_many_arguments)]
 pub fn solve_nonlinear_external(
     nodes: &[Point],
@@ -1233,7 +1236,7 @@ pub fn solve_nonlinear_external(
     large_strain: bool,
     plasticity: bool,
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
-    on_step: &mut dyn FnMut(f64, &[f64], usize),
+    on_step: &mut dyn FnMut(f64, &NonlinearSolution, usize),
 ) -> Result<NonlinearSolution, String> {
     crate::par::block_on(solve_nonlinear_device(
         nodes,
@@ -1421,6 +1424,13 @@ impl NonlinearProblem<'_> {
         .await;
         match linear {
             Ok(linear) => {
+                loaded.permanent_reactions = loaded
+                    .contact
+                    .reactions
+                    .iter()
+                    .zip(&linear.reactions)
+                    .map(|(loaded, linear)| std::array::from_fn(|axis| loaded[axis] - linear[axis]))
+                    .collect();
                 loaded.permanent_displacement = Some(
                     loaded
                         .contact
@@ -1919,7 +1929,7 @@ impl NonlinearSolver<'_, '_> {
     async fn solve(
         &mut self,
         mut path: LoadPath,
-        on_step: &mut dyn FnMut(f64, &[f64], usize),
+        on_step: &mut dyn FnMut(f64, &NonlinearSolution, usize),
     ) -> Result<NonlinearSolution, String> {
         let problem = &self.problem;
         let linear_unload =
@@ -2000,10 +2010,11 @@ impl NonlinearSolver<'_, '_> {
         step: &LoadStep,
         solution: NonlinearSolution,
         iterations: usize,
-        on_step: &mut dyn FnMut(f64, &[f64], usize),
+        on_step: &mut dyn FnMut(f64, &NonlinearSolution, usize),
     ) -> Option<NonlinearSolution> {
         path.load_fraction = step.target;
         path.cuts = 0;
+        on_step(path.load_fraction, &solution, iterations);
         if path.permanent {
             if step.target == 0.0 {
                 let mut loaded = path
@@ -2025,11 +2036,6 @@ impl NonlinearSolver<'_, '_> {
             path.cached = Some(solution);
             return None;
         }
-        on_step(
-            path.load_fraction,
-            &solution.contact.displacement,
-            iterations,
-        );
         let remaining = 1.0 - path.load_fraction;
         let step_size = step.target - step.base;
         path.step_size = if self.problem.plasticity && remaining > 0.0 {
@@ -2240,6 +2246,7 @@ impl NonlinearSolver<'_, '_> {
                         max_strain: assembly.max_strain,
                         note: None,
                         iterations: self.outer_iterations,
+                        permanent_reactions: Vec::new(),
                     };
                     return Ok((solution, newton_iterations));
                 }
@@ -2460,7 +2467,7 @@ pub async fn solve_nonlinear_device(
     large_strain: bool,
     plasticity: bool,
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
-    on_step: &mut dyn FnMut(f64, &[f64], usize),
+    on_step: &mut dyn FnMut(f64, &NonlinearSolution, usize),
     tangent: TangentDevice,
 ) -> Result<NonlinearSolution, String> {
     let (supports, support_faces, support_face_ids) =

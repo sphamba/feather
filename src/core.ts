@@ -89,6 +89,18 @@ export interface SolutionData {
   warnings: string[]
   deformationGradients?: Float32Array
   coreDeformationGradients?: Float32Array
+  /** The load fraction, the maximum deformation, von Mises stress and plastic strain of each converged load step. */
+  historyScalars?: Float64Array
+  /** The surface displacement in mm of each step. */
+  historyDisplacement?: Float32Array
+  historyStress?: Float32Array
+  historyStressComponents?: Float32Array
+  historyCoreStressComponents?: Float32Array
+  historyPlasticStrain?: Float32Array
+  /** For each step and each core load: the mean displacement of its nodes and its force, 6 values. */
+  historyLoads?: Float64Array
+  /** The reaction on each displacement item of each step, 3 values per item. */
+  historyReactions?: Float64Array
   /** The GPU variants that ran, only for a solve with the GPU. */
   gpu?: GpuReport
 }

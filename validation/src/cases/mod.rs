@@ -340,7 +340,7 @@ pub fn solve_nonlinear(
         None => (&[][..], None),
     };
     let (mut stage, mut stage_iterations, mut pcg) = (String::new(), 0, 0);
-    let (mut newton, mut steps, mut curve) = (0, 0, Vec::new());
+    let (mut newton, mut steps, mut curve, mut peak) = (0, 0, Vec::new(), 0.0);
     let result = solve_nonlinear_external(
         &mesh.nodes,
         &mesh.tets,
@@ -377,10 +377,20 @@ pub fn solve_nonlinear(
             stage_iterations = stage_iterations.max(iteration);
             false
         },
-        &mut |fraction, displacement, iterations| {
+        &mut |fraction, solution, iterations| {
+            if fraction <= peak {
+                return;
+            }
+            peak = fraction;
             newton += iterations;
             steps += 1;
-            curve.push([vec![fraction * load], measure(displacement)].concat());
+            curve.push(
+                [
+                    vec![fraction * load],
+                    measure(&solution.contact.displacement),
+                ]
+                .concat(),
+            );
         },
     )?;
     Ok(Solution {

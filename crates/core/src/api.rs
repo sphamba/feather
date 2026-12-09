@@ -5,9 +5,9 @@ use wasm_bindgen::prelude::*;
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::contact::ContactSolution;
 use crate::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N, Layered};
-use crate::fem::loads::{Load, Target, target_polylines};
+use crate::fem::loads::{Load, Target, follower_pressure_vector, load_vector, target_polylines};
 use crate::fem::nonlinear::{NonlinearQuadratureState, NonlinearSolution, TangentDevice};
-use crate::fem::post::{Post, post_process_mixed, post_process_nonlinear};
+use crate::fem::post::{Post, post_process_mixed, post_process_nonlinear, von_mises};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
 use crate::fem::supports::{Contact, Displacement, Supports, SurfacePoint};
 use crate::fem::{solve_linear_contact, solve_linear_contact_mixed_async};
@@ -447,8 +447,69 @@ fn surface_vectors(values: &[f64], surface_nodes: &[u32]) -> Vec<f32> {
     surface
 }
 
+fn vector_sum(values: &[f64]) -> [f64; 3] {
+    values
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .fold([0.0; 3], |sum, value| {
+            std::array::from_fn(|axis| sum[axis] + value[axis])
+        })
+}
+
 fn to_f32<'a>(values: impl IntoIterator<Item = &'a f64>) -> Vec<f32> {
     values.into_iter().map(|&value| value as f32).collect()
+}
+
+/// The surface fields of the converged load steps, in order.
+#[derive(Default)]
+struct History {
+    /// The load fraction, the maximum deformation, von Mises stress and plastic strain.
+    scalars: Vec<f64>,
+    displacement: Vec<f32>,
+    stress: Vec<f32>,
+    stress_components: Vec<f32>,
+    core_stress_components: Vec<f32>,
+    plastic_strain: Vec<f32>,
+    /// The mean displacement of the nodes and the force of each load.
+    loads: Vec<f64>,
+    reactions: Vec<f64>,
+}
+
+impl History {
+    fn steps(&self) -> usize {
+        self.scalars.len() / 4
+    }
+
+    /// Keeps the steps up to the largest load fraction.
+    fn truncate_to_peak(&mut self, loads: usize, reactions: usize) {
+        if self.steps() == 0 {
+            return;
+        }
+        let fractions = self.scalars.iter().step_by(4).collect::<Vec<_>>();
+        let peak = 1 + fractions
+            .windows(2)
+            .take_while(|pair| pair[1] > pair[0])
+            .count();
+        let nodes = self.displacement.len() / 3 / self.steps();
+        let core = self.core_stress_components.len() / 6 / self.steps();
+        let plastic = self.plastic_strain.len() / self.steps();
+        self.scalars.truncate(4 * peak);
+        self.displacement.truncate(3 * nodes * peak);
+        self.stress.truncate(nodes * peak);
+        self.stress_components.truncate(6 * nodes * peak);
+        self.core_stress_components.truncate(6 * core * peak);
+        self.plastic_strain.truncate(plastic * peak);
+        self.loads.truncate(6 * loads * peak);
+        self.reactions.truncate(3 * reactions * peak);
+    }
+}
+
+/// The nodes of a load and its reference load vector sum.
+struct LoadNodes {
+    nodes: Vec<usize>,
+    force: [f64; 3],
+    pressure: bool,
 }
 
 enum CompletedSolve {
@@ -470,9 +531,128 @@ struct SolveInput<'a> {
     large_rotation: bool,
     large_strain: bool,
     plasticity: bool,
+    surface_nodes: Vec<u32>,
 }
 
 impl SolveInput<'_> {
+    fn load_nodes(&self) -> Vec<LoadNodes> {
+        self.loads
+            .iter()
+            .map(|load| {
+                let reference = load_vector(
+                    &self.nodes,
+                    &[],
+                    &self.fe.faces,
+                    &self.fe.face_ids,
+                    &self.fe.locks,
+                    Some(self.geometry),
+                    1.0,
+                    0.0,
+                    [0.0; 3],
+                    std::slice::from_ref(load),
+                );
+                let nodes = (0..self.nodes.len())
+                    .filter(|&node| reference[3 * node..3 * node + 3].iter().any(|&f| f != 0.0))
+                    .collect();
+                LoadNodes {
+                    nodes,
+                    force: vector_sum(&reference),
+                    pressure: matches!(load, Load::Pressure { .. }),
+                }
+            })
+            .collect()
+    }
+
+    /// Adds a step with its node fields `post` to `history`.
+    fn record(
+        &self,
+        history: &mut History,
+        load_nodes: &[LoadNodes],
+        load_fraction: f64,
+        displacement: &[f64],
+        reactions: &[mesh::Point],
+        post: &Post,
+    ) {
+        let surface = &self.surface_nodes;
+        let at = |values: &[f64]| to_f32(surface.iter().map(|&node| &values[node as usize]));
+        history.scalars.extend([
+            load_fraction,
+            post.max_deformation,
+            post.max_von_mises,
+            post.plastic_strain.iter().fold(0.0_f64, |a, &b| a.max(b)),
+        ]);
+        history
+            .displacement
+            .extend(surface_vectors(displacement, surface));
+        history.stress.extend(at(&post.stress));
+        for (target, components) in [
+            (&mut history.stress_components, &post.stress_components),
+            (
+                &mut history.core_stress_components,
+                &post.core_stress_components,
+            ),
+        ] {
+            if !components.is_empty() {
+                target.extend(to_f32(
+                    surface.iter().flat_map(|&node| &components[node as usize]),
+                ));
+            }
+        }
+        if !post.plastic_strain.is_empty() {
+            history.plastic_strain.extend(at(&post.plastic_strain));
+        }
+        let follower = self.large_rotation || self.large_strain;
+        let deformed = || -> Vec<mesh::Point> {
+            self.nodes
+                .iter()
+                .enumerate()
+                .map(|(node, point)| {
+                    std::array::from_fn(|axis| point[axis] + displacement[3 * node + axis])
+                })
+                .collect()
+        };
+        for (load, item) in self.loads.iter().zip(load_nodes) {
+            let count = item.nodes.len().max(1) as f64;
+            history.loads.extend((0..3).map(|axis| {
+                item.nodes
+                    .iter()
+                    .map(|&node| displacement[3 * node + axis])
+                    .sum::<f64>()
+                    / count
+            }));
+            let force = if item.pressure && follower {
+                vector_sum(&follower_pressure_vector(
+                    &deformed(),
+                    &self.fe.faces,
+                    &self.fe.face_ids,
+                    std::slice::from_ref(load),
+                    load_fraction,
+                ))
+            } else {
+                item.force.map(|value| load_fraction * value)
+            };
+            history.loads.extend(force);
+        }
+        history.reactions.extend(reactions.iter().flatten());
+    }
+
+    fn nonlinear_post(&self, solution: &NonlinearSolution) -> Post {
+        let fe = self.fe;
+        post_process_nonlinear(
+            &self.nodes,
+            &fe.tets,
+            &fe.prisms,
+            &fe.pyramids,
+            &fe.raw_tets,
+            &solution.contact.displacement,
+            self.linear_material(),
+            self.infill,
+            &solution.tet_quadrature,
+            &solution.prism_quadrature,
+            &solution.pyramid_quadrature,
+        )
+    }
+
     fn linear_material(&self) -> [f64; 4] {
         [
             self.material[0],
@@ -486,9 +666,11 @@ impl SolveInput<'_> {
         &self,
         progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
         tangent: TangentDevice,
+        history: &mut History,
     ) -> Result<CompletedSolve, String> {
         let fe = self.fe;
         if self.large_rotation || self.large_strain || self.plasticity {
+            let load_nodes = self.load_nodes();
             crate::fem::nonlinear::solve_nonlinear_device(
                 &self.nodes,
                 &fe.tets,
@@ -510,7 +692,18 @@ impl SolveInput<'_> {
                 self.large_strain,
                 self.plasticity,
                 progress,
-                &mut |_, _, _| {},
+                &mut |load_fraction, step, _| {
+                    let post = self.nonlinear_post(step);
+                    let contact = &step.contact;
+                    self.record(
+                        history,
+                        &load_nodes,
+                        load_fraction,
+                        &contact.displacement,
+                        &contact.reactions,
+                        &post,
+                    );
+                },
                 tangent,
             )
             .await
@@ -566,7 +759,12 @@ impl SolveInput<'_> {
 
     /// Computes the node fields of `solution`. `iterations` is the iteration count of a linear
     /// solve.
-    fn post_process(&self, solution: CompletedSolve, iterations: u32) -> SolveResult {
+    fn post_process(
+        &self,
+        solution: CompletedSolve,
+        iterations: u32,
+        history: &mut History,
+    ) -> SolveResult {
         let fe = self.fe;
         match solution {
             CompletedSolve::Linear(solution) => {
@@ -583,6 +781,14 @@ impl SolveInput<'_> {
                         self.infill,
                     )
                 });
+                self.record(
+                    history,
+                    &self.load_nodes(),
+                    1.0,
+                    &solution.displacement,
+                    &solution.reactions,
+                    &post,
+                );
                 SolveResult {
                     contact: *solution,
                     post,
@@ -595,12 +801,80 @@ impl SolveInput<'_> {
                 }
             }
             CompletedSolve::Nonlinear(solution) => {
+                let post = crate::par::phase("post", || self.nonlinear_post(&solution));
+                let reactions = self.supports.displacements.len();
+                match &solution.permanent_displacement {
+                    None => history.truncate_to_peak(self.loads.len(), reactions),
+                    Some(permanent)
+                        if history.scalars.iter().step_by(4).next_back() > Some(&0.0) =>
+                    {
+                        let linear = solution
+                            .contact
+                            .displacement
+                            .iter()
+                            .zip(permanent)
+                            .map(|(loaded, permanent)| loaded - permanent)
+                            .collect::<Vec<_>>();
+                        let elastic = post_process_mixed(
+                            &self.nodes,
+                            &fe.tets,
+                            &fe.prisms,
+                            &fe.pyramids,
+                            &fe.raw_tets,
+                            &linear,
+                            self.linear_material(),
+                            self.layered,
+                            self.infill,
+                        );
+                        let residual = |loaded: &[[f64; 6]], elastic: &[[f64; 6]]| {
+                            loaded
+                                .iter()
+                                .zip(elastic)
+                                .map(|(loaded, elastic)| {
+                                    std::array::from_fn(|index| loaded[index] - elastic[index])
+                                })
+                                .collect::<Vec<[f64; 6]>>()
+                        };
+                        let stress_components =
+                            residual(&post.stress_components, &elastic.stress_components);
+                        let stress = stress_components
+                            .iter()
+                            .map(|&components| von_mises(components))
+                            .collect::<Vec<_>>();
+                        let unloaded = Post {
+                            max_deformation: permanent
+                                .as_chunks::<3>()
+                                .0
+                                .iter()
+                                .map(|value| value.iter().map(|v| v * v).sum::<f64>().sqrt())
+                                .fold(0.0, f64::max),
+                            max_von_mises: stress.iter().copied().fold(0.0, f64::max),
+                            core_stress_components: residual(
+                                &post.core_stress_components,
+                                &elastic.core_stress_components,
+                            ),
+                            stress_components,
+                            stress,
+                            plastic_strain: post.plastic_strain.clone(),
+                            ..elastic
+                        };
+                        self.record(
+                            history,
+                            &self.load_nodes(),
+                            0.0,
+                            permanent,
+                            &solution.permanent_reactions,
+                            &unloaded,
+                        );
+                    }
+                    Some(_) => {}
+                }
                 let NonlinearSolution {
                     contact,
                     permanent_displacement,
                     tet_quadrature,
-                    prism_quadrature,
-                    pyramid_quadrature,
+                    prism_quadrature: _,
+                    pyramid_quadrature: _,
                     tet_history: _,
                     prism_history: _,
                     pyramid_history: _,
@@ -608,22 +882,8 @@ impl SolveInput<'_> {
                     max_strain,
                     note,
                     iterations,
+                    permanent_reactions: _,
                 } = *solution;
-                let post = crate::par::phase("post", || {
-                    post_process_nonlinear(
-                        &self.nodes,
-                        &fe.tets,
-                        &fe.prisms,
-                        &fe.pyramids,
-                        &fe.raw_tets,
-                        &contact.displacement,
-                        self.linear_material(),
-                        self.infill,
-                        &tet_quadrature,
-                        &prism_quadrature,
-                        &pyramid_quadrature,
-                    )
-                });
                 SolveResult {
                     contact,
                     post,
@@ -700,6 +960,7 @@ impl SolveResult {
                 .iter()
                 .fold(0.0_f64, |maximum, &value| maximum.max(value)),
             reactions: self.contact.reactions.iter().flatten().copied().collect(),
+            history: History::default(),
         }
     }
 }
@@ -1091,10 +1352,62 @@ pub struct Solution {
     volume_plastic_strain: Vec<f32>,
     max_plastic_strain: f64,
     reactions: Vec<f64>,
+    history: History,
 }
 
 #[wasm_bindgen]
 impl Solution {
+    /// The load fraction, the maximum deformation, von Mises stress and plastic strain of each
+    /// converged load step, 4 values per step. The steps go up to the load fraction of the result.
+    /// With plasticity, the unload steps to zero load follow.
+    #[wasm_bindgen(getter, js_name = historyScalars)]
+    pub fn history_scalars(&self) -> Vec<f64> {
+        self.history.scalars.clone()
+    }
+
+    /// The displacement at the surface nodes of each step.
+    #[wasm_bindgen(getter, js_name = historyDisplacement)]
+    pub fn history_displacement(&self) -> Vec<f32> {
+        self.history.displacement.clone()
+    }
+
+    /// The von Mises stress at the surface nodes of each step.
+    #[wasm_bindgen(getter, js_name = historyStress)]
+    pub fn history_stress(&self) -> Vec<f32> {
+        self.history.stress.clone()
+    }
+
+    /// The 6 stress components at the surface nodes of each step.
+    #[wasm_bindgen(getter, js_name = historyStressComponents)]
+    pub fn history_stress_components(&self) -> Vec<f32> {
+        self.history.stress_components.clone()
+    }
+
+    /// The 6 infill stress components at the surface nodes of each step. Empty without infill.
+    #[wasm_bindgen(getter, js_name = historyCoreStressComponents)]
+    pub fn history_core_stress_components(&self) -> Vec<f32> {
+        self.history.core_stress_components.clone()
+    }
+
+    /// The plastic strain at the surface nodes of each step. Empty without plasticity.
+    #[wasm_bindgen(getter, js_name = historyPlasticStrain)]
+    pub fn history_plastic_strain(&self) -> Vec<f32> {
+        self.history.plastic_strain.clone()
+    }
+
+    /// For each step and each load: the mean displacement of the load nodes and the applied force
+    /// in N, 6 values.
+    #[wasm_bindgen(getter, js_name = historyLoads)]
+    pub fn history_loads(&self) -> Vec<f64> {
+        self.history.loads.clone()
+    }
+
+    /// The reaction force in N on each displacement of each step, 3 values per item.
+    #[wasm_bindgen(getter, js_name = historyReactions)]
+    pub fn history_reactions(&self) -> Vec<f64> {
+        self.history.reactions.clone()
+    }
+
     /// The reaction force in N on each displacement, 3 values per item.
     #[wasm_bindgen(getter)]
     pub fn reactions(&self) -> Vec<f64> {
@@ -1913,6 +2226,10 @@ impl Part {
             })
         };
         let scaled_geometry = self.scaled_geometry(scale);
+        let surface_nodes = generated.map_or_else(
+            || VolumeMesh::from_mixed(fe, 0).surface_nodes,
+            |mesh| mesh.surface_nodes,
+        );
         let input = SolveInput {
             fe,
             nodes: fe
@@ -1930,8 +2247,10 @@ impl Part {
             large_rotation,
             large_strain,
             plasticity,
+            surface_nodes,
         };
-        let solution = match input.solve(&mut progress, tangent).await {
+        let mut history = History::default();
+        let solution = match input.solve(&mut progress, tangent, &mut history).await {
             Ok(solution) => solution,
             Err(error) => {
                 if let Some((previous, h_e, epsilon_e, last_solve)) = self.refine_backup.take() {
@@ -1944,7 +2263,7 @@ impl Part {
             }
         };
         self.refine_backup = None;
-        let result = input.post_process(solution, iterations);
+        let result = input.post_process(solution, iterations, &mut history);
         let open_faces = open_faces(&fe.face_ids, &result.contact.active, &input.supports);
         let unscaled = result
             .contact
@@ -1961,11 +2280,9 @@ impl Part {
         );
         self.h_e = Some(h_e);
         self.epsilon_e = Some(epsilon_e);
-        let surface_nodes = generated.map_or_else(
-            || VolumeMesh::from_mixed(fe, 0).surface_nodes,
-            |mesh| mesh.surface_nodes,
-        );
-        let solution = result.solution(surface_nodes.clone(), open_faces, fe.warnings.clone());
+        let mut solution =
+            result.solution(input.surface_nodes.clone(), open_faces, fe.warnings.clone());
+        solution.history = history;
         let ContactSolution {
             displacement,
             matrix,
@@ -1980,7 +2297,7 @@ impl Part {
             material: input.linear_material(),
             layered,
             scale,
-            surface_nodes,
+            surface_nodes: input.surface_nodes.clone(),
             large_rotation: large_rotation || large_strain,
             supports: input.supports.clone(),
         });
@@ -2619,6 +2936,109 @@ mod tests {
         assert_eq!(tetrahedron([0, 1, 2, 4], 0, vec![0, 1]), refused);
         assert_eq!(tetrahedron([0, 1, 2, 3], 1, vec![0, 1]), refused);
         assert_eq!(tetrahedron([0, 1, 2, 3], 0, vec![0, 1, 1]), refused);
+    }
+
+    #[test]
+    fn load_history_keeps_each_step_with_its_forces_and_reactions() {
+        let mut part = load_stl(include_bytes!("../tests/data/cube_ascii.stl")).unwrap();
+        let geometry = &part.geometry;
+        let top = geometry
+            .mesh
+            .triangles
+            .iter()
+            .zip(&geometry.triangle_face)
+            .find(|(triangle, _)| {
+                triangle
+                    .iter()
+                    .all(|&vertex| geometry.mesh.vertices[vertex as usize][2] > 0.5)
+            })
+            .map(|(_, &face)| face)
+            .unwrap();
+        let mut solve = |force: f64, large_rotation: bool, plasticity: bool| {
+            part.solve(
+                vec![2000.0, 0.3, 0.0, 30.0, 200.0],
+                vec![0.0; 3],
+                1.0,
+                vec![0],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                if force > 0.0 { vec![top] } else { vec![] },
+                if force > 0.0 { vec![0] } else { vec![] },
+                if force > 0.0 {
+                    vec![1.0, 0.0, 0.0, force]
+                } else {
+                    vec![]
+                },
+                None,
+                None,
+                None,
+                Some(large_rotation),
+                None,
+                Some(plasticity),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                (force == 0.0)
+                    .then(|| vec![1.0, top as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0]),
+            )
+            .unwrap()
+        };
+
+        let linear = solve(40.0, false, false);
+        let surface = linear.surface_nodes().len();
+        assert_eq!(linear.history_scalars()[0], 1.0);
+        assert_eq!(linear.history_scalars()[1], linear.max_deformation());
+        assert_eq!(linear.history_displacement(), linear.displacement());
+        assert_eq!(linear.history_stress(), linear.stress());
+        assert_eq!(linear.history_stress_components().len(), 6 * surface);
+        let [mean, force] = [0, 3].map(|start| linear.history_loads()[start..start + 3].to_vec());
+        assert!(mean[2] > 0.0, "{mean:?}");
+        assert!(
+            (force[2] - 40.0).abs() < 1e-9 && force[0].abs() < 1e-9,
+            "{force:?}"
+        );
+        assert!(linear.history_reactions().is_empty());
+
+        // The nonlinear unload holds the displacement nodes at zero, thus a force loads that case.
+        for (force, large_rotation) in [(0.0, false), (200.0, true)] {
+            let plastic = solve(force, large_rotation, true);
+            let scalars = plastic.history_scalars();
+            let fractions = scalars.iter().step_by(4).copied().collect::<Vec<_>>();
+            let steps = fractions.len();
+            let peak = fractions.iter().position(|&value| value == 1.0).unwrap();
+            assert!(peak > 0 && steps > peak + 1, "{fractions:?}");
+            assert!(fractions[..=peak].windows(2).all(|pair| pair[0] < pair[1]));
+            assert!(fractions[peak..].windows(2).all(|pair| pair[0] > pair[1]));
+            assert_eq!(fractions.last(), Some(&0.0));
+            assert!(scalars[4 * peak + 3] > 0.0);
+            let reactions = plastic.history_reactions();
+            assert_eq!(reactions.len(), plastic.reactions().len() * steps);
+            if force == 0.0 {
+                assert_eq!(reactions[3 * peak..3 * peak + 3], plastic.reactions());
+                assert!(reactions[2].abs() < reactions[3 * peak + 2].abs());
+            } else {
+                let loads = plastic.history_loads();
+                assert_eq!(loads.len(), 6 * steps);
+                assert!((loads[6 * peak + 5] - force).abs() < 0.05 * force);
+                assert!(loads[6 * (steps - 1) + 5].abs() < 1e-9);
+            }
+            let displacement = plastic.history_displacement();
+            assert_eq!(displacement.len(), 3 * surface * steps);
+            assert_eq!(
+                displacement[3 * surface * peak..][..3 * surface],
+                plastic.displacement()
+            );
+            let permanent = plastic.permanent_displacement().unwrap();
+            let last = &displacement[displacement.len() - permanent.len()..];
+            for (step, permanent) in last.iter().zip(&permanent) {
+                assert!((step - permanent).abs() < 1e-6, "{step} {permanent}");
+            }
+        }
     }
 
     #[test]

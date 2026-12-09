@@ -115,6 +115,8 @@ export const useProjectStore = defineStore('project', () => {
   const results = useResults(partState, print)
   const {
     result,
+    time,
+    shownResult,
     buckling,
     bucklingMode,
     modal,
@@ -350,6 +352,8 @@ export const useProjectStore = defineStore('project', () => {
     gpuCase,
     setGpu,
     result,
+    time,
+    shownResult,
     buckling,
     bucklingMode,
     modal,

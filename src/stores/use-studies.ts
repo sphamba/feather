@@ -353,6 +353,10 @@ export function useStudies(
           maxStrain: result.value.maxStrain,
           maxPlasticStrain: result.value.maxPlasticStrain,
           openFaces: result.value.openFaces,
+          history: result.value.history && {
+            scalars: result.value.history.scalars,
+            items: result.value.history.items,
+          },
         },
         buckling: buckling.value && { factors: buckling.value.factors },
         modal: modal.value && { frequencies: modal.value.frequencies },

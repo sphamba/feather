@@ -1,4 +1,5 @@
 import type { GeneratedMesh } from '@/core'
+import type { LoadHistory } from './history'
 import { INFILL_EXPONENT, infillStrength } from './material'
 
 export interface ResultFields {
@@ -50,6 +51,7 @@ export interface Result {
   volumePlasticStrain?: Float32Array
   deformationGradients?: Float32Array
   coreDeformationGradients?: Float32Array
+  history?: LoadHistory
   fields: ResultFields
 }
 
