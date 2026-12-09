@@ -1245,7 +1245,7 @@ fn asset(name: &str) -> &'static [u8] {
     }
 }
 
-// Run: CARGO_TARGET_DIR=/home/phamba/repos/feather/target-mr cargo test --release --test simplify exhaustive_diagnostics -- --ignored --nocapture
+// Run: cargo test -p feather-core --release --test simplify exhaustive_diagnostics -- --ignored --nocapture
 #[test]
 #[ignore = "release diagnostics include large meshes"]
 fn exhaustive_diagnostics() {
