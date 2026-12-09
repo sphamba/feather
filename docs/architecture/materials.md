@@ -1,6 +1,6 @@
 # Materials
 
-The material model gives the stiffness and the strength of a printed part from the filament values and the print settings. The values are in `MaterialValues` and `FILAMENTS` in `src/stores/project.ts`. The sources of the preset values are in [reference/materials](../reference/materials/README.md).
+The material model gives the stiffness and the strength of a printed part from the filament values and the print settings. The values are in `MaterialValues` and `FILAMENTS` in `src/stores/material.ts`. The sources of the preset values are in [reference/materials](../reference/materials/README.md).
 
 ## Walls and infill
 

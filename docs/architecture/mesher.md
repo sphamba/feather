@@ -4,7 +4,7 @@ The mesher makes the volume mesh for the solve. The entry point is `Part::mesh` 
 
 ## Pipeline
 
-The mesher works bottom-up: it divides the feature edges (1D), remeshes the faces (2D), then fills the volume with a Delaunay tetrahedralization (3D). The stages are the progress stages of `MESH_STAGES` in `src/stores/project.ts`.
+The mesher works bottom-up: it divides the feature edges (1D), remeshes the faces (2D), then fills the volume with a Delaunay tetrahedralization (3D). The stages are the progress stages of `MESH_STAGES` in `src/stores/use-mesh.ts`.
 
 | Stage              | Code                                              | Reason                                                                                                                 |
 | ------------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |

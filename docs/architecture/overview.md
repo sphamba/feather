@@ -11,13 +11,13 @@ FEAther checks a 3D-printed part in the browser. The user gives an STL file, the
 
 ## Conventions
 
-| Item       | Rule                                                                                                                                                                             |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Core units | mm, N, MPa, tonne (consistent units). The UI units are in [units](../reference/units.md).                                                                                        |
-| Frame      | Right-handed. In the usage frame, +Z points up and gravity points to -Z.                                                                                                         |
-| Print      | The store keeps the print orientation as a rotation (`printRotation`). The print direction is the plate up axis in the part frame (`printDirection` in `src/stores/project.ts`). |
-| Precision  | `f64` for all computations in the core. The worker sends `f32` arrays to the viewer.                                                                                             |
-| State      | One shared project state in the Pinia store `src/stores/project.ts`. Each step reads and writes this state.                                                                      |
+| Item       | Rule                                                                                                                                                                               |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core units | mm, N, MPa, tonne (consistent units). The UI units are in [units](../reference/units.md).                                                                                          |
+| Frame      | Right-handed. In the usage frame, +Z points up and gravity points to -Z.                                                                                                           |
+| Print      | The store keeps the print orientation as a rotation (`printRotation`). The print direction is the plate up axis in the part frame (`printDirection` in `src/stores/use-print.ts`). |
+| Precision  | `f64` for all computations in the core. The worker sends `f32` arrays to the viewer.                                                                                               |
+| State      | One shared project state in the Pinia store `src/stores/project.ts`. Each step reads and writes this state.                                                                        |
 
 ## Parts of the system
 
@@ -27,7 +27,7 @@ FEAther checks a 3D-printed part in the browser. The user gives an STL file, the
 | Volume mesh                 | `crates/core/src/mesh/`                                            | [mesher](mesher.md)       |
 | Elements, solves            | `crates/core/src/fem/`, `crates/core/src/solver/`                  | [solver](solver.md)       |
 | Material model              | `crates/core/src/fem/elastic.rs`, `material.rs`                    | [materials](materials.md) |
-| Derived results, export     | `src/stores/project.ts`, `src/vtu.ts`                              | [results](results.md)     |
+| Derived results, export     | `src/stores/safety.ts`, `src/vtu.ts`                               | [results](results.md)     |
 | 3D view                     | `src/viewer/`                                                      | [viewer](viewer.md)       |
 | Steps, store, studies       | `src/components/`, `src/stores/`, `src/storage.ts`, `src/study.ts` | [app](app.md)             |
 | Worker, threads, WASM, PWA  | `src/core*.ts`, `src/parallel.ts`, `src/sw.js`                     | [platform](platform.md)   |

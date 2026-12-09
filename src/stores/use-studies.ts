@@ -1,0 +1,545 @@
+import { computed, markRaw, ref, toRaw, watch, type ComputedRef, type Ref } from 'vue'
+import type { createCore } from '@/core'
+import { askConfirm } from '@/dialog'
+import { download } from '@/files'
+import { bounds } from '@/mesh'
+import {
+  listStudies,
+  loadLegacyStudy,
+  loadStudy,
+  openStudyId,
+  removeStudy,
+  saveStudy,
+  setOpenStudyId,
+  type StudyRecord,
+  type StudySummary,
+} from '@/storage'
+import { FORMAT_VERSION, readStudy, restoreResult, writeStudy, type OpenedStudy } from '@/study'
+import { autoDeformationScale } from '@/viewer/result'
+import { UNITS } from '@/viewer/symbols'
+import { fmt, plural } from './format'
+import { FILAMENTS, storedMaterial } from './material'
+import type { useMesh } from './use-mesh'
+import type { useGeometry, usePart } from './use-part'
+import type { usePrint } from './use-print'
+import type { useResults } from './use-results'
+import type { useSolve } from './use-solve'
+import type { useSupports } from './use-supports'
+
+// crypto.randomUUID exists only in secure contexts (HTTPS or localhost), not on a LAN address over HTTP.
+const newId = () =>
+  Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
+    n.toString(16).padStart(8, '0'),
+  ).join('')
+
+type Deps = ReturnType<typeof usePart> &
+  ReturnType<typeof useGeometry> &
+  ReturnType<typeof usePrint> &
+  ReturnType<typeof useSupports> &
+  ReturnType<typeof useMesh> &
+  ReturnType<typeof useResults> &
+  ReturnType<typeof useSolve> & {
+    step: Ref<number>
+    canGo: (i: number) => boolean
+    totalLoad: ComputedRef<[number, number, number]>
+  }
+
+/** The study list of the browser, the .fea files and the autosave of the open study. */
+export function useStudies(
+  core: ReturnType<typeof createCore>,
+  {
+    step,
+    canGo,
+    totalLoad,
+    part,
+    error,
+    geometryEdited,
+    smallFacesT,
+    simplifying,
+    simplifyError,
+    unit,
+    rotation,
+    cancelGeometryEdit,
+    filament,
+    layered,
+    active,
+    custom,
+    printRotation,
+    printFace,
+    infill,
+    walls,
+    lineWidth,
+    followCurvature,
+    supports,
+    loads,
+    points,
+    selection,
+    openId,
+    pick,
+    selfWeight,
+    supportChecks,
+    restoreNextId,
+    volumeMesh,
+    meshing,
+    clearVolumeMesh,
+    result,
+    buckling,
+    study,
+    outdated,
+    field,
+    slice,
+    scale,
+    withSafety,
+    largeRotation,
+    largeStrain,
+    plasticity,
+    bucklingEnabled,
+    solve,
+    bucklingCheck,
+    clearResultAndStudy,
+  }: Deps,
+) {
+  const { loadStl, restoreMesh } = core
+  const studies = ref<StudyRecord[]>([])
+  const studiesLoading = ref(true)
+  const studyId = ref<string | null>(null)
+  let importId = 0
+  let importing = false
+  const reading = ref(0)
+  const loading = computed(() => reading.value > 0)
+  const defaultSetup = JSON.stringify(setup())
+
+  const studySummary = computed<StudySummary>(() => {
+    const solved = outdated.value ? null : result.value
+    const blocked = supportChecks.value.findIndex((check) => !check.ok)
+    const mode =
+      solved?.weakestCause === 'infill'
+        ? 'infill fails'
+        : solved?.weakestCause === 'layers'
+          ? 'layers separate'
+          : 'material yields'
+    const failed = !!solved && solved.minSafetyFactor < 1
+    return {
+      meta: `${filament.value} · ${infill.value === 100 ? '' : `${walls.value} walls, `}${infill.value} % infill`,
+      supports: plural(supports.value.length, 'support'),
+      loads:
+        loads.value.length || selfWeight.value
+          ? `${fmt(Math.hypot(...totalLoad.value))} N`
+          : 'No load',
+      cause:
+        blocked === 0
+          ? 'Add a support to solve'
+          : blocked === 1
+            ? 'Add a load to solve'
+            : blocked > 1
+              ? supportChecks.value[blocked]!.text.replace(/\.$/, '')
+              : !solved
+                ? ''
+                : failed
+                  ? `The ${mode}`
+                  : `${mode[0]!.toUpperCase()}${mode.slice(1)} first`,
+      failed,
+      safety: solved?.minSafetyFactor ?? null,
+    }
+  })
+
+  /** Opens a part or a study file. With `id`, it opens that study of the list, else it makes a new study. */
+  async function importBytes(name: string, bytes: Uint8Array, opened?: OpenedStudy, id?: string) {
+    if (saveTimer !== undefined) await writeNow()
+    clearResultAndStudy()
+    studyId.value = null
+    const request = ++importId
+    importing = true
+    openId.value = null
+    const retainedBytes = bytes.slice()
+    cancelGeometryEdit()
+    try {
+      const mesh = await loadStl(bytes, opened?.part)
+      if (request !== importId) return
+      const [lo, hi] = bounds(mesh.positions)
+      const size = hi.map((h, i) => h - lo[i]!)
+      part.value = {
+        name,
+        triangles: mesh.indices.length / 3,
+        size,
+        mesh: markRaw(mesh),
+        bytes: markRaw(retainedBytes),
+      }
+      clearVolumeMesh()
+      selection.value = { type: 'face', ids: [] }
+      openId.value = null
+      pick.value = null
+      simplifyError.value = ''
+      error.value = ''
+      field.value = 'stress'
+      slice.on = false
+      step.value = 0
+      applySetup(opened?.json ?? JSON.parse(defaultSetup))
+      if (opened) await applyStudy(opened, request)
+      if (request !== importId) return
+      studyId.value = id ?? newId()
+      setOpenStudyId(studyId.value)
+    } catch (e) {
+      if (request === importId && !(e instanceof Error && e.name === 'AbortError')) {
+        error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
+        part.value = null
+      }
+    } finally {
+      if (request === importId) {
+        importing = false
+        autosave(true)
+        touched = !id
+      }
+    }
+  }
+  async function importFile(file: File) {
+    reading.value++
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      if (!/\.fea$/i.test(file.name)) return await importBytes(file.name, bytes)
+      let opened: OpenedStudy
+      try {
+        opened = await readStudy(bytes, UNITS)
+      } catch (e) {
+        error.value = `This file cannot be read: ${e instanceof Error ? e.message : e}.`
+        return
+      }
+      await importBytes(opened.json.part.name, opened.stl, opened)
+    } finally {
+      reading.value--
+    }
+  }
+
+  function applySetup(json: ReturnType<typeof setup>) {
+    unit.value = json.part.unit
+    geometryEdited.value = json.part.simplify.enabled
+    smallFacesT.value = json.part.simplify.t
+    rotation.value = json.orientation.rotation
+    printRotation.value = json.orientation.printRotation
+    printFace.value = json.orientation.printFace
+    const values = storedMaterial(json.material.preset, json.material.values)
+    const preset = FILAMENTS.find((item) => item.id === json.material.preset)
+    const transverse = preset
+      ? { Ez: preset.Ez, nuZ: preset.nuZ, Gxz: preset.Gxz }
+      : { Ez: values.E, nuZ: values.nu, Gxz: values.E / (2 * (1 + values.nu)) }
+    Object.assign(custom, transverse, values)
+    filament.value = json.material.preset
+    Object.assign(active, transverse, values)
+    layered.value = json.material.layered ?? false
+    infill.value = json.print.infill
+    walls.value = json.print.walls
+    lineWidth.value = json.print.lineWidth
+    followCurvature.value = json.print.followCurvature
+    points.value = json.points
+    supports.value = json.supports
+    loads.value = json.loads
+    selfWeight.value = json.solve.selfWeight
+    largeRotation.value = json.solve.largeRotation
+    largeStrain.value = json.solve.largeStrain
+    plasticity.value = json.solve.plasticity
+    bucklingEnabled.value = json.solve.buckling
+    restoreNextId()
+    scale.value = 5
+  }
+
+  async function applyStudy(opened: OpenedStudy, id: number) {
+    const { json } = opened
+    study.value = json.convergence
+    if (opened.mesh) {
+      const mesh = markRaw(await restoreMesh(opened.mesh))
+      if (id !== importId) return
+      if (json.mesh?.current) volumeMesh.value = mesh
+      if (json.results) {
+        const restored = restoreResult(opened, mesh)
+        result.value = withSafety(restored.result)
+        buckling.value = restored.buckling && markRaw(restored.buckling)
+        scale.value = autoDeformationScale(
+          restored.result.mesh.positions,
+          restored.result.fields.displacement,
+        )
+      }
+    }
+    const reached = result.value
+      ? 4
+      : volumeMesh.value
+        ? 3
+        : supports.value.length + loads.value.length + points.value.length
+          ? 2
+          : 0
+    step.value = [4, 3, 2].find((i) => i <= reached && canGo(i)) ?? reached
+  }
+
+  /** The study settings that a new part starts with, and that a study file holds. */
+  function setup() {
+    return {
+      part: { unit: unit.value, simplify: { enabled: geometryEdited.value, t: smallFacesT.value } },
+      orientation: {
+        rotation: rotation.value,
+        printRotation: printRotation.value,
+        printFace: printFace.value,
+      },
+      material: { preset: filament.value, values: { ...active }, layered: layered.value },
+      print: {
+        infill: infill.value,
+        walls: walls.value,
+        lineWidth: lineWidth.value,
+        followCurvature: followCurvature.value,
+      },
+      points: points.value,
+      supports: supports.value,
+      loads: loads.value,
+      solve: {
+        selfWeight: selfWeight.value,
+        largeRotation: largeRotation.value,
+        largeStrain: largeStrain.value,
+        plasticity: plasticity.value,
+        buckling: bucklingEnabled.value,
+      },
+    }
+  }
+
+  async function exportStudy() {
+    if (!part.value) return null
+    const mesh = result.value?.mesh ?? volumeMesh.value
+    return writeStudy({
+      json: {
+        formatVersion: FORMAT_VERSION,
+        ...setup(),
+        part: { name: part.value.name, ...setup().part },
+        mesh: mesh && {
+          passes: mesh.passes,
+          warnings: mesh.warnings,
+          wallVolume: mesh.wallVolume,
+          coreVolume: mesh.coreVolume,
+          current: volumeMesh.value === mesh,
+        },
+        results: result.value && {
+          minSafetyFactor: result.value.minSafetyFactor,
+          minSafetyFactorAt: result.value.minSafetyFactorAt,
+          weakestCause: result.value.weakestCause,
+          maxDeformation: result.value.maxDeformation,
+          maxDeformationAt: result.value.maxDeformationAt,
+          maxDeformationNode: result.value.maxDeformationNode,
+          maxVonMises: result.value.maxVonMises,
+          maxVonMisesAt: result.value.maxVonMisesAt,
+          loadFraction: result.value.loadFraction,
+          note: result.value.note,
+          warnings: result.value.warnings,
+          maxStrain: result.value.maxStrain,
+          maxPlasticStrain: result.value.maxPlasticStrain,
+          openFaces: result.value.openFaces,
+        },
+        buckling: buckling.value && { factors: buckling.value.factors },
+        convergence: study.value,
+      },
+      stl: part.value.bytes,
+      part: part.value.mesh,
+      scale: UNITS[unit.value],
+      mesh,
+      result: result.value,
+      buckling: buckling.value,
+    })
+  }
+
+  /**
+   * Moves the record of the first storage version into the list, reads the list and opens the last
+   * open study, then starts the autosave. A record that cannot be opened stays in the browser.
+   */
+  async function restoreStudy() {
+    try {
+      const legacy = await loadLegacyStudy()
+      if (legacy) {
+        const opened = await readStudy(legacy, UNITS)
+        await importBytes(opened.json.part.name, opened.stl, opened)
+        if (error.value) throw new Error(error.value)
+        await save(true)
+      }
+      studies.value = await listStudies()
+      const id = openStudyId()
+      if (!part.value && id && studies.value.some((record) => record.id === id)) await openStudy(id)
+      if (error.value) throw new Error(error.value)
+    } catch (e) {
+      console.error('The saved study cannot be opened', e)
+      error.value = ''
+      part.value = null
+    } finally {
+      autosaving = true
+      studiesLoading.value = false
+    }
+  }
+
+  /** Opens a study of the list. A study that cannot be opened stays in the browser. */
+  async function openStudy(id: string) {
+    if (id === studyId.value && part.value) return
+    reading.value++
+    try {
+      const bytes = await loadStudy(id)
+      if (!bytes) throw new Error('the study file is missing')
+      const opened = await readStudy(bytes, UNITS)
+      await importBytes(opened.json.part.name, opened.stl, opened, id)
+    } catch (e) {
+      error.value = `This study cannot be opened: ${e instanceof Error ? e.message : e}.`
+    } finally {
+      reading.value--
+    }
+  }
+
+  function closeStudy() {
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    clearResultAndStudy()
+    part.value = null
+    studyId.value = null
+    setOpenStudyId(null)
+  }
+
+  /** Deletes a study from the browser. The delete of the open study closes it. */
+  async function deleteStudy(id: string) {
+    if (id === studyId.value) closeStudy()
+    await removeStudy(id)
+    studies.value = studies.value.filter((record) => record.id !== id)
+  }
+
+  /** The bytes of a study file in the list, with the last changes of the open study. */
+  async function studyFile(id: string) {
+    if (id === studyId.value && saveTimer !== undefined) await writeNow()
+    return loadStudy(id)
+  }
+
+  async function duplicateStudy(id: string) {
+    const record = studies.value.find((item) => item.id === id)
+    const bytes = await studyFile(id)
+    if (!record || !bytes) return
+    const copy = {
+      ...toRaw(record),
+      id: newId(),
+      name: `${record.name} copy`,
+      date: Date.now(),
+    }
+    await saveStudy(copy, bytes)
+    studies.value = [copy, ...studies.value]
+  }
+
+  async function renameStudy(id: string, name: string) {
+    const record = studies.value.find((item) => item.id === id)
+    if (!record || !name.trim() || name.trim() === record.name) return
+    const renamed = { ...toRaw(record), name: name.trim() }
+    await saveStudy(renamed)
+    studies.value = studies.value.map((item) => (item.id === id ? renamed : item))
+  }
+
+  let capture = () => ''
+  /** Sets the function that returns the thumbnail image of the open study. */
+  function setThumbnailCapture(take: () => string) {
+    capture = take
+  }
+
+  /** Writes the open study to its record. `legacy` also deletes the record of the first storage version. */
+  async function save(legacy = false) {
+    const id = studyId.value
+    if (!id || !part.value) return
+    const thumbnail = capture()
+    const summary = studySummary.value
+    const changed = touched
+    touched = false
+    const bytes = await exportStudy()
+    const previous = studies.value.find((record) => record.id === id)
+    if (!bytes || !part.value || id !== studyId.value) return
+    const record: StudyRecord = {
+      id,
+      name: previous?.name ?? part.value.name.replace(/\.stl$/i, ''),
+      date: changed || !previous ? Date.now() : previous.date,
+      thumbnail: thumbnail || previous?.thumbnail || '',
+      summary,
+    }
+    await saveStudy(record, bytes, legacy)
+    studies.value = [record, ...studies.value.filter((item) => item.id !== id)]
+  }
+
+  let autosaving = false
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+  let saveNow = false
+  let saveFailed = false
+  let touched = false
+  const busy = computed(
+    () => meshing.value || solve.running || bucklingCheck.running || simplifying.value,
+  )
+  async function writeNow() {
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    saveNow = false
+    if (busy.value || importing) return
+    try {
+      await save()
+      saveFailed = false
+    } catch (e) {
+      if (saveFailed) return
+      saveFailed = true
+      console.error('The study cannot be saved', e)
+      const name = part.value?.name ?? ''
+      void askConfirm({
+        title: 'The study is not saved',
+        text: 'The browser cannot save the study, for example because it has no more space. The browser keeps the last saved version. To keep the changes, download the .fea file.',
+        confirm: 'Download .fea',
+        cancel: 'Close',
+      }).then(async (answer) => {
+        const bytes = answer && (await exportStudy())
+        if (bytes) download(name, bytes as Uint8Array<ArrayBuffer>, 'application/zip', 'fea')
+      })
+    }
+  }
+  /** Saves the open study 1 s after the last change, or at once. */
+  function autosave(now = false) {
+    if (!autosaving || (saveNow && !now)) return
+    touched = true
+    saveNow = now
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(writeNow, now ? 0 : 1000)
+  }
+  watch(
+    [
+      unit,
+      geometryEdited,
+      smallFacesT,
+      rotation,
+      printRotation,
+      printFace,
+      filament,
+      active,
+      layered,
+      infill,
+      walls,
+      lineWidth,
+      followCurvature,
+      points,
+      supports,
+      loads,
+      selfWeight,
+      largeRotation,
+      largeStrain,
+      plasticity,
+      bucklingEnabled,
+      study,
+    ],
+    () => autosave(),
+    { deep: true },
+  )
+  watch(busy, (running) => running || autosave(true))
+
+  return {
+    studies,
+    studiesLoading,
+    studyId,
+    loading,
+    importBytes,
+    importFile,
+    exportStudy,
+    restoreStudy,
+    openStudy,
+    deleteStudy,
+    studyFile,
+    duplicateStudy,
+    renameStudy,
+    setThumbnailCapture,
+  }
+}

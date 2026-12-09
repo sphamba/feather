@@ -4,7 +4,7 @@ The core returns the displacement and the 6 stress components at each node. The 
 
 ## Safety factor
 
-`updateSafety` in `src/stores/project.ts` gives a failure index at each node, from the stress, the print direction and the three strengths (refer to [materials](materials.md)). The material index uses the von Mises stress over `strengthXY`. The layer index uses the normal and shear stress on the layer plane. Core nodes use the infill strengths. The safety factor is `1 / max FI`. The node with the largest index gives the cause text. `findWeakPoints` gives the other weak points, with a minimum spacing. Refer to [0008](../design/0008-safety.md) section 2.
+`updateSafety` in `src/stores/safety.ts` gives a failure index at each node, from the stress, the print direction and the three strengths (refer to [materials](materials.md)). The material index uses the von Mises stress over `strengthXY`. The layer index uses the normal and shear stress on the layer plane. Core nodes use the infill strengths. The safety factor is `1 / max FI`. The node with the largest index gives the cause text. `findWeakPoints` gives the other weak points, with a minimum spacing. Refer to [0008](../design/0008-safety.md) section 2.
 
 The safety factor is a linear check. It does not tell how a crack grows.
 

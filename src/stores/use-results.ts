@@ -1,0 +1,208 @@
+import { computed, markRaw, reactive, ref, watch } from 'vue'
+import type { BucklingData } from '@/core'
+import { askConfirm } from '@/dialog'
+import { usageBounds } from '@/orientation'
+import type { ResultField } from '@/viewer/result'
+import { fmt } from './format'
+import {
+  failureMode,
+  findWeakPoints,
+  safetyVerdict,
+  updateSafety,
+  type Result,
+  type StressResult,
+} from './safety'
+import type { usePart } from './use-part'
+import type { usePrint } from './use-print'
+
+export type SliceAxis = 'x' | 'y' | 'z'
+
+export interface StudyEntry {
+  elements: number
+  nodes: number
+  stress: number
+  safetyFactor: number
+  at: [number, number, number]
+  moved?: boolean
+}
+
+/** The result, its safety, its view settings, the buckling modes and the convergence study. */
+export function useResults(
+  { part, rotation }: ReturnType<typeof usePart>,
+  {
+    active,
+    infill,
+    layered,
+    printDirection,
+    strengthXY,
+    strengthZ,
+    shearZ,
+  }: ReturnType<typeof usePrint>,
+) {
+  const result = ref<Result | null>(null)
+  const buckling = ref<BucklingData | null>(null)
+  const bucklingMode = ref<number | null>(null)
+  watch(
+    buckling,
+    (value) => {
+      const selected = bucklingMode.value
+      if (
+        value?.modes.length &&
+        selected !== null &&
+        Number.isFinite(value.factors[selected]) &&
+        value.factors[selected]! > 0
+      )
+        return
+      const index = value?.modes.length
+        ? value.factors.findIndex((factor) => Number.isFinite(factor) && factor > 0)
+        : -1
+      bucklingMode.value = index < 0 ? null : index
+    },
+    { immediate: true, flush: 'sync' },
+  )
+  const study = ref<StudyEntry[]>([])
+  const studyStarted = computed(() => study.value.length >= 2)
+  const outdated = ref(false)
+  const field = ref<ResultField>('stress')
+  const bands = ref(0)
+  const weakPointCount = ref(1)
+  const weakPointSpacing = computed(() =>
+    part.value ? Math.hypot(...part.value.size) * 0.1 : Infinity,
+  )
+  const weakPoints = computed(() =>
+    result.value ? findWeakPoints(result.value, weakPointCount.value, weakPointSpacing.value) : [],
+  )
+  const scale = ref(5)
+  const slice = reactive({ on: false, axis: 'x' as SliceAxis, offset: 0, flip: false })
+  const resultBounds = (value: Result | null) =>
+    value?.mesh ? usageBounds(value.mesh.positions, rotation.value) : null
+  const sliceRange = computed<[number, number] | null>(() => {
+    const box = resultBounds(result.value)
+    if (!box) return null
+    const axis = 'xyz'.indexOf(slice.axis)
+    return [box[0][axis]!, box[1][axis]!]
+  })
+  const verdict = computed(() => (result.value ? safetyVerdict(result.value.minSafetyFactor) : ''))
+  const failureText = computed(() => {
+    if (!result.value) return ''
+    const lambda = buckling.value?.factors[0]
+    if (lambda !== undefined && lambda > 0 && lambda < result.value.minSafetyFactor)
+      return `. At ${fmt(lambda)}× the load, the part buckles first.`
+    const mode = `the ${failureMode(
+      result.value.weakestCause,
+      result.value.detail[result.value.minSafetyFactorNode]!,
+    )}`
+    return result.value.minSafetyFactor < 1
+      ? `: ${mode}.`
+      : `. At ${fmt(result.value.minSafetyFactor)}× the load, ${mode} first.`
+  })
+
+  /** The result with the failure indices of the current material, print direction and infill. */
+  const withSafety = (value: StressResult) =>
+    markRaw(
+      updateSafety(
+        value,
+        printDirection.value,
+        active.strengthXY,
+        active.strengthZ,
+        active.shearZ,
+        infill.value / 100,
+        active.infillExponent,
+      ),
+    )
+
+  function studyEntry(solved: Result, previous?: StudyEntry): StudyEntry {
+    const moved =
+      previous !== undefined &&
+      Math.hypot(...solved.minSafetyFactorAt.map((value, axis) => value - previous.at[axis]!)) >
+        weakPointSpacing.value
+    return {
+      elements: solved.mesh.tetCount + solved.mesh.prismCount + solved.mesh.pyramidCount,
+      nodes: solved.mesh.nodeCount,
+      stress: solved.minSafetyStress,
+      safetyFactor: solved.minSafetyFactor,
+      at: solved.minSafetyFactorAt,
+      moved,
+    }
+  }
+
+  function confirmStudyDelete() {
+    return askConfirm({
+      title: 'Delete convergence study',
+      text: `This change deletes the convergence study (${study.value.length} meshes).`,
+      confirm: 'Delete study',
+      danger: true,
+    })
+  }
+
+  watch(
+    result,
+    (value, previous) => {
+      if (
+        field.value === 'plasticStrain' &&
+        !(value && value.maxPlasticStrain > 0 && value.fields.plasticStrain)
+      )
+        field.value = 'stress'
+      const box = resultBounds(value)
+      if (!box) return
+      const oldBox = resultBounds(previous)
+      const sameBox =
+        oldBox &&
+        box.every((side, axis) => side.every((bound, end) => bound === oldBox[axis]![end]))
+      if (sameBox) return
+      Object.assign(slice, {
+        on: false,
+        axis: 'x',
+        offset: (box[0][0] + box[1][0]) / 2,
+        flip: false,
+      })
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
+    () => slice.axis,
+    () => {
+      const range = sliceRange.value
+      if (range) slice.offset = (range[0] + range[1]) / 2
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
+    printDirection,
+    () => {
+      if (layered.value && result.value) outdated.value = true
+    },
+    { flush: 'sync' },
+  )
+
+  watch(
+    [printDirection, strengthXY, strengthZ, shearZ, infill, () => active.infillExponent],
+    () => {
+      if (result.value) result.value = withSafety(result.value)
+    },
+    { flush: 'sync' },
+  )
+
+  return {
+    result,
+    buckling,
+    bucklingMode,
+    study,
+    studyStarted,
+    outdated,
+    field,
+    bands,
+    weakPointCount,
+    weakPoints,
+    scale,
+    slice,
+    sliceRange,
+    verdict,
+    failureText,
+    withSafety,
+    studyEntry,
+    confirmStudyDelete,
+  }
+}

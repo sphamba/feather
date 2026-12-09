@@ -1,0 +1,129 @@
+import type { PartMesh, SolveInput } from '@/core'
+import { usageToPart, type Rotation } from '@/orientation'
+import { surfaceNormal } from '@/viewer/load-region'
+import { loadResultant, UNITS } from '@/viewer/symbols'
+import type { MaterialValues } from './material'
+import type { Load, Support, SupportKind, SupportTarget } from './supports'
+import type { Unit } from './use-part'
+
+export function makeSolveInput(
+  supports: Support[],
+  loads: Load[],
+  rotation: Rotation,
+  unit: Unit,
+  values: MaterialValues,
+  printDirection: number[] | null,
+  selfWeight: boolean,
+  wallThickness: number,
+  infill: number,
+  largeRotation: boolean,
+  largeStrain: boolean,
+  plasticity: boolean,
+  baseVertices = Infinity,
+  points: number[] = [],
+  mesh: PartMesh | null = null,
+): SolveInput {
+  const isPoint = (type: SupportTarget['type'], id: number) =>
+    type === 'vertex' && id >= baseVertices
+  const rawPointAt = (id: number) =>
+    points.slice((id - baseVertices) * 3, (id - baseVertices) * 3 + 3)
+  const pointAt = (id: number) => rawPointAt(id).map((v) => v * UNITS[unit])
+  const supportsOf = (kind: SupportKind, type: SupportTarget['type']) =>
+    supports.filter((support) => support.kind === kind && support.target.type === type)
+  const supportIds = (kind: SupportKind, type: SupportTarget['type']) =>
+    supportsOf(kind, type).flatMap((support) => support.target.ids)
+  const radiusOf = (support: Support) => (support.radius ?? 0) * UNITS[unit]
+  const surfacePoints = (kind: SupportKind) =>
+    new Float64Array(
+      supportsOf(kind, 'vertex').flatMap((support) =>
+        support.target.ids.flatMap((id) => [
+          ...pointAt(id),
+          ...(mesh ? surfaceNormal(mesh, rawPointAt(id)) : [0, 0, 1]),
+          radiusOf(support),
+        ]),
+      ),
+    )
+  const fixedRadii = [
+    ...supportsOf('fixed', 'edge').flatMap((s) => s.target.ids.map(() => radiusOf(s))),
+    ...[false, true].flatMap((points) =>
+      supportsOf('fixed', 'vertex').flatMap((s) =>
+        s.target.ids.filter((id) => isPoint('vertex', id) === points).map(() => radiusOf(s)),
+      ),
+    ),
+  ]
+  const loadIds: number[] = []
+  const loadOffsets: number[] = []
+  const loadValues: number[] = []
+  const pushLoad = (ids: number[], values: number[]) => {
+    loadOffsets.push(loadIds.length)
+    loadIds.push(...ids)
+    loadValues.push(...values)
+  }
+  for (const load of loads) {
+    const { type, ids } = load.target
+    if (load.kind === 'pressure') {
+      const pressure =
+        load.value * (load.unit === 'kPa' ? 0.001 : 1) * (load.sense === 'push' ? -1 : 1)
+      pushLoad(ids, [0, pressure, 0, 0])
+      continue
+    }
+    const resultant = loadResultant(load, null, rotation, unit)
+    if (type === 'face') {
+      pushLoad(ids, [1, ...resultant])
+      continue
+    }
+    const radius = (load.radius ?? 0) * UNITS[unit]
+    const share = (count: number) => resultant.map((value) => (value * count) / ids.length)
+    const own = ids.filter((id) => !isPoint(type, id))
+    if (own.length) pushLoad(own, [type === 'edge' ? 2 : 3, ...share(own.length), radius])
+    for (const id of ids.filter((id) => isPoint(type, id)))
+      pushLoad([], [4, ...share(1), radius, ...pointAt(id)])
+  }
+  const fixedVertices = supportIds('fixed', 'vertex')
+  return {
+    material: new Float64Array([
+      values.E,
+      values.nu,
+      values.density * 1e-12,
+      values.yield,
+      values.hardening,
+      values.infillExponent,
+      values.infillModulusExponent,
+    ]),
+    gravity: new Float64Array(selfWeight ? usageToPart([0, 0, -9810], rotation) : [0, 0, 0]),
+    scale: UNITS[unit],
+    fixedFaces: new Uint32Array(supportIds('fixed', 'face')),
+    fixedEdges: new Uint32Array(supportIds('fixed', 'edge')),
+    fixedVertices: new Uint32Array(fixedVertices.filter((id) => !isPoint('vertex', id))),
+    fixedPoints: new Float64Array(
+      fixedVertices.filter((id) => isPoint('vertex', id)).flatMap(pointAt),
+    ),
+    restsOnFaces: new Uint32Array(supportIds('rests', 'face')),
+    liftFaces: new Uint32Array(supportIds('lift', 'face')),
+    fixedRadii: new Float64Array(fixedRadii.some((radius) => radius > 0) ? fixedRadii : []),
+    restPoints: surfacePoints('rests'),
+    liftPoints: surfacePoints('lift'),
+    contacts: new Uint32Array(
+      supports
+        .filter((support) => support.kind === 'contact')
+        .flatMap(({ target, bFaces = [] }) => [
+          ['face', 'edge', 'vertex'].indexOf(target.type),
+          target.ids.length,
+          ...target.ids,
+          bFaces.length,
+          ...bFaces,
+        ]),
+    ),
+    loadIds: new Uint32Array(loadIds),
+    loadOffsets: new Uint32Array(loadOffsets),
+    loadValues: new Float64Array(loadValues),
+    wallThickness,
+    infill,
+    largeRotation: largeRotation || largeStrain,
+    largeStrain,
+    plasticity,
+    ...(printDirection && {
+      layered: new Float64Array([values.Ez, values.nuZ, values.Gxz, ...printDirection]),
+    }),
+  }
+}

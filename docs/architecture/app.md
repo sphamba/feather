@@ -4,17 +4,19 @@ The app is a Vue 3 single-page app with one Pinia store. The entry is `src/main.
 
 ## Code structure
 
-| Path                                                              | Role                                                                                                           |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `src/stores/project.ts`                                           | The project store: the state of the open study, the step rules, the requests to the core, the derived results. |
-| `src/components/steps/`                                           | One component for each step. Refer to [reference/ui](../reference/ui/layout.md).                               |
-| `src/components/`                                                 | The shared layout (timeline, step section, actions), the 3D view, the pick dialog, the start page, the charts. |
-| `src/viewer/`                                                     | The WebGL viewer. Refer to [viewer](viewer.md).                                                                |
-| `src/core.ts`, `src/core.worker.ts`                               | The worker requests. Refer to [platform](platform.md).                                                         |
-| `src/study.ts`                                                    | The `.fea` file: write, check and open.                                                                        |
-| `src/storage.ts`                                                  | The studies in the browser (IndexedDB and local storage).                                                      |
-| `src/dialog.ts`, `AppDialog.vue`                                  | `askConfirm` and the app dialog. The app uses no native dialog.                                                |
-| `src/vtu.ts`, `src/mesh.ts`, `src/orientation.ts`, `src/rigid.ts` | Pure helpers for the export, the part mesh, the rotations and the rigid-motion check.                          |
+| Path                                                                                | Role                                                                                                           |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `src/stores/project.ts`                                                             | The project store: the step rules. It joins the `use-*.ts` composables and exports the store helpers.          |
+| `src/stores/use-*.ts`                                                               | The store state of each concern: part, print, supports and loads, mesh, solve, results, studies.               |
+| `src/stores/format.ts`, `material.ts`, `safety.ts`, `supports.ts`, `solve-input.ts` | Pure store helpers: number text, filaments, safety factor, support checks, solve input.                        |
+| `src/components/steps/`                                                             | One component for each step. Refer to [reference/ui](../reference/ui/layout.md).                               |
+| `src/components/`                                                                   | The shared layout (timeline, step section, actions), the 3D view, the pick dialog, the start page, the charts. |
+| `src/viewer/`                                                                       | The WebGL viewer. Refer to [viewer](viewer.md).                                                                |
+| `src/core.ts`, `src/core.worker.ts`                                                 | The worker requests. Refer to [platform](platform.md).                                                         |
+| `src/study.ts`                                                                      | The `.fea` file: write, check and open.                                                                        |
+| `src/storage.ts`                                                                    | The studies in the browser (IndexedDB and local storage).                                                      |
+| `src/dialog.ts`, `AppDialog.vue`                                                    | `askConfirm` and the app dialog. The app uses no native dialog.                                                |
+| `src/vtu.ts`, `src/mesh.ts`, `src/orientation.ts`, `src/rigid.ts`                   | Pure helpers for the export, the part mesh, the rotations and the rigid-motion check.                          |
 
 ## Steps
 
