@@ -94,6 +94,8 @@ type Response = {
   solution?: SolutionData
   buckling?: BucklingData
   error?: string
+  /** The core panicked, so the worker must not be used again. */
+  restart?: boolean
   progress?: Progress
   gpu?: string
 }
@@ -163,6 +165,13 @@ export function createCore() {
     }
   }
 
+  function discard(w: Worker, error: Error) {
+    if (worker === w) worker = undefined
+    if (loadedWorker === w) loadedWorker = undefined
+    w.terminate()
+    rejectPending(error, w)
+  }
+
   function start() {
     const w = new Worker(new URL('./core.worker.ts', import.meta.url), {
       type: 'module',
@@ -175,14 +184,11 @@ export function createCore() {
         return
       }
       pending.delete(data.id)
+      if (data.restart) discard(w, new Error(data.error))
       if (data.error) p?.reject(new Error(data.error))
       else p?.resolve(data)
     })
-    w.addEventListener('error', (e) => {
-      if (worker === w) worker = undefined
-      if (loadedWorker === w) loadedWorker = undefined
-      rejectPending(new Error(e.message || 'The core did not start'), w)
-    })
+    w.addEventListener('error', (e) => discard(w, new Error(e.message || 'The core did not start')))
     return w
   }
 

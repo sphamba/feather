@@ -4,7 +4,17 @@ The geometry stage turns the STL bytes into a `Part` with faces, edges and verti
 
 ## Import
 
-`crates/core/src/stl.rs` reads binary and ASCII STL. It closes small gaps (`fuse_gaps`) and orients the triangles (`orient`). The core keeps the coordinates in the units of the file. The app divides each length that the user gives in mm by `UNITS[unit]` before it sends it to the core or the viewer. Reason: the ids and the mesh do not change when the user changes the units. Refer to [0026](../design/0026-part-units.md).
+`crates/core/src/stl.rs` reads binary and ASCII STL. `load` repairs the triangles, so that the mesher gets a closed solid:
+
+1. It removes the triangles with a NaN or infinite coordinate.
+2. It joins the points nearer than 10⁻⁹ times the bounding-box diagonal (`merge`), then the points on open edges nearer than 10⁻⁶ times the diagonal (`weld`). It removes the triangles with no area.
+3. It removes repeated triangles (`dedup`). Of two copies with opposite directions, it removes both: they are an inner wall between two shells that touch.
+4. It orients the triangles (`orient`). An edge with three or more faces stops the load.
+5. It closes each hole with a perimeter up to 1/10 of the diagonal (`close_holes`). A larger hole stops the load.
+6. It checks that each directed edge occurs one time and that the volume is positive.
+7. It counts the shells inside other shells and the triangles that intersect other triangles (`check_shells`). These only give notes.
+
+The notes go to `Part::repairs`, and the Part step shows them below the file name. Each failure stops the load with a message that tells the user to repair the STL file in the CAD tool, so the mesher never starts on a part that is not closed. Then `load_stl` closes small gaps (`fuse_gaps`). The core keeps the coordinates in the units of the file. The app divides each length that the user gives in mm by `UNITS[unit]` before it sends it to the core or the viewer. Reason: the ids and the mesh do not change when the user changes the units. Refer to [0026](../design/0026-part-units.md).
 
 ## Faces, edges and vertices
 

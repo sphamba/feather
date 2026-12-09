@@ -17,6 +17,7 @@ const generated = {
 } as GeneratedMesh
 
 class FakeWorker {
+  static panic?: string
   messages: Message[] = []
   listeners: ((event: { data: unknown }) => void)[] = []
   constructor() {
@@ -27,15 +28,18 @@ class FakeWorker {
   }
   postMessage(message: Message) {
     this.messages.push(message)
-    const reply = {
-      load: { mesh: {} },
-      deleteFaces: { mesh: {} },
-      restoreGeometry: { mesh: {} },
-      mesh: { volumeMesh: generated },
-      restoreMesh: { volumeMesh: generated },
-      solve: { solution: {} },
-      initGpu: { gpu: 'test adapter' },
-    }[message.type]
+    const reply =
+      FakeWorker.panic === message.type
+        ? { error: 'The core stopped (test)', restart: true }
+        : {
+            load: { mesh: {} },
+            deleteFaces: { mesh: {} },
+            restoreGeometry: { mesh: {} },
+            mesh: { volumeMesh: generated },
+            restoreMesh: { volumeMesh: generated },
+            solve: { solution: {} },
+            initGpu: { gpu: 'test adapter' },
+          }[message.type]
     queueMicrotask(() =>
       this.listeners.forEach((listener) => listener({ data: { id: message.id, ...reply } })),
     )
@@ -113,4 +117,19 @@ it('opens the GPU once in each worker', async () => {
   await solveInNewWorker()
   await initGpu()
   expect(gpuOpenings()).toBe(1)
+})
+
+it('starts a new worker after a panic and loads the part in it again', async () => {
+  await loadStl(new Uint8Array([1]))
+  const crashed = workers[workers.length - 1]!
+  const terminate = vi.spyOn(crashed, 'terminate')
+  FakeWorker.panic = 'mesh'
+  await expect(meshPart()).rejects.toThrow('The core stopped (test)')
+  FakeWorker.panic = undefined
+  expect(terminate).toHaveBeenCalledOnce()
+
+  await meshPart()
+  const restarted = workers[workers.length - 1]!
+  expect(restarted).not.toBe(crashed)
+  expect(restarted.messages.map(({ type }) => type)).toEqual(['load', 'mesh'])
 })

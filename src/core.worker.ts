@@ -247,6 +247,12 @@ async function handle(request: Request) {
       throw error
     }
   } catch (error) {
+    if (typeof error === 'string') return { error, restart: true }
+    if (error instanceof WebAssembly.RuntimeError)
+      return {
+        error: `The core stopped because of an internal error (${error.message})`,
+        restart: true,
+      }
     return { error: error instanceof Error ? error.message : String(error) }
   }
 }

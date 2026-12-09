@@ -25,6 +25,9 @@ const online = useOnline()
         <input type="file" accept=".stl,.fea" class="sr-only" @change="pickFile(p, $event)" />
       </label>
     </div>
+    <p v-if="p.part?.mesh.repairs?.length" class="help" role="status" aria-label="STL repairs">
+      {{ p.part.mesh.repairs.join(' ') }}
+    </p>
     <p v-if="p.error" class="error" role="alert">{{ p.error }}</p>
     <button v-if="!p.part && online" class="btn ghost small start" @click="openExample(p)">
       Try an example

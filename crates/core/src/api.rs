@@ -16,10 +16,22 @@ use crate::geometry::{Edge, Face, Geometry, RenderMesh, Vertex, edge_triangles, 
 use crate::mesh::layer::{LayerMesh, layered_mesh};
 use crate::mesh::tet10::{Tet10Mesh, tet10};
 use crate::mesh::{self, Lock};
-use crate::stl::{Mesh, parse};
+use crate::stl::Mesh;
 
 #[cfg(all(feature = "threads", target_arch = "wasm32"))]
 pub use wasm_bindgen_rayon::init_thread_pool;
+
+/// Throws a panic as a JS string, so that the caller can show it and start a new core.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(start)]
+pub fn start() {
+    std::panic::set_hook(Box::new(|info| {
+        wasm_bindgen::throw_val(JsValue::from_str(&format!(
+            "The core stopped because of an internal error ({})",
+            info.to_string().replace('\n', " ")
+        )))
+    }));
+}
 
 #[wasm_bindgen]
 extern "C" {
@@ -636,6 +648,8 @@ pub struct Part {
     last_solve: Option<LastSolve>,
     /// Repairs made at load.
     warnings: Vec<String>,
+    /// Notes about the STL repairs made at load, see `stl::load`.
+    repairs: Vec<String>,
     /// `mesh::Params::h_global`.
     mesh_size: f64,
 }
@@ -1191,6 +1205,7 @@ impl Part {
             refine_backup: None,
             last_solve: None,
             warnings: Vec::new(),
+            repairs: Vec::new(),
             mesh_size: 0.0,
         }
     }
@@ -1198,9 +1213,10 @@ impl Part {
 
 #[wasm_bindgen]
 pub fn load_stl(bytes: &[u8]) -> Result<Part, JsError> {
-    let mut mesh = parse(bytes)?;
+    let (mut mesh, repairs) = crate::stl::load(bytes)?;
     let fused = crate::stl::fuse_gaps(&mut mesh);
     let mut part = Part::from_geometry(Geometry::from_mesh(mesh));
+    part.repairs = repairs;
     part.warnings.extend(fused.map(|(gap, [x, y, z])| {
         format!("The part had a gap of {gap:.4} near ({x:.3}, {y:.3}, {z:.3}). This gap is narrower than the smallest element size, so the mesh joins the two sides. Make the gap wider in the CAD model if the two sides must stay apart.")
     }));
@@ -1210,6 +1226,11 @@ pub fn load_stl(bytes: &[u8]) -> Result<Part, JsError> {
 // Ceiling: each getter copies the array into JS. Upgrade: a zero-copy view or a transfer from the Web Worker.
 #[wasm_bindgen]
 impl Part {
+    #[wasm_bindgen(getter)]
+    pub fn repairs(&self) -> Vec<String> {
+        self.repairs.clone()
+    }
+
     /// The size of each face, see `geometry::simplify::face_sizes`.
     #[wasm_bindgen(js_name = faceSizes)]
     pub fn face_sizes(&self) -> Vec<f64> {
@@ -1281,6 +1302,9 @@ impl Part {
             faces[face as usize].triangles.push(triangle as u32);
         }
         let adjacent = edge_triangles(&mesh.triangles);
+        if adjacent.values().any(|t| t.len() != 2) {
+            return Err(invalid());
+        }
         let edges = edge_offsets
             .iter()
             .enumerate()
@@ -2054,6 +2078,7 @@ mod tests {
             refine_backup: None,
             last_solve: None,
             warnings: Vec::new(),
+            repairs: Vec::new(),
             mesh_size: 0.0,
         };
 
@@ -2168,6 +2193,7 @@ mod tests {
                 refine_backup: None,
                 last_solve: None,
                 warnings: Vec::new(),
+                repairs: Vec::new(),
                 mesh_size: 0.0,
             };
             let solution = part

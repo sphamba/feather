@@ -49,7 +49,7 @@ it('opens the example study', async () => {
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes)
 })
 
-function setPart() {
+function setPart(repairs?: string[]) {
   const p = useProjectStore()
   p.part = {
     name: 'part.stl',
@@ -58,6 +58,7 @@ function setPart() {
     mesh: {
       positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 1]),
       vertexPositions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 1]),
+      repairs,
     },
   } as typeof p.part
   return p
@@ -179,4 +180,17 @@ it('hides the example when the browser is offline', async () => {
   window.dispatchEvent(new Event('offline'))
   await nextTick()
   expect(host.querySelector('.start')).toBeNull()
+})
+
+it('lists the STL repairs below the part file', async () => {
+  const host = mount()
+  setPart()
+  await nextTick()
+  expect(host.querySelector('[aria-label="STL repairs"]')).toBeNull()
+
+  setPart(['Removed 12 triangles with no area.', 'Closed 2 holes.'])
+  await nextTick()
+  expect(host.querySelector('[aria-label="STL repairs"]')!.textContent!.trim()).toBe(
+    'Removed 12 triangles with no area. Closed 2 holes.',
+  )
 })
