@@ -3,10 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use wasm_bindgen::prelude::*;
 
 use crate::fem::assembly::BsrMatrix;
+use crate::fem::contact::ContactSolution;
 use crate::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N, Layered};
 use crate::fem::loads::{Load, Target, target_polylines};
-use crate::fem::nonlinear::TangentDevice;
-use crate::fem::post::{post_process_mixed, post_process_nonlinear};
+use crate::fem::nonlinear::{NonlinearQuadratureState, NonlinearSolution, TangentDevice};
+use crate::fem::post::{Post, post_process_mixed, post_process_nonlinear};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
 use crate::fem::supports::{Contact, Supports, SurfacePoint};
 use crate::fem::{solve_linear_contact, solve_linear_contact_mixed_async};
@@ -202,6 +203,412 @@ fn solve_layered(
     };
     layered.check(young, poisson)?;
     Ok(Some(layered))
+}
+
+/// Reads the loads. The ids of load `i` start at `load_offsets[i]`. The values of each load start
+/// with its kind.
+fn solve_loads(
+    load_ids: &[u32],
+    load_offsets: &[u32],
+    load_values: &[f64],
+) -> Result<Vec<Load>, JsError> {
+    if load_offsets.first().is_some_and(|&offset| offset != 0)
+        || load_offsets
+            .windows(2)
+            .any(|offsets| offsets[0] > offsets[1])
+        || load_offsets
+            .last()
+            .is_some_and(|&offset| offset as usize > load_ids.len())
+    {
+        return Err(JsError::new("Invalid load target offsets."));
+    }
+    let mut value_offset = 0;
+    let loads = load_offsets
+        .iter()
+        .enumerate()
+        .map(|(index, &offset)| {
+            let start = offset as usize;
+            let end = load_offsets
+                .get(index + 1)
+                .map_or(load_ids.len(), |&end| end as usize);
+            let kind = *load_values
+                .get(value_offset)
+                .ok_or_else(|| JsError::new("Invalid load array lengths."))?;
+            let width = match kind {
+                0.0 | 1.0 => 4,
+                2.0 | 3.0 => 5,
+                4.0 => 8,
+                _ => return Err(JsError::new("Load kind must be 0, 1, 2, 3 or 4.")),
+            };
+            let values = load_values
+                .get(value_offset..value_offset + width)
+                .ok_or_else(|| JsError::new("Invalid load array lengths."))?;
+            value_offset += width;
+            let ids = load_ids[start..end].to_vec();
+            let force = [values[1], values[2], values[3]];
+            match kind {
+                0.0 => Ok(Load::Pressure {
+                    faces: ids,
+                    p: values[1],
+                }),
+                1.0 => Ok(Load::Force {
+                    faces: ids,
+                    f: force,
+                }),
+                _ => {
+                    let radius = values[4];
+                    if !radius.is_finite() || radius <= 0.0 {
+                        return Err(JsError::new("The load radius must be positive."));
+                    }
+                    if kind == 2.0 {
+                        Ok(Load::EdgeForce {
+                            edges: ids,
+                            f: force,
+                            radius,
+                        })
+                    } else if kind == 4.0 {
+                        Ok(Load::PointForce {
+                            point: [values[5], values[6], values[7]],
+                            f: force,
+                            radius,
+                        })
+                    } else {
+                        Ok(Load::VertexForce {
+                            vertices: ids,
+                            f: force,
+                            radius,
+                        })
+                    }
+                }
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if value_offset != load_values.len() {
+        return Err(JsError::new("Invalid load array lengths."));
+    }
+    Ok(loads)
+}
+
+/// Reads the support points from `[x, y, z, nx, ny, nz, radius]` blocks.
+fn solve_surface_points(values: Option<Vec<f64>>) -> Result<Vec<SurfacePoint>, JsError> {
+    let values = values.unwrap_or_default();
+    let (points, rest) = values.as_chunks::<7>();
+    if !rest.is_empty()
+        || values.iter().any(|value| !value.is_finite())
+        || points
+            .iter()
+            .any(|point| point[6] < 0.0 || point[3..6].iter().all(|&value| value == 0.0))
+    {
+        return Err(JsError::new("Invalid support points."));
+    }
+    Ok(points
+        .iter()
+        .map(|&[x, y, z, nx, ny, nz, radius]| SurfacePoint {
+            point: [x, y, z],
+            normal: [nx, ny, nz],
+            radius,
+        })
+        .collect())
+}
+
+/// The lift faces that lost all contact and the contact faces that touch.
+fn open_faces(face_ids: &[u32], active: &[bool], supports: &Supports) -> Vec<u32> {
+    supports
+        .lift_faces
+        .iter()
+        .copied()
+        .filter(|id| {
+            let mut states = face_ids
+                .iter()
+                .zip(active)
+                .filter(|(face_id, _)| *face_id == id)
+                .map(|(_, active)| active);
+            states.next().is_some_and(|active| !active) && states.all(|active| !active)
+        })
+        .chain(
+            face_ids
+                .iter()
+                .zip(active)
+                .filter(|&(id, &active)| {
+                    active
+                        && supports.contacts.iter().any(|contact| {
+                            contact.faces.contains(id) || contact.b_faces.contains(id)
+                        })
+                })
+                .map(|(&id, _)| id)
+                .collect::<BTreeSet<_>>(),
+        )
+        .collect()
+}
+
+/// The 3 values of each surface node in `values`.
+fn surface_vectors(values: &[f64], surface_nodes: &[u32]) -> Vec<f32> {
+    let mut surface = Vec::with_capacity(3 * surface_nodes.len());
+    for &node in surface_nodes {
+        let node = node as usize;
+        surface.extend(
+            values[3 * node..3 * node + 3]
+                .iter()
+                .map(|&value| value as f32),
+        );
+    }
+    surface
+}
+
+fn to_f32<'a>(values: impl IntoIterator<Item = &'a f64>) -> Vec<f32> {
+    values.into_iter().map(|&value| value as f32).collect()
+}
+
+enum CompletedSolve {
+    Linear(Box<ContactSolution>),
+    Nonlinear(Box<NonlinearSolution>),
+}
+
+/// The scaled inputs of one solve.
+struct SolveInput<'a> {
+    fe: &'a MixedMesh,
+    nodes: Vec<mesh::Point>,
+    geometry: &'a Geometry,
+    infill: f64,
+    material: [f64; 7],
+    layered: Option<Layered>,
+    gravity: [f64; 3],
+    supports: Supports,
+    loads: Vec<Load>,
+    large_rotation: bool,
+    large_strain: bool,
+    plasticity: bool,
+}
+
+impl SolveInput<'_> {
+    fn linear_material(&self) -> [f64; 4] {
+        [
+            self.material[0],
+            self.material[1],
+            self.material[2],
+            self.material[6],
+        ]
+    }
+
+    async fn solve(
+        &self,
+        progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
+        tangent: TangentDevice,
+    ) -> Result<CompletedSolve, String> {
+        let fe = self.fe;
+        if self.large_rotation || self.large_strain || self.plasticity {
+            crate::fem::nonlinear::solve_nonlinear_device(
+                &self.nodes,
+                &fe.tets,
+                &fe.prisms,
+                &fe.pyramids,
+                &fe.raw_tets,
+                &fe.faces,
+                &fe.face_ids,
+                &fe.locks,
+                Some(self.geometry),
+                self.infill,
+                self.material,
+                self.layered,
+                self.gravity,
+                &self.supports,
+                &self.loads,
+                &[],
+                self.large_rotation,
+                self.large_strain,
+                self.plasticity,
+                progress,
+                &mut |_, _, _| {},
+                tangent,
+            )
+            .await
+            .map(|result| CompletedSolve::Nonlinear(Box::new(result)))
+        } else if !fe.prisms.is_empty() || !fe.pyramids.is_empty() || self.infill < 1.0 {
+            #[cfg(feature = "gpu")]
+            crate::gpu::fall_back(Some("cpu"), None, None);
+            solve_linear_contact_mixed_async(
+                &self.nodes,
+                &fe.tets,
+                &fe.prisms,
+                &fe.pyramids,
+                &fe.faces,
+                &fe.face_ids,
+                &fe.locks,
+                Some(self.geometry),
+                &fe.raw_tets,
+                self.infill,
+                self.linear_material(),
+                self.layered,
+                self.gravity,
+                &self.supports,
+                &self.loads,
+                &mut |stage, iteration, residual, p| {
+                    progress(stage, iteration, residual, p);
+                },
+                crate::solver::pmg::gpu_solver(),
+            )
+            .await
+            .map(|result| CompletedSolve::Linear(Box::new(result)))
+        } else {
+            #[cfg(feature = "gpu")]
+            crate::gpu::fall_back(Some("cpu"), Some("cpu"), None);
+            solve_linear_contact(
+                &self.nodes,
+                &fe.tets,
+                &fe.faces,
+                &fe.face_ids,
+                &fe.locks,
+                Some(self.geometry),
+                [self.material[0], self.material[1], self.material[2]],
+                self.layered,
+                self.gravity,
+                &self.supports,
+                &self.loads,
+                &mut |stage, iteration, residual, p| {
+                    progress(stage, iteration, residual, p);
+                },
+            )
+            .map(|result| CompletedSolve::Linear(Box::new(result)))
+        }
+    }
+
+    /// Computes the node fields of `solution`. `iterations` is the iteration count of a linear
+    /// solve.
+    fn post_process(&self, solution: CompletedSolve, iterations: u32) -> SolveResult {
+        let fe = self.fe;
+        match solution {
+            CompletedSolve::Linear(solution) => {
+                let post = crate::par::phase("post", || {
+                    post_process_mixed(
+                        &self.nodes,
+                        &fe.tets,
+                        &fe.prisms,
+                        &fe.pyramids,
+                        &fe.raw_tets,
+                        &solution.displacement,
+                        self.linear_material(),
+                        self.layered,
+                        self.infill,
+                    )
+                });
+                SolveResult {
+                    contact: *solution,
+                    post,
+                    load_fraction: 1.0,
+                    max_strain: 0.0,
+                    note: None,
+                    tet_quadrature: None,
+                    permanent_displacement: None,
+                    iterations,
+                }
+            }
+            CompletedSolve::Nonlinear(solution) => {
+                let NonlinearSolution {
+                    contact,
+                    permanent_displacement,
+                    tet_quadrature,
+                    prism_quadrature,
+                    pyramid_quadrature,
+                    tet_history: _,
+                    prism_history: _,
+                    pyramid_history: _,
+                    load_fraction,
+                    max_strain,
+                    note,
+                    iterations,
+                } = *solution;
+                let post = crate::par::phase("post", || {
+                    post_process_nonlinear(
+                        &self.nodes,
+                        &fe.tets,
+                        &fe.prisms,
+                        &fe.pyramids,
+                        &fe.raw_tets,
+                        &contact.displacement,
+                        self.linear_material(),
+                        self.infill,
+                        &tet_quadrature,
+                        &prism_quadrature,
+                        &pyramid_quadrature,
+                    )
+                });
+                SolveResult {
+                    contact,
+                    post,
+                    load_fraction,
+                    max_strain,
+                    note,
+                    tet_quadrature: Some(tet_quadrature),
+                    permanent_displacement,
+                    iterations,
+                }
+            }
+        }
+    }
+}
+
+/// A solve result with its node fields.
+struct SolveResult {
+    contact: ContactSolution,
+    post: Post,
+    load_fraction: f64,
+    max_strain: f64,
+    note: Option<String>,
+    tet_quadrature: Option<Vec<[NonlinearQuadratureState; 4]>>,
+    permanent_displacement: Option<Vec<f64>>,
+    iterations: u32,
+}
+
+impl SolveResult {
+    /// The fields at `surface_nodes` and in the volume.
+    fn solution(
+        &self,
+        surface_nodes: Vec<u32>,
+        open_faces: Vec<u32>,
+        warnings: Vec<String>,
+    ) -> Solution {
+        let post = &self.post;
+        let surface =
+            |values: &[f64]| to_f32(surface_nodes.iter().map(|&node| &values[node as usize]));
+        let deformation = surface(&post.deformation);
+        let stress = surface(&post.stress);
+        let plastic_strain = surface(&post.plastic_strain);
+        Solution {
+            displacement: surface_vectors(&self.contact.displacement, &surface_nodes),
+            permanent_displacement: self
+                .permanent_displacement
+                .as_ref()
+                .map(|displacement| surface_vectors(displacement, &surface_nodes)),
+            volume_permanent_displacement: self.permanent_displacement.as_ref().map(to_f32),
+            volume_displacement: to_f32(&self.contact.displacement),
+            deformation,
+            stress,
+            stress_components: to_f32(post.stress_components.iter().flatten()),
+            core_stress_components: to_f32(post.core_stress_components.iter().flatten()),
+            node_regions: post.regions.iter().map(|&region| region as u8).collect(),
+            surface_nodes,
+            max_deformation: post.max_deformation,
+            max_deformation_at: post.max_deformation_at.to_vec(),
+            max_von_mises: post.max_von_mises,
+            max_von_mises_at: post.max_von_mises_at.to_vec(),
+            iterations: self.iterations,
+            open_faces,
+            load_fraction: self.load_fraction,
+            max_strain: self.max_strain,
+            note: self.note.clone(),
+            warnings,
+            deformation_gradients: to_f32(post.deformation_gradients.iter().flatten().flatten()),
+            core_deformation_gradients: to_f32(
+                post.core_deformation_gradients.iter().flatten().flatten(),
+            ),
+            plastic_strain,
+            volume_plastic_strain: to_f32(&post.plastic_strain),
+            max_plastic_strain: post
+                .plastic_strain
+                .iter()
+                .fold(0.0_f64, |maximum, &value| maximum.max(value)),
+        }
+    }
 }
 
 struct LastSolve {
@@ -1295,80 +1702,7 @@ impl Part {
         if !scale.is_finite() || scale <= 0.0 {
             return Err(JsError::new("The unit scale must be positive."));
         }
-        if load_offsets.first().is_some_and(|&offset| offset != 0)
-            || load_offsets
-                .windows(2)
-                .any(|offsets| offsets[0] > offsets[1])
-            || load_offsets
-                .last()
-                .is_some_and(|&offset| offset as usize > load_ids.len())
-        {
-            return Err(JsError::new("Invalid load target offsets."));
-        }
-        let mut value_offset = 0;
-        let loads = load_offsets
-            .iter()
-            .enumerate()
-            .map(|(index, &offset)| {
-                let start = offset as usize;
-                let end = load_offsets
-                    .get(index + 1)
-                    .map_or(load_ids.len(), |&end| end as usize);
-                let kind = *load_values
-                    .get(value_offset)
-                    .ok_or_else(|| JsError::new("Invalid load array lengths."))?;
-                let width = match kind {
-                    0.0 | 1.0 => 4,
-                    2.0 | 3.0 => 5,
-                    4.0 => 8,
-                    _ => return Err(JsError::new("Load kind must be 0, 1, 2, 3 or 4.")),
-                };
-                let values = load_values
-                    .get(value_offset..value_offset + width)
-                    .ok_or_else(|| JsError::new("Invalid load array lengths."))?;
-                value_offset += width;
-                let ids = load_ids[start..end].to_vec();
-                let force = [values[1], values[2], values[3]];
-                match kind {
-                    0.0 => Ok(Load::Pressure {
-                        faces: ids,
-                        p: values[1],
-                    }),
-                    1.0 => Ok(Load::Force {
-                        faces: ids,
-                        f: force,
-                    }),
-                    _ => {
-                        let radius = values[4];
-                        if !radius.is_finite() || radius <= 0.0 {
-                            return Err(JsError::new("The load radius must be positive."));
-                        }
-                        if kind == 2.0 {
-                            Ok(Load::EdgeForce {
-                                edges: ids,
-                                f: force,
-                                radius,
-                            })
-                        } else if kind == 4.0 {
-                            Ok(Load::PointForce {
-                                point: [values[5], values[6], values[7]],
-                                f: force,
-                                radius,
-                            })
-                        } else {
-                            Ok(Load::VertexForce {
-                                vertices: ids,
-                                f: force,
-                                radius,
-                            })
-                        }
-                    }
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if value_offset != load_values.len() {
-            return Err(JsError::new("Invalid load array lengths."));
-        }
+        let loads = solve_loads(&load_ids, &load_offsets, &load_values)?;
         let fixed_points = fixed_points.unwrap_or_default().as_chunks::<3>().0.to_vec();
         let fixed_radii = fixed_radii.unwrap_or_default();
         if (!fixed_radii.is_empty()
@@ -1379,26 +1713,6 @@ impl Part {
         {
             return Err(JsError::new("Invalid support radii."));
         }
-        let surface_points = |values: Option<Vec<f64>>| {
-            let values = values.unwrap_or_default();
-            let (points, rest) = values.as_chunks::<7>();
-            if !rest.is_empty()
-                || values.iter().any(|value| !value.is_finite())
-                || points
-                    .iter()
-                    .any(|point| point[6] < 0.0 || point[3..6].iter().all(|&value| value == 0.0))
-            {
-                return Err(JsError::new("Invalid support points."));
-            }
-            Ok(points
-                .iter()
-                .map(|&[x, y, z, nx, ny, nz, radius]| SurfacePoint {
-                    point: [x, y, z],
-                    normal: [nx, ny, nz],
-                    radius,
-                })
-                .collect::<Vec<_>>())
-        };
         let supports = Supports {
             fixed_faces,
             fixed_edges,
@@ -1407,8 +1721,8 @@ impl Part {
             rests_on_faces,
             lift_faces,
             fixed_radii,
-            rest_points: surface_points(rest_points)?,
-            lift_points: surface_points(lift_points)?,
+            rest_points: solve_surface_points(rest_points)?,
+            lift_points: solve_surface_points(lift_points)?,
             contacts: solve_contacts(&contacts.unwrap_or_default()).map_err(JsError::new)?,
             ..Supports::default()
         };
@@ -1434,11 +1748,6 @@ impl Part {
             None
         };
         let fe = self.fe.as_ref().unwrap();
-        let nodes = fe
-            .nodes
-            .iter()
-            .map(|position| position.map(|value| scale * value))
-            .collect::<Vec<_>>();
         let mut iterations = 0;
         let mut progress = |stage: &str, iteration: usize, residual: f64, p: f64| {
             iterations = iteration as u32;
@@ -1455,86 +1764,25 @@ impl Part {
             }
             geometry
         });
-        let solve_geometry = scaled_geometry.as_ref().unwrap_or(&self.geometry);
-        enum CompletedSolve {
-            Linear(Box<crate::fem::contact::ContactSolution>),
-            Nonlinear(Box<crate::fem::nonlinear::NonlinearSolution>),
-        }
-        let solution = if large_rotation || large_strain || plasticity {
-            crate::fem::nonlinear::solve_nonlinear_device(
-                &nodes,
-                &fe.tets,
-                &fe.prisms,
-                &fe.pyramids,
-                &fe.raw_tets,
-                &fe.faces,
-                &fe.face_ids,
-                &fe.locks,
-                Some(solve_geometry),
-                infill,
-                material,
-                layered,
-                [gravity[0], gravity[1], gravity[2]],
-                &supports,
-                &loads,
-                &[],
-                large_rotation,
-                large_strain,
-                plasticity,
-                &mut progress,
-                &mut |_, _, _| {},
-                tangent,
-            )
-            .await
-            .map(|result| CompletedSolve::Nonlinear(Box::new(result)))
-        } else if !fe.prisms.is_empty() || !fe.pyramids.is_empty() || infill < 1.0 {
-            #[cfg(feature = "gpu")]
-            crate::gpu::fall_back(Some("cpu"), None, None);
-            solve_linear_contact_mixed_async(
-                &nodes,
-                &fe.tets,
-                &fe.prisms,
-                &fe.pyramids,
-                &fe.faces,
-                &fe.face_ids,
-                &fe.locks,
-                Some(solve_geometry),
-                &fe.raw_tets,
-                infill,
-                [material[0], material[1], material[2], material[6]],
-                layered,
-                [gravity[0], gravity[1], gravity[2]],
-                &supports,
-                &loads,
-                &mut |stage, iteration, residual, p| {
-                    progress(stage, iteration, residual, p);
-                },
-                crate::solver::pmg::gpu_solver(),
-            )
-            .await
-            .map(|result| CompletedSolve::Linear(Box::new(result)))
-        } else {
-            #[cfg(feature = "gpu")]
-            crate::gpu::fall_back(Some("cpu"), Some("cpu"), None);
-            solve_linear_contact(
-                &nodes,
-                &fe.tets,
-                &fe.faces,
-                &fe.face_ids,
-                &fe.locks,
-                Some(solve_geometry),
-                [material[0], material[1], material[2]],
-                layered,
-                [gravity[0], gravity[1], gravity[2]],
-                &supports,
-                &loads,
-                &mut |stage, iteration, residual, p| {
-                    progress(stage, iteration, residual, p);
-                },
-            )
-            .map(|result| CompletedSolve::Linear(Box::new(result)))
+        let input = SolveInput {
+            fe,
+            nodes: fe
+                .nodes
+                .iter()
+                .map(|position| position.map(|value| scale * value))
+                .collect(),
+            geometry: scaled_geometry.as_ref().unwrap_or(&self.geometry),
+            infill,
+            material,
+            layered,
+            gravity: [gravity[0], gravity[1], gravity[2]],
+            supports,
+            loads,
+            large_rotation,
+            large_strain,
+            plasticity,
         };
-        let solution = match solution {
+        let solution = match input.solve(&mut progress, tangent).await {
             Ok(solution) => solution,
             Err(error) => {
                 if let Some((previous, h_e, epsilon_e, last_solve)) = self.refine_backup.take() {
@@ -1547,101 +1795,11 @@ impl Part {
             }
         };
         self.refine_backup = None;
-        let mut permanent_displacement = None;
-        let (solution, post, load_fraction, max_strain, note, tet_quadrature, result_iterations) =
-            match solution {
-                CompletedSolve::Linear(solution) => {
-                    let post = crate::par::phase("post", || {
-                        post_process_mixed(
-                            &nodes,
-                            &fe.tets,
-                            &fe.prisms,
-                            &fe.pyramids,
-                            &fe.raw_tets,
-                            &solution.displacement,
-                            [material[0], material[1], material[2], material[6]],
-                            layered,
-                            infill,
-                        )
-                    });
-                    (*solution, post, 1.0, 0.0, None, None, iterations)
-                }
-                CompletedSolve::Nonlinear(solution) => {
-                    let crate::fem::nonlinear::NonlinearSolution {
-                        contact,
-                        permanent_displacement: permanent,
-                        tet_quadrature,
-                        prism_quadrature,
-                        pyramid_quadrature,
-                        tet_history: _,
-                        prism_history: _,
-                        pyramid_history: _,
-                        load_fraction,
-                        max_strain,
-                        note,
-                        iterations,
-                    } = *solution;
-                    permanent_displacement = permanent;
-                    let post = crate::par::phase("post", || {
-                        post_process_nonlinear(
-                            &nodes,
-                            &fe.tets,
-                            &fe.prisms,
-                            &fe.pyramids,
-                            &fe.raw_tets,
-                            &contact.displacement,
-                            [material[0], material[1], material[2], material[6]],
-                            infill,
-                            &tet_quadrature,
-                            &prism_quadrature,
-                            &pyramid_quadrature,
-                        )
-                    });
-                    (
-                        contact,
-                        post,
-                        load_fraction,
-                        max_strain,
-                        note,
-                        Some(tet_quadrature),
-                        iterations,
-                    )
-                }
-            };
-        let open_faces = supports
-            .lift_faces
-            .iter()
-            .copied()
-            .filter(|id| {
-                let mut states = fe
-                    .face_ids
-                    .iter()
-                    .zip(&solution.active)
-                    .filter(|(face_id, _)| *face_id == id)
-                    .map(|(_, active)| active);
-                states.next().is_some_and(|active| !active) && states.all(|active| !active)
-            })
-            .chain(
-                fe.face_ids
-                    .iter()
-                    .zip(&solution.active)
-                    .filter(|&(id, &active)| {
-                        active
-                            && supports.contacts.iter().any(|contact| {
-                                contact.faces.contains(id) || contact.b_faces.contains(id)
-                            })
-                    })
-                    .map(|(&id, _)| id)
-                    .collect::<BTreeSet<_>>(),
-            )
-            .collect();
-        let crate::fem::contact::ContactSolution {
-            displacement,
-            matrix,
-            projectors,
-            ..
-        } = solution;
-        let unscaled = displacement
+        let result = input.post_process(solution, iterations);
+        let open_faces = open_faces(&fe.face_ids, &result.contact.active, &input.supports);
+        let unscaled = result
+            .contact
+            .displacement
             .iter()
             .map(|value| value / scale)
             .collect::<Vec<_>>();
@@ -1650,7 +1808,7 @@ impl Part {
             &unscaled,
             [material[0], material[1], material[2]],
             layered,
-            tet_quadrature.as_deref(),
+            result.tet_quadrature.as_deref(),
         );
         self.h_e = Some(h_e);
         self.epsilon_e = Some(epsilon_e);
@@ -1658,106 +1816,25 @@ impl Part {
             || VolumeMesh::from_mixed(fe, 0).surface_nodes,
             |mesh| mesh.surface_nodes,
         );
-        let mut surface_displacement = Vec::with_capacity(3 * surface_nodes.len());
-        let mut deformation = Vec::with_capacity(surface_nodes.len());
-        let mut stress = Vec::with_capacity(surface_nodes.len());
-        let mut plastic_strain = Vec::with_capacity(surface_nodes.len());
-        for &surface_node in &surface_nodes {
-            let node = surface_node as usize;
-            surface_displacement.extend(
-                displacement[3 * node..3 * node + 3]
-                    .iter()
-                    .map(|&value| value as f32),
-            );
-            deformation.push(post.deformation[node] as f32);
-            stress.push(post.stress[node] as f32);
-            plastic_strain.push(post.plastic_strain[node] as f32);
-        }
-        let max_plastic_strain = post
-            .plastic_strain
-            .iter()
-            .fold(0.0_f64, |maximum, &value| maximum.max(value));
-        let volume_displacement = displacement.iter().map(|&value| value as f32).collect();
+        let solution = result.solution(surface_nodes.clone(), open_faces, fe.warnings.clone());
+        let ContactSolution {
+            displacement,
+            matrix,
+            projectors,
+            ..
+        } = result.contact;
         self.last_solve = Some(LastSolve {
             matrix,
             displacement,
             projectors,
             infill,
-            material: [material[0], material[1], material[2], material[6]],
+            material: input.linear_material(),
             layered,
             scale,
-            surface_nodes: surface_nodes.clone(),
+            surface_nodes,
             large_rotation: large_rotation || large_strain,
         });
-        let (volume_permanent_displacement, permanent_displacement) = match permanent_displacement {
-            Some(displacement) => {
-                let volume = displacement.iter().map(|&value| value as f32).collect();
-                let mut surface = Vec::with_capacity(3 * surface_nodes.len());
-                for &node in &surface_nodes {
-                    let node = node as usize;
-                    surface.extend(
-                        displacement[3 * node..3 * node + 3]
-                            .iter()
-                            .map(|&value| value as f32),
-                    );
-                }
-                (Some(volume), Some(surface))
-            }
-            None => (None, None),
-        };
-        Ok(Solution {
-            displacement: surface_displacement,
-            permanent_displacement,
-            volume_permanent_displacement,
-            volume_displacement,
-            deformation,
-            stress,
-            stress_components: post
-                .stress_components
-                .iter()
-                .flatten()
-                .map(|&value| value as f32)
-                .collect(),
-            core_stress_components: post
-                .core_stress_components
-                .iter()
-                .flatten()
-                .map(|&value| value as f32)
-                .collect(),
-            node_regions: post.regions.iter().map(|&region| region as u8).collect(),
-            surface_nodes,
-            max_deformation: post.max_deformation,
-            max_deformation_at: post.max_deformation_at.to_vec(),
-            max_von_mises: post.max_von_mises,
-            max_von_mises_at: post.max_von_mises_at.to_vec(),
-            iterations: result_iterations,
-            open_faces,
-            load_fraction,
-            max_strain,
-            note,
-            warnings: fe.warnings.clone(),
-            deformation_gradients: post
-                .deformation_gradients
-                .iter()
-                .flatten()
-                .flatten()
-                .map(|&value| value as f32)
-                .collect(),
-            core_deformation_gradients: post
-                .core_deformation_gradients
-                .iter()
-                .flatten()
-                .flatten()
-                .map(|&value| value as f32)
-                .collect(),
-            plastic_strain,
-            volume_plastic_strain: post
-                .plastic_strain
-                .iter()
-                .map(|&value| value as f32)
-                .collect(),
-            max_plastic_strain,
-        })
+        Ok(solution)
     }
 
     #[wasm_bindgen(js_name = checkBuckling)]

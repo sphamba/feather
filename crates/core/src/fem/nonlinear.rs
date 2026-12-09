@@ -2,7 +2,9 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use crate::fem::assembly::BsrMatrix;
-use crate::fem::contact::{ActiveSet, ActiveSetUpdate, ContactSolution, MAX_ACTIVE_SET_STEPS};
+use crate::fem::contact::{
+    ActiveSet, ActiveSetUpdate, ContactPair, ContactSolution, MAX_ACTIVE_SET_STEPS,
+};
 use crate::fem::elastic::{Layered, core_material, core_modulus, core_strength_scale, part_d};
 use crate::fem::element::{add_btcb, det3, tet10_gradients};
 use crate::fem::geometric::{
@@ -26,6 +28,7 @@ use crate::mesh::{Lock, Point};
 use crate::par::{
     ColoredPtr, color_elements, for_chunks, for_chunks_mut, scatter_colored_with_chunk,
 };
+use crate::solver::pcg::Couplings;
 use crate::solver::{log_progress, pcg, pmg::Multigrid};
 
 #[cfg(feature = "gpu")]
@@ -1252,6 +1255,1131 @@ pub fn solve_nonlinear_external(
     ))
 }
 
+/// The fixed data of one nonlinear solve.
+struct NonlinearProblem<'a> {
+    nodes: &'a [Point],
+    tets: &'a [[u32; 10]],
+    prisms: &'a [[u32; 15]],
+    pyramids: &'a [[u32; 13]],
+    raw_tets: &'a [bool],
+    faces: &'a [[u32; 6]],
+    face_ids: &'a [u32],
+    locks: &'a [Lock],
+    geometry: Option<&'a Geometry>,
+    infill: f64,
+    material: [f64; 7],
+    layered: Option<Layered>,
+    loads: &'a [Load],
+    large_rotation: bool,
+    large_strain: bool,
+    plasticity: bool,
+    supports: Supports,
+    support_faces: Vec<[u32; 6]>,
+    support_face_ids: Vec<u32>,
+    pattern: Pattern,
+    /// The dead load at the full load. With small deformation, it includes the follower loads.
+    dead: Vec<f64>,
+    displacement_tolerance: f64,
+    full_load_norm: f64,
+}
+
+impl NonlinearProblem<'_> {
+    fn set_loads(&mut self, gravity: [f64; 3], external: &[f64]) {
+        let mut dead = mixed_dead_load_vector(
+            self.nodes,
+            self.tets,
+            self.prisms,
+            self.pyramids,
+            self.raw_tets,
+            self.faces,
+            self.face_ids,
+            self.locks,
+            self.geometry,
+            1.0,
+            self.material[2],
+            self.infill,
+            gravity,
+            self.loads,
+        );
+        for (value, external) in dead.iter_mut().zip(external) {
+            *value += external;
+        }
+        let diagonal = {
+            let mut low = [f64::INFINITY; 3];
+            let mut high = [f64::NEG_INFINITY; 3];
+            for position in self.nodes {
+                for component in 0..3 {
+                    low[component] = low[component].min(position[component]);
+                    high[component] = high[component].max(position[component]);
+                }
+            }
+            (0..3)
+                .map(|component| (high[component] - low[component]).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
+        self.displacement_tolerance =
+            if self.plasticity { 1e-5 } else { 1e-6 } * diagonal.max(f64::MIN_POSITIVE);
+        let (full_pressure, full_moment) = (
+            follower_pressure_vector(self.nodes, self.faces, self.face_ids, self.loads, 1.0),
+            follower_moment_vector(
+                self.nodes,
+                self.nodes,
+                self.faces,
+                self.face_ids,
+                self.loads,
+                1.0,
+            ),
+        );
+        self.full_load_norm = dead
+            .iter()
+            .enumerate()
+            .map(|(index, dead)| {
+                let external = dead
+                    + full_pressure.get(index).copied().unwrap_or(0.0)
+                    + full_moment.get(index).copied().unwrap_or(0.0);
+                external * external
+            })
+            .sum::<f64>()
+            .sqrt();
+        if !self.large_rotation && !self.large_strain {
+            for ((value, pressure), moment) in dead.iter_mut().zip(full_pressure).zip(full_moment) {
+                *value += pressure + moment;
+            }
+        }
+        self.dead = dead;
+    }
+
+    fn deformed_supports(&self, displacement: &[f64]) -> Supports {
+        Supports {
+            deformed: self
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(node, point)| {
+                    std::array::from_fn(|axis| point[axis] + displacement[3 * node + axis])
+                })
+                .collect(),
+            ..self.supports.clone()
+        }
+    }
+
+    /// Sets the permanent displacement of `loaded` from a linear unload.
+    async fn linear_permanent(
+        &self,
+        mut loaded: NonlinearSolution,
+        stage: &str,
+        progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
+    ) -> NonlinearSolution {
+        let matrix = crate::fem::assembly::assemble_mixed(
+            self.nodes,
+            self.tets,
+            self.prisms,
+            self.pyramids,
+            self.raw_tets,
+            self.infill,
+            [
+                self.material[0],
+                self.material[1],
+                self.material[2],
+                self.material[6],
+            ],
+            None,
+        );
+        let external = self
+            .dead
+            .iter()
+            .map(|value| loaded.load_fraction * value)
+            .collect::<Vec<_>>();
+        let linear = crate::fem::contact::solve_mixed(
+            self.nodes,
+            self.tets,
+            self.prisms,
+            self.pyramids,
+            &self.support_faces,
+            &self.support_face_ids,
+            self.locks,
+            self.geometry,
+            matrix,
+            &external,
+            &self.supports,
+            &mut |_, iteration, residual, _| {
+                let _ = progress(stage, iteration, residual, 1.0);
+            },
+            crate::solver::pmg::gpu_solver(),
+        )
+        .await;
+        match linear {
+            Ok(linear) => {
+                loaded.permanent_displacement = Some(
+                    loaded
+                        .contact
+                        .displacement
+                        .iter()
+                        .zip(linear.displacement)
+                        .map(|(loaded, linear)| loaded - linear)
+                        .collect(),
+                );
+                loaded
+            }
+            Err(_) => without_permanent(loaded),
+        }
+    }
+
+    /// Assembles at `displacement`. Returns the assembly, the reaction, the projected residual and
+    /// the norm of the external load.
+    async fn residual(
+        &self,
+        devices: &mut Devices,
+        pass: &ContactPass<'_>,
+        displacement: &[f64],
+        on_gpu: bool,
+    ) -> Result<(NonlinearAssembly, Vec<f64>, Vec<f64>, f64), String> {
+        let step = pass.step;
+        let current = deformed_nodes(self.nodes, displacement);
+        #[cfg(feature = "gpu")]
+        let scope = crate::gpu::scope(devices.gpu.is_some());
+        let assembly = crate::par::phase_async(
+            "assembly",
+            assemble_nonlinear(
+                self.nodes,
+                self.tets,
+                self.prisms,
+                self.pyramids,
+                self.raw_tets,
+                self.faces,
+                self.face_ids,
+                self.infill,
+                self.material,
+                self.layered,
+                self.large_rotation,
+                self.large_strain,
+                self.plasticity,
+                &step.committed_tet,
+                &step.committed_prism,
+                &step.committed_pyramid,
+                self.loads,
+                step.target,
+                displacement,
+                &self.pattern,
+                devices.gpu.as_mut(),
+                on_gpu,
+            ),
+        )
+        .await;
+        #[cfg(feature = "gpu")]
+        scope.check().await?;
+        let assembly = assembly?;
+        let (pressure, moment) = if self.large_rotation || self.large_strain {
+            (
+                follower_pressure_vector(
+                    &current,
+                    self.faces,
+                    self.face_ids,
+                    self.loads,
+                    step.target,
+                ),
+                follower_moment_vector(
+                    self.nodes,
+                    &current,
+                    self.faces,
+                    self.face_ids,
+                    self.loads,
+                    step.target,
+                ),
+            )
+        } else {
+            (vec![0.0; displacement.len()], vec![0.0; displacement.len()])
+        };
+        let mut reaction = assembly.internal_force.clone();
+        let mut residual = vec![0.0; displacement.len()];
+        let mut external_norm_squared = 0.0_f64;
+        for index in 0..residual.len() {
+            let external = step.target * self.dead[index] + pressure[index] + moment[index];
+            reaction[index] -= external;
+            residual[index] = -reaction[index];
+            external_norm_squared += external * external;
+        }
+        pcg::project_in_place(&mut residual, &pass.projectors);
+        pass.couplings.project_in_place(&mut residual);
+        Ok((assembly, reaction, residual, external_norm_squared.sqrt()))
+    }
+
+    async fn preconditioner<'m>(
+        &self,
+        assembly: &'m NonlinearAssembly,
+        pass: &ContactPass<'_>,
+    ) -> Result<Multigrid<'m>, String> {
+        let solver_matrix = assembly
+            .preconditioner_matrix
+            .as_ref()
+            .unwrap_or(&assembly.matrix);
+        crate::par::phase_async(
+            "preconditioner",
+            Multigrid::new_async(
+                solver_matrix,
+                self.tets,
+                self.prisms,
+                self.pyramids,
+                &pass.projectors,
+                crate::solver::pmg::gpu_solver() && assembly.preconditioner_matrix.is_none(),
+            ),
+        )
+        .await
+    }
+}
+
+/// Solves the Newton correction on the CPU. A follower load makes the matrix nonsymmetric.
+async fn cpu_correction(
+    assembly: &NonlinearAssembly,
+    residual: &[f64],
+    pass: &ContactPass<'_>,
+    tolerance: f64,
+    preconditioner: &mut Multigrid<'_>,
+    progress: &mut dyn FnMut(usize, f64, f64),
+) -> Result<Vec<f64>, String> {
+    if assembly.preconditioner_matrix.is_some() {
+        crate::par::phase("pcg", || {
+            pcg::solve_nonsymmetric_with_tolerance(
+                &assembly.matrix,
+                residual,
+                &pass.projectors,
+                &pass.couplings,
+                tolerance,
+                preconditioner,
+                progress,
+            )
+        })
+    } else {
+        crate::par::phase_async(
+            "pcg",
+            pcg::solve_from_with_tolerance_async(
+                &assembly.matrix,
+                residual,
+                &pass.projectors,
+                &pass.couplings,
+                &[],
+                tolerance,
+                preconditioner,
+                progress,
+            ),
+        )
+        .await
+    }
+}
+
+/// The GPU element tangents and the GPU f32 solver of one nonlinear solve.
+struct Devices {
+    gpu: Option<GpuTangent>,
+    #[cfg(feature = "gpu")]
+    system: Option<crate::solver::pmg::GpuSystem>,
+}
+
+impl Devices {
+    #[cfg(not(feature = "gpu"))]
+    async fn new(_: &NonlinearProblem<'_>, tangent: TangentDevice) -> Result<Self, String> {
+        match tangent {
+            TangentDevice::Cpu => Ok(Self { gpu: None }),
+            _ => Err("This build has no GPU support.".to_string()),
+        }
+    }
+
+    #[cfg(feature = "gpu")]
+    async fn new(problem: &NonlinearProblem<'_>, tangent: TangentDevice) -> Result<Self, String> {
+        let mut gpu = match tangent {
+            TangentDevice::Cpu => None,
+            device => Self::tangent(problem, device).await,
+        };
+        let system = match &mut gpu {
+            Some(gpu) if !gpu.mixed() && crate::gpu::f32_solver() => {
+                Self::system(problem, gpu).await
+            }
+            _ => None,
+        };
+        Ok(Self { gpu, system })
+    }
+
+    /// Makes the GPU element tangents. On failure, the tangents fall back to the CPU.
+    #[cfg(feature = "gpu")]
+    async fn tangent(problem: &NonlinearProblem<'_>, device: TangentDevice) -> Option<GpuTangent> {
+        let scope = crate::gpu::scope(true);
+        let made = GpuTangent::new(
+            problem.nodes,
+            problem.tets,
+            problem.prisms,
+            problem.pyramids,
+            problem.raw_tets,
+            &gpu_params(
+                problem.material,
+                problem.infill,
+                problem.layered,
+                problem.large_rotation,
+                problem.large_strain,
+                problem.plasticity,
+            ),
+            problem.plasticity,
+            device == TangentDevice::GpuMixed,
+        );
+        match (made, scope.check().await) {
+            (Ok(gpu), Ok(())) => Some(gpu),
+            _ => {
+                let reason = crate::gpu::report().tangent != "cpu";
+                crate::gpu::fall_back(
+                    Some("cpu"),
+                    None,
+                    reason.then_some(crate::gpu::TANGENT_FAILED),
+                );
+                None
+            }
+        }
+    }
+
+    /// Makes the GPU f32 solver. Without it, the solver falls back to the mixed solver.
+    #[cfg(feature = "gpu")]
+    async fn system(
+        problem: &NonlinearProblem<'_>,
+        gpu: &mut GpuTangent,
+    ) -> Option<crate::solver::pmg::GpuSystem> {
+        let follower = (problem.large_rotation || problem.large_strain)
+            && problem
+                .loads
+                .iter()
+                .any(|load| matches!(load, Load::Pressure { .. } | Load::Moment { .. }));
+        let reason = if follower {
+            Some(crate::gpu::FOLLOWER)
+        } else if !problem.large_rotation && !problem.large_strain {
+            Some(crate::gpu::SMALL_DEFORMATION)
+        } else {
+            None
+        };
+        let made = match reason {
+            Some(_) => Err(String::new()),
+            None => {
+                let scope = crate::gpu::scope(true);
+                let made = crate::par::phase("gpu system", || {
+                    gpu.scatter_into(
+                        &problem.pattern.matrix,
+                        problem.tets,
+                        problem.prisms,
+                        problem.pyramids,
+                        &problem.pattern.colors,
+                    )?;
+                    Ok::<_, String>(crate::solver::pmg::GpuSystem::new(
+                        &problem.pattern.matrix,
+                        problem.tets,
+                        problem.prisms,
+                        problem.pyramids,
+                    ))
+                });
+                scope.check().await.and(made)
+            }
+        };
+        if made.is_err() {
+            crate::gpu::fall_back(
+                None,
+                Some("mixed"),
+                Some(reason.unwrap_or(crate::gpu::SYSTEM_FAILED)),
+            );
+        }
+        made.ok()
+    }
+
+    /// Solves the Newton correction with the GPU f32 solver, if there is one.
+    #[cfg(feature = "gpu")]
+    async fn gpu_correction(
+        &mut self,
+        pass: &ContactPass<'_>,
+        residual: &[f64],
+        tolerance: f64,
+        progress: &mut dyn FnMut(usize, f64, f64),
+    ) -> Option<Result<Vec<f64>, String>> {
+        let (Some(system), Some(gpu)) = (&mut self.system, &self.gpu) else {
+            return None;
+        };
+        Some(
+            system
+                .solve(
+                    gpu.matrix().unwrap(),
+                    &pass.projectors,
+                    residual,
+                    tolerance.max(1e-5),
+                    progress,
+                )
+                .await
+                .map_err(|error| {
+                    // An indefinite matrix also stops the CPU PCG.
+                    // The load step cut handles it, not a retry.
+                    if error == crate::solver::pcg::MOVEMENT_ERROR {
+                        error
+                    } else {
+                        crate::gpu::fail(error)
+                    }
+                }),
+        )
+    }
+}
+
+/// One attempt of a load step from `base` to `target`.
+struct LoadStep {
+    stage: String,
+    base: f64,
+    target: f64,
+    /// The load fraction at the start of the unload. `None` while loading.
+    unload_start: Option<f64>,
+    unload_share: f64,
+    newton_limit: usize,
+    /// Halve a Newton correction that more than doubles the residual.
+    line_search: bool,
+    committed_tet: Vec<[MaterialHistory; 4]>,
+    committed_prism: Vec<[MaterialHistory; 9]>,
+    committed_pyramid: Vec<[MaterialHistory; 36]>,
+}
+
+impl LoadStep {
+    fn overall_progress(&self, load_progress: f64) -> f64 {
+        match self.unload_start {
+            Some(unload_start) => 1.0 - self.unload_share * load_progress / unload_start,
+            None => (1.0 - self.unload_share) * load_progress,
+        }
+    }
+}
+
+/// One Newton solve of a load step with fixed contact constraints.
+struct ContactPass<'s> {
+    step: &'s LoadStep,
+    stage: String,
+    projectors: Vec<[[f64; 3]; 3]>,
+    couplings: Couplings,
+    /// With contact, the step progress at the start and at the end of the pass.
+    contact_p: Option<[f64; 2]>,
+}
+
+impl ContactPass<'_> {
+    fn progress(&self, newton_p: f64) -> f64 {
+        let step_p = match self.contact_p {
+            Some([previous, current]) => previous + (current - previous) * newton_p,
+            None => newton_p,
+        };
+        let step = self.step;
+        step.overall_progress(step.base + (step.target - step.base) * step_p)
+    }
+}
+
+/// The load stepping state. The steps go up to the full load. With plasticity, they then go down
+/// to zero load for the permanent deformation.
+struct LoadPath {
+    cached: Option<NonlinearSolution>,
+    loaded: Option<NonlinearSolution>,
+    load_fraction: f64,
+    step_size: f64,
+    last_increment: Vec<f64>,
+    last_step_size: f64,
+    step_number: usize,
+    cuts: usize,
+    permanent: bool,
+    permanent_step_size: Option<f64>,
+    permanent_steps: usize,
+    unload_share: f64,
+}
+
+impl LoadPath {
+    fn next_step(&mut self, problem: &NonlinearProblem) -> LoadStep {
+        let target = if self.permanent {
+            self.permanent_step_size
+                .map_or(0.0, |step| (self.load_fraction - step).max(0.0))
+        } else {
+            (self.load_fraction + self.step_size).min(1.0)
+        };
+        self.step_number += 1;
+        let stage = if self.permanent {
+            "Unloading".to_string()
+        } else if self.cuts > 0 {
+            format!("Step {} (smaller step)", self.step_number)
+        } else {
+            format!("Step {}", self.step_number)
+        };
+        let committed = if self.permanent {
+            self.loaded.as_ref()
+        } else {
+            self.cached.as_ref()
+        };
+        LoadStep {
+            stage,
+            base: self.load_fraction,
+            target,
+            unload_start: self.permanent.then(|| {
+                self.loaded
+                    .as_ref()
+                    .map_or(1.0, |loaded| loaded.load_fraction)
+            }),
+            unload_share: self.unload_share,
+            newton_limit: if self.permanent && self.permanent_step_size.is_none() {
+                8
+            } else {
+                40
+            },
+            line_search: self.permanent || (problem.plasticity && self.cached.is_some()),
+            committed_tet: committed.map_or_else(
+                || vec![[MaterialHistory::default(); 4]; problem.tets.len()],
+                |solution| solution.tet_history.clone(),
+            ),
+            committed_prism: committed.map_or_else(
+                || vec![[MaterialHistory::default(); 9]; problem.prisms.len()],
+                |solution| solution.prism_history.clone(),
+            ),
+            committed_pyramid: committed.map_or_else(
+                || vec![[MaterialHistory::default(); 36]; problem.pyramids.len()],
+                |solution| solution.pyramid_history.clone(),
+            ),
+        }
+    }
+
+    /// The start displacement of `step`. With plasticity, the last increment extrapolates it.
+    fn initial(&self, step: &LoadStep, nodes: usize, plasticity: bool) -> Vec<f64> {
+        self.cached.as_ref().map_or_else(
+            || {
+                if self.permanent {
+                    self.loaded.as_ref().unwrap().contact.displacement.clone()
+                } else {
+                    vec![0.0; 3 * nodes]
+                }
+            },
+            |solution| {
+                let mut displacement = solution.contact.displacement.clone();
+                if plasticity && !self.permanent && self.last_step_size > 0.0 {
+                    let scale = (step.target - step.base) / self.last_step_size;
+                    for (value, increment) in displacement.iter_mut().zip(&self.last_increment) {
+                        *value += scale * increment;
+                    }
+                }
+                displacement
+            },
+        )
+    }
+
+    fn active(&self) -> Option<(Vec<bool>, Vec<ContactPair>)> {
+        self.cached
+            .as_ref()
+            .or_else(|| self.permanent.then(|| self.loaded.as_ref().unwrap()))
+            .map(|solution| {
+                (
+                    solution.contact.active.clone(),
+                    solution.contact.pairs.clone(),
+                )
+            })
+    }
+}
+
+fn without_permanent(mut loaded: NonlinearSolution) -> NonlinearSolution {
+    loaded.note = Some("The permanent deformation is not available.".to_string());
+    loaded
+}
+
+type NewtonResult = Result<(NonlinearAssembly, Vec<f64>, Vec<f64>, usize), String>;
+
+struct NonlinearSolver<'a, 'p> {
+    problem: NonlinearProblem<'a>,
+    devices: Devices,
+    progress: &'p mut dyn FnMut(&str, usize, f64, f64) -> bool,
+    outer_iterations: u32,
+    stopped: bool,
+}
+
+impl NonlinearSolver<'_, '_> {
+    async fn solve(
+        &mut self,
+        mut path: LoadPath,
+        on_step: &mut dyn FnMut(f64, &[f64], usize),
+    ) -> Result<NonlinearSolution, String> {
+        let problem = &self.problem;
+        let linear_unload =
+            !problem.large_rotation && !problem.large_strain && !problem.supports.unilateral();
+        while path.load_fraction < 1.0 || path.permanent {
+            let step = path.next_step(&self.problem);
+            self.outer_iterations = 0;
+            if (self.progress)(&step.stage, 0, f64::NAN, step.overall_progress(step.base)) {
+                if path.permanent {
+                    return Ok(without_permanent(path.loaded.take().unwrap()));
+                }
+                let Some(solution) = path.cached.take() else {
+                    return Err(
+                        "The nonlinear solve was stopped before a load step converged.".to_string(),
+                    );
+                };
+                let note = format!(
+                    "The result is at {:.1} % of the load",
+                    100.0 * solution.load_fraction
+                );
+                match self.end_loading(&mut path, solution, Some(note)) {
+                    Some(solution) => return Ok(solution),
+                    None => continue,
+                }
+            }
+            if path.permanent && linear_unload {
+                let loaded = path.loaded.take().unwrap();
+                return Ok(self
+                    .problem
+                    .linear_permanent(loaded, &step.stage, self.progress)
+                    .await);
+            }
+            let outcome = match self.solve_step(&path, &step).await {
+                Ok((solution, iterations)) => self
+                    .accept(&mut path, &step, solution, iterations, on_step)
+                    .map(Ok),
+                Err(error) => self.reject(&mut path, &step, error),
+            };
+            if let Some(result) = outcome {
+                return result;
+            }
+        }
+        unreachable!()
+    }
+
+    /// Ends the loading at `solution`. With plasticity, the unload follows and the result is
+    /// `None`.
+    fn end_loading(
+        &mut self,
+        path: &mut LoadPath,
+        mut solution: NonlinearSolution,
+        note: Option<String>,
+    ) -> Option<NonlinearSolution> {
+        solution.iterations = self.outer_iterations;
+        solution.note = note;
+        if !self.problem.plasticity {
+            return Some(solution);
+        }
+        path.loaded = Some(solution);
+        path.cached = None;
+        path.permanent = true;
+        path.cuts = 0;
+        self.stopped = false;
+        None
+    }
+
+    /// Stores a converged step. Returns the result when the solve ends.
+    fn accept(
+        &mut self,
+        path: &mut LoadPath,
+        step: &LoadStep,
+        solution: NonlinearSolution,
+        iterations: usize,
+        on_step: &mut dyn FnMut(f64, &[f64], usize),
+    ) -> Option<NonlinearSolution> {
+        path.load_fraction = step.target;
+        path.cuts = 0;
+        if path.permanent {
+            if step.target == 0.0 {
+                let mut loaded = path.loaded.take().unwrap();
+                loaded.permanent_displacement = Some(solution.contact.displacement);
+                return Some(loaded);
+            }
+            path.permanent_steps += 1;
+            if path.permanent_steps == 4 {
+                return Some(without_permanent(path.loaded.take().unwrap()));
+            }
+            path.permanent_step_size = Some(path.load_fraction);
+            path.cached = Some(solution);
+            return None;
+        }
+        on_step(
+            path.load_fraction,
+            &solution.contact.displacement,
+            iterations,
+        );
+        let remaining = 1.0 - path.load_fraction;
+        let step_size = step.target - step.base;
+        path.step_size = if self.problem.plasticity && remaining > 0.0 {
+            0.5_f64.min(remaining)
+        } else if iterations < 5 && remaining > 0.0 {
+            (1.5 * step_size).min(remaining)
+        } else {
+            step_size.min(remaining)
+        };
+        if remaining == 0.0 {
+            if !self.problem.supports.unilateral() {
+                let stage = format!("{}, Newton iteration {iterations}", step.stage);
+                let _ = (self.progress)(
+                    &stage,
+                    iterations,
+                    f64::NAN,
+                    step.overall_progress(step.target),
+                );
+            }
+            return self.end_loading(path, solution, None);
+        }
+        if self.problem.plasticity {
+            path.last_increment = solution.contact.displacement.clone();
+            if let Some(previous) = &path.cached {
+                for (value, previous) in path
+                    .last_increment
+                    .iter_mut()
+                    .zip(&previous.contact.displacement)
+                {
+                    *value -= previous;
+                }
+            }
+            path.last_step_size = step_size;
+        }
+        path.cached = Some(solution);
+        None
+    }
+
+    /// Cuts the step after a failure. Returns the result when the solve ends.
+    fn reject(
+        &mut self,
+        path: &mut LoadPath,
+        step: &LoadStep,
+        error: String,
+    ) -> Option<Result<NonlinearSolution, String>> {
+        if path.permanent {
+            if self.stopped || path.permanent_steps >= 4 || path.cuts == 2 {
+                return Some(Ok(without_permanent(path.loaded.take().unwrap())));
+            }
+            if path.permanent_step_size.is_some() {
+                path.cuts += 1;
+                path.permanent_step_size = Some(0.5 * (path.load_fraction - step.target));
+            } else {
+                path.permanent_step_size = Some(0.5 * path.load_fraction);
+            }
+            path.step_number -= 1;
+            return None;
+        }
+        if self.stopped {
+            let Some(solution) = path.cached.take() else {
+                return Some(Err(error));
+            };
+            let note = format!(
+                "The result is at {:.1} % of the load",
+                100.0 * solution.load_fraction
+            );
+            return self.end_loading(path, solution, Some(note)).map(Ok);
+        }
+        if path.cuts == 5 {
+            let Some(solution) = path.cached.take() else {
+                return Some(Err(format!(
+                    "The nonlinear solve did not converge at {:.1} % of the load: {error}",
+                    100.0 * path.load_fraction
+                )));
+            };
+            let note = format!(
+                "The solve stopped at {:.1} % of the load. The part can snap through or buckle at this load.",
+                100.0 * solution.load_fraction
+            );
+            return self.end_loading(path, solution, Some(note)).map(Ok);
+        }
+        path.cuts += 1;
+        path.step_number -= 1;
+        path.step_size = 0.5 * (step.target - path.load_fraction);
+        None
+    }
+
+    /// Solves one load step: Newton solves until the contact active set converges. Returns the
+    /// solution and the sum of the Newton iterations.
+    async fn solve_step(
+        &mut self,
+        path: &LoadPath,
+        step: &LoadStep,
+    ) -> Result<(NonlinearSolution, usize), String> {
+        let problem = &self.problem;
+        let contact = problem.supports.unilateral();
+        #[cfg(feature = "gpu")]
+        if let Some(gpu) = &self.devices.gpu {
+            gpu.upload_history(
+                &step.committed_tet,
+                &step.committed_prism,
+                &step.committed_pyramid,
+            );
+        }
+        let mut active_set = match path.active() {
+            Some((active, pairs)) => ActiveSet::resume(active, pairs),
+            None => ActiveSet::new(&problem.support_face_ids, &problem.supports),
+        };
+        let mut displacement = path.initial(step, problem.nodes.len(), problem.plasticity);
+        let mut newton_iterations = 0;
+        let mut initial_changes = None;
+        let mut contact_previous_p = 0.0;
+        let mut contact_current_p = 0.0;
+        for contact_step in 1..=MAX_ACTIVE_SET_STEPS {
+            let problem = &self.problem;
+            let (projectors, couplings) = crate::par::phase("contact constraints", || {
+                active_set.constraints(
+                    problem.nodes,
+                    &problem.support_faces,
+                    &problem.support_face_ids,
+                    problem.locks,
+                    problem.geometry,
+                    &problem.deformed_supports(&displacement),
+                )
+            });
+            pcg::project_in_place(&mut displacement, &projectors);
+            couplings.enforce(&mut displacement);
+            let pass = ContactPass {
+                step,
+                stage: if contact {
+                    format!("{}, contact {contact_step}", step.stage)
+                } else {
+                    step.stage.clone()
+                },
+                projectors,
+                couplings,
+                contact_p: contact.then_some([contact_previous_p, contact_current_p]),
+            };
+            if contact {
+                self.outer_iterations = 0;
+                if (self.progress)(&pass.stage, 0, f64::NAN, pass.progress(0.0)) {
+                    self.stopped = true;
+                    return Err("The nonlinear solve was stopped.".to_string());
+                }
+            }
+            let (assembly, next_displacement, reaction, iterations) =
+                self.newton_with_fallback(&pass, &displacement).await?;
+            newton_iterations += iterations;
+            displacement = next_displacement;
+            let problem = &self.problem;
+            match crate::par::phase("contact update", || {
+                active_set.update(
+                    problem.nodes,
+                    &problem.support_faces,
+                    &problem.support_face_ids,
+                    problem.locks,
+                    problem.geometry,
+                    &problem.deformed_supports(&displacement),
+                    &pass.couplings,
+                    &displacement,
+                    &reaction,
+                )
+            })? {
+                ActiveSetUpdate::Converged {
+                    active,
+                    gaps,
+                    forces,
+                    pairs,
+                } => {
+                    if contact {
+                        let _ = (self.progress)(
+                            &format!("{}, Newton iteration {iterations}", pass.stage),
+                            iterations,
+                            f64::NAN,
+                            step.overall_progress(step.target),
+                        );
+                    }
+                    let solution = NonlinearSolution {
+                        contact: ContactSolution {
+                            displacement,
+                            active,
+                            gaps,
+                            forces,
+                            matrix: assembly.matrix,
+                            projectors: pass.projectors,
+                            pairs,
+                        },
+                        permanent_displacement: None,
+                        tet_quadrature: assembly.tet_quadrature,
+                        prism_quadrature: assembly.prism_quadrature,
+                        pyramid_quadrature: assembly.pyramid_quadrature,
+                        tet_history: assembly.tet_history,
+                        prism_history: assembly.prism_history,
+                        pyramid_history: assembly.pyramid_history,
+                        load_fraction: step.target,
+                        max_strain: assembly.max_strain,
+                        note: None,
+                        iterations: self.outer_iterations,
+                    };
+                    return Ok((solution, newton_iterations));
+                }
+                ActiveSetUpdate::Continue { changed } => {
+                    if let Some(initial) = initial_changes {
+                        contact_previous_p = contact_current_p;
+                        contact_current_p =
+                            log_progress(initial as f64 + 1.0, changed as f64 + 1.0, 1.0);
+                    } else {
+                        initial_changes = Some(changed);
+                    }
+                }
+            }
+        }
+        Err("The contact did not converge.".to_string())
+    }
+
+    /// Runs Newton. After a GPU failure, Newton runs again on the next device.
+    #[cfg_attr(not(feature = "gpu"), allow(clippy::never_loop))]
+    async fn newton_with_fallback(
+        &mut self,
+        pass: &ContactPass<'_>,
+        displacement: &[f64],
+    ) -> NewtonResult {
+        #[cfg(feature = "gpu")]
+        let mut f32_failed = None;
+        loop {
+            #[cfg(feature = "gpu")]
+            let on_gpu = {
+                crate::gpu::take_failure();
+                let f32_solver = self.devices.system.is_some() && f32_failed.is_none();
+                if f32_solver && !pass.couplings.is_empty() {
+                    crate::gpu::fall_back(None, Some("mixed"), Some(crate::gpu::TIED));
+                }
+                f32_solver && pass.couplings.is_empty()
+            };
+            #[cfg(not(feature = "gpu"))]
+            let on_gpu = false;
+            let attempt = self.newton(pass, displacement, on_gpu).await;
+            #[cfg(feature = "gpu")]
+            match (&attempt, f32_failed) {
+                (Err(_), _) if crate::gpu::take_failure() => {
+                    let report = crate::gpu::report();
+                    if crate::gpu::degrade(on_gpu) {
+                        f32_failed = Some(report);
+                    } else {
+                        self.devices.gpu = None;
+                        self.devices.system = None;
+                    }
+                    continue;
+                }
+                (Err(_), Some(report)) => crate::gpu::restore(report),
+                (Ok(_), Some(_)) => self.devices.system = None,
+                _ => {}
+            }
+            return attempt;
+        }
+    }
+
+    async fn newton(
+        &mut self,
+        pass: &ContactPass<'_>,
+        start: &[f64],
+        on_gpu: bool,
+    ) -> NewtonResult {
+        let step = pass.step;
+        let mut displacement = start.to_vec();
+        let mut initial_residual = None;
+        let mut correction_norm = f64::INFINITY;
+        let mut newton_previous_p = 0.0;
+        let mut last_displacement = Vec::new();
+        let mut last_correction = Vec::new();
+        let mut last_residual_norm = 0.0;
+        let mut backtracks = 0;
+        for iteration in 0..=step.newton_limit {
+            let (assembly, reaction, residual, external_norm) = self
+                .problem
+                .residual(&mut self.devices, pass, &displacement, on_gpu)
+                .await?;
+            let residual_norm = pcg::dot(&residual, &residual).sqrt();
+            let residual_ratio = if external_norm > 0.0 {
+                residual_norm / external_norm
+            } else {
+                residual_norm
+            };
+            let tolerance_norm = if step.target == 0.0 {
+                self.problem.full_load_norm
+            } else {
+                external_norm
+            };
+            let newton_tolerance =
+                if self.problem.plasticity { 1e-5 } else { 1e-6 } * tolerance_norm;
+            if residual_norm <= newton_tolerance
+                && correction_norm <= self.problem.displacement_tolerance
+            {
+                let newton_stage = format!("{}, Newton iteration {iteration}", pass.stage);
+                let _ =
+                    (self.progress)(&newton_stage, iteration, residual_ratio, pass.progress(1.0));
+                return Ok((assembly, displacement, reaction, iteration));
+            }
+            if iteration == step.newton_limit {
+                return Err(format!(
+                    "Newton did not converge in {} iterations.",
+                    step.newton_limit
+                ));
+            }
+            if step.line_search
+                && !last_correction.is_empty()
+                && residual_norm > 2.0 * last_residual_norm
+            {
+                if backtracks == 16 {
+                    return Err("The Newton line search did not converge.".to_string());
+                }
+                displacement.copy_from_slice(&last_displacement);
+                for (value, correction) in displacement.iter_mut().zip(&mut last_correction) {
+                    *correction *= 0.5;
+                    *value += *correction;
+                }
+                backtracks += 1;
+                continue;
+            }
+            let first_residual = *initial_residual.get_or_insert(residual_norm);
+            let newton_current_p =
+                log_progress(first_residual, residual_norm, newton_tolerance).min(1.0 - 1e-12);
+            let newton_iteration = iteration + 1;
+            let newton_stage = format!("{}, Newton iteration {newton_iteration}", pass.stage);
+            self.outer_iterations = newton_iteration as u32;
+            if (self.progress)(
+                &newton_stage,
+                newton_iteration,
+                residual_ratio,
+                pass.progress(newton_previous_p),
+            ) {
+                self.stopped = true;
+                return Err("The nonlinear solve was stopped.".to_string());
+            }
+            let tolerance = if residual_norm == 0.0 || first_residual == 0.0 {
+                1e-8
+            } else {
+                (residual_norm / first_residual).sqrt().min(0.1)
+            };
+            let tolerance = tolerance.max(1e-8);
+            let progress = &mut *self.progress;
+            let mut correction_progress = |iteration, residual, p| {
+                let newton_p = newton_previous_p + (newton_current_p - newton_previous_p) * p;
+                let _ = progress(&newton_stage, iteration, residual, pass.progress(newton_p));
+            };
+            #[cfg(feature = "gpu")]
+            let scope = crate::gpu::scope(on_gpu || crate::solver::pmg::gpu_solver());
+            #[cfg(feature = "gpu")]
+            let gpu_correction = if on_gpu {
+                self.devices
+                    .gpu_correction(pass, &residual, tolerance, &mut correction_progress)
+                    .await
+            } else {
+                None
+            };
+            #[cfg(not(feature = "gpu"))]
+            let gpu_correction = None;
+            let correction = match gpu_correction {
+                Some(correction) => correction,
+                None => {
+                    let mut preconditioner = self.problem.preconditioner(&assembly, pass).await?;
+                    cpu_correction(
+                        &assembly,
+                        &residual,
+                        pass,
+                        tolerance,
+                        &mut preconditioner,
+                        &mut correction_progress,
+                    )
+                    .await
+                }
+            };
+            #[cfg(feature = "gpu")]
+            scope.check().await?;
+            let correction = correction?;
+            newton_previous_p = newton_current_p;
+            correction_norm = pcg::dot(&correction, &correction).sqrt();
+            if !correction_norm.is_finite() {
+                return Err("The displacement correction is not finite.".to_string());
+            }
+            if self.problem.plasticity {
+                last_displacement.clone_from(&displacement);
+                last_correction.clone_from(&correction);
+                last_residual_norm = residual_norm;
+                backtracks = 0;
+            }
+            for (value, correction) in displacement.iter_mut().zip(correction) {
+                *value += correction;
+            }
+        }
+        unreachable!()
+    }
+}
+
 /// `solve_nonlinear_external` with the element tangents on `tangent`. With a GPU device, call
 /// [`crate::gpu::init`] on the same thread first. In the browser, await the result.
 #[allow(clippy::too_many_arguments)]
@@ -1281,99 +2409,7 @@ pub async fn solve_nonlinear_device(
 ) -> Result<NonlinearSolution, String> {
     let (supports, support_faces, support_face_ids) =
         resolve(nodes, faces, face_ids, locks, geometry, supports);
-    let supports = &supports;
-    let pattern = Pattern {
-        matrix: BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids),
-        colors: [
-            color_elements(tets),
-            color_elements(prisms),
-            color_elements(pyramids),
-        ],
-    };
-    #[cfg(feature = "gpu")]
-    let mut gpu = match tangent {
-        TangentDevice::Cpu => None,
-        device => {
-            let scope = crate::gpu::scope(true);
-            let made = GpuTangent::new(
-                nodes,
-                tets,
-                prisms,
-                pyramids,
-                raw_tets,
-                &gpu_params(
-                    material,
-                    infill,
-                    layered,
-                    large_rotation,
-                    large_strain,
-                    plasticity,
-                ),
-                plasticity,
-                device == TangentDevice::GpuMixed,
-            );
-            match (made, scope.check().await) {
-                (Ok(gpu), Ok(())) => Some(gpu),
-                _ => {
-                    let reason = crate::gpu::report().tangent != "cpu";
-                    crate::gpu::fall_back(
-                        Some("cpu"),
-                        None,
-                        reason.then_some(crate::gpu::TANGENT_FAILED),
-                    );
-                    None
-                }
-            }
-        }
-    };
-    #[cfg(feature = "gpu")]
-    let follower = (large_rotation || large_strain)
-        && loads
-            .iter()
-            .any(|load| matches!(load, Load::Pressure { .. } | Load::Moment { .. }));
-    #[cfg(feature = "gpu")]
-    let mut gpu_system = match &mut gpu {
-        Some(gpu) if !gpu.mixed() && crate::gpu::f32_solver() => {
-            let reason = if follower {
-                Some(crate::gpu::FOLLOWER)
-            } else if !large_rotation && !large_strain {
-                Some(crate::gpu::SMALL_DEFORMATION)
-            } else {
-                None
-            };
-            let made = match reason {
-                Some(_) => Err(String::new()),
-                None => {
-                    let scope = crate::gpu::scope(true);
-                    let made = crate::par::phase("gpu system", || {
-                        gpu.scatter_into(&pattern.matrix, tets, prisms, pyramids, &pattern.colors)?;
-                        Ok::<_, String>(crate::solver::pmg::GpuSystem::new(
-                            &pattern.matrix,
-                            tets,
-                            prisms,
-                            pyramids,
-                        ))
-                    });
-                    scope.check().await.and(made)
-                }
-            };
-            if made.is_err() {
-                crate::gpu::fall_back(
-                    None,
-                    Some("mixed"),
-                    Some(reason.unwrap_or(crate::gpu::SYSTEM_FAILED)),
-                );
-            }
-            made.ok()
-        }
-        _ => None,
-    };
-    #[cfg(not(feature = "gpu"))]
-    let mut gpu: Option<GpuTangent> = match tangent {
-        TangentDevice::Cpu => None,
-        _ => return Err("This build has no GPU support.".to_string()),
-    };
-    let mut dead = mixed_dead_load_vector(
+    let mut problem = NonlinearProblem {
         nodes,
         tets,
         prisms,
@@ -1383,800 +2419,65 @@ pub async fn solve_nonlinear_device(
         face_ids,
         locks,
         geometry,
-        1.0,
-        material[2],
         infill,
-        gravity,
+        material,
+        layered,
         loads,
-    );
-    for (value, external) in dead.iter_mut().zip(external) {
-        *value += external;
-    }
-    let diagonal = {
-        let mut low = [f64::INFINITY; 3];
-        let mut high = [f64::NEG_INFINITY; 3];
-        for position in nodes {
-            for component in 0..3 {
-                low[component] = low[component].min(position[component]);
-                high[component] = high[component].max(position[component]);
-            }
-        }
-        (0..3)
-            .map(|component| (high[component] - low[component]).powi(2))
-            .sum::<f64>()
-            .sqrt()
+        large_rotation,
+        large_strain,
+        plasticity,
+        supports,
+        support_faces,
+        support_face_ids,
+        pattern: Pattern {
+            matrix: BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids),
+            colors: [
+                color_elements(tets),
+                color_elements(prisms),
+                color_elements(pyramids),
+            ],
+        },
+        dead: Vec::new(),
+        displacement_tolerance: 0.0,
+        full_load_norm: 0.0,
     };
-    let displacement_tolerance =
-        if plasticity { 1e-5 } else { 1e-6 } * diagonal.max(f64::MIN_POSITIVE);
-    let (full_pressure, full_moment) = (
-        follower_pressure_vector(nodes, faces, face_ids, loads, 1.0),
-        follower_moment_vector(nodes, nodes, faces, face_ids, loads, 1.0),
-    );
-    let full_load_norm = dead
-        .iter()
-        .enumerate()
-        .map(|(index, dead)| {
-            let external = dead
-                + full_pressure.get(index).copied().unwrap_or(0.0)
-                + full_moment.get(index).copied().unwrap_or(0.0);
-            external * external
-        })
-        .sum::<f64>()
-        .sqrt();
-    if !large_rotation && !large_strain {
-        for ((value, pressure), moment) in dead.iter_mut().zip(full_pressure).zip(full_moment) {
-            *value += pressure + moment;
-        }
-    }
-    let mut cached: Option<NonlinearSolution> = None;
-    let mut load_fraction = 0.0_f64;
-    let mut step_size = 0.2_f64;
-    let mut last_increment = Vec::new();
-    let mut last_step_size = 0.0_f64;
-    let mut step_number = 0;
-    let mut stopped = false;
-    let mut outer_iterations: u32;
-    let mut permanent = false;
-    let mut permanent_step_size: Option<f64> = None;
-    let mut permanent_steps = 0;
-    let mut loaded: Option<NonlinearSolution> = None;
+    let devices = Devices::new(&problem, tangent).await?;
+    problem.set_loads(gravity, external);
     // The nonlinear unload takes about as long as the loading.
-    let unload_share = if plasticity && (large_rotation || large_strain || supports.unilateral()) {
-        0.5
-    } else {
-        0.0
-    };
-    let report = progress;
+    let unload_share =
+        if plasticity && (large_rotation || large_strain || problem.supports.unilateral()) {
+            0.5
+        } else {
+            0.0
+        };
     let mut maximum_progress = 0.0_f64;
     let progress = &mut |stage: &str, iteration: usize, residual: f64, p: f64| {
         maximum_progress = maximum_progress.max(p);
-        report(stage, iteration, residual, maximum_progress)
+        progress(stage, iteration, residual, maximum_progress)
     };
-
-    'steps: while load_fraction < 1.0 || permanent {
-        let mut cuts = 0;
-        loop {
-            let target = if permanent {
-                permanent_step_size.map_or(0.0, |step| (load_fraction - step).max(0.0))
-            } else {
-                (load_fraction + step_size).min(1.0)
-            };
-            let base = load_fraction;
-            let unload_start = loaded.as_ref().map_or(1.0, |loaded| loaded.load_fraction);
-            let overall_progress = |load_progress: f64| {
-                if permanent {
-                    1.0 - unload_share * load_progress / unload_start
-                } else {
-                    (1.0 - unload_share) * load_progress
-                }
-            };
-            step_number += 1;
-            let stage = if permanent {
-                "Unloading".to_string()
-            } else if cuts > 0 {
-                format!("Step {step_number} (smaller step)")
-            } else {
-                format!("Step {step_number}")
-            };
-            outer_iterations = 0;
-            if progress(&stage, 0, f64::NAN, overall_progress(base)) {
-                if permanent {
-                    let mut loaded = loaded.take().unwrap();
-                    loaded.note = Some("The permanent deformation is not available.".to_string());
-                    return Ok(loaded);
-                }
-                let mut solution = match cached {
-                    Some(solution) => solution,
-                    None => {
-                        return Err(
-                            "The nonlinear solve was stopped before a load step converged."
-                                .to_string(),
-                        );
-                    }
-                };
-                solution.iterations = outer_iterations;
-                solution.note = Some(format!(
-                    "The result is at {:.1} % of the load",
-                    100.0 * solution.load_fraction
-                ));
-                if plasticity {
-                    loaded = Some(solution);
-                    cached = None;
-                    permanent = true;
-                    stopped = false;
-                    continue 'steps;
-                }
-                return Ok(solution);
-            }
-            if permanent && !large_rotation && !large_strain && !supports.unilateral() {
-                let mut loaded = loaded.take().unwrap();
-                let matrix = crate::fem::assembly::assemble_mixed(
-                    nodes,
-                    tets,
-                    prisms,
-                    pyramids,
-                    raw_tets,
-                    infill,
-                    [material[0], material[1], material[2], material[6]],
-                    None,
-                );
-                let external = dead
-                    .iter()
-                    .map(|value| loaded.load_fraction * value)
-                    .collect::<Vec<_>>();
-                let linear = crate::fem::contact::solve_mixed(
-                    nodes,
-                    tets,
-                    prisms,
-                    pyramids,
-                    &support_faces,
-                    &support_face_ids,
-                    locks,
-                    geometry,
-                    matrix,
-                    &external,
-                    supports,
-                    &mut |_, iteration, residual, _| {
-                        let _ = progress(&stage, iteration, residual, 1.0);
-                    },
-                    crate::solver::pmg::gpu_solver(),
-                )
-                .await;
-                match linear {
-                    Ok(linear) => {
-                        loaded.permanent_displacement = Some(
-                            loaded
-                                .contact
-                                .displacement
-                                .iter()
-                                .zip(linear.displacement)
-                                .map(|(loaded, linear)| loaded - linear)
-                                .collect(),
-                        );
-                    }
-                    Err(_) => {
-                        loaded.note =
-                            Some("The permanent deformation is not available.".to_string());
-                    }
-                }
-                return Ok(loaded);
-            }
-            let initial = cached.as_ref().map_or_else(
-                || {
-                    if permanent {
-                        loaded.as_ref().unwrap().contact.displacement.clone()
-                    } else {
-                        vec![0.0; 3 * nodes.len()]
-                    }
-                },
-                |solution| {
-                    let mut displacement = solution.contact.displacement.clone();
-                    if plasticity && !permanent && last_step_size > 0.0 {
-                        let scale = (target - base) / last_step_size;
-                        for (value, increment) in displacement.iter_mut().zip(&last_increment) {
-                            *value += scale * increment;
-                        }
-                    }
-                    displacement
-                },
-            );
-            let contact = supports.unilateral();
-            let committed_tet = if permanent {
-                loaded.as_ref().unwrap().tet_history.clone()
-            } else {
-                cached.as_ref().map_or_else(
-                    || vec![[MaterialHistory::default(); 4]; tets.len()],
-                    |solution| solution.tet_history.clone(),
-                )
-            };
-            let committed_prism = if permanent {
-                loaded.as_ref().unwrap().prism_history.clone()
-            } else {
-                cached.as_ref().map_or_else(
-                    || vec![[MaterialHistory::default(); 9]; prisms.len()],
-                    |solution| solution.prism_history.clone(),
-                )
-            };
-            let committed_pyramid = if permanent {
-                loaded.as_ref().unwrap().pyramid_history.clone()
-            } else {
-                cached.as_ref().map_or_else(
-                    || vec![[MaterialHistory::default(); 36]; pyramids.len()],
-                    |solution| solution.pyramid_history.clone(),
-                )
-            };
-            #[cfg(feature = "gpu")]
-            if let Some(gpu) = &gpu {
-                gpu.upload_history(&committed_tet, &committed_prism, &committed_pyramid);
-            }
-            let active = cached
-                .as_ref()
-                .or_else(|| permanent.then(|| loaded.as_ref().unwrap()))
-                .map(|solution| {
-                    (
-                        solution.contact.active.clone(),
-                        solution.contact.pairs.clone(),
-                    )
-                });
-            let result = async {
-                let mut active_set = match active {
-                    Some((active, pairs)) => ActiveSet::resume(active, pairs),
-                    None => ActiveSet::new(&support_face_ids, supports),
-                };
-                let mut displacement = initial;
-                let mut newton_iterations = 0;
-                let mut initial_changes = None;
-                let mut contact_previous_p = 0.0;
-                let mut contact_current_p = 0.0;
-                let deformed = |displacement: &[f64]| Supports {
-                    deformed: nodes
-                        .iter()
-                        .enumerate()
-                        .map(|(node, point)| {
-                            std::array::from_fn(|axis| point[axis] + displacement[3 * node + axis])
-                        })
-                        .collect(),
-                    ..supports.clone()
-                };
-                for contact_step in 1..=MAX_ACTIVE_SET_STEPS {
-                    let (projectors, couplings) = crate::par::phase("contact constraints", || {
-                        active_set.constraints(
-                            nodes,
-                            &support_faces,
-                            &support_face_ids,
-                            locks,
-                            geometry,
-                            &deformed(&displacement),
-                        )
-                    });
-                    pcg::project_in_place(&mut displacement, &projectors);
-                    couplings.enforce(&mut displacement);
-                    let map_progress = |newton_p: f64| {
-                        let step_p = if contact {
-                            contact_previous_p + (contact_current_p - contact_previous_p) * newton_p
-                        } else {
-                            newton_p
-                        };
-                        overall_progress(base + (target - base) * step_p)
-                    };
-                    let pass_stage = if contact {
-                        format!("{stage}, contact {contact_step}")
-                    } else {
-                        stage.clone()
-                    };
-                    if contact {
-                        outer_iterations = 0;
-                        if progress(&pass_stage, 0, f64::NAN, map_progress(0.0)) {
-                            stopped = true;
-                            return Err("The nonlinear solve was stopped.".to_string());
-                        }
-                    }
-                    #[cfg(feature = "gpu")]
-                    let mut f32_failed = None;
-                    #[cfg_attr(not(feature = "gpu"), allow(clippy::never_loop))]
-                    let solved = loop {
-                        #[cfg(feature = "gpu")]
-                        let on_gpu = {
-                            crate::gpu::take_failure();
-                            let f32_solver = gpu_system.is_some() && f32_failed.is_none();
-                            if f32_solver && !couplings.is_empty() {
-                                crate::gpu::fall_back(None, Some("mixed"), Some(crate::gpu::TIED));
-                            }
-                            f32_solver && couplings.is_empty()
-                        };
-                        #[cfg(not(feature = "gpu"))]
-                        let on_gpu = false;
-                        let attempt = async {
-                            let mut displacement = displacement.clone();
-                            let mut initial_residual = None;
-                            let mut correction_norm = f64::INFINITY;
-                            let mut newton_previous_p = 0.0;
-                            let mut last_displacement = Vec::new();
-                            let mut last_correction = Vec::new();
-                            let mut last_residual_norm = 0.0;
-                            let mut backtracks = 0;
-                            let newton_limit = if permanent && permanent_step_size.is_none() {
-                                8
-                            } else {
-                                40
-                            };
-                            for iteration in 0..=newton_limit {
-                                let current = deformed_nodes(nodes, &displacement);
-                                #[cfg(feature = "gpu")]
-                                let scope = crate::gpu::scope(gpu.is_some());
-                                let assembly = crate::par::phase_async(
-                                    "assembly",
-                                    assemble_nonlinear(
-                                        nodes,
-                                        tets,
-                                        prisms,
-                                        pyramids,
-                                        raw_tets,
-                                        faces,
-                                        face_ids,
-                                        infill,
-                                        material,
-                                        layered,
-                                        large_rotation,
-                                        large_strain,
-                                        plasticity,
-                                        &committed_tet,
-                                        &committed_prism,
-                                        &committed_pyramid,
-                                        loads,
-                                        target,
-                                        &displacement,
-                                        &pattern,
-                                        gpu.as_mut(),
-                                        on_gpu,
-                                    ),
-                                )
-                                .await;
-                                #[cfg(feature = "gpu")]
-                                scope.check().await?;
-                                let assembly = assembly?;
-                                let (pressure, moment) = if large_rotation || large_strain {
-                                    (
-                                        follower_pressure_vector(
-                                            &current, faces, face_ids, loads, target,
-                                        ),
-                                        follower_moment_vector(
-                                            nodes, &current, faces, face_ids, loads, target,
-                                        ),
-                                    )
-                                } else {
-                                    (vec![0.0; displacement.len()], vec![0.0; displacement.len()])
-                                };
-                                let mut reaction = assembly.internal_force.clone();
-                                let mut residual = vec![0.0; displacement.len()];
-                                let mut external_norm_squared = 0.0_f64;
-                                for index in 0..residual.len() {
-                                    let external =
-                                        target * dead[index] + pressure[index] + moment[index];
-                                    reaction[index] -= external;
-                                    residual[index] = -reaction[index];
-                                    external_norm_squared += external * external;
-                                }
-                                pcg::project_in_place(&mut residual, &projectors);
-                                couplings.project_in_place(&mut residual);
-                                let residual_norm = pcg::dot(&residual, &residual).sqrt();
-                                let external_norm = external_norm_squared.sqrt();
-                                let residual_ratio = if external_norm > 0.0 {
-                                    residual_norm / external_norm
-                                } else {
-                                    residual_norm
-                                };
-                                let tolerance_norm = if target == 0.0 {
-                                    full_load_norm
-                                } else {
-                                    external_norm
-                                };
-                                let newton_tolerance =
-                                    if plasticity { 1e-5 } else { 1e-6 } * tolerance_norm;
-                                if residual_norm <= newton_tolerance
-                                    && correction_norm <= displacement_tolerance
-                                {
-                                    let newton_stage =
-                                        format!("{pass_stage}, Newton iteration {iteration}");
-                                    let _ = progress(
-                                        &newton_stage,
-                                        iteration,
-                                        residual_ratio,
-                                        map_progress(1.0),
-                                    );
-                                    return Ok((assembly, displacement, reaction, iteration));
-                                }
-                                if iteration == newton_limit {
-                                    return Err(format!(
-                                        "Newton did not converge in {newton_limit} iterations."
-                                    ));
-                                }
-                                if (permanent || (plasticity && cached.is_some()))
-                                    && !last_correction.is_empty()
-                                    && residual_norm > 2.0 * last_residual_norm
-                                {
-                                    if backtracks == 16 {
-                                        return Err(
-                                            "The Newton line search did not converge.".to_string()
-                                        );
-                                    }
-                                    displacement.copy_from_slice(&last_displacement);
-                                    for (value, correction) in
-                                        displacement.iter_mut().zip(&mut last_correction)
-                                    {
-                                        *correction *= 0.5;
-                                        *value += *correction;
-                                    }
-                                    backtracks += 1;
-                                    continue;
-                                }
-                                let first_residual = *initial_residual.get_or_insert(residual_norm);
-                                let newton_current_p =
-                                    log_progress(first_residual, residual_norm, newton_tolerance)
-                                        .min(1.0 - 1e-12);
-                                let newton_iteration = iteration + 1;
-                                let newton_stage =
-                                    format!("{pass_stage}, Newton iteration {newton_iteration}");
-                                outer_iterations = newton_iteration as u32;
-                                if progress(
-                                    &newton_stage,
-                                    newton_iteration,
-                                    residual_ratio,
-                                    map_progress(newton_previous_p),
-                                ) {
-                                    stopped = true;
-                                    return Err("The nonlinear solve was stopped.".to_string());
-                                }
-                                let tolerance = if residual_norm == 0.0 || first_residual == 0.0 {
-                                    1e-8
-                                } else {
-                                    (residual_norm / first_residual).sqrt().min(0.1)
-                                };
-                                let tolerance = tolerance.max(1e-8);
-                                let mut correction_progress = |iteration, residual, p| {
-                                    let newton_p = newton_previous_p
-                                        + (newton_current_p - newton_previous_p) * p;
-                                    let _ = progress(
-                                        &newton_stage,
-                                        iteration,
-                                        residual,
-                                        map_progress(newton_p),
-                                    );
-                                };
-                                #[cfg(feature = "gpu")]
-                                let scope =
-                                    crate::gpu::scope(on_gpu || crate::solver::pmg::gpu_solver());
-                                #[cfg(feature = "gpu")]
-                                let gpu_correction = match (&mut gpu_system, &gpu) {
-                                    (Some(system), Some(gpu)) if on_gpu => Some(
-                                        system
-                                            .solve(
-                                                gpu.matrix().unwrap(),
-                                                &projectors,
-                                                &residual,
-                                                tolerance.max(1e-5),
-                                                &mut correction_progress,
-                                            )
-                                            .await
-                                            .map_err(|error| {
-                                                // An indefinite matrix also stops the CPU PCG.
-                                                // The load step cut handles it, not a retry.
-                                                if error == crate::solver::pcg::MOVEMENT_ERROR {
-                                                    error
-                                                } else {
-                                                    crate::gpu::fail(error)
-                                                }
-                                            }),
-                                    ),
-                                    _ => None,
-                                };
-                                #[cfg(not(feature = "gpu"))]
-                                let gpu_correction = None;
-                                let correction = match gpu_correction {
-                                    Some(correction) => correction,
-                                    None => {
-                                        let solver_matrix = assembly
-                                            .preconditioner_matrix
-                                            .as_ref()
-                                            .unwrap_or(&assembly.matrix);
-                                        let mut preconditioner = crate::par::phase_async(
-                                            "preconditioner",
-                                            Multigrid::new_async(
-                                                solver_matrix,
-                                                tets,
-                                                prisms,
-                                                pyramids,
-                                                &projectors,
-                                                crate::solver::pmg::gpu_solver()
-                                                    && assembly.preconditioner_matrix.is_none(),
-                                            ),
-                                        )
-                                        .await?;
-                                        if assembly.preconditioner_matrix.is_some() {
-                                            crate::par::phase("pcg", || {
-                                                pcg::solve_nonsymmetric_with_tolerance(
-                                                    &assembly.matrix,
-                                                    &residual,
-                                                    &projectors,
-                                                    &couplings,
-                                                    tolerance,
-                                                    &mut preconditioner,
-                                                    &mut correction_progress,
-                                                )
-                                            })
-                                        } else {
-                                            crate::par::phase_async(
-                                                "pcg",
-                                                pcg::solve_from_with_tolerance_async(
-                                                    &assembly.matrix,
-                                                    &residual,
-                                                    &projectors,
-                                                    &couplings,
-                                                    &[],
-                                                    tolerance,
-                                                    &mut preconditioner,
-                                                    &mut correction_progress,
-                                                ),
-                                            )
-                                            .await
-                                        }
-                                    }
-                                };
-                                #[cfg(feature = "gpu")]
-                                scope.check().await?;
-                                let correction = correction?;
-                                newton_previous_p = newton_current_p;
-                                correction_norm = pcg::dot(&correction, &correction).sqrt();
-                                if !correction_norm.is_finite() {
-                                    return Err(
-                                        "The displacement correction is not finite.".to_string()
-                                    );
-                                }
-                                if plasticity {
-                                    last_displacement.clone_from(&displacement);
-                                    last_correction.clone_from(&correction);
-                                    last_residual_norm = residual_norm;
-                                    backtracks = 0;
-                                }
-                                for (value, correction) in displacement.iter_mut().zip(correction) {
-                                    *value += correction;
-                                }
-                            }
-                            unreachable!()
-                        }
-                        .await;
-                        #[cfg(feature = "gpu")]
-                        match (&attempt, f32_failed) {
-                            (Err(_), _) if crate::gpu::take_failure() => {
-                                let report = crate::gpu::report();
-                                if crate::gpu::degrade(on_gpu) {
-                                    f32_failed = Some(report);
-                                } else {
-                                    gpu = None;
-                                    gpu_system = None;
-                                }
-                                continue;
-                            }
-                            (Err(_), Some(report)) => crate::gpu::restore(report),
-                            (Ok(_), Some(_)) => gpu_system = None,
-                            _ => {}
-                        }
-                        break attempt?;
-                    };
-                    let (assembly, next_displacement, reaction, iterations) = solved;
-                    newton_iterations += iterations;
-                    displacement = next_displacement;
-                    match crate::par::phase("contact update", || {
-                        active_set.update(
-                            nodes,
-                            &support_faces,
-                            &support_face_ids,
-                            locks,
-                            geometry,
-                            &deformed(&displacement),
-                            &couplings,
-                            &displacement,
-                            &reaction,
-                        )
-                    })? {
-                        ActiveSetUpdate::Converged {
-                            active,
-                            gaps,
-                            forces,
-                            pairs,
-                        } => {
-                            if contact {
-                                let _ = progress(
-                                    &format!("{pass_stage}, Newton iteration {iterations}"),
-                                    iterations,
-                                    f64::NAN,
-                                    overall_progress(target),
-                                );
-                            }
-                            return Ok((
-                                assembly,
-                                displacement,
-                                active,
-                                gaps,
-                                forces,
-                                projectors,
-                                pairs,
-                                newton_iterations,
-                            ));
-                        }
-                        ActiveSetUpdate::Continue { changed } => {
-                            if let Some(initial) = initial_changes {
-                                contact_previous_p = contact_current_p;
-                                contact_current_p =
-                                    log_progress(initial as f64 + 1.0, changed as f64 + 1.0, 1.0);
-                            } else {
-                                initial_changes = Some(changed);
-                            }
-                        }
-                    }
-                }
-                Err("The contact did not converge.".to_string())
-            }
-            .await;
-            match result {
-                Ok((
-                    assembly,
-                    displacement,
-                    active,
-                    gaps,
-                    forces,
-                    projectors,
-                    pairs,
-                    iterations,
-                )) => {
-                    load_fraction = target;
-                    let solution = NonlinearSolution {
-                        contact: ContactSolution {
-                            displacement,
-                            active,
-                            gaps,
-                            forces,
-                            matrix: assembly.matrix,
-                            projectors,
-                            pairs,
-                        },
-                        permanent_displacement: None,
-                        tet_quadrature: assembly.tet_quadrature,
-                        prism_quadrature: assembly.prism_quadrature,
-                        pyramid_quadrature: assembly.pyramid_quadrature,
-                        tet_history: assembly.tet_history,
-                        prism_history: assembly.prism_history,
-                        pyramid_history: assembly.pyramid_history,
-                        load_fraction,
-                        max_strain: assembly.max_strain,
-                        note: None,
-                        iterations: outer_iterations,
-                    };
-                    if permanent {
-                        if target == 0.0 {
-                            let mut loaded = loaded.take().unwrap();
-                            loaded.permanent_displacement = Some(solution.contact.displacement);
-                            return Ok(loaded);
-                        }
-                        permanent_steps += 1;
-                        if permanent_steps == 4 {
-                            let mut loaded = loaded.take().unwrap();
-                            loaded.note =
-                                Some("The permanent deformation is not available.".to_string());
-                            return Ok(loaded);
-                        }
-                        permanent_step_size = Some(load_fraction);
-                        cached = Some(solution);
-                        break;
-                    }
-                    on_step(load_fraction, &solution.contact.displacement, iterations);
-                    let remaining = 1.0 - load_fraction;
-                    let step = target - base;
-                    if plasticity && remaining > 0.0 {
-                        step_size = 0.5_f64.min(remaining);
-                    } else if iterations < 5 && remaining > 0.0 {
-                        step_size = (1.5 * step).min(remaining);
-                    } else {
-                        step_size = step.min(remaining);
-                    }
-                    if remaining == 0.0 {
-                        if !contact {
-                            let stage = format!("{stage}, Newton iteration {iterations}");
-                            let _ =
-                                progress(&stage, iterations, f64::NAN, overall_progress(target));
-                        }
-                        if plasticity {
-                            loaded = Some(solution);
-                            cached = None;
-                            permanent = true;
-                            stopped = false;
-                            continue 'steps;
-                        }
-                        return Ok(solution);
-                    }
-                    if plasticity {
-                        last_increment = solution.contact.displacement.clone();
-                        if let Some(previous) = &cached {
-                            for (value, previous) in last_increment
-                                .iter_mut()
-                                .zip(&previous.contact.displacement)
-                            {
-                                *value -= previous;
-                            }
-                        }
-                        last_step_size = step;
-                    }
-                    cached = Some(solution);
-                    break;
-                }
-                Err(error) => {
-                    if permanent {
-                        if stopped || permanent_steps >= 4 || cuts == 2 {
-                            let mut loaded = loaded.take().unwrap();
-                            loaded.note =
-                                Some("The permanent deformation is not available.".to_string());
-                            return Ok(loaded);
-                        }
-                        if permanent_step_size.is_some() {
-                            cuts += 1;
-                            permanent_step_size = Some(0.5 * (load_fraction - target));
-                        } else {
-                            permanent_step_size = Some(0.5 * load_fraction);
-                        }
-                        step_number -= 1;
-                        continue;
-                    }
-                    if stopped {
-                        let mut solution = match cached {
-                            Some(solution) => solution,
-                            None => return Err(error),
-                        };
-                        solution.iterations = outer_iterations;
-                        solution.note = Some(format!(
-                            "The result is at {:.1} % of the load",
-                            100.0 * solution.load_fraction
-                        ));
-                        if plasticity {
-                            loaded = Some(solution);
-                            cached = None;
-                            permanent = true;
-                            stopped = false;
-                            continue 'steps;
-                        }
-                        return Ok(solution);
-                    }
-                    if cuts == 5 {
-                        let mut solution = match cached {
-                            Some(solution) => solution,
-                            None => {
-                                return Err(format!(
-                                    "The nonlinear solve did not converge at {:.1} % of the load: {error}",
-                                    100.0 * load_fraction
-                                ));
-                            }
-                        };
-                        solution.iterations = outer_iterations;
-                        solution.note = Some(format!(
-                            "The solve stopped at {:.1} % of the load. The part can snap through or buckle at this load.",
-                            100.0 * solution.load_fraction
-                        ));
-                        if plasticity {
-                            loaded = Some(solution);
-                            cached = None;
-                            permanent = true;
-                            stopped = false;
-                            continue 'steps;
-                        }
-                        return Ok(solution);
-                    }
-                    cuts += 1;
-                    step_number -= 1;
-                    step_size = 0.5 * (target - load_fraction);
-                }
-            }
-        }
+    let path = LoadPath {
+        cached: None,
+        loaded: None,
+        load_fraction: 0.0,
+        step_size: 0.2,
+        last_increment: Vec::new(),
+        last_step_size: 0.0,
+        step_number: 0,
+        cuts: 0,
+        permanent: false,
+        permanent_step_size: None,
+        permanent_steps: 0,
+        unload_share,
+    };
+    NonlinearSolver {
+        problem,
+        devices,
+        progress,
+        outer_iterations: 0,
+        stopped: false,
     }
-    unreachable!()
+    .solve(path, on_step)
+    .await
 }
 
 #[cfg(all(test, feature = "gpu"))]
