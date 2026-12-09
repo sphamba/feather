@@ -620,7 +620,7 @@ pub fn refine(
         });
         let mut near = near.into_iter();
         queue.retain(|entry| {
-            let near = near.next().unwrap();
+            let near = near.next().expect("each queue entry has a result");
             if near[0] == u32::MAX {
                 return false;
             }

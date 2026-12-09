@@ -265,7 +265,8 @@ fn dedup(mesh: &mut Mesh, repairs: &mut Repairs) {
         }
     }
     let mut keep = keep.into_iter();
-    mesh.triangles.retain(|_| keep.next().unwrap());
+    mesh.triangles
+        .retain(|_| keep.next().expect("each triangle has a flag"));
 }
 
 /// Closes the holes with a perimeter up to `max_perimeter`. Returns the number of holes that stay open.
@@ -292,7 +293,7 @@ fn close_holes(mesh: &mut Mesh, max_perimeter: f64, repairs: &mut Repairs) -> us
         }
         let mut hole = vec![start];
         let closed = loop {
-            match next.get(hole.last().unwrap()) {
+            match next.get(hole.last().expect("a hole starts with a vertex")) {
                 Some(&v) if v == start => break true,
                 Some(&v) if seen.insert(v) => hole.push(v),
                 _ => break false,
@@ -493,7 +494,9 @@ fn fuse(mesh: &mut Mesh, mut contacts: Vec<([u32; 3], Point, Point, f64)>, tol: 
             }
             [k] => split_edge(mesh, tri[(k + 1) % 3], tri[(k + 2) % 3], v),
             _ => {
-                let k = (0..3).max_by(|&i, &j| u[i].total_cmp(&u[j])).unwrap();
+                let k = (0..3)
+                    .max_by(|&i, &j| u[i].total_cmp(&u[j]))
+                    .expect("the range of 3 axes is not empty");
                 weld.insert(v, tri[k]);
             }
         }
@@ -621,7 +624,9 @@ pub fn orient(mesh: &mut Mesh) {
 
 fn is_binary(bytes: &[u8]) -> bool {
     bytes.len() >= 84
-        && 84 + 50 * u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as u64
+        && 84
+            + 50 * u32::from_le_bytes(bytes[80..84].try_into().expect("the range has 4 bytes"))
+                as u64
             == bytes.len() as u64
 }
 

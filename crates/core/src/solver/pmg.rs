@@ -153,11 +153,19 @@ impl Transfer {
             .collect();
         let coarse_prisms = prisms
             .iter()
-            .map(|prism| prism[..6].try_into().unwrap())
+            .map(|prism| {
+                prism[..6]
+                    .try_into()
+                    .expect("a prism starts with its 6 corners")
+            })
             .collect();
         let coarse_pyramids = pyramids
             .iter()
-            .map(|pyramid| pyramid[..5].try_into().unwrap())
+            .map(|pyramid| {
+                pyramid[..5]
+                    .try_into()
+                    .expect("a pyramid starts with its 5 corners")
+            })
             .collect();
         Self {
             n_corners: n_nodes,
@@ -293,8 +301,11 @@ impl Transfer {
                     }
                     let start = coarse.row_offsets[i];
                     let end = coarse.row_offsets[i + 1];
-                    let diagonal =
-                        start + coarse.columns[start..end].binary_search(&i).unwrap() - base;
+                    let diagonal = start
+                        + coarse.columns[start..end]
+                            .binary_search(&i)
+                            .expect("the coarse pattern has the diagonal")
+                        - base;
                     for row in 0..3 {
                         for column in 0..3 {
                             values[diagonal][row][column] +=
@@ -328,7 +339,11 @@ fn add_block(
 ) {
     let start = coarse.row_offsets[row];
     let end = coarse.row_offsets[row + 1];
-    let offset = start + coarse.columns[start..end].binary_search(&column).unwrap() - base;
+    let offset = start
+        + coarse.columns[start..end]
+            .binary_search(&column)
+            .expect("the matrix pattern has each cell node pair")
+        - base;
     let contribution = multiply(&multiply(left, fine), right);
     for i in 0..3 {
         for j in 0..3 {
@@ -694,7 +709,7 @@ impl Preconditioner for Multigrid<'_> {
         if self.gpu.0.is_some() {
             return Box::pin(async move {
                 let Some(level) = &self.gpu.0 else {
-                    unreachable!()
+                    unreachable!("the GPU level was checked")
                 };
                 let done = crate::par::phase_async("mg gpu", level.v_cycle(r, z)).await;
                 if done.is_err()
@@ -738,7 +753,10 @@ fn jacobi_lists(
     let blocks = offsets.len() - 1;
     let mut inverse_offsets = vec![0];
     for block in offsets.windows(2) {
-        inverse_offsets.push(inverse_offsets.last().unwrap() + (3 * (block[1] - block[0])).pow(2));
+        inverse_offsets.push(
+            inverse_offsets.last().expect("the offsets start with 0")
+                + (3 * (block[1] - block[0])).pow(2),
+        );
     }
     let index = super::pcg::gpu_blocks(&offsets, &nodes, &inverse_offsets, &[]).0;
     let mut order: Vec<usize> = (0..blocks).collect();
@@ -812,7 +830,8 @@ impl GpuSystem {
                             };
                             for j in targets.into_iter().filter(|&j| j != u32::MAX) {
                                 pairs.push((
-                                    row.binary_search(&(j as usize)).unwrap(),
+                                    row.binary_search(&(j as usize))
+                                        .expect("the row has each transfer target"),
                                     block as u32,
                                 ));
                             }

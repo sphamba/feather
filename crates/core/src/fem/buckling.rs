@@ -32,7 +32,7 @@ fn positive_semidefinite(stress: [f64; 6]) -> bool {
         let (p, q) = [(0, 1), (0, 2), (1, 2)]
             .into_iter()
             .max_by(|&a, &b| tensor[a.0][a.1].abs().total_cmp(&tensor[b.0][b.1].abs()))
-            .unwrap();
+            .expect("a 3 by 3 matrix has off-diagonal terms");
         if tensor[p][q].abs() <= f64::EPSILON * scale {
             break;
         }

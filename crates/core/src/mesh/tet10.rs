@@ -80,7 +80,7 @@ pub(crate) fn middle_lock(
     if let Some(ids) = boundary_faces.get(&edge_key(a, b))
         && ids.len() == 1
     {
-        return Lock::Face(*ids.iter().next().unwrap());
+        return Lock::Face(*ids.iter().next().expect("the set has 1 face"));
     }
     for edge in 0..geometry.edges.len() as u32 {
         if on_edge(geometry, la, edge) && on_edge(geometry, lb, edge) {

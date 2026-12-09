@@ -330,7 +330,10 @@ impl SizeField {
                 continue;
             }
             let length = polyline_length(mesh, &edge.points);
-            for &point in [edge.points.first().unwrap(), edge.points.last().unwrap()] {
+            for &point in [
+                edge.points.first().expect("an edge has points"),
+                edge.points.last().expect("an edge has points"),
+            ] {
                 sharp_ends[point as usize].0 += 1;
                 sharp_ends[point as usize].1 = length;
             }
@@ -353,7 +356,7 @@ impl SizeField {
             .into_iter()
             .map(|d| (dot(d, d).sqrt() / cell).ceil() as usize)
             .max()
-            .unwrap()
+            .expect("the size list is not empty")
             .max(1);
             for i in 0..=steps {
                 for j in 0..=steps - i {

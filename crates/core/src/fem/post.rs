@@ -216,12 +216,14 @@ fn scatter_solid_post<const N: usize>(
     gradient_ptrs: &[ColoredPtr<[[f64; 3]; 3]>; 2],
     weight_ptrs: &[ColoredPtr<f64>; 2],
 ) {
-    // SAFETY: Cells in one color have no shared nodes and colors run serially.
     scatter_colored(&color_elements(cells), |index| {
         let cell = &cells[index as usize];
         let post = &posts[index as usize];
         for (local, &node) in cell.iter().enumerate() {
             let node = node as usize;
+            // SAFETY: `add` checks the bounds. The sums stay borrowed for the scatter. Cells in
+            // one color have no shared nodes and colors run serially, thus no other thread
+            // accesses this node.
             unsafe {
                 *sum_ptrs[1].add(node) += post.volume * post.values[local];
                 for (component, values) in post.component_values.iter().enumerate() {
@@ -440,7 +442,7 @@ fn post_process_impl(
     });
     let tet_posts: Vec<_> = tet_posts
         .into_iter()
-        .map(|post| post.into_inner().unwrap())
+        .map(|post| post.into_inner().expect("each element is computed once"))
         .collect();
     let (mut max_von_mises, mut max_von_mises_at) = map_reduce(
         tet_posts.len(),
@@ -478,7 +480,6 @@ fn post_process_impl(
         ColoredPtr::from_slice(core_weights),
         ColoredPtr::from_slice(solid_weights),
     ];
-    // SAFETY: Elements in one color have no shared nodes and colors run serially.
     scatter_colored(&color_elements(tets), |index| {
         let tet = &tets[index as usize];
         let post = &tet_posts[index as usize];
@@ -486,6 +487,9 @@ fn post_process_impl(
         let volume = post.volume;
         for corner in 0..4 {
             let node = tet[corner] as usize;
+            // SAFETY: `add` checks the bounds. The sums stay borrowed for the scatter. Cells in
+            // one color have no shared nodes and colors run serially, thus no other thread
+            // accesses this node.
             unsafe {
                 *sum_ptrs[region].add(node) += volume * post.values[corner];
                 for (component, values) in post.component_values.iter().enumerate() {
@@ -504,6 +508,9 @@ fn post_process_impl(
         }
         for (local, &[a, b]) in EDGES.iter().enumerate() {
             let node = tet[local + 4] as usize;
+            // SAFETY: `add` checks the bounds. The sums stay borrowed for the scatter. Cells in
+            // one color have no shared nodes and colors run serially, thus no other thread
+            // accesses this node.
             unsafe {
                 *sum_ptrs[region].add(node) += volume * 0.5 * (post.values[a] + post.values[b]);
                 for (component, values) in post.component_values.iter().enumerate() {
@@ -561,7 +568,7 @@ fn post_process_impl(
     });
     let prism_posts: Vec<PrismPost> = prism_posts
         .into_iter()
-        .map(|post| post.into_inner().unwrap())
+        .map(|post| post.into_inner().expect("each element is computed once"))
         .collect();
     for post in &prism_posts {
         if post.max_von_mises > max_von_mises {
@@ -607,7 +614,7 @@ fn post_process_impl(
     });
     let pyramid_posts: Vec<PyramidPost> = pyramid_posts
         .into_iter()
-        .map(|post| post.into_inner().unwrap())
+        .map(|post| post.into_inner().expect("each element is computed once"))
         .collect();
     for post in &pyramid_posts {
         if post.max_von_mises > max_von_mises {

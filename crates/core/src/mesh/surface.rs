@@ -84,7 +84,9 @@ fn normal(a: Point, b: Point, c: Point) -> Point {
 }
 
 fn third(tri: [u32; 3], a: u32, b: u32) -> u32 {
-    *tri.iter().find(|&&v| v != a && v != b).unwrap()
+    *tri.iter()
+        .find(|&&v| v != a && v != b)
+        .expect("a triangle has 3 distinct nodes")
 }
 
 impl<'a> Work<'a> {
@@ -1169,7 +1171,7 @@ fn match_gaps<'a>(
             .min_by(|&a, &b| {
                 dist(work.nodes[a as usize], q).total_cmp(&dist(work.nodes[b as usize], q))
             })
-            .unwrap();
+            .expect("a triangle has 3 nodes");
         let m = if dist(work.nodes[near as usize], q) < 0.4 * size {
             let incident = work.incident(near);
             if !matches!(work.locks[near as usize], Lock::Face(_))
@@ -1190,7 +1192,7 @@ fn match_gaps<'a>(
                     };
                     d(*x).total_cmp(&d(*y))
                 })
-                .unwrap();
+                .expect("a triangle has 3 edges");
             let (pa, pb) = (work.nodes[a as usize], work.nodes[b as usize]);
             if dist(q, closest_on_triangle(q, pa, pb, pb)) >= 0.2 * size {
                 work.insert(t as u32, q, *face)

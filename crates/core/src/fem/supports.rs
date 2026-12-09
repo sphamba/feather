@@ -449,12 +449,14 @@ pub(crate) fn project_constraints(constraints: &[Vec<Point>]) -> Vec<[[f64; 3]; 
                     }
                 }
             }
-            projectors[node].set(projector).unwrap();
+            projectors[node]
+                .set(projector)
+                .expect("each node is set once");
         }
     });
     projectors
         .into_iter()
-        .map(|projector| projector.into_inner().unwrap())
+        .map(|projector| projector.into_inner().expect("each node is set once"))
         .collect()
 }
 
@@ -528,12 +530,14 @@ pub(crate) fn contact_values(
                     gap = dot(center, normal);
                 }
             }
-            values[index].set((gap, force)).unwrap();
+            values[index]
+                .set((gap, force))
+                .expect("each face is set once");
         }
     });
     values
         .into_iter()
-        .map(|value| value.into_inner().unwrap())
+        .map(|value| value.into_inner().expect("each face is set once"))
         .unzip()
 }
 
@@ -624,12 +628,14 @@ pub(crate) fn nodal_contact_values(
                     forces[slot] = force;
                 }
             }
-            values[node].set((gaps, forces)).unwrap();
+            values[node]
+                .set((gaps, forces))
+                .expect("each node is set once");
         }
     });
     values
         .into_iter()
-        .map(|value| value.into_inner().unwrap())
+        .map(|value| value.into_inner().expect("each node is set once"))
         .unzip()
 }
 

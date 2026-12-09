@@ -490,7 +490,7 @@ impl Future for Readback {
     type Output = Result<(), String>;
 
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
-        let mut mapping = self.0.lock().unwrap();
+        let mut mapping = self.0.lock().expect("the readback lock is not poisoned");
         if let Some(error) = mapping.error.take() {
             return Poll::Ready(Err(error));
         }
@@ -513,7 +513,7 @@ fn map_read<'a>(slices: impl IntoIterator<Item = wgpu::BufferSlice<'a>>) -> Read
     for slice in slices {
         let mapping = mapping.clone();
         slice.map_async(wgpu::MapMode::Read, move |result| {
-            let mut mapping = mapping.lock().unwrap();
+            let mut mapping = mapping.lock().expect("the readback lock is not poisoned");
             mapping.left -= 1;
             if let Err(error) = result {
                 mapping.error = Some(error.to_string());
@@ -583,7 +583,7 @@ fn targets<const N: usize>(cells: &[[u32; N]], matrix: &BsrMatrix) -> Vec<u32> {
             for &column in cell {
                 let offset = matrix.columns[start..end]
                     .binary_search(&(column as usize))
-                    .unwrap();
+                    .expect("the matrix pattern has each cell node pair");
                 targets.push((start + offset) as u32);
             }
         }
@@ -1022,7 +1022,7 @@ impl Setup<'_> {
         let element = [size, Q * point, Q * self.input, N + 1]
             .into_iter()
             .max()
-            .unwrap();
+            .expect("the size list is not empty");
         let batch = (self.limit / (4 * element) as u64).clamp(1, 65_535) as usize;
         let source = tangent_source(N, Q, self.symmetric, self.mixed);
         let pipeline = self.gpu.pipeline(&source, "main");

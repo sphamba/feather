@@ -18,9 +18,13 @@ const generated = {
 
 class FakeWorker {
   static panic?: string
+  static hang?: string
   messages: Message[] = []
   listeners: ((event: { data: unknown }) => void)[] = []
-  constructor() {
+  constructor(
+    _url: URL,
+    readonly options: { name: string },
+  ) {
     workers.push(this)
   }
   addEventListener(type: string, listener: (event: { data: unknown }) => void) {
@@ -28,6 +32,7 @@ class FakeWorker {
   }
   postMessage(message: Message) {
     this.messages.push(message)
+    if (FakeWorker.hang === message.type) return
     const reply =
       FakeWorker.panic === message.type
         ? { error: 'The core stopped (test)', restart: true }
@@ -132,4 +137,22 @@ it('starts a new worker after a panic and loads the part in it again', async () 
   const restarted = workers[workers.length - 1]!
   expect(restarted).not.toBe(crashed)
   expect(restarted.messages.map(({ type }) => type)).toEqual(['load', 'mesh'])
+})
+
+it('stops a waiting operation when a pool thread of the core panics', async () => {
+  await loadStl(new Uint8Array([1]))
+  const crashed = workers[workers.length - 1]!
+  const terminate = vi.spyOn(crashed, 'terminate')
+  FakeWorker.hang = 'mesh'
+  const meshing = meshPart()
+  await vi.waitFor(() => expect(crashed.messages[crashed.messages.length - 1]?.type).toBe('mesh'))
+  FakeWorker.hang = undefined
+  const channel = new BroadcastChannel(crashed.options.name.split(' ')[1]!)
+  channel.postMessage('The core stopped (pool test)')
+  channel.close()
+  await expect(meshing).rejects.toThrow('The core stopped (pool test)')
+  expect(terminate).toHaveBeenCalledOnce()
+
+  await meshPart()
+  expect(workers[workers.length - 1]).not.toBe(crashed)
 })

@@ -604,7 +604,7 @@ fn invert_dense(mut a: Vec<f64>, n: usize) -> Result<Vec<f64>, String> {
                     .abs()
                     .total_cmp(&a[n * other + column].abs())
             })
-            .unwrap();
+            .expect("the pivot range is not empty");
         if a[n * pivot + column] == 0.0 {
             return Err(MOVEMENT_ERROR.to_string());
         }
@@ -736,8 +736,10 @@ impl ColumnJacobi {
             column_blocks(matrix.n_nodes(), prisms, pyramids, quadratic);
         let mut inverse_offsets = vec![0];
         for block in block_offsets.windows(2) {
-            inverse_offsets
-                .push(inverse_offsets.last().unwrap() + (3 * (block[1] - block[0])).pow(2));
+            inverse_offsets.push(
+                inverse_offsets.last().expect("the offsets start with 0")
+                    + (3 * (block[1] - block[0])).pow(2),
+            );
         }
         let inverse_values = map_reduce(
             block_offsets.len() - 1,
@@ -838,8 +840,9 @@ impl Preconditioner for ColumnJacobi {
                                 value =
                                     (0..3).map(|j| self.projectors[node][i][j] * local[j]).sum();
                             }
-                            // SAFETY: Groups are disjoint and cover the output. Each
-                            // worker writes only nodes in its contiguous group range.
+                            // SAFETY: `add` checks the bounds. `z` stays borrowed for the
+                            // scatter. Groups are disjoint, and each worker writes only the
+                            // nodes of its group.
                             unsafe {
                                 *output.add(3 * node + i) = value;
                             }
@@ -1079,7 +1082,7 @@ fn dense_solve(
                     .abs()
                     .total_cmp(&a[n * other + column].abs())
             })
-            .unwrap();
+            .expect("the pivot range is not empty");
         if a[n * pivot + column].abs() <= f64::EPSILON {
             return Err(MOVEMENT_ERROR.to_string());
         }

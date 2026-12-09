@@ -188,7 +188,11 @@ pub fn render_surface(
     let normals = triangle_normals(positions, triangles);
     let cos_face = FACE_ANGLE_DEG.to_radians().cos();
     let corner = |t: u32, v: u32| {
-        3 * t as usize + triangles[t as usize].iter().position(|&w| w == v).unwrap()
+        3 * t as usize
+            + triangles[t as usize]
+                .iter()
+                .position(|&w| w == v)
+                .expect("the corner is a vertex of its triangle")
     };
     let mut parent: Vec<usize> = (0..3 * triangles.len()).collect();
     fn find(parent: &mut [usize], mut i: usize) -> usize {

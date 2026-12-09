@@ -12,10 +12,11 @@ import { defaultCores, loadCore } from './parallel'
 
 type Wasm = Pick<typeof import('@wasm'), 'load_stl'>
 
+const [cores, panicChannel = ''] = self.name.split(' ')
 const ready = loadCore<Wasm>(
   {
     isolated: crossOriginIsolated,
-    cores: Number(self.name) || defaultCores(navigator.hardwareConcurrency),
+    cores: Number(cores) || defaultCores(navigator.hardwareConcurrency),
     userAgent: navigator.userAgent,
     SharedArrayBuffer: typeof SharedArrayBuffer === 'undefined' ? undefined : SharedArrayBuffer,
     Memory: WebAssembly.Memory,
@@ -29,6 +30,7 @@ const ready = loadCore<Wasm>(
     const wasm = await import('@wasm-threads')
     await wasm.default({ memory })
     await wasm.initThreadPool(workers)
+    wasm.setPanicChannel(panicChannel)
     return wasm
   },
 )

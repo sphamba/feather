@@ -309,7 +309,9 @@ impl ActiveSet {
         let mut states = vec![vec![false; walls.len() + 2 * supports.contacts.len()]; count];
         for ((face, id), &active) in faces.iter().zip(face_ids).zip(&self.active) {
             if active && supports.lift_faces.contains(id) {
-                let slot = walls.binary_search(id).unwrap();
+                let slot = walls
+                    .binary_search(id)
+                    .expect("each lift face has a contact slot");
                 for node in face {
                     states[*node as usize][slot] = true;
                 }

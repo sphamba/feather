@@ -615,7 +615,7 @@ fn orthogonal_rotation(covariance: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
         let (p, q) = (0..3)
             .flat_map(|row| (row + 1..3).map(move |column| (row, column)))
             .max_by(|&(a, b), &(c, d)| symmetric[a][b].abs().total_cmp(&symmetric[c][d].abs()))
-            .unwrap();
+            .expect("a 3 by 3 matrix has off-diagonal terms");
         let scale = symmetric
             .iter()
             .flatten()

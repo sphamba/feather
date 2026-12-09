@@ -156,6 +156,7 @@ export function createCore() {
   let retainedMesh: GeneratedMesh | StoredMesh | undefined
   let nextId = 0
   let gpu: { worker: Worker; name: Promise<string> } | undefined
+  const panicChannels = new Map<Worker, BroadcastChannel>()
 
   function rejectPending(error: Error, source?: Worker) {
     for (const [id, p] of pending) {
@@ -165,18 +166,31 @@ export function createCore() {
     }
   }
 
+  function end(w: Worker) {
+    w.terminate()
+    panicChannels.get(w)?.close()
+    panicChannels.delete(w)
+  }
+
   function discard(w: Worker, error: Error) {
     if (worker === w) worker = undefined
     if (loadedWorker === w) loadedWorker = undefined
-    w.terminate()
+    end(w)
     rejectPending(error, w)
   }
 
+  /** The worker waits for its pool threads. Thus the core sends a pool thread panic on a channel. */
   function start() {
+    const panics = `feather-core-${Math.random().toString(36).slice(2)}`
     const w = new Worker(new URL('./core.worker.ts', import.meta.url), {
       type: 'module',
-      name: String(coreCount()),
+      name: `${coreCount()} ${panics}`,
     })
+    const channel = new BroadcastChannel(panics)
+    channel.addEventListener('message', ({ data }: MessageEvent<string>) =>
+      discard(w, new Error(data)),
+    )
+    panicChannels.set(w, channel)
     w.addEventListener('message', ({ data }: MessageEvent<Response & { id: number }>) => {
       const p = pending.get(data.id)
       if (data.progress) {
@@ -393,7 +407,7 @@ export function createCore() {
     const target = worker
     worker = undefined
     loadedWorker = undefined
-    target?.terminate()
+    if (target) end(target)
     rejectPending(cancelledError())
   }
 

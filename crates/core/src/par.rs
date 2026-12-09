@@ -7,11 +7,11 @@ use rayon::prelude::*;
 pub(crate) const SERIAL_LIMIT: usize = 20_000;
 const CHUNK: usize = 4096;
 
-/// Base pointer for a colored scatter into one shared allocation.
+/// Base pointer and length of one shared allocation for a colored scatter.
 ///
-/// This carries no ownership or lifetime. Every unsafe use must keep the source
+/// This carries no ownership or lifetime. Every dereference must keep the source
 /// allocation alive and prevent aliased accesses and data races.
-pub(crate) struct ColoredPtr<T>(*mut T);
+pub(crate) struct ColoredPtr<T>(*mut T, usize);
 
 // SAFETY: Moving this pointer between jobs transfers no ownership. The unsafe
 // dereference contract requires a live allocation and disjoint mutable access.
@@ -30,18 +30,20 @@ impl<T> Clone for ColoredPtr<T> {
 
 impl<T> ColoredPtr<T> {
     pub(crate) fn from_slice(slice: &mut [T]) -> Self {
-        Self(slice.as_mut_ptr())
+        Self(slice.as_mut_ptr(), slice.len())
     }
 
-    /// Returns a pointer `index` elements from the source slice start.
+    /// Returns a pointer to element `index` of the source slice.
     ///
-    /// # Safety
-    /// `index` must be in bounds of the source slice or one past its end. The
-    /// source allocation must still be alive. Before dereferencing the result,
-    /// the caller must also uphold Rust's aliasing rules and prevent data races.
-    pub(crate) unsafe fn add(self, index: usize) -> *mut T {
-        // SAFETY: The caller guarantees the required allocation bounds and lifetime.
-        unsafe { self.0.add(index) }
+    /// Before dereferencing the result, the caller must keep the source allocation
+    /// alive, uphold Rust's aliasing rules and prevent data races.
+    ///
+    /// # Panics
+    /// If `index` is not less than the source slice length.
+    #[inline(always)]
+    pub(crate) fn add(self, index: usize) -> *mut T {
+        assert!(index < self.1, "the scatter index is out of bounds");
+        self.0.wrapping_add(index)
     }
 }
 
@@ -394,5 +396,12 @@ mod tests {
             }
         }
         assert!(seen.into_iter().all(|seen| seen));
+    }
+
+    #[test]
+    #[should_panic(expected = "the scatter index is out of bounds")]
+    fn colored_pointer_refuses_an_index_past_the_slice() {
+        let mut values = [0.0; 4];
+        ColoredPtr::from_slice(&mut values).add(4);
     }
 }

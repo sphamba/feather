@@ -208,7 +208,9 @@ fn feature_nodes_impl(
             let s = if corner.contains_key(&ids[0]) {
                 0
             } else {
-                (0..m).max_by(|&a, &b| t[a].total_cmp(&t[b])).unwrap()
+                (0..m)
+                    .max_by(|&a, &b| t[a].total_cmp(&t[b]))
+                    .expect("an edge has points")
             };
             ids.rotate_left(s);
             ids.push(ids[0]);
@@ -291,7 +293,9 @@ fn feature_nodes_impl(
             } else {
                 (i, (target - after[i]) / (before[i + 1] - after[i]))
             };
-            if loc != (k - 1, 0.0) && loc != *locs.last().unwrap() {
+            if loc != (k - 1, 0.0)
+                && loc != *locs.last().expect("the locations start at the first point")
+            {
                 locs.push(loc);
                 nodes.push(FeatureNode {
                     position: at(loc),
@@ -304,7 +308,7 @@ fn feature_nodes_impl(
         ids_on_edge.push(if closed {
             start
         } else {
-            corner[ids.last().unwrap()]
+            corner[ids.last().expect("an edge has points")]
         });
 
         for w in 0..locs.len() - 1 {

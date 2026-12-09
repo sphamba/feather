@@ -151,7 +151,7 @@ fn can_collapse(
             *mesh.triangles[t as usize]
                 .iter()
                 .find(|&&v| v != a && v != b)
-                .unwrap()
+                .expect("a triangle has 3 distinct nodes")
         })
         .collect();
     if neighbours(mesh, incident, a)
@@ -265,7 +265,10 @@ fn normals(mesh: &Mesh, incident: &[Vec<u32>], labels: &[u32], v: u32) -> BTreeM
     let mut sums = BTreeMap::<u32, [f64; 3]>::new();
     for &t in &incident[v as usize] {
         let tri = mesh.triangles[t as usize];
-        let k = tri.iter().position(|&i| i == v).unwrap();
+        let k = tri
+            .iter()
+            .position(|&i| i == v)
+            .expect("the vertex is in its incident triangle");
         let [p, q, r] = [0, 1, 2].map(|j| mesh.vertices[tri[(k + j) % 3] as usize]);
         let n = cross(sub(q, p), sub(r, p));
         let length = norm(n);
@@ -308,7 +311,7 @@ fn plane_point(
         let (p, q) = [(0, 1), (0, 2), (1, 2)]
             .into_iter()
             .max_by(|&(a, b), &(c, d)| matrix[a][b].abs().total_cmp(&matrix[c][d].abs()))
-            .unwrap();
+            .expect("a 3 by 3 matrix has off-diagonal terms");
         if matrix[p][q].abs() <= 1e-14 {
             break;
         }
@@ -365,7 +368,10 @@ fn split(
     mesh.vertices.push(p);
     for t in triangles {
         let tri = mesh.triangles[t as usize];
-        let c = *tri.iter().find(|&&v| v != a && v != b).unwrap();
+        let c = *tri
+            .iter()
+            .find(|&&v| v != a && v != b)
+            .expect("a triangle has 3 distinct nodes");
         let forward = (0..3).any(|k| tri[k] == a && tri[(k + 1) % 3] == b);
         let pair = if forward {
             [[a, m, c], [m, b, c]]
@@ -558,7 +564,7 @@ fn close_operations(geometry: &Geometry, size: f64) -> Vec<Close> {
     let mut distance_cache = BTreeMap::new();
     let mut operations = Vec::new();
     for (edge_id, edge) in geometry.edges.iter().enumerate() {
-        let count = if edge.points[0] == *edge.points.last().unwrap() {
+        let count = if edge.points[0] == *edge.points.last().expect("an edge has points") {
             edge.points.len() - 1
         } else {
             edge.points.len()
@@ -614,7 +620,7 @@ fn close_operations(geometry: &Geometry, size: f64) -> Vec<Close> {
                         .faces
                         .iter()
                         .find(|&&face| other.faces.contains(&face))
-                        .unwrap();
+                        .expect("the edges of a closed loop share a face");
                     let candidate = Close {
                         c,
                         p,
@@ -656,7 +662,10 @@ fn short_operations(geometry: &Geometry, size: f64) -> Vec<Short> {
     let incident = vertex_triangles(&geometry.mesh);
     let mut valence = BTreeMap::new();
     for edge in &geometry.edges {
-        for &v in [&edge.points[0], edge.points.last().unwrap()] {
+        for &v in [
+            &edge.points[0],
+            edge.points.last().expect("an edge has points"),
+        ] {
             *valence.entry(v).or_insert(0) += 1;
         }
     }
@@ -664,12 +673,12 @@ fn short_operations(geometry: &Geometry, size: f64) -> Vec<Short> {
         .edges
         .iter()
         .filter(|edge| {
-            edge.points[0] != *edge.points.last().unwrap()
+            edge.points[0] != *edge.points.last().expect("an edge has points")
                 && polyline_length(&geometry.mesh, &edge.points) < size
         })
         .map(|edge| {
             let first = edge.points[0];
-            let last = *edge.points.last().unwrap();
+            let last = *edge.points.last().expect("an edge has points");
             let first_key = (valence.get(&first).copied().unwrap_or(0), !first);
             let last_key = (valence.get(&last).copied().unwrap_or(0), !last);
             Short {
@@ -847,7 +856,7 @@ fn sharpen(
     });
     let (vertex_count, triangle_count) = (mesh.vertices.len(), mesh.triangles.len());
     let old_labels: Vec<(u32, u32)> = triangles.iter().map(|&t| (t, labels[t as usize])).collect();
-    let closed = *strip.first().unwrap();
+    let closed = *strip.first().expect("the strip has a face");
     for &t in triangles {
         labels[t as usize] = closed;
     }
@@ -870,7 +879,7 @@ fn sharpen(
                 let lengths = [0, 1, 2].map(|k| dist(p(mesh, tri[k]), p(mesh, tri[(k + 1) % 3])));
                 let length = |k: usize| lengths[k];
                 let order = |a: &usize, b: &usize| length(*a).total_cmp(&length(*b));
-                let shortest = (0..3).min_by(order).unwrap();
+                let shortest = (0..3).min_by(order).expect("a triangle has 3 edges");
                 let mut kept = None;
                 if length(shortest) <= size / 4.0 {
                     let (a, b) = edge(shortest);
@@ -886,7 +895,7 @@ fn sharpen(
                 let kept = match kept {
                     Some(kept) => kept,
                     None => {
-                        let longest = (0..3).max_by(order).unwrap();
+                        let longest = (0..3).max_by(order).expect("a triangle has 3 edges");
                         let ((a, b), c) = (edge(longest), tri[(longest + 2) % 3]);
                         for &s in &incident[a as usize] {
                             saved.entry(s).or_insert(mesh.triangles[s as usize]);
@@ -1161,7 +1170,7 @@ fn collapse_round(
         let target = if operation.target_first {
             operation.points[0]
         } else {
-            *operation.points.last().unwrap()
+            *operation.points.last().expect("an edge has points")
         };
         let order: Box<dyn Iterator<Item = u32>> = if operation.target_first {
             Box::new(operation.points[1..].iter().copied())
@@ -1250,7 +1259,7 @@ fn merge_faces(geometry: &Geometry, small: &[bool], size: f64) -> Geometry {
     let mut merged = vec![false; geometry.faces.len()];
     let mut smoothed_edges = geometry.smoothed_edges.clone();
     for edge in &geometry.edges {
-        if edge.points[0] == *edge.points.last().unwrap()
+        if edge.points[0] == *edge.points.last().expect("an edge has points")
             && bounding_diagonal(&geometry.mesh, edge.points.iter().copied()) < size
             && edge.faces.len() == 2
         {

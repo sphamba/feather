@@ -234,7 +234,7 @@ impl Bvh {
             }
             let axis = (0..3)
                 .max_by(|&a, &b| (hi[a] - lo[a]).total_cmp(&(hi[b] - lo[b])))
-                .unwrap();
+                .expect("the range of 3 axes is not empty");
             let mid = (s + e) / 2;
             tris[s..e].select_nth_unstable_by(mid - s, |&a, &b| {
                 centroid(a)[axis].total_cmp(&centroid(b)[axis])

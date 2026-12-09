@@ -665,14 +665,15 @@ fn scatter_solid<const N: usize, const Q: usize, const D: usize, T: Sync>(
     matrix_values: ColoredPtr<[[f64; 3]; 3]>,
     internal_force: ColoredPtr<f64>,
 ) {
-    // SAFETY: A color has no shared nodes and colors run serially. Concurrent
-    // elements therefore write disjoint force entries and matrix blocks.
     scatter_colored_with_chunk(colors, ELEMENT_CHUNK, |index| {
         let index = index as usize;
         let cell = &cells[index];
         let element = &elements[index];
         for (local_node, &node) in cell.iter().enumerate() {
             for component in 0..3 {
+                // SAFETY: `add` checks the bounds. The caller keeps the force alive. A color
+                // has no shared nodes and colors run serially, thus no other thread writes
+                // this entry.
                 unsafe {
                     *internal_force.add(3 * node as usize + component) +=
                         element.internal_force[3 * local_node + component];
@@ -688,7 +689,12 @@ fn scatter_solid<const N: usize, const Q: usize, const D: usize, T: Sync>(
             let end = row_offsets[row + 1];
             for (local_column, &column) in cell.iter().enumerate() {
                 let column = column as usize;
-                let offset = start + columns[start..end].binary_search(&column).unwrap();
+                let offset = start
+                    + columns[start..end]
+                        .binary_search(&column)
+                        .expect("the matrix pattern has each cell node pair");
+                // SAFETY: `add` checks the bounds. The caller keeps the matrix alive. A color
+                // has no shared nodes, thus no other thread writes this block.
                 let block = unsafe { &mut *matrix_values.add(offset) };
                 for (i, block_row) in block.iter_mut().enumerate() {
                     for (j, value) in block_row.iter_mut().enumerate() {
@@ -744,7 +750,7 @@ where
     });
     elements
         .into_iter()
-        .map(|element| element.into_inner().unwrap())
+        .map(|element| element.into_inner().expect("each element is computed once"))
         .collect()
 }
 
@@ -1699,7 +1705,7 @@ impl Devices {
         Some(
             system
                 .solve(
-                    gpu.matrix().unwrap(),
+                    gpu.matrix().expect("the GPU system has a matrix"),
                     &pass.projectors,
                     residual,
                     tolerance.max(1e-5),
@@ -1839,7 +1845,12 @@ impl LoadPath {
         self.cached.as_ref().map_or_else(
             || {
                 if self.permanent {
-                    self.loaded.as_ref().unwrap().contact.displacement.clone()
+                    self.loaded
+                        .as_ref()
+                        .expect("the unload starts from the loaded solution")
+                        .contact
+                        .displacement
+                        .clone()
                 } else {
                     vec![0.0; 3 * nodes]
                 }
@@ -1860,7 +1871,13 @@ impl LoadPath {
     fn active(&self) -> Option<(Vec<bool>, Vec<ContactPair>)> {
         self.cached
             .as_ref()
-            .or_else(|| self.permanent.then(|| self.loaded.as_ref().unwrap()))
+            .or_else(|| {
+                self.permanent.then(|| {
+                    self.loaded
+                        .as_ref()
+                        .expect("the unload starts from the loaded solution")
+                })
+            })
             .map(|solution| {
                 (
                     solution.contact.active.clone(),
@@ -1899,7 +1916,11 @@ impl NonlinearSolver<'_, '_> {
             self.outer_iterations = 0;
             if (self.progress)(&step.stage, 0, f64::NAN, step.overall_progress(step.base)) {
                 if path.permanent {
-                    return Ok(without_permanent(path.loaded.take().unwrap()));
+                    return Ok(without_permanent(
+                        path.loaded
+                            .take()
+                            .expect("the unload starts from the loaded solution"),
+                    ));
                 }
                 let Some(solution) = path.cached.take() else {
                     return Err(
@@ -1916,7 +1937,10 @@ impl NonlinearSolver<'_, '_> {
                 }
             }
             if path.permanent && linear_unload {
-                let loaded = path.loaded.take().unwrap();
+                let loaded = path
+                    .loaded
+                    .take()
+                    .expect("the unload starts from the loaded solution");
                 return Ok(self
                     .problem
                     .linear_permanent(loaded, &step.stage, self.progress)
@@ -1932,7 +1956,7 @@ impl NonlinearSolver<'_, '_> {
                 return result;
             }
         }
-        unreachable!()
+        unreachable!("the load path returns at the full load")
     }
 
     /// Ends the loading at `solution`. With plasticity, the unload follows and the result is
@@ -1969,13 +1993,20 @@ impl NonlinearSolver<'_, '_> {
         path.cuts = 0;
         if path.permanent {
             if step.target == 0.0 {
-                let mut loaded = path.loaded.take().unwrap();
+                let mut loaded = path
+                    .loaded
+                    .take()
+                    .expect("the unload starts from the loaded solution");
                 loaded.permanent_displacement = Some(solution.contact.displacement);
                 return Some(loaded);
             }
             path.permanent_steps += 1;
             if path.permanent_steps == 4 {
-                return Some(without_permanent(path.loaded.take().unwrap()));
+                return Some(without_permanent(
+                    path.loaded
+                        .take()
+                        .expect("the unload starts from the loaded solution"),
+                ));
             }
             path.permanent_step_size = Some(path.load_fraction);
             path.cached = Some(solution);
@@ -2033,7 +2064,11 @@ impl NonlinearSolver<'_, '_> {
     ) -> Option<Result<NonlinearSolution, String>> {
         if path.permanent {
             if self.stopped || path.permanent_steps >= 4 || path.cuts == 2 {
-                return Some(Ok(without_permanent(path.loaded.take().unwrap())));
+                return Some(Ok(without_permanent(
+                    path.loaded
+                        .take()
+                        .expect("the unload starts from the loaded solution"),
+                )));
             }
             if path.permanent_step_size.is_some() {
                 path.cuts += 1;
@@ -2376,7 +2411,7 @@ impl NonlinearSolver<'_, '_> {
                 *value += correction;
             }
         }
-        unreachable!()
+        unreachable!("the Newton loop returns")
     }
 }
 

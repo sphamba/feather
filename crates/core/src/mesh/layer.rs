@@ -400,7 +400,7 @@ fn place_inner(
             let (i, _) = (0..3)
                 .map(|i| (i, sub(positions[top[i]], positions[top[(i + 1) % 3]])))
                 .min_by(|x, y| dot(x.1, x.1).total_cmp(&dot(y.1, y.1)))
-                .unwrap();
+                .expect("a triangle has 3 edges");
             let (x, y) = (top[i], top[(i + 1) % 3]);
             roots[x.max(y)] = x.min(y);
             merged = true;
@@ -425,7 +425,9 @@ fn place_inner(
 }
 
 fn pyramid_tets(nodes: &[Point], pyramid: &[u32; 5]) -> [[u32; 4]; 2] {
-    let smallest = (0..4).min_by_key(|&i| pyramid[i]).unwrap();
+    let smallest = (0..4)
+        .min_by_key(|&i| pyramid[i])
+        .expect("a quad has 4 corners");
     let diagonal = [pyramid[smallest], pyramid[(smallest + 2) % 4]];
     let mut tets = if diagonal == [pyramid[0], pyramid[2]] {
         [
@@ -483,7 +485,9 @@ fn split_prism(nodes: &[Point], prism: &[u32; 6]) -> Vec<[u32; 4]> {
     for i in 0..3 {
         let next = (i + 1) % 3;
         let quad = [i, next, 3 + next, 3 + i];
-        let smallest = (0..4).min_by_key(|&corner| prism[quad[corner]]).unwrap();
+        let smallest = (0..4)
+            .min_by_key(|&corner| prism[quad[corner]])
+            .expect("a quad has 4 corners");
         let (a, b) = (quad[smallest], quad[(smallest + 2) % 4]);
         allowed[a][b] = true;
         allowed[b][a] = true;
@@ -581,7 +585,7 @@ fn triangles_intersect(a: [Point; 3], b: [Point; 3], epsilon: f64) -> bool {
     if coplanar {
         let axis = (0..3)
             .max_by(|&i, &j| na[i].abs().total_cmp(&na[j].abs()))
-            .unwrap();
+            .expect("the range of 3 axes is not empty");
         let axes = [if axis == 0 { 1 } else { 0 }, if axis == 2 { 1 } else { 2 }];
         let project = |point: Point| [point[axes[0]], point[axes[1]]];
         let aa = a.map(project);
@@ -1080,7 +1084,8 @@ pub fn layered_mesh(
             (h, triangle)
         })
     };
-    let target_near = |point| target_near_below(point, f64::INFINITY).unwrap();
+    let target_near =
+        |point| target_near_below(point, f64::INFINITY).expect("the part has triangles");
     let min_radius = (0..geometry.mesh.triangles.len() as u32)
         .map(|triangle| size.curvature_radius(triangle))
         .fold(f64::INFINITY, f64::min);
@@ -1129,7 +1134,11 @@ pub fn layered_mesh(
         shape_bvh,
         |point: Point| {
             let key = point.map(f64::to_bits);
-            if let Some(&h) = remesh_sizes.lock().unwrap().get(&key) {
+            if let Some(&h) = remesh_sizes
+                .lock()
+                .expect("the size cache lock is not poisoned")
+                .get(&key)
+            {
                 return h;
             }
             let (h, triangle) = target_near_below(point, 0.1 * size.at(point))
@@ -1153,7 +1162,10 @@ pub fn layered_mesh(
                     h.min(target_near(inner).0)
                 }
             };
-            remesh_sizes.lock().unwrap().insert(key, h);
+            remesh_sizes
+                .lock()
+                .expect("the size cache lock is not poisoned")
+                .insert(key, h);
             h
         },
         &feature_nodes,
@@ -1189,11 +1201,18 @@ pub fn layered_mesh(
     let targets = std::sync::Mutex::new(IdMap::default());
     let cached_target = |point: Point| {
         let key = point.map(f64::to_bits);
-        if let Some(&h) = targets.lock().unwrap().get(&key) {
+        if let Some(&h) = targets
+            .lock()
+            .expect("the size cache lock is not poisoned")
+            .get(&key)
+        {
             return h;
         }
         let h = target(point);
-        targets.lock().unwrap().insert(key, h);
+        targets
+            .lock()
+            .expect("the size cache lock is not poisoned")
+            .insert(key, h);
         h
     };
     let build = |surface: SurfaceMesh, warnings, progress: &mut dyn FnMut(&str, u32), fallback| {
@@ -1272,7 +1291,7 @@ fn flip_around_face_nodes(surface: &mut SurfaceMesh, geometry: &Geometry, first:
             let d = *surface.triangles[j]
                 .iter()
                 .find(|&&n| n != a && n != c)
-                .unwrap();
+                .expect("a triangle has 3 distinct nodes");
             let p = |n: u32| surface.nodes[n as usize];
             if budget == 0
                 || surface
@@ -1330,7 +1349,9 @@ fn flip_inner_to_delaunay(
             continue;
         };
         let t = surface.triangles[i];
-        let k = (0..3).find(|&k| t[k] != x && t[k] != y).unwrap();
+        let k = (0..3)
+            .find(|&k| t[k] != x && t[k] != y)
+            .expect("a triangle has 3 distinct nodes");
         let (m, a, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
         let Some(&d) = surface.triangles[j]
             .iter()
@@ -1647,7 +1668,7 @@ fn flip_outer_triangle(
             *triangle
                 .iter()
                 .find(|&&node| node != a && node != b)
-                .unwrap()
+                .expect("a triangle has 3 distinct nodes")
         };
         let first_triangle = surface.triangles[first];
         let second = if first == source_face {
@@ -1761,7 +1782,7 @@ fn split_outer_edge(
         let c = *triangle
             .iter()
             .find(|&&node| node != a && node != b)
-            .unwrap();
+            .expect("a triangle has 3 distinct nodes");
         let forward = (0..3).any(|i| triangle[i] == a && triangle[(i + 1) % 3] == b);
         let new = surface.nodes.len() as u32;
         let pair = if forward {
@@ -1917,7 +1938,9 @@ fn build_layer_retry(
                     continue;
                 }
                 if regressed || retry.surface.is_none() {
-                    let (base, _, base_collapsed, base_warnings) = accepted.as_ref().unwrap();
+                    let (base, _, base_collapsed, base_warnings) = accepted
+                        .as_ref()
+                        .expect("a repair stage has an accepted surface");
                     surface = base.clone();
                     *collapsed = base_collapsed.clone();
                     warnings = base_warnings.clone();
@@ -1930,7 +1953,7 @@ fn build_layer_retry(
                     input_collapsed,
                     input_warnings,
                 ));
-                surface = retry.surface.unwrap();
+                surface = retry.surface.expect("the retry has a surface");
                 current_kind = Some(retry.kind);
             }
         }
@@ -2175,7 +2198,13 @@ fn merge_core(
     {
         if id != u32::MAX {
             let triangle = triangle.map(|node| core_map[node as usize]);
-            core_outer.push(([triangle, triangle].concat().try_into().unwrap(), id));
+            core_outer.push((
+                [triangle, triangle]
+                    .concat()
+                    .try_into()
+                    .expect("2 triangles have 6 nodes"),
+                id,
+            ));
         }
     }
     linear_tets.extend(

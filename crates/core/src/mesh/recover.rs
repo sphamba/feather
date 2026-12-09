@@ -184,7 +184,7 @@ fn valid_triangle(points: [Point; 3]) -> bool {
     let normal = cross(sub(points[1], points[0]), sub(points[2], points[0]));
     let drop = (0..3)
         .max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs()))
-        .unwrap();
+        .expect("the range of 3 axes is not empty");
     let p = points.map(|p| projected(p, drop));
     orient2d(p[0], p[1], p[2]) != 0.0
 }
@@ -196,7 +196,7 @@ fn strictly_inside(points: [Point; 3], center: Point) -> bool {
     let normal = cross(sub(points[1], points[0]), sub(points[2], points[0]));
     let drop = (0..3)
         .max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs()))
-        .unwrap();
+        .expect("the range of 3 axes is not empty");
     let p = points.map(|p| projected(p, drop));
     let q = projected(center, drop);
     let orientation = orient2d(p[0], p[1], p[2]);
@@ -422,7 +422,10 @@ impl Work<'_> {
         let m = self.insert_surface_point(point, lock)?;
         for &t in incident.iter().rev() {
             let tri = self.triangles[t as usize];
-            let c = *tri.iter().find(|&&v| v != a && v != b).unwrap();
+            let c = *tri
+                .iter()
+                .find(|&&v| v != a && v != b)
+                .expect("a triangle has 3 distinct nodes");
             let forward = (0..3).any(|k| tri[k] == a && tri[(k + 1) % 3] == b);
             let pair = if forward {
                 [[a, m, c], [m, b, c]]
@@ -458,7 +461,11 @@ impl Work<'_> {
             } else {
                 (t, s)
             };
-        let third = |tri: [u32; 3]| *tri.iter().find(|&&v| v != a && v != b).unwrap();
+        let third = |tri: [u32; 3]| {
+            *tri.iter()
+                .find(|&&v| v != a && v != b)
+                .expect("a triangle has 3 distinct nodes")
+        };
         let (c, d) = (third(self.triangles[s]), third(self.triangles[t]));
         if !self.tet_edges.contains_key(&(c.min(d), c.max(d)))
             || self

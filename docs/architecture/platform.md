@@ -11,7 +11,7 @@ Stop:
 - A nonlinear solve (Large rotations, Large strain or Plasticity) gets a shared stop flag. The core checks it during the solve and returns the last converged load step, with a note that gives the load fraction.
 - All other requests stop when the app terminates the worker. The next request starts a new worker and loads the part again from the bytes in the store, then the last finished mesh.
 
-Panic: the panic hook of the core (`start` in `crates/core/src/api.rs`) throws the panic message as a JS string. The worker returns it with `restart`, and `src/core.ts` terminates that worker and rejects its requests with the message. A WebAssembly trap (for example `unreachable`) gets the same result. The next request starts a new worker as above, so the app stays usable without a reload. A panic on a rayon thread of the threaded package does not get to the worker. Cancel stops the worker.
+Panic: the panic hook of the core (`start` in `crates/core/src/api.rs`) throws the panic message as a JS string. The worker returns it with `restart`, and `src/core.ts` terminates that worker and rejects its requests with the message. A WebAssembly trap (for example `unreachable`) gets the same result. The next request starts a new worker as above, so the app stays usable without a reload. A panic on a rayon thread of the threaded package does not get to the worker, because the worker waits for the pool on a lock. Thus the hook sends the message on a `BroadcastChannel`. `src/core.ts` gives a name to this channel for each worker, and the worker sends the name to the core with `setPanicChannel`. When a message comes on the channel, `src/core.ts` terminates the worker and rejects its requests with the message.
 
 ## WebAssembly packages
 

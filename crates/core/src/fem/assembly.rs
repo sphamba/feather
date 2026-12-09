@@ -53,7 +53,10 @@ impl BsrMatrix {
             columns.extend(row);
             row_offsets.push(columns.len());
         }
-        let block_count = row_offsets.last().copied().unwrap();
+        let block_count = row_offsets
+            .last()
+            .copied()
+            .expect("the row offsets start with 0");
         Self {
             row_offsets,
             columns,
@@ -118,9 +121,10 @@ impl BsrMatrix {
         for block in self.row_offsets[row]..self.row_offsets[row + 1] {
             let column = 3 * self.columns[block];
             let x = &x[column..column + 3];
-            let x_pair = F64x2::load(x.first_chunk().unwrap());
+            let x_pair = F64x2::load(x.first_chunk().expect("a node has 3 values"));
             for ((pair, last), k) in pairs.iter_mut().zip(&mut last).zip(&self.values[block]) {
-                *pair = *pair + F64x2::load(k.first_chunk().unwrap()) * x_pair;
+                *pair = *pair
+                    + F64x2::load(k.first_chunk().expect("a block row has 3 values")) * x_pair;
                 *last += k[2] * x[2];
             }
         }
@@ -129,10 +133,9 @@ impl BsrMatrix {
 }
 
 /// # Safety
-/// `values` must point into the value allocation described by `row_offsets` and
-/// `columns`. That allocation must remain alive and otherwise unaccessed during
-/// concurrent calls. Cells in concurrent calls must have no shared nodes, and
-/// their colors must run sequentially.
+/// `values` must be the value slice of the pattern `row_offsets` and `columns`. That
+/// slice must remain alive and otherwise unaccessed during concurrent calls. Cells in
+/// concurrent calls must have no shared nodes.
 unsafe fn add_element_unchecked(
     row_offsets: &[usize],
     columns: &[usize],
@@ -146,9 +149,12 @@ unsafe fn add_element_unchecked(
         let end = row_offsets[row + 1];
         for (local_column, &column) in cell.iter().enumerate() {
             let column = column as usize;
-            let offset = start + columns[start..end].binary_search(&column).unwrap();
-            // SAFETY: The column lookup is in the source value slice. Disjoint cell
-            // nodes give disjoint blocks, and the caller upholds all other invariants.
+            let offset = start
+                + columns[start..end]
+                    .binary_search(&column)
+                    .expect("the matrix pattern has each cell node pair");
+            // SAFETY: `add` checks the bounds. Concurrent cells have no shared nodes, thus
+            // they write disjoint blocks. The caller keeps the slice alive.
             let block = unsafe { &mut *values.add(offset) };
             for (i, block_row) in block.iter_mut().enumerate() {
                 for (j, value) in block_row.iter_mut().enumerate() {
@@ -170,7 +176,10 @@ pub(crate) fn add_element_serial(
         let end = matrix.row_offsets[row + 1];
         for (local_column, &column) in cell.iter().enumerate() {
             let column = column as usize;
-            let offset = start + matrix.columns[start..end].binary_search(&column).unwrap();
+            let offset = start
+                + matrix.columns[start..end]
+                    .binary_search(&column)
+                    .expect("the matrix pattern has each cell node pair");
             for (i, row) in matrix.values[offset].iter_mut().enumerate() {
                 for (j, value) in row.iter_mut().enumerate() {
                     *value += stiffness(3 * local_row + i, 3 * local_column + j);

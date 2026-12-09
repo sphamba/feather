@@ -520,7 +520,10 @@ impl GpuLevel {
     }
 
     fn kernels(&self) -> &Kernels {
-        self.gpu.solve.get().unwrap()
+        self.gpu
+            .solve
+            .get()
+            .expect("the setup compiles the kernels")
     }
 
     fn mat_vec(&self, x: &wgpu::Buffer) -> Result<Op, String> {

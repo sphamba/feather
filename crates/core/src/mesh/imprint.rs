@@ -60,7 +60,7 @@ impl Imprint {
                         .points
                         .windows(2)
                         .min_by(|a, b| distance(a).total_cmp(&distance(b)))
-                        .unwrap();
+                        .expect("an edge has 2 points or more");
                     self.edge_of
                         .get(&key(nearest[0], nearest[1]))
                         .map_or_else(|| Lock::Face(face(edge.faces[0], p)), |&id| Lock::Edge(id))
@@ -128,7 +128,7 @@ impl Cut {
             })
             .into_iter()
             .max_by(|x, y| x.0.total_cmp(&y.0))
-            .unwrap()
+            .expect("a triangle has 3 edges")
     }
 
     fn replace(&mut self, t: u32, triangles: &[[u32; 3]]) {
@@ -168,7 +168,7 @@ impl Cut {
             let tri = self.triangles[t as usize];
             let k = (0..3)
                 .find(|&k| key(tri[k], tri[(k + 1) % 3]) == edge)
-                .unwrap();
+                .expect("the triangle has the edge");
             let (x, y, c) = (tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]);
             self.replace(t, &[[x, m, c], [m, y, c]]);
         }
@@ -214,7 +214,9 @@ impl Cut {
 
     /// STL vertex at the surface point nearest to `point`.
     fn insert_point(&mut self, point: Point) -> u32 {
-        let (t, q) = self.nearest(point, |_| true).unwrap();
+        let (t, q) = self
+            .nearest(point, |_| true)
+            .expect("the surface has triangles");
         self.insert_at(t, q)
     }
 

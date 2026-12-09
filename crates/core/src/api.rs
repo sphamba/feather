@@ -21,15 +21,50 @@ use crate::stl::Mesh;
 #[cfg(all(feature = "threads", target_arch = "wasm32"))]
 pub use wasm_bindgen_rayon::init_thread_pool;
 
+#[cfg(all(feature = "threads", target_arch = "wasm32"))]
+static PANIC_CHANNEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(all(feature = "threads", target_arch = "wasm32"))]
+#[wasm_bindgen]
+extern "C" {
+    type BroadcastChannel;
+
+    #[wasm_bindgen(constructor)]
+    fn new(name: &str) -> BroadcastChannel;
+
+    #[wasm_bindgen(method, js_name = postMessage)]
+    fn post_message(this: &BroadcastChannel, message: &str);
+
+    #[wasm_bindgen(method)]
+    fn close(this: &BroadcastChannel);
+}
+
+/// Sets the `BroadcastChannel` name that gets the panics of the pool threads. The caller of a
+/// parallel operation waits for each pool thread, so a pool thread panic does not reach it.
+#[cfg(all(feature = "threads", target_arch = "wasm32"))]
+#[wasm_bindgen(js_name = setPanicChannel)]
+pub fn set_panic_channel(name: String) {
+    let _ = PANIC_CHANNEL.set(name);
+}
+
 /// Throws a panic as a JS string, so that the caller can show it and start a new core.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]
 pub fn start() {
     std::panic::set_hook(Box::new(|info| {
-        wasm_bindgen::throw_val(JsValue::from_str(&format!(
+        let message = format!(
             "The core stopped because of an internal error ({})",
             info.to_string().replace('\n', " ")
-        )))
+        );
+        #[cfg(feature = "threads")]
+        if rayon::current_thread_index().is_some()
+            && let Some(name) = PANIC_CHANNEL.get()
+        {
+            let channel = BroadcastChannel::new(name);
+            channel.post_message(&message);
+            channel.close();
+        }
+        wasm_bindgen::throw_val(JsValue::from_str(&message))
     }));
 }
 
@@ -1286,6 +1321,11 @@ impl Part {
             || edge_offsets
                 .last()
                 .is_some_and(|&offset| offset as usize > edge_points.len())
+            || triangles
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .any(|&[a, b, c]| a == b || b == c || c == a)
         {
             return Err(invalid());
         }
@@ -1302,7 +1342,9 @@ impl Part {
             faces[face as usize].triangles.push(triangle as u32);
         }
         let adjacent = edge_triangles(&mesh.triangles);
-        if adjacent.values().any(|t| t.len() != 2) {
+        if adjacent.values().any(|t| t.len() != 2)
+            || faces.iter().any(|face| face.triangles.is_empty())
+        {
             return Err(invalid());
         }
         let edges = edge_offsets
@@ -1316,6 +1358,11 @@ impl Part {
                 let &[a, b, ..] = &points[..] else {
                     return Err(invalid());
                 };
+                if !points.windows(2).all(|pair| {
+                    adjacent.contains_key(&(pair[0].min(pair[1]), pair[0].max(pair[1])))
+                }) {
+                    return Err(invalid());
+                }
                 let mut faces: Vec<u32> = adjacent
                     .get(&(a.min(b), a.max(b)))
                     .ok_or_else(invalid)?
@@ -1538,9 +1585,11 @@ impl Part {
                 .push("The mesh is at the size limit.".into());
         }
         self.refine_backup = Some((
-            self.fe.replace(refined).unwrap(),
-            self.h_e.take().unwrap(),
-            self.epsilon_e.take().unwrap(),
+            self.fe.replace(refined).expect("refine checked the mesh"),
+            self.h_e.take().expect("refine checked the element sizes"),
+            self.epsilon_e
+                .take()
+                .expect("refine checked the element errors"),
             self.last_solve.take(),
         ));
         Ok(result)
@@ -1771,7 +1820,7 @@ impl Part {
         } else {
             None
         };
-        let fe = self.fe.as_ref().unwrap();
+        let fe = self.fe.as_ref().expect("the mesh exists after meshing");
         let mut iterations = 0;
         let mut progress = |stage: &str, iteration: usize, residual: f64, p: f64| {
             iterations = iteration as u32;
@@ -2405,6 +2454,31 @@ mod tests {
         assert_eq!(mesh.node_tags, meshed.node_tags);
         assert_eq!(mesh.surface_nodes, meshed.surface_nodes);
         assert_eq!(solve(&mut restored), expected);
+    }
+
+    #[test]
+    fn study_geometry_refuses_faces_and_edges_that_do_not_match_the_mesh() {
+        let stl = include_bytes!("../tests/data/cube_ascii.stl");
+        let tetrahedron = |faces: [u32; 4], first: u32, edge: Vec<u32>| {
+            let mut part = load_stl(stl).unwrap();
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                part.set_geometry(
+                    vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                    vec![first, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+                    faces.to_vec(),
+                    edge,
+                    vec![0],
+                    vec![0],
+                )
+                .is_ok()
+            }))
+            .map_err(|panic| *panic.downcast::<&str>().unwrap())
+        };
+        let refused = Err("cannot call wasm-bindgen imported functions on non-wasm targets");
+        assert_eq!(tetrahedron([0, 1, 2, 3], 0, vec![0, 1]), Ok(true));
+        assert_eq!(tetrahedron([0, 1, 2, 4], 0, vec![0, 1]), refused);
+        assert_eq!(tetrahedron([0, 1, 2, 3], 1, vec![0, 1]), refused);
+        assert_eq!(tetrahedron([0, 1, 2, 3], 0, vec![0, 1, 1]), refused);
     }
 
     #[test]
