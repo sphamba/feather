@@ -118,7 +118,7 @@ export function useStudies(
   const defaultSetup = JSON.stringify(setup())
 
   const studySummary = computed<StudySummary>(() => {
-    const solved = outdated.value ? null : result.value
+    const solved = outdated.value && result.value?.solver === undefined ? null : result.value
     const blocked = supportChecks.value.findIndex((check) => !check.ok)
     const mode =
       solved?.weakestCause === 'infill'
