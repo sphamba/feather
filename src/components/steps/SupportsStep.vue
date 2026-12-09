@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onUnmounted } from 'vue'
 import KindIcon from '@/components/KindIcon.vue'
+import InfoTip from '@/components/InfoTip.vue'
 import {
   LOAD_KINDS,
   SUPPORT_KINDS,
@@ -118,7 +119,10 @@ onUnmounted(() => (p.hoverId = null))
     </p>
   </div>
   <div id="checks" class="field">
-    <span class="label">Checks</span>
+    <span class="label"
+      >Checks<InfoTip
+        text="The conditions for a valid simulation. Solve starts only when all of them pass."
+    /></span>
     <ul class="checks">
       <li v-for="(c, i) in p.supportChecks" :key="i">
         <span class="mark" :class="{ ok: c.ok }" aria-hidden="true">{{ c.ok ? '✓' : '✗' }}</span>

@@ -5,7 +5,7 @@ Component: `src/components/steps/MaterialStep.vue`. The step sets the filament, 
 | Control          | Rule                                                                                                                                                |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Filament         | Six presets and **Custom**. The preset sources are in [materials](../materials/README.md).                                                          |
-| Infill           | 5 % to 100 %.                                                                                                                                       |
+| Infill           | 5 % to 100 %. The default is 20 %.                                                                                                                  |
 | Material values  | A closed section with the editable values, the source of the preset and the stress-strain chart of the solid filament. A change selects **Custom**. |
 | Layered material | "Layered material (stiffer in the layer plane)". Plasticity and Large strain ignore it and use the layer plane values in all directions.            |
 | Print direction  | A plate view. A click on a face puts this face on the plate. The turn buttons below the view turn the part around the plate axes.                   |

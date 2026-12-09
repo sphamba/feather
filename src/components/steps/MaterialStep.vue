@@ -7,6 +7,7 @@ import { meanNormal, placeOnPlate, plateSize } from '@/mesh'
 import { interpolateRotation, type Rotation } from '@/orientation'
 import { FILAMENTS, fmt, UNITS, useProjectStore, type MaterialKey } from '@/stores/project'
 import { Viewer } from '@/viewer/viewer'
+import InfoTip from '../InfoTip.vue'
 
 const p = useProjectStore()
 const FILAMENT_BUTTONS = [
@@ -216,7 +217,11 @@ watch(
       </button>
     </div>
     <p class="help">{{ selected?.note }}</p>
-    <label class="label" for="infill">Infill</label>
+    <span class="label"
+      ><label for="infill">Infill</label
+      ><InfoTip
+        text="The fill inside the walls, in percent. Less infill makes the part lighter and weaker."
+    /></span>
     <div class="row">
       <input id="infill" v-model.number="p.infill" type="range" min="5" max="100" />
       <output for="infill">{{ p.infill }} %</output>
@@ -274,7 +279,10 @@ watch(
     <TurnControls @turn="p.turnPrint" />
   </div>
   <div class="field">
-    <span class="label">Walls</span>
+    <span class="label"
+      >Walls<InfoTip
+        text="The solid outer layers of the print. They include the top and bottom layers."
+    /></span>
     <div class="row">
       <div class="stepper">
         <button aria-label="Fewer walls" :disabled="p.walls <= 1" @click="p.walls--">−</button>

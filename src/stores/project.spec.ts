@@ -1459,7 +1459,7 @@ it('resets the study settings to the defaults when a new STL is loaded', async (
   Object.assign(p, {
     unit: 'cm',
     filament: 'PETG',
-    infill: 20,
+    infill: 40,
     walls: 2,
     lineWidth: 0.6,
     followCurvature: true,
@@ -1481,6 +1481,7 @@ it('resets the study settings to the defaults when a new STL is loaded', async (
   p.slice.on = true
   await p.importBytes('new-cube.stl', cube())
   expect(p).toMatchObject(defaults)
+  expect(p.infill).toBe(20)
   expect(p.selection).toEqual({ type: 'face', ids: [] })
   expect(p.slice.on).toBe(false)
   p.addSupport('fixed', { type: 'face', ids: [0] })
@@ -2771,7 +2772,7 @@ it('asks when leaving Results for Material and cancel keeps the step and study',
   expect(core.askConfirm).toHaveBeenCalledWith({
     title: 'Delete convergence study',
     text: 'This change deletes the convergence study (2 meshes).',
-    confirm: 'Delete study',
+    confirm: 'Clear the chart',
     danger: true,
   })
   expect(p.step).toBe(4)

@@ -130,7 +130,7 @@ export function useResults(
     return askConfirm({
       title: 'Delete convergence study',
       text: `This change deletes the convergence study (${study.value.length} meshes).`,
-      confirm: 'Delete study',
+      confirm: 'Clear the chart',
       danger: true,
     })
   }

@@ -219,6 +219,36 @@ it.each([
   expect(run).toHaveBeenCalledTimes(Number(modes.showsAdvice))
 })
 
+it('gives no large-rotation advice for a large translation with no rotation', async () => {
+  const host = render(2.5, 'material', false, undefined, {
+    maxDeformation: 0.5,
+    mesh: {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+    } as Result['mesh'],
+    fields: {
+      displacement: new Float32Array([0.5, 0, 0, 0.5, 0, 0, 0.5, 0, 0]),
+      deformation: new Float32Array(3),
+      stress: new Float32Array(3),
+      safetyFactor: new Float32Array(3),
+    },
+  })
+  const p = useProjectStore()
+  Object.defineProperty(p, 'sizeMm', { configurable: true, value: [1, 1, 1] })
+  p.result = { ...p.result! }
+  await nextTick()
+  expect(host.textContent).not.toContain('The part turns a lot')
+})
+
+it('shows the estimate disclaimer with a link to the validation report', () => {
+  const link = render(2.5, 'material').querySelector<HTMLAnchorElement>('.safety .disclaimer a')!
+  expect(link.closest('p')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+    'Estimate only, not certified. Validation',
+  )
+  expect(link.getAttribute('href')).toBe(`${import.meta.env.BASE_URL}validation_report.html`)
+  expect(link.target).toBe('_blank')
+})
+
 it.each([
   { largeRotation: true, largeStrain: false, showsNote: true },
   { largeRotation: true, largeStrain: true, showsNote: false },

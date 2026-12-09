@@ -52,7 +52,7 @@ export function usePrint({ part, unit }: ReturnType<typeof usePart>) {
   const printRotation = ref<Rotation>(identityRotation())
   const printDirection = computed(() => usageToPart([0, 0, 1], printRotation.value))
   const printFace = ref<number | null>(null)
-  const infill = ref(100)
+  const infill = ref(20)
   const coreStrength = computed(() => infillStrength(infill.value / 100, active.infillExponent))
   const walls = ref(3)
   const followCurvature = ref(false)

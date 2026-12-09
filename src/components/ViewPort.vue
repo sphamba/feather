@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { usageBounds } from '@/orientation'
-import { fmt, UNITS, useProjectStore, valueText, type Load, type Support } from '@/stores/project'
+import {
+  fmt,
+  UNITS,
+  useProjectStore,
+  valueText,
+  verdictClass,
+  type Load,
+  type Support,
+} from '@/stores/project'
 import { layoutLabels, type LabelState, type Rect } from '@/viewer/labels'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
@@ -572,7 +580,10 @@ function drop(e: DragEvent) {
           :key="label.id"
           :ref="labelRef(label.id)"
           class="view-label weak"
-          :class="{ behind: label.anchor.hidden }"
+          :class="[
+            verdictClass(p.weakPoints[MARKER_LABEL - label.id]!.safetyFactor),
+            { behind: label.anchor.hidden },
+          ]"
           :style="{ left: `${label.x}px`, top: `${label.y}px` }"
         >
           {{ labelText(label.id) }}
@@ -832,8 +843,23 @@ canvas {
   }
 }
 .view-label.weak {
-  border-color: var(--line);
+  border-color: var(--c);
+  background: color-mix(in srgb, var(--c) 60%, #fff);
+  color: var(--ink);
   pointer-events: none;
+}
+.view-label.weak.safe {
+  --c: var(--safe);
+}
+.view-label.weak.near {
+  --c: var(--warn);
+}
+.view-label.weak.fail {
+  --c: var(--fail);
+}
+.view-label.weak.behind {
+  opacity: 1;
+  border-style: dashed;
 }
 .legends {
   position: absolute;

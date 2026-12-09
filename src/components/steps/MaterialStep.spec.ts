@@ -283,6 +283,8 @@ it('shows the infill compliance and weakness factors from the infill and the exp
   const line = help('Infill is weaker than solid walls')
   const compliant = help('Infill is more compliant than solid walls')
 
+  p.infill = 100
+  await nextTick()
   expect(line()).toBeUndefined()
   expect(compliant()).toBeUndefined()
   p.infill = 20

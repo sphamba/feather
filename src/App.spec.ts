@@ -412,6 +412,20 @@ it('shows the mobile status chip in step 2 and opens the drawer at Checks', asyn
   expect(host.querySelector('.chip')).toBeNull()
 })
 
+it('shows the safety factor chip in mobile Results and opens the drawer', async () => {
+  const { host, handle } = mountApp(true, (project) => {
+    project.step = 4
+    project.result = { minSafetyFactor: 1.3, warnings: [], fields: {} } as never
+  })
+  const chip = host.querySelector<HTMLButtonElement>('.chip')!
+  expect(chip.classList).toContain('near')
+  expect(chip.textContent!.trim()).toBe('SF 1.3 · Near the limit')
+  chip.click()
+  await settle()
+  expect(handle.getAttribute('aria-expanded')).toBe('true')
+  expect(host.querySelector('.chip')).toBeNull()
+})
+
 it('shows the start page when no study is open', () => {
   const { host } = mountApp(false, (p) => {
     Object.defineProperty(p, 'part', { configurable: true, value: null })

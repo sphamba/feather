@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { download, downloadStudy } from '@/files'
-import { fmt, plural, UNITS, useProjectStore } from '@/stores/project'
+import { fmt, plural, UNITS, useProjectStore, verdictClass } from '@/stores/project'
 import { resultVtu } from '@/vtu'
 import ConvergenceChart from '../ConvergenceChart.vue'
+import InfoTip from '../InfoTip.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 
 const p = useProjectStore()
+const base = import.meta.env.BASE_URL
 
 function surfaceNormal(
   positions: Float32Array,
@@ -29,13 +31,6 @@ function surfaceNormal(
 const needsLargeRotation = computed(() => {
   const result = p.result
   if (p.largeRotation || p.largeStrain || p.plasticity || !result) return false
-  const size = p.sizeMm
-  if (
-    size?.length === 3 &&
-    size.every((value) => Number.isFinite(value) && value > 0) &&
-    result.maxDeformation > 0.05 * Math.min(...size)
-  )
-    return true
   const positions = result.mesh?.positions
   const indices = result.mesh?.indices
   const displacement = result.fields?.displacement
@@ -139,13 +134,7 @@ const colorMode = computed<'continuous' | 'bands'>({
   },
 })
 const refineLimited = computed(() => p.meshWarnings.includes('The mesh is at the size limit.'))
-const safetyClass = computed(() =>
-  !p.result || p.result.minSafetyFactor >= 2
-    ? 'safe'
-    : p.result.minSafetyFactor >= 1
-      ? 'near'
-      : 'fail',
-)
+const safetyClass = computed(() => (p.result ? verdictClass(p.result.minSafetyFactor) : 'safe'))
 const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
 </script>
 
@@ -155,15 +144,26 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       <div class="safety" :class="safetyClass">
         <div class="summary">
           <div>
-            <span>Minimum safety factor</span>
+            <span
+              >Minimum safety factor<InfoTip
+                text="The load that makes the part fail, divided by your load. Below 1, the part breaks."
+            /></span>
             <strong>{{ fmt(p.result.minSafetyFactor) }}×</strong>
           </div>
           <button class="btn ghost small" @click="showWeakPoint">Show</button>
         </div>
         <p><b>{{ p.verdict }}</b>{{ p.failureText }}</p>
+        <p class="disclaimer">
+          Estimate only, not certified.
+          <a :href="`${base}validation_report.html`" target="_blank" rel="noopener">Validation</a>
+        </p>
       </div>
       <div class="row">
-        <label class="help" for="weak-points">Weak points</label>
+        <span class="help"
+          ><label for="weak-points">Weak points</label
+          ><InfoTip
+            text="The points with the lowest safety factor. Labels on the part show their values."
+        /></span>
         <input
           id="weak-points"
           v-model.number="p.weakPointCount"
@@ -229,7 +229,11 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
           <dd>{{ fmt(p.result.maxDeformation) }} mm</dd>
         </div>
         <div>
-          <dt>Maximum von Mises</dt>
+          <dt>
+            Maximum von Mises<InfoTip
+              text="One stress value that combines all the stress directions. Compare it with the strength of the material."
+            />
+          </dt>
           <dd>{{ fmt(p.result.maxVonMises) }} MPa</dd>
         </div>
       </dl>
@@ -251,7 +255,11 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
         <output for="bands">{{ p.bands }}</output>
       </div>
       <div v-if="showField !== 'buckling'" class="row">
-        <label class="help" for="scale">Deformation scale</label>
+        <span class="help"
+          ><label for="scale">Deformation scale</label
+          ><InfoTip
+            text="Multiplies the shown shape change to make it visible. It does not change the result."
+        /></span>
         <input id="scale" v-model.number="p.scale" type="range" min="1" max="20" />
         <output for="scale">{{ p.scale }}×</output>
       </div>
@@ -308,7 +316,10 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
       </p>
     </div>
     <div v-if="p.studyStarted" class="field">
-      <span class="label">Convergence study</span>
+      <span class="label"
+        >Convergence study<InfoTip
+          text="The weak point stress for each mesh. If the values change only a little, the mesh is fine enough."
+      /></span>
       <ConvergenceChart :entries="p.study" :plasticity="p.plasticity" />
     </div>
     <div class="field">
@@ -345,6 +356,14 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
   padding: 12px;
   border: 1px solid currentColor;
   border-radius: 10px;
+}
+.disclaimer {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.disclaimer a {
+  color: inherit;
 }
 .safety.safe,
 .buckling-result.safe {
@@ -383,6 +402,8 @@ const showWeakPoint = () => window.dispatchEvent(new Event('show-weak-point'))
 }
 .row .help {
   flex: 1;
+  display: flex;
+  align-items: center;
 }
 .summary {
   display: flex;

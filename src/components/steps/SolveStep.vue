@@ -4,6 +4,7 @@ import { coreCount, setCores } from '@/core'
 import { detectCores } from '@/cores'
 import { gpuText } from '@/gpu'
 import { plural, useProjectStore } from '@/stores/project'
+import InfoTip from '../InfoTip.vue'
 
 const p = useProjectStore()
 const isolated = globalThis.crossOriginIsolated === true
@@ -49,6 +50,8 @@ const gpuHelp = computed(() =>
         ? gpuText(p.gpu, { ...p.gpuCase, threads: isolated ? cores.value : 1 })
         : 'Generate the mesh to see what runs on the GPU.',
 )
+const PRECISION =
+  'f32 is single precision: fast, but less accurate. Mixed does most of the work in f32 and keeps the important values in double precision.'
 const tangents = { auto: 'Auto', cpu: 'CPU', f32: 'GPU f32', mixed: 'GPU mixed' }
 const solvers = { auto: 'Auto', cpu: 'CPU', mixed: 'GPU mixed', f32: 'GPU f32' }
 
@@ -219,9 +222,11 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
       {{ gpuStarting ? 'Starting the GPU…' : gpuHelp }}
     </p>
     <template v-if="p.solve.gpu">
-      <p class="help" role="status">
-        Last solve: element tangent {{ tangents[p.solve.gpu.tangent] }}, linear solve
-        {{ solvers[p.solve.gpu.solver] }}.
+      <p class="help">
+        <span role="status"
+          >Last solve: element tangent {{ tangents[p.solve.gpu.tangent] }}, linear solve
+          {{ solvers[p.solve.gpu.solver] }}.</span
+        ><InfoTip :text="PRECISION" />
       </p>
       <ul v-if="p.solve.gpu.fallback" class="warnings" aria-label="GPU warnings">
         <li>{{ p.solve.gpu.fallback }}</li>
@@ -230,11 +235,19 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
     <details class="fold">
       <summary>Advanced</summary>
       <div class="overrides">
-        <label for="gpu-tangent">Element tangent</label>
+        <span
+          ><label for="gpu-tangent">Element tangent</label
+          ><InfoTip
+            text="The stiffness of each element at the current shape. The GPU can calculate it."
+        /></span>
         <select id="gpu-tangent" v-model="p.gpu.tangent" :disabled="!gpuOn || p.solve.running">
           <option v-for="(text, value) in tangents" :key="value" :value="value">{{ text }}</option>
         </select>
-        <label for="gpu-solver">Linear solve</label>
+        <span
+          ><label for="gpu-solver">Linear solve</label
+          ><InfoTip
+            text="Calculates the displacement of all the nodes from the stiffness and the loads."
+        /></span>
         <select id="gpu-solver" v-model="p.gpu.solver" :disabled="!gpuOn || p.solve.running">
           <option v-for="(text, value) in solvers" :key="value" :value="value">{{ text }}</option>
         </select>

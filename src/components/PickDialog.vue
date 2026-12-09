@@ -352,13 +352,13 @@ onUnmounted(() => {
           <span class="help">Direction <b>{{ directionText }}</b></span>
           <div class="directions" role="group" aria-label="Direction">
             <button
-              v-for="(name, i) in ['+X', '+Y', '+Z']"
+              v-for="(name, i) in 'XYZ'"
               :key="name"
               type="button"
               :aria-pressed="mode === 'axis' && axis === i"
               @click="pickAxis(i)"
             >
-              {{ name }}
+              {{ flipped ? '−' : '+' }}{{ name }}
             </button>
             <button
               type="button"
@@ -371,7 +371,7 @@ onUnmounted(() => {
             </button>
             <button
               type="button"
-              :aria-pressed="flipped"
+              :aria-pressed="mode === 'normal' ? flipped : undefined"
               @click="setVector(direction.map((value) => -value))"
             >
               ⇅ Flip

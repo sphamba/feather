@@ -121,6 +121,8 @@ export function safetyVerdict(sf: number) {
   return sf >= 2 ? 'Strong enough' : sf >= 1 ? 'Near the limit' : 'Will break'
 }
 
+export const verdictClass = (sf: number) => (sf >= 2 ? 'safe' : sf >= 1 ? 'near' : 'fail')
+
 function nodeFailure(
   stress: Float32Array,
   node: number,
