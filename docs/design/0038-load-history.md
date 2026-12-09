@@ -13,7 +13,7 @@ A nonlinear solve goes to the full load in steps. The load history keeps each co
 | Unload     | A linear unload (small rotations and strains, no unilateral support) adds one step at zero load from the permanent displacement. A nonlinear unload adds each of its converged steps           |
 | Failure    | If the unload fails, the history stops at the step of the result                                                                                                                               |
 | Scalars    | The load fraction, the maximum deformation, the maximum von Mises stress and the maximum plastic strain                                                                                        |
-| Fields     | The surface displacement, the surface von Mises stress, the stress tensor and the core stress tensor at the surface nodes, and the plastic strain. The values inside the part are not kept     |
+| Fields     | The displacement, the von Mises stress, the stress tensor, the core stress tensor and the plastic strain at all the nodes                                                                      |
 | Load items | For each core load: the mean displacement of its nodes and its force. The force is the load fraction × the load. A pressure on a part with large rotations uses the deformed area at each step |
 | Reactions  | The exact core reaction of each displacement item at each step. The linear unload step has the reaction of the loaded state minus the elastic reaction                                         |
 
@@ -33,28 +33,27 @@ An item with no force at the result has no curve. The curves are not in the stud
 
 ## 3. Time bar
 
-The time is a step index, with fractions between the steps. Between two steps, the app interpolates the scalars, the surface fields and the reaction forces linearly. It puts the surface values on the volume nodes, with zero inside the part, and calculates the safety factor again.
+The time is a step index, with fractions between the steps. Between two steps, the app interpolates the scalars, the node fields and the reaction forces linearly, and calculates the safety factor again.
 
-| Item                | At the time bar                   |
-| ------------------- | --------------------------------- |
-| Fields in the view  | Move                              |
-| Maximum values      | Move                              |
-| Reaction forces     | Move                              |
-| Weak points         | Move, from the surface nodes only |
-| Verdict, minimum SF | Stay at the result                |
-| Color scale         | Stays at the result               |
-| Slice               | Stays at the result               |
+| Item                | At the time bar    |
+| ------------------- | ------------------ |
+| Fields in the view  | Move               |
+| Maximum values      | Move               |
+| Reaction forces     | Move               |
+| Weak points         | Move               |
+| Verdict, minimum SF | Stay at the result |
+| Color scale         | Moves              |
+| Slice               | Moves              |
 
 The step of the result is the last step at the load fraction of the result. With arc-length control, the steps before it can go down and up ([0039](0039-arc-length.md)). At the step of the result, the app shows the result itself. A new result moves the time bar to the step of the result.
 
 ## 4. File
 
-Format `1.3.0` (`docs/reference/fea-format/README.md`). `results.history` in `study.json` has the scalars and the items. The surface fields of step `s` are the arrays `history_<field>_<s>` in `results.vtu`, with zero inside. A file of version 1.2.0 or older opens with no history, and the Results step shows no chart.
+Format `1.5.0` (`docs/reference/fea-format/README.md`). `results.history` in `study.json` has the scalars and the items. The node fields of step `s` are the arrays `history_<field>_<s>` in `results.vtu`. A file of version 1.3.0 or 1.4.0 has the surface values only, with zero inside: the slice and the color scale then stay at the result. A file of version 1.2.0 or older opens with no history, and the Results step shows no chart.
 
 ## 5. Limits
 
 - Between the steps, the safety factor uses the print direction of the undeformed part.
-- Between the steps, the weak points come from the surface nodes only.
-- The slice shows the result, not the step of the time bar.
 - A plastic solve with a displacement item and large rotations has no unload steps, because the nonlinear unload with displacement items does not converge.
-- Ceiling: the file keeps all the steps of the surface fields. Upgrade: keep only each n-th step if the files become too large.
+- Each step keeps 17 values of 4 bytes for each node (68 bytes). A part with 32 719 nodes uses 2.2 MB for each step, 3.6 times the surface fields. 200 steps use 445 MB in the solver and again in the app.
+- Ceiling: the memory and the file keep all the steps of all the nodes. `results.vtu` is one text, and a browser cannot make a text larger than approximately 500 MB. Upgrade: keep only each n-th step, or the surface fields only, if the files become too large.

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // @ts-check
 /**
- * Validator of FEAther study files (.fea), format version 1.4.0 and older versions that it can migrate.
+ * Validator of FEAther study files (.fea), format version 1.5.0 and older versions that it can migrate.
  * See README.md in this directory. No dependency: the caller unzips the file.
  */
 
-export const FORMAT_VERSION = '1.4.0'
+export const FORMAT_VERSION = '1.5.0'
 /** @param {unknown} version @returns {number[]} the major and the minor number, or none */
 const numbers = (version) =>
   (typeof version === 'string' && /^(\d+)\.(\d+)\.\d+$/.exec(version)?.slice(1).map(Number)) || []
@@ -252,7 +252,7 @@ const RESULT_ARRAYS = {
 }
 
 /**
- * The components of each surface field of a load step, in the arrays `history_<field>_<step>`.
+ * The components of each node field of a load step, in the arrays `history_<field>_<step>`.
  * @type {Record<string, number>}
  */
 const HISTORY_ARRAYS = {

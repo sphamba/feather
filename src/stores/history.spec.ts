@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import type { SolutionData } from '@/core'
 import { identityRotation } from '@/orientation'
 import { historyCurves, resultAt, resultStep, solutionHistory, stepAt } from './history'
-import type { Result } from './safety'
+import { findWeakPoints, updateSafety, type Result } from './safety'
 import type { Load } from './supports'
 
 const force: Load = {
@@ -25,9 +25,12 @@ const solution = (scalars: number[], extra: Partial<SolutionData> = {}) => {
   const steps = scalars.length / 4
   return {
     historyScalars: Float64Array.from(scalars),
-    historyDisplacement: Float32Array.from({ length: steps * 6 }, (_, i) => (i % 3 === 2 ? 2 : 0)),
-    historyStress: Float32Array.from({ length: steps * 2 }, () => 30),
-    historyStressComponents: new Float32Array(steps * 12).fill(30),
+    historyDisplacement: Float32Array.from({ length: steps * 9 }, (_, i) => (i % 3 === 2 ? 2 : 0)),
+    historyStress: Float32Array.from({ length: steps * 3 }, (_, i) => [30, 90, 60][i % 3]!),
+    historyStressComponents: Float32Array.from(
+      { length: steps * 18 },
+      (_, i) => [30, 90, 60][Math.floor(i / 6) % 3]!,
+    ),
     historyCoreStressComponents: new Float32Array(),
     historyPlasticStrain: new Float32Array(),
     historyLoads: new Float64Array(),
@@ -100,7 +103,7 @@ it('puts the result at the end of a load path that goes down and up again', () =
   expect(historyCurves(history, 1)[0]!.points).toHaveLength(7)
 })
 
-it('interpolates the fields, the maxima and the reactions between the steps', () => {
+it('interpolates the volume fields, the maxima and the reactions between the steps', () => {
   const history = solutionHistory(
     solution([1, 2, 30, 0], { historyReactions: Float64Array.of(0, 0, -12) }),
     [moved],
@@ -111,7 +114,6 @@ it('interpolates the fields, the maxima and the reactions between the steps', ()
     surfaceNodes: Uint32Array.of(0, 2),
     nodeRegions: new Uint8Array(3),
     nodePositions: Float32Array.of(0, 0, 0, 1, 0, 0, 2, 0, 0),
-    coreStressComponents: new Float32Array(),
     reactions: [{ id: 9, force: [0, 0, -12] }],
     fields: {},
     history,
@@ -121,12 +123,17 @@ it('interpolates the fields, the maxima and the reactions between the steps', ()
   expect(shown.maxDeformation).toBe(0.5)
   expect(shown.maxVonMises).toBe(7.5)
   expect(shown.maxDeformationNode).toBe(0)
+  expect(shown.maxVonMisesAt).toEqual([2, 0, 0])
   expect(shown.fields.displacement).toEqual(Float32Array.of(0, 0, 0.05, 0, 0, 0.05))
   expect([...shown.fields.deformation]).toEqual([0.5, 0.5])
-  expect([...shown.fields.stress]).toEqual([7.5, 7.5])
-  expect(shown.volumeDisplacement).toEqual(Float32Array.of(0, 0, 0.05, 0, 0, 0, 0, 0, 0.05))
-  expect([...shown.stressComponents.subarray(6, 12)]).toEqual([0, 0, 0, 0, 0, 0])
-  expect(shown.stressComponents[12]).toBe(7.5)
+  expect([...shown.fields.stress]).toEqual([7.5, 15])
+  expect(shown.volumeDisplacement).toEqual(Float32Array.of(0, 0, 0.05, 0, 0, 0.05, 0, 0, 0.05))
+  expect([...shown.stressComponents]).toEqual(
+    [7.5, 22.5, 15].flatMap((value) => Array<number>(6).fill(value)),
+  )
   expect(shown.reactions).toEqual([{ id: 9, force: [0, 0, -3] }])
   expect(shown.deformationGradients).toBeUndefined()
+  const safe = updateSafety(shown, [0, 0, 1], 50, 30, 20)
+  expect(findWeakPoints(safe, 1, 0.5).map((point) => point.node)).toEqual([1])
+  expect(resultAt(result, 1, 10).volumeDisplacement[5]).toBeCloseTo(0.2, 6)
 })

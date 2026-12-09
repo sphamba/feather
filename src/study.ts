@@ -7,7 +7,7 @@ import type {
   StoredPart,
 } from './core'
 import type { Rotation } from './orientation'
-import { stepCount, type LoadHistory } from './stores/history'
+import { gather, stepCount, type LoadHistory } from './stores/history'
 import type {
   Load,
   MaterialValues,
@@ -143,12 +143,6 @@ const scatter = (values: Float32Array, nodes: Uint32Array, count: number, size: 
   return out
 }
 
-const gather = (values: Float32Array, nodes: Uint32Array, size: number) => {
-  const out = new Float32Array(nodes.length * size)
-  nodes.forEach((node, i) => out.set(values.subarray(node * size, node * size + size), i * size))
-  return out
-}
-
 const header = (type: string) =>
   `<?xml version="1.0"?>\n<VTKFile type="${type}" version="1.0" byte_order="LittleEndian" header_type="UInt64" compressor="vtkZLibDataCompressor">\n<${type}>\n`
 
@@ -254,23 +248,19 @@ async function studyVtu(
       const steps: [string, Float32Array | undefined, number][] = [
         ['displacement', history.displacement, 3],
         ['von_mises', history.stress, 1],
-        ['stress', toVtkStress(history.stressComponents), 6],
-        [
-          'core_stress',
-          history.coreStressComponents && toVtkStress(history.coreStressComponents),
-          6,
-        ],
+        ['stress', history.stressComponents, 6],
+        ['core_stress', history.coreStressComponents, 6],
         ['plastic_strain', history.plasticStrain, 1],
       ]
       for (const [name, data, size] of steps) {
-        const values = data?.subarray(step * surfaceNodes.length * size)
+        const values = data?.subarray(step * count * size, (step + 1) * count * size)
         if (values)
           points.push(
             await dataArray(
               `history_${name}_${step}`,
               'Float32',
               size,
-              scatter(values, surfaceNodes, count, size),
+              size === 6 ? toVtkStress(values) : values,
             ),
           )
       }
@@ -410,16 +400,21 @@ export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
   const volumePlasticStrain = array('plastic_strain') ?? new Float32Array(count)
   const volumePermanentDisplacement = unscaled('permanent_displacement')
   const core = array('core_stress')
-  const series = (name: string, first: number, size: number) => {
+  const series = (name: string, first: number, size: number, volume = false) => {
     const list: Float32Array[] = []
     for (let index = first; array(`${name}_${index}`); index++)
-      list.push(gather(array(`${name}_${index}`)!, nodes, size))
-    const all = new Float32Array(list.length * nodes.length * size)
-    list.forEach((item, i) => all.set(item, i * nodes.length * size))
+      list.push(
+        volume ? array(`${name}_${index}`)! : gather(array(`${name}_${index}`)!, nodes, size),
+      )
+    const width = (volume ? count : nodes.length) * size
+    const all = new Float32Array(list.length * width)
+    list.forEach((item, i) => all.set(item, i * width))
     return all
   }
+  const steps = (name: string, size: number) => series(`history_${name}`, 0, size, true)
   const optional = (values: Float32Array) => (values.length ? values : undefined)
-  const coreHistory = optional(series('history_core_stress', 0, 6))
+  const coreHistory = optional(steps('core_stress', 6))
+  const [, minor = 0] = json.formatVersion.split('.').map(Number)
   const deformation = new Float32Array(nodes.length)
   nodes.forEach((node, i) => {
     deformation[i] = Math.hypot(
@@ -444,11 +439,12 @@ export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
     history: history && {
       scalars: Float64Array.from(history.scalars),
       items: history.items,
-      displacement: series('history_displacement', 0, 3),
-      stress: series('history_von_mises', 0, 1),
-      stressComponents: fromVtkStress(series('history_stress', 0, 6)),
+      displacement: steps('displacement', 3),
+      stress: steps('von_mises', 1),
+      stressComponents: fromVtkStress(steps('stress', 6)),
       coreStressComponents: coreHistory && fromVtkStress(coreHistory),
-      plasticStrain: optional(series('history_plastic_strain', 0, 1)),
+      plasticStrain: optional(steps('plastic_strain', 1)),
+      ...(minor < 5 && { surface: true }),
     },
     fields: {
       displacement: gather(volumeDisplacement, nodes, 3),

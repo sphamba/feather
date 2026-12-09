@@ -423,7 +423,7 @@ async function applyOption(option: PrintOption) {
         <span class="help"
           ><label for="time">Time</label
           ><InfoTip
-            text="Shows the deformation, the stress and the weak points at this point of the load history. The safety factor and the verdict stay at the full load."
+            text="Shows the deformation, the stress, the slice and the weak points at this point of the load history. The safety factor and the verdict stay at the full load."
         /></span>
         <input
           id="time"

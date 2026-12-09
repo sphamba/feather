@@ -165,6 +165,8 @@ const overlay = ref<ViewerOverlay | null>(null)
 const GIZMO_COLORS = ['#dc2626', '#16a34a', '#2563eb']
 const result = computed(() => p.result as Result | null)
 const shown = computed(() => p.shownResult as Result | null)
+/** The result of the slice and the color scale. A history with values on the surface only keeps the result. */
+const sliced = computed(() => (result.value?.history?.surface ? result.value : shown.value))
 const meshAt = (step: number) =>
   step === 4 && result.value ? result.value.mesh : step === 3 ? p.volumeMesh : null
 const displayedMesh = computed(() => meshAt(p.step))
@@ -173,7 +175,7 @@ const linesAt = (step: number) =>
   step === 3 ? p.showMeshLines : step === 4 && p.showResultMeshLines
 const meshLines = computed(() => linesAt(p.step))
 const stressRegions = computed(() => {
-  const value = result.value
+  const value = sliced.value
   if (
     field.value !== 'stress' ||
     p.infill >= 100 ||
@@ -197,9 +199,9 @@ const stressRegions = computed(() => {
 const maximum = computed(() => {
   if (field.value === 'safetyFactor') return 1.5
   if (field.value === 'stress')
-    return stressRegions.value?.k ?? Math.min(result.value?.maxVonMises ?? 0, p.strengthXY)
-  if (field.value === 'deformation') return result.value?.maxDeformation ?? 0
-  return result.value?.maxPlasticStrain ?? 0
+    return stressRegions.value?.k ?? Math.min(sliced.value?.maxVonMises ?? 0, p.strengthXY)
+  if (field.value === 'deformation') return sliced.value?.maxDeformation ?? 0
+  return sliced.value?.maxPlasticStrain ?? 0
 })
 const shownMode = () =>
   p.modalMode !== null
@@ -217,7 +219,7 @@ const stressCapped = computed(
   () =>
     modeMaximum.value === null &&
     field.value === 'stress' &&
-    (result.value?.maxVonMises ?? 0) > p.strengthXY,
+    (sliced.value?.maxVonMises ?? 0) > p.strengthXY,
 )
 const legendMaximum = computed(
   () =>
@@ -279,7 +281,7 @@ function showResults(v: Viewer, step: number) {
   v.setField(field.value, maximum.value)
   v.setBands(p.bands)
   v.setDeformation(currentDeformation.value)
-  v.setSlice(v === viewer ? p.slice : null, result.value, p.rotation)
+  v.setSlice(v === viewer ? p.slice : null, sliced.value, p.rotation)
   v.setResultMarkers(
     field.value === 'plasticStrain'
       ? []

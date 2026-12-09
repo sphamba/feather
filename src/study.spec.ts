@@ -32,15 +32,22 @@ const core = vi.hoisted(() => ({
   },
 }))
 
-const view = vi.hoisted(() => ({ mesh: null as unknown, fields: null as unknown }))
+const view = vi.hoisted(() => ({
+  mesh: null as unknown,
+  fields: null as unknown,
+  slice: null as unknown,
+  maximum: 0,
+}))
 vi.mock('@/viewer/viewer', () => ({
   MESH_UPLOAD_SPINNER_TRIANGLES: 100_000,
   normalizedBucklingMode: () => null,
   Viewer: function () {
-    const calls: Record<string, (value: unknown) => void> = {
+    const calls: Record<string, (...values: unknown[]) => void> = {
       setMesh: () => Object.assign(view, { mesh: null, fields: null }),
       setVolumeMesh: (mesh) => Object.assign(view, { mesh, fields: null }),
       setResult: (fields) => (view.fields = fields),
+      setSlice: (_, result) => (view.slice = result),
+      setField: (_, maximum) => (view.maximum = maximum as number),
     }
     return new Proxy({}, { get: (_, key: string) => calls[key] ?? (() => {}) })
   },
@@ -272,6 +279,7 @@ async function validate(bytes: Uint8Array) {
 }
 
 const VALID = { errors: [], warnings: [] }
+const half = (values: Float32Array) => values.map((value) => value / 2)
 
 async function open(bytes: Uint8Array) {
   setActivePinia(createPinia())
@@ -496,7 +504,7 @@ it('shows the deformed mesh and the field after an open over a solved study', as
   const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
   const app = createApp(ViewPort).use(getActivePinia()!)
   app.mount(document.createElement('div'))
-  expect(view).toEqual({ mesh: store.result!.mesh, fields: store.result!.fields })
+  expect(view).toMatchObject({ mesh: store.result!.mesh, fields: store.result!.fields })
   const scale = store.scale
   expect(scale).toBe(
     autoDeformationScale(store.result!.mesh.positions, store.result!.fields.displacement),
@@ -513,11 +521,16 @@ it('shows the deformed mesh and the field after an open over a solved study', as
   app.unmount()
 }, 300_000)
 
-it('moves the view, the maximum values and the weak points with the time bar, but not the verdict', async () => {
+it('moves the view, the slice, the color scale and the weak points with the time bar, but not the verdict', async () => {
   const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  store.slice.on = true
+  store.field = 'deformation'
   const app = createApp(ViewPort).use(getActivePinia()!)
   app.mount(document.createElement('div'))
   const result = store.result!
+  await nextTick()
+  expect(view.slice).toBe(result)
+  expect(view.maximum).toBe(result.maxDeformation)
   expect(store.time).toBe(1)
   expect(store.shownResult).toBe(result)
   const [verdict, failure, weak] = [store.verdict, store.failureText, store.weakPoints[0]!]
@@ -525,20 +538,32 @@ it('moves the view, the maximum values and the weak points with the time bar, bu
   await nextTick()
   const shown = store.shownResult!
   expect(view.fields).toBe(shown.fields)
+  expect(view.slice).toBe(shown)
+  expect(view.maximum).toBe(shown.maxDeformation)
+  expect(differences(shown.volumeDisplacement, half(result.volumeDisplacement))).toEqual([])
+  expect(differences(shown.stressComponents, half(result.stressComponents))).toEqual([])
   expect(shown.maxDeformation).toBeCloseTo(result.maxDeformation / 2, 9)
   expect(shown.maxVonMises).toBeCloseTo(result.maxVonMises / 2, 9)
-  expect(
-    differences(
-      shown.fields.displacement,
-      result.fields.displacement.map((value) => value / 2),
-    ),
-  ).toEqual([])
+  expect(differences(shown.fields.displacement, half(result.fields.displacement))).toEqual([])
   expect(store.weakPoints[0]!.safetyFactor).toBeGreaterThanOrEqual(2 * weak.safetyFactor * 0.9999)
   expect([store.verdict, store.failureText]).toEqual([verdict, failure])
   expect(store.result).toBe(result)
   store.time = 1
   await nextTick()
   expect(view.fields).toBe(result.fields)
+  expect(view.slice).toBe(result)
+
+  const old = edit((await store.exportStudy())!, (study) => (study.formatVersion = '1.4.0'))
+  expect(await validate(old)).toEqual(VALID)
+  await store.importFile(new File([old as Uint8Array<ArrayBuffer>], 'part.fea'))
+  expect(store.result!.history!.surface).toBe(true)
+  store.field = 'deformation'
+  store.time = 0.5
+  await nextTick()
+  expect(store.shownResult).not.toBe(store.result)
+  expect(view.fields).toBe(store.shownResult!.fields)
+  expect(view.slice).toBe(store.result)
+  expect(view.maximum).toBe(store.result!.maxDeformation)
   app.unmount()
 }, 300_000)
 
@@ -767,7 +792,7 @@ it('migrates an older format version, and opens a newer minor version with a not
   ])
   MIGRATIONS['0.9.0'] = ({ part: { units, ...part }, ...json }) => ({
     ...json,
-    formatVersion: '1.0.0',
+    formatVersion: FORMAT_VERSION,
     part: { ...part, unit: units },
   })
   try {

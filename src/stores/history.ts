@@ -12,17 +12,19 @@ export interface HistoryItem {
   force: number[]
 }
 
-/** The converged load steps of a solve, from zero load. The surface values are in the part frame. */
+/** The converged load steps of a solve, from zero load. The node values are in the part frame. */
 export interface LoadHistory {
   /** The load fraction, the maximum deformation, von Mises stress and plastic strain, 4 values per step. */
   scalars: Float64Array
-  /** The surface displacement in mm, 3 values per surface node per step. */
+  /** The displacement in mm, 3 values per node per step. */
   displacement: Float32Array
   stress: Float32Array
   stressComponents: Float32Array
   coreStressComponents?: Float32Array
   plasticStrain?: Float32Array
   items: HistoryItem[]
+  /** True for a file of format 1.4.0 or older: the node fields are 0 inside the part. */
+  surface?: boolean
 }
 
 export interface HistoryCurve {
@@ -138,29 +140,29 @@ export function lerp(values: ArrayLike<number>, size: number, step: number, weig
   return out
 }
 
+export const gather = (values: Float32Array, nodes: Uint32Array, size: number) => {
+  const out = new Float32Array(nodes.length * size)
+  nodes.forEach((node, i) => out.set(values.subarray(node * size, node * size + size), i * size))
+  return out
+}
+
 /** The result at a time between the steps, with linear interpolation. `scale` is the part unit in mm. */
 export function resultAt(result: Result, time: number, scale: number): StressResult {
   const history = result.history!
   const [step, weight] = stepAt(history, time)
   const nodes = result.surfaceNodes
   const count = result.nodeRegions.length
-  const surface = (values: Float32Array, size: number) =>
-    lerp(values, nodes.length * size, step, weight)
-  const scatter = (values: Float32Array, size: number) => {
-    const out = new Float32Array(count * size)
-    nodes.forEach((node, k) => out.set(values.subarray(k * size, k * size + size), node * size))
-    return out
-  }
+  const volume = (values: Float32Array, size: number) => lerp(values, count * size, step, weight)
   const scalar = (index: number) =>
     history.scalars[step * 4 + index]! * (1 - weight) +
     history.scalars[step * 4 + 4 + index]! * weight
-  const millimeters = surface(history.displacement, 3)
-  const displacement = millimeters.map((value) => value / scale)
-  const deformation = Float32Array.from(nodes, (_, k) =>
-    Math.hypot(millimeters[k * 3]!, millimeters[k * 3 + 1]!, millimeters[k * 3 + 2]!),
+  const millimeters = volume(history.displacement, 3)
+  const volumeDisplacement = millimeters.map((value) => value / scale)
+  const deformation = Float32Array.from(nodes, (node) =>
+    Math.hypot(millimeters[node * 3]!, millimeters[node * 3 + 1]!, millimeters[node * 3 + 2]!),
   )
-  const stress = surface(history.stress, 1)
-  const plasticStrain = history.plasticStrain && surface(history.plasticStrain, 1)
+  const stress = gather(volume(history.stress, 1), nodes, 1)
+  const volumePlasticStrain = history.plasticStrain && volume(history.plasticStrain, 1)
   const largest = (values: Float32Array) => {
     let best = 0
     values.forEach((value, k) => value > values[best]! && (best = k))
@@ -171,12 +173,12 @@ export function resultAt(result: Result, time: number, scale: number): StressRes
   const [, maxVonMisesAt] = largest(stress)
   return {
     ...result,
-    stressComponents: scatter(surface(history.stressComponents, 6), 6),
+    stressComponents: volume(history.stressComponents, 6),
     coreStressComponents: history.coreStressComponents
-      ? scatter(surface(history.coreStressComponents, 6), 6)
+      ? volume(history.coreStressComponents, 6)
       : result.coreStressComponents,
-    volumeDisplacement: scatter(displacement, 3),
-    volumePlasticStrain: plasticStrain && scatter(plasticStrain, 1),
+    volumeDisplacement,
+    volumePlasticStrain,
     deformationGradients: undefined,
     coreDeformationGradients: undefined,
     loadFraction: scalar(0),
@@ -192,6 +194,12 @@ export function resultAt(result: Result, time: number, scale: number): StressRes
         lerp(history.items.find((item) => item.id === id)!.force, 3, step, weight),
       ) as Vector3,
     })),
-    fields: { ...result.fields, displacement, deformation, stress, plasticStrain },
+    fields: {
+      ...result.fields,
+      displacement: gather(volumeDisplacement, nodes, 3),
+      deformation,
+      stress,
+      plasticStrain: volumePlasticStrain && gather(volumePlasticStrain, nodes, 1),
+    },
   }
 }

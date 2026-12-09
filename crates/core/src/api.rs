@@ -461,7 +461,7 @@ fn to_f32<'a>(values: impl IntoIterator<Item = &'a f64>) -> Vec<f32> {
     values.into_iter().map(|&value| value as f32).collect()
 }
 
-/// The surface fields of the converged load steps, in order.
+/// The node fields of the converged load steps, in order.
 #[derive(Default)]
 struct History {
     /// The load fraction, the maximum deformation, von Mises stress and plastic strain.
@@ -575,34 +575,21 @@ impl SolveInput<'_> {
         reactions: &[mesh::Point],
         post: &Post,
     ) {
-        let surface = &self.surface_nodes;
-        let at = |values: &[f64]| to_f32(surface.iter().map(|&node| &values[node as usize]));
         history.scalars.extend([
             load_fraction,
             post.max_deformation,
             post.max_von_mises,
             post.plastic_strain.iter().fold(0.0_f64, |a, &b| a.max(b)),
         ]);
+        history.displacement.extend(to_f32(displacement));
+        history.stress.extend(to_f32(&post.stress));
         history
-            .displacement
-            .extend(surface_vectors(displacement, surface));
-        history.stress.extend(at(&post.stress));
-        for (target, components) in [
-            (&mut history.stress_components, &post.stress_components),
-            (
-                &mut history.core_stress_components,
-                &post.core_stress_components,
-            ),
-        ] {
-            if !components.is_empty() {
-                target.extend(to_f32(
-                    surface.iter().flat_map(|&node| &components[node as usize]),
-                ));
-            }
-        }
-        if !post.plastic_strain.is_empty() {
-            history.plastic_strain.extend(at(&post.plastic_strain));
-        }
+            .stress_components
+            .extend(to_f32(post.stress_components.iter().flatten()));
+        history
+            .core_stress_components
+            .extend(to_f32(post.core_stress_components.iter().flatten()));
+        history.plastic_strain.extend(to_f32(&post.plastic_strain));
         let follower = self.large_rotation || self.large_strain;
         let deformed = || -> Vec<mesh::Point> {
             self.nodes
@@ -1372,31 +1359,31 @@ impl Solution {
         self.history.scalars.clone()
     }
 
-    /// The displacement at the surface nodes of each step.
+    /// The displacement at the nodes of each step.
     #[wasm_bindgen(getter, js_name = historyDisplacement)]
     pub fn history_displacement(&self) -> Vec<f32> {
         self.history.displacement.clone()
     }
 
-    /// The von Mises stress at the surface nodes of each step.
+    /// The von Mises stress at the nodes of each step.
     #[wasm_bindgen(getter, js_name = historyStress)]
     pub fn history_stress(&self) -> Vec<f32> {
         self.history.stress.clone()
     }
 
-    /// The 6 stress components at the surface nodes of each step.
+    /// The 6 stress components at the nodes of each step.
     #[wasm_bindgen(getter, js_name = historyStressComponents)]
     pub fn history_stress_components(&self) -> Vec<f32> {
         self.history.stress_components.clone()
     }
 
-    /// The 6 infill stress components at the surface nodes of each step. Empty without infill.
+    /// The 6 infill stress components at the nodes of each step. Empty without infill.
     #[wasm_bindgen(getter, js_name = historyCoreStressComponents)]
     pub fn history_core_stress_components(&self) -> Vec<f32> {
         self.history.core_stress_components.clone()
     }
 
-    /// The plastic strain at the surface nodes of each step. Empty without plasticity.
+    /// The plastic strain at the nodes of each step. Empty without plasticity.
     #[wasm_bindgen(getter, js_name = historyPlasticStrain)]
     pub fn history_plastic_strain(&self) -> Vec<f32> {
         self.history.plastic_strain.clone()
@@ -3007,13 +2994,26 @@ mod tests {
             .unwrap()
         };
 
+        let at_surface = |solution: &Solution, values: &[f32]| -> Vec<f32> {
+            solution
+                .surface_nodes()
+                .iter()
+                .map(|&node| values[node as usize])
+                .collect()
+        };
         let linear = solve(40.0, false, false);
-        let surface = linear.surface_nodes().len();
+        let nodes = linear.node_regions().len();
         assert_eq!(linear.history_scalars()[0], 1.0);
         assert_eq!(linear.history_scalars()[1], linear.max_deformation());
-        assert_eq!(linear.history_displacement(), linear.displacement());
-        assert_eq!(linear.history_stress(), linear.stress());
-        assert_eq!(linear.history_stress_components().len(), 6 * surface);
+        assert_eq!(linear.history_displacement(), linear.volume_displacement());
+        assert_eq!(
+            at_surface(&linear, &linear.history_stress()),
+            linear.stress()
+        );
+        assert_eq!(
+            linear.history_stress_components(),
+            linear.stress_components()
+        );
         let [mean, force] = [0, 3].map(|start| linear.history_loads()[start..start + 3].to_vec());
         assert!(mean[2] > 0.0, "{mean:?}");
         assert!(
@@ -3046,12 +3046,24 @@ mod tests {
                 assert!(loads[6 * (steps - 1) + 5].abs() < 1e-9);
             }
             let displacement = plastic.history_displacement();
-            assert_eq!(displacement.len(), 3 * surface * steps);
+            assert_eq!(displacement.len(), 3 * nodes * steps);
             assert_eq!(
-                displacement[3 * surface * peak..][..3 * surface],
-                plastic.displacement()
+                displacement[3 * nodes * peak..][..3 * nodes],
+                plastic.volume_displacement()
             );
-            let permanent = plastic.permanent_displacement().unwrap();
+            assert_eq!(
+                plastic.history_stress_components()[6 * nodes * peak..][..6 * nodes],
+                plastic.stress_components()
+            );
+            assert_eq!(
+                at_surface(&plastic, &plastic.history_stress()[nodes * peak..]),
+                plastic.stress()
+            );
+            assert_eq!(
+                plastic.history_plastic_strain()[nodes * peak..][..nodes],
+                plastic.volume_plastic_strain()
+            );
+            let permanent = plastic.volume_permanent_displacement().unwrap();
             let last = &displacement[displacement.len() - permanent.len()..];
             for (step, permanent) in last.iter().zip(&permanent) {
                 assert!((step - permanent).abs() < 1e-6, "{step} {permanent}");
