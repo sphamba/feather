@@ -1,0 +1,575 @@
+import { partToUsage, usageToPart, type Vector3 } from '@/orientation'
+import { ViewerInteraction } from './interaction'
+import { nearestSurfacePoint, rayHit } from './load-region'
+import { boxDimensions, gizmoAxes } from './overlay'
+import { entityPoints, highlightCenter } from './picking'
+import { dot, modelView, stacked, type Program } from './scene'
+
+const GL = WebGL2RenderingContext
+const FORCE_ARROW_LINE_WIDTH = 8
+/** Label id of the first labeled result marker. The next markers go down from it. */
+export const MARKER_LABEL = -2
+
+export abstract class ViewerRender extends ViewerInteraction {
+  private showMeshLines = true
+  private showEdges = true
+  private boxLines?: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer }
+
+  setShowEdges(show: boolean) {
+    if (this.showEdges === show) return
+    this.showEdges = show
+    this.request()
+  }
+
+  setShowMeshLines(show: boolean) {
+    if (this.showMeshLines === show) return
+    this.showMeshLines = show
+    this.request()
+  }
+
+  private drawBoxLines(view: Float32Array, proj: Float32Array, invProj: Float32Array) {
+    if (this.options.plate || this.layerStep !== 0 || !this.partBox) return
+    const gl = this.gl
+    if (!this.boxLines) {
+      const vao = gl.createVertexArray()
+      const buffer = gl.createBuffer()
+      gl.bindVertexArray(vao)
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+      for (const location of [0, 1]) {
+        gl.enableVertexAttribArray(location)
+        gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
+        gl.vertexAttribDivisor(location, 1)
+      }
+      gl.vertexAttribI4ui(2, 0, 0, 0, 0)
+      this.boxLines = { vao, buffer }
+    }
+    const { vao, buffer } = this.boxLines
+    const positions = new Float32Array(
+      boxDimensions(...this.partBox).flatMap((line) => [...line.from, ...line.to]),
+    )
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+    gl.bufferData(GL.ARRAY_BUFFER, positions, GL.DYNAMIC_DRAW)
+    const program = this.programs.edge
+    const u = program.u
+    gl.useProgram(program.program)
+    gl.activeTexture(GL.TEXTURE0)
+    gl.bindTexture(GL.TEXTURE_2D, this.entityTexture!)
+    gl.uniform1i(u.uEntityState!, 0)
+    gl.uniform1ui(u.uStateOffset!, 0)
+    gl.uniform1i(u.uXray!, 0)
+    gl.uniformMatrix4fv(u.uView!, false, view)
+    gl.uniformMatrix4fv(u.uProj!, false, proj)
+    gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
+    gl.uniform2f(u.uViewport!, this.canvas.width, this.canvas.height)
+    gl.uniform1f(u.uWidth!, 3 * devicePixelRatio)
+    gl.enable(GL.BLEND)
+    gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
+    gl.depthMask(false)
+    gl.depthFunc(GL.GREATER)
+    gl.uniform4f(u.uFlatColor!, 24 / 255, 33 / 255, 43 / 255, 0.3)
+    gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, 3)
+    gl.depthFunc(GL.LEQUAL)
+    gl.uniform4f(u.uFlatColor!, 24 / 255, 33 / 255, 43 / 255, 1)
+    gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, 3)
+    gl.uniform4f(u.uFlatColor!, 0, 0, 0, 0)
+    gl.depthFunc(GL.LESS)
+    gl.disable(GL.BLEND)
+  }
+
+  protected draw() {
+    const { gl, targets, mesh, volumeMesh, programs: p } = this
+    if (!targets) return
+    const { width: w, height: h } = this.canvas
+    const [hw, hh] = [Math.max(1, w >> 1), Math.max(1, h >> 1)]
+    gl.bindFramebuffer(GL.FRAMEBUFFER, null)
+    gl.viewport(0, 0, w, h)
+    gl.clearColor(0, 0, 0, 0)
+    const [rotation, offset] = this.stepTurn()
+    if (!mesh) {
+      this.options.onHighlightMove?.(null)
+      this.options.onOverlay?.(null)
+      return gl.clear(GL.COLOR_BUFFER_BIT)
+    }
+    if (this.symbolsStale && Math.abs(this.camera.dist / this.symbolBuildDistance - 1) > 0.15)
+      this.updateArrows()
+    if (this.sliceStale) this.updateSlicePlane()
+    if (this.capStale) this.updateCap()
+    const deformation = this.displayDeformation()
+
+    const [color, normal, depth, ao0, ao1] = targets.textures
+    const [main, aoFbo0, aoFbo1, msaa] = targets.framebuffers
+    const view = this.camera.view()
+    const partView = this.options.plate ? view : modelView(view, rotation, offset)
+    const [proj, invProj] = this.camera.projection()
+    const radius = this.camera.radius * 0.15
+    const lineWidth = (stacked.matches ? 2 : 4) * devicePixelRatio
+    const surface = volumeMesh
+    const indexCount = surface?.indexCount ?? mesh.indexCount
+    const use = (program: Program, textures: Record<string, WebGLTexture>) => {
+      gl.useProgram(program.program)
+      Object.entries(textures).forEach(([name, t], i) => {
+        gl.activeTexture(GL.TEXTURE0 + i)
+        gl.bindTexture(GL.TEXTURE_2D, t)
+        gl.uniform1i(program.u[name]!, i)
+      })
+      return program.u
+    }
+
+    gl.enable(GL.DEPTH_TEST)
+    let u = use(p.mesh, {
+      uEntityState: this.entityTexture!,
+      uColorMap: this.colorMap,
+      uLabel: this.plateLabel ?? this.colorMap,
+      uLoadMask: this.loadMaskTexture ?? this.entityTexture!,
+      uLoadSegments: this.loadSegmentsTexture ?? this.colorMap,
+    })
+    const drawCap = () => {
+      if (!this.slice || !this.sliceGpu?.capCount || surface?.resultBuffers.length !== 2) return
+      gl.uniformMatrix4fv(u.uView!, false, partView)
+      gl.uniform1i(u.uResult!, 1)
+      gl.uniform1f(u.uDeformation!, 0)
+      gl.uniform1i(u.uPlate!, 0)
+      gl.uniform1i(u.uCap!, 1)
+      this.layerUniforms(u, false)
+      this.clipUniforms(u, false)
+      gl.bindVertexArray(this.sliceGpu.capVao)
+      gl.drawArrays(GL.TRIANGLES, 0, this.sliceGpu.capCount)
+      gl.uniform1i(u.uCap!, 0)
+    }
+    const drawPlate = () => {
+      if (!this.plate) return
+      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniform1i(u.uPlate!, 1)
+      gl.uniform1i(u.uCap!, 0)
+      this.layerUniforms(u, false)
+      this.clipUniforms(u, false)
+      gl.uniform1i(u.uResult!, 0)
+      gl.uniform1f(u.uDeformation!, 0)
+      gl.uniform1f(u.uPlateSize!, this.plate.size)
+      gl.bindVertexArray(this.plate.vao)
+      gl.drawElements(GL.TRIANGLES, this.plate.indexCount, GL.UNSIGNED_INT, 0)
+    }
+    gl.uniformMatrix4fv(u.uView!, false, partView)
+    gl.uniformMatrix4fv(u.uProj!, false, proj)
+    gl.uniform3f(u.uUp!, view[8]!, view[9]!, view[10]!)
+    this.layerUniforms(u, true)
+    gl.uniform1f(u.uDeformation!, deformation)
+    gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
+    gl.uniform1i(u.uPlate!, 0)
+    gl.uniform1i(u.uXray!, 0)
+    gl.uniform1i(u.uCap!, 0)
+    this.clipUniforms(u, !!this.slice)
+    gl.uniform1f(u.uMax!, this.fieldMax)
+    gl.uniform1i(u.uBands!, this.bands)
+    this.loadRegionUniforms(u, !surface && this.loadSegmentCount > 0)
+    gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
+    gl.bindFramebuffer(GL.FRAMEBUFFER, main!)
+    gl.drawBuffers([GL.NONE, GL.COLOR_ATTACHMENT1])
+    gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT)
+    gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
+    drawCap()
+    drawPlate()
+
+    gl.bindFramebuffer(GL.FRAMEBUFFER, msaa!)
+    gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT)
+    gl.uniformMatrix4fv(u.uView!, false, partView)
+    gl.uniform1i(u.uPlate!, 0)
+    gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
+    gl.uniform1f(u.uDeformation!, deformation)
+    gl.uniform1i(u.uCap!, 0)
+    this.layerUniforms(u, true)
+    this.clipUniforms(u, !!this.slice)
+    gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
+    gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
+    drawCap()
+    drawPlate()
+
+    gl.depthMask(false)
+    if (this.plate) {
+      gl.enable(GL.BLEND)
+      gl.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+      gl.depthFunc(GL.LEQUAL)
+      gl.lineWidth(1)
+      u = use(p.line, {})
+      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniformMatrix4fv(u.uProj!, false, proj)
+      gl.uniform4f(u.uColor!, 1, 1, 1, 0.25)
+      gl.bindVertexArray(this.plate.linesVao)
+      gl.drawArrays(GL.LINES, 0, this.plate.gridCount)
+      gl.uniform4f(u.uColor!, 1, 1, 1, 0.6)
+      gl.drawArrays(GL.LINES, this.plate.gridCount, 4)
+      gl.disable(GL.BLEND)
+      gl.depthFunc(GL.LESS)
+    }
+    if (this.showMeshLines && volumeMesh?.lineCount) {
+      gl.enable(GL.BLEND)
+      gl.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+      gl.depthFunc(GL.LEQUAL)
+      gl.lineWidth(1)
+      u = use(p.line, {})
+      gl.uniformMatrix4fv(u.uView!, false, partView)
+      gl.uniformMatrix4fv(u.uProj!, false, proj)
+      const result = surface?.resultBuffers.length === 2
+      if (result) gl.uniform4f(u.uColor!, 0.02, 0.02, 0.03, 1)
+      else gl.uniform4f(u.uColor!, 0.3, 0.34, 0.38, 1)
+      gl.uniform1f(u.uDeformation!, result ? deformation : 0)
+      this.clipUniforms(u, !!this.slice)
+      gl.bindVertexArray(volumeMesh.vaos[1]!)
+      gl.drawElements(GL.LINES, volumeMesh.lineCount, GL.UNSIGNED_INT, 0)
+      gl.uniform1f(u.uDeformation!, 0)
+      this.clipUniforms(u, false)
+      gl.disable(GL.BLEND)
+      gl.depthFunc(GL.LESS)
+    }
+    this.drawBoxLines(view, proj, invProj)
+    if (!this.options.plate) {
+      gl.enable(GL.BLEND)
+      gl.depthMask(true)
+      gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
+      gl.depthFunc(GL.LEQUAL)
+      u = use(p.edge, { uEntityState: this.entityTexture! })
+      gl.uniform1i(u.uXray!, 0)
+      gl.uniformMatrix4fv(u.uView!, false, partView)
+      gl.uniformMatrix4fv(u.uProj!, false, proj)
+      gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
+      gl.uniform2f(u.uViewport!, w, h)
+      gl.uniform1f(u.uWidth!, lineWidth)
+      gl.uniform1ui(u.uStateOffset!, this.stateOffset.edge)
+      gl.bindVertexArray(mesh.vaos[1]!)
+      if (this.showEdges) gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
+      if (this.picking || this.supports.some((support) => support.target.type === 'vertex')) {
+        u = use(p.vertex, { uEntityState: this.entityTexture! })
+        gl.uniformMatrix4fv(u.uView!, false, partView)
+        gl.uniformMatrix4fv(u.uProj!, false, proj)
+        gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
+        gl.uniform2f(u.uViewport!, w, h)
+        gl.uniform1f(u.uWidth!, 12 * devicePixelRatio)
+        gl.uniform1f(u.uHotWidth!, 16 * devicePixelRatio)
+        gl.uniform1i(u.uSizeByState!, 1)
+        gl.uniform1i(u.uXray!, 0)
+        gl.uniform1ui(u.uStateOffset!, this.stateOffset.vertex)
+        gl.bindVertexArray(mesh.vaos[2]!)
+        gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
+      }
+      for (const [marker, rgb, width] of [
+        ...this.resultMarkers.map((item) => [item, [0.85, 0.1, 0.1], 24] as const),
+        [this.hoverPoint, [0.08, 0.4, 0.8], 16] as const,
+      ]) {
+        if (!marker || this.buckling) continue
+        const hidden = !!this.slice && dot(marker.position, this.clip) + this.clip[3]! > 0
+        if (hidden) {
+          gl.disable(GL.DEPTH_TEST)
+          gl.depthMask(false)
+          gl.disable(GL.SAMPLE_ALPHA_TO_COVERAGE)
+          gl.enable(GL.BLEND)
+        }
+        u = use(p.vertex, { uEntityState: this.entityTexture! })
+        gl.uniformMatrix4fv(u.uView!, false, partView)
+        gl.uniformMatrix4fv(u.uProj!, false, proj)
+        gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
+        gl.uniform2f(u.uViewport!, w, h)
+        gl.uniform1f(u.uWidth!, width * devicePixelRatio)
+        gl.uniform1i(u.uSizeByState!, 0)
+        gl.uniform1i(u.uXray!, hidden ? 1 : 0)
+        gl.uniform1i(u.uMarker!, 1)
+        gl.uniform3fv(u.uMarkerColor!, rgb)
+        gl.uniform1ui(u.uStateOffset!, this.stateOffset.vertex)
+        gl.bindVertexArray(marker.vao)
+        gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, 1)
+        gl.uniform1i(u.uMarker!, 0)
+        if (hidden) gl.enable(GL.DEPTH_TEST)
+      }
+      gl.disable(GL.SAMPLE_ALPHA_TO_COVERAGE)
+      gl.depthMask(false)
+      gl.enable(GL.BLEND)
+      if (this.arrows?.count) {
+        u = use(p.arrow, {})
+        gl.uniformMatrix4fv(u.uView!, false, partView)
+        gl.uniformMatrix4fv(u.uProj!, false, proj)
+        gl.uniform2f(u.uViewport!, w, h)
+        gl.uniform1f(u.uWidth!, FORCE_ARROW_LINE_WIDTH * devicePixelRatio)
+        gl.uniform1f(u.uHeadSize!, 2.5)
+        gl.uniform4f(u.uColor!, 0.153, 0.278, 0.847, 1)
+        gl.bindVertexArray(this.arrows.vao)
+        gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.arrows.count)
+      }
+      if (this.glyphs?.count) {
+        u = use(p.arrow, {})
+        gl.uniformMatrix4fv(u.uView!, false, partView)
+        gl.uniformMatrix4fv(u.uProj!, false, proj)
+        gl.uniform2f(u.uViewport!, w, h)
+        gl.uniform1f(u.uWidth!, FORCE_ARROW_LINE_WIDTH * devicePixelRatio)
+        gl.uniform1f(u.uHeadSize!, 0)
+        gl.bindVertexArray(this.glyphs.vao)
+        gl.bindBuffer(GL.ARRAY_BUFFER, this.glyphs.buffer)
+        for (const location of [0, 1])
+          gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
+        if (this.glyphs.fixedCount) {
+          gl.uniform4f(u.uColor!, 0.118, 0.62, 0.416, 1)
+          gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.glyphs.fixedCount)
+        }
+        if (this.glyphs.count > this.glyphs.fixedCount) {
+          for (const location of [0, 1])
+            gl.vertexAttribPointer(
+              location,
+              3,
+              GL.FLOAT,
+              false,
+              24,
+              this.glyphs.fixedCount * 24 + location * 12,
+            )
+          gl.uniform4f(u.uColor!, 0.89, 0.659, 0.106, 1)
+          gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.glyphs.count - this.glyphs.fixedCount)
+        }
+      }
+      const ghost = this.ghostView(partView)
+      if (ghost) {
+        u = use(p.mesh, {
+          uEntityState: this.entityTexture!,
+          uColorMap: this.colorMap,
+          uLabel: this.plateLabel ?? this.colorMap,
+          uLoadMask: this.loadMaskTexture ?? this.entityTexture!,
+          uLoadSegments: this.loadSegmentsTexture ?? this.colorMap,
+        })
+        gl.uniformMatrix4fv(u.uView!, false, ghost)
+        gl.uniform1i(u.uGhost!, 1)
+        gl.uniform1i(u.uPlate!, 0)
+        gl.uniform1i(u.uCap!, 0)
+        gl.uniform1i(u.uResult!, 0)
+        gl.uniform1f(u.uDeformation!, 0)
+        this.layerUniforms(u, false)
+        this.clipUniforms(u, false)
+        gl.bindVertexArray(mesh.vaos[0]!)
+        gl.drawElements(GL.TRIANGLES, mesh.indexCount, GL.UNSIGNED_INT, 0)
+        gl.uniform1i(u.uGhost!, 0)
+        gl.uniformMatrix4fv(u.uView!, false, partView)
+      }
+      if (this.highlight.length || (this.picking && (this.hover || this.selected.ids.length))) {
+        gl.disable(GL.DEPTH_TEST)
+        gl.depthMask(false)
+        gl.disable(GL.SAMPLE_ALPHA_TO_COVERAGE)
+        u = use(p.mesh, {
+          uEntityState: this.entityTexture!,
+          uColorMap: this.colorMap,
+          uLabel: this.plateLabel ?? this.colorMap,
+          uLoadMask: this.loadMaskTexture ?? this.entityTexture!,
+          uLoadSegments: this.loadSegmentsTexture ?? this.colorMap,
+        })
+        gl.uniform1i(u.uXray!, 1)
+        gl.uniform1i(u.uPlate!, 0)
+        gl.uniform1i(u.uCap!, 0)
+        this.layerUniforms(u, false)
+        this.clipUniforms(u, !!this.slice)
+        gl.uniform1i(u.uResult!, surface?.resultBuffers.length === 2 ? 1 : 0)
+        gl.uniform1f(u.uDeformation!, deformation)
+        gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
+        gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
+        gl.uniform1i(u.uXray!, 0)
+
+        u = use(p.edge, { uEntityState: this.entityTexture! })
+        gl.uniform1i(u.uXray!, 1)
+        gl.bindVertexArray(mesh.vaos[1]!)
+        gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.edgeCount)
+        gl.uniform1i(u.uXray!, 0)
+
+        u = use(p.vertex, { uEntityState: this.entityTexture! })
+        gl.uniformMatrix4fv(u.uView!, false, partView)
+        gl.uniformMatrix4fv(u.uProj!, false, proj)
+        gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
+        gl.uniform2f(u.uViewport!, w, h)
+        gl.uniform1f(u.uWidth!, 12 * devicePixelRatio)
+        gl.uniform1f(u.uHotWidth!, 16 * devicePixelRatio)
+        gl.uniform1i(u.uSizeByState!, 1)
+        gl.uniform1i(u.uXray!, 1)
+        gl.uniform1ui(u.uStateOffset!, this.stateOffset.vertex)
+        gl.bindVertexArray(mesh.vaos[2]!)
+        gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, mesh.vertexCount)
+        gl.uniform1i(u.uXray!, 0)
+      }
+    }
+    if (this.slice && this.sliceGpu) {
+      gl.enable(GL.DEPTH_TEST)
+      gl.enable(GL.BLEND)
+      gl.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+      gl.depthFunc(GL.LESS)
+      gl.lineWidth(2 * devicePixelRatio)
+      u = use(p.line, {})
+      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniformMatrix4fv(u.uProj!, false, proj)
+      gl.bindVertexArray(this.sliceGpu.planeVao)
+      gl.uniform4f(u.uColor!, 0.2, 0.65, 0.95, 0.15)
+      gl.enable(GL.POLYGON_OFFSET_FILL)
+      gl.polygonOffset(1, 1)
+      gl.drawArrays(GL.TRIANGLES, 0, 6)
+      gl.disable(GL.POLYGON_OFFSET_FILL)
+      gl.depthFunc(GL.LEQUAL)
+      gl.uniform4f(u.uColor!, 0.2, 0.65, 0.95, 0.9)
+      gl.drawArrays(GL.LINES, 6, 8)
+    }
+    gl.depthFunc(GL.LESS)
+    gl.disable(GL.BLEND)
+    gl.depthMask(true)
+    gl.disable(GL.DEPTH_TEST)
+
+    gl.bindFramebuffer(GL.DRAW_FRAMEBUFFER, main!)
+    gl.drawBuffers([GL.COLOR_ATTACHMENT0, GL.NONE])
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, GL.COLOR_BUFFER_BIT, GL.NEAREST)
+
+    gl.bindVertexArray(this.screen)
+    gl.viewport(0, 0, hw, hh)
+    gl.bindFramebuffer(GL.FRAMEBUFFER, aoFbo0!)
+    u = use(p.gtao, { uDepth: depth!, uNormal: normal! })
+    gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
+    gl.uniform1f(u.uRadius!, radius)
+    gl.drawArrays(GL.TRIANGLES, 0, 3)
+
+    for (const [fbo, source, dir] of [
+      [aoFbo1!, ao0!, [1, 0]],
+      [aoFbo0!, ao1!, [0, 1]],
+    ] as const) {
+      gl.bindFramebuffer(GL.FRAMEBUFFER, fbo)
+      u = use(p.blur, { uAo: source, uDepth: depth!, uNormal: normal! })
+      gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
+      gl.uniform2f(u.uDir!, dir[0], dir[1])
+      gl.uniform1f(u.uRadius!, radius)
+      gl.drawArrays(GL.TRIANGLES, 0, 3)
+    }
+
+    gl.bindFramebuffer(GL.FRAMEBUFFER, null)
+    gl.viewport(0, 0, w, h)
+    use(p.composite, { uColor: color!, uAo: ao0! })
+    gl.drawArrays(GL.TRIANGLES, 0, 3)
+    const center =
+      this.partMesh && this.highlightText ? highlightCenter(this.partMesh, this.highlight) : null
+    this.options.onHighlightMove?.(
+      center
+        ? {
+            ...this.camera.project(
+              partToUsage(center, this.rotation),
+              this.canvas.clientWidth,
+              this.canvas.clientHeight,
+            ),
+            text: this.highlightText,
+          }
+        : null,
+    )
+    if (this.anchors.length)
+      this.options.onAnchorMove?.(
+        this.anchors.map((anchor) =>
+          this.camera.project(
+            partToUsage(anchor as Vector3, this.rotation),
+            this.canvas.clientWidth,
+            this.canvas.clientHeight,
+          ),
+        ),
+      )
+    this.emitLabels()
+    if (!this.options.plate) {
+      let box = null
+      if (this.partBox) {
+        const [lo, hi] = this.partBox
+        const project = (point: number[]) =>
+          this.camera.project(point, this.canvas.clientWidth, this.canvas.clientHeight)
+        const projectedBoxCenter = project(lo.map((value, axis) => (value + hi[axis]!) / 2))
+        box = boxDimensions(lo, hi).map((line) => {
+          const from = project(line.from)
+          const to = project(line.to)
+          const middle = project(line.middle)
+          const x = middle.x - projectedBoxCenter.x
+          const y = middle.y - projectedBoxCenter.y
+          const away = Math.hypot(x, y)
+          if (away) {
+            middle.x += (12 * x) / away
+            middle.y += (12 * y) / away
+          }
+          return { from, to, middle }
+        })
+      }
+      this.options.onOverlay?.({ box, gizmo: gizmoAxes(view) })
+    }
+    if ((this.buckling || this.motion) && !this.reducedMotion.matches) this.request()
+  }
+
+  /** Label anchors with a throttled ray test for the anchors behind the part (spec section 3). */
+  private emitLabels() {
+    const mesh = this.partMesh
+    if (!this.options.onLabels || !mesh) return
+    this.labelAnchors ??= [
+      ...[...this.supports, ...this.loads].flatMap(({ id, target }) => {
+        const point = highlightCenter(
+          mesh,
+          target.ids.map((entity) => ({ type: target.type, id: entity })),
+        )
+        return point
+          ? [{ id, point, ends: entityPoints(mesh, target).map((end) => ({ point: end })) }]
+          : []
+      }),
+      ...(this.buckling ? [] : this.resultMarkers).flatMap(({ position }, index) => {
+        const at = this.markerLabelPoints[index]
+        return at
+          ? [
+              {
+                id: MARKER_LABEL - index,
+                point: position,
+                ends: [{ point: position, at: nearestSurfacePoint(mesh, at) }],
+              },
+            ]
+          : []
+      }),
+    ]
+    if (!this.labelAnchors.length) return this.options.onLabels([], null)
+    const now = performance.now()
+    if (now - this.hiddenAt >= 100) {
+      this.hiddenAt = now
+      const eye = this.toPart(this.eye().origin)
+      this.hidden = new Map(
+        this.labelAnchors.map(({ id, ends }) => [
+          id,
+          ends.map(({ point, at = point }) => {
+            const direction = at.map((value, axis) => value - eye[axis]!)
+            const hit = rayHit(mesh.positions, mesh.indices, eye, direction)
+            const t = hit ? Math.hypot(...hit.map((value, axis) => value - eye[axis]!)) : Infinity
+            return t < 0.999 * Math.hypot(...direction)
+          }),
+        ]),
+      )
+    } else
+      this.hiddenTimer ||= window.setTimeout(() => {
+        this.hiddenTimer = 0
+        this.request()
+      }, 100)
+    const { clientWidth: w, clientHeight: h } = this.canvas
+    const box = this.partBox
+    this.options.onLabels(
+      this.labelAnchors.map(({ id, point, ends }) => {
+        const hidden = this.hidden.get(id) ?? []
+        return {
+          id,
+          ...this.camera.project(partToUsage(point as Vector3, this.rotation), w, h),
+          hidden: ends.every((_, index) => hidden[index]),
+          ends: ends.map((end, index) => ({
+            ...this.camera.project(partToUsage(end.point as Vector3, this.rotation), w, h),
+            hidden: hidden[index] ?? false,
+          })),
+        }
+      }),
+      box
+        ? this.camera.project(
+            partToUsage(
+              (this.surfaceCenter ??= nearestSurfacePoint(
+                mesh,
+                usageToPart(
+                  box[0].map((value, axis) => (value + box[1][axis]!) / 2) as Vector3,
+                  this.rotation,
+                ),
+              )) as Vector3,
+              this.rotation,
+            ),
+            w,
+            h,
+          )
+        : null,
+    )
+  }
+}
