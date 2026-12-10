@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import json from '../results.json'
 import CaseCard from './CaseCard.vue'
@@ -7,6 +7,7 @@ import { label } from './cases'
 import {
   errorText,
   FAMILIES,
+  hashTab,
   overviewRows,
   PHYSICS,
   physicsName,
@@ -28,13 +29,22 @@ const tabs = [
 ] as const
 type Tab = (typeof tabs)[number][0]
 
-const read = (): Tab => tabs.find(([id]) => id === location.hash.slice(1))?.[0] ?? 'overview'
+const hash = () => decodeURIComponent(location.hash.slice(1))
+const read = (): Tab =>
+  tabs.find(([id]) => id === hashTab(hash(), results.cases))?.[0] ?? 'overview'
 const tab = ref<Tab>(read())
-const sync = () => (tab.value = read())
-onMounted(() => addEventListener('hashchange', sync))
+const sync = async () => {
+  tab.value = read()
+  await nextTick()
+  document.getElementById(hash())?.scrollIntoView()
+}
+onMounted(() => {
+  addEventListener('hashchange', sync)
+  void sync()
+})
 onUnmounted(() => removeEventListener('hashchange', sync))
 watch(tab, (value) => {
-  if (location.hash.slice(1) !== value) location.hash = value
+  if (read() !== value) location.hash = value
 })
 const cases = computed(() => results.cases.filter((item) => tabOf(item.physics) === tab.value))
 </script>
@@ -90,7 +100,7 @@ const cases = computed(() => results.cases.filter((item) => tabOf(item.physics) 
           <tbody>
             <tr v-for="row in overview.rows" :key="`${row.id}-${row.quantity}`">
               <td>
-                <a :href="`#${tabOf(row.physics)}`">{{ row.id }}</a>
+                <a :href="`#${row.id}`">{{ row.id }}</a>
                 <small>{{ physicsName(row.physics) }}</small>
               </td>
               <td><MathText :text="label(row.quantity)" /></td>

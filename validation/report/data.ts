@@ -61,6 +61,11 @@ export const PHYSICS = [
 export const physicsName = (physics: string) =>
   PHYSICS.find(([id]) => id === physics)?.[1] ?? physics
 export const tabOf = (physics: string) => physics.replace('_', '-')
+/** Tab id of a location hash: a tab id, or the tab of the case with this id. */
+export const hashTab = (hash: string, cases: readonly { id: string; physics: string }[]) => {
+  const item = cases.find(({ id }) => id === hash)
+  return item ? tabOf(item.physics) : hash
+}
 
 /** Inline TeX of a number text from `group` or `fmt`. */
 export const math = (text: string) => `$${text.replace(/\u202f/g, '\\,')}$`

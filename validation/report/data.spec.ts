@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import {
   errorText,
+  hashTab,
   overviewRows,
   rateText,
   slopeTriangle,
@@ -76,4 +77,10 @@ it('groups the digits of a report value in threes', () => {
     '$1\\,234.57$',
     '$12$',
   ])
+})
+
+it('maps a case id hash to the tab of its physics', () => {
+  const cases = [{ id: 'AL-1', physics: 'arc_length' }]
+  expect(hashTab('AL-1', cases)).toBe('arc-length')
+  expect(hashTab('plasticity', cases)).toBe('plasticity')
 })
