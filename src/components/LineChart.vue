@@ -58,6 +58,46 @@ export function logTicks(min: number, max: number): number[] {
   )
   return powers.length >= 2 ? powers : [...new Set([min, ...powers, max])]
 }
+
+/**
+ * The nearest point to (x, y) on the polylines, as the line index and the point index plus the segment fraction.
+ * With `near`, the points within `tolerance` of the nearest distance give the one with the position nearest to `near`.
+ */
+export function nearestOnPolylines(
+  lines: [number, number][][],
+  x: number,
+  y: number,
+  only?: number,
+  near?: number,
+  tolerance = 4,
+) {
+  const candidates = lines.flatMap((points, line) =>
+    only !== undefined && line !== only
+      ? []
+      : points.map(([ax, ay], index) => {
+          const [bx, by] = points[index + 1] ?? [ax, ay]
+          const [dx, dy] = [bx - ax, by - ay]
+          const length = dx * dx + dy * dy
+          const t = length ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length)) : 0
+          const [px, py] = [ax + t * dx, ay + t * dy]
+          return { line, position: index + t, x: px, y: py, distance: Math.hypot(px - x, py - y) }
+        }),
+  )
+  const least = Math.min(...candidates.map((point) => point.distance))
+  const cost = (point: (typeof candidates)[number]) =>
+    near === undefined
+      ? point.distance
+      : point.distance <= least + tolerance
+        ? Math.abs(point.position - near)
+        : Infinity
+  return candidates.reduce((best, point) => (cost(point) < cost(best) ? point : best), {
+    line: -1,
+    position: 0,
+    x: 0,
+    y: 0,
+    distance: Infinity,
+  })
+}
 </script>
 
 <script setup lang="ts">
@@ -72,9 +112,12 @@ const props = withDefaults(
     markers?: ChartMarker[]
     height?: number
     ariaLabel: string
+    pickable?: boolean
   }>(),
   { horizontalLines: () => [], markers: () => [], height: 160 },
 )
+
+const emit = defineEmits<{ pick: [series: number, position: number] }>()
 
 const panel = ref<HTMLDivElement | null>(null)
 const width = ref(360)
@@ -111,6 +154,46 @@ const sx = (value: number) => left + fraction(value, props.x) * plotWidth.value
 const sy = (value: number) => top + (1 - fraction(value, props.y)) * plotHeight.value
 const pointsOf = (series: ChartSeries) =>
   series.points.map((point) => `${sx(point.x)},${sy(point.y)}`).join(' ')
+
+const dragged = ref<{ line: number; position: number } | null>(null)
+const hover = ref<ReturnType<typeof nearestOnPolylines> | null>(null)
+function nearest(event: PointerEvent, only?: number, near?: number) {
+  const box = (event.currentTarget as SVGSVGElement).getBoundingClientRect()
+  const lines = props.series.map((series) =>
+    series.points.map((point): [number, number] => [sx(point.x), sy(point.y)]),
+  )
+  return nearestOnPolylines(
+    lines,
+    ((event.clientX - box.left) * width.value) / box.width,
+    ((event.clientY - box.top) * props.height) / box.height,
+    only,
+    near,
+  )
+}
+function down(event: PointerEvent) {
+  if (!props.pickable || event.button) return
+  const point = nearest(event)
+  if (point.line < 0) return
+  ;(event.target as Element).setPointerCapture(event.pointerId)
+  dragged.value = { line: point.line, position: point.position }
+  hover.value = null
+  emit('pick', point.line, point.position)
+}
+function move(event: PointerEvent) {
+  if (!props.pickable) return
+  if (dragged.value !== null) {
+    const { line, position } = dragged.value
+    dragged.value.position = nearest(event, line, position).position
+    emit('pick', line, dragged.value.position)
+  } else if (event.pointerType === 'mouse') {
+    const point = nearest(event)
+    hover.value = point.line < 0 ? null : point
+  }
+}
+function out(event: PointerEvent) {
+  if (!(event.currentTarget as Element).contains(event.relatedTarget as Node | null))
+    hover.value = null
+}
 </script>
 
 <template>
@@ -121,6 +204,11 @@ const pointsOf = (series: ChartSeries) =>
       :height="height"
       role="img"
       :aria-label="ariaLabel"
+      :class="{ pickable, dragging: dragged !== null }"
+      @pointerdown="down"
+      @pointermove="move"
+      @pointerout="out"
+      @lostpointercapture="dragged = null"
     >
       <defs>
         <clipPath :id="clipId">
@@ -190,6 +278,24 @@ const pointsOf = (series: ChartSeries) =>
         :stroke="line.color"
         stroke-dasharray="3 3"
       />
+      <rect
+        v-if="pickable"
+        class="pick"
+        :x="left"
+        :y="top"
+        :width="plotWidth"
+        :height="plotHeight"
+        fill="transparent"
+      />
+      <circle
+        v-if="hover && dragged === null"
+        class="preview"
+        :cx="hover.x"
+        :cy="hover.y"
+        r="4"
+        :fill="series[hover.line]?.color"
+        opacity="0.35"
+      />
       <circle
         v-for="(marker, index) in markers"
         :key="index"
@@ -250,8 +356,21 @@ svg {
   overflow: visible;
   pointer-events: none;
 }
-circle {
+circle,
+.pick {
   pointer-events: auto;
+}
+.pickable {
+  touch-action: none;
+}
+.pickable :is(.pick, circle) {
+  cursor: grab;
+}
+.dragging :is(.pick, circle) {
+  cursor: grabbing;
+}
+.preview {
+  pointer-events: none;
 }
 text {
   fill: var(--muted);

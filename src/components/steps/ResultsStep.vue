@@ -427,7 +427,7 @@ async function applyOption(option: PrintOption) {
           </option>
         </select>
       </div>
-      <LineChart v-bind="historyChart" />
+      <LineChart v-bind="historyChart" pickable @pick="(_, time) => (p.time = time)" />
       <div class="row">
         <span class="help"
           ><label for="time">Time</label

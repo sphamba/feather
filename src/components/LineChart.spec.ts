@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, type App } from 'vue'
-import LineChart from './LineChart.vue'
+import LineChart, { nearestOnPolylines } from './LineChart.vue'
 
 const apps: App[] = []
 const hosts: HTMLElement[] = []
@@ -152,4 +152,60 @@ it('uses logarithmic x coordinates and centers a one-value logarithmic domain', 
     series: [{ color: 'var(--ink)', points: [{ x: 100, y: 50 }] }],
   })
   expect(single.host.querySelector('polyline')!.getAttribute('points')).toBe('204,65')
+})
+
+it('finds the nearest point on polylines as the line and the position along it', () => {
+  const lines: [number, number][][] = [
+    [
+      [0, 0],
+      [10, 0],
+      [10, 10],
+    ],
+    [
+      [0, 20],
+      [20, 20],
+    ],
+  ]
+  expect(nearestOnPolylines(lines, 4, 3)).toMatchObject({ line: 0, position: 0.4, x: 4, y: 0 })
+  expect(nearestOnPolylines(lines, 13, 7.5)).toMatchObject({ line: 0, position: 1.75 })
+  expect(nearestOnPolylines(lines, 5, 17)).toMatchObject({ line: 1, position: 0.25 })
+  expect(nearestOnPolylines(lines, 5, 17, 0)).toMatchObject({ line: 0, position: 2 })
+  expect(nearestOnPolylines(lines, -5, -5)).toMatchObject({ line: 0, position: 0 })
+  expect(nearestOnPolylines([[[3, 3]]], 0, 0)).toMatchObject({ line: 0, position: 0, x: 3 })
+  expect(nearestOnPolylines([], 0, 0).line).toBe(-1)
+})
+
+it('keeps the position nearest in time when an unload branch lies on the load branch', () => {
+  const loadAndUnload: [number, number][][] = [
+    [
+      [0, 0],
+      [10, 0],
+      [20, 1],
+      [10, 0.5],
+      [0, 0],
+    ],
+  ]
+  expect(nearestOnPolylines(loadAndUnload, 5, 2).position).toBeCloseTo(3.5, 1)
+  expect(nearestOnPolylines(loadAndUnload, 5, 2, 0, 0.4).position).toBeCloseTo(0.5, 1)
+  expect(nearestOnPolylines(loadAndUnload, 5, 2, 0, 3.4).position).toBeCloseTo(3.5, 1)
+  expect(nearestOnPolylines(loadAndUnload, 5, 20, 0, 0.4).position).toBeCloseTo(0.5, 1)
+  expect(nearestOnPolylines(loadAndUnload, 5, 2, 0, 0.4, 0).position).toBeCloseTo(3.5, 1)
+})
+
+it('emits the nearest position when the pickable plot area gets a pointer', () => {
+  const picks: [number, number][] = []
+  const { host } = render({
+    pickable: true,
+    onPick: (line: number, at: number) => picks.push([line, at]),
+  })
+  const chart = host.querySelector('svg')!
+  chart.getBoundingClientRect = () => new DOMRect(0, 0, 360, 160)
+  const area = host.querySelector('.pick')!
+  area.setPointerCapture = vi.fn<(pointerId: number) => void>()
+  area.dispatchEvent(
+    new PointerEvent('pointerdown', { bubbles: true, clientX: 204, clientY: 65, pointerId: 1 }),
+  )
+  expect(picks).toEqual([[0, 0.5]])
+  expect(area.setPointerCapture).toHaveBeenCalledWith(1)
+  expect(render().host.querySelector('.pick')).toBeNull()
 })
