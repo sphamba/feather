@@ -54,9 +54,8 @@ const meshes = [52, 142, 232].map((x, i) => ({ x, d: grid(18 / 2 ** i) }))
           <h3>From linear elasticity to buckling</h3>
           <p>
             The default solve is linear elastic. Turn on only what the part needs: plasticity for
-            permanent deformation, large rotations for parts that bend a lot (like compliant
-            mechanisms), large strain for flexible materials, and buckling for thin walls in
-            compression.
+            permanent deformation, large rotations for compliant mechanisms, large strain for
+            flexible materials, and snap-through for bistable mechanisms.
           </p>
           <ul class="chips">
             <li>Linear elastic</li>
@@ -64,6 +63,8 @@ const meshes = [52, 142, 232].map((x, i) => ({ x, d: grid(18 / 2 ** i) }))
             <li>Large rotations</li>
             <li>Large strain</li>
             <li>Buckling</li>
+            <li>Snap-through</li>
+            <li>Modal analysis</li>
           </ul>
         </div>
       </article>
