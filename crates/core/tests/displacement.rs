@@ -230,3 +230,54 @@ fn nonlinear_solves_ramp_the_displacement_with_the_load() {
     assert!((9.9..10.6).contains(&stress), "{stress}");
     assert!(plastic.permanent_displacement.is_some());
 }
+
+/// The first step of 0.2 pushes the face by more than the element layer under it allows. The
+/// elements under the face move with it, so no step is cut.
+#[test]
+fn large_set_displacement_needs_no_smaller_step() {
+    let (geometry, fe) = cube();
+    let push = -0.6;
+    let supports = Supports {
+        displacements: vec![Displacement {
+            faces: vec![face_at(&fe, 0, 1.0)],
+            value: [push, 0.0, 0.0],
+            ..Displacement::default()
+        }],
+        ..rollers(&fe)
+    };
+    let mut stages = Vec::new();
+    let solution = solve_nonlinear(
+        &fe.nodes,
+        &fe.tets,
+        &fe.faces,
+        &fe.face_ids,
+        &fe.locks,
+        Some(&geometry),
+        1.0,
+        [
+            2000.0,
+            0.3,
+            0.0,
+            1e300,
+            100.0,
+            INFILL_STRENGTH_N,
+            INFILL_MODULUS_N,
+        ],
+        [0.0; 3],
+        &supports,
+        &[],
+        true,
+        false,
+        false,
+        &mut |stage, _, _, _| {
+            stages.push(stage.to_string());
+            false
+        },
+    )
+    .unwrap();
+    assert_eq!(solution.load_fraction, 1.0);
+    for node in face_nodes(&fe, 0, 1.0) {
+        assert!((solution.contact.displacement[3 * node] - push).abs() < 1e-12);
+    }
+    assert!(!stages.iter().any(|stage| stage.contains("smaller step")));
+}

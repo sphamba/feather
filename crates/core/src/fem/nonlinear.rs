@@ -1971,8 +1971,17 @@ impl LoadPath {
         }
     }
 
-    /// The start displacement of `step`. With plasticity, the last increment extrapolates it.
-    fn initial(&self, step: &LoadStep, nodes: usize, plasticity: bool) -> Vec<f64> {
+    /// Whether the last increment extrapolates the start of `step`.
+    fn extrapolates(&self, step: &LoadStep, extrapolate: bool) -> bool {
+        extrapolate
+            && self.cached.is_some()
+            && !self.permanent
+            && step.arc.is_none()
+            && self.last_step_size > 0.0
+    }
+
+    /// The start displacement of `step`.
+    fn initial(&self, step: &LoadStep, nodes: usize, extrapolate: bool) -> Vec<f64> {
         self.cached.as_ref().map_or_else(
             || {
                 if self.permanent {
@@ -1988,8 +1997,7 @@ impl LoadPath {
             },
             |solution| {
                 let mut displacement = solution.contact.displacement.clone();
-                if plasticity && !self.permanent && step.arc.is_none() && self.last_step_size > 0.0
-                {
+                if self.extrapolates(step, extrapolate) {
                     let scale = (step.target - step.base) / self.last_step_size;
                     for (value, increment) in displacement.iter_mut().zip(&self.last_increment) {
                         *value += scale * increment;
@@ -2203,7 +2211,10 @@ impl NonlinearSolver<'_, '_> {
             );
             return self.end_loading(path, solution, Some(note));
         }
-        if self.problem.plasticity || self.problem.arc_length {
+        if self.problem.plasticity
+            || self.problem.arc_length
+            || !self.problem.supports.displacements.is_empty()
+        {
             path.last_increment = solution.contact.displacement.clone();
             if let Some(previous) = &path.cached {
                 for (value, previous) in path
@@ -2266,7 +2277,8 @@ impl NonlinearSolver<'_, '_> {
                     100.0 * path.load_fraction
                 )));
             };
-            let note = if self.problem.arc_length {
+            let note = if self.problem.arc_length || !self.problem.supports.displacements.is_empty()
+            {
                 format!(
                     "The solve stopped at {:.1} % of the load. A step of the load path did not converge.",
                     100.0 * solution.load_fraction
@@ -2309,8 +2321,19 @@ impl NonlinearSolver<'_, '_> {
             Some((active, pairs)) => ActiveSet::resume(active, pairs),
             None => ActiveSet::new(&problem.support_face_ids, &problem.supports),
         };
-        let mut displacement = path.initial(step, problem.nodes.len(), problem.plasticity);
+        let set_displacements = !problem.supports.displacements.is_empty();
+        let extrapolate = problem.plasticity || set_displacements;
+        let mut displacement = path.initial(step, problem.nodes.len(), extrapolate);
         let mut load_fraction = step.target;
+        let mut set_fraction = if set_displacements
+            && step.arc.is_none()
+            && !step.line_search
+            && !path.extrapolates(step, extrapolate)
+        {
+            step.base
+        } else {
+            load_fraction
+        };
         let mut newton_iterations = 0;
         let mut initial_changes = None;
         let mut contact_previous_p = 0.0;
@@ -2331,10 +2354,16 @@ impl NonlinearSolver<'_, '_> {
             for (value, set) in displacement.iter_mut().zip(
                 problem
                     .supports
-                    .prescribed(problem.nodes.len(), load_fraction),
+                    .prescribed(problem.nodes.len(), set_fraction),
             ) {
                 *value += set;
             }
+            let jump = (set_fraction != load_fraction).then(|| {
+                problem
+                    .supports
+                    .prescribed(problem.nodes.len(), load_fraction - set_fraction)
+            });
+            set_fraction = load_fraction;
             couplings.enforce(&mut displacement);
             let pass = ContactPass {
                 step,
@@ -2355,7 +2384,7 @@ impl NonlinearSolver<'_, '_> {
                 }
             }
             let (assembly, next_displacement, reaction, iterations, next_load_fraction) = self
-                .newton_with_fallback(&pass, &displacement, load_fraction)
+                .newton_with_fallback(&pass, &displacement, jump.as_deref(), load_fraction)
                 .await?;
             newton_iterations += iterations;
             displacement = next_displacement;
@@ -2434,6 +2463,7 @@ impl NonlinearSolver<'_, '_> {
         &mut self,
         pass: &ContactPass<'_>,
         displacement: &[f64],
+        jump: Option<&[f64]>,
         load_fraction: f64,
     ) -> NewtonResult {
         #[cfg(feature = "gpu")]
@@ -2450,7 +2480,9 @@ impl NonlinearSolver<'_, '_> {
             };
             #[cfg(not(feature = "gpu"))]
             let on_gpu = false;
-            let attempt = self.newton(pass, displacement, load_fraction, on_gpu).await;
+            let attempt = self
+                .newton(pass, displacement, jump, load_fraction, on_gpu)
+                .await;
             #[cfg(feature = "gpu")]
             match (&attempt, f32_failed) {
                 (Err(_), _) if crate::gpu::take_failure() => {
@@ -2475,6 +2507,7 @@ impl NonlinearSolver<'_, '_> {
         &mut self,
         pass: &ContactPass<'_>,
         start: &[f64],
+        jump: Option<&[f64]>,
         mut load_fraction: f64,
         on_gpu: bool,
     ) -> NewtonResult {
@@ -2490,16 +2523,24 @@ impl NonlinearSolver<'_, '_> {
         let mut last_residual_norm = 0.0;
         let mut backtracks = 0;
         for iteration in 0..=step.newton_limit {
-            let (assembly, reaction, residual, external_norm, full_load) = self
+            let jump = jump.filter(|_| iteration == 0);
+            let (assembly, reaction, mut residual, external_norm, full_load) = self
                 .problem
                 .residual(
                     &mut self.devices,
                     pass,
                     &displacement,
                     load_fraction,
-                    on_gpu,
+                    on_gpu && jump.is_none(),
                 )
                 .await?;
+            if let Some(jump) = jump {
+                for (value, stiffness) in residual.iter_mut().zip(assembly.matrix.mat_vec(jump)) {
+                    *value -= stiffness;
+                }
+                pcg::project_in_place(&mut residual, &pass.projectors);
+                pass.couplings.project_in_place(&mut residual);
+            }
             let residual_norm = pcg::dot(&residual, &residual).sqrt();
             let residual_ratio = if external_norm > 0.0 {
                 residual_norm / external_norm
@@ -2544,7 +2585,14 @@ impl NonlinearSolver<'_, '_> {
                 backtracks += 1;
                 continue;
             }
-            let first_residual = *initial_residual.get_or_insert(residual_norm);
+            let first_residual = if iteration == 0
+                && (jump.is_some()
+                    || (step.arc.is_some() && !self.problem.supports.displacements.is_empty()))
+            {
+                residual_norm
+            } else {
+                *initial_residual.get_or_insert(residual_norm)
+            };
             let newton_current_p =
                 log_progress(first_residual, residual_norm, newton_tolerance).min(1.0 - 1e-12);
             let newton_iteration = iteration + 1;
@@ -2559,7 +2607,7 @@ impl NonlinearSolver<'_, '_> {
                 self.stopped = true;
                 return Err("The nonlinear solve was stopped.".to_string());
             }
-            let tolerance = if residual_norm == 0.0 || first_residual == 0.0 {
+            let tolerance = if jump.is_some() || residual_norm == 0.0 || first_residual == 0.0 {
                 1e-8
             } else {
                 (residual_norm / first_residual).sqrt().min(0.1)
@@ -2574,6 +2622,9 @@ impl NonlinearSolver<'_, '_> {
             let scope = crate::gpu::scope(on_gpu || crate::solver::pmg::gpu_solver());
             #[cfg(feature = "gpu")]
             let gpu_correction = if on_gpu {
+                if let (Some(gpu), Some(_)) = (&mut self.devices.gpu, jump) {
+                    gpu.submit(true);
+                }
                 self.devices
                     .gpu_correction(pass, &residual, tolerance, &mut correction_progress)
                     .await
@@ -2604,7 +2655,11 @@ impl NonlinearSolver<'_, '_> {
                                     &assembly,
                                     &load,
                                     pass,
-                                    tolerance,
+                                    if self.problem.supports.displacements.is_empty() {
+                                        tolerance
+                                    } else {
+                                        1e-8
+                                    },
                                     &mut preconditioner,
                                     &mut |_, _, _| {},
                                 )
@@ -2625,6 +2680,9 @@ impl NonlinearSolver<'_, '_> {
             #[cfg(feature = "gpu")]
             scope.check().await?;
             let mut correction = correction?;
+            for (value, jump) in correction.iter_mut().zip(jump.unwrap_or_default()) {
+                *value += jump;
+            }
             let change = match &step.arc {
                 Some(arc) => {
                     let tangent = tangent.ok_or("The load path needs the CPU linear solve.")??;

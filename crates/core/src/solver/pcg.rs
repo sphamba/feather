@@ -1150,6 +1150,7 @@ pub fn solve_nonsymmetric_with_tolerance(
     let max_iterations = (2 * n_dof).max(10_000);
     let mut total_iterations = 0;
     let mut initial_residual = None;
+    let mut restart_residual = f64::INFINITY;
     while total_iterations < max_iterations {
         let matrix_u = matrix.mat_vec(&u);
         for_chunks_mut(&mut work, VECTOR_CHUNK, |range, work| {
@@ -1171,6 +1172,12 @@ pub fn solve_nonsymmetric_with_tolerance(
             );
             return Ok(u);
         }
+        // The rate of the last restart does not reach the tolerance in the remaining iterations.
+        let cycles = ((max_iterations - total_iterations) / RESTART) as f64;
+        if (relative_residual / restart_residual).powf(cycles) > tolerance / relative_residual {
+            return Err(CONVERGENCE_ERROR.to_string());
+        }
+        restart_residual = relative_residual;
         basis[..n_dof].copy_from_slice(&work);
         for_chunks_mut(&mut basis[..n_dof], VECTOR_CHUNK, |_, basis| {
             for value in basis {
@@ -1653,6 +1660,37 @@ mod tests {
         for (actual, expected) in actual.iter().zip(expected) {
             assert!(actual - expected < 1e-9, "{actual} != {expected}");
         }
+    }
+
+    #[test]
+    fn nonsymmetric_solver_stops_when_a_restart_does_not_reduce_the_residual() {
+        struct Unit;
+        impl Preconditioner for Unit {
+            fn apply(&mut self, r: &[f64], z: &mut [f64]) {
+                z.copy_from_slice(r);
+            }
+        }
+        let n = 900;
+        let matrix = BsrMatrix {
+            n,
+            row_offsets: (0..=n).collect(),
+            columns: (0..n).map(|row| (row + 1) % n).collect(),
+            values: vec![IDENTITY; n],
+        };
+        let mut f = vec![0.0; 3 * n];
+        f[0] = 1.0;
+        let mut last = 0;
+        let result = solve_nonsymmetric_with_tolerance(
+            &matrix,
+            &f,
+            &vec![IDENTITY; n],
+            &Couplings::default(),
+            1e-8,
+            &mut Unit,
+            &mut |iterations, _, _| last = iterations,
+        );
+        assert!(result.is_err());
+        assert!(last <= 60, "{last}");
     }
 
     #[test]
