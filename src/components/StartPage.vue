@@ -336,6 +336,7 @@ label.btn:focus-within {
   border: 1px solid var(--line);
   border-radius: 16px;
   overflow: hidden;
+  container-type: inline-size;
 }
 .studies header {
   display: flex;
@@ -410,6 +411,11 @@ label.btn:focus-within {
   color: var(--muted);
   font-size: 13px;
 }
+@container (width < 720px) {
+  .list {
+    --row: 100px;
+  }
+}
 @media (max-width: 959.98px) {
   .top {
     padding: 14px 16px;
@@ -460,7 +466,7 @@ label.btn:focus-within {
   }
   .list {
     --compact: 1;
-    --row: 129px;
+    --row: 100px;
   }
   .studies footer {
     padding: 12px 14px;

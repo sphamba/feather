@@ -464,15 +464,17 @@ b {
   .study {
     grid-template-columns: 56px minmax(0, 1fr) auto;
     padding: 10px 8px 10px 14px;
-    gap: 12px;
+    gap: 0 12px;
   }
   .thumb {
+    grid-row: 1 / 4;
     width: 56px;
     height: 50px;
   }
   .setup {
     grid-column: 2;
     grid-row: 3;
+    margin-top: 2px;
   }
   .sl,
   .icon.dl {
@@ -482,6 +484,7 @@ b {
     grid-column: 2;
     grid-row: 2;
     justify-items: start;
+    margin-top: 4px;
   }
   .sf span {
     display: none;
