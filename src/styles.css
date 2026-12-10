@@ -24,6 +24,13 @@
 body {
   margin: 0;
 }
+body:has(.shell),
+body:has(.shell) dialog {
+  user-select: none;
+}
+body:has(.shell) :is(input, textarea, select, [contenteditable]) {
+  user-select: text;
+}
 button,
 input,
 select {
