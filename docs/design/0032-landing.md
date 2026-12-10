@@ -59,6 +59,8 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 - A row shows the thumbnail, the name, the material and print settings, the date, the supports and loads (or the cause that blocks the solve), and the minimum safety factor or "Not solved".
 - A click on the row opens the study in the workbench. While the study loads, the row shows a spinner in place of the thumbnail. If the app cannot open the study, the spinner goes away and the drop zone shows the error.
 - The row actions are **Download .fea**, and a menu with **Duplicate**, **Rename**, **Download .fea** and **Delete**. Delete asks for confirmation with the app dialog.
+- When the list is narrower than 720 px, and on mobile, the rows are compact: a smaller thumbnail, the safety factor under the name, the supports and loads (or the cause) on the third line, and **Download .fea** only in the menu.
+- The row menu shows above the page content. It can go outside the list and it does not move the other elements.
 - The panel footer has "Saved in this browser only" and **Open .fea file**. With no study, the panel shows the empty state of the design.
 - A new STL file makes a new study. The autosave writes to the open study.
 - The thumbnail shows the last step of the study: the results when they exist, else the mesh, else the part with the supports and loads. It uses the display of the app for that step, the default camera and a zoom to fit, in a 500 px square view. The camera, the panel size and the step of the user have no effect.

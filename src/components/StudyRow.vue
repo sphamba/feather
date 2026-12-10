@@ -51,6 +51,7 @@ const menuItems = () => [...(items.value?.querySelectorAll('button') ?? [])]
 async function openMenu() {
   menu.value = true
   await nextTick()
+  items.value?.showPopover?.()
   items.value?.scrollIntoView?.({ block: 'nearest' })
   menuItems()[0]?.focus()
 }
@@ -196,7 +197,7 @@ async function endRename(save: boolean) {
           </g>
         </svg>
       </button>
-      <div v-if="menu" ref="items" class="menu" role="menu" @keydown="menuKey">
+      <div v-if="menu" ref="items" class="menu" role="menu" popover="manual" @keydown="menuKey">
         <button type="button" role="menuitem" @click="choose('duplicate')">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect
@@ -394,9 +395,6 @@ b {
   z-index: 1;
   display: flex;
 }
-.row-actions:has(.menu) {
-  z-index: 6;
-}
 .icon {
   width: 32px;
   height: 32px;
@@ -412,17 +410,21 @@ b {
   background: var(--soft);
   color: var(--ink);
 }
+.icon.active {
+  anchor-name: --study-menu;
+}
 .icon svg {
   width: 18px;
   height: 18px;
 }
 .menu {
-  position: absolute;
-  right: 4px;
-  top: 38px;
-  z-index: 5;
+  position-anchor: --study-menu;
+  position-try-fallbacks: flip-block;
+  inset: anchor(bottom) anchor(right) auto auto;
+  margin: 6px 0;
   min-width: 200px;
   padding: 6px;
+  color: inherit;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -458,7 +460,7 @@ b {
 .menu .danger svg {
   color: var(--fail);
 }
-@media (max-width: 959.98px) {
+@container studies (width < 720px) or style(--compact: 1) {
   .study {
     grid-template-columns: 56px minmax(0, 1fr) auto;
     padding: 10px 8px 10px 14px;
@@ -490,9 +492,6 @@ b {
   .row-actions {
     grid-column: 3;
     grid-row: 1 / 3;
-  }
-  .menu {
-    right: 0;
   }
 }
 </style>

@@ -6,6 +6,11 @@ import type { StudyRecord } from '@/storage'
 import { useProjectStore } from '@/stores/project'
 import StartPage from './StartPage.vue'
 
+// jsdom never matches :popover-open, so its default style hides every popover.
+document.head.append(
+  Object.assign(document.createElement('style'), { textContent: '[popover] { display: block }' }),
+)
+
 const apps: App[] = []
 
 afterEach(() => {
