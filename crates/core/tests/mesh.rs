@@ -7,7 +7,9 @@ use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::layer::layered_mesh;
 use feather_core::mesh::quality::{self, report};
 use feather_core::mesh::size::SizeField;
-use feather_core::mesh::{Lock, Params, Point, TetMesh, boundary_triangles, mesh, volume};
+use feather_core::mesh::{
+    Constraints, Lock, Params, Point, TetMesh, Zone, boundary_triangles, mesh, volume,
+};
 use feather_core::stl::parse;
 
 const CUBE: &[u8] = include_bytes!("data/cube_ascii.stl");
@@ -15,6 +17,7 @@ const CYLINDER: &[u8] = include_bytes!("data/cylinder.stl");
 const BRACKET: &[u8] = include_bytes!("../../../assets/bracket.stl");
 const THIN_PLATE: &[u8] = include_bytes!("../../../assets/thin_plate.stl");
 const WEDGE: &[u8] = include_bytes!("data/wedge.stl");
+const BISTABLE: &[u8] = include_bytes!("data/bistable.stl");
 
 fn dot(a: Point, b: Point) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -916,4 +919,38 @@ fn volume_sign_of_flat_sliver_is_exact() {
     ];
     let [a, b, c, d] = sliver;
     assert!(volume(sliver) > 0.0 && volume([b, a, c, d]) < 0.0);
+}
+
+/// Thin flexures next to faceted arcs, with the tangent edges of a whole-face target or with an
+/// edge zone.
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn bistable_recovers_boundary_with_constraints() {
+    let g = Geometry::from_mesh(parse(BISTABLE).unwrap());
+    let edge = g.edges[20]
+        .points
+        .iter()
+        .map(|&p| g.mesh.vertices[p as usize])
+        .collect();
+    for constraints in [
+        Constraints {
+            edges: vec![24, 108],
+            ..Constraints::default()
+        },
+        Constraints {
+            zones: vec![Zone {
+                polylines: vec![edge],
+                radius: 2.0,
+                clip: false,
+            }],
+            ..Constraints::default()
+        },
+    ] {
+        let params = Params {
+            constraints,
+            ..Params::default()
+        };
+        let m = mesh(&g, &params, None, &mut |_, _| {}).unwrap();
+        assert_eq!(m.boundary_face_ids.len(), boundary_triangles(&m.tets).len());
+    }
 }

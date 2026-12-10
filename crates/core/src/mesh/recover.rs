@@ -552,6 +552,11 @@ impl Work<'_> {
 
     fn split_face(&mut self, t: usize) -> Option<u32> {
         let tri = self.triangles[t];
+        if let Some((a, b)) = (0..3).map(|k| (tri[k], tri[(k + 1) % 3])).find(|&(a, b)| {
+            !self.tet_edges.contains_key(&(a.min(b), a.max(b))) && !inner_edge(&self.locks, a, b)
+        }) {
+            return self.split_edge(a, b);
+        }
         let points = tri.map(|v| self.delaunay.nodes[v as usize]);
         if let Some(center) = circumcenter(points)
             && strictly_inside(points, center)
