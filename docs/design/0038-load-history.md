@@ -15,7 +15,7 @@ A nonlinear solve goes to the full load in steps. The load history keeps each co
 | Scalars    | The load fraction, the maximum deformation, the maximum von Mises stress and the maximum plastic strain                                                                                        |
 | Fields     | The displacement, the von Mises stress, the stress tensor, the core stress tensor and the plastic strain at all the nodes                                                                      |
 | Load items | For each core load: the mean displacement of its nodes and its force. The force is the load fraction × the load. A pressure on a part with large rotations uses the deformed area at each step |
-| Reactions  | The exact core reaction of each displacement item at each step. The linear unload step has the reaction of the loaded state minus the elastic reaction                                         |
+| Reactions  | The exact core reaction of each displacement item at each step. The unload releases the items, thus the reaction at zero load is zero                                                          |
 
 The nonlinear solver calls `on_step` with the solution of each accepted step. The step post-processes the solution with the same code as the result, so the step of the result has the same values as the result.
 
@@ -54,6 +54,6 @@ Format `1.5.0` (`docs/reference/fea-format/README.md`). `results.history` in `st
 ## 5. Limits
 
 - Between the steps, the safety factor uses the print direction of the undeformed part.
-- A plastic solve with a displacement item and large rotations has no unload steps, because the nonlinear unload with displacement items does not converge.
+- A plastic solve with large rotations has no unload steps if its result is after a limit point (the force decreases when the displacement increases). The unload controls the force, thus it cannot go through the limit point.
 - Each step keeps 17 values of 4 bytes for each node (68 bytes). A part with 32 719 nodes uses 2.2 MB for each step, 3.6 times the surface fields. 200 steps use 445 MB in the solver and again in the app.
 - Ceiling: the memory and the file keep all the steps of all the nodes. `results.vtu` is one text, and a browser cannot make a text larger than approximately 500 MB. Upgrade: keep only each n-th step, or the surface fields only, if the files become too large.

@@ -53,6 +53,8 @@ The Results step shows one line for each item: "Reaction force: X N". If the rea
 
 The forces and the displacements ramp with the same load fraction. A load step from `λ₀` to `λ₁` sets `ū` to `λ₁` × the set values after the projection. After the first step, the start of a step is the last displacement plus the last increment × `(λ₁ − λ₀)` / the last step size. This start includes the region. Without this start (the first step, or a step after a cut in the first step), a linear predictor moves the region: it solves `K Δu = r − K Δū` on the free directions, with `Δū = (λ₁ − λ₀)` × the set values and the tangent `K` at the start, and adds `Δū` to `Δu`. The predictor uses the tolerance of the linear solve with displacement items. The Newton iterations start from the predictor, and their tolerance uses the residual after the predictor as the reference. Thus the region and the elements adjacent to it move together, and the step does not turn an element inside out. With the GPU f32 solve, the predictor also assembles `K` on the CPU for `K Δū`. The linear solve stays on the GPU. If a step does not converge after 5 cuts, the note does not tell about snap-through, because a peak of the reaction force does not stop a displacement-controlled path. The convergence norm adds the norm of the reactions on the constrained directions, so a study with no force has a load norm that is not zero.
 
+With plasticity, the unload releases the items, as a tool that is removed. The reaction on each item node at the end of the load path becomes a load, and the unload decreases it to zero with the item nodes free. Thus the item region springs back, and the reaction force at zero load is zero.
+
 The safety factor scales the forces and the displacements. The buckling check uses the static stress of the solve, thus it includes the displacements.
 
 ## 6. Study file
@@ -68,7 +70,6 @@ DC-1 is the LE-2 cantilever with a displacement item on the tip face. The reacti
 - The item cannot turn the region.
 - The vector cannot be zero.
 - The contact ties do not include `ū`.
-- The plastic unload holds the item nodes at zero.
 - At a node that is also in a resting support, the reaction force includes the reaction of the resting support.
 
 ## 9. View

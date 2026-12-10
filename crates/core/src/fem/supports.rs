@@ -83,20 +83,34 @@ impl Supports {
         values
     }
 
+    /// The constrained part `r - P r` of `reaction` on each node of the displacements, in the item
+    /// and node order.
+    pub(crate) fn node_reactions(
+        &self,
+        reaction: &[f64],
+        projectors: &[[[f64; 3]; 3]],
+    ) -> Vec<Point> {
+        self.displacements
+            .iter()
+            .flat_map(|item| &item.nodes)
+            .map(|&node| {
+                let node = node as usize;
+                let r: Point = std::array::from_fn(|i| reaction[3 * node + i]);
+                std::array::from_fn(|i| r[i] - dot(projectors[node][i], r))
+            })
+            .collect()
+    }
+
     /// The sum of the constrained part `r - P r` of `reaction` on the nodes of each displacement.
     pub(crate) fn reactions(&self, reaction: &[f64], projectors: &[[[f64; 3]; 3]]) -> Vec<Point> {
+        let mut nodes = self.node_reactions(reaction, projectors).into_iter();
         self.displacements
             .iter()
             .map(|item| {
-                let mut sum = [0.0; 3];
-                for &node in &item.nodes {
-                    let node = node as usize;
-                    let r: Point = std::array::from_fn(|i| reaction[3 * node + i]);
-                    for (i, row) in projectors[node].iter().enumerate() {
-                        sum[i] += r[i] - dot(*row, r);
-                    }
-                }
-                sum
+                nodes
+                    .by_ref()
+                    .take(item.nodes.len())
+                    .fold([0.0; 3], |sum, r| std::array::from_fn(|i| sum[i] + r[i]))
             })
             .collect()
     }

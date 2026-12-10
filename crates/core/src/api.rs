@@ -857,7 +857,7 @@ impl SolveInput<'_> {
                             &self.load_nodes(),
                             0.0,
                             permanent,
-                            &solution.permanent_reactions,
+                            &vec![[0.0; 3]; reactions],
                             &unloaded,
                         );
                     }
@@ -876,7 +876,7 @@ impl SolveInput<'_> {
                     max_strain,
                     note,
                     iterations,
-                    permanent_reactions: _,
+                    item_reactions: _,
                 } = *solution;
                 SolveResult {
                     contact,
@@ -3022,8 +3022,8 @@ mod tests {
         );
         assert!(linear.history_reactions().is_empty());
 
-        // The nonlinear unload holds the displacement nodes at zero, thus a force loads that case.
-        for (force, large_rotation) in [(0.0, false), (200.0, true)] {
+        // The unload releases the displacement items, thus their reaction at zero load is zero.
+        for (force, large_rotation) in [(0.0, false), (0.0, true), (200.0, true)] {
             let plastic = solve(force, large_rotation, true);
             let scalars = plastic.history_scalars();
             let fractions = scalars.iter().step_by(4).copied().collect::<Vec<_>>();
@@ -3039,6 +3039,19 @@ mod tests {
             if force == 0.0 {
                 assert_eq!(reactions[3 * peak..3 * peak + 3], plastic.reactions());
                 assert!(reactions[2].abs() < reactions[3 * peak + 2].abs());
+                assert_eq!(reactions[3 * (steps - 1)..], [0.0; 3]);
+                let hardened = 30.0 + 200.0 * scalars[4 * (steps - 1) + 3];
+                assert!(
+                    scalars[4 * (steps - 1) + 2] < 1.05 * hardened,
+                    "{scalars:?}"
+                );
+                let permanent = plastic.permanent_displacement().unwrap();
+                let lift = permanent
+                    .iter()
+                    .skip(2)
+                    .step_by(3)
+                    .fold(0.0, |a: f32, &b| a.max(b));
+                assert!(lift > 0.0 && lift < 0.2, "{lift}");
             } else {
                 let loads = plastic.history_loads();
                 assert_eq!(loads.len(), 6 * steps);

@@ -581,8 +581,8 @@ pub struct NonlinearSolution {
     pub max_strain: f64,
     pub note: Option<String>,
     pub iterations: u32,
-    /// The reaction on each displacement at zero load after a linear unload.
-    pub permanent_reactions: Vec<Point>,
+    /// The reaction on each node of the displacements, in the item and node order.
+    pub item_reactions: Vec<Point>,
 }
 
 struct NonlinearAssembly {
@@ -1379,6 +1379,26 @@ impl NonlinearProblem<'_> {
         }
     }
 
+    /// Releases the displacements for the unload. The reaction of `loaded` on each item node
+    /// becomes a dead load, thus the unload removes it.
+    fn release(&mut self, loaded: &NonlinearSolution) {
+        if loaded.load_fraction <= 0.0 {
+            return;
+        }
+        let mut reactions = loaded.item_reactions.iter();
+        for item in &mut self.supports.displacements {
+            for (&node, reaction) in item.nodes.iter().zip(reactions.by_ref()) {
+                for axis in 0..3 {
+                    self.dead[3 * node as usize + axis] += reaction[axis] / loaded.load_fraction;
+                }
+            }
+            item.nodes.clear();
+        }
+        self.full_load_norm = self
+            .full_load_norm
+            .max(pcg::dot(&self.dead, &self.dead).sqrt());
+    }
+
     /// Sets the permanent displacement of `loaded` from a linear unload.
     async fn linear_permanent(
         &self,
@@ -1406,10 +1426,10 @@ impl NonlinearProblem<'_> {
             .iter()
             .map(|value| loaded.load_fraction * value)
             .collect::<Vec<_>>();
-        let mut supports = self.supports.clone();
-        for item in &mut supports.displacements {
-            item.value = item.value.map(|value| loaded.load_fraction * value);
-        }
+        let supports = Supports {
+            displacements: Vec::new(),
+            ..self.supports.clone()
+        };
         let linear = crate::fem::contact::solve_mixed(
             self.nodes,
             self.tets,
@@ -1430,13 +1450,6 @@ impl NonlinearProblem<'_> {
         .await;
         match linear {
             Ok(linear) => {
-                loaded.permanent_reactions = loaded
-                    .contact
-                    .reactions
-                    .iter()
-                    .zip(&linear.reactions)
-                    .map(|(loaded, linear)| std::array::from_fn(|axis| loaded[axis] - linear[axis]))
-                    .collect();
                 loaded.permanent_displacement = Some(
                     loaded
                         .contact
@@ -2112,6 +2125,7 @@ impl NonlinearSolver<'_, '_> {
         if !self.problem.plasticity {
             return Some(solution);
         }
+        self.problem.release(&solution);
         path.loaded = Some(solution);
         path.cached = None;
         path.permanent = true;
@@ -2418,6 +2432,9 @@ impl NonlinearSolver<'_, '_> {
                         );
                     }
                     let solution = NonlinearSolution {
+                        item_reactions: problem
+                            .supports
+                            .node_reactions(&reaction, &pass.projectors),
                         contact: ContactSolution {
                             reactions: problem.supports.reactions(&reaction, &pass.projectors),
                             displacement,
@@ -2439,7 +2456,6 @@ impl NonlinearSolver<'_, '_> {
                         max_strain: assembly.max_strain,
                         note: None,
                         iterations: self.outer_iterations,
-                        permanent_reactions: Vec::new(),
                     };
                     return Ok((solution, newton_iterations));
                 }
