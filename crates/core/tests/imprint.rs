@@ -269,3 +269,27 @@ fn beam_zone_cuts_only_its_face() {
     let (free, zoned) = (free.tets.len() as f64, zoned.tets.len() as f64);
     assert!((zoned / free - 1.0).abs() < 0.1, "{free} {zoned}");
 }
+
+/// Zones on the flange top at the beam middle, on the web line and next to it, mesh with and
+/// without walls.
+#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[test]
+fn beam_middle_zones_mesh() {
+    let geometry = beam();
+    for point in [[0.0, 19.0, 100.0], [10.0, 19.0, 100.0]] {
+        let params = Params {
+            constraints: Constraints {
+                points: vec![],
+                zones: vec![Zone {
+                    polylines: vec![vec![point]],
+                    radius: 10.0,
+                    clip: false,
+                }],
+                edges: vec![],
+            },
+            ..Params::default()
+        };
+        mesh(&geometry, &params, None, &mut |_, _| {}).unwrap();
+        layered_mesh(&geometry, &params, None, 1.2, &mut |_, _| {}).unwrap();
+    }
+}
