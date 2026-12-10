@@ -65,7 +65,18 @@ The plate preview shows the part on a print plate. `plateSize` and `placeOnPlate
 
 ## Labels and overlay
 
-`src/viewer/labels.ts` (`layoutLabels`) puts the support and load labels on the screen with no overlap. `overlay.ts` gives the axis gizmo and the bounding box dimensions. `load-region.ts` gives the surface region of a localized load. The labels are HTML buttons above the canvas, so the keyboard and the screen readers can use them in the Supports and loads step.
+`src/viewer/labels.ts` (`layoutLabels`) puts the support and load labels on the screen with no overlap. `overlay.ts` gives the axis gizmo and the geometry of the bounding box dimensions. `load-region.ts` gives the surface region of a localized load. The labels are HTML buttons above the canvas, so the keyboard and the screen readers can use them in the Supports and loads step.
+
+## Box dimensions
+
+The Part step shows one dimension for each axis of the bounding box. The thumbnail and the other steps do not show them.
+
+- `chooseDimension` uses one of the 4 box edges parallel to the axis. The edge must be on the outline of the projected box, so the dimension is not over the part. The offset goes outward along one of the two other axes. The choice is the edge and the axis with the largest screen distance from the box for each world unit (`gain`). The previous choice stays while its edge is on the outline within 3° and its gain is at least 80 % of the best gain.
+- `dimensionPoints` gives the edge ends, the arrow ends and the extension line ends. The gap is 28 px on screen (`DIMENSION_GAP / gain`). The extension lines go 30 % of the gap past the arrow.
+- `render.ts` draws a double-headed arrow with the force arrow program and two thinner extension lines, in dark grey, with no depth test. The arrows have a constant size on screen.
+- `dimensionFade` fades a dimension out when its axis is less than 20° from the view direction. At 10° the dimension is hidden.
+- When the choice changes, the dimension slides to the new position in 250 ms. With `prefers-reduced-motion`, it jumps.
+- `dimensionLabel` puts the length label 12 px from the arrow middle, on the side away from the box edge.
 
 ## Camera
 

@@ -1,25 +1,89 @@
 import { expect, it } from 'vitest'
 import { Camera } from './camera'
-import { boxDimensions, gizmoAxes } from './overlay'
+import {
+  chooseDimension,
+  dimensionFade,
+  dimensionPoints,
+  gizmoAxes,
+  type DimensionChoice,
+} from './overlay'
 
-it('moves each dimension line in part space by 5% of the largest side', () => {
-  const lines = boxDimensions([10, 20, 30], [110, 60, 90])
+const box = [
+  [0, 0, 0],
+  [100, 40, 60],
+]
 
-  expect(lines).toEqual([
-    { from: [10, 15, 25], to: [110, 15, 25], middle: [60, 15, 25] },
-    { from: [5, 20, 25], to: [5, 60, 25], middle: [5, 40, 25] },
-    { from: [5, 15, 30], to: [5, 15, 90], middle: [5, 15, 60] },
+function look(yaw: number, pitch: number) {
+  const camera = new Camera()
+  camera.aspect = 1.5
+  camera.fit(box[0]!, box[1]!)
+  camera.yaw = (yaw * Math.PI) / 180
+  camera.pitch = (pitch * Math.PI) / 180
+  const view = camera.view()
+  const back = [view[2]!, view[6]!, view[10]!]
+  const eye = camera.target.map((value, axis) => value + back[axis]! * camera.dist)
+  const project = (point: number[]) => camera.project(point, 900, 600)
+  return {
+    back,
+    choose: (axis: number, previous?: DimensionChoice) =>
+      chooseDimension(box, axis, eye, project, previous),
+  }
+}
+
+it('puts each dimension on an outline edge with an outward offset', () => {
+  const front = look(-90, 30)
+  expect(front.choose(0)).toMatchObject({ edge: 3, along: 1 })
+  expect(front.choose(2)).toMatchObject({ edge: 1, along: 0 })
+
+  const below = look(-90, -30)
+  expect(below.choose(0)).toMatchObject({ edge: 1, along: 1 })
+
+  const back = look(135, 30)
+  expect(back.choose(2)).toMatchObject({ edge: 0, along: 0 })
+  const [, , arrow0] = dimensionPoints(box, 2, back.choose(2), 10)
+  expect(arrow0).toEqual([-10, 0, 0])
+})
+
+it('keeps the previous choice near a switch angle', () => {
+  const previous = look(-33, 30).choose(2)
+  expect(previous).toMatchObject({ edge: 3, along: 0 })
+  expect(look(-27, 30).choose(2)).toMatchObject({ edge: 3, along: 1 })
+
+  expect(look(-27, 30).choose(2, previous)).toMatchObject({ edge: 3, along: 0 })
+  expect(look(-15, 30).choose(2, previous)).toMatchObject({ edge: 3, along: 1 })
+})
+
+it('extends the extension lines past the arrow by 30% of the gap', () => {
+  const [edge0, edge1, arrow0, arrow1, end0, end1] = dimensionPoints(
+    box,
+    0,
+    { edge: 0, along: 1, gain: 1 },
+    10,
+  )
+  expect([edge0, edge1]).toEqual([
+    [0, 0, 0],
+    [100, 0, 0],
+  ])
+  expect([arrow0, arrow1]).toEqual([
+    [0, 0, -10],
+    [100, 0, -10],
+  ])
+  expect([end0, end1]).toEqual([
+    [0, 0, -13],
+    [100, 0, -13],
   ])
 })
 
-it('does not modify the bounding-box inputs', () => {
-  const lo: [number, number, number] = [1, 2, 3]
-  const hi: [number, number, number] = [4, 6, 8]
+const fadeAt = (degrees: number) => {
+  const angle = (degrees * Math.PI) / 180
+  return dimensionFade([Math.sin(angle), 0, Math.cos(angle)], 2)
+}
 
-  boxDimensions(lo, hi)
-
-  expect(lo).toEqual([1, 2, 3])
-  expect(hi).toEqual([4, 6, 8])
+it('fades a dimension out between 20 and 10 degrees from the view direction', () => {
+  expect(fadeAt(25)).toBe(1)
+  expect(fadeAt(15)).toBeCloseTo(0.5)
+  expect(fadeAt(5)).toBe(0)
+  expect(dimensionFade(look(-90, 85).back, 2)).toBe(0)
 })
 
 it('projects usage axes and labels with the original camera view', () => {

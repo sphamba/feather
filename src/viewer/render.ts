@@ -1,7 +1,15 @@
 import { partToUsage, usageToPart, type Vector3 } from '@/orientation'
 import { ViewerInteraction } from './interaction'
 import { nearestSurfacePoint, rayHit } from './load-region'
-import { boxDimensions, gizmoAxes } from './overlay'
+import {
+  chooseDimension,
+  DIMENSION_GAP,
+  dimensionFade,
+  dimensionLabel,
+  dimensionPoints,
+  gizmoAxes,
+  type DimensionChoice,
+} from './overlay'
 import { entityPoints, highlightCenter } from './picking'
 import { dot, modelView, stacked, type Program } from './scene'
 
@@ -20,6 +28,8 @@ const ARROW_HEAD = 2.5
 /** The displacement head is at most this fraction of the arrow, so that a short arrow keeps its true length. */
 const DISPLACEMENT_HEAD_FRACTION = 0.3
 const DISPLACEMENT_ARROWS = 2
+const DIMENSION_COLOR = [24 / 255, 33 / 255, 43 / 255]
+const DIMENSION_SLIDE_MS = 250
 /** Premultiplied purple. The part hides the displacement symbols, so the hidden parts show faintly. */
 const ghostColor = (alpha: number) => [...PURPLE.map((value) => value * alpha), alpha]
 /** Label id of the first labeled result marker. The next markers go down from it. */
@@ -29,6 +39,12 @@ export abstract class ViewerRender extends ViewerInteraction {
   private showMeshLines = true
   private showEdges = true
   private boxLines?: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer }
+  private dimensions: {
+    choice: DimensionChoice
+    points: number[][]
+    slide?: { from: number[][]; start: number }
+  }[] = []
+  private dimensionsShown: { points: number[][]; opacity: number }[] | null = null
 
   setShowEdges(show: boolean) {
     if (this.showEdges === show) return
@@ -42,7 +58,11 @@ export abstract class ViewerRender extends ViewerInteraction {
     this.request()
   }
 
-  private drawBoxLines(view: Float32Array, proj: Float32Array, invProj: Float32Array) {
+  private projectToCanvas = (point: number[]) =>
+    this.camera.project(point, this.canvas.clientWidth, this.canvas.clientHeight)
+
+  private drawBoxLines(view: Float32Array, proj: Float32Array) {
+    this.dimensionsShown = null
     if (this.options.plate || this.layerStep !== 0 || !this.partBox) return
     const gl = this.gl
     if (!this.boxLines) {
@@ -52,43 +72,80 @@ export abstract class ViewerRender extends ViewerInteraction {
       gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
       for (const location of [0, 1]) {
         gl.enableVertexAttribArray(location)
-        gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
         gl.vertexAttribDivisor(location, 1)
       }
       gl.vertexAttribI4ui(2, 0, 0, 0, 0)
       this.boxLines = { vao, buffer }
     }
     const { vao, buffer } = this.boxLines
+    const box = this.partBox
+    const { origin, back } = this.eye()
+    const now = performance.now()
+    const shown = [0, 1, 2].map((axis) => {
+      const last = this.dimensions[axis]
+      const choice = chooseDimension(box, axis, origin, this.projectToCanvas, last?.choice)
+      const target = dimensionPoints(box, axis, choice, DIMENSION_GAP / choice.gain)
+      const moved = last && (last.choice.edge !== choice.edge || last.choice.along !== choice.along)
+      const slide = moved ? { from: last.points, start: now } : last?.slide
+      const t =
+        slide && !this.reducedMotion.matches
+          ? Math.min(1, (now - slide.start) / DIMENSION_SLIDE_MS)
+          : 1
+      const k = t * t * (3 - 2 * t)
+      const points =
+        k < 1
+          ? slide!.from.map((point, i) => point.map((v, j) => v + (target[i]![j]! - v) * k))
+          : target
+      if (k < 1) this.request()
+      this.dimensions[axis] = { choice, points, slide: k < 1 ? slide : undefined }
+      return { points, opacity: dimensionFade(back, axis) }
+    })
+    this.dimensionsShown = shown
     const positions = new Float32Array(
-      boxDimensions(...this.partBox).flatMap((line) => [...line.from, ...line.to]),
+      shown.flatMap(({ points: [edge0, edge1, arrow0, arrow1, end0, end1] }) => {
+        const middle = arrow0!.map((value, index) => (value + arrow1![index]!) / 2)
+        return [middle, arrow0!, middle, arrow1!, edge0!, end0!, edge1!, end1!].flat()
+      }),
     )
     gl.bindVertexArray(vao)
     gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
     gl.bufferData(GL.ARRAY_BUFFER, positions, GL.DYNAMIC_DRAW)
-    const program = this.programs.edge
+    const program = this.programs.arrow
     const u = program.u
     gl.useProgram(program.program)
-    gl.activeTexture(GL.TEXTURE0)
-    gl.bindTexture(GL.TEXTURE_2D, this.entityTexture!)
-    gl.uniform1i(u.uEntityState!, 0)
-    gl.uniform1ui(u.uStateOffset!, 0)
-    gl.uniform1i(u.uXray!, 0)
     gl.uniformMatrix4fv(u.uView!, false, view)
     gl.uniformMatrix4fv(u.uProj!, false, proj)
-    gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
     gl.uniform2f(u.uViewport!, this.canvas.width, this.canvas.height)
-    gl.uniform1f(u.uWidth!, 3 * devicePixelRatio)
+    gl.uniform1f(u.uHeadFraction!, 1)
     gl.enable(GL.BLEND)
     gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
-    gl.depthMask(false)
-    gl.depthFunc(GL.GREATER)
-    gl.uniform4f(u.uFlatColor!, 24 / 255, 33 / 255, 43 / 255, 0.3)
-    gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, 3)
-    gl.depthFunc(GL.LEQUAL)
-    gl.uniform4f(u.uFlatColor!, 24 / 255, 33 / 255, 43 / 255, 1)
-    gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, 3)
-    gl.uniform4f(u.uFlatColor!, 0, 0, 0, 0)
-    gl.depthFunc(GL.LESS)
+    gl.disable(GL.DEPTH_TEST)
+    shown.forEach(({ opacity }, axis) => {
+      if (!opacity) return
+      gl.uniform4f(
+        u.uColor!,
+        ...(DIMENSION_COLOR.map((value) => value * opacity) as Vector3),
+        opacity,
+      )
+      for (const [first, width, head] of [
+        [0, FORCE_ARROW_LINE_WIDTH, ARROW_HEAD],
+        [2, FORCE_ARROW_LINE_WIDTH / 2, 0],
+      ] as const) {
+        for (const location of [0, 1])
+          gl.vertexAttribPointer(
+            location,
+            3,
+            GL.FLOAT,
+            false,
+            24,
+            (axis * 4 + first) * 24 + location * 12,
+          )
+        gl.uniform1f(u.uWidth!, width * devicePixelRatio)
+        gl.uniform1f(u.uHeadSize!, head)
+        gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, 2)
+      }
+    })
+    gl.enable(GL.DEPTH_TEST)
     gl.disable(GL.BLEND)
   }
 
@@ -237,7 +294,7 @@ export abstract class ViewerRender extends ViewerInteraction {
       gl.disable(GL.BLEND)
       gl.depthFunc(GL.LESS)
     }
-    this.drawBoxLines(view, proj, invProj)
+    this.drawBoxLines(view, proj)
     if (!this.options.plate) {
       gl.enable(GL.BLEND)
       gl.depthMask(true)
@@ -520,29 +577,14 @@ export abstract class ViewerRender extends ViewerInteraction {
         ),
       )
     this.emitLabels()
-    if (!this.options.plate) {
-      let box = null
-      if (this.partBox) {
-        const [lo, hi] = this.partBox
-        const project = (point: number[]) =>
-          this.camera.project(point, this.canvas.clientWidth, this.canvas.clientHeight)
-        const projectedBoxCenter = project(lo.map((value, axis) => (value + hi[axis]!) / 2))
-        box = boxDimensions(lo, hi).map((line) => {
-          const from = project(line.from)
-          const to = project(line.to)
-          const middle = project(line.middle)
-          const x = middle.x - projectedBoxCenter.x
-          const y = middle.y - projectedBoxCenter.y
-          const away = Math.hypot(x, y)
-          if (away) {
-            middle.x += (12 * x) / away
-            middle.y += (12 * y) / away
-          }
-          return { from, to, middle }
-        })
-      }
-      this.options.onOverlay?.({ box, gizmo: gizmoAxes(view) })
-    }
+    if (!this.options.plate)
+      this.options.onOverlay?.({
+        box:
+          this.dimensionsShown?.map(({ points, opacity }) =>
+            dimensionLabel(points.slice(0, 4).map(this.projectToCanvas), opacity),
+          ) ?? null,
+        gizmo: gizmoAxes(view),
+      })
     if ((this.modeShape?.animate || this.motion) && !this.reducedMotion.matches) this.request()
   }
 

@@ -495,3 +495,5 @@ Plan:
 2. Keep depth writes off. Draw with `GREATER` depth and alpha 0.3, then with `LEQUAL` depth and alpha 1. Restore `LESS` depth. Use premultiplied alpha blending and the exact capsule depth. Use a flat color and a 3 CSS px width, multiplied by the device pixel ratio.
 3. Keep the size text labels in the SVG overlay. Remove only the SVG line elements and their style. Do not change the normal edge impostors, vertex impostors or slice passes. Clear the flat color after the size lines.
 4. Test the buffer data, the two pass states and the restored state. Compare before and after screenshots with a part in front of a size line. Compare the line widths and colors.
+
+The Part step now shows dimension arrows in place of these size lines. Refer to [box dimensions](../architecture/viewer.md#box-dimensions).

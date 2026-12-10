@@ -540,11 +540,12 @@ function drop(e: DragEvent) {
     <canvas ref="thumb" class="thumb" aria-hidden="true" />
     <svg v-if="p.step === 0 && p.part && overlay?.box" class="bbox" aria-hidden="true">
       <text
-        v-for="(line, axis) in overlay.box"
+        v-for="(label, axis) in overlay.box"
         :key="`labels-${axis}`"
-        :x="line.middle.x"
-        :y="line.middle.y"
-        text-anchor="middle"
+        :x="label.x"
+        :y="label.y"
+        :text-anchor="label.anchor"
+        :opacity="label.opacity"
         dominant-baseline="middle"
       >
         {{ fmt(p.sizeMm![axis]! / UNITS[p.unit]) }} {{ p.unit }}
