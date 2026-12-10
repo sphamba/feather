@@ -2,12 +2,20 @@ import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
 import type { BucklingData, ModalData } from '@/core'
-import { useProjectStore, type Load, type Result } from '@/stores/project'
+import type { PartMesh } from '@/mesh'
+import { useProjectStore, type Load, type PrintOption, type Result } from '@/stores/project'
 import ResultsStep from './ResultsStep.vue'
 
 const viewerMocks = vi.hoisted(() => ({
   setModeShape:
     vi.fn<(result: BucklingData | ModalData | null, mode: number, animate: boolean) => void>(),
+}))
+
+const printAdvice = vi.hoisted(() => ({ options: [] as PrintOption[] }))
+vi.mock('@/stores/project', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/project')>()),
+  printCandidates: () => [],
+  printOptions: () => printAdvice.options,
 }))
 
 vi.mock('@/viewer/viewer', async (importOriginal) => {
@@ -41,6 +49,7 @@ afterEach(() => {
   for (const app of apps) app.unmount()
   apps.length = 0
   viewerMocks.setModeShape.mockClear()
+  printAdvice.options = []
 })
 
 function render(
@@ -484,6 +493,54 @@ it('formats small and large slice offsets in the shared output', async () => {
   p.slice.offset = 1000
   await nextTick()
   expect(output.textContent).toBe('1\u202f000 mm')
+})
+
+const option = (infill: number, safetyFactor: number): PrintOption => ({
+  face: null,
+  rank: 0,
+  direction: [0, 0, 1],
+  infill,
+  safetyFactor,
+})
+
+it('puts the slice in Show and folds the print advice above the export buttons', async () => {
+  printAdvice.options = [option(30, 2.1)]
+  const host = render(1.2, 'material', false, undefined, {
+    mesh: { positions: new Float32Array(6) } as Result['mesh'],
+  })
+  const p = useProjectStore()
+  p.part = {
+    name: 'part.stl',
+    triangles: 0,
+    size: [1, 1, 1],
+    mesh: { positions: new Float32Array(), vertexPositions: new Float32Array() } as PartMesh,
+    bytes: new Uint8Array(),
+  }
+  p.slice.on = true
+  await nextTick()
+  const blocks = Array.from(host.children).slice(-4)
+  expect(
+    blocks.map((block) => block.querySelector('.label, summary b, button')!.textContent!.trim()),
+  ).toEqual(['Show', 'Refine simulation', 'Improve printing parameters', 'Export .vtu'])
+  const toggles = Array.from(blocks[0]!.querySelectorAll('.toggle'), (label) =>
+    label.textContent!.trim(),
+  )
+  expect(toggles).toEqual(['Show initial shape', 'Show mesh lines', 'Slice'])
+  expect(blocks[0]!.querySelector('#slice-offset')).not.toBeNull()
+  expect(blocks[0]!.textContent).toContain('Swap side')
+  const fold = blocks[2] as HTMLDetailsElement
+  expect(fold.matches('details.group')).toBe(true)
+  expect(fold.open).toBe(false)
+  expect(fold.querySelector('summary span')!.textContent).toBe('30 % infill, SF ≈ 2.1')
+
+  printAdvice.options = [option(100, 0.8)]
+  p.targetSafety = 3
+  await nextTick()
+  expect(fold.querySelector('summary span')!.textContent).toBe('Not strong enough')
+
+  p.outdated = true
+  await nextTick()
+  expect(host.querySelector('details.group')).toBeNull()
 })
 
 it('groups the safety card and stats without an inline outdated note', () => {

@@ -12,16 +12,44 @@ export interface ResultFields extends StoreResultFields {
 }
 export type ResultField = 'stress' | 'deformation' | 'safetyFactor' | 'plasticStrain'
 
+const vonMises = (c: ArrayLike<number>, k: number) =>
+  Math.sqrt(
+    0.5 * ((c[k]! - c[k + 1]!) ** 2 + (c[k + 1]! - c[k + 2]!) ** 2 + (c[k + 2]! - c[k]!) ** 2) +
+      3 * (c[k + 3]! ** 2 + c[k + 4]! ** 2 + c[k + 5]! ** 2),
+  )
+
 export function stressValues(components: Float32Array): Float32Array {
   const values = new Float32Array(components.length / 6)
-  for (let node = 0; node < values.length; node++) {
-    const [xx, yy, zz, yz, zx, xy] = components.subarray(node * 6, node * 6 + 6)
-    values[node] = Math.sqrt(
-      0.5 * ((xx! - yy!) ** 2 + (yy! - zz!) ** 2 + (zz! - xx!) ** 2) +
-        3 * (yz! ** 2 + zx! ** 2 + xy! ** 2),
-    )
-  }
+  for (let node = 0; node < values.length; node++) values[node] = vonMises(components, node * 6)
   return values
+}
+
+/**
+ * The largest values over all the steps of a load history: the deformation, the von Mises stress
+ * and the plastic strain, and at each node the von Mises stress of the walls and of the infill.
+ */
+export function historyMaxima(history: NonNullable<Result['history']>) {
+  const { scalars, stress, coreStressComponents: core } = history
+  const largest = (index: number) => {
+    let value = 0
+    for (let k = index; k < scalars.length; k += 4) value = Math.max(value, scalars[k]!)
+    return value
+  }
+  const count = stress.length / (scalars.length / 4)
+  const wall = new Float32Array(count)
+  const infill = core ? new Float32Array(count) : wall
+  for (let k = 0; k < stress.length; k++) {
+    const node = k % count
+    wall[node] = Math.max(wall[node]!, stress[k]!)
+    if (core) infill[node] = Math.max(infill[node]!, vonMises(core, k * 6))
+  }
+  return {
+    deformation: largest(1),
+    vonMises: largest(2),
+    plasticStrain: largest(3),
+    wall,
+    infill,
+  }
 }
 
 export function stressScaleTops(

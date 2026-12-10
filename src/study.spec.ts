@@ -529,7 +529,7 @@ it('shows the deformed mesh and the field after an open over a solved study', as
   app.unmount()
 }, 300_000)
 
-it('moves the view, the slice, the color scale and the weak points with the time bar, but not the verdict', async () => {
+it('moves the view, the slice and the weak points with the time bar, but not the color scale and the verdict', async () => {
   const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
   store.slice.on = true
   store.field = 'deformation'
@@ -547,7 +547,7 @@ it('moves the view, the slice, the color scale and the weak points with the time
   const shown = store.shownResult!
   expect(view.fields).toBe(shown.fields)
   expect(view.slice).toBe(shown)
-  expect(view.maximum).toBe(shown.maxDeformation)
+  expect(view.maximum).toBe(result.maxDeformation)
   expect(differences(shown.volumeDisplacement, half(result.volumeDisplacement))).toEqual([])
   expect(differences(shown.stressComponents, half(result.stressComponents))).toEqual([])
   expect(shown.maxDeformation).toBeCloseTo(result.maxDeformation / 2, 9)

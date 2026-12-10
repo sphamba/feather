@@ -14,6 +14,7 @@ import { layoutLabels, type LabelState, type Rect } from '@/viewer/labels'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
   deformedResultPoint,
+  historyMaxima,
   resultGradient,
   safetyMarkerLabel,
   stressScaleTops,
@@ -165,7 +166,7 @@ const overlay = ref<ViewerOverlay | null>(null)
 const GIZMO_COLORS = ['#dc2626', '#16a34a', '#2563eb']
 const result = computed(() => p.result as Result | null)
 const shown = computed(() => p.shownResult as Result | null)
-/** The result of the slice and the color scale. A history with values on the surface only keeps the result. */
+/** The result of the slice. A history with values on the surface only keeps the result. */
 const sliced = computed(() => (result.value?.history?.surface ? result.value : shown.value))
 const meshAt = (step: number) =>
   step === 4 && result.value ? result.value.mesh : step === 3 ? p.volumeMesh : null
@@ -174,8 +175,20 @@ const field = computed(() => p.field as ResultField)
 const linesAt = (step: number) =>
   step === 3 ? p.showMeshLines : step === 4 && p.showResultMeshLines
 const meshLines = computed(() => linesAt(p.step))
+const history = computed(() => result.value?.history)
+const peaks = computed(() => (history.value ? historyMaxima(history.value) : null))
+const top = computed(() => {
+  const value = result.value
+  return (
+    peaks.value ?? {
+      vonMises: value?.maxVonMises ?? 0,
+      deformation: value?.maxDeformation ?? 0,
+      plasticStrain: value?.maxPlasticStrain ?? 0,
+    }
+  )
+})
 const stressRegions = computed(() => {
-  const value = sliced.value
+  const value = result.value
   if (
     field.value !== 'stress' ||
     p.infill >= 100 ||
@@ -183,25 +196,35 @@ const stressRegions = computed(() => {
     !value.coreStressUsage
   )
     return null
+  const peak = peaks.value
+  const wallStrength = p.strengthXY
+  const infillStrength = wallStrength * p.coreStrength
   let wallUsage = 0
   let infillUsage = 0
   value.nodeRegions.forEach((region, node) => {
-    if (region === 1) infillUsage = Math.max(infillUsage, value.coreStressUsage![node]!)
-    else wallUsage = Math.max(wallUsage, value.wallStressUsage![node]!)
+    if (region === 1)
+      infillUsage = Math.max(
+        infillUsage,
+        peak ? peak.infill[node]! / infillStrength : value.coreStressUsage![node]!,
+      )
+    else
+      wallUsage = Math.max(
+        wallUsage,
+        peak ? peak.wall[node]! / wallStrength : value.wallStressUsage![node]!,
+      )
   })
-  const wallStrength = p.strengthXY
   return {
     wallUsage,
     infillUsage,
-    ...stressScaleTops(wallUsage, infillUsage, wallStrength, wallStrength * p.coreStrength),
+    ...stressScaleTops(wallUsage, infillUsage, wallStrength, infillStrength),
   }
 })
 const maximum = computed(() => {
   if (field.value === 'safetyFactor') return 1.5
   if (field.value === 'stress')
-    return stressRegions.value?.k ?? Math.min(sliced.value?.maxVonMises ?? 0, p.strengthXY)
-  if (field.value === 'deformation') return sliced.value?.maxDeformation ?? 0
-  return sliced.value?.maxPlasticStrain ?? 0
+    return stressRegions.value?.k ?? Math.min(top.value.vonMises, p.strengthXY)
+  if (field.value === 'deformation') return top.value.deformation
+  return top.value.plasticStrain
 })
 const shownMode = () =>
   p.modalMode !== null
@@ -216,10 +239,7 @@ const modeMaximum = computed(() => {
   return normalizedMode(data, mode, diagonal)?.max ?? null
 })
 const stressCapped = computed(
-  () =>
-    modeMaximum.value === null &&
-    field.value === 'stress' &&
-    (sliced.value?.maxVonMises ?? 0) > p.strengthXY,
+  () => modeMaximum.value === null && field.value === 'stress' && top.value.vonMises > p.strengthXY,
 )
 const legendMaximum = computed(
   () =>

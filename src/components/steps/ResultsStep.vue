@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { download, downloadStudy } from '@/files'
+import { vFold } from '@/storage'
 import {
   faceName,
   fmt,
@@ -253,6 +254,12 @@ const advice = computed(() => {
         : 'For a higher SF: '
   return { best, others: others.slice(0, 3), reaches, unchanged, goal }
 })
+const adviceSummary = computed(() => {
+  const value = advice.value
+  if (!value) return 'No change necessary'
+  if (!value.reaches) return 'Not strong enough'
+  return `${value.best.infill} % infill, SF ≈ ${fmt(value.best.safetyFactor)}`
+})
 const where = (option: PrintOption) =>
   option.face === null
     ? 'the current print direction'
@@ -438,55 +445,6 @@ async function applyOption(option: PrintOption) {
         <output for="time">{{ timeText }}</output>
       </div>
     </div>
-    <div v-if="!p.outdated" class="field advice">
-      <span class="label">Improve printing parameters</span>
-      <div class="row">
-        <span class="help"
-          ><label for="target-sf">Target SF</label
-          ><InfoTip
-            text="The safety factor that the proposed infill and print direction must reach."
-        /></span>
-        <input
-          id="target-sf"
-          :value="p.targetSafety"
-          type="number"
-          min="0.01"
-          step="any"
-          @change="changeTarget"
-        />
-      </div>
-      <template v-if="advice">
-        <div class="advice-line">
-          <p v-if="advice.reaches">{{ advice.goal }}{{ optionText(advice.best) }}</p>
-          <p v-else>
-            The design is not strong enough for the target SF. The best is SF ≈
-            {{ fmt(advice.best.safetyFactor) }} at {{ advice.best.infill }} % infill, with
-            {{ where(advice.best) }}. Change the shape, the material or the loads.
-          </p>
-          <button
-            v-if="!advice.unchanged"
-            class="btn ghost small"
-            type="button"
-            @click="applyOption(advice.best)"
-          >
-            Apply
-          </button>
-        </div>
-        <details v-if="advice.others.length" class="fold">
-          <summary>Other options</summary>
-          <div v-for="option in advice.others" :key="option.face ?? -1" class="advice-line">
-            <p>{{ optionText(option) }}</p>
-            <button class="btn ghost small" type="button" @click="applyOption(option)">
-              Apply
-            </button>
-          </div>
-        </details>
-        <p class="disclaimer">
-          Rough estimate from the current stresses and simple infill laws. A new print direction
-          uses the same stresses. Solve again to get the safety factor.
-        </p>
-      </template>
-    </div>
     <div class="field">
       <span class="label">Show</span>
       <SegmentedControl v-model="showField" :options="showFields" label="Show" />
@@ -534,8 +492,6 @@ async function applyOption(option: PrintOption) {
       <label class="toggle">
         <input v-model="p.showResultMeshLines" type="checkbox" /> Show mesh lines
       </label>
-    </div>
-    <div class="field">
       <label class="toggle">
         <input v-model="p.slice.on" type="checkbox" role="switch" /> Slice
       </label>
@@ -587,6 +543,57 @@ async function applyOption(option: PrintOption) {
       /></span>
       <ConvergenceChart :entries="p.study" :plasticity="p.plasticity" />
     </div>
+    <details v-if="!p.outdated" v-fold="'print-advice'" class="group advice">
+      <summary><b>Improve printing parameters</b><span>{{ adviceSummary }}</span></summary>
+      <div class="field">
+        <div class="row">
+          <span class="help"
+            ><label for="target-sf">Target SF</label
+            ><InfoTip
+              text="The safety factor that the proposed infill and print direction must reach."
+          /></span>
+          <input
+            id="target-sf"
+            :value="p.targetSafety"
+            type="number"
+            min="0.01"
+            step="any"
+            @change="changeTarget"
+          />
+        </div>
+        <template v-if="advice">
+          <div class="advice-line">
+            <p v-if="advice.reaches">{{ advice.goal }}{{ optionText(advice.best) }}</p>
+            <p v-else>
+              The design is not strong enough for the target SF. The best is SF ≈
+              {{ fmt(advice.best.safetyFactor) }} at {{ advice.best.infill }} % infill, with
+              {{ where(advice.best) }}. Change the shape, the material or the loads.
+            </p>
+            <button
+              v-if="!advice.unchanged"
+              class="btn ghost small"
+              type="button"
+              @click="applyOption(advice.best)"
+            >
+              Apply
+            </button>
+          </div>
+          <details v-if="advice.others.length" v-fold="'print-options'" class="fold">
+            <summary>Other options</summary>
+            <div v-for="option in advice.others" :key="option.face ?? -1" class="advice-line">
+              <p>{{ optionText(option) }}</p>
+              <button class="btn ghost small" type="button" @click="applyOption(option)">
+                Apply
+              </button>
+            </div>
+          </details>
+          <p class="disclaimer">
+            Rough estimate from the current stresses and simple infill laws. A new print direction
+            uses the same stresses. Solve again to get the safety factor.
+          </p>
+        </template>
+      </div>
+    </details>
     <div class="field">
       <button class="btn ghost small" type="button" :disabled="p.solve.running" @click="exportVtu">
         Export .vtu

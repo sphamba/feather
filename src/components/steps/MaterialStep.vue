@@ -5,6 +5,7 @@ import TurnControls from '@/components/TurnControls.vue'
 import { materialCurves } from '@/material-chart'
 import { meanNormal, placeOnPlate, plateSize } from '@/mesh'
 import { interpolateRotation, type Rotation } from '@/orientation'
+import { vFold } from '@/storage'
 import {
   FILAMENTS,
   fmt,
@@ -262,7 +263,7 @@ watch(
       <output for="infill">{{ p.infill }} %</output>
     </div>
 
-    <details class="material-fields fold">
+    <details v-fold="'material-values'" class="material-fields fold">
       <summary>Material values</summary>
       <p class="help">Preset source: {{ selected?.source }}</p>
       <LineChart class="material-chart" v-bind="chart" />

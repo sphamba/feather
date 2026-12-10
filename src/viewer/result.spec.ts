@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   deformedResultPoint,
   autoDeformationScale,
+  historyMaxima,
   resultColorMap,
   resultGradient,
   safetyMarkerLabel,
@@ -12,6 +13,21 @@ import {
 
 it('uses the largest regional usage for both stress scale tops', () => {
   expect(stressScaleTops(20 / 50, 3 / 10, 50, 10)).toEqual({ k: 0.4, wall: 20, infill: 4 })
+})
+
+it('takes the largest values over all the history steps, also before the last step', () => {
+  const tension = (value: number) => [value, 0, 0, 0, 0, 0]
+  const maxima = historyMaxima({
+    scalars: Float64Array.from([0, 0, 0, 0, 1, 3, 40, 0.02, 0.5, 2, 30, 0.01]),
+    displacement: new Float32Array(18),
+    stress: Float32Array.from([0, 0, 40, 10, 20, 30]),
+    stressComponents: new Float32Array(36),
+    coreStressComponents: Float32Array.from([0, 0, 25, 2, 10, 5].flatMap(tension)),
+    items: [],
+  })
+  expect(maxima).toMatchObject({ deformation: 3, vonMises: 40, plasticStrain: 0.02 })
+  expect(Array.from(maxima.wall)).toEqual([40, 30])
+  expect(Array.from(maxima.infill)).toEqual([25, 5])
 })
 
 it('labels the weak point with safety factor and cause', () => {

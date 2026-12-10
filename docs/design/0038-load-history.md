@@ -42,14 +42,16 @@ The time is a step index, with fractions between the steps. Between two steps, t
 | Reaction forces     | Move               |
 | Weak points         | Move               |
 | Verdict, minimum SF | Stay at the result |
-| Color scale         | Moves              |
+| Color scale         | Stays              |
 | Slice               | Moves              |
+
+The color scale of the von Mises stress, the deformation and the plastic deformation goes from 0 to the largest value over all the steps (also the unload steps) and over the full part. Thus a color has the same value at each step. `historyMaxima` in `src/viewer/result.ts` calculates these maxima one time for each history: the 3 maxima come from the scalars, and the wall and infill legends use the largest von Mises stress of each node over the steps. The cost is one pass over the node stress of all the steps. The stress scale stops at the strength, and the legend shows "≥" when the largest stress is more than the strength.
 
 The step of the result is the last step at the load fraction of the result. With arc-length control, the steps before it can go down and up ([0039](0039-arc-length.md)). At the step of the result, the app shows the result itself. A new result moves the time bar to the step of the result.
 
 ## 4. File
 
-Format `1.6.0` (`docs/reference/fea-format/README.md`). `results.history` in `study.json` has the scalars and the items. The node fields of step `s` are the arrays `history_<field>_<s>` in `results.vtu`. A file of version 1.3.0 or 1.4.0 has the surface values only, with zero inside: the slice and the color scale then stay at the result. A file of version 1.2.0 or older opens with no history, and the Results step shows no chart.
+Format `1.6.0` (`docs/reference/fea-format/README.md`). `results.history` in `study.json` has the scalars and the items. The node fields of step `s` are the arrays `history_<field>_<s>` in `results.vtu`. A file of version 1.3.0 or 1.4.0 has the surface values only, with zero inside: the slice then stays at the result. A file of version 1.2.0 or older opens with no history, and the Results step shows no chart.
 
 ## 5. Limits
 

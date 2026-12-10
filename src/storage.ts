@@ -1,3 +1,4 @@
+import type { Directive } from 'vue'
 import { DEFAULT_GPU, type GpuSettings } from './gpu'
 
 export interface StudySummary {
@@ -21,6 +22,7 @@ const LEGACY = 'current'
 const OPEN = 'feather-open-study'
 const CORES = 'feather-cores'
 const GPU = 'feather-gpu'
+const FOLD = 'feather-fold-'
 
 function database() {
   return new Promise<IDBDatabase>((resolve, reject) => {
@@ -97,3 +99,17 @@ export function storedGpu(): GpuSettings {
 }
 export const setStoredGpu = (settings: GpuSettings) =>
   localStorage.setItem(GPU, JSON.stringify(settings))
+
+/** Keeps the open state of a `<details>` fold in the browser, with one key for each fold. The fold is closed on the first visit. */
+export const vFold: Directive<HTMLDetailsElement, string> = {
+  mounted(element, { value }) {
+    try {
+      element.open = localStorage.getItem(FOLD + value) === 'open'
+    } catch {}
+    element.addEventListener('toggle', () => {
+      try {
+        localStorage.setItem(FOLD + value, element.open ? 'open' : 'closed')
+      } catch {}
+    })
+  },
+}

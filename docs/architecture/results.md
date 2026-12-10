@@ -14,7 +14,7 @@ The safety factor is a linear check. It does not tell how a crack grows.
 
 ## Stress colours
 
-The stress colour scale stops at the strength, so a stress above the strength shows the top colour and the legend shows "≥". With walls and infill, `stressScaleTops` in `src/viewer/result.ts` gives one scale for each region with the same fraction `k` of its strength. Thus the same colour gives the same usage in the walls and in the infill. The infill legend shows only with the slice. Refer to [0023](../design/0023-stress-range.md) and [0028](../design/0028-stress-legends.md).
+The stress colour scale stops at the strength, so a stress above the strength shows the top colour and the legend shows "≥". With walls and infill, `stressScaleTops` in `src/viewer/result.ts` gives one scale for each region with the same fraction `k` of its strength. Thus the same colour gives the same usage in the walls and in the infill. The infill legend shows only with the slice. With a load history, the scale tops use the largest values over all the steps, and the slice does not change them. Refer to [0023](../design/0023-stress-range.md) and [0028](../design/0028-stress-legends.md).
 
 ## Slice
 

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { coreCount, setCores } from '@/core'
 import { detectCores } from '@/cores'
 import { gpuText } from '@/gpu'
+import { vFold } from '@/storage'
 import { plural, useProjectStore } from '@/stores/project'
 import InfoTip from '../InfoTip.vue'
 
@@ -176,7 +177,7 @@ const computeSummary = computed(() =>
       <li v-for="warning in p.meshWarnings" :key="warning">{{ warning }}</li>
     </ul>
   </div>
-  <details class="group">
+  <details v-fold="'physics'" class="group">
     <summary><b>Physics</b><span>{{ physicsSummary }}</span></summary>
     <div class="field">
       <label class="toggle">
@@ -252,7 +253,7 @@ const computeSummary = computed(() =>
       </template>
     </div>
   </details>
-  <details class="group">
+  <details v-fold="'extra-checks'" class="group">
     <summary><b>Extra checks</b><span>{{ checksSummary }}</span></summary>
     <div v-for="[mode, label, help, key] in modeOptions" :key="mode" class="field">
       <label class="toggle">
@@ -279,7 +280,7 @@ const computeSummary = computed(() =>
       </div>
     </div>
   </details>
-  <details class="group">
+  <details v-fold="'compute'" class="group">
     <summary>
       <b>Compute</b><span :class="{ warn: computeWarning }">{{ computeSummary }}</span>
     </summary>
@@ -331,7 +332,7 @@ const computeSummary = computed(() =>
           <li>{{ p.solve.gpu.fallback }}</li>
         </ul>
       </template>
-      <details class="fold">
+      <details v-fold="'gpu-advanced'" class="fold">
         <summary>Advanced</summary>
         <div class="overrides">
           <span
@@ -368,46 +369,6 @@ const computeSummary = computed(() =>
 </template>
 
 <style scoped>
-.group {
-  border-top: 1px solid var(--soft);
-}
-.group > summary {
-  display: grid;
-  grid-template-columns: 14px 1fr;
-  column-gap: 8px;
-  padding: 14px 0;
-  cursor: pointer;
-}
-.group > summary::-webkit-details-marker {
-  display: none;
-}
-.group > summary::before {
-  content: '›';
-  grid-row: span 2;
-  color: var(--muted);
-  font-size: 18px;
-  line-height: 20px;
-  text-align: center;
-  transition: rotate 0.15s;
-}
-.group[open] > summary::before {
-  rotate: 90deg;
-}
-.group > summary b {
-  font-size: 15px;
-}
-.group > summary span {
-  grid-column: 2;
-  color: var(--muted);
-  font-size: 13px;
-}
-.group > summary .warn {
-  color: var(--fail);
-}
-.group > .field:first-of-type {
-  border-top: 0;
-  padding-top: 0;
-}
 .toggle {
   display: flex;
   align-items: center;
