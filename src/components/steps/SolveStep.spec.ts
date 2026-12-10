@@ -82,6 +82,17 @@ it.each([
   },
 )
 
+it('shows Permanent deformation under Plasticity only, on by default', async () => {
+  const { p, host } = mountSolveStep()
+  expect(solveSwitch(host, 'Permanent deformation')).toBeUndefined()
+  solveSwitch(host, 'Plasticity').click()
+  await nextTick()
+  const input = solveSwitch(host, 'Permanent deformation')
+  expect(input.checked).toBe(true)
+  input.click()
+  expect(p.plasticUnload).toBe(false)
+})
+
 it.each(switches)(
   'turns $label on and off with real input clicks',
   async ({ label, mode, state }) => {

@@ -1193,6 +1193,7 @@ fn gpu_contact_step_with_tied_nodes_uses_the_mixed_solver() {
             false,
             false,
             false,
+            true,
             &mut |_, _, _, _| false,
             &mut |_, _, _| {},
             device,

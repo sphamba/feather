@@ -533,6 +533,7 @@ struct SolveInput<'a> {
     large_strain: bool,
     plasticity: bool,
     arc_length: bool,
+    unload: bool,
     surface_nodes: Vec<u32>,
 }
 
@@ -681,6 +682,7 @@ impl SolveInput<'_> {
                 self.large_strain,
                 self.plasticity,
                 self.arc_length,
+                self.unload,
                 progress,
                 &mut |load_fraction, step, _| {
                     let post = self.nonlinear_post(step);
@@ -1353,7 +1355,7 @@ pub struct Solution {
 impl Solution {
     /// The load fraction, the maximum deformation, von Mises stress and plastic strain of each
     /// converged load step, 4 values per step. The steps go up to the load fraction of the result.
-    /// With plasticity, the unload steps to zero load follow.
+    /// With plasticity and the unload, the unload steps to zero load follow.
     #[wasm_bindgen(getter, js_name = historyScalars)]
     pub fn history_scalars(&self) -> Vec<f64> {
         self.history.scalars.clone()
@@ -2005,6 +2007,7 @@ impl Part {
         contacts: Option<Vec<u32>>,
         displacements: Option<Vec<f64>>,
         arc_length: Option<bool>,
+        unload: Option<bool>,
     ) -> Result<Solution, JsError> {
         crate::par::block_on(self.solve_with(
             material,
@@ -2032,6 +2035,7 @@ impl Part {
             contacts,
             displacements,
             arc_length,
+            unload,
             TangentDevice::Cpu,
         ))
     }
@@ -2071,6 +2075,7 @@ impl Part {
         contacts: Option<Vec<u32>>,
         displacements: Option<Vec<f64>>,
         arc_length: Option<bool>,
+        unload: Option<bool>,
         tangent: String,
         solver: String,
     ) -> SolveOutput {
@@ -2105,6 +2110,7 @@ impl Part {
                     contacts,
                     displacements,
                     arc_length,
+                    unload,
                     device,
                 )
                 .await
@@ -2147,6 +2153,7 @@ impl Part {
         contacts: Option<Vec<u32>>,
         displacements: Option<Vec<f64>>,
         arc_length: Option<bool>,
+        unload: Option<bool>,
         tangent: TangentDevice,
     ) -> Result<Solution, JsError> {
         #[cfg(feature = "gpu")]
@@ -2248,6 +2255,7 @@ impl Part {
             large_strain,
             plasticity,
             arc_length,
+            unload: unload.unwrap_or(true),
             surface_nodes,
         };
         let mut history = History::default();
@@ -2727,6 +2735,7 @@ mod tests {
                     None,
                     None,
                     None,
+                    None,
                 )
                 .unwrap();
             assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
@@ -2815,6 +2824,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap();
 
@@ -2841,6 +2851,7 @@ mod tests {
                 None,
                 Some(1.0),
                 Some(0.2),
+                None,
                 None,
                 None,
                 None,
@@ -2958,7 +2969,7 @@ mod tests {
             })
             .map(|(_, &face)| face)
             .unwrap();
-        let mut solve = |force: f64, large_rotation: bool, plasticity: bool| {
+        let mut solve = |force: f64, large_rotation: bool, plasticity: bool, unload: bool| {
             part.solve(
                 vec![2000.0, 0.3, 0.0, 30.0, 200.0],
                 vec![0.0; 3],
@@ -2990,6 +3001,7 @@ mod tests {
                 (force == 0.0)
                     .then(|| vec![1.0, top as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0]),
                 None,
+                Some(unload),
             )
             .unwrap()
         };
@@ -3001,7 +3013,7 @@ mod tests {
                 .map(|&node| values[node as usize])
                 .collect()
         };
-        let linear = solve(40.0, false, false);
+        let linear = solve(40.0, false, false, true);
         let nodes = linear.node_regions().len();
         assert_eq!(linear.history_scalars()[0], 1.0);
         assert_eq!(linear.history_scalars()[1], linear.max_deformation());
@@ -3024,7 +3036,7 @@ mod tests {
 
         // The unload releases the displacement items, thus their reaction at zero load is zero.
         for (force, large_rotation) in [(0.0, false), (0.0, true), (200.0, true)] {
-            let plastic = solve(force, large_rotation, true);
+            let plastic = solve(force, large_rotation, true, true);
             let scalars = plastic.history_scalars();
             let fractions = scalars.iter().step_by(4).copied().collect::<Vec<_>>();
             let steps = fractions.len();
@@ -3081,6 +3093,22 @@ mod tests {
             for (step, permanent) in last.iter().zip(&permanent) {
                 assert!((step - permanent).abs() < 1e-6, "{step} {permanent}");
             }
+        }
+
+        for large_rotation in [false, true] {
+            let loaded = solve(0.0, large_rotation, true, false);
+            let fractions = loaded
+                .history_scalars()
+                .iter()
+                .step_by(4)
+                .copied()
+                .collect::<Vec<_>>();
+            assert_eq!(fractions.last(), Some(&1.0), "{fractions:?}");
+            assert!(fractions.windows(2).all(|pair| pair[0] < pair[1]));
+            assert!(loaded.max_plastic_strain() > 0.0);
+            assert!(loaded.permanent_displacement().is_none());
+            assert!(loaded.volume_permanent_displacement().is_none());
+            assert_eq!(loaded.note(), None);
         }
     }
 

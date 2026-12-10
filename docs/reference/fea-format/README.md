@@ -1,6 +1,6 @@
 # FEAther study file format (.fea)
 
-Format version `1.5.0`
+Format version `1.6.0`
 
 This specification tells how a FEAther study file (`.fea`) is made. Use it to read or write a study file with another tool. Section 1 gives an overview. Sections 2 to 14 are the full reference.
 
@@ -25,7 +25,7 @@ This is a short `study.json`. The part is a beam in mm. One face is fixed, and a
 
 ```json
 {
-  "formatVersion": "1.5.0",
+  "formatVersion": "1.6.0",
   "app": { "version": "0.1.0" },
   "part": { "name": "beam.stl", "unit": "mm", "simplify": { "enabled": false, "t": 0.1 } },
   "orientation": {
@@ -101,7 +101,7 @@ All the fields are required, but `app`.
 
 | Field           | Type           | Content                                                         |
 | --------------- | -------------- | --------------------------------------------------------------- |
-| `formatVersion` | string         | `"1.5.0"`. Refer to section 10                                  |
+| `formatVersion` | string         | `"1.6.0"`. Refer to section 10                                  |
 | `app`           | object         | Optional. `version`: the version of the app that wrote the file |
 | `part`          | object         | The part name, the unit and the simplification (3.3)            |
 | `orientation`   | object         | The view rotation, the print rotation and the print face (3.4)  |
@@ -246,19 +246,20 @@ An entity must not be in a `fixed` support and in a displacement, or in two disp
 
 ### 3.10 solve
 
-The first 5 fields are booleans, are required, and have the default `false`. The last 4 fields are optional. A file without them uses the default.
+The first 5 fields are booleans, are required, and have the default `false`. The last 5 fields are optional. A file without them uses the default.
 
-| Field           | Content                                                               |
-| --------------- | --------------------------------------------------------------------- |
-| `selfWeight`    | Add the weight of the part. Gravity is −Z in the usage frame          |
-| `largeRotation` | Solve with large rotations                                            |
-| `largeStrain`   | Solve with large strains                                              |
-| `plasticity`    | Solve with plasticity                                                 |
-| `buckling`      | Find the buckling modes                                               |
-| `modal`         | Find the vibration modes. Boolean, default `false`                    |
-| `arcLength`     | Follow snap-through with arc-length control. Boolean, default `false` |
-| `bucklingModes` | The number of buckling modes. Integer from 1 to 10, default 3         |
-| `modalModes`    | The number of vibration modes. Integer from 1 to 10, default 3        |
+| Field           | Content                                                                              |
+| --------------- | ------------------------------------------------------------------------------------ |
+| `selfWeight`    | Add the weight of the part. Gravity is −Z in the usage frame                         |
+| `largeRotation` | Solve with large rotations                                                           |
+| `largeStrain`   | Solve with large strains                                                             |
+| `plasticity`    | Solve with plasticity                                                                |
+| `buckling`      | Find the buckling modes                                                              |
+| `modal`         | Find the vibration modes. Boolean, default `false`                                   |
+| `arcLength`     | Follow snap-through with arc-length control. Boolean, default `false`                |
+| `plasticUnload` | With `plasticity`, unload to find the permanent deformation. Boolean, default `true` |
+| `bucklingModes` | The number of buckling modes. Integer from 1 to 10, default 3                        |
+| `modalModes`    | The number of vibration modes. Integer from 1 to 10, default 3                       |
 
 ### 3.11 mesh
 
@@ -302,7 +303,7 @@ All the fields are required, but `note`, `solver`, `reactions` and `history`. If
 
 #### 3.12.1 history
 
-`history` has the converged load steps of the solve, from zero load. Step 0 has zero load. A linear solve has 2 steps: zero load and the result. A nonlinear solve has each converged load step. With plasticity, the unload steps to zero load follow the step of the result.
+`history` has the converged load steps of the solve, from zero load. Step 0 has zero load. A linear solve has 2 steps: zero load and the result. A nonlinear solve has each converged load step. With plasticity and `solve.plasticUnload`, the unload steps to zero load follow the step of the result.
 
 | Field     | Type                        | Content                                                                                                                                      |
 | --------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -528,7 +529,7 @@ A reader that uses VTK can read the files with no change. A reader with its own 
 
 ## 10. Version
 
-`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.5.0`.
+`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.6.0`.
 
 | Change | Content                                                                                         | Example            |
 | ------ | ----------------------------------------------------------------------------------------------- | ------------------ |
@@ -553,6 +554,7 @@ When a reader opens a file:
 | `1.3.0` | The optional field `results.history` and the arrays `history_<field>_<s>` |
 | `1.4.0` | The optional field `solve.arcLength`                                      |
 | `1.5.0` | The arrays `history_<field>_<s>` have the values of all the nodes         |
+| `1.6.0` | The optional field `solve.plasticUnload`                                  |
 
 ## 11. Study states
 

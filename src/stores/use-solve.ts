@@ -71,6 +71,7 @@ export function useSolve(
   const largeStrain = ref(false)
   const arcLength = ref(false)
   const plasticity = ref(false)
+  const plasticUnload = ref(true)
   const bucklingEnabled = ref(false)
   const modalEnabled = ref(false)
   const bucklingModes = ref(3)
@@ -239,6 +240,7 @@ export function useSolve(
         largeStrain.value,
         plasticity.value,
         arcLength.value,
+        plasticUnload.value,
         part.value!.mesh.vertexPositions.length / 3,
         points.value,
         part.value!.mesh,
@@ -467,6 +469,7 @@ export function useSolve(
     largeStrain,
     arcLength,
     plasticity,
+    plasticUnload,
     bucklingEnabled,
     modalEnabled,
     bucklingModes,

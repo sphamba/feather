@@ -20,6 +20,7 @@ export function makeSolveInput(
   largeStrain: boolean,
   plasticity: boolean,
   arcLength: boolean,
+  plasticUnload: boolean,
   baseVertices = Infinity,
   points: number[] = [],
   mesh: PartMesh | null = null,
@@ -145,6 +146,7 @@ export function makeSolveInput(
     largeStrain,
     plasticity,
     ...(arcLength && { arcLength }),
+    ...(!plasticUnload && { plasticUnload }),
     ...(printDirection && {
       layered: new Float64Array([values.Ez, values.nuZ, values.Gxz, ...printDirection]),
     }),

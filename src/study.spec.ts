@@ -128,6 +128,7 @@ vi.mock('@/core', async () => {
           input.contacts,
           input.displacements,
           input.arcLength ?? false,
+          input.plasticUnload ?? true,
         ),
       )
       return {
@@ -201,6 +202,7 @@ const SETTINGS = [
   'largeStrain',
   'arcLength',
   'plasticity',
+  'plasticUnload',
   'bucklingEnabled',
   'modalEnabled',
   'bucklingModes',
@@ -320,11 +322,16 @@ it.each([
 )
 
 it('opens an old study with the isotropic solve and the preset or isotropic layer values', async () => {
-  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), {
+    infill: 100,
+    plasticUnload: false,
+  })
   const files = unzip((await store.exportStudy())!)
   const json = JSON.parse(new TextDecoder().decode(files['study.json']))
+  expect(json.solve.plasticUnload).toBe(false)
   delete json.material.layered
-  for (const key of ['modal', 'bucklingModes', 'modalModes']) delete json.solve[key]
+  for (const key of ['modal', 'bucklingModes', 'modalModes', 'plasticUnload'])
+    delete json.solve[key]
   delete json.modal
   for (const key of ['Ez', 'nuZ', 'Gxz']) delete json.material.values[key]
   for (const [preset, layer] of [
@@ -340,6 +347,7 @@ it('opens an old study with the isotropic solve and the preset or isotropic laye
     expect(opened.result).not.toBeNull()
     expect(opened.material).toMatchObject(layer)
     expect([opened.modalEnabled, opened.bucklingModes, opened.modalModes]).toEqual([false, 3, 3])
+    expect(opened.plasticUnload).toBe(true)
     expect(opened.modal).toBeNull()
   }
 }, 300_000)

@@ -1188,6 +1188,7 @@ it('passes one displacement block per item to the solve, and no force for it', (
       false,
       false,
       false,
+      true,
       8,
       [1, 2, 3],
     )
@@ -1586,6 +1587,7 @@ it('resets the study settings to the defaults when a new STL is loaded', async (
     largeStrain: p.largeStrain,
     arcLength: p.arcLength,
     plasticity: p.plasticity,
+    plasticUnload: p.plasticUnload,
     bucklingEnabled: p.bucklingEnabled,
     scale: p.scale,
     geometryEdited: false,
@@ -1615,6 +1617,7 @@ it('resets the study settings to the defaults when a new STL is loaded', async (
     largeStrain: true,
     arcLength: true,
     plasticity: true,
+    plasticUnload: false,
     bucklingEnabled: true,
     scale: 1,
     geometryEdited: true,
@@ -1754,6 +1757,19 @@ it('follows snap-through with large rotations and sends the option only when it 
     largeStrain: false,
     arcLength: true,
   })
+})
+
+it('sends the plastic unload option only when it is off', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  p.plasticity = true
+
+  await p.runSolve()
+  expect(core.solvePart.mock.calls[0]![0]).not.toHaveProperty('plasticUnload')
+
+  p.plasticUnload = false
+  await p.runSolve()
+  expect(core.solvePart.mock.calls[1]![0]).toMatchObject({ plasticity: true, plasticUnload: false })
 })
 
 it('solves independently with plasticity and maps the plastic strain result', async () => {

@@ -25,7 +25,7 @@ The Solve step has four opt-in switches. Each one selects a Total Lagrangian New
 | Follow snap-through | Large rotations with arc-length control           | `nonlinear.rs` (`ArcStep`)     | [0039](../design/0039-arc-length.md)                                                            |
 | Plasticity          | J2 radial return with hardening (`radial_return`) | `material.rs`                  | [0017](../design/0017-nonlinear-material.md) section 3, [0029](../design/0029-plastic-solve.md) |
 
-Large strain and Follow snap-through switch on Large rotations. Refer to [0018](../design/0018-solve-switches.md).
+Large strain and Follow snap-through switch on Large rotations. With Plasticity, the Permanent deformation switch (on by default) adds the unload to zero load. Refer to [0018](../design/0018-solve-switches.md).
 
 ## Buckling
 

@@ -6,16 +6,16 @@ A nonlinear solve goes to the full load in steps. The load history keeps each co
 
 ## 1. Data of each step
 
-| Item       | Decision                                                                                                                                                                                       |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Steps      | Each converged load step of the nonlinear solve, also the unload steps to zero load of a plastic solve. The app adds a step at zero load before the first step                                 |
-| Linear     | A linear solve has one step at the full load. With the zero step, the curve is a straight line and the time bar scales the result                                                              |
-| Unload     | A linear unload (small rotations and strains, no unilateral support) adds one step at zero load from the permanent displacement. A nonlinear unload adds each of its converged steps           |
-| Failure    | If the unload fails, the history stops at the step of the result                                                                                                                               |
-| Scalars    | The load fraction, the maximum deformation, the maximum von Mises stress and the maximum plastic strain                                                                                        |
-| Fields     | The displacement, the von Mises stress, the stress tensor, the core stress tensor and the plastic strain at all the nodes                                                                      |
-| Load items | For each core load: the mean displacement of its nodes and its force. The force is the load fraction × the load. A pressure on a part with large rotations uses the deformed area at each step |
-| Reactions  | The exact core reaction of each displacement item at each step. The unload releases the items, thus the reaction at zero load is zero                                                          |
+| Item       | Decision                                                                                                                                                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Steps      | Each converged load step of the nonlinear solve, also the unload steps to zero load of a plastic solve. The app adds a step at zero load before the first step                                                           |
+| Linear     | A linear solve has one step at the full load. With the zero step, the curve is a straight line and the time bar scales the result                                                                                        |
+| Unload     | Only with Permanent deformation on. A linear unload (small rotations and strains, no unilateral support) adds one step at zero load from the permanent displacement. A nonlinear unload adds each of its converged steps |
+| Failure    | If the unload fails, the history stops at the step of the result                                                                                                                                                         |
+| Scalars    | The load fraction, the maximum deformation, the maximum von Mises stress and the maximum plastic strain                                                                                                                  |
+| Fields     | The displacement, the von Mises stress, the stress tensor, the core stress tensor and the plastic strain at all the nodes                                                                                                |
+| Load items | For each core load: the mean displacement of its nodes and its force. The force is the load fraction × the load. A pressure on a part with large rotations uses the deformed area at each step                           |
+| Reactions  | The exact core reaction of each displacement item at each step. The unload releases the items, thus the reaction at zero load is zero                                                                                    |
 
 The nonlinear solver calls `on_step` with the solution of each accepted step. The step post-processes the solution with the same code as the result, so the step of the result has the same values as the result.
 
@@ -49,7 +49,7 @@ The step of the result is the last step at the load fraction of the result. With
 
 ## 4. File
 
-Format `1.5.0` (`docs/reference/fea-format/README.md`). `results.history` in `study.json` has the scalars and the items. The node fields of step `s` are the arrays `history_<field>_<s>` in `results.vtu`. A file of version 1.3.0 or 1.4.0 has the surface values only, with zero inside: the slice and the color scale then stay at the result. A file of version 1.2.0 or older opens with no history, and the Results step shows no chart.
+Format `1.6.0` (`docs/reference/fea-format/README.md`). `results.history` in `study.json` has the scalars and the items. The node fields of step `s` are the arrays `history_<field>_<s>` in `results.vtu`. A file of version 1.3.0 or 1.4.0 has the surface values only, with zero inside: the slice and the color scale then stay at the result. A file of version 1.2.0 or older opens with no history, and the Results step shows no chart.
 
 ## 5. Limits
 

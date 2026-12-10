@@ -360,7 +360,9 @@ async function applyOption(option: PrintOption) {
         The part yields. The permanent strain is up to {{ fmt(100 * p.result.maxPlasticStrain) }} %.
       </p>
       <p
-        v-if="p.result.maxPlasticStrain > 0 && !p.result.fields.permanentDisplacement"
+        v-if="
+          p.plasticUnload && p.result.maxPlasticStrain > 0 && !p.result.fields.permanentDisplacement
+        "
         class="help"
         role="status"
       >

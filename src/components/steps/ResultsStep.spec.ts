@@ -374,6 +374,11 @@ it('shows the plastic deformation field and notes only when they are available',
   expect(fieldButtons()).toEqual(['Stress', 'Deformation', 'Safety factor', 'Plastic deformation'])
   expect(host.textContent).toContain('The part yields. The permanent strain is up to 1.2 %.')
   expect(host.textContent).toContain('The permanent deformation is not available.')
+  p.plasticUnload = false
+  await nextTick()
+  expect(host.textContent).not.toContain('The permanent deformation is not available.')
+  expect(fieldButtons()).toContain('Plastic deformation')
+  p.plasticUnload = true
 
   Array.from(host.querySelectorAll('[aria-label="Show"] button'))
     .find((button) => button.textContent?.trim() === 'Plastic deformation')!

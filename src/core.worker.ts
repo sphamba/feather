@@ -230,6 +230,7 @@ async function handle(request: Request) {
         request.contacts,
         request.displacements,
         request.arcLength ?? false,
+        request.plasticUnload ?? true,
       ]
       const { tangent = 'cpu', solver = 'cpu' } = request
       if (tangent === 'cpu' && solver === 'cpu')

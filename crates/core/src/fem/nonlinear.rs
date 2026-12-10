@@ -1262,6 +1262,7 @@ pub fn solve_nonlinear_external(
         large_strain,
         plasticity,
         arc_length,
+        true,
         progress,
         on_step,
         TangentDevice::Cpu,
@@ -1288,6 +1289,8 @@ struct NonlinearProblem<'a> {
     plasticity: bool,
     /// Follow the load path through limit points with arc-length control.
     arc_length: bool,
+    /// With plasticity, unload to zero load for the permanent deformation.
+    unload: bool,
     supports: Supports,
     support_faces: Vec<[u32; 6]>,
     support_face_ids: Vec<u32>,
@@ -2112,7 +2115,7 @@ impl NonlinearSolver<'_, '_> {
         unreachable!("the load path returns at the full load")
     }
 
-    /// Ends the loading at `solution`. With plasticity, the unload follows and the result is
+    /// Ends the loading at `solution`. With `unload`, the unload follows and the result is
     /// `None`.
     fn end_loading(
         &mut self,
@@ -2122,7 +2125,7 @@ impl NonlinearSolver<'_, '_> {
     ) -> Option<NonlinearSolution> {
         solution.iterations = self.outer_iterations;
         solution.note = note;
-        if !self.problem.plasticity {
+        if !self.problem.unload {
             return Some(solution);
         }
         self.problem.release(&solution);
@@ -2732,7 +2735,8 @@ impl NonlinearSolver<'_, '_> {
     }
 }
 
-/// `solve_nonlinear_external` with the element tangents on `tangent`. With a GPU device, call
+/// `solve_nonlinear_external` with the element tangents on `tangent`. Without `unload`, the solve
+/// with plasticity ends at the loaded result, with no permanent deformation. With a GPU device, call
 /// [`crate::gpu::init`] on the same thread first. In the browser, await the result.
 #[allow(clippy::too_many_arguments)]
 pub async fn solve_nonlinear_device(
@@ -2756,6 +2760,7 @@ pub async fn solve_nonlinear_device(
     large_strain: bool,
     plasticity: bool,
     arc_length: bool,
+    unload: bool,
     progress: &mut dyn FnMut(&str, usize, f64, f64) -> bool,
     on_step: &mut dyn FnMut(f64, &NonlinearSolution, usize),
     tangent: TangentDevice,
@@ -2780,6 +2785,7 @@ pub async fn solve_nonlinear_device(
         large_strain,
         plasticity,
         arc_length,
+        unload: plasticity && unload,
         supports,
         support_faces,
         support_face_ids,
@@ -2799,7 +2805,7 @@ pub async fn solve_nonlinear_device(
     problem.set_loads(gravity, external);
     // The nonlinear unload takes about as long as the loading.
     let unload_share =
-        if plasticity && (large_rotation || large_strain || problem.supports.unilateral()) {
+        if problem.unload && (large_rotation || large_strain || problem.supports.unilateral()) {
             0.5
         } else {
             0.0

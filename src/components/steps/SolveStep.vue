@@ -209,6 +209,16 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
       Useful for materials that yield and keep a permanent strain. The solve takes about 10 times
       longer.
     </p>
+    <template v-if="p.plasticity">
+      <label class="toggle">
+        <input v-model="p.plasticUnload" type="checkbox" role="switch" />
+        Permanent deformation
+      </label>
+      <p class="help">
+        Unloads the part after the full load to find the permanent shape. When this is off, the
+        solve stops at the full load.
+      </p>
+    </template>
   </div>
   <div v-for="[mode, label, help, key] in modeOptions" :key="mode" class="field">
     <label class="toggle">

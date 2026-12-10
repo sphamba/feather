@@ -236,7 +236,7 @@ const legendLabel = computed(() =>
         ? 'Safety factor'
         : field.value === 'deformation'
           ? 'Deformation (mm)'
-          : result.value?.fields?.permanentDisplacement
+          : result.value?.fields?.permanentDisplacement || !p.plasticUnload
             ? 'Plastic deformation (%)'
             : 'Plastic deformation (%), permanent shape not available',
 )
