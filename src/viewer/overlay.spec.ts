@@ -30,13 +30,9 @@ function look(yaw: number, pitch: number) {
   }
 }
 
-it('puts each dimension on an outline edge with an outward offset', () => {
-  const front = look(-90, 30)
-  expect(front.choose(0)).toMatchObject({ edge: 3, along: 1 })
-  expect(front.choose(2)).toMatchObject({ edge: 1, along: 0 })
-
-  const below = look(-90, -30)
-  expect(below.choose(0)).toMatchObject({ edge: 1, along: 1 })
+it('puts each dimension on the nearest outline edge with an outward offset', () => {
+  expect(look(-90, 30).choose(0)).toMatchObject({ edge: 0, along: 1 })
+  expect(look(-90, -30).choose(0)).toMatchObject({ edge: 2, along: 1 })
 
   const back = look(135, 30)
   expect(back.choose(2)).toMatchObject({ edge: 0, along: 0 })
@@ -44,7 +40,16 @@ it('puts each dimension on an outline edge with an outward offset', () => {
   expect(arrow0).toEqual([-10, 0, 0])
 })
 
-it('keeps the previous choice near a switch angle', () => {
+it('keeps the previous edge while it is nearly as near', () => {
+  const previous = look(-61, 30).choose(0)
+  expect(previous).toMatchObject({ edge: 0 })
+  expect(look(-58, 30).choose(0)).toMatchObject({ edge: 3 })
+
+  expect(look(-58, 30).choose(0, previous)).toMatchObject({ edge: 0 })
+  expect(look(-50, 30).choose(0, previous)).toMatchObject({ edge: 3 })
+})
+
+it('keeps the previous offset axis on the same edge near a switch angle', () => {
   const previous = look(-33, 30).choose(2)
   expect(previous).toMatchObject({ edge: 3, along: 0 })
   expect(look(-27, 30).choose(2)).toMatchObject({ edge: 3, along: 1 })

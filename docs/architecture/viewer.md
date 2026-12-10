@@ -43,6 +43,8 @@ A displacement item has purple arrows with one head, at true scale. Each arrow s
 
 The displacement arrows, the squares and the ghost lines draw two times. The first pass has the inverted depth test (`GREATER`) and a low alpha, so the parts inside or behind the part show faded. The second pass has the usual depth test and the full color.
 
+`arrow.frag.glsl` draws all arrows and symbol lines (force arrows, displacement arrows, squares, ghost lines, support glyphs and box dimensions) from a signed distance to the shaft and the head in pixels. The coverage goes from 1 to 0 over about 1 device pixel, like the part edges. The color is premultiplied, and blending is on for all arrow draws. The quad is 1 px larger than the shape on each side, so it does not cut the soft border.
+
 The displacement arrows and the force arrows do not change with the zoom. Only the support glyphs need the build after a zoom.
 
 The ghost shows the target of each displacement item, moved by the set displacement at true scale. It has no magnification. A face has a light transparent purple fill and a purple line on its boundary. An edge has a purple line. A vertex or a picked point has a small purple dot. The fill has a polygon offset to the camera and the lines have the depth offset of the arrows, so a small displacement does not cause z-fighting. The parts of the ghost that the part hides show faintly. The ghost shows only when the supports and the loads show, in the Supports and loads step and in the Solve step.
@@ -71,11 +73,12 @@ The plate preview shows the part on a print plate. `plateSize` and `placeOnPlate
 
 The Part step shows one dimension for each axis of the bounding box. The thumbnail and the other steps do not show them.
 
-- `chooseDimension` uses one of the 4 box edges parallel to the axis. The edge must be on the outline of the projected box, so the dimension is not over the part. The offset goes outward along one of the two other axes. The choice is the edge and the axis with the largest screen distance from the box for each world unit (`gain`). The previous choice stays while its edge is on the outline within 3° and its gain is at least 80 % of the best gain.
+- `chooseDimension` uses one of the 4 box edges parallel to the axis. The edge must be on the outline of the projected box, so the dimension is not over the part. Of these edges, it uses the edge with its middle nearest to the eye. The previous edge stays while it is on the outline within 3° and its distance is not more than the nearest distance plus 1 % of the box diagonal.
+- The offset goes outward from the edge along one of the two other axes. The choice is the axis with the largest screen distance from the box for each world unit (`gain`). On the same edge, the previous axis stays while its gain is at least 80 % of the best gain.
 - `dimensionPoints` gives the edge ends, the arrow ends and the extension line ends. The gap is 28 px on screen (`DIMENSION_GAP / gain`). The extension lines go 30 % of the gap past the arrow.
-- `render.ts` draws a double-headed arrow with the force arrow program and two thinner extension lines, in dark grey, with no depth test. The arrows have a constant size on screen.
+- `render.ts` draws a double-headed arrow with the force arrow program (`uDouble` mirrors the arrow at its middle) and two thinner extension lines, in dark grey, with no depth test. The arrows have a constant size on screen.
 - `dimensionFade` fades a dimension out when its axis is less than 20° from the view direction. At 10° the dimension is hidden.
-- When the choice changes, the dimension slides to the new position in 250 ms. With `prefers-reduced-motion`, it jumps.
+- When the edge changes, the arrow, the extension lines and the label fade out at the old edge in 150 ms, then fade in at the new edge in 150 ms. When only the offset axis changes, the dimension slides to the new position in 250 ms. With `prefers-reduced-motion`, the dimension changes at once.
 - `dimensionLabel` puts the length label 12 px from the arrow middle, on the side away from the box edge.
 
 ## Camera

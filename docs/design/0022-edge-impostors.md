@@ -497,3 +497,5 @@ Plan:
 4. Test the buffer data, the two pass states and the restored state. Compare before and after screenshots with a part in front of a size line. Compare the line widths and colors.
 
 The Part step now shows dimension arrows in place of these size lines. Refer to [box dimensions](../architecture/viewer.md#box-dimensions).
+
+The arrow fragment shader also has a soft border of about 1 device pixel with premultiplied color, from a signed distance to the arrow shape. Refer to [the viewer architecture](../architecture/viewer.md).

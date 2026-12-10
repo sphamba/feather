@@ -32,6 +32,7 @@ export const DIMENSION_GAP = 28
 const EXTENSION_OVERSHOOT = 0.3
 const KEEP_GAIN = 0.8
 const KEEP_ANGLE = Math.sin((3 * Math.PI) / 180)
+const KEEP_DEPTH = 0.01
 
 function edgeEnds([lo, hi]: Box, axis: number, edge: number) {
   return [lo, hi].map((end) =>
@@ -49,7 +50,7 @@ function offsetDirection(axis: number, { edge, along }: Pick<DimensionChoice, 'e
   return direction
 }
 
-/** The edge of the box outline and the outward offset axis with the largest screen gain. The previous choice stays while it is near the best one. */
+/** The outline edge nearest to the eye and its outward offset axis with the largest screen gain. The previous edge stays while it is on the outline and nearly as near, and the previous offset axis stays while its gain is near the best one. */
 export function chooseDimension(
   box: Box,
   axis: number,
@@ -68,29 +69,41 @@ export function chooseDimension(
         return Math.abs(away) <= tolerance ? 0 : Math.sign(away)
       })
       .reduce((a, b) => a * b) <= 0
+  const middle = (edge: number) => {
+    const [from, to] = edgeEnds(box, axis, edge)
+    return from!.map((value, index) => (value + to![index]!) / 2)
+  }
+  const distance = (edge: number) =>
+    Math.hypot(...middle(edge).map((value, index) => value - eye[index]!))
   const gain = (choice: Pick<DimensionChoice, 'edge' | 'along'>): DimensionChoice => {
-    const ends = edgeEnds(box, axis, choice.edge)
-    const [from, to] = ends.map(project)
+    const [from, to] = edgeEnds(box, axis, choice.edge).map(project)
     const step = 1e-3 * size
     const direction = offsetDirection(axis, choice)
-    const middle = ends[0]!.map((value, index) => (value + ends[1]![index]!) / 2)
-    const [m, n] = [middle, middle.map((value, index) => value + direction[index]! * step)].map(
+    const center = middle(choice.edge)
+    const [m, n] = [center, center.map((value, index) => value + direction[index]! * step)].map(
       project,
     )
     const [tx, ty] = [to!.x - from!.x, to!.y - from!.y]
     const cross = Math.abs(tx * (n!.y - m!.y) - ty * (n!.x - m!.x))
     return { ...choice, gain: cross / (Math.hypot(tx, ty) || 1) / step }
   }
-  const all = [0, 1, 2, 3].flatMap((edge) => ([0, 1] as const).map((along) => ({ edge, along })))
-  const candidates = all.filter(({ edge }) => outline(edge, 0))
-  const best = (candidates.length ? candidates : all)
-    .map(gain)
-    .reduce((a, b) => (b.gain > a.gain ? b : a))
-  if (previous && outline(previous.edge, KEEP_ANGLE * range)) {
+  const outlineEdges = [0, 1, 2, 3].filter((edge) => outline(edge, 0))
+  const nearest = (outlineEdges.length ? outlineEdges : [0, 1, 2, 3]).reduce((a, b) =>
+    distance(b) < distance(a) ? b : a,
+  )
+  const edge =
+    previous &&
+    outline(previous.edge, KEEP_ANGLE * range) &&
+    distance(previous.edge) <= distance(nearest) + KEEP_DEPTH * size
+      ? previous.edge
+      : nearest
+  const best = ([0, 1] as const).map((along) => gain({ edge, along }))
+  const choice = best[1]!.gain > best[0]!.gain ? best[1]! : best[0]!
+  if (previous?.edge === edge) {
     const kept = gain(previous)
-    if (kept.gain >= KEEP_GAIN * best.gain) return kept
+    if (kept.gain >= KEEP_GAIN * choice.gain) return kept
   }
-  return best
+  return choice
 }
 
 /** The 6 points of a dimension: the 2 box edge ends, the 2 arrow ends and the 2 extension line ends. */
