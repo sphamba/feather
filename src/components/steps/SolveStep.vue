@@ -100,6 +100,35 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
         ? enabled(mode)
         : p[mode]
 }
+
+const physicsSummary = computed(
+  () =>
+    [
+      p.arcLength && 'Snap-through',
+      p.largeStrain && 'Large strain',
+      p.largeRotation && !p.arcLength && !p.largeStrain && 'Large rotations',
+      p.plasticity && (p.plasticUnload ? 'Plasticity with permanent deformation' : 'Plasticity'),
+    ]
+      .filter(Boolean)
+      .join(', ') || 'Linear',
+)
+const checksSummary = computed(
+  () =>
+    modeOptions
+      .filter(([mode]) => enabled(mode))
+      .map(([, label, , key]) => `${label} (${plural(p[key], 'mode')})`)
+      .join(', ') || 'None',
+)
+const computeWarning = computed(() => !!p.solve.gpu?.fallback)
+const computeSummary = computed(() =>
+  [
+    isolated && plural(cores.value, 'core'),
+    p.gpu.error ? 'GPU not available' : gpuOn.value ? 'GPU on' : 'GPU off',
+    p.solve.gpu?.fallback && 'GPU warning',
+  ]
+    .filter(Boolean)
+    .join(', '),
+)
 </script>
 
 <template>
@@ -147,177 +176,190 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
       <li v-for="warning in p.meshWarnings" :key="warning">{{ warning }}</li>
     </ul>
   </div>
-  <div class="field">
-    <label class="toggle">
-      <input
-        :checked="p.largeRotation || p.largeStrain || p.arcLength"
-        :disabled="p.largeStrain || p.arcLength"
-        type="checkbox"
-        role="switch"
-        @click="toggleSolveMode($event, 'largeRotation', !p.largeRotation)"
-      />
-      Large rotations
-    </label>
-    <p v-if="p.largeStrain" class="help">Large strain includes large rotations.</p>
-    <p v-else-if="p.arcLength" class="help">The snap-through path includes large rotations.</p>
-    <p v-else class="help">
-      Useful for compliant mechanisms and thin flexures that bend a lot. The strain must stay small.
-      The solve takes about 10 times longer.
-    </p>
-  </div>
-  <div class="field">
-    <label class="toggle">
-      <input
-        :checked="p.arcLength"
-        type="checkbox"
-        role="switch"
-        @click="toggleSolveMode($event, 'arcLength', !p.arcLength)"
-      />
-      Follow snap-through (arc-length)
-    </label>
-    <p class="help">
-      Useful for arches, domes and snap-fit features that snap through. The load can go down and up
-      again along the path. The solve stops at the full load or after 200 steps.
-    </p>
-  </div>
-  <div class="field">
-    <label class="toggle">
-      <input
-        :checked="p.largeStrain"
-        type="checkbox"
-        role="switch"
-        @click="toggleSolveMode($event, 'largeStrain', !p.largeStrain)"
-      />
-      Large strain
-    </label>
-    <p class="help">
-      Useful for rubber-like materials that stretch more than 3 %. The solve takes about 10 times
-      longer.
-    </p>
-  </div>
-  <div class="field">
-    <label class="toggle">
-      <input
-        :checked="p.plasticity"
-        type="checkbox"
-        role="switch"
-        @click="toggleSolveMode($event, 'plasticity', !p.plasticity)"
-      />
-      Plasticity
-    </label>
-    <p class="help">
-      Useful for materials that yield and keep a permanent strain. The solve takes about 10 times
-      longer.
-    </p>
-    <template v-if="p.plasticity">
+  <details class="group">
+    <summary><b>Physics</b><span>{{ physicsSummary }}</span></summary>
+    <div class="field">
       <label class="toggle">
-        <input v-model="p.plasticUnload" type="checkbox" role="switch" />
-        Permanent deformation
+        <input
+          :checked="p.largeRotation || p.largeStrain || p.arcLength"
+          :disabled="p.largeStrain || p.arcLength"
+          type="checkbox"
+          role="switch"
+          @click="toggleSolveMode($event, 'largeRotation', !p.largeRotation)"
+        />
+        Large rotations
+      </label>
+      <p v-if="p.largeStrain" class="help">Large strain includes large rotations.</p>
+      <p v-else-if="p.arcLength" class="help">The snap-through path includes large rotations.</p>
+      <p v-else class="help">
+        Useful for compliant mechanisms and thin flexures that bend a lot. The strain must stay
+        small. The solve takes about 10 times longer.
+      </p>
+    </div>
+    <div class="field">
+      <label class="toggle">
+        <input
+          :checked="p.arcLength"
+          type="checkbox"
+          role="switch"
+          @click="toggleSolveMode($event, 'arcLength', !p.arcLength)"
+        />
+        Follow snap-through (arc-length)
       </label>
       <p class="help">
-        Unloads the part after the full load to find the permanent shape. When this is off, the
-        solve stops at the full load.
+        Useful for arches, domes and snap-fit features that snap through. The load can go down and
+        up again along the path. The solve stops at the full load or after 200 steps.
       </p>
-    </template>
-  </div>
-  <div v-for="[mode, label, help, key] in modeOptions" :key="mode" class="field">
-    <label class="toggle">
-      <input
-        :checked="enabled(mode)"
-        type="checkbox"
-        role="switch"
-        @click="toggleSolveMode($event, mode, !enabled(mode))"
-      />
-      {{ label }}
-    </label>
-    <p class="help">{{ help }}</p>
-    <div v-if="enabled(mode)" class="row">
-      <label :for="key">Modes</label>
-      <input
-        :id="key"
-        :value="p[key]"
-        type="number"
-        min="1"
-        max="10"
-        step="1"
-        @change="changeModes($event, key)"
-      />
     </div>
-  </div>
-  <div v-if="isolated" class="field" :aria-busy="detecting">
-    <label class="label" for="cores">Cores</label>
-    <div class="row">
-      <input
-        id="cores"
-        :value="cores"
-        type="number"
-        min="1"
-        :max="maxCores"
-        step="1"
-        :disabled="coresBusy"
-        @change="changeCores"
-      />
-      <button class="btn ghost" :disabled="coresBusy" @click="detect">
-        {{ detecting ? 'Detecting…' : 'Detect' }}
-      </button>
-    </div>
-    <p class="help">
-      The number of threads for the mesh and the solve on this device. Detect measures the memory
-      speed and selects the smallest number that gives the full speed. This takes a few seconds.
-    </p>
-    <p v-if="detectError" class="error" role="alert">{{ detectError }}</p>
-  </div>
-  <div class="field" :aria-busy="gpuStarting">
-    <label class="toggle">
-      <input
-        :checked="gpuOn"
-        type="checkbox"
-        :disabled="!!p.gpu.error || gpuStarting || p.solve.running"
-        aria-describedby="gpu-help"
-        @change="toggleGpu"
-      />
-      Use the GPU
-    </label>
-    <p id="gpu-help" class="help" aria-live="polite">
-      {{ gpuStarting ? 'Starting the GPU…' : gpuHelp }}
-    </p>
-    <template v-if="p.solve.gpu">
+    <div class="field">
+      <label class="toggle">
+        <input
+          :checked="p.largeStrain"
+          type="checkbox"
+          role="switch"
+          @click="toggleSolveMode($event, 'largeStrain', !p.largeStrain)"
+        />
+        Large strain
+      </label>
       <p class="help">
-        <span role="status"
-          >Last solve: element tangent {{ tangents[p.solve.gpu.tangent] }}, linear solve
-          {{ solvers[p.solve.gpu.solver] }}.</span
-        ><InfoTip :text="PRECISION" />
+        Useful for rubber-like materials that stretch more than 3 %. The solve takes about 10 times
+        longer.
       </p>
-      <ul v-if="p.solve.gpu.fallback" class="warnings" aria-label="GPU warnings">
-        <li>{{ p.solve.gpu.fallback }}</li>
-      </ul>
-    </template>
-    <details class="fold">
-      <summary>Advanced</summary>
-      <div class="overrides">
-        <span
-          ><label for="gpu-tangent">Element tangent</label
-          ><InfoTip
-            text="The stiffness of each element at the current shape. The GPU can calculate it."
-        /></span>
-        <select id="gpu-tangent" v-model="p.gpu.tangent" :disabled="!gpuOn || p.solve.running">
-          <option v-for="(text, value) in tangents" :key="value" :value="value">{{ text }}</option>
-        </select>
-        <span
-          ><label for="gpu-solver">Linear solve</label
-          ><InfoTip
-            text="Calculates the displacement of all the nodes from the stiffness and the loads."
-        /></span>
-        <select id="gpu-solver" v-model="p.gpu.solver" :disabled="!gpuOn || p.solve.running">
-          <option v-for="(text, value) in solvers" :key="value" :value="value">{{ text }}</option>
-        </select>
+    </div>
+    <div class="field">
+      <label class="toggle">
+        <input
+          :checked="p.plasticity"
+          type="checkbox"
+          role="switch"
+          @click="toggleSolveMode($event, 'plasticity', !p.plasticity)"
+        />
+        Plasticity
+      </label>
+      <p class="help">
+        Useful for materials that yield and keep a permanent strain. The solve takes about 10 times
+        longer.
+      </p>
+      <template v-if="p.plasticity">
+        <label class="toggle">
+          <input v-model="p.plasticUnload" type="checkbox" role="switch" />
+          Permanent deformation
+        </label>
+        <p class="help">
+          Unloads the part after the full load to find the permanent shape. When this is off, the
+          solve stops at the full load.
+        </p>
+      </template>
+    </div>
+  </details>
+  <details class="group">
+    <summary><b>Extra checks</b><span>{{ checksSummary }}</span></summary>
+    <div v-for="[mode, label, help, key] in modeOptions" :key="mode" class="field">
+      <label class="toggle">
+        <input
+          :checked="enabled(mode)"
+          type="checkbox"
+          role="switch"
+          @click="toggleSolveMode($event, mode, !enabled(mode))"
+        />
+        {{ label }}
+      </label>
+      <p class="help">{{ help }}</p>
+      <div v-if="enabled(mode)" class="row">
+        <label :for="key">Modes</label>
+        <input
+          :id="key"
+          :value="p[key]"
+          type="number"
+          min="1"
+          max="10"
+          step="1"
+          @change="changeModes($event, key)"
+        />
+      </div>
+    </div>
+  </details>
+  <details class="group">
+    <summary>
+      <b>Compute</b><span :class="{ warn: computeWarning }">{{ computeSummary }}</span>
+    </summary>
+    <div v-if="isolated" class="field" :aria-busy="detecting">
+      <label class="label" for="cores">Cores</label>
+      <div class="row">
+        <input
+          id="cores"
+          :value="cores"
+          type="number"
+          min="1"
+          :max="maxCores"
+          step="1"
+          :disabled="coresBusy"
+          @change="changeCores"
+        />
+        <button class="btn ghost" :disabled="coresBusy" @click="detect">
+          {{ detecting ? 'Detecting…' : 'Detect' }}
+        </button>
       </div>
       <p class="help">
-        Auto uses the size and the physics of the case. f32 is single precision. Mixed keeps the
-        material tangent or the outer solver iterations in double precision.
+        The number of threads for the mesh and the solve on this device. Detect measures the memory
+        speed and selects the smallest number that gives the full speed. This takes a few seconds.
       </p>
-    </details>
-  </div>
+      <p v-if="detectError" class="error" role="alert">{{ detectError }}</p>
+    </div>
+    <div class="field" :aria-busy="gpuStarting">
+      <label class="toggle">
+        <input
+          :checked="gpuOn"
+          type="checkbox"
+          :disabled="!!p.gpu.error || gpuStarting || p.solve.running"
+          aria-describedby="gpu-help"
+          @change="toggleGpu"
+        />
+        Use the GPU
+      </label>
+      <p id="gpu-help" class="help" aria-live="polite">
+        {{ gpuStarting ? 'Starting the GPU…' : gpuHelp }}
+      </p>
+      <template v-if="p.solve.gpu">
+        <p class="help">
+          <span role="status"
+            >Last solve: element tangent {{ tangents[p.solve.gpu.tangent] }}, linear solve
+            {{ solvers[p.solve.gpu.solver] }}.</span
+          ><InfoTip :text="PRECISION" />
+        </p>
+        <ul v-if="p.solve.gpu.fallback" class="warnings" aria-label="GPU warnings">
+          <li>{{ p.solve.gpu.fallback }}</li>
+        </ul>
+      </template>
+      <details class="fold">
+        <summary>Advanced</summary>
+        <div class="overrides">
+          <span
+            ><label for="gpu-tangent">Element tangent</label
+            ><InfoTip
+              text="The stiffness of each element at the current shape. The GPU can calculate it."
+          /></span>
+          <select id="gpu-tangent" v-model="p.gpu.tangent" :disabled="!gpuOn || p.solve.running">
+            <option v-for="(text, value) in tangents" :key="value" :value="value">
+              {{ text }}
+            </option>
+          </select>
+          <span
+            ><label for="gpu-solver">Linear solve</label
+            ><InfoTip
+              text="Calculates the displacement of all the nodes from the stiffness and the loads."
+          /></span>
+          <select id="gpu-solver" v-model="p.gpu.solver" :disabled="!gpuOn || p.solve.running">
+            <option v-for="(text, value) in solvers" :key="value" :value="value">{{ text }}</option>
+          </select>
+        </div>
+        <p class="help">
+          Auto uses the size and the physics of the case. f32 is single precision. Mixed keeps the
+          material tangent or the outer solver iterations in double precision.
+        </p>
+      </details>
+    </div>
+  </details>
   <div class="field">
     <p v-if="p.solve.error" class="error" role="alert">{{ p.solve.error }}</p>
     <p v-if="p.bucklingCheck.error" class="error" role="alert">{{ p.bucklingCheck.error }}</p>
@@ -326,6 +368,46 @@ async function toggleSolveMode(event: MouseEvent, mode: SolveMode, value: boolea
 </template>
 
 <style scoped>
+.group {
+  border-top: 1px solid var(--soft);
+}
+.group > summary {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  column-gap: 8px;
+  padding: 14px 0;
+  cursor: pointer;
+}
+.group > summary::-webkit-details-marker {
+  display: none;
+}
+.group > summary::before {
+  content: '›';
+  grid-row: span 2;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 20px;
+  text-align: center;
+  transition: rotate 0.15s;
+}
+.group[open] > summary::before {
+  rotate: 90deg;
+}
+.group > summary b {
+  font-size: 15px;
+}
+.group > summary span {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 13px;
+}
+.group > summary .warn {
+  color: var(--fail);
+}
+.group > .field:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
 .toggle {
   display: flex;
   align-items: center;

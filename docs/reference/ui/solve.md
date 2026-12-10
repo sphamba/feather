@@ -2,6 +2,16 @@
 
 Component: `src/components/steps/SolveStep.vue`. The step makes the volume mesh, sets the solve options and runs the simulation. Refer to [mesher](../../architecture/mesher.md) and [solver](../../architecture/solver.md).
 
+The volume mesh controls are at the top. The solve options are in three sections under them. Each section is a `<details>` element and is closed when the step opens. Its summary line shows the current settings:
+
+| Section      | Controls                                                       | Summary line                                                                                                                                                         |
+| ------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Physics      | Large rotations, Follow snap-through, Large strain, Plasticity | The switches that are on, for example "Snap-through, Plasticity with permanent deformation". "Linear" when all are off.                                              |
+| Extra checks | Buckling, Modal                                                | The checks that are on with their mode count, for example "Buckling (3 modes)". "None" when both are off.                                                            |
+| Compute      | Cores, Use the GPU, Advanced                                   | The core count (only on a cross-origin isolated page) and "GPU on", "GPU off" or "GPU not available". After a GPU solve with a fallback, "GPU warning" shows in red. |
+
+The errors of the mesh, the solve, the buckling check and the vibration check show outside the sections.
+
 | Control                          | Rule                                                                                                                                                                                                                                                                                                                                                                                                               |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Fine mesh on curved surfaces     | Adds nodes on small fillets and curves.                                                                                                                                                                                                                                                                                                                                                                            |

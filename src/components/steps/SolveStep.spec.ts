@@ -170,6 +170,51 @@ it('includes large rotations in the snap-through path and disables the rotation 
   )
 })
 
+const sections = (host: HTMLElement) =>
+  [...host.querySelectorAll<HTMLDetailsElement>('details.group')].map((details) => ({
+    open: details.open,
+    title: details.querySelector('summary b')!.textContent,
+    summary: details.querySelector('summary span')!.textContent,
+    warn: details.querySelector('summary .warn') !== null,
+  }))
+
+it('puts the options in closed sections with a one-line summary', async () => {
+  const { p, host } = mountSolveStep()
+  expect(sections(host)).toEqual([
+    { open: false, title: 'Physics', summary: 'Linear', warn: false },
+    { open: false, title: 'Extra checks', summary: 'None', warn: false },
+    { open: false, title: 'Compute', summary: 'GPU not available', warn: false },
+  ])
+
+  p.arcLength = true
+  p.plasticity = true
+  p.bucklingEnabled = true
+  p.modalEnabled = true
+  p.modalModes = 1
+  await nextTick()
+  expect(sections(host).map(({ summary }) => summary)).toEqual([
+    'Snap-through, Plasticity with permanent deformation',
+    'Buckling (3 modes), Modal (1 mode)',
+    'GPU not available',
+  ])
+
+  p.arcLength = false
+  p.largeRotation = true
+  p.plasticUnload = false
+  await nextTick()
+  expect(sections(host)[0]!.summary).toBe('Large rotations, Plasticity')
+})
+
+it('flags a GPU fallback in the Compute summary', async () => {
+  vi.stubGlobal('navigator', { ...navigator, gpu: {} })
+  const { p, host } = mountSolveStep()
+  expect(sections(host)[2]).toMatchObject({ summary: 'GPU off', warn: false })
+
+  p.solve.gpu = { tangent: 'cpu', solver: 'cpu', fallback: 'The GPU failed.' }
+  await nextTick()
+  expect(sections(host)[2]).toMatchObject({ summary: 'GPU off, GPU warning', warn: true })
+})
+
 it('leaves the fine mesh on curved surfaces off by default', async () => {
   const { p, host } = mountSolveStep()
   const box = [...host.querySelectorAll('label')]
@@ -303,11 +348,12 @@ it('keeps the advanced overrides closed by default and stores them', async () =>
   vi.stubGlobal('navigator', { ...navigator, gpu: {} })
   localStorage.setItem('feather-gpu', JSON.stringify({ enabled: true, tangent: 'auto' }))
   const { p, host } = mountSolveStep()
-  const details = host.querySelector('details')!
+  const details = [...host.querySelectorAll('details')].find(
+    (element) => element.querySelector('summary')!.textContent === 'Advanced',
+  )!
   const tangent = host.querySelector<HTMLSelectElement>('#gpu-tangent')!
 
   expect(details.open).toBe(false)
-  expect(details.querySelector('summary')!.textContent).toBe('Advanced')
   expect(tangent.disabled).toBe(false)
   expect([...tangent.options].map((option) => option.text)).toEqual([
     'Auto',
