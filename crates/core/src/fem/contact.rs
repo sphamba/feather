@@ -739,11 +739,13 @@ pub async fn solve_mixed(
                         &projectors,
                         &couplings,
                         &displacement,
-                        if contact || !supports.displacements.is_empty() {
-                            1e-8
-                        } else {
-                            1e-4
-                        },
+                        supports.linear_tolerance.unwrap_or(
+                            if contact || !supports.displacements.is_empty() {
+                                1e-8
+                            } else {
+                                1e-4
+                            },
+                        ),
                         &mut preconditioner,
                         &mut |iteration, residual, p| {
                             let p = if contact {

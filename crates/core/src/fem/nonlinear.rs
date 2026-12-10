@@ -2571,8 +2571,12 @@ impl NonlinearSolver<'_, '_> {
             } else {
                 external_norm
             };
-            let newton_tolerance =
-                if self.problem.plasticity { 1e-5 } else { 1e-6 } * tolerance_norm;
+            let newton_tolerance = self
+                .problem
+                .supports
+                .newton_tolerance
+                .unwrap_or(if self.problem.plasticity { 1e-5 } else { 1e-6 })
+                * tolerance_norm;
             if residual_norm <= newton_tolerance
                 && correction_norm <= self.problem.displacement_tolerance
             {

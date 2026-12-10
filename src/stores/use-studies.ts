@@ -76,6 +76,7 @@ export function useStudies(
     walls,
     lineWidth,
     followCurvature,
+    meshSize,
     supports,
     loads,
     points,
@@ -102,6 +103,8 @@ export function useStudies(
     arcLength,
     plasticity,
     plasticUnload,
+    linearTolerance,
+    newtonTolerance,
     bucklingEnabled,
     modalEnabled,
     bucklingModes,
@@ -246,6 +249,7 @@ export function useStudies(
     walls.value = json.print.walls
     lineWidth.value = json.print.lineWidth
     followCurvature.value = json.print.followCurvature
+    meshSize.value = json.print.meshSize ?? null
     points.value = json.points
     supports.value = json.supports
     loads.value = json.loads
@@ -255,6 +259,8 @@ export function useStudies(
     plasticity.value = json.solve.plasticity
     arcLength.value = json.solve.arcLength ?? false
     plasticUnload.value = json.solve.plasticUnload ?? true
+    linearTolerance.value = json.solve.linearTolerance ?? null
+    newtonTolerance.value = json.solve.newtonTolerance ?? null
     bucklingEnabled.value = json.solve.buckling
     modalEnabled.value = json.solve.modal ?? false
     bucklingModes.value = json.solve.bucklingModes ?? 3
@@ -307,6 +313,7 @@ export function useStudies(
         walls: walls.value,
         lineWidth: lineWidth.value,
         followCurvature: followCurvature.value,
+        ...(meshSize.value !== null && { meshSize: meshSize.value }),
       },
       points: points.value,
       supports: supports.value,
@@ -318,6 +325,8 @@ export function useStudies(
         plasticity: plasticity.value,
         ...(arcLength.value && { arcLength: true }),
         ...(!plasticUnload.value && { plasticUnload: false }),
+        ...(linearTolerance.value !== null && { linearTolerance: linearTolerance.value }),
+        ...(newtonTolerance.value !== null && { newtonTolerance: newtonTolerance.value }),
         buckling: bucklingEnabled.value,
         modal: modalEnabled.value,
         bucklingModes: bucklingModes.value,
@@ -553,6 +562,7 @@ export function useStudies(
       walls,
       lineWidth,
       followCurvature,
+      meshSize,
       points,
       supports,
       loads,
@@ -562,6 +572,8 @@ export function useStudies(
       arcLength,
       plasticity,
       plasticUnload,
+      linearTolerance,
+      newtonTolerance,
       bucklingEnabled,
       modalEnabled,
       bucklingModes,

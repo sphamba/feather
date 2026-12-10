@@ -4,7 +4,7 @@ import { coreCount, setCores } from '@/core'
 import { detectCores } from '@/cores'
 import { gpuText } from '@/gpu'
 import { vFold } from '@/storage'
-import { plural, useProjectStore } from '@/stores/project'
+import { plural, UNITS, useProjectStore } from '@/stores/project'
 import InfoTip from '../InfoTip.vue'
 
 const p = useProjectStore()
@@ -120,6 +120,44 @@ const checksSummary = computed(
       .map(([, label, , key]) => `${label} (${plural(p[key], 'mode')})`)
       .join(', ') || 'None',
 )
+type Override = 'meshSize' | 'linearTolerance' | 'newtonTolerance'
+const short = (value: number) => String(Number(value.toPrecision(3)))
+const meshDefault = computed(() => (p.part?.mesh.defaultMeshSize ?? 0) * UNITS[p.unit])
+const tolerances = computed(() => {
+  const contact =
+    p.supports.some((item) => item.kind === 'lift' || item.kind === 'contact') ||
+    p.loads.some((item) => item.kind === 'displacement')
+  const linear = contact ? 1e-8 : 1e-4
+  const newton = p.plasticity ? 1e-5 : 1e-6
+  return [
+    {
+      key: 'linearTolerance',
+      label: 'Linear solve tolerance',
+      value: linear,
+      help: `The relative residual at the end of the linear solve. Default now: ${linear.toExponential()}. The default is 1e-4, and 1e-8 with Resting (can lift), Contact or a set displacement.`,
+    },
+    {
+      key: 'newtonTolerance',
+      label: 'Newton tolerance',
+      value: newton,
+      help: `The relative residual of the load at the end of each load step. Default now: ${newton.toExponential()}. The default is 1e-6, and 1e-5 with Plasticity. Applies only with Large rotations, Large strain or Plasticity.`,
+    },
+  ] as const
+})
+
+function changeOverride(key: Override, event: Event) {
+  const input = event.target as HTMLInputElement
+  if (!Number.isFinite(input.valueAsNumber) || !input.reportValidity()) {
+    input.value = String(p[key])
+    return
+  }
+  p[key] = input.valueAsNumber
+}
+
+function useDefault(key: Override, event: Event, value: number) {
+  p[key] = (event.target as HTMLInputElement).checked ? null : value
+}
+
 const computeWarning = computed(() => !!p.solve.gpu?.fallback)
 const computeSummary = computed(() =>
   [
@@ -141,6 +179,37 @@ const computeSummary = computed(() =>
       Fine mesh on curved surfaces
     </label>
     <p class="help">Adds nodes on small fillets and curves.</p>
+    <details v-fold="'mesh-advanced'" class="fold">
+      <summary>Advanced</summary>
+      <div class="overrides">
+        <label for="mesh-size">Mesh size (mm)</label>
+        <span class="row">
+          <input
+            id="mesh-size"
+            :value="p.meshSize ?? short(meshDefault)"
+            type="number"
+            :min="(4 * meshDefault) / 1000"
+            :max="4 * meshDefault"
+            step="any"
+            :disabled="p.meshing || p.meshSize === null"
+            @change="changeOverride('meshSize', $event)"
+          />
+          <label class="mesh-lines">
+            <input
+              :checked="p.meshSize === null"
+              type="checkbox"
+              :disabled="p.meshing"
+              @change="useDefault('meshSize', $event, Number(short(meshDefault)))"
+            />
+            Use default
+          </label>
+        </span>
+      </div>
+      <p class="help">
+        Default: {{ short(meshDefault) }} mm (bounding box diagonal / 4). Allowed:
+        {{ short((4 * meshDefault) / 1000) }} to {{ short(4 * meshDefault) }} mm.
+      </p>
+    </details>
     <button
       class="btn ghost mesh"
       :disabled="!p.part || p.meshing || p.solve.running"
@@ -358,6 +427,33 @@ const computeSummary = computed(() =>
           Auto uses the size and the physics of the case. f32 is single precision. Mixed keeps the
           material tangent or the outer solver iterations in double precision.
         </p>
+        <div class="overrides">
+          <template v-for="tolerance in tolerances" :key="tolerance.key">
+            <label :for="tolerance.key">{{ tolerance.label }}</label>
+            <span class="row">
+              <input
+                :id="tolerance.key"
+                :value="p[tolerance.key] ?? tolerance.value.toExponential()"
+                type="number"
+                min="1e-12"
+                max="1e-2"
+                step="any"
+                :disabled="p.solve.running || p[tolerance.key] === null"
+                @change="changeOverride(tolerance.key, $event)"
+              />
+              <label class="mesh-lines">
+                <input
+                  :checked="p[tolerance.key] === null"
+                  type="checkbox"
+                  :disabled="p.solve.running"
+                  @change="useDefault(tolerance.key, $event, tolerance.value)"
+                />
+                Use default
+              </label>
+            </span>
+            <p class="help wide">{{ tolerance.help }} Allowed: 1e-12 to 1e-2.</p>
+          </template>
+        </div>
       </details>
     </div>
   </details>
@@ -390,6 +486,10 @@ const computeSummary = computed(() =>
   gap: 8px 10px;
   padding-top: 10px;
   font-size: 14px;
+}
+.overrides .wide {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 .mesh-lines {
   display: flex;

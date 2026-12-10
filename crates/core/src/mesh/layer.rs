@@ -1040,7 +1040,7 @@ pub fn layered_mesh(
     let h_global = if params.h_global > 0.0 {
         params.h_global
     } else {
-        extent.iter().map(|value| value * value).sum::<f64>().sqrt() / 4.0
+        super::default_size(&geometry.mesh.vertices)
     };
     let surface_started = crate::par::now();
     let mut size = SizeField::new(

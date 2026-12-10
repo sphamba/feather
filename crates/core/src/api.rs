@@ -991,6 +991,8 @@ pub struct Part {
     repairs: Vec<String>,
     /// `mesh::Params::h_global`.
     mesh_size: f64,
+    /// `Supports::linear_tolerance` and `Supports::newton_tolerance` of the next solves.
+    solve_tolerances: [Option<f64>; 2],
 }
 
 #[wasm_bindgen]
@@ -1626,6 +1628,7 @@ impl Part {
             warnings: Vec::new(),
             repairs: Vec::new(),
             mesh_size: 0.0,
+            solve_tolerances: [None; 2],
         }
     }
 }
@@ -1656,6 +1659,12 @@ impl Part {
         crate::geometry::simplify::face_sizes(&self.geometry)
     }
 
+    /// The global element size of a mesh with no set size.
+    #[wasm_bindgen(getter, js_name = defaultMeshSize)]
+    pub fn default_mesh_size(&self) -> f64 {
+        mesh::default_size(&self.geometry.mesh.vertices)
+    }
+
     /// Sets the global element size of the next meshes. 0 gives the default size.
     #[wasm_bindgen(js_name = setMeshSize)]
     pub fn set_mesh_size(&mut self, size: f64) -> Result<(), JsError> {
@@ -1663,6 +1672,22 @@ impl Part {
             return Err(JsError::new("The mesh size must not be negative."));
         }
         self.mesh_size = size;
+        Ok(())
+    }
+
+    /// Sets the stop criteria of the next static solves: the relative residual of the linear solve
+    /// and of the load at each Newton step. 0 gives the default criterion.
+    #[wasm_bindgen(js_name = setSolveTolerances)]
+    pub fn set_solve_tolerances(&mut self, linear: f64, newton: f64) -> Result<(), JsError> {
+        if ![linear, newton]
+            .iter()
+            .all(|value| *value == 0.0 || (1e-12..=1e-2).contains(value))
+        {
+            return Err(JsError::new(
+                "A solve tolerance must be from 1e-12 to 1e-2, or 0 for the default.",
+            ));
+        }
+        self.solve_tolerances = [linear, newton].map(|value| (value > 0.0).then_some(value));
         Ok(())
     }
 
@@ -2198,6 +2223,8 @@ impl Part {
             contacts: solve_contacts(&contacts.unwrap_or_default()).map_err(JsError::new)?,
             displacements: solve_displacements(&displacements.unwrap_or_default())
                 .map_err(JsError::new)?,
+            linear_tolerance: self.solve_tolerances[0],
+            newton_tolerance: self.solve_tolerances[1],
             ..Supports::default()
         };
         let arc_length = arc_length.unwrap_or(false);
@@ -2592,6 +2619,7 @@ mod tests {
             warnings: Vec::new(),
             repairs: Vec::new(),
             mesh_size: 0.0,
+            solve_tolerances: [None; 2],
         };
 
         assert_eq!(part.vertex_positions(), vec![4.0, 5.0, 6.0, 1.0, 2.0, 3.0]);
@@ -2707,6 +2735,7 @@ mod tests {
                 warnings: Vec::new(),
                 repairs: Vec::new(),
                 mesh_size: 0.0,
+                solve_tolerances: [None; 2],
             };
             let solution = part
                 .solve(

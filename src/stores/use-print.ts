@@ -63,6 +63,9 @@ export function usePrint({ part, unit }: ReturnType<typeof usePart>) {
   const coreStrength = computed(() => infillStrength(infill.value / 100, active.infillExponent))
   const walls = ref(3)
   const followCurvature = ref(false)
+  /** The global element size in mm. null gives the default. */
+  const meshSize = ref<number | null>(null)
+  const fileMeshSize = computed(() => (meshSize.value ?? 0) / UNITS[unit.value])
   const lineWidth = ref(0.4)
   const wallThickness = computed(() => walls.value * lineWidth.value)
   const fileWallThickness = computed(() => wallThickness.value / UNITS[unit.value])
@@ -104,6 +107,8 @@ export function usePrint({ part, unit }: ReturnType<typeof usePart>) {
     coreStrength,
     walls,
     followCurvature,
+    meshSize,
+    fileMeshSize,
     lineWidth,
     wallThickness,
     fileWallThickness,

@@ -67,6 +67,11 @@ pub struct Supports {
     pub deformed: Vec<Point>,
     pub contacts: Vec<Contact>,
     pub displacements: Vec<Displacement>,
+    /// Relative residual of the linear static solve. None gives the default of `contact::solve_mixed`.
+    pub linear_tolerance: Option<f64>,
+    /// Relative residual of the load at each Newton step. None gives the default of the nonlinear
+    /// solve.
+    pub newton_tolerance: Option<f64>,
 }
 
 impl Supports {

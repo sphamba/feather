@@ -82,18 +82,10 @@ pub fn mesh(
     check(geometry)?;
     let stl = &geometry.mesh;
     let bvh = Bvh::new(stl);
-    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for p in &stl.vertices {
-        for k in 0..3 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
-        }
-    }
-    let ext = [0, 1, 2].map(|k| hi[k] - lo[k]);
     let h_global = if params.h_global > 0.0 {
         params.h_global
     } else {
-        ext.iter().map(|x| x * x).sum::<f64>().sqrt() / 4.0
+        super::default_size(&stl.vertices)
     };
 
     let mut size = SizeField::new(

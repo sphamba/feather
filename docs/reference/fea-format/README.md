@@ -1,6 +1,6 @@
 # FEAther study file format (.fea)
 
-Format version `1.6.0`
+Format version `1.7.0`
 
 This specification tells how a FEAther study file (`.fea`) is made. Use it to read or write a study file with another tool. Section 1 gives an overview. Sections 2 to 14 are the full reference.
 
@@ -25,7 +25,7 @@ This is a short `study.json`. The part is a beam in mm. One face is fixed, and a
 
 ```json
 {
-  "formatVersion": "1.6.0",
+  "formatVersion": "1.7.0",
   "app": { "version": "0.1.0" },
   "part": { "name": "beam.stl", "unit": "mm", "simplify": { "enabled": false, "t": 0.1 } },
   "orientation": {
@@ -101,7 +101,7 @@ All the fields are required, but `app`.
 
 | Field           | Type           | Content                                                         |
 | --------------- | -------------- | --------------------------------------------------------------- |
-| `formatVersion` | string         | `"1.6.0"`. Refer to section 10                                  |
+| `formatVersion` | string         | `"1.7.0"`. Refer to section 10                                  |
 | `app`           | object         | Optional. `version`: the version of the app that wrote the file |
 | `part`          | object         | The part name, the unit and the simplification (3.3)            |
 | `orientation`   | object         | The view rotation, the print rotation and the print face (3.4)  |
@@ -179,8 +179,9 @@ The first 9 fields are required. FEAther writes the optional fields for a preset
 | `walls`           | integer |      | 1 to 10        | 3       | The number of walls                                |
 | `lineWidth`       | number  | mm   | more than 0    | 0.4     | The width of one wall line                         |
 | `followCurvature` | boolean |      |                | `false` | `true` if the wall mesh follows the curved surface |
+| `meshSize`        | number  | mm   | more than 0    | none    | The global element size of the volume mesh         |
 
-All the fields are required.
+All the fields are required, but `meshSize`. A file without `meshSize` uses the default size: the bounding box diagonal of the part / 4.
 
 ### 3.7 points
 
@@ -246,20 +247,22 @@ An entity must not be in a `fixed` support and in a displacement, or in two disp
 
 ### 3.10 solve
 
-The first 5 fields are booleans, are required, and have the default `false`. The last 5 fields are optional. A file without them uses the default.
+The first 5 fields are booleans, are required, and have the default `false`. The last 7 fields are optional. A file without them uses the default.
 
-| Field           | Content                                                                              |
-| --------------- | ------------------------------------------------------------------------------------ |
-| `selfWeight`    | Add the weight of the part. Gravity is −Z in the usage frame                         |
-| `largeRotation` | Solve with large rotations                                                           |
-| `largeStrain`   | Solve with large strains                                                             |
-| `plasticity`    | Solve with plasticity                                                                |
-| `buckling`      | Find the buckling modes                                                              |
-| `modal`         | Find the vibration modes. Boolean, default `false`                                   |
-| `arcLength`     | Follow snap-through with arc-length control. Boolean, default `false`                |
-| `plasticUnload` | With `plasticity`, unload to find the permanent deformation. Boolean, default `true` |
-| `bucklingModes` | The number of buckling modes. Integer from 1 to 10, default 3                        |
-| `modalModes`    | The number of vibration modes. Integer from 1 to 10, default 3                       |
+| Field             | Content                                                                                                                                                              |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `selfWeight`      | Add the weight of the part. Gravity is −Z in the usage frame                                                                                                         |
+| `largeRotation`   | Solve with large rotations                                                                                                                                           |
+| `largeStrain`     | Solve with large strains                                                                                                                                             |
+| `plasticity`      | Solve with plasticity                                                                                                                                                |
+| `buckling`        | Find the buckling modes                                                                                                                                              |
+| `modal`           | Find the vibration modes. Boolean, default `false`                                                                                                                   |
+| `arcLength`       | Follow snap-through with arc-length control. Boolean, default `false`                                                                                                |
+| `plasticUnload`   | With `plasticity`, unload to find the permanent deformation. Boolean, default `true`                                                                                 |
+| `linearTolerance` | The relative residual at the end of the linear solve. Number from 1e-12 to 1e-2. Without it, 1e-4, or 1e-8 with `lift` supports, `contact` supports or displacements |
+| `newtonTolerance` | The relative residual of the load at the end of each nonlinear load step. Number from 1e-12 to 1e-2. Without it, 1e-6, or 1e-5 with `plasticity`                     |
+| `bucklingModes`   | The number of buckling modes. Integer from 1 to 10, default 3                                                                                                        |
+| `modalModes`      | The number of vibration modes. Integer from 1 to 10, default 3                                                                                                       |
 
 ### 3.11 mesh
 
@@ -529,7 +532,7 @@ A reader that uses VTK can read the files with no change. A reader with its own 
 
 ## 10. Version
 
-`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.6.0`.
+`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.7.0`.
 
 | Change | Content                                                                                         | Example            |
 | ------ | ----------------------------------------------------------------------------------------------- | ------------------ |
@@ -546,15 +549,16 @@ When a reader opens a file:
 - If the major version is newer, the reader must not open the file. FEAther shows: "This study was saved by a newer version of FEAther (format 2.0.0). Open it in the newest version of the app."
 - If the major version is older and no migration step goes to the current major version, the reader must not open the file.
 
-| Version | Changes                                                                   |
-| ------- | ------------------------------------------------------------------------- |
-| `1.0.0` | The first version                                                         |
-| `1.1.0` | The optional fields `app` and `results.solver`                            |
-| `1.2.0` | Displacement items in `loads`, and the optional field `results.reactions` |
-| `1.3.0` | The optional field `results.history` and the arrays `history_<field>_<s>` |
-| `1.4.0` | The optional field `solve.arcLength`                                      |
-| `1.5.0` | The arrays `history_<field>_<s>` have the values of all the nodes         |
-| `1.6.0` | The optional field `solve.plasticUnload`                                  |
+| Version | Changes                                                                                   |
+| ------- | ----------------------------------------------------------------------------------------- |
+| `1.0.0` | The first version                                                                         |
+| `1.1.0` | The optional fields `app` and `results.solver`                                            |
+| `1.2.0` | Displacement items in `loads`, and the optional field `results.reactions`                 |
+| `1.3.0` | The optional field `results.history` and the arrays `history_<field>_<s>`                 |
+| `1.4.0` | The optional field `solve.arcLength`                                                      |
+| `1.5.0` | The arrays `history_<field>_<s>` have the values of all the nodes                         |
+| `1.6.0` | The optional field `solve.plasticUnload`                                                  |
+| `1.7.0` | The optional fields `print.meshSize`, `solve.linearTolerance` and `solve.newtonTolerance` |
 
 ## 11. Study states
 

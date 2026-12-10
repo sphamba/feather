@@ -30,7 +30,7 @@ export function meshFraction(stage: string, pass: number) {
 export function useMesh(
   core: ReturnType<typeof createCore>,
   { part }: ReturnType<typeof usePart>,
-  { fileWallThickness, infill, followCurvature }: ReturnType<typeof usePrint>,
+  { fileWallThickness, infill, followCurvature, fileMeshSize }: ReturnType<typeof usePrint>,
   { constraints }: ReturnType<typeof useSupports>,
 ) {
   const { meshPart } = core
@@ -90,6 +90,7 @@ export function useMesh(
         infill.value / 100,
         constraints.value,
         followCurvature.value,
+        fileMeshSize.value,
       )
       if (id !== meshRun.id) return
       volumeMesh.value = markRaw(mesh)
@@ -113,7 +114,7 @@ export function useMesh(
     { flush: 'sync' },
   )
 
-  watch(followCurvature, clearVolumeMesh, { flush: 'sync' })
+  watch([followCurvature, fileMeshSize], clearVolumeMesh, { flush: 'sync' })
 
   watch(
     infill,

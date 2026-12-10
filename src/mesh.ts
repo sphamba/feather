@@ -16,6 +16,8 @@ export interface PartMesh {
   tangentEdges?: Uint32Array
   /** Notes about the repairs of the STL file at load. */
   repairs?: string[]
+  /** The global element size of a mesh with no set size, in the part unit. */
+  defaultMeshSize?: number
 }
 
 export function surfaceVolume(mesh: PartMesh): number {
@@ -150,7 +152,7 @@ export const storedMesh = (mesh: GeneratedMesh | StoredMesh): StoredMesh =>
 export function toMesh(part: Part, free = true): PartMesh {
   try {
     const { positions, normals, indices, faceIds, edgePositions, edgeIds, triangleFace } = part
-    const { vertexPositions, faceCount, edgeCount, tangentEdges, repairs } = part
+    const { vertexPositions, faceCount, edgeCount, tangentEdges, repairs, defaultMeshSize } = part
     return {
       positions,
       normals,
@@ -164,6 +166,7 @@ export function toMesh(part: Part, free = true): PartMesh {
       edgeCount,
       tangentEdges,
       repairs,
+      defaultMeshSize,
     }
   } finally {
     if (free) part.free()

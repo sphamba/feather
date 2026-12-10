@@ -30,6 +30,7 @@ export function useSolve(
     wallThickness,
     fileWallThickness,
     followCurvature,
+    fileMeshSize,
   }: ReturnType<typeof usePrint>,
   { supports, loads, points, selfWeight, canSolve, constraints }: ReturnType<typeof useSupports>,
   {
@@ -72,6 +73,9 @@ export function useSolve(
   const arcLength = ref(false)
   const plasticity = ref(false)
   const plasticUnload = ref(true)
+  /** Overrides of the default stop criteria of the static solve. null gives the default. */
+  const linearTolerance = ref<number | null>(null)
+  const newtonTolerance = ref<number | null>(null)
   const bucklingEnabled = ref(false)
   const modalEnabled = ref(false)
   const bucklingModes = ref(3)
@@ -245,6 +249,10 @@ export function useSolve(
         points.value,
         part.value!.mesh,
       )
+      Object.assign(input, {
+        linearTolerance: linearTolerance.value ?? 0,
+        newtonTolerance: newtonTolerance.value ?? 0,
+      })
       const plan = gpuPlan(
         { ...gpu, enabled: gpu.enabled && !gpu.error },
         { ...gpuCase.value!, threads: globalThis.crossOriginIsolated ? coreCount() : 1 },
@@ -427,6 +435,7 @@ export function useSolve(
         infill.value / 100,
         constraints.value,
         followCurvature.value,
+        fileMeshSize.value,
       )
       if (id !== meshRun.id) return
       meshProgress.value = 1
@@ -470,6 +479,8 @@ export function useSolve(
     arcLength,
     plasticity,
     plasticUnload,
+    linearTolerance,
+    newtonTolerance,
     bucklingEnabled,
     modalEnabled,
     bucklingModes,

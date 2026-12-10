@@ -157,6 +157,18 @@ pub struct TetMesh {
     pub conflict_counts: BTreeMap<String, usize>,
 }
 
+/// The default global element size: a quarter of the bounding box diagonal of `points`.
+pub fn default_size(points: &[Point]) -> f64 {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in points {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt() / 4.0
+}
+
 pub fn volume(p: [Point; 4]) -> f64 {
     let d = |i: usize| [0, 1, 2].map(|k| p[i][k] - p[0][k]);
     let (a, b, c) = (d(1), d(2), d(3));

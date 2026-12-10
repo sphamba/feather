@@ -30,6 +30,10 @@ export interface SolveInput {
   plasticity?: boolean
   arcLength?: boolean
   plasticUnload?: boolean
+  /** The relative residual of the linear static solve. 0 or none gives the default. */
+  linearTolerance?: number
+  /** The relative residual of the load at each Newton step. 0 or none gives the default. */
+  newtonTolerance?: number
   fixedPoints?: Float64Array
   fixedRadii?: Float64Array
   restPoints?: Float64Array
@@ -50,7 +54,8 @@ export interface MeshConstraints {
   zones: Float64Array
 }
 
-export type MeshOptions = MeshConstraints & { followCurvature: boolean }
+/** `meshSize`: the global element size in the part unit, 0 gives the default. */
+export type MeshOptions = MeshConstraints & { followCurvature: boolean; meshSize: number }
 
 export interface BucklingData {
   factors: Float64Array
@@ -340,12 +345,13 @@ export function createCore() {
     infill: number,
     constraints?: MeshConstraints,
     followCurvature = false,
+    meshSize = 0,
   ): Promise<GeneratedMesh> {
     const { points, zones } = constraints ?? {
       points: new Float64Array(),
       zones: new Float64Array(),
     }
-    const message = { type, wallThickness, infill, points, zones, followCurvature }
+    const message = { type, wallThickness, infill, points, zones, followCurvature, meshSize }
     const response = await request(message, [], (progress) => {
       if ('pass' in progress) onProgress?.(progress.stage, progress.pass)
     })
@@ -360,14 +366,17 @@ export function createCore() {
     infill = 1,
     constraints?: MeshConstraints,
     followCurvature?: boolean,
-  ) => volumeMesh('mesh', onProgress, wallThickness, infill, constraints, followCurvature)
+    meshSize?: number,
+  ) => volumeMesh('mesh', onProgress, wallThickness, infill, constraints, followCurvature, meshSize)
   const refinePart = (
     onProgress?: (stage: string, pass: number) => void,
     wallThickness = 0,
     infill = 1,
     constraints?: MeshConstraints,
     followCurvature?: boolean,
-  ) => volumeMesh('refine', onProgress, wallThickness, infill, constraints, followCurvature)
+    meshSize?: number,
+  ) =>
+    volumeMesh('refine', onProgress, wallThickness, infill, constraints, followCurvature, meshSize)
 
   async function solvePart(
     input: SolveInput,

@@ -95,12 +95,14 @@ vi.mock('@/core', async () => {
     restoreMesh: vi.fn<Core['restoreMesh']>(async (stored: StoredMesh) =>
       mesh.restoreMesh(core.part!, stored),
     ),
-    meshPart: vi.fn<Core['meshPart']>(async (_, wall, infill, constraints, follow) =>
-      mesh.toVolumeMesh(
+    meshPart: vi.fn<Core['meshPart']>(async (_, wall, infill, constraints, follow, size) => {
+      core.part!.setMeshSize(size ?? 0)
+      return mesh.toVolumeMesh(
         core.part!.mesh(wall, infill, undefined, constraints?.points, constraints?.zones, follow),
-      ),
-    ),
+      )
+    }),
     solvePart: vi.fn<Core['solvePart']>(async (input) => {
+      core.part!.setSolveTolerances(input.linearTolerance ?? 0, input.newtonTolerance ?? 0)
       const solution = core.plain<Record<string, unknown>>(
         core.part!.solve(
           input.material,
@@ -156,11 +158,12 @@ vi.mock('@/core', async () => {
       core.part!.restoreOriginal()
       return mesh.toMesh(core.part!, false)
     }),
-    refinePart: vi.fn<Core['refinePart']>(async (_, wall, infill, constraints, follow) =>
-      mesh.toVolumeMesh(
+    refinePart: vi.fn<Core['refinePart']>(async (_, wall, infill, constraints, follow, size) => {
+      core.part!.setMeshSize(size ?? 0)
+      return mesh.toVolumeMesh(
         core.part!.refine(wall, infill, undefined, constraints?.points, constraints?.zones, follow),
-      ),
-    ),
+      )
+    }),
     cancelSolve: vi.fn<Core['cancelSolve']>(),
     cancelBuckling: vi.fn<Core['cancelBuckling']>(),
     dispose: vi.fn<Core['dispose']>(),
@@ -194,6 +197,7 @@ const SETTINGS = [
   'walls',
   'lineWidth',
   'followCurvature',
+  'meshSize',
   'points',
   'supports',
   'loads',
@@ -203,6 +207,8 @@ const SETTINGS = [
   'arcLength',
   'plasticity',
   'plasticUnload',
+  'linearTolerance',
+  'newtonTolerance',
   'bucklingEnabled',
   'modalEnabled',
   'bucklingModes',
@@ -291,7 +297,12 @@ async function open(bytes: Uint8Array) {
 }
 
 it.each([
-  ['tet-only beam', BOX, BOX_TRIANGLES, { infill: 100, plasticity: true }],
+  [
+    'tet-only beam',
+    BOX,
+    BOX_TRIANGLES,
+    { infill: 100, plasticity: true, meshSize: 20, newtonTolerance: 1e-7 },
+  ],
   ['beam with walls', GROOVE, GROOVE_TRIANGLES, { infill: 20, walls: 5, lineWidth: 0.4 }],
 ])(
   'saves and opens the %s with the same state',
@@ -325,12 +336,26 @@ it('opens an old study with the isotropic solve and the preset or isotropic laye
   const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), {
     infill: 100,
     plasticUnload: false,
+    meshSize: 20,
+    linearTolerance: 1e-6,
+    newtonTolerance: 1e-7,
   })
   const files = unzip((await store.exportStudy())!)
   const json = JSON.parse(new TextDecoder().decode(files['study.json']))
   expect(json.solve.plasticUnload).toBe(false)
+  expect([json.print.meshSize, json.solve.linearTolerance, json.solve.newtonTolerance]).toEqual([
+    20, 1e-6, 1e-7,
+  ])
   delete json.material.layered
-  for (const key of ['modal', 'bucklingModes', 'modalModes', 'plasticUnload'])
+  delete json.print.meshSize
+  for (const key of [
+    'modal',
+    'bucklingModes',
+    'modalModes',
+    'plasticUnload',
+    'linearTolerance',
+    'newtonTolerance',
+  ])
     delete json.solve[key]
   delete json.modal
   for (const key of ['Ez', 'nuZ', 'Gxz']) delete json.material.values[key]
@@ -348,6 +373,11 @@ it('opens an old study with the isotropic solve and the preset or isotropic laye
     expect(opened.material).toMatchObject(layer)
     expect([opened.modalEnabled, opened.bucklingModes, opened.modalModes]).toEqual([false, 3, 3])
     expect(opened.plasticUnload).toBe(true)
+    expect([opened.meshSize, opened.linearTolerance, opened.newtonTolerance]).toEqual([
+      null,
+      null,
+      null,
+    ])
     expect(opened.modal).toBeNull()
   }
 }, 300_000)

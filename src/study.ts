@@ -57,7 +57,13 @@ export interface StudyJson {
   part: { name: string; unit: Unit; simplify: { enabled: boolean; t: number } }
   orientation: { rotation: Rotation; printRotation: Rotation; printFace: number | null }
   material: { preset: string; values: MaterialValues; layered?: boolean }
-  print: { infill: number; walls: number; lineWidth: number; followCurvature: boolean }
+  print: {
+    infill: number
+    walls: number
+    lineWidth: number
+    followCurvature: boolean
+    meshSize?: number
+  }
   points: number[]
   supports: Support[]
   loads: Load[]
@@ -70,6 +76,8 @@ export interface StudyJson {
     modal?: boolean
     arcLength?: boolean
     plasticUnload?: boolean
+    linearTolerance?: number
+    newtonTolerance?: number
     bucklingModes?: number
     modalModes?: number
   }

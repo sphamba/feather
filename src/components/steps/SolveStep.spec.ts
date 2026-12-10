@@ -227,6 +227,42 @@ it('leaves the fine mesh on curved surfaces off by default', async () => {
   expect(p.followCurvature).toBe(true)
 })
 
+it('sets the solve tolerances and rejects values out of range', async () => {
+  const { p, host } = mountSolveStep()
+  const input = host.querySelector<HTMLInputElement>('#newtonTolerance')!
+  const box = input.parentElement!.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  expect([input.disabled, box.checked, input.value]).toEqual([true, true, '1e-6'])
+  p.plasticity = true
+  await nextTick()
+  expect(input.value).toBe('1e-5')
+
+  box.click()
+  await nextTick()
+  expect([p.newtonTolerance, input.disabled]).toEqual([1e-5, false])
+  for (const [value, stored] of [
+    ['1e-9', 1e-9],
+    ['1', 1e-9],
+    ['1e-13', 1e-9],
+  ] as const) {
+    input.value = value
+    input.dispatchEvent(new Event('change'))
+    expect(p.newtonTolerance).toBe(stored)
+  }
+  expect(input.value).toBe('1e-9')
+  box.click()
+  expect(p.newtonTolerance).toBeNull()
+})
+
+it('clears the volume mesh when the mesh size changes', async () => {
+  const { p } = mountSolveStep()
+  p.volumeMesh = { nodeCount: 1 } as GeneratedMesh
+  p.meshSize = 2
+  expect(p.volumeMesh).toBeNull()
+  p.volumeMesh = { nodeCount: 1 } as GeneratedMesh
+  p.meshSize = null
+  expect(p.volumeMesh).toBeNull()
+})
+
 it('labels tetrahedra, prisms and pyramids in the volume mesh', async () => {
   const { p, host } = mountSolveStep()
   p.volumeMesh = {

@@ -194,3 +194,75 @@ fn bracket_plastic_api_wall_times() {
         assert!(solution.permanent_displacement().is_some());
     }
 }
+
+#[test]
+fn solve_tolerances_change_the_stop_criteria() {
+    let material = [2000.0, 0.3, 0.0, 0.5, 100.0];
+    let iterations = |large_rotation: bool, linear: f64, newton: f64| {
+        let mut part = load_stl(include_bytes!("data/cube_ascii.stl")).unwrap();
+        part.set_solve_tolerances(linear, newton).unwrap();
+        part.solve(
+            material.to_vec(),
+            vec![0.0; 3],
+            1.0,
+            vec![0],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![1],
+            vec![0],
+            vec![1.0, 0.0, 0.0, 1.0],
+            None,
+            None,
+            None,
+            Some(large_rotation),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .iterations()
+    };
+    assert!(iterations(false, 1e-12, 0.0) > iterations(false, 0.0, 0.0));
+    assert!(iterations(false, 1e-2, 0.0) < iterations(false, 0.0, 0.0));
+    assert!(iterations(true, 0.0, 1e-9) > iterations(true, 0.0, 0.0));
+}
+
+#[test]
+fn mesh_size_applies_to_the_mesh_and_the_refinement() {
+    let tets = |size: f64| {
+        let mut part = load_stl(include_bytes!("data/cube_ascii.stl")).unwrap();
+        part.set_mesh_size(size).unwrap();
+        let first = part
+            .mesh(None, None, None, None, None, None)
+            .unwrap()
+            .tets()
+            .len();
+        solve_cube(
+            &mut part,
+            [2000.0, 0.3, 0.0, 0.5, 100.0],
+            false,
+            1.0,
+            [1.0, 0.0, 0.0, 1.0],
+        );
+        let refined = part
+            .refine(None, None, None, None, None, None)
+            .unwrap()
+            .tets()
+            .len();
+        (first, refined)
+    };
+    let (default, default_refined) = tets(0.0);
+    let (small, small_refined) = tets(0.3);
+    assert!(small > default);
+    assert!(small_refined > default_refined);
+}

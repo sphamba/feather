@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sphamba.github.io/feather/study.schema.json",
   "$comment": "SPDX-License-Identifier: MIT",
-  "title": "FEAther study.json, format version 1.6.0",
+  "title": "FEAther study.json, format version 1.7.0",
   "description": "The settings, the supports, the loads and the scalar results of a FEAther study file (.fea). Refer to README.md in this directory.",
   "type": "object",
   "required": [
@@ -101,7 +101,8 @@
         "infill": { "type": "number", "minimum": 5, "maximum": 100 },
         "walls": { "type": "integer", "minimum": 1, "maximum": 10 },
         "lineWidth": { "type": "number", "exclusiveMinimum": 0 },
-        "followCurvature": { "type": "boolean" }
+        "followCurvature": { "type": "boolean" },
+        "meshSize": { "type": "number", "exclusiveMinimum": 0 }
       }
     },
     "points": { "type": "array", "items": { "type": "number" } },
@@ -128,6 +129,8 @@
         "modal": { "type": "boolean" },
         "arcLength": { "type": "boolean" },
         "plasticUnload": { "type": "boolean" },
+        "linearTolerance": { "type": "number", "minimum": 1e-12, "maximum": 0.01 },
+        "newtonTolerance": { "type": "number", "minimum": 1e-12, "maximum": 0.01 },
         "bucklingModes": { "type": "integer", "minimum": 1, "maximum": 10 },
         "modalModes": { "type": "integer", "minimum": 1, "maximum": 10 }
       }

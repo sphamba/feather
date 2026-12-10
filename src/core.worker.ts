@@ -134,6 +134,7 @@ async function handle(request: Request) {
       const progress = (stage: string, pass: number) => {
         self.postMessage({ id: request.id, progress: { stage, pass } }, { transfer: [] })
       }
+      currentPart.setMeshSize(request.meshSize)
       const mesh =
         request.type === 'mesh'
           ? currentPart.mesh(
@@ -198,6 +199,7 @@ async function handle(request: Request) {
         },
         { transfer: [] },
       )
+      currentPart.setSolveTolerances(request.linearTolerance ?? 0, request.newtonTolerance ?? 0)
       const args = [
         request.material,
         request.gravity,
