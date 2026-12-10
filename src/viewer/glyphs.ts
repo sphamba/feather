@@ -1,6 +1,9 @@
 import type { PartMesh } from '@/mesh'
+import { usageBounds } from '@/orientation'
+import { viewOf } from './camera'
 import type { Load, Support, Unit } from '@/stores/project'
 import { ViewerDeformation } from './deformation'
+import { joinBoxes } from './scene'
 import type { SymbolRequest, SymbolResult } from './symbols.worker'
 
 const GL = WebGL2RenderingContext
@@ -33,6 +36,7 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
   private symbolBusy = false
   private symbolQueued = false
   private zoomBuild = false
+  private refit = false
 
   /** Builds the symbols after the zoom stops, and drops a zoom-caused build that is not complete. */
   protected zoomed() {
@@ -49,16 +53,23 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
     }, SYMBOL_ZOOM_DELAY)
   }
 
-  /** Builds the symbols in a worker. The current symbols stay until the newest build is complete. */
-  protected updateArrows(zoom = false) {
+  /**
+   * Builds the symbols in a worker. The current symbols stay until the newest build is complete.
+   * With `refit`, the view fits the part and the new symbols when the build is complete.
+   */
+  protected updateArrows(zoom = false, refit = false) {
     this.symbolBuildDistance = this.camera.dist
     this.symbolsStale = false
     this.zoomBuild = zoom
+    this.refit ||= refit
     this.symbolGeneration++
     this.symbolQueued = false
     if (!this.partMesh) {
+      this.refit = false
       this.freeArrows()
       this.freeGlyphs()
+      this.glyphBox = undefined
+      this.setClip()
     } else if (this.symbolBusy) this.symbolQueued = true
     else this.postSymbols()
   }
@@ -89,7 +100,9 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
       rotation,
       unit: this.unit,
       arrowRadius: this.camera.radius,
-      glyphRadius: this.camera.dist / FIT_DISTANCE_PER_RADIUS,
+      glyphRadius:
+        (this.camera.dist * this.camera.radius) /
+        (FIT_DISTANCE_PER_RADIUS * this.camera.frameRadius),
     }
     this.symbolWorker.postMessage(request, [])
     this.symbolMesh = mesh
@@ -156,6 +169,16 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
       gl.enableVertexAttribArray(0)
       this.ghost = { vao, buffer, fill: ghostFill.length / 3, points: ghostPoints.length / 3 }
     }
+    this.glyphBox = [data, ...groups, ghostFill, ghostPoints]
+      .filter((group) => group.length)
+      .map((group) => usageBounds(group, this.rotation) as [number[], number[]])
+      .reduce<[number[], number[]] | undefined>(joinBoxes, undefined)
+    const tween = this.turn?.view
+    if (this.refit) {
+      this.refit = false
+      this.fit(true)
+      if (tween) this.turn!.view = [tween[0], viewOf(this.camera)]
+    } else this.setClip()
     this.request()
   }
 

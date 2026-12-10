@@ -78,15 +78,14 @@ type Arrow = {
 }
 
 /** Arrow length is proportional to the magnitude. An arrow starts off the surface and stops before it enters the part. */
-function arrowLines<T extends Arrow>(raw: T[], mesh: PartMesh, radius: number) {
+function arrowLines(raw: Arrow[], mesh: PartMesh, radius: number) {
   const max = raw.reduce(
     (peak, arrow) => (Number.isFinite(arrow.magnitude) ? Math.max(peak, arrow.magnitude) : peak),
     0,
   )
-  const lines: { tail: Vector; tip: Vector; arrow: T }[] = []
+  const lines: number[] = []
   if (max === 0) return lines
-  for (const arrow of raw) {
-    const { sample, direction, magnitude, inward } = arrow
+  for (const { sample, direction, magnitude, inward } of raw) {
     if (!Number.isFinite(magnitude) || magnitude <= 0) continue
     const full = (radius * 0.4 * magnitude) / max
     const surface = sample.position.map((value, axis) => value + sample.normal[axis]! * full * 0.01)
@@ -97,14 +96,8 @@ function arrowLines<T extends Arrow>(raw: T[], mesh: PartMesh, radius: number) {
       hit ? Math.hypot(...hit.map((value, axis) => value - surface[axis]!)) * 0.9 : full,
     )
     if (length < full * 0.05) continue
-    const tail = (
-      inward ? surface.map((value, axis) => value - direction[axis]! * length) : surface
-    ) as Vector
-    lines.push({
-      tail,
-      tip: tail.map((value, axis) => value + direction[axis]! * length) as Vector,
-      arrow,
-    })
+    const tail = inward ? surface.map((value, axis) => value - direction[axis]! * length) : surface
+    lines.push(...tail, ...tail.map((value, axis) => value + direction[axis]! * length))
   }
   return lines
 }
@@ -119,11 +112,7 @@ export function loadArrows(
   const raw: Arrow[] = []
   for (const load of loads) {
     if (load.kind === 'displacement') continue
-    const {
-      samples: selected,
-      area,
-      normal,
-    } = targetSamples(
+    const { samples: selected, area } = targetSamples(
       load.target,
       load.kind === 'force' && load.target.type !== 'face' ? load.radius : undefined,
       false,
@@ -135,9 +124,13 @@ export function loadArrows(
       const magnitude = Math.hypot(...resultant)
       if (!Number.isFinite(magnitude) || magnitude === 0 || area === 0) continue
       const direction = resultant.map((n) => n / magnitude) as Vector
-      const inward = direction.reduce((dot, n, axis) => dot + n * normal[axis]!, 0) <= area * 0.1
       for (const sample of selected)
-        raw.push({ sample, direction, magnitude: magnitude / area, inward })
+        raw.push({
+          sample,
+          direction,
+          magnitude: magnitude / area,
+          inward: direction.reduce((dot, n, axis) => dot + n * sample.normal[axis]!, 0) < -0.05,
+        })
     } else {
       const pressure = load.value * (load.unit === 'kPa' ? 0.001 : 1) * UNITS[unit] ** 2
       for (const sample of selected)
@@ -149,9 +142,7 @@ export function loadArrows(
         })
     }
   }
-  return new Float32Array(
-    arrowLines(raw, mesh, radius).flatMap(({ tail, tip }) => [...tail, ...tip]),
-  )
+  return new Float32Array(arrowLines(raw, mesh, radius))
 }
 
 type Vector = [number, number, number]
@@ -301,46 +292,42 @@ const cross = (a: Vector, b: Vector): Vector => [
 ]
 
 /**
- * One arrow for each sample, with the length proportional to the set displacement, compared with
- * the largest displacement item. A square at the tail marks fixed other directions.
+ * One arrow for each sample, from the sample to the sample moved by the set displacement at true
+ * scale in the part frame. A square at the tail marks fixed other directions.
  */
 export function displacementArrows(
   loads: Load[],
   mesh: PartMesh,
   rotation: Rotation,
+  partUnit: Unit,
   radius: number,
 ): { arrows: Float32Array; marks: Float32Array } {
-  const raw: (Arrow & { fixed: boolean })[] = []
-  for (const load of loads) {
-    if (load.kind !== 'displacement') continue
-    const vector = usageToPart(load.vector, rotation)
-    const direction = unit(vector)
-    const target = [{ target: load.target, radius: load.radius, clip: false, tag: 0 }]
-    for (const sample of glyphSamples(target, mesh, radius))
-      raw.push({
-        sample,
-        direction,
-        magnitude: Math.hypot(...vector),
-        inward: direction.reduce((dot, n, axis) => dot + n * sample.normal[axis]!, 0) <= 0.1,
-        fixed: load.others === 'fixed',
-      })
-  }
   const arrows: number[] = []
   const marks: number[] = []
-  for (const { tail, tip, arrow } of arrowLines(raw, mesh, radius)) {
-    arrows.push(...tail, ...tip)
-    if (!arrow.fixed) continue
-    const along = tip.map((value, axis) => (value - tail[axis]!) * 0.2) as Vector
-    const across = cross(arrow.direction, arrow.sample.normal as Vector)
-    const side = (
-      Math.hypot(...across) > 0.1
-        ? unit(across)
-        : unit(cross(arrow.direction, Math.abs(arrow.direction[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]))
-    ).map((value) => value * Math.hypot(...along) * 0.5)
-    const point = (a: number, s: number) =>
-      tail.map((value, axis) => value + along[axis]! * a + side[axis]! * s)
-    const corners = [point(0, -1), point(0, 1), point(1, 1), point(1, -1)]
-    corners.forEach((corner, k) => marks.push(...corner, ...corners[(k + 1) % 4]!))
+  for (const load of loads) {
+    if (load.kind !== 'displacement') continue
+    const move = usageToPart(load.vector, rotation).map(
+      (value) => value / UNITS[partUnit],
+    ) as Vector
+    const length = Math.hypot(...move)
+    if (!(length > 0 && Number.isFinite(length))) continue
+    const direction = unit(move)
+    const mark = Math.min(length * 0.2, radius * 0.08)
+    const target = [{ target: load.target, radius: load.radius, clip: false, tag: 0 }]
+    for (const { position: tail, normal } of glyphSamples(target, mesh, radius)) {
+      arrows.push(...tail, ...tail.map((value, axis) => value + move[axis]!))
+      if (load.others !== 'fixed') continue
+      const across = cross(direction, normal)
+      const side = (
+        Math.hypot(...across) > 0.1
+          ? unit(across)
+          : unit(cross(direction, Math.abs(direction[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]))
+      ).map((value) => value * mark * 0.5)
+      const point = (a: number, s: number) =>
+        tail.map((value, axis) => value + direction[axis]! * mark * a + side[axis]! * s)
+      const corners = [point(0, -1), point(0, 1), point(1, 1), point(1, -1)]
+      corners.forEach((corner, k) => marks.push(...corner, ...corners[(k + 1) % 4]!))
+    }
   }
   return { arrows: new Float32Array(arrows), marks: new Float32Array(marks) }
 }

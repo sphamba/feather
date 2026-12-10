@@ -147,8 +147,9 @@ export abstract class ViewerGeometry extends ViewerPicking {
       ? bounds(mesh.positions)
       : usageBounds(mesh.positions, this.rotation)
     this.updateLayerOrigin()
+    this.glyphBox = undefined
     this.setBox(preserveCamera)
-    this.updateArrows()
+    this.updateArrows(false, !preserveCamera)
     this.request()
   }
 

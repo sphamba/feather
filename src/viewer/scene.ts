@@ -5,6 +5,14 @@ import type { ViewerOverlay } from './overlay'
 
 const GL = WebGL2RenderingContext
 export const stacked = window.matchMedia('(max-width: 960px)')
+/** The box that holds both boxes. */
+export const joinBoxes = (a?: [number[], number[]], b?: [number[], number[]]) =>
+  a && b
+    ? ([
+        a[0].map((value, axis) => Math.min(value, b[0][axis]!)),
+        a[1].map((value, axis) => Math.max(value, b[1][axis]!)),
+      ] as [number[], number[]])
+    : (a ?? b)
 export const dot = (a: ArrayLike<number>, b: ArrayLike<number>) =>
   a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!
 
@@ -101,6 +109,8 @@ export abstract class ViewerScene {
   protected plateLabel?: WebGLTexture
   protected plateBox?: [number[], number[]]
   protected partBox?: [number[], number[]]
+  /** The usage box of all symbols: arrows, ghosts and support glyphs. */
+  protected glyphBox?: [number[], number[]]
   protected rotation: Rotation = identityRotation()
   protected symbolsStale = false
   protected capStale = false
@@ -205,13 +215,8 @@ export abstract class ViewerScene {
 
   protected setBox(preserveCamera = false, preserveRotation = false) {
     const { partBox: part, plateBox: plate } = this
-    this.box =
-      part && plate
-        ? [
-            part[0].map((value, axis) => Math.min(value, plate[0][axis]!)),
-            part[1].map((value, axis) => Math.max(value, plate[1][axis]!)),
-          ]
-        : (part ?? plate)
+    this.box = joinBoxes(part, plate)
+    this.setClip()
     if (!preserveCamera || this.options.plate) this.fit(preserveCamera || preserveRotation)
   }
 
@@ -232,10 +237,15 @@ export abstract class ViewerScene {
     const box = this.options.plate ? this.partBox : this.box
     if (!box) return
     if (this.turn) this.turn.view = undefined
-    this.camera.fit(...box, preserveRotation, this.options.plate ? this.box : undefined)
+    this.camera.fit(...box, preserveRotation, this.options.plate ? box : this.setClip())
     if (this.options.plate) this.camera.dist *= 1.1
     this.symbolsStale = true
     this.request()
+  }
+
+  /** Sets the near and far planes so that they include the part, the plate and all symbols. */
+  protected setClip() {
+    return (this.camera.clip = joinBoxes(this.box, this.glyphBox))
   }
 
   protected request() {

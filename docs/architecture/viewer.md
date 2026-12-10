@@ -37,7 +37,13 @@ Each support glyph is a set of line segments. The glyph length `L` is 0.16 × th
 | Resting (can lift) | A half circle with radius 0.25 and centre `(0, 0.25)`. Its apex touches the face. A base line at `z = 0.25` and 3 diagonals from `(x, 0.25)` to `(x - 0.1, 0.4)`, `x` = -0.15, 0.05, 0.25 |
 | Contact            | No glyph                                                                                                                                                                                  |
 
-A displacement item has purple arrows with the shape and the rules of the force arrows: one head, a start a small distance off the surface, and a stop before the arrow goes into the part. The arrow length is proportional to the set displacement, compared with the largest displacement item. The forces have a different scale. With **Fixed** other directions, a square of `0.2` × the arrow length is at the tail. The square is parallel to the surface, thus it does not go nearer to the surface than the tail.
+A force arrow puts its head on the surface only when the force points into the surface at the sample: the cosine between the force and the sample normal is less than -0.05 (approximately 3°). At all other samples (tangent forces, nearly tangent forces and pulling forces), the tail is on the surface. Thus a shear force arrow does not go into the part. The ray test that stops an arrow before it goes into the part stays as the last guard. Pressure arrows push or pull along the face normal.
+
+A displacement item has purple arrows with one head, at true scale. Each arrow starts on the surface at its sample point, and its tip is at the sample point moved by the set displacement in the part frame and the part units, the same move as the ghost. Thus the tips touch the ghost. A displacement that pushes into the part has its arrows in the part. The head is 2.5 half line widths, but not more than 30 % of the arrow on the screen, so a short arrow keeps its true length and a very short arrow is nearly a dot. The force arrows keep the full head. With **Fixed** other directions, a square is at the tail. Its side is `0.2` × the arrow length, but not more than `0.08` × the view radius. The square is parallel to the surface, thus it does not go nearer to the surface than the tail.
+
+The displacement arrows, the squares and the ghost lines draw two times. The first pass has the inverted depth test (`GREATER`) and a low alpha, so the parts inside or behind the part show faded. The second pass has the usual depth test and the full color.
+
+The displacement arrows and the force arrows do not change with the zoom. Only the support glyphs need the build after a zoom.
 
 The ghost shows the target of each displacement item, moved by the set displacement at true scale. It has no magnification. A face has a light transparent purple fill and a purple line on its boundary. An edge has a purple line. A vertex or a picked point has a small purple dot. The fill has a polygon offset to the camera and the lines have the depth offset of the arrows, so a small displacement does not cause z-fighting. The parts of the ghost that the part hides show faintly. The ghost shows only when the supports and the loads show, in the Supports and loads step and in the Solve step.
 
@@ -64,6 +70,10 @@ The plate preview shows the part on a print plate. `plateSize` and `placeOnPlate
 ## Camera
 
 `src/viewer/camera.ts` has the orbit camera and `tweenView` for the animated moves.
+
+The camera `radius` is the radius of the part box. It sets the support glyph size, the force arrow length, the ambient occlusion radius and the zoom limits. The near and far planes include `camera.clip`: the part box, the plate box and the usage box of all symbols (arrows, ghosts, squares and support glyphs). When a symbol build is complete, the viewer sets the clip box at once and the camera does not move.
+
+A fit (part load, rotation change, double click on empty space, resize) frames the part box and the symbol box. The fit sets `frameRadius` to the radius of the framed box. The support glyph size is `dist × radius / (FIT_DISTANCE_PER_RADIUS × frameRadius)`, so after a fit it is the part radius, not the framed radius. Thus the framing cannot make the glyphs grow. A part load or a rotation change starts a symbol build, and the viewer fits again when that build is complete. A change of a load or a support does not move the camera. The thumbnail (`snapshot`) crops to the part box.
 
 ## Units
 

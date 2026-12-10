@@ -20,7 +20,9 @@ The axis buttons show the sign of the force, for example **−Z**. **Flip** reve
 
 A displacement has **Other directions**: **Free** (default) lets the target move across the direction, **Fixed** holds it. The target moves as a rigid translation. On an edge, a vertex or a point, the radius rule is the rule of a fixed support. Refer to [0036](../../design/0036-displacement-control.md).
 
-In the 3D view, a displacement has purple arrows with one head. Their length is proportional to the displacement, compared with the largest displacement. With **Fixed**, a small square is at the tail of each arrow. A purple ghost shows the target at its moved position, at true scale: a transparent face, a line for an edge, or a dot for a vertex or a point. The arrows and the ghost show in this step and in the Solve step, not in the Results step.
+In the 3D view, a force arrow that pushes into the surface has its head on the surface. A shear force (along the surface) or a pulling force has its tail on the surface. No arrow goes into the part.
+
+In the 3D view, a displacement has purple arrows with one head, at true scale. Each arrow starts on the surface, and its tip is at the moved position of that point. The head is short on a short arrow, so the arrow keeps its true length. The parts of the arrows inside or behind the part show faded. With **Fixed**, a small square is at the tail of each arrow. A purple ghost shows the target at its moved position, at true scale: a transparent face, a line for an edge, or a dot for a vertex or a point. The arrows and the ghost show in this step and in the Solve step, not in the Results step. A fit of the view shows all the arrows and the ghost, also when they are far from the part.
 
 Enter in the force, pressure or displacement value field applies the value and closes the dialog. If the value is not valid, the field shows the old value again and the dialog stays open.
 

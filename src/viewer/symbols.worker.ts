@@ -41,6 +41,7 @@ self.addEventListener('message', ({ data }: MessageEvent<SymbolRequest>) => {
     data.loads,
     mesh,
     data.rotation,
+    data.unit,
     data.arrowRadius,
   )
   const ghost = displacementGhosts(data.loads, mesh, data.rotation, data.unit)

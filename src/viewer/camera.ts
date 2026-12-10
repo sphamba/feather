@@ -2,6 +2,8 @@ const DEG = Math.PI / 180
 const TAN = Math.tan((35 * DEG) / 2)
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+const boxRadius = (lo: number[], hi: number[]) =>
+  Math.max(Math.hypot(...hi.map((h, i) => h - lo[i]!)) / 2, 1e-6)
 
 export interface View {
   yaw: number
@@ -40,24 +42,29 @@ export class Camera {
   pitch = 30 * DEG
   dist = 1
   radius = 1
+  /** The radius of the framed box, which can be larger than the part `radius`. */
+  frameRadius = 1
   aspect = 1
-  private clipCenter?: number[]
-  private clipRadius?: number
+  /** The box that the near and far planes always include. */
+  clip?: [number[], number[]]
 
-  fit(lo: number[], hi: number[], preserveRotation = false, clip?: [number[], number[]]) {
-    this.target = lo.map((l, i) => (l + hi[i]!) / 2)
+  /** The part box `lo`, `hi` sets the radius. The view frames `frame`, the part box by default. */
+  fit(
+    lo: number[],
+    hi: number[],
+    preserveRotation = false,
+    frame: [number[], number[]] = [lo, hi],
+  ) {
+    this.target = frame[0].map((l, i) => (l + frame[1][i]!) / 2)
     this.center = this.target
-    this.radius = Math.max(Math.hypot(...hi.map((h, i) => h - lo[i]!)) / 2, 1e-6)
-    this.clipCenter = clip?.[0].map((l, i) => (l + clip[1][i]!) / 2)
-    this.clipRadius = clip
-      ? Math.max(Math.hypot(...clip[1].map((h, i) => h - clip[0][i]!)) / 2, 1e-6)
-      : undefined
+    this.radius = boxRadius(lo, hi)
+    this.frameRadius = boxRadius(...frame)
     if (!preserveRotation) {
       this.yaw = -45 * DEG
       this.pitch = 30 * DEG
     }
     const t = TAN * Math.min(1, this.aspect)
-    this.dist = this.radius * Math.sqrt(1 + 1 / (t * t))
+    this.dist = this.frameRadius * Math.sqrt(1 + 1 / (t * t))
   }
 
   orbit(dx: number, dy: number) {
@@ -70,7 +77,7 @@ export class Camera {
   }
 
   zoom(k: number, nx: number, ny: number) {
-    const dist = clamp(this.dist * k, this.radius * 0.01, this.radius * 100)
+    const dist = clamp(this.dist * k, this.radius * 0.01, this.frameRadius * 100)
     this.move(nx, ny, 1 - dist / this.dist)
     this.dist = dist
   }
@@ -129,8 +136,8 @@ export class Camera {
 
   projection(): [Float32Array, Float32Array] {
     const { back } = this.basis()
-    const center = this.clipCenter ?? this.center
-    const radius = this.clipRadius ?? this.radius
+    const center = this.clip?.[0].map((l, i) => (l + this.clip![1][i]!) / 2) ?? this.center
+    const radius = this.clip ? boxRadius(...this.clip) : this.radius
     const depth = center.reduce((s, c, i) => s + (this.target[i]! - c) * back[i]!, this.dist)
     const n = Math.max(depth - radius * 1.05, radius * 0.02)
     const f = Math.max(depth + radius * 1.05, n * 2)

@@ -17,8 +17,10 @@ const GLYPH_COLORS: [number, number, number][] = [
   PURPLE,
 ]
 const ARROW_HEAD = 2.5
-const GHOST_LINES = 4
-/** Premultiplied purple. The part hides the ghost, so the hidden parts show faintly. */
+/** The displacement head is at most this fraction of the arrow, so that a short arrow keeps its true length. */
+const DISPLACEMENT_HEAD_FRACTION = 0.3
+const DISPLACEMENT_ARROWS = 2
+/** Premultiplied purple. The part hides the displacement symbols, so the hidden parts show faintly. */
 const ghostColor = (alpha: number) => [...PURPLE.map((value) => value * alpha), alpha]
 /** Label id of the first labeled result marker. The next markers go down from it. */
 export const MARKER_LABEL = -2
@@ -344,6 +346,7 @@ export abstract class ViewerRender extends ViewerInteraction {
         gl.uniform2f(u.uViewport!, w, h)
         gl.uniform1f(u.uWidth!, FORCE_ARROW_LINE_WIDTH * devicePixelRatio)
         gl.uniform1f(u.uHeadSize!, ARROW_HEAD)
+        gl.uniform1f(u.uHeadFraction!, 1)
         gl.uniform4f(u.uColor!, 0.153, 0.278, 0.847, 1)
         gl.bindVertexArray(this.arrows.vao)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.arrows.count)
@@ -356,13 +359,14 @@ export abstract class ViewerRender extends ViewerInteraction {
         gl.uniform1f(u.uWidth!, FORCE_ARROW_LINE_WIDTH * devicePixelRatio)
         gl.bindVertexArray(this.glyphs.vao)
         gl.bindBuffer(GL.ARRAY_BUFFER, this.glyphs.buffer)
+        gl.uniform1f(u.uHeadFraction!, DISPLACEMENT_HEAD_FRACTION)
         let first = 0
         for (const [group, count] of this.glyphs.counts.entries()) {
           if (count) {
             for (const location of [0, 1])
               gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, first * 24 + location * 12)
-            gl.uniform1f(u.uHeadSize!, group === 2 ? ARROW_HEAD : 0)
-            if (group === GHOST_LINES) {
+            gl.uniform1f(u.uHeadSize!, group === DISPLACEMENT_ARROWS ? ARROW_HEAD : 0)
+            if (group >= DISPLACEMENT_ARROWS) {
               gl.depthFunc(GL.GREATER)
               gl.uniform4fv(u.uColor!, ghostColor(0.3))
               gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, count)

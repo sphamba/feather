@@ -520,6 +520,14 @@ const forceLoad = (id: number, value: number, faceIds = [0]): Load => ({
   vector: [0, value, 0],
 })
 
+const force = (vector: [number, number, number]): Load => ({
+  id: 1,
+  kind: 'force',
+  target: { type: 'face', ids: [0] },
+  unit: 'N',
+  vector,
+})
+
 const pressureLoad = (id: number, faceIds: number[]): Extract<Load, { kind: 'pressure' }> => ({
   id,
   kind: 'pressure',
@@ -827,7 +835,7 @@ it('places edge and vertex force arrows only inside the target radius', () => {
   }
 })
 
-it('puts every arrow head of a pushing force on the surface, also on tangent faces', async () => {
+it('puts the head of a pushing force on the surface and the tail on tangent faces, never inside', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())
   const mesh = p.part!.mesh
@@ -844,11 +852,36 @@ it('puts every arrow head of a pushing force on the surface, also on tangent fac
     radius: 1,
   }
   const arrows = loadArrows([load], mesh, identityRotation(), 'mm', 10)
-  const heads = Array.from({ length: arrows.length / 6 }, (_, i) =>
-    arrows.slice(i * 6 + 3, i * 6 + 6),
+  const lines = Array.from({ length: arrows.length / 6 }, (_, i) => arrows.slice(i * 6, i * 6 + 6))
+  expect(lines.some(([, , , , , z]) => z! > 0.99 && z! < 1.05)).toBe(true)
+  expect(lines.some(([, y, z, , , tipZ]) => y! > 0.99 && y! < 1.05 && tipZ! < z! - 1)).toBe(true)
+  for (const line of lines)
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      const point = [0, 1, 2].map((axis) => line[axis]! + t * (line[axis + 3]! - line[axis]!))
+      expect(Math.max(...point.map(Math.abs))).toBeGreaterThan(0.99)
+    }
+})
+
+it('puts the head of a force slightly into a flat face on the surface and the tail of a tangent force', () => {
+  const angle = (10 * Math.PI) / 180
+  const into = loadArrows(
+    [force([Math.cos(angle), 0, -Math.sin(angle)])],
+    glyphMesh(),
+    identityRotation(),
+    'mm',
+    1,
   )
-  expect(heads.some(([, y, z]) => z! < 0.9 && y! > 0.99)).toBe(true)
-  for (const head of heads) expect(Math.max(...head.map(Math.abs))).toBeLessThan(1.05)
+  const tangent = loadArrows([force([1, 0, 0])], glyphMesh(), identityRotation(), 'mm', 1)
+  expect(into.length).toBeGreaterThan(0)
+  expect(tangent.length).toBeGreaterThan(0)
+  for (let index = 0; index < into.length; index += 6) {
+    expect(into[index + 5]).toBeCloseTo(0.004)
+    expect(into[index + 2]).toBeCloseTo(0.004 + 0.4 * Math.sin(angle))
+  }
+  for (let index = 0; index < tangent.length; index += 6) {
+    expect(tangent[index + 2]).toBeCloseTo(0.004)
+    expect(tangent[index + 3]! - tangent[index]!).toBeCloseTo(0.4)
+  }
 })
 
 it('stops arrow shafts before they pass through other parts of the surface', () => {
@@ -1221,24 +1254,27 @@ it('allows a study with displacements and no load, and draws one arrow for each 
   expect(p.canGo(3)).toBe(false)
 
   const mesh = glyphMesh()
-  const arrows = (loads: Load[]) => displacementArrows(loads, mesh, identityRotation(), 10)
+  const arrows = (loads: Load[], unit: 'mm' | 'cm' = 'mm') =>
+    displacementArrows(loads, mesh, identityRotation(), unit, 10)
 
   const free = arrows([item([0, 0, 1])])
-  expect(round(free.arrows)).toEqual([0, 0, 0.04, 0, 0, 4.04])
+  expect(round(free.arrows)).toEqual([0, 0, 0, 0, 0, 1])
   expect(free.marks).toHaveLength(0)
-  expect(round(arrows([item([0, 0, -1])]).arrows)).toEqual([0, 0, 4.04, 0, 0, 0.04])
+  expect(round(arrows([item([0, 0, -1])]).arrows)).toEqual([0, 0, 0, 0, 0, -1])
+  expect(round(arrows([item([0, 0, 20])], 'cm').arrows)).toEqual([0, 0, 0, 0, 0, 2])
+  expect(round(arrows([item([30, 0, 0])]).arrows)).toEqual([0, 0, 0, 30, 0, 0])
   const fixed = arrows([item([0, 0, 1], 'fixed')])
   expect(fixed.marks).toHaveLength(4 * 6)
-  for (let z = 2; z < fixed.marks.length; z += 3)
-    expect(fixed.marks[z]).toBeGreaterThanOrEqual(0.04 - 1e-6)
-  const scaled = arrows([item([0, 0, 2]), item([0, 0, 0.5], 'free', { type: 'edge', ids: [0] })])
-  const lengths = Array.from({ length: scaled.arrows.length / 6 }, (_, k) =>
-    Math.hypot(
-      ...[0, 1, 2].map((axis) => scaled.arrows[k * 6 + 3 + axis]! - scaled.arrows[k * 6 + axis]!),
-    ),
-  )
-  expect(lengths[0]).toBeCloseTo(4)
-  for (const length of lengths.slice(1)) expect(length).toBeCloseTo(1)
+  for (let z = 2; z < fixed.marks.length; z += 3) {
+    expect(fixed.marks[z]).toBeGreaterThanOrEqual(-1e-6)
+    expect(fixed.marks[z]).toBeLessThanOrEqual(0.2 + 1e-6)
+  }
+  const onFace = arrows([item([0, 0, 0.5], 'free', { type: 'face', ids: [0] })])
+  expect(onFace.arrows.length).toBeGreaterThan(6)
+  for (let k = 0; k < onFace.arrows.length; k += 6) {
+    expect(onFace.arrows[k + 2]).toBeCloseTo(0)
+    expect(onFace.arrows[k + 5]).toBeCloseTo(0.5)
+  }
   expect(arrows([item([0, 0, 0])]).arrows).toHaveLength(0)
 
   const ghosts = (

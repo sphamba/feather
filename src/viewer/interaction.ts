@@ -182,7 +182,7 @@ export abstract class ViewerInteraction extends ViewerGeometry {
         this.updateClip()
       }
     }
-    this.updateArrows()
+    this.updateArrows(false, changed)
   }
 
   setSupportsAndLoads(

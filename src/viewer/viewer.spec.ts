@@ -356,6 +356,12 @@ it('uses analytic capsule and sphere coverage with exact depth and preserves arr
   expect(edgeVertex).not.toContain('gl_Position.z -=')
   expect(vertexShader).not.toContain('uPickOffset')
   expect(arrowVertex).toContain('vLength = 2.0 * len / uWidth')
+  expect(readFileSync('src/viewer/shaders/arrow.frag.glsl', 'utf8')).toContain(
+    'float head = vLength - min(uHeadSize, uHeadFraction * vLength);',
+  )
+  expect(readFileSync('src/viewer/render.ts', 'utf8')).toContain(
+    'const DISPLACEMENT_HEAD_FRACTION = 0.3',
+  )
   expect(viewer).toContain('this.program(arrowVert, arrowFrag)')
   expect(viewer.match(/impostor\(pickImpostorFrag\)/g)).toHaveLength(2)
 })
@@ -1400,7 +1406,7 @@ it('moves the surface displacement onto the mesh line nodes', async () => {
   ])
 })
 
-it('builds the symbols in a worker, debounces the zoom and drops a build that a zoom cancels', async () => {
+async function symbolViewer() {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', () => ({ addEventListener: noop }))
   vi.stubGlobal(
@@ -1445,7 +1451,7 @@ it('builds the symbols in a worker, debounces the zoom and drops a build that a 
     updateLoadRegion: noop,
     partMesh: {},
   })
-  const reply = (index: number) =>
+  const reply = (index: number, ghostPoints = new Float32Array()) =>
     onMessage({
       data: {
         generation: posted[index]!.generation,
@@ -1456,9 +1462,14 @@ it('builds the symbols in a worker, debounces the zoom and drops a build that a 
         marks: new Float32Array(),
         ghostFill: new Float32Array(),
         ghostLines: new Float32Array(),
-        ghostPoints: new Float32Array(),
+        ghostPoints,
       },
     })
+  return { viewer, canvas, posted, reply }
+}
+
+it('builds the symbols in a worker, debounces the zoom and drops a build that a zoom cancels', async () => {
+  const { viewer, canvas, posted, reply } = await symbolViewer()
   const wheel = () =>
     canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 200, cancelable: true }))
   const setSupports = () =>
@@ -1509,4 +1520,40 @@ it('builds the symbols in a worker, debounces the zoom and drops a build that a 
   expect(posted).toHaveLength(5)
   viewer.dispose()
   vi.useRealTimers()
+})
+
+it('clips to the symbols at once and frames them only on a fit, with the glyph size from the part', async () => {
+  const { viewer, posted, reply } = await symbolViewer()
+  const camera = viewer['camera']
+  Object.assign(viewer, {
+    partMesh: { positions: new Float32Array([0, 0, 0, 1, 1, 1]) },
+    partBox: [
+      [0, 0, 0],
+      [1, 1, 1],
+    ],
+  })
+  viewer['setBox']()
+  const { target, dist, radius } = camera
+  const loads = (rotation: number[]) => viewer.setSupportsAndLoads([], [], rotation as never, 'mm')
+
+  loads([1, 0, 0, 0, 1, 0, 0, 0, 1])
+  reply(posted.length - 1, new Float32Array([10, 0, 0]))
+  expect(camera.clip![1][0]).toBe(10)
+  expect(camera.target).toEqual(target)
+  expect(camera.dist).toBe(dist)
+
+  viewer['fit'](true)
+  expect(camera.target[0]).toBeCloseTo(5)
+  expect(camera.radius).toBe(radius)
+  expect(camera.frameRadius).toBeGreaterThan(radius * 5)
+  viewer['updateArrows']()
+  expect((posted[posted.length - 1] as unknown as { glyphRadius: number }).glyphRadius).toBeCloseTo(
+    radius,
+  )
+  reply(posted.length - 1, new Float32Array([10, 0, 0]))
+
+  loads([0, -1, 0, 1, 0, 0, 0, 0, 1])
+  reply(posted.length - 1, new Float32Array([0, -20, 0]))
+  expect(camera.target[0]).toBeCloseTo(9.5)
+  viewer.dispose()
 })

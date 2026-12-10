@@ -29,7 +29,8 @@ it('keeps the clip box in range after zoom, pan and orbit', () => {
     [-50, -50, -1],
     [50, 50, 0],
   ]
-  camera.fit([-10, -10, 0], [10, 10, 40], false, clip)
+  camera.clip = clip
+  camera.fit([-10, -10, 0], [10, 10, 40])
 
   const expectClipInDepth = () => {
     const [projection] = camera.projection()
@@ -112,6 +113,7 @@ it('preserves the camera for simplified surfaces and fits new parts', async () =
   const { Viewer } = await import('./viewer')
   const gl = new Proxy({}, { get: (_, key) => (key === 'getParameter' ? () => 4096 : () => ({})) })
   const fit = vi.fn<() => void>()
+  const updateArrows = vi.fn<() => void>()
   const viewer = Object.assign(Object.create(Viewer.prototype), {
     gl,
     options: {},
@@ -122,7 +124,8 @@ it('preserves the camera for simplified surfaces and fits new parts', async () =
     freeMesh: vi.fn<() => void>(),
     updateEntityState: vi.fn<() => void>(),
     updateLoadRegion: vi.fn<() => void>(),
-    updateArrows: vi.fn<() => void>(),
+    updateArrows,
+    setClip: vi.fn<() => void>(),
     fit,
   }) as InstanceType<typeof Viewer>
   const mesh: PartMesh = {
@@ -140,9 +143,11 @@ it('preserves the camera for simplified surfaces and fits new parts', async () =
 
   viewer.setMesh(mesh, true)
   expect(fit).not.toHaveBeenCalled()
+  expect(updateArrows).toHaveBeenLastCalledWith(false, false)
 
   viewer.setMesh(mesh)
   expect(fit).toHaveBeenCalledOnce()
+  expect(updateArrows).toHaveBeenLastCalledWith(false, true)
 })
 
 it('composes a column-major model view from the row-major usage rotation', async () => {
@@ -167,15 +172,16 @@ it('recomputes exact usage bounds and refits with the camera rotation preserved'
     partMesh: { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 2, 0]) } as PartMesh,
     fit,
     updateArrows,
+    setClip: vi.fn<() => void>(),
   }) as InstanceType<typeof Viewer>
 
   viewer.setRotation(axisRotation(2, 90))
 
   expect(fit).toHaveBeenCalledWith(true)
-  expect(updateArrows).toHaveBeenCalledOnce()
+  expect(updateArrows).toHaveBeenCalledWith(false, true)
   viewer.setRotation(axisRotation(2, 90))
   expect(fit).toHaveBeenCalledOnce()
-  expect(updateArrows).toHaveBeenCalledTimes(2)
+  expect(updateArrows).toHaveBeenLastCalledWith(false, false)
   const box = (viewer as unknown as { partBox: number[][] }).partBox
   const expected = [
     [-2, 0, 0],

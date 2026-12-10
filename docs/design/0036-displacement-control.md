@@ -74,6 +74,6 @@ DC-1 is the LE-2 cantilever with a displacement item on the tip face. The reacti
 
 ## 9. View
 
-Each displacement item has purple arrows along its direction, with one head. The arrow length is proportional to the set displacement, compared with the largest displacement item. With **Fixed** other directions, a small square is at the tail of each arrow.
+Each displacement item has purple arrows along its direction, with one head, at true scale. Each arrow starts on the surface at a sample point, and its tip is at the sample point moved by the set displacement. Thus the tips touch the ghost. The parts of the arrows inside or behind the part show faded. With **Fixed** other directions, a small square is at the tail of each arrow.
 
 A purple ghost shows the target moved by the set displacement at true scale: a transparent fill and a boundary line for a face, a line for an edge, a dot for a vertex or a picked point. The ghost shows the target, not the region of the radius. The ghost does not show in the Results step. Refer to [viewer](../architecture/viewer.md#symbols).
