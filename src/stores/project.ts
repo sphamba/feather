@@ -173,6 +173,7 @@ export const useProjectStore = defineStore('project', () => {
 
   /** The infill solid edges for the Material step. Each new request makes older replies stale. */
   const infillEdges = shallowRef<Float32Array>(new Float32Array())
+  const infillBusy = ref(false)
   let infillRun = 0
   watch(
     [
@@ -183,9 +184,12 @@ export const useProjectStore = defineStore('project', () => {
     async ([solid, thickness, width], previous) => {
       const id = ++infillRun
       if (solid !== previous?.[0]) infillEdges.value = new Float32Array()
+      infillBusy.value = !!solid
       if (!solid) return
       const edges = await core.infillEdges(thickness, width).catch(() => new Float32Array())
-      if (id === infillRun) infillEdges.value = edges
+      if (id !== infillRun) return
+      infillEdges.value = edges
+      infillBusy.value = false
     },
     { immediate: true },
   )
@@ -341,6 +345,7 @@ export const useProjectStore = defineStore('project', () => {
     meshSize,
     lineWidth,
     infillEdges,
+    infillBusy,
     strengthXY,
     strengthZ,
     shearZ,

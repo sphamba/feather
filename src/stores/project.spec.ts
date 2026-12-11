@@ -1649,6 +1649,32 @@ it('keeps the infill edges of the newest request', async () => {
   expect(p.infillEdges).toBe(newest)
 })
 
+it('stays busy until the newest infill request ends, also on error', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const replies: [(edges: Float32Array) => void, (error: Error) => void][] = []
+  core.infillEdges.mockImplementation(() => new Promise((done, fail) => replies.push([done, fail])))
+  expect(p.infillBusy).toBe(false)
+  p.step = 1
+  await nextTick()
+  expect(p.infillBusy).toBe(true)
+  p.walls = 4
+  await nextTick()
+
+  replies[0]![0](new Float32Array(6))
+  await new Promise((resolve) => setTimeout(resolve))
+  expect(p.infillBusy).toBe(true)
+  replies[1]![1](new Error('stopped'))
+  await vi.waitFor(() => expect(p.infillBusy).toBe(false))
+
+  p.walls = 5
+  await nextTick()
+  expect(p.infillBusy).toBe(true)
+  p.step = 2
+  await nextTick()
+  expect(p.infillBusy).toBe(false)
+})
+
 it('selects faces in the Part step with the Loads step rule and opens the panel at the last face', async () => {
   const p = useProjectStore()
   await p.importBytes('cube.stl', cube())

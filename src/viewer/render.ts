@@ -340,7 +340,7 @@ export abstract class ViewerRender extends ViewerInteraction {
       gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
       u = use(p.edge, { uEntityState: this.entityTexture! })
       gl.uniform1i(u.uXray!, 0)
-      gl.uniform4f(u.uFlatColor!, 0.3, 0.34, 0.38, 0.4)
+      gl.uniform4f(u.uFlatColor!, 0.3, 0.34, 0.38, 0.2)
       gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
       gl.uniformMatrix4fv(u.uInvProj!, false, invProj)

@@ -259,7 +259,7 @@ watch(
         text="The fill inside the walls, in percent. Less infill makes the part lighter and weaker."
     /></span>
     <div class="row">
-      <input id="infill" v-model.number="p.infill" type="range" min="5" max="100" />
+      <input id="infill" v-model.number="p.infill" type="range" min="5" max="100" step="5" />
       <output for="infill">{{ p.infill }} %</output>
     </div>
 
@@ -342,10 +342,17 @@ watch(
     <p class="help">
       Use the values from your slicer. Walls also include the top and bottom layers.
     </p>
+    <p v-if="p.infillBusy" class="help row" role="status">
+      <span class="spinner" aria-hidden="true" />Calculating the infill…
+    </p>
   </div>
 </template>
 
 <style scoped>
+.row .spinner {
+  width: 14px;
+  height: 14px;
+}
 .plate-scene {
   position: relative;
   width: 100%;

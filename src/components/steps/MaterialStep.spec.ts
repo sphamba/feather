@@ -282,6 +282,33 @@ it('puts the infill slider between the filament note and the material values', (
   expect(host.querySelectorAll('#infill')).toHaveLength(1)
 })
 
+it('sets the infill slider in steps of 5 % and keeps a loaded value that is not a step', async () => {
+  const { host, p } = render()
+  const slider = host.querySelector<HTMLInputElement>('#infill')!
+  expect([slider.min, slider.max, slider.step]).toEqual(['5', '100', '5'])
+  p.infill = 23
+  await nextTick()
+  expect(host.querySelector('output[for="infill"]')!.textContent).toBe('23 %')
+  slider.value = '100'
+  slider.dispatchEvent(new Event('input'))
+  expect(p.infill).toBe(100)
+})
+
+it('shows a status spinner in the Walls field while the infill is calculated', async () => {
+  const { host, p } = render()
+  const status = () => host.querySelector('[role="status"]')
+  await nextTick()
+  expect(status()).toBeNull()
+  p.infillBusy = true
+  await nextTick()
+  expect(status()!.textContent!.trim()).toBe('Calculating the infill…')
+  expect(status()!.querySelector('.spinner')!.getAttribute('aria-hidden')).toBe('true')
+  expect(status()!.closest('.field')!.textContent).toContain('Walls')
+  p.infillBusy = false
+  await nextTick()
+  expect(status()).toBeNull()
+})
+
 it('shows the infill compliance and weakness factors from the infill and the exponents', async () => {
   const { host, p } = render()
   const details = host.querySelector('details.material-fields')!
