@@ -119,6 +119,7 @@ type Progress = MeshProgress | SolveProgress
 type Response = {
   mesh?: PartMesh
   faceSizes?: Float64Array
+  infillEdges?: Float32Array
   volumeMesh?: GeneratedMesh
   solution?: SolutionData
   buckling?: BucklingData
@@ -142,6 +143,7 @@ type Request =
   | { type: 'faceSizes' }
   | { type: 'deleteFaces'; faces: Uint32Array }
   | { type: 'restoreGeometry' }
+  | { type: 'infillEdges'; thickness: number; lineWidth: number }
   | ({ type: 'mesh'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'refine'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
@@ -310,6 +312,13 @@ export function createCore() {
     return response.faceSizes
   }
 
+  /** The feature edges of the infill solid, 6 values per segment, lengths in the part unit. */
+  async function infillEdges(thickness: number, lineWidth: number): Promise<Float32Array> {
+    const response = await request({ type: 'infillEdges', thickness, lineWidth })
+    if (!response.infillEdges) throw new Error('The core did not return the infill edges.')
+    return response.infillEdges
+  }
+
   async function editGeometry(message: Exclude<Request, { type: 'load' }>): Promise<PartMesh> {
     const response = await request(message)
     if (!response.mesh) throw new Error('The core did not return the part.')
@@ -462,6 +471,7 @@ export function createCore() {
   return {
     loadStl,
     faceSizes,
+    infillEdges,
     deleteFaces,
     restoreGeometry,
     restoreMesh,

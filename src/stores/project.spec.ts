@@ -81,6 +81,7 @@ const core = vi.hoisted(() => ({
       ) => Promise<GeneratedMesh>
     >(),
   faceSizes: vi.fn<() => Promise<Float64Array>>(),
+  infillEdges: vi.fn<(thickness: number, lineWidth: number) => Promise<Float32Array>>(),
   deleteFaces: vi.fn<(faces: number[]) => Promise<PartMesh>>(),
   restoreGeometry: vi.fn<() => Promise<PartMesh>>(),
   solvePart:
@@ -119,6 +120,7 @@ vi.mock('@/core', () => ({
     meshPart: core.meshPart,
     refinePart: core.refinePart,
     faceSizes: core.faceSizes,
+    infillEdges: core.infillEdges,
     deleteFaces: core.deleteFaces,
     restoreGeometry: core.restoreGeometry,
     solvePart: core.solvePart,
@@ -139,6 +141,7 @@ beforeEach(() => {
   core.meshPart.mockReset()
   core.refinePart.mockReset()
   core.faceSizes.mockReset()
+  core.infillEdges.mockReset().mockResolvedValue(new Float32Array())
   core.deleteFaces.mockReset()
   core.restoreGeometry.mockReset()
   core.solvePart.mockReset()
@@ -1589,6 +1592,61 @@ it('gets the face sizes once per geometry and finds the faces below the slider s
   expect(p.showSmallFaces).toBe(false)
   await p.setSmallFaces(true)
   expect(core.faceSizes).toHaveBeenCalledTimes(2)
+})
+
+it('gets the infill edges in part units only in the Material step and below 100 % infill', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  p.unit = 'cm'
+  p.walls = 2
+  await nextTick()
+  expect(core.infillEdges).not.toHaveBeenCalled()
+
+  const edges = new Float32Array([0, 0, 0, 1, 1, 1])
+  core.infillEdges.mockResolvedValue(edges)
+  p.step = 1
+  await vi.waitFor(() => expect(p.infillEdges).toBe(edges))
+  expect(core.infillEdges).toHaveBeenCalledExactlyOnceWith(
+    expect.closeTo(0.08),
+    expect.closeTo(0.04),
+  )
+  p.infill = 30
+  await nextTick()
+  expect(core.infillEdges).toHaveBeenCalledOnce()
+
+  p.infill = 100
+  await nextTick()
+  expect(p.infillEdges).toHaveLength(0)
+  p.infill = 50
+  await vi.waitFor(() => expect(p.infillEdges).toBe(edges))
+  p.lineWidth = 0.5
+  await nextTick()
+  expect(core.infillEdges).toHaveBeenLastCalledWith(expect.closeTo(0.1), expect.closeTo(0.05))
+  expect(p.infillEdges).toBe(edges)
+
+  p.step = 2
+  await nextTick()
+  expect(p.infillEdges).toHaveLength(0)
+  expect(core.infillEdges).toHaveBeenCalledTimes(3)
+})
+
+it('keeps the infill edges of the newest request', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const replies: ((edges: Float32Array) => void)[] = []
+  core.infillEdges.mockImplementation(() => new Promise((done) => replies.push(done)))
+  p.step = 1
+  await nextTick()
+  p.walls = 4
+  await nextTick()
+  expect(replies).toHaveLength(2)
+
+  const newest = new Float32Array(6).fill(2)
+  replies[1]!(newest)
+  await vi.waitFor(() => expect(p.infillEdges).toBe(newest))
+  replies[0]!(new Float32Array(6))
+  await new Promise((resolve) => setTimeout(resolve))
+  expect(p.infillEdges).toBe(newest)
 })
 
 it('selects faces in the Part step with the Loads step rule and opens the panel at the last face', async () => {

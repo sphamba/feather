@@ -1,4 +1,5 @@
 pub mod bvh;
+pub mod infill;
 pub mod simplify;
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { createCore } from '@/core'
 import { faceAreas } from '@/mesh'
 import { partToUsage } from '@/orientation'
@@ -171,6 +171,25 @@ export const useProjectStore = defineStore('project', () => {
   const geometry = useGeometry(core, partState, items, clearVolumeMesh)
   const { setSmallFaces, deleteFaces, restoreGeometry } = geometry
 
+  /** The infill solid edges for the Material step. Each new request makes older replies stale. */
+  const infillEdges = shallowRef<Float32Array>(new Float32Array())
+  let infillRun = 0
+  watch(
+    [
+      () => step.value === 1 && infill.value < 100 && part.value?.mesh,
+      print.fileWallThickness,
+      () => lineWidth.value / UNITS[unit.value],
+    ],
+    async ([solid, thickness, width], previous) => {
+      const id = ++infillRun
+      if (solid !== previous?.[0]) infillEdges.value = new Float32Array()
+      if (!solid) return
+      const edges = await core.infillEdges(thickness, width).catch(() => new Float32Array())
+      if (id === infillRun) infillEdges.value = edges
+    },
+    { immediate: true },
+  )
+
   const partWeight = computed(() => {
     const fraction = infill.value / 100
     const mesh = volumeMesh.value ?? result.value?.mesh
@@ -321,6 +340,7 @@ export const useProjectStore = defineStore('project', () => {
     followCurvature,
     meshSize,
     lineWidth,
+    infillEdges,
     strengthXY,
     strengthZ,
     shearZ,

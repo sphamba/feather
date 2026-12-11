@@ -40,6 +40,7 @@ export abstract class ViewerRender extends ViewerInteraction {
   private showMeshLines = true
   private showEdges = true
   private boxLines?: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer }
+  private infillEdges?: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }
   private dimensions: {
     choice: DimensionChoice
     points: number[][]
@@ -51,6 +52,28 @@ export abstract class ViewerRender extends ViewerInteraction {
   setShowEdges(show: boolean) {
     if (this.showEdges === show) return
     this.showEdges = show
+    this.request()
+  }
+
+  /** X-ray lines over the part, 6 values (2 end points) per segment. */
+  setInfillEdges(positions: Float32Array) {
+    const gl = this.gl
+    if (!this.infillEdges) {
+      const vao = gl.createVertexArray()
+      const buffer = gl.createBuffer()
+      gl.bindVertexArray(vao)
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+      for (const location of [0, 1]) {
+        gl.enableVertexAttribArray(location)
+        gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, location * 12)
+        gl.vertexAttribDivisor(location, 1)
+      }
+      gl.bindVertexArray(null)
+      this.infillEdges = { vao, buffer, count: 0 }
+    }
+    gl.bindBuffer(GL.ARRAY_BUFFER, this.infillEdges.buffer)
+    gl.bufferData(GL.ARRAY_BUFFER, positions, GL.STATIC_DRAW)
+    this.infillEdges.count = positions.length / 6
     this.request()
   }
 
@@ -310,6 +333,25 @@ export abstract class ViewerRender extends ViewerInteraction {
       this.clipUniforms(u, false)
       gl.disable(GL.BLEND)
       gl.depthFunc(GL.LESS)
+    }
+    if (this.infillEdges?.count) {
+      gl.disable(GL.DEPTH_TEST)
+      gl.enable(GL.BLEND)
+      gl.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
+      u = use(p.edge, { uEntityState: this.entityTexture! })
+      gl.uniform1i(u.uXray!, 0)
+      gl.uniform4f(u.uFlatColor!, 0.3, 0.34, 0.38, 0.4)
+      gl.uniformMatrix4fv(u.uView!, false, partView)
+      gl.uniformMatrix4fv(u.uProj!, false, proj)
+      gl.uniformMatrix4fv(u.uInvProj!, false, invProj)
+      gl.uniform2f(u.uViewport!, w, h)
+      gl.uniform1f(u.uWidth!, lineWidth / 2)
+      gl.vertexAttribI4ui(2, 0, 0, 0, 0)
+      gl.bindVertexArray(this.infillEdges.vao)
+      gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.infillEdges.count)
+      gl.uniform4f(u.uFlatColor!, 0, 0, 0, 0)
+      gl.disable(GL.BLEND)
+      gl.enable(GL.DEPTH_TEST)
     }
     this.drawBoxLines(view, proj)
     if (!this.options.plate) {

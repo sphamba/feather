@@ -19,6 +19,7 @@ const viewerMocks = vi.hoisted(() => ({
   setHighlight: vi.fn<(...args: unknown[]) => void>(),
   setAnchor: vi.fn<(...args: unknown[]) => void>(),
   setPicking: vi.fn<(...args: unknown[]) => void>(),
+  setInfillEdges: vi.fn<(positions: Float32Array) => void>(),
   turnTo: vi.fn<(...args: unknown[]) => void>(),
   showMotion: vi.fn<(...args: unknown[]) => void>(),
   onOverlay:
@@ -55,6 +56,7 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
             if (key === 'setHighlight') return viewerMocks.setHighlight
             if (key === 'setAnchor') return viewerMocks.setAnchor
             if (key === 'setPicking') return viewerMocks.setPicking
+            if (key === 'setInfillEdges') return viewerMocks.setInfillEdges
             if (key === 'turnTo') return viewerMocks.turnTo
             if (key === 'showMotion') return viewerMocks.showMotion
             return vi.fn<() => void>()
@@ -90,6 +92,7 @@ afterEach(() => {
   viewerMocks.setHighlight.mockClear()
   viewerMocks.setAnchor.mockClear()
   viewerMocks.setPicking.mockClear()
+  viewerMocks.setInfillEdges.mockClear()
   viewerMocks.turnTo.mockClear()
   viewerMocks.showMotion.mockClear()
   viewerMocks.onOverlay.mockReset()
@@ -856,6 +859,22 @@ it('shades the original part in steps 0 to 2 and the tets in step 3', async () =
     await nextTick()
     expect(viewerMocks.setVolumeMesh).toHaveBeenLastCalledWith(step === 3 ? mesh : null)
   }
+})
+
+it('shows the infill edges in the part frame, also after a print direction change', async () => {
+  const p = await mountViewPort(() => {})
+  expect(viewerMocks.setInfillEdges).toHaveBeenLastCalledWith(new Float32Array())
+  const edges = new Float32Array([0.5, 0.2, 0, 1.5, 0.2, 0])
+  p.infillEdges = edges
+  await nextTick()
+  expect(viewerMocks.setInfillEdges).toHaveBeenLastCalledWith(edges)
+  const calls = viewerMocks.setInfillEdges.mock.calls.length
+  p.printRotation = [0, 1, 0, -1, 0, 0, 0, 0, 1]
+  await nextTick()
+  expect(viewerMocks.setInfillEdges).toHaveBeenCalledTimes(calls)
+  p.infillEdges = new Float32Array()
+  await nextTick()
+  expect(viewerMocks.setInfillEdges).toHaveBeenLastCalledWith(new Float32Array())
 })
 
 it('shows the upload spinner on the step only for a large mesh and uploads the newest mesh', async () => {

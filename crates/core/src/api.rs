@@ -2481,6 +2481,21 @@ impl Part {
         self.render.edge_positions.clone()
     }
 
+    /// Feature edges of the infill solid for the wall thickness and the line width, in part units:
+    /// 6 values (2 end points) per segment. Empty if there is no infill.
+    #[wasm_bindgen(js_name = infillEdges)]
+    pub fn infill_edges(&self, thickness: f64, line_width: f64) -> Result<Vec<f32>, JsError> {
+        if !(thickness > 0.0 && thickness.is_finite() && line_width > 0.0 && line_width.is_finite())
+        {
+            return Err(JsError::new(
+                "The wall thickness and the line width must be more than 0.",
+            ));
+        }
+        let solid = crate::geometry::infill::infill(&self.geometry, thickness, line_width)
+            .map_err(|error| JsError::new(&error))?;
+        Ok(solid.edge_positions())
+    }
+
     #[wasm_bindgen(getter, js_name = edgeIds)]
     pub fn edge_ids(&self) -> Vec<u32> {
         self.render.edge_ids.clone()

@@ -408,6 +408,7 @@ onMounted(() => {
     },
   })
   if (p.part) viewer.setMesh(p.part.mesh)
+  viewer.setInfillEdges(p.infillEdges)
   viewer.setPoints(p.points)
   viewer.setVolumeMesh(displayedMesh.value)
   viewer.setShowMeshLines(meshLines.value)
@@ -437,6 +438,10 @@ watch(
   () => p.part?.mesh,
   (mesh) => mesh && viewer?.setMesh(mesh, p.simplifying),
   { flush: 'sync' },
+)
+watch(
+  () => p.infillEdges,
+  (edges) => viewer?.setInfillEdges(edges),
 )
 watch(
   () => p.points,

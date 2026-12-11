@@ -44,8 +44,13 @@ These rules make a larger size remove the same features as a smaller size, and p
 
 The simplified geometry must mesh. A strip is not applied if, after the weld of equal positions, an edge near it does not have two triangles, or a triangle near it crosses another triangle. The tests simplify parts at different sizes and mesh each result with the default parameters.
 
+## Infill solid
+
+`crates/core/src/geometry/infill.rs` computes the infill solid: the part minus a wall of thickness `t = walls × line width`. The wall is a union of convex elements: a prism under each triangle, a wedge at each concave edge and a piece at each vertex on a concave edge. Convex edges and vertices get a sharp miter. A notch below 90° gets a cut plane at distance `t`. The boundary cells of the elements are stitched into one closed surface. The parts of the surface near the outer surface are removed. Then small edges merge and the vertices inside planes are removed. Infill parts thinner than one line width are removed. The face detection of `geometry.rs` gives the feature edges of the result. The side tests of points and planes are exact. The main view of the Material step shows the feature edges as x-ray lines (`Part.infillEdges`). Refer to [0040](../design/0040-infill-solid.md).
+
 ## Limits
 
 - The face angles are fixed constants. A part with smooth blends below the angle can give one large face.
 - Simplify can fail on a part. The app then keeps the geometry as it is and shows the error.
 - On some parts, a larger size can keep a fillet that a smaller size removes. Cause: a wider face becomes thin and joins a strip that fails. That strip can then stop a thinner strip near it.
+- The infill solid uses one wall thickness for all faces. Its time increases with the triangle count of the part.

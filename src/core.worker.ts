@@ -51,6 +51,7 @@ type Request = (
   | { type: 'faceSizes' }
   | { type: 'deleteFaces'; faces: Uint32Array }
   | { type: 'restoreGeometry' }
+  | { type: 'infillEdges'; thickness: number; lineWidth: number }
   | ({ type: 'mesh'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'refine'; wallThickness: number; infill: number } & MeshOptions)
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
@@ -162,6 +163,10 @@ async function handle(request: Request) {
     if (request.type === 'faceSizes') {
       if (!currentPart) throw new Error('Import a part before you simplify it.')
       return { faceSizes: currentPart.faceSizes() }
+    }
+    if (request.type === 'infillEdges') {
+      if (!currentPart) throw new Error('Import a part before you show the infill.')
+      return { infillEdges: currentPart.infillEdges(request.thickness, request.lineWidth) }
     }
     if (request.type === 'deleteFaces' || request.type === 'restoreGeometry') {
       if (!currentPart) throw new Error('Import a part before you simplify it.')
