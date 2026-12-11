@@ -27,6 +27,7 @@ The Results step can cut the part with a plane, to show the stress and the defor
 | Values      | Von Mises from `stressComponents` at all the nodes (the same equation as `nodeFailure`), or the magnitude of `volumeDisplacement` for the "Deformation" field                                                                                                                                                     |
 | Deformation | The cut is in the undeformed shape. Each cap vertex moves by the interpolated `volumeDisplacement` × the deformation scale, so the cap fits the deformed surface                                                                                                                                                  |
 | Update      | The cap is computed again when the plane, the field, the scale or the result changes, once for each animation frame                                                                                                                                                                                               |
+| Winding     | The triangles wind counterclockwise around the given normal. The caller gives the same normal to the cap vertices, so the two-sided shading and the ambient occlusion get a normal that points to the camera                                                                                                      |
 | Frame       | The plane is in the usage frame. `usageToPart` (the rotation of the orientation task) gives the normal and the origin in the part frame                                                                                                                                                                           |
 
 ## 3. Tasks
@@ -38,7 +39,7 @@ The Results step can cut the part with a plane, to show the stress and the defor
 
 ## 4. Tests
 
-- [x] `slice.spec.ts`: one tet cut through 1 corner and 3 edges gives 1 triangle with the correct area and values. A cut through 4 edges gives a quad (2 triangles). A plane that misses the tet gives no triangle. The flip does not change the cap. The cap vertices move by the interpolated displacement × the scale.
+- [x] `slice.spec.ts`: one tet cut through 1 corner and 3 edges gives 1 triangle with the correct area and values. A cut through 4 edges gives a quad (2 triangles). A plane that misses the tet gives no triangle. The flip gives the same cut, and the triangles wind counterclockwise around the given normal. The cap vertices move by the interpolated displacement × the scale.
 - [x] `viewer.spec.ts`: a drag that starts on the slice plane turns the camera and does not change the plane offset.
 - [x] Viewer spec: with the slice on, the clip uniform has the plane, and "Swap side" flips its sign.
 

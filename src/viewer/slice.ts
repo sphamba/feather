@@ -119,7 +119,9 @@ export function sliceCap(
     const vy = polygon[last + 1]! - polygon[1]!
     const vz = polygon[last + 2]! - polygon[2]!
     const facing =
-      (uy * vz - uz * vy) * n[0]! + (uz * vx - ux * vz) * n[1]! + (ux * vy - uy * vx) * n[2]!
+      (uy * vz - uz * vy) * normal[0]! +
+      (uz * vx - ux * vz) * normal[1]! +
+      (ux * vy - uy * vx) * normal[2]!
     if (facing < 0) order.reverse()
     for (let i = 1; i + 1 < order.length; i++) {
       for (const vertex of [order[0]!, order[i]!, order[i + 1]!]) {

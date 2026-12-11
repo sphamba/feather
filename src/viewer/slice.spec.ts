@@ -68,10 +68,28 @@ describe('sliceCap', () => {
     expect(cap.values).toHaveLength(0)
   })
 
-  it('does not change the cap when the clipping normal flips', () => {
-    const cap = sliceCap(positions, tets, values, zeroDisplacement, [0.5, 0, 0], [1, 0, 0], 0)
-    const flipped = sliceCap(positions, tets, values, zeroDisplacement, [0.5, 0, 0], [-1, 0, 0], 0)
-    expect(flipped).toEqual(cap)
+  it('winds the cap triangles around the given normal', () => {
+    const area = (normal: number[]) => {
+      const cap = sliceCap(positions, tets, values, zeroDisplacement, [0.2, 0.2, 0.2], normal, 0)
+      let sum = 0
+      for (let at = 0; at < cap.positions.length; at += 9) {
+        const [ax, ay, az, bx, by, bz, cx, cy, cz] = cap.positions.subarray(at, at + 9)
+        const u = [bx! - ax!, by! - ay!, bz! - az!]
+        const v = [cx! - ax!, cy! - ay!, cz! - az!]
+        const facing =
+          (u[1]! * v[2]! - u[2]! * v[1]!) * normal[0]! +
+          (u[2]! * v[0]! - u[0]! * v[2]!) * normal[1]! +
+          (u[0]! * v[1]! - u[1]! * v[0]!) * normal[2]!
+        expect(facing).toBeGreaterThan(0)
+        sum += facing
+      }
+      return sum
+    }
+    const cut = area([1, 0, 0])
+    expect(cut).toBeGreaterThan(0)
+    expect(area([-1, 0, 0])).toBeCloseTo(cut)
+    expect(area([0, -1, 0])).toBeCloseTo(cut)
+    expect(area([0, 0, -1])).toBeCloseTo(cut)
   })
 
   it('cuts the warped tetrahedron with interpolated values', () => {
