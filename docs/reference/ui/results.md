@@ -25,6 +25,6 @@ Component: `src/components/steps/ResultsStep.vue`. The step answers "Will it bre
 
 The order of the lower part is: **Show** (with the slice), **Refine simulation**, **Convergence study**, the print advice fold, and the export buttons. The print advice fold and its **Other options** fold keep their open state in the browser, as the folds of the other steps. They are closed on the first visit.
 
-An outdated result stays visible, and the timeline shows the Results step as failed until a new solve.
+An outdated result stays visible until a new solve, and the timeline shows the Solve and Results steps as outdated (amber). When the settings changed after the solve, **Restore solved settings** next to the step title applies the settings of the result again, and **Refine simulation** is disabled. Refer to [0041](../../design/0041-outdated-results.md).
 
 A "?" button next to a key term shows a short tip. A mouse hover or the keyboard focus shows the tip. On a touch screen, a tap shows the tip until a tap elsewhere. Esc closes the tip.

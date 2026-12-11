@@ -31,15 +31,7 @@ export interface StudyEntry {
 /** The result, its safety, its view settings, the buckling and vibration modes and the convergence study. */
 export function useResults(
   { part, rotation, unit }: ReturnType<typeof usePart>,
-  {
-    active,
-    infill,
-    layered,
-    printDirection,
-    strengthXY,
-    strengthZ,
-    shearZ,
-  }: ReturnType<typeof usePrint>,
+  { active, infill, printDirection }: ReturnType<typeof usePrint>,
 ) {
   const result = ref<Result | null>(null)
   const buckling = ref<BucklingData | null>(null)
@@ -80,11 +72,21 @@ export function useResults(
   )
   /** The position on the load history: a step index, with fractions between the steps. */
   const time = ref(0)
+  const currentSafety = () =>
+    [
+      printDirection.value,
+      active.strengthXY,
+      active.strengthZ,
+      active.shearZ,
+      infill.value / 100,
+      active.infillExponent,
+    ] as const
+  let solvedSafety = currentSafety()
   const shownResult = computed(() => {
     const value = result.value
     if (!value?.history || time.value === resultStep(value.history, value.loadFraction))
       return value
-    return withSafety(resultAt(value, time.value, UNITS[unit.value]))
+    return markRaw(updateSafety(resultAt(value, time.value, UNITS[unit.value]), ...solvedSafety))
   })
   const weakPoints = computed(() =>
     shownResult.value
@@ -116,19 +118,11 @@ export function useResults(
       : `. At ${fmt(result.value.minSafetyFactor)}× the load, ${mode} first.`
   })
 
-  /** The result with the failure indices of the current material, print direction and infill. */
-  const withSafety = (value: StressResult) =>
-    markRaw(
-      updateSafety(
-        value,
-        printDirection.value,
-        active.strengthXY,
-        active.strengthZ,
-        active.shearZ,
-        infill.value / 100,
-        active.infillExponent,
-      ),
-    )
+  /** The result with the failure indices of the current material, print direction and infill. These stay for the load history of this result. */
+  function withSafety(value: StressResult) {
+    solvedSafety = currentSafety()
+    return markRaw(updateSafety(value, ...solvedSafety))
+  }
 
   function studyEntry(solved: Result, previous?: StudyEntry): StudyEntry {
     const moved =
@@ -145,11 +139,13 @@ export function useResults(
     }
   }
 
-  function confirmStudyDelete() {
+  function confirmResultDelete() {
     return askConfirm({
-      title: 'Delete convergence study',
-      text: `This change deletes the convergence study (${study.value.length} meshes).`,
-      confirm: 'Clear the chart',
+      title: 'Delete the result',
+      text: studyStarted.value
+        ? `This change deletes the result and the convergence study (${study.value.length} meshes).`
+        : 'This change deletes the result.',
+      confirm: 'Delete the result',
       danger: true,
     })
   }
@@ -194,30 +190,6 @@ export function useResults(
     { flush: 'sync' },
   )
 
-  watch(
-    printDirection,
-    () => {
-      if (layered.value && result.value) outdated.value = true
-    },
-    { flush: 'sync' },
-  )
-
-  watch(
-    infill,
-    () => {
-      if (result.value) outdated.value = true
-    },
-    { flush: 'sync' },
-  )
-
-  watch(
-    [printDirection, strengthXY, strengthZ, shearZ, infill, () => active.infillExponent],
-    () => {
-      if (result.value) result.value = withSafety(result.value)
-    },
-    { flush: 'sync' },
-  )
-
   return {
     result,
     time,
@@ -242,6 +214,6 @@ export function useResults(
     failureText,
     withSafety,
     studyEntry,
-    confirmStudyDelete,
+    confirmResultDelete,
   }
 }

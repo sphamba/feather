@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
-import { useProjectStore } from '@/stores/project'
+import { useProjectStore, type Result } from '@/stores/project'
 import StepSection from './StepSection.vue'
 
 vi.mock('./steps/PartStep.vue', () => ({
@@ -97,26 +97,35 @@ it('shows the solve percentage status', () => {
   expect(host.querySelector('[role="status"]')!.closest('.step-scroll')).not.toBeNull()
 })
 
-it('shows the Results outdated status', () => {
-  const host = mountSection((p) => {
-    p.step = 4
-    p.outdated = true
-  })
+it('shows the outdated status on Solve and Results and the restore button on all steps', () => {
+  for (const step of [1, 3, 4]) {
+    const host = mountSection((p) => {
+      p.step = step
+      p.result = {} as Result
+      p.solvedSetup = '{}'
+    })
 
-  expect(host.querySelector('[role="status"]')!.textContent).toBe(
-    'Outdated: run the simulation again in the Solve step.',
-  )
-  expect(host.querySelector('[role="status"]')!.closest('.step-scroll')).not.toBeNull()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      step < 3
+        ? undefined
+        : 'Outdated: the settings changed after the last simulation. Run it again, or restore the solved settings.',
+    )
+    expect(host.querySelector('.step-heading button')!.textContent!.trim()).toBe(
+      'Restore solved settings',
+    )
+  }
 })
 
 it('shows the Results outdated status while a new simulation runs', () => {
   const host = mountSection((p) => {
     p.step = 4
-    p.outdated = true
+    p.result = {} as Result
+    p.solvedSetup = '{}'
     p.solve.running = true
   })
 
   expect(host.querySelector('[role="status"]')!.textContent).toBe(
     'Outdated: a new simulation is in progress.',
   )
+  expect(host.querySelector<HTMLButtonElement>('.step-heading button')!.disabled).toBe(true)
 })

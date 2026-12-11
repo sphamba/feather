@@ -12,6 +12,7 @@ import { meshFraction, type useMesh } from './use-mesh'
 import type { usePart } from './use-part'
 import type { usePrint } from './use-print'
 import type { useResults } from './use-results'
+import { studySetup } from './use-studies'
 import type { useSupports } from './use-supports'
 
 const gpuError = (e: unknown) =>
@@ -21,18 +22,9 @@ const gpuError = (e: unknown) =>
 export function useSolve(
   core: ReturnType<typeof createCore>,
   step: Ref<number>,
-  { part, rotation, unit }: ReturnType<typeof usePart>,
-  {
-    material,
-    layered,
-    printDirection,
-    infill,
-    wallThickness,
-    fileWallThickness,
-    followCurvature,
-    fileMeshSize,
-  }: ReturnType<typeof usePrint>,
-  { supports, loads, points, selfWeight, canSolve, constraints }: ReturnType<typeof useSupports>,
+  partState: ReturnType<typeof usePart>,
+  print: ReturnType<typeof usePrint>,
+  items: ReturnType<typeof useSupports>,
   {
     volumeMesh,
     meshing,
@@ -58,6 +50,18 @@ export function useSolve(
     studyEntry,
   }: ReturnType<typeof useResults>,
 ) {
+  const { part, rotation, unit } = partState
+  const {
+    material,
+    layered,
+    printDirection,
+    infill,
+    wallThickness,
+    fileWallThickness,
+    followCurvature,
+    fileMeshSize,
+  } = print
+  const { supports, loads, points, selfWeight, canSolve, constraints } = items
   const {
     cancelBuckling,
     cancelSolve,
@@ -80,6 +84,30 @@ export function useSolve(
   const modalEnabled = ref(false)
   const bucklingModes = ref(3)
   const modalModes = ref(3)
+  const settings = () =>
+    JSON.stringify(
+      studySetup({
+        ...partState,
+        ...print,
+        ...items,
+        largeRotation,
+        largeStrain,
+        arcLength,
+        plasticity,
+        plasticUnload,
+        linearTolerance,
+        newtonTolerance,
+        bucklingEnabled,
+        modalEnabled,
+        bucklingModes,
+        modalModes,
+      }),
+    )
+  /** The settings of the shown result, as JSON. */
+  const solvedSetup = ref<string | null>(null)
+  const settingsChanged = computed(
+    () => result.value !== null && solvedSetup.value !== null && settings() !== solvedSetup.value,
+  )
   let solveId = 0
   const solve = reactive({
     running: false,
@@ -174,6 +202,7 @@ export function useSolve(
       result.value !== null &&
       workerHasResult.value &&
       !outdated.value &&
+      !settingsChanged.value &&
       !meshing.value &&
       !bucklingCheck.running &&
       !modalCheck.running,
@@ -209,6 +238,7 @@ export function useSolve(
     )
       return
     const id = ++solveId
+    const solveSetup = settings()
     Object.assign(solve, {
       running: true,
       progress: 0,
@@ -354,6 +384,7 @@ export function useSolve(
       study.value = addToStudy ? [...study.value, entry] : [entry]
       clearBuckling()
       result.value = nextResult
+      solvedSetup.value = solveSetup
       scale.value = autoDeformationScale(mesh.positions, displacement)
       workerHasResult.value = true
       Object.assign(solve, { progress: 1, stage: 'Done' })
@@ -400,6 +431,7 @@ export function useSolve(
       !canSolve.value ||
       !result.value ||
       !volumeMesh.value ||
+      settingsChanged.value ||
       meshing.value ||
       solve.running ||
       bucklingCheck.running ||
@@ -492,6 +524,8 @@ export function useSolve(
     bucklingCheck,
     modalCheck,
     canCheckBuckling,
+    solvedSetup,
+    settingsChanged,
     clearResultAndStudy,
     runSolve,
     setSolveMode,

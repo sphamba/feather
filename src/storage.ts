@@ -23,6 +23,7 @@ const OPEN = 'feather-open-study'
 const CORES = 'feather-cores'
 const GPU = 'feather-gpu'
 const FOLD = 'feather-fold-'
+const EDITS = 'feather-edits-'
 
 function database() {
   return new Promise<IDBDatabase>((resolve, reject) => {
@@ -81,6 +82,11 @@ export const removeStudy = (id: string) =>
 export const openStudyId = () => localStorage.getItem(OPEN)
 export const setOpenStudyId = (id: string | null) =>
   id === null ? localStorage.removeItem(OPEN) : localStorage.setItem(OPEN, id)
+
+/** The settings of a study that differ from its saved result, as JSON. */
+export const storedEdits = (id: string) => localStorage.getItem(EDITS + id)
+export const setStoredEdits = (id: string, edits: string | null) =>
+  edits === null ? localStorage.removeItem(EDITS + id) : localStorage.setItem(EDITS + id, edits)
 
 export const storedCores = () => Number(localStorage.getItem(CORES)) || undefined
 export const setStoredCores = (cores: number) => localStorage.setItem(CORES, String(cores))

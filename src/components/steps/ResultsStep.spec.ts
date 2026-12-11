@@ -80,7 +80,7 @@ function render(
     warnings: [],
     ...overrides,
   } as Result
-  p.outdated = outdated
+  if (outdated) p.solvedSetup = '{}'
   if (buckling) p.buckling = buckling
 
   const host = document.createElement('div')
@@ -538,7 +538,7 @@ it('puts the slice in Show and folds the print advice above the export buttons',
   await nextTick()
   expect(fold.querySelector('summary span')!.textContent).toBe('Not strong enough')
 
-  p.outdated = true
+  p.solvedSetup = '{}'
   await nextTick()
   expect(host.querySelector('details.group')).toBeNull()
 })

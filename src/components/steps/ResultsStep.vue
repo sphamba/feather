@@ -520,7 +520,7 @@ async function applyOption(option: PrintOption) {
     <div class="field">
       <button
         class="btn"
-        :disabled="p.meshing || p.solve.running || refineLimited"
+        :disabled="p.meshing || p.solve.running || p.settingsChanged || refineLimited"
         @click="p.refine"
       >
         Refine simulation
@@ -529,7 +529,9 @@ async function applyOption(option: PrintOption) {
         {{
           refineLimited
             ? 'The mesh is at the size limit.'
-            : 'Makes a finer mesh where the stress changes quickly (about 2 × the nodes), then runs the simulation again.'
+            : p.settingsChanged
+              ? 'The settings changed. Restore the solved settings, or run the simulation again.'
+              : 'Makes a finer mesh where the stress changes quickly (about 2 × the nodes), then runs the simulation again.'
         }}
       </p>
       <p v-if="p.refinedFrom !== null && p.result" class="help">

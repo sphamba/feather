@@ -19,7 +19,7 @@ const progressLabel = computed(() =>
 )
 const percent = computed(() => Math.round(active.value.progress * 100))
 const SHORT = ['Part', 'Material', 'Loads', 'Solve', 'Results']
-const STATE_TEXT = { done: 'Done', failed: 'Failed', 'not-done': 'Not done' }
+const STATE_TEXT = { done: 'Done', failed: 'Failed', outdated: 'Outdated', 'not-done': 'Not done' }
 
 function disabledReason(i: number) {
   if (p.canGo(i)) return undefined
@@ -62,6 +62,9 @@ function stateText(i: number) {
           <span v-else-if="p.stepState(i) === 'done'" class="badge done" aria-hidden="true">✓</span>
           <span v-else-if="p.stepState(i) === 'failed'" class="badge failed" aria-hidden="true"
             >×</span
+          >
+          <span v-else-if="p.stepState(i) === 'outdated'" class="badge outdated" aria-hidden="true"
+            >!</span
           >
         </span>
         <span class="short-label">{{ SHORT[i] }}</span>
@@ -108,6 +111,9 @@ li.done:not(:last-child)::after {
 }
 li.failed:not(:last-child)::after {
   background: var(--fail);
+}
+li.outdated:not(:last-child)::after {
+  background: var(--warn);
 }
 button {
   position: relative;
@@ -183,7 +189,8 @@ button:hover:enabled .short-label {
   line-height: 1;
 }
 .badge.done,
-.badge.failed {
+.badge.failed,
+.badge.outdated {
   border: 2px solid var(--panel);
 }
 .badge.done {
@@ -191,6 +198,9 @@ button:hover:enabled .short-label {
 }
 .badge.failed {
   background: var(--fail);
+}
+.badge.outdated {
+  background: var(--warn);
 }
 .peek-progress {
   position: absolute;

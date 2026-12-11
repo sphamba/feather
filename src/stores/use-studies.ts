@@ -2,7 +2,7 @@ import { computed, markRaw, ref, toRaw, watch, type ComputedRef, type Ref } from
 import type { createCore } from '@/core'
 import { askConfirm } from '@/dialog'
 import { download } from '@/files'
-import { bounds } from '@/mesh'
+import { bounds, storedMesh } from '@/mesh'
 import {
   listStudies,
   loadLegacyStudy,
@@ -11,6 +11,8 @@ import {
   removeStudy,
   saveStudy,
   setOpenStudyId,
+  setStoredEdits,
+  storedEdits,
   type StudyRecord,
   type StudySummary,
 } from '@/storage'
@@ -50,10 +52,92 @@ type Deps = ReturnType<typeof usePart> &
     totalLoad: ComputedRef<[number, number, number]>
   }
 
+type SetupState = ReturnType<typeof usePart> &
+  ReturnType<typeof usePrint> &
+  ReturnType<typeof useSupports> &
+  Record<
+    | 'largeRotation'
+    | 'largeStrain'
+    | 'arcLength'
+    | 'plasticity'
+    | 'plasticUnload'
+    | 'bucklingEnabled'
+    | 'modalEnabled',
+    Ref<boolean>
+  > &
+  Record<'linearTolerance' | 'newtonTolerance', Ref<number | null>> &
+  Record<'bucklingModes' | 'modalModes', Ref<number>>
+
+/** The study settings that a new part starts with, and that a study file holds. */
+export function studySetup({
+  unit,
+  geometryEdited,
+  smallFacesT,
+  rotation,
+  printRotation,
+  printFace,
+  filament,
+  active,
+  layered,
+  infill,
+  walls,
+  lineWidth,
+  followCurvature,
+  meshSize,
+  points,
+  supports,
+  loads,
+  selfWeight,
+  largeRotation,
+  largeStrain,
+  plasticity,
+  arcLength,
+  plasticUnload,
+  linearTolerance,
+  newtonTolerance,
+  bucklingEnabled,
+  modalEnabled,
+  bucklingModes,
+  modalModes,
+}: SetupState) {
+  return {
+    part: { unit: unit.value, simplify: { enabled: geometryEdited.value, t: smallFacesT.value } },
+    orientation: {
+      rotation: rotation.value,
+      printRotation: printRotation.value,
+      printFace: printFace.value,
+    },
+    material: { preset: filament.value, values: { ...active }, layered: layered.value },
+    print: {
+      infill: infill.value,
+      walls: walls.value,
+      lineWidth: lineWidth.value,
+      followCurvature: followCurvature.value,
+      ...(meshSize.value !== null && { meshSize: meshSize.value }),
+    },
+    points: points.value,
+    supports: supports.value,
+    loads: loads.value,
+    solve: {
+      selfWeight: selfWeight.value,
+      largeRotation: largeRotation.value,
+      largeStrain: largeStrain.value,
+      plasticity: plasticity.value,
+      ...(arcLength.value && { arcLength: true }),
+      ...(!plasticUnload.value && { plasticUnload: false }),
+      ...(linearTolerance.value !== null && { linearTolerance: linearTolerance.value }),
+      ...(newtonTolerance.value !== null && { newtonTolerance: newtonTolerance.value }),
+      buckling: bucklingEnabled.value,
+      modal: modalEnabled.value,
+      bucklingModes: bucklingModes.value,
+      modalModes: modalModes.value,
+    },
+  }
+}
+
 /** The study list of the browser, the .fea files and the autosave of the open study. */
-export function useStudies(
-  core: ReturnType<typeof createCore>,
-  {
+export function useStudies(core: ReturnType<typeof createCore>, deps: Deps) {
+  const {
     step,
     canGo,
     totalLoad,
@@ -113,8 +197,10 @@ export function useStudies(
     bucklingCheck,
     modalCheck,
     clearResultAndStudy,
-  }: Deps,
-) {
+    solvedSetup,
+    settingsChanged,
+    workerHasResult,
+  } = deps
   const { loadStl, restoreMesh } = core
   const studies = ref<StudyRecord[]>([])
   const studiesLoading = ref(true)
@@ -125,10 +211,14 @@ export function useStudies(
   let importing = false
   const reading = ref(0)
   const loading = computed(() => reading.value > 0)
+  const setup = () => studySetup(deps)
   const defaultSetup = JSON.stringify(setup())
 
   const studySummary = computed<StudySummary>(() => {
-    const solved = outdated.value && result.value?.solver === undefined ? null : result.value
+    const solved =
+      (outdated.value || settingsChanged.value) && result.value?.solver === undefined
+        ? null
+        : result.value
     const blocked = supportChecks.value.findIndex((check) => !check.ok)
     const mode =
       solved?.weakestCause === 'infill'
@@ -194,9 +284,12 @@ export function useStudies(
       slice.on = false
       step.value = 0
       applySetup(opened?.json ?? JSON.parse(defaultSetup))
+      scale.value = 5
       if (opened) await applyStudy(opened, request)
       if (request !== importId) return
       studyId.value = id ?? newId()
+      const edits = storedEdits(studyId.value)
+      if (edits && result.value) applySetup(JSON.parse(edits))
       setOpenStudyId(studyId.value)
     } catch (e) {
       if (request === importId && !(e instanceof Error && e.name === 'AbortError')) {
@@ -266,7 +359,20 @@ export function useStudies(
     bucklingModes.value = json.solve.bucklingModes ?? 3
     modalModes.value = json.solve.modalModes ?? 3
     restoreNextId()
-    scale.value = 5
+  }
+
+  /** Applies the settings of the shown result and gives back its mesh. */
+  async function restoreSolved() {
+    const mesh = result.value?.mesh
+    if (!solvedSetup.value || !mesh) return
+    openId.value = null
+    pick.value = null
+    applySetup(JSON.parse(solvedSetup.value))
+    if (volumeMesh.value === mesh) return
+    clearVolumeMesh()
+    volumeMesh.value = mesh
+    workerHasResult.value = false
+    await restoreMesh(storedMesh(mesh))
   }
 
   async function applyStudy(opened: OpenedStudy, id: number) {
@@ -279,6 +385,7 @@ export function useStudies(
       if (json.results) {
         const restored = restoreResult(opened, mesh)
         result.value = withSafety(restored.result)
+        solvedSetup.value = JSON.stringify(setup())
         outdated.value = restored.result.solver !== undefined
         buckling.value = restored.buckling && markRaw(restored.buckling)
         modal.value = restored.modal && markRaw(restored.modal)
@@ -298,58 +405,25 @@ export function useStudies(
     step.value = [4, 3, 2].find((i) => i <= reached && canGo(i)) ?? reached
   }
 
-  /** The study settings that a new part starts with, and that a study file holds. */
-  function setup() {
-    return {
-      part: { unit: unit.value, simplify: { enabled: geometryEdited.value, t: smallFacesT.value } },
-      orientation: {
-        rotation: rotation.value,
-        printRotation: printRotation.value,
-        printFace: printFace.value,
-      },
-      material: { preset: filament.value, values: { ...active }, layered: layered.value },
-      print: {
-        infill: infill.value,
-        walls: walls.value,
-        lineWidth: lineWidth.value,
-        followCurvature: followCurvature.value,
-        ...(meshSize.value !== null && { meshSize: meshSize.value }),
-      },
-      points: points.value,
-      supports: supports.value,
-      loads: loads.value,
-      solve: {
-        selfWeight: selfWeight.value,
-        largeRotation: largeRotation.value,
-        largeStrain: largeStrain.value,
-        plasticity: plasticity.value,
-        ...(arcLength.value && { arcLength: true }),
-        ...(!plasticUnload.value && { plasticUnload: false }),
-        ...(linearTolerance.value !== null && { linearTolerance: linearTolerance.value }),
-        ...(newtonTolerance.value !== null && { newtonTolerance: newtonTolerance.value }),
-        buckling: bucklingEnabled.value,
-        modal: modalEnabled.value,
-        bucklingModes: bucklingModes.value,
-        modalModes: modalModes.value,
-      },
-    }
-  }
-
   async function exportStudy() {
     if (!part.value) return null
+    const saved =
+      result.value && solvedSetup.value
+        ? (JSON.parse(solvedSetup.value) as ReturnType<typeof setup>)
+        : setup()
     const mesh = result.value?.mesh ?? volumeMesh.value
     return writeStudy({
       json: {
         formatVersion: FORMAT_VERSION,
         app: { version: __APP_VERSION__ },
-        ...setup(),
-        part: { name: part.value.name, ...setup().part },
+        ...saved,
+        part: { name: part.value.name, ...saved.part },
         mesh: mesh && {
           passes: mesh.passes,
           warnings: mesh.warnings,
           wallVolume: mesh.wallVolume,
           coreVolume: mesh.coreVolume,
-          current: volumeMesh.value === mesh,
+          current: volumeMesh.value === mesh || settingsChanged.value,
         },
         results: result.value && {
           minSafetyFactor: result.value.minSafetyFactor,
@@ -443,6 +517,7 @@ export function useStudies(
   async function deleteStudy(id: string) {
     if (id === studyId.value) closeStudy()
     await removeStudy(id)
+    setStoredEdits(id, null)
     studies.value = studies.value.filter((record) => record.id !== id)
   }
 
@@ -486,6 +561,7 @@ export function useStudies(
     if (!id || !part.value) return
     const thumbnail = capture()
     const summary = studySummary.value
+    const edits = settingsChanged.value ? JSON.stringify(setup()) : null
     const changed = touched
     touched = false
     const bytes = await exportStudy()
@@ -498,6 +574,7 @@ export function useStudies(
       thumbnail: thumbnail || previous?.thumbnail || '',
       summary,
     }
+    setStoredEdits(id, edits)
     await saveStudy(record, bytes, legacy)
     studies.value = [record, ...studies.value.filter((item) => item.id !== id)]
   }
@@ -601,5 +678,6 @@ export function useStudies(
     duplicateStudy,
     renameStudy,
     setThumbnailCapture,
+    restoreSolved,
   }
 }

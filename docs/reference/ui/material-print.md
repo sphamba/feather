@@ -11,4 +11,4 @@ Component: `src/components/steps/MaterialStep.vue`. The step sets the filament, 
 | Print direction  | A plate view. A click on a face puts this face on the plate. The turn buttons below the view turn the part around the plate axes.                                                                           |
 | Walls            | The wall count (1 to 10) times the line width (mm) gives the wall thickness. The walls include the top and bottom layers.                                                                                   |
 
-A change of the print direction, of a strength or of the infill gives a new safety factor from the kept stress, with no new solve. With the layered material on, a change of the print direction also marks the result outdated, because the stiffness changes.
+A change of the print direction, of a strength or of the infill marks the result outdated. The result keeps the safety factor of the solved settings until a new solve.

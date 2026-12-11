@@ -37,12 +37,12 @@ const HELP = [
 ]
 const status = computed(() => {
   if (p.step === 3 && (p.meshing || p.solve.running)) return p.summaries[3]
+  if (p.step === 4 && p.outdated && p.solve.running)
+    return 'Outdated: a new simulation is in progress.'
+  if (p.step >= 3 && p.settingsChanged)
+    return 'Outdated: the settings changed after the last simulation. Run it again, or restore the solved settings.'
   if (p.step === 4 && p.outdated)
-    return p.solve.running
-      ? 'Outdated: a new simulation is in progress.'
-      : p.result?.solver !== undefined
-        ? 'These results come from another solver version. Solve again to update them.'
-        : 'Outdated: run the simulation again in the Solve step.'
+    return 'These results come from another solver version. Solve again to update them.'
   return p.studyNote
 })
 </script>
@@ -51,6 +51,16 @@ const status = computed(() => {
   <section class="step-section" aria-labelledby="step-title">
     <header class="step-heading">
       <h2 id="step-title">{{ p.step + 1 }}. {{ STEPS[p.step] }}</h2>
+      <button
+        v-if="p.settingsChanged"
+        class="btn ghost small"
+        type="button"
+        :disabled="p.meshing || p.solve.running"
+        title="Apply the settings of the shown result"
+        @click="p.restoreSolved"
+      >
+        Restore solved settings
+      </button>
     </header>
     <div
       ref="stepScroll"
@@ -82,6 +92,11 @@ const status = computed(() => {
   min-height: 0;
 }
 .step-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
   padding: 0 24px 12px;
 }
 h2 {

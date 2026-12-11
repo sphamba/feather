@@ -489,5 +489,4 @@ it('applies an option in the Material step with the infill and the face at once 
   expect(scroll).toHaveBeenCalled()
   expect(p.infill).toBe(10)
   expect(p.printDirection.map((value) => Math.round(value))).toEqual([-1, 0, 0])
-  expect(p.outdated).toBe(true)
 })

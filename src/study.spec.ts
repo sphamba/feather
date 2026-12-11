@@ -58,6 +58,7 @@ const db = vi.hoisted(() => ({
   records: new Map<string, StudyRecord>(),
   files: new Map<string, Uint8Array>(),
   open: null as string | null,
+  edits: new Map<string, string>(),
 }))
 vi.mock('@/storage', async (original) => ({
   storedGpu: (await original<typeof import('@/storage')>()).storedGpu,
@@ -80,6 +81,9 @@ vi.mock('@/storage', async (original) => ({
   }),
   openStudyId: () => db.open,
   setOpenStudyId: (id: string | null) => (db.open = id),
+  storedEdits: (id: string) => db.edits.get(id) ?? null,
+  setStoredEdits: (id: string, edits: string | null) =>
+    edits === null ? db.edits.delete(id) : db.edits.set(id, edits),
 }))
 vi.mock('@/core', async () => {
   const wasm = await import('@wasm')
@@ -180,6 +184,7 @@ beforeEach(() => {
   Object.assign(db, { legacy: undefined, open: null })
   db.records.clear()
   db.files.clear()
+  db.edits.clear()
   storage.saveStudy.mockClear()
 })
 afterEach(() => vi.useRealTimers())
@@ -680,15 +685,6 @@ it.each<[string, (store: Store) => Promise<unknown> | void, number]>([
   ],
   ['a mesh with no result', (store) => (setUp(store), store.generateMesh()), 3],
   [
-    'an outdated result',
-    async (store) => {
-      setUp(store)
-      await store.runSolve()
-      store.followCurvature = true
-    },
-    4,
-  ],
-  [
     'a convergence study',
     async (store) => {
       setUp(store)
@@ -888,6 +884,38 @@ it('marks the results of another solver version as outdated, and keeps that vers
 }, 300_000)
 
 const saved = () => vi.waitUntil(() => storage.saveStudy.mock.lastCall?.[1], { timeout: 60_000 })
+
+it('saves the solved settings in the study and the later changes in the browser', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const store = useProjectStore()
+  await store.restoreStudy()
+  await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
+  store.infill = 100
+  setUp(store)
+  await store.runSolve()
+  const id = store.studyId!
+  const before = state(store)
+  storage.saveStudy.mockClear()
+  store.followCurvature = true
+  await saved()
+  expect(db.edits.has(id)).toBe(true)
+  vi.clearAllTimers()
+  store.$dispose()
+
+  setActivePinia(createPinia())
+  const reopened = useProjectStore()
+  await reopened.restoreStudy()
+  expect([reopened.studyId, reopened.followCurvature, reopened.outdated]).toEqual([id, true, true])
+  expect(differences(reopened.result, before.result)).toEqual([])
+  expect(reopened.volumeMesh).toBeNull()
+
+  storage.saveStudy.mockClear()
+  await reopened.restoreSolved()
+  expect(differences(state(reopened), before)).toEqual([])
+  await saved()
+  expect(db.edits.has(id)).toBe(false)
+  expect((await open(db.files.get(id)!)).followCurvature).toBe(false)
+}, 300_000)
 
 it('moves the old single record into the list, and keeps a record that cannot be opened', async () => {
   const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })

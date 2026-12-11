@@ -136,7 +136,7 @@ export const useProjectStore = defineStore('project', () => {
     sliceRange,
     verdict,
     failureText,
-    confirmStudyDelete,
+    confirmResultDelete,
   } = results
   const solver = useSolve(core, step, partState, print, items, mesh, results)
   const {
@@ -158,6 +158,9 @@ export const useProjectStore = defineStore('project', () => {
     bucklingCheck,
     modalCheck,
     canCheckBuckling,
+    settingsChanged,
+    solvedSetup,
+    clearResultAndStudy,
     runSolve,
     setSolveMode,
     runLargeRotationSolve,
@@ -169,7 +172,18 @@ export const useProjectStore = defineStore('project', () => {
     stopSolve,
   } = solver
   const geometry = useGeometry(core, partState, items, clearVolumeMesh)
-  const { setSmallFaces, deleteFaces, restoreGeometry } = geometry
+  const { setSmallFaces } = geometry
+  /** With a result, a geometry edit deletes the result and the study after a confirm. */
+  async function afterResultDelete(edit: () => Promise<void>) {
+    if (!(await confirmResultDelete())) return
+    clearResultAndStudy()
+    await edit()
+  }
+  const deleteFaces = (ids: number[]) =>
+    result.value ? afterResultDelete(() => geometry.deleteFaces(ids)) : geometry.deleteFaces(ids)
+  const restoreGeometry = () =>
+    result.value ? afterResultDelete(geometry.restoreGeometry) : geometry.restoreGeometry()
+  const resultOutdated = computed(() => outdated.value || settingsChanged.value)
 
   /** The infill solid edges for the Material step. Each new request makes older replies stale. */
   const infillEdges = shallowRef<Float32Array>(new Float32Array())
@@ -223,7 +237,7 @@ export const useProjectStore = defineStore('project', () => {
       (i < 3 || supportChecks.value.every((check) => check.ok)) &&
       (i < 4 || !!result.value))
 
-  function stepState(i: number): 'done' | 'failed' | 'not-done' {
+  function stepState(i: number): 'done' | 'failed' | 'outdated' | 'not-done' {
     if (i < 2) return i < step.value ? 'done' : 'not-done'
     if (i === 2) {
       if (canGo(3)) return 'done'
@@ -238,10 +252,12 @@ export const useProjectStore = defineStore('project', () => {
     if (i === 3) {
       if (meshing.value || solve.running) return 'not-done'
       if (solve.error) return 'failed'
+      if (settingsChanged.value) return 'outdated'
       return result.value ? 'done' : 'not-done'
     }
     if (i === 4) {
-      if (solve.error || outdated.value) return 'failed'
+      if (solve.error) return 'failed'
+      if (resultOutdated.value) return 'outdated'
       return result.value ? 'done' : 'not-done'
     }
     return 'not-done'
@@ -263,18 +279,13 @@ export const useProjectStore = defineStore('project', () => {
         ? `Solving, ${Math.round(solve.progress * 100)} %`
         : '',
     result.value
-      ? outdated.value
+      ? resultOutdated.value
         ? 'Outdated'
         : `${fmt(result.value.maxDeformation)} mm max deformation, ${fmt(result.value.maxVonMises)} MPa max stress`
       : '',
   ])
 
-  async function goTo(target: number) {
-    if (step.value >= 3 && target < 3) {
-      if (studyStarted.value && !(await confirmStudyDelete())) return
-      study.value = []
-      refinedFrom.value = null
-    }
+  function goTo(target: number) {
     step.value = target
   }
 
@@ -306,6 +317,7 @@ export const useProjectStore = defineStore('project', () => {
     duplicateStudy,
     renameStudy,
     setThumbnailCapture,
+    restoreSolved,
   } = useStudies(core, {
     ...partState,
     ...geometry,
@@ -399,7 +411,10 @@ export const useProjectStore = defineStore('project', () => {
     canCheckBuckling,
     study,
     studyStarted,
-    outdated,
+    outdated: resultOutdated,
+    settingsChanged,
+    solvedSetup,
+    restoreSolved,
     targetSafety,
     refinedFrom,
     field,

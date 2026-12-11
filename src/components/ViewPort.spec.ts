@@ -4,7 +4,7 @@ import { createApp, nextTick, toRaw, type App } from 'vue'
 import viewPortSource from './ViewPort.vue?raw'
 import type { BucklingData } from '@/core'
 import type { GeneratedMesh, PartMesh } from '@/mesh'
-import { useProjectStore, type Result } from '@/stores/project'
+import { updateSafety, useProjectStore, type Result } from '@/stores/project'
 import { safetyMarkerLabel, type ResultField } from '@/viewer/result'
 import type { LabelAnchor } from '@/viewer/viewer'
 
@@ -229,8 +229,8 @@ it('caps the stress colour range and legend without changing the maximum marker'
   const pinia = createPinia()
   setActivePinia(pinia)
   const p = useProjectStore()
-  p.result = stressResult(90)
   p.strengthXY = 40
+  p.result = updateSafety(stressResult(90), p.printDirection, 40, p.strengthZ, p.shearZ, 1)
   p.step = 4
   p.bands = 5
 

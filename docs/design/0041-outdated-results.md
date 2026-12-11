@@ -1,6 +1,6 @@
 # Outdated results
 
-Status: In progress
+Status: Done
 
 The user can go to all steps at all times. A change of a setting after a solve does not delete the result or the convergence study. The Solve and Results steps show that the result is outdated. A button next to the step title restores the settings of the shown result. The result and the study stay until a new solve finishes and replaces them.
 
@@ -27,7 +27,7 @@ The user can go to all steps at all times. A change of a setting after a solve d
 | File                                   | Change                                                                                                                              |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `src/stores/use-studies.ts`            | `studySetup()` as a pure function. `restoreSolved()`. The .fea gets the solved settings. Local changes in and out of `localStorage` |
-| `src/stores/use-solve.ts`              | `solved` copy, `settingsChanged` and `outdated` as computed values. Refine stops while outdated                                     |
+| `src/stores/use-solve.ts`              | `solvedSetup` copy and `settingsChanged`. Refine stops while outdated                                                               |
 | `src/stores/use-results.ts`            | No live safety update. No outdated watches. One result delete dialog                                                                |
 | `src/stores/project.ts`                | `goTo` without dialog. `outdated` step state. Dialog before a geometry edit                                                         |
 | `src/components/StepSection.vue`       | Restore button next to the title. Status text for Solve and Results                                                                 |

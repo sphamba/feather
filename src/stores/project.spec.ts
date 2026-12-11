@@ -1953,18 +1953,46 @@ it('solves a layered material by default and the old isotropic input when it is 
   expect(core.solvePart.mock.calls[1]![0]).toEqual(isotropic)
 })
 
-it('makes the result outdated at a print direction change only for a layered material', async () => {
+it('makes the result outdated at a setting change until the value is back or restored', async () => {
   const p = await readyForSolve()
   core.solvePart.mockResolvedValue(solution())
   await p.runSolve()
+  const result = p.result
+  expect([p.outdated, p.stepState(3), p.stepState(4)]).toEqual([false, 'done', 'done'])
 
-  p.layered = false
-  p.turnPrint(0, 90)
+  p.bucklingModes = 5
+  expect([p.outdated, p.stepState(3), p.stepState(4)]).toEqual([true, 'outdated', 'outdated'])
+  p.bucklingModes = 3
   expect(p.outdated).toBe(false)
 
-  p.layered = true
-  p.turnPrint(0, 90)
+  p.meshSize = 2
+  p.selfWeight = !p.selfWeight
+  expect(p.volumeMesh).toBeNull()
   expect(p.outdated).toBe(true)
+  await p.refine()
+  expect(core.refinePart).not.toHaveBeenCalled()
+
+  await p.restoreSolved()
+  expect(p.meshSize).toBeNull()
+  expect(p.outdated).toBe(false)
+  expect(p.volumeMesh).toBe(result!.mesh)
+  expect(p.result).toBe(result)
+})
+
+it('keeps the outdated result and the study after a failed solve, and replaces them after a solve', async () => {
+  const p = await startedStudy()
+  const result = p.result
+  const study = p.study
+  p.infill = p.infill === 30 ? 40 : 30
+  core.solvePart.mockRejectedValueOnce(new Error('no'))
+  await p.runSolve()
+  expect([p.result, p.study, p.outdated]).toEqual([result, study, true])
+
+  core.solvePart.mockResolvedValueOnce(solution())
+  await p.runSolve()
+  expect(p.result).not.toBe(result)
+  expect(p.study).toHaveLength(1)
+  expect(p.outdated).toBe(false)
 })
 
 it('makes the result outdated at an infill change', async () => {
@@ -2676,8 +2704,8 @@ it('shows the current weak point first and updates the points without a solve', 
   expect(p.weakPoints).toEqual([])
   p.weakPointCount = 1
   p.shearZ = 1000
-  expect(p.weakPoints[0]!.text).toBe('material yields in shear')
-  expect(p.failureText).toContain('the material yields in shear')
+  expect(p.weakPoints[0]!.text).toBe('layers shear apart')
+  expect(p.outdated).toBe(true)
   expect(core.solvePart).toHaveBeenCalledTimes(1)
 })
 
@@ -2723,7 +2751,7 @@ it.each([
   expect(safetyVerdict(sf)).toBe(text)
 })
 
-it('recomputes safety after a direction change without a solve', async () => {
+it('keeps the solved safety after a direction change', async () => {
   const p = await readyForSolve()
   core.solvePart.mockResolvedValue({
     ...solution(),
@@ -2737,14 +2765,11 @@ it('recomputes safety after a direction change without a solve', async () => {
   expect(previousField[0]).toBeCloseTo(40 / 26)
   p.turnPrint(1, 90)
 
-  expect(p.result).not.toBe(previous)
-  expect(p.result!.minSafetyFactor).toBeCloseTo(45 / 40)
-  expect(p.result!.weakestCause).toBe('material')
-  expect(p.result!.fields.safetyFactor[0]).toBeCloseTo(40 / 45)
-  expect(p.result!.fields.safetyFactor).not.toEqual(previousField)
-  expect(p.result!.fi[p.result!.minSafetyFactorNode]).toBeCloseTo(1 / p.result!.minSafetyFactor)
+  expect(p.result).toBe(previous)
   expect(p.result!.stressComponents).toBe(components)
-  expect(core.solvePart).toHaveBeenCalledTimes(1)
+  expect(p.outdated).toBe(true)
+  await p.restoreSolved()
+  expect(p.outdated).toBe(false)
 })
 
 it('keeps results and solve input when the print pose spins on the plate', async () => {
@@ -2791,7 +2816,7 @@ it.each([
   expect(core.askConfirm).not.toHaveBeenCalled()
 })
 
-it('updates the safety factor field after a strength change without a solve', async () => {
+it('keeps the solved safety factor field after a strength change', async () => {
   const p = await readyForSolve()
   core.solvePart.mockResolvedValue({
     ...solution(),
@@ -2803,11 +2828,9 @@ it('updates the safety factor field after a strength change without a solve', as
 
   p.shearZ = 20
 
-  expect(p.result).not.toBe(previous)
-  expect(p.result!.minSafetyFactor).toBeCloseTo(20 / 40)
-  expect(p.result!.fields.safetyFactor[0]).toBeCloseTo(40 / 20)
-  expect(p.result!.fields.safetyFactor).not.toEqual(previousField)
-  expect(core.solvePart).toHaveBeenCalledTimes(1)
+  expect(p.result).toBe(previous)
+  expect(p.result!.fields.safetyFactor).toBe(previousField)
+  expect(p.outdated).toBe(true)
 })
 
 it('cancels a solve and ignores a late result from the cancelled request', async () => {
@@ -3126,40 +3149,20 @@ it('starts a large-rotation solve without asking to delete the study', async () 
   expect(core.solvePart).toHaveBeenCalledTimes(1)
 })
 
-it('asks when leaving Results for Material and cancel keeps the step and study', async () => {
+it('leaves Results for Material without asking and keeps the result and study', async () => {
   const p = await startedStudy()
   const result = p.result
   const study = p.study
-  core.askConfirm.mockResolvedValueOnce(false)
-
-  await p.goTo(1)
-
-  expect(core.askConfirm).toHaveBeenCalledWith({
-    title: 'Delete convergence study',
-    text: 'This change deletes the convergence study (2 meshes).',
-    confirm: 'Clear the chart',
-    danger: true,
-  })
-  expect(p.step).toBe(4)
-  expect(p.result).toBe(result)
-  expect(p.study).toBe(study)
-})
-
-it('clears only the study when leaving Results is confirmed', async () => {
-  const p = await startedStudy()
-  const result = p.result
   p.buckling = { factors: new Float64Array([2]), modes: new Float32Array(9) }
   const buckling = p.buckling
-  core.askConfirm.mockResolvedValueOnce(true)
 
   await p.goTo(1)
 
-  expect(core.askConfirm).toHaveBeenCalledTimes(1)
+  expect(core.askConfirm).not.toHaveBeenCalled()
   expect(p.step).toBe(1)
   expect(p.result).toBe(result)
   expect(p.buckling).toBe(buckling)
-  expect(p.study).toEqual([])
-  expect(p.refinedFrom).toBeNull()
+  expect(p.study).toBe(study)
 })
 
 it('moves between Results and Solve without asking or clearing', async () => {
@@ -3179,7 +3182,7 @@ it('moves between Results and Solve without asking or clearing', async () => {
   expect(core.askConfirm).not.toHaveBeenCalled()
 })
 
-it('keeps the result and buckling and clears the study when leaving Results for Supports', async () => {
+it('keeps the result, buckling and study when leaving Results for Supports', async () => {
   const p = await readyForSolve()
   core.solvePart.mockResolvedValue(solution())
   await p.runSolve()
@@ -3191,7 +3194,7 @@ it('keeps the result and buckling and clears the study when leaving Results for 
 
   expect(p.step).toBe(2)
   expect(p.result).toBe(result)
-  expect(p.study).toEqual([])
+  expect(p.study).toHaveLength(1)
   expect(p.buckling).toBe(buckling)
   expect(core.askConfirm).not.toHaveBeenCalled()
 })
@@ -3277,25 +3280,35 @@ it('imports a replacement with no dialog and clears the old result and study', a
   expect(p.volumeMesh).toBeNull()
 })
 
-it('deletes faces and keeps the old result, its mesh and the study', async () => {
+it('deletes faces after a confirm that deletes the result and the study', async () => {
   const p = await startedStudy()
   const result = p.result
-  const resultMesh = p.result!.mesh
   const study = p.study
   const oldMesh = p.part!.mesh
   const changed = { ...oldMesh, positions: oldMesh.positions.map((value) => value + 1) }
   core.deleteFaces.mockResolvedValueOnce(changed)
+  core.askConfirm.mockResolvedValueOnce(false)
 
   await p.deleteFaces([0])
 
-  expect(core.askConfirm).not.toHaveBeenCalled()
+  expect(core.deleteFaces).not.toHaveBeenCalled()
+  expect(p.result).toBe(result)
+  expect(p.study).toBe(study)
+
+  core.askConfirm.mockResolvedValueOnce(true)
+  await p.deleteFaces([0])
+
+  expect(core.askConfirm).toHaveBeenLastCalledWith({
+    title: 'Delete the result',
+    text: 'This change deletes the result and the convergence study (2 meshes).',
+    confirm: 'Delete the result',
+    danger: true,
+  })
   expect(core.deleteFaces).toHaveBeenCalledTimes(1)
   expect(p.part!.mesh).toBe(changed)
   expect(p.volumeMesh).toBeNull()
-  expect(p.result).toBe(result)
-  expect(p.result?.mesh).toBe(resultMesh)
-  expect(p.study).toBe(study)
-  expect(p.simplifying).toBe(false)
+  expect(p.result).toBeNull()
+  expect(p.study).toEqual([])
 })
 
 it('sends picked points and support and load zones to the mesher', async () => {

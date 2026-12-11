@@ -20,7 +20,7 @@ The app is a Vue 3 single-page app with one Pinia store. The entry is `src/main.
 
 ## Steps
 
-`STEPS` in the store has the five steps. `canGo(i)` gives the steps the user can open: Part always, the next two steps with a part, Solve when the support checks pass, and Results with a result. `stepState` gives the timeline state of each step. A change that makes the result not valid marks it outdated and keeps it. A change that deletes the convergence study asks first (`confirmStudyDelete`).
+`STEPS` in the store has the five steps. `canGo(i)` gives the steps the user can open: Part always, the next two steps with a part, Solve when the support checks pass, and Results with a result. `stepState` gives the timeline state of each step. The solve keeps a copy of the study settings (`solvedSetup`). When the current settings are different (`settingsChanged`), Solve and Results are outdated, and `restoreSolved` applies the copy again. The result and the convergence study stay until a new solve. A geometry edit with a result asks first (`confirmResultDelete`), then deletes them.
 
 ## Store
 
@@ -42,6 +42,7 @@ The app keeps many studies in IndexedDB (`src/storage.ts`), so a page reload doe
 
 - The `studies` store has one summary record for each study. The `files` store has the bytes of the study file. The start page list does not read the bytes.
 - The local storage key `feather-open-study` has the id of the open study. A reload opens it. The start page removes the key.
+- The study file has the solved settings. When the current settings are different, the local storage key `feather-edits-<id>` has them, and an open applies them on top of the file. A delete of the study removes the key.
 - An import of a part, an example or a `.fea` file makes a new study.
 - The app saves the open study 1 s after the last change, and at once after an import, a mesh, a solve, a refine or a buckling check. It does not save while one of these operations runs.
 - Each save gets a WebP thumbnail from the viewer (`snapshot`).
