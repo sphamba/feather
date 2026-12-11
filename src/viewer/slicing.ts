@@ -1,9 +1,16 @@
-import { bounds } from '@/mesh'
+import { bounds, type GeneratedMesh } from '@/mesh'
 import { usageBounds, usageToPart, type Rotation, type Vector3 } from '@/orientation'
 import { UNITS } from '@/stores/project'
 import { stressValues, type Result } from './result'
 import { dot } from './scene'
-import { sliceCap } from './slice'
+import {
+  ELEMENT_COLORS,
+  elementValues,
+  keptFaces,
+  meshSliceData,
+  sectionOutline,
+  sliceCap,
+} from './slice'
 import { ViewerGlyphs } from './glyphs'
 
 const GL = WebGL2RenderingContext
@@ -26,11 +33,15 @@ export interface SliceSettings {
   axis: 'x' | 'y' | 'z'
   offset: number
   flip: boolean
+  colorBy?: 'type' | 'aspect'
+  whole?: boolean
 }
 
 export interface ActiveSlice {
   settings: SliceSettings
-  result: Result
+  result: Result | null
+  /** The volume mesh of the Solve step. Its elements get the colors of `settings.colorBy`. */
+  mesh: GeneratedMesh | null
   rotation: Rotation
 }
 
@@ -39,7 +50,19 @@ export interface GpuSlice {
   capVao: WebGLVertexArrayObject
   buffers: WebGLBuffer[]
   capCount: number
+  surfaceVao: WebGLVertexArrayObject
+  surfaceCount: number
+  lineVao: WebGLVertexArrayObject
+  lineCount: number
+  mesh?: GeneratedMesh
+  colorBy?: SliceSettings['colorBy']
+  elementValues: Float32Array
+  zero: Float32Array
 }
+
+const ELEMENT_RGB = ELEMENT_COLORS.flatMap((color) =>
+  [1, 3, 5].map((offset) => parseInt(color.slice(offset, offset + 2), 16) / 255),
+)
 
 export abstract class ViewerSlicing extends ViewerGlyphs {
   protected slice?: ActiveSlice
@@ -52,10 +75,21 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
   private layerPitch = 0.4
   private layerOrigin = 0
 
-  setSlice(settings: SliceSettings | null, result: Result | null, rotation: Rotation) {
+  /** With `mesh`, the slice cuts the elements of the volume mesh and ignores `result`. */
+  setSlice(
+    settings: SliceSettings | null,
+    result: Result | null,
+    rotation: Rotation,
+    mesh: GeneratedMesh | null = null,
+  ) {
     this.slice =
-      settings?.on && result
-        ? { settings: { ...settings }, result, rotation: [...rotation] as Rotation }
+      settings?.on && (result || mesh)
+        ? {
+            settings: { ...settings },
+            result: mesh ? null : result,
+            mesh,
+            rotation: [...rotation] as Rotation,
+          }
         : undefined
     this.sliceStale = true
     this.capStale = true
@@ -69,9 +103,9 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
       this.sliceBox = undefined
       return
     }
-    const { settings, result, rotation } = this.slice
+    const { settings, result, mesh, rotation } = this.slice
     const axis = axisIndex(settings.axis)
-    const box = usageBounds(result.nodePositions, rotation)
+    const box = usageBounds(mesh ? mesh.positions : result!.nodePositions, rotation)
     const normal: Vector3 = [0, 0, 0]
     const origin = box[0].map((value, index) => (value + box[1][index]!) / 2) as Vector3
     normal[axis] = settings.flip ? -1 : 1
@@ -107,7 +141,7 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
   private ensureSliceGpu() {
     if (this.sliceGpu) return this.sliceGpu
     const gl = this.gl
-    const buffers = Array.from({ length: 4 }, () => gl.createBuffer())
+    const buffers = Array.from({ length: 9 }, () => gl.createBuffer())
     const planeVao = gl.createVertexArray()
     gl.bindVertexArray(planeVao)
     gl.bindBuffer(GL.ARRAY_BUFFER, buffers[0]!)
@@ -126,6 +160,24 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
       gl.enableVertexAttribArray(location)
       gl.vertexAttribPointer(location, location === 4 ? 1 : 3, GL.FLOAT, false, 0, 0)
     }
+    const surfaceVao = gl.createVertexArray()
+    gl.bindVertexArray(surfaceVao)
+    for (const [location, buffer] of [
+      [0, buffers[4]],
+      [1, buffers[5]],
+      [2, buffers[6]],
+      [4, buffers[7]],
+    ] as const) {
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer!)
+      gl.enableVertexAttribArray(location)
+      if (location === 2) gl.vertexAttribIPointer(location, 1, GL.UNSIGNED_INT, 0, 0)
+      else gl.vertexAttribPointer(location, location === 4 ? 1 : 3, GL.FLOAT, false, 0, 0)
+    }
+    const lineVao = gl.createVertexArray()
+    gl.bindVertexArray(lineVao)
+    gl.bindBuffer(GL.ARRAY_BUFFER, buffers[8]!)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
     gl.vertexAttribI4ui(2, 0, 0, 0, 0)
     gl.vertexAttrib3f(3, 0, 0, 0)
     gl.bindVertexArray(null)
@@ -134,6 +186,12 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
       capVao,
       buffers,
       capCount: 0,
+      surfaceVao,
+      surfaceCount: 0,
+      lineVao,
+      lineCount: 0,
+      elementValues: new Float32Array(),
+      zero: new Float32Array(),
     }
     return this.sliceGpu
   }
@@ -175,7 +233,9 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
       gpu.capCount = 0
       return
     }
-    const { settings, result, rotation } = this.slice
+    if (this.slice.mesh) return this.updateMeshCap()
+    const { settings, rotation } = this.slice
+    const result = this.slice.result!
     const values = new Float32Array(result.volumeDisplacement.length / 3)
     let coreValues: ArrayLike<number> = values
     if (this.field === 'deformation') {
@@ -232,6 +292,132 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
       gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
     }
     gpu.capCount = cap.values.length
+  }
+
+  private upload(buffer: WebGLBuffer, data: Float32Array | Uint32Array) {
+    this.gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+    this.gl.bufferData(GL.ARRAY_BUFFER, data, GL.DYNAMIC_DRAW)
+  }
+
+  /** The outer surface with the value of the element of each boundary triangle, once for each mesh and color. */
+  private updateMeshSurface(gpu: GpuSlice, mesh: GeneratedMesh, colorBy: SliceSettings['colorBy']) {
+    const triangles = mesh.indices.length / 3
+    const { faces, aspectRatios } = meshSliceData(mesh)
+    if (gpu.mesh !== mesh) {
+      const positions = new Float32Array(triangles * 9)
+      const normals = new Float32Array(triangles * 9)
+      const faceIds = new Uint32Array(triangles * 3)
+      for (let i = 0; i < mesh.indices.length; i++) {
+        const vertex = mesh.indices[i]! * 3
+        positions.set(mesh.positions.subarray(vertex, vertex + 3), i * 3)
+        normals.set(mesh.normals.subarray(vertex, vertex + 3), i * 3)
+        faceIds[i] = mesh.boundaryFaceIds[Math.floor(i / 3)]!
+      }
+      this.upload(gpu.buffers[4]!, positions)
+      this.upload(gpu.buffers[5]!, normals)
+      this.upload(gpu.buffers[6]!, faceIds)
+      gpu.zero = new Float32Array(mesh.nodes.length)
+      gpu.surfaceCount = triangles * 3
+      gpu.mesh = mesh
+      gpu.colorBy = undefined
+    }
+    if (gpu.colorBy === colorBy) return
+    gpu.elementValues = elementValues(mesh, colorBy ?? 'type', aspectRatios)
+    const scalars = new Float32Array(triangles * 3)
+    for (let triangle = 0; triangle < triangles; triangle++)
+      scalars.fill(
+        gpu.elementValues[faces.boundary[triangle >> 2]!] ?? -1,
+        triangle * 3,
+        triangle * 3 + 3,
+      )
+    this.upload(gpu.buffers[7]!, scalars)
+    gpu.colorBy = colorBy
+  }
+
+  /** The cap or the kept faces of the mesh slice, and their outlines. */
+  private updateMeshCap() {
+    const { settings, mesh, rotation } = this.slice!
+    const gpu = this.ensureSliceGpu()
+    this.updateMeshSurface(gpu, mesh!, settings.colorBy)
+    const { faces } = meshSliceData(mesh!)
+    const box = this.sliceBox!
+    const axis = axisIndex(settings.axis)
+    const origin = box[0].map((value, index) => (value + box[1][index]!) / 2) as Vector3
+    origin[axis] = settings.offset
+    const partOrigin = usageToPart(origin, rotation)
+    const normal: Vector3 = [0, 0, 0]
+    normal[axis] = settings.flip ? -1 : 1
+    const partNormal = usageToPart(normal, rotation)
+    let positions: Float32Array
+    let normals: Float32Array
+    let values: Float32Array
+    let lines: Float32Array
+    if (settings.whole) {
+      const kept = keptFaces(mesh!.nodes, mesh!, faces, gpu.elementValues, partOrigin, partNormal)
+      ;({ positions, normals, values } = kept)
+      lines = kept.edges
+    } else {
+      const cap = sliceCap(
+        mesh!.nodes,
+        mesh!.tets,
+        [],
+        gpu.zero,
+        partOrigin,
+        partNormal,
+        0,
+        mesh!.prisms,
+        [],
+        [],
+        mesh!.pyramids,
+        gpu.elementValues,
+      )
+      ;({ positions, values } = cap)
+      normals = new Float32Array(positions.length)
+      for (let i = 0; i < normals.length; i += 3) normals.set(partNormal, i)
+      lines = sectionOutline(mesh!.nodes, mesh!, faces, partOrigin, partNormal)
+    }
+    this.upload(gpu.buffers[1]!, positions)
+    this.upload(gpu.buffers[2]!, normals)
+    this.upload(gpu.buffers[3]!, values)
+    this.upload(gpu.buffers[8]!, lines)
+    gpu.capCount = values.length
+    gpu.lineCount = lines.length / 3
+  }
+
+  /** Draws the colored elements of the mesh slice. False when there is no mesh slice. */
+  protected drawMeshSlice(u: Record<string, WebGLUniformLocation>) {
+    const gpu = this.sliceGpu
+    if (!this.slice?.mesh || !gpu) return false
+    const gl = this.gl
+    gl.uniform1i(u.uResult!, 1)
+    gl.uniform1i(u.uElements!, this.slice.settings.colorBy === 'aspect' ? 2 : 1)
+    gl.uniform3fv(u['uElementColors[0]']!, ELEMENT_RGB)
+    gl.uniform1f(u.uMax!, 1)
+    gl.uniform1f(u.uDeformation!, 0)
+    if (!this.slice.settings.whole) {
+      this.clipUniforms(u, true)
+      gl.bindVertexArray(gpu.surfaceVao)
+      gl.drawArrays(GL.TRIANGLES, 0, gpu.surfaceCount)
+    }
+    gl.uniform1i(u.uCap!, 1)
+    this.layerUniforms(u, false)
+    this.clipUniforms(u, false)
+    gl.enable(GL.POLYGON_OFFSET_FILL)
+    gl.polygonOffset(1, 1)
+    gl.bindVertexArray(gpu.capVao)
+    gl.drawArrays(GL.TRIANGLES, 0, gpu.capCount)
+    gl.disable(GL.POLYGON_OFFSET_FILL)
+    gl.uniform1i(u.uCap!, 0)
+    gl.uniform1i(u.uElements!, 0)
+    return true
+  }
+
+  /** Draws the element outlines of the mesh slice with the line program. */
+  protected drawMeshSliceLines() {
+    const gpu = this.sliceGpu
+    if (!this.slice?.mesh || !gpu?.lineCount) return
+    this.gl.bindVertexArray(gpu.lineVao)
+    this.gl.drawArrays(GL.LINES, 0, gpu.lineCount)
   }
 
   protected clipUniforms(u: Record<string, WebGLUniformLocation>, on: boolean) {

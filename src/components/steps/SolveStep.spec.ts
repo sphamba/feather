@@ -406,3 +406,28 @@ it('keeps the advanced overrides closed by default and stores them', async () =>
   expect(p.gpu.tangent).toBe('mixed')
   expect(JSON.parse(localStorage.getItem('feather-gpu')!).tangent).toBe('mixed')
 })
+
+it('shows the slice with a volume mesh, and its color and whole element options when it is on', async () => {
+  const { p, host } = mountSolveStep()
+  const text = () => host.textContent!
+  await nextTick()
+  expect(solveSwitch(host, 'Slice')).toBeUndefined()
+
+  p.volumeMesh = {
+    nodeCount: 1,
+    tetCount: 1,
+    prismCount: 0,
+    pyramidCount: 0,
+    passes: 1,
+  } as GeneratedMesh
+  await nextTick()
+  expect(solveSwitch(host, 'Slice')).toBeDefined()
+  expect(text()).not.toContain('Color by')
+  expect(text()).not.toContain('Show whole elements')
+
+  solveSwitch(host, 'Slice').click()
+  await nextTick()
+  expect(p.slice.on).toBe(true)
+  expect(text()).toContain('Color by')
+  expect(text()).toContain('Show whole elements')
+})

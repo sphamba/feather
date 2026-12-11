@@ -15,7 +15,8 @@ const viewerMocks = vi.hoisted(() => ({
   setField: vi.fn<(field: ResultField, max: number) => void>(),
   setDeformation: vi.fn<(scale: number) => void>(),
   setResult: vi.fn<(fields: unknown) => void>(),
-  setSlice: vi.fn<(settings: unknown, result: unknown, rotation: unknown) => void>(),
+  setSlice:
+    vi.fn<(settings: unknown, result: unknown, rotation: unknown, mesh?: unknown) => void>(),
   setHighlight: vi.fn<(...args: unknown[]) => void>(),
   setAnchor: vi.fn<(...args: unknown[]) => void>(),
   setPicking: vi.fn<(...args: unknown[]) => void>(),
@@ -991,4 +992,42 @@ it('deletes all the faces selected in the Part step in one deletion from the pan
   )!
   remove.click()
   expect(deleteFaces).toHaveBeenCalledExactlyOnceWith([2, 4])
+})
+
+const legend = () => document.querySelector('.legend')
+
+it('shows the element types of the Solve slice with their counts, and the aspect ratio ramp', async () => {
+  const flat = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0.3, 0.3, 0.01]
+  const mesh = {
+    positions: new Float32Array(flat),
+    indices: new Uint32Array(),
+    nodes: new Float64Array([...flat, ...Array.from({ length: 18 }, () => 0)]),
+    tets: Uint32Array.from({ length: 10 }, (_, node) => node),
+    prisms: Uint32Array.from({ length: 15 }, (_, node) => node + 10),
+    pyramids: new Uint32Array(),
+    boundaryTriangles: new Uint32Array(),
+    tetCount: 12345,
+    prismCount: 1,
+    pyramidCount: 0,
+  } as unknown as GeneratedMesh
+  const p = await mountViewPort((project) => {
+    project.volumeMesh = mesh
+    project.step = 3
+  })
+  expect(legend()).toBeNull()
+
+  p.slice.on = true
+  await nextTick()
+  expect(toRaw(viewerMocks.setSlice.mock.lastCall![3])).toBe(mesh)
+  expect(legend()!.querySelector('b')!.textContent).toBe('Element type')
+  expect(Array.from(legend()!.querySelectorAll('.type'), (row) => row.textContent)).toEqual([
+    'Tetrahedron12 345',
+    'Prism1',
+  ])
+
+  p.slice.colorBy = 'aspect'
+  await nextTick()
+  expect(legend()!.querySelector('b')!.textContent).toBe('Aspect ratio')
+  expect(legend()!.querySelector('.ends')!.textContent).toBe('1≥ 10')
+  expect(legend()!.querySelector('.type')!.textContent!.trim()).toBe('Prism, pyramid (not rated)')
 })

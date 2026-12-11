@@ -1,6 +1,6 @@
 # Mesh slice
 
-Status: Planned
+Status: Done
 
 The Solve step can cut the volume mesh with a plane, to show the elements inside the part. The colors show the element type or the aspect ratio of the tetrahedra. A second mode keeps the cut elements whole.
 

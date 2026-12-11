@@ -26,6 +26,8 @@ uniform bool uGhost;
 uniform vec4 uClip;
 uniform bool uClipOn;
 uniform bool uCap;
+uniform int uElements;
+uniform vec3 uElementColors[4];
 uniform highp usampler2D uLoadMask;
 uniform highp sampler2D uLoadSegments;
 uniform bool uLoadRegionOn;
@@ -100,7 +102,10 @@ void main() {
       float bands = float(uBands);
       value = (min(floor(value * bands), bands - 1.0) + 0.5) / bands;
     }
-    base = texture(uColorMap, vec2(value, 0.5)).rgb * mix(SHADED, LIT, light) / LIT;
+    vec3 mapped = uElements == 0 || (uElements == 2 && vScalar >= 0.0)
+      ? texture(uColorMap, vec2(value, 0.5)).rgb
+      : uElementColors[vScalar < 0.0 ? 3 : int(vScalar + 0.5)];
+    base = mapped * mix(SHADED, LIT, light) / LIT;
   }
   ivec2 size = textureSize(uEntityState, 0);
   ivec2 coord = ivec2(int(vEntityId % uint(size.x)), int(vEntityId / uint(size.x)));

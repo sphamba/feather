@@ -542,7 +542,7 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
 
   viewer['draw']()
 
-  expect(offsets).toEqual([[1, 1]])
+  expect(offsets).toEqual([[2, 2]])
   expect(instancedStates[0]).toEqual([
     [GL.ONE, GL.ONE_MINUS_SRC_ALPHA],
     true,

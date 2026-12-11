@@ -10,6 +10,7 @@ import {
   type Load,
   type Support,
 } from '@/stores/project'
+import { ASPECT_RATIO_MAX, ELEMENT_COLORS, ELEMENT_NAMES, meshSliceData } from '@/viewer/slice'
 import { layoutLabels, type LabelState, type Rect } from '@/viewer/labels'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
@@ -282,6 +283,20 @@ const legends = computed(() => {
   return [{ label: legendLabel.value, maximum: legendMaximum.value, capped: stressCapped.value }]
 })
 const ramp = computed(() => resultGradient(field.value, p.bands))
+const elementTypes = computed(() => {
+  const mesh = p.volumeMesh
+  return mesh
+    ? [mesh.tetCount, mesh.prismCount, mesh.pyramidCount]
+        .map((count, type) => ({ name: ELEMENT_NAMES[type]!, color: ELEMENT_COLORS[type]!, count }))
+        .filter((type) => type.count > 0)
+    : []
+})
+const aspectRamp = computed(() => resultGradient('stress', p.bands))
+const aspectCapped = computed(
+  () =>
+    !!p.volumeMesh &&
+    meshSliceData(p.volumeMesh).aspectRatios.some((ratio) => !(ratio <= ASPECT_RATIO_MAX)),
+)
 const currentDeformation = computed(() => (result.value?.fields ? p.scale : 0))
 
 function resultPoint(value: Result, position: [number, number, number], node: number) {
@@ -291,9 +306,14 @@ function resultPoint(value: Result, position: [number, number, number], node: nu
 function showResults(v: Viewer, step: number) {
   const value = shown.value
   if (step !== 4 || !value?.fields) {
+    const mesh = step === 3 && v === viewer ? p.volumeMesh : null
     v.setResult(null)
     v.setDeformation(0)
-    v.setSlice(null, result.value, p.rotation)
+    if (mesh) {
+      v.setField('stress', 1)
+      v.setBands(p.bands)
+    }
+    v.setSlice(mesh && p.slice, result.value, p.rotation, mesh)
     v.setResultMarkers([])
     return
   }
@@ -502,6 +522,8 @@ watch(
       p.slice.axis,
       p.slice.offset,
       p.slice.flip,
+      p.slice.colorBy,
+      p.slice.whole,
     ] as const,
   updateResults,
 )
@@ -660,6 +682,26 @@ function drop(e: DragEvent) {
             <span>0</span><span v-if="!p.bands">{{ fmt(legend.maximum / 2) }}</span
             ><span>{{ legend.capped ? '≥ ' : '' }}{{ fmt(legend.maximum) }}</span>
           </template>
+        </div>
+      </div>
+    </div>
+    <div v-else-if="p.step === 3 && p.volumeMesh && p.slice.on" ref="legends" class="legends">
+      <div v-if="p.slice.colorBy === 'aspect'" class="legend">
+        <b>Aspect ratio</b>
+        <div class="ramp" :style="{ background: aspectRamp }" />
+        <div class="ends">
+          <span>1</span><span>{{ aspectCapped ? '≥ ' : '' }}{{ ASPECT_RATIO_MAX }}</span>
+        </div>
+        <div v-if="p.volumeMesh.prismCount || p.volumeMesh.pyramidCount" class="type">
+          <span class="swatch" :style="{ background: ELEMENT_COLORS[3] }" />Prism, pyramid (not
+          rated)
+        </div>
+      </div>
+      <div v-else class="legend">
+        <b>Element type</b>
+        <div v-for="type in elementTypes" :key="type.name" class="type">
+          <span class="swatch" :style="{ background: type.color }" />{{ type.name
+          }}<span class="count">{{ fmt(type.count) }}</span>
         </div>
       </div>
     </div>
@@ -929,6 +971,23 @@ canvas {
   display: flex;
   justify-content: space-between;
   color: var(--muted);
+}
+.type {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: none;
+}
+.count {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .ends.ticks {
   display: block;

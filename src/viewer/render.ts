@@ -249,6 +249,11 @@ export abstract class ViewerRender extends ViewerInteraction {
       gl.drawArrays(GL.TRIANGLES, 0, this.sliceGpu.capCount)
       gl.uniform1i(u.uCap!, 0)
     }
+    const drawSurface = () => {
+      if (this.drawMeshSlice(u)) return
+      gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
+      drawCap()
+    }
     const drawPlate = () => {
       if (!this.plate) return
       gl.uniformMatrix4fv(u.uView!, false, view)
@@ -279,8 +284,7 @@ export abstract class ViewerRender extends ViewerInteraction {
     gl.bindFramebuffer(GL.FRAMEBUFFER, main!)
     gl.drawBuffers([GL.NONE, GL.COLOR_ATTACHMENT1])
     gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT)
-    gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
-    drawCap()
+    drawSurface()
     drawPlate()
 
     gl.bindFramebuffer(GL.FRAMEBUFFER, msaa!)
@@ -293,8 +297,7 @@ export abstract class ViewerRender extends ViewerInteraction {
     this.layerUniforms(u, true)
     this.clipUniforms(u, !!this.slice)
     gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)
-    gl.drawElements(GL.TRIANGLES, indexCount, GL.UNSIGNED_INT, 0)
-    drawCap()
+    drawSurface()
     drawPlate()
 
     gl.depthMask(false)
@@ -322,15 +325,19 @@ export abstract class ViewerRender extends ViewerInteraction {
       u = use(p.line, {})
       gl.uniformMatrix4fv(u.uView!, false, partView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
-      const result = surface?.resultBuffers.length === 2
-      if (result) gl.uniform4f(u.uColor!, 0.02, 0.02, 0.03, 1)
+      const meshSlice = this.slice?.mesh
+      const result = surface?.resultBuffers.length === 2 && !meshSlice
+      if (result || meshSlice) gl.uniform4f(u.uColor!, 0.02, 0.02, 0.03, 1)
       else gl.uniform4f(u.uColor!, 0.3, 0.34, 0.38, 1)
       gl.uniform1f(u.uDeformation!, result ? deformation : 0)
       this.clipUniforms(u, !!this.slice)
-      gl.bindVertexArray(volumeMesh.vaos[1]!)
-      gl.drawElements(GL.LINES, volumeMesh.lineCount, GL.UNSIGNED_INT, 0)
+      if (!meshSlice || !this.slice!.settings.whole) {
+        gl.bindVertexArray(volumeMesh.vaos[1]!)
+        gl.drawElements(GL.LINES, volumeMesh.lineCount, GL.UNSIGNED_INT, 0)
+      }
       gl.uniform1f(u.uDeformation!, 0)
       this.clipUniforms(u, false)
+      this.drawMeshSliceLines()
       gl.disable(GL.BLEND)
       gl.depthFunc(GL.LESS)
     }
@@ -571,7 +578,7 @@ export abstract class ViewerRender extends ViewerInteraction {
       gl.bindVertexArray(this.sliceGpu.planeVao)
       gl.uniform4f(u.uColor!, 0.2, 0.65, 0.95, 0.15)
       gl.enable(GL.POLYGON_OFFSET_FILL)
-      gl.polygonOffset(1, 1)
+      gl.polygonOffset(2, 2)
       gl.drawArrays(GL.TRIANGLES, 0, 6)
       gl.disable(GL.POLYGON_OFFSET_FILL)
       gl.depthFunc(GL.LEQUAL)

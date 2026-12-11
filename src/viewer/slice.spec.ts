@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sliceCap } from './slice'
+import { elementFaces, keptFaces, sectionOutline, sliceCap, tetAspectRatios } from './slice'
 
 const tets = new Uint32Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
 const positions = new Float32Array([
@@ -391,5 +391,112 @@ describe('sliceCap on deformed neighbours', () => {
     const degrees = openEdgeDegrees(twistedCap(cells, origin, normal))
     expect(degrees.length).toBeGreaterThan(3)
     expect(degrees.filter((degree) => degree !== 2)).toEqual([])
+  })
+})
+
+describe('element slice', () => {
+  const EDGES = [0, 1, 1, 2, 0, 2, 0, 3, 1, 3, 2, 3]
+  /** TET10 elements with straight edges from the corner nodes of each element. */
+  function tet10Mesh(corners: number[][], elements: number[][]) {
+    const nodes = corners.flat()
+    const tets: number[] = []
+    for (const element of elements) {
+      tets.push(...element)
+      for (let k = 0; k < EDGES.length; k += 2) {
+        const [a, b] = [corners[element[EDGES[k]!]!]!, corners[element[EDGES[k + 1]!]!]!]
+        tets.push(nodes.length / 3)
+        nodes.push(...a.map((value, axis) => (value + b[axis]!) / 2))
+      }
+    }
+    const mesh = { tets: new Uint32Array(tets), prisms: [], pyramids: [] }
+    return { nodes: new Float64Array(nodes), mesh, faces: elementFaces(mesh) }
+  }
+  const pair = tet10Mesh(
+    [
+      [0, 0, 0],
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+      [0, 0, -1],
+    ],
+    [
+      [0, 1, 2, 3],
+      [0, 2, 1, 4],
+    ],
+  )
+  const kept = (origin: number[], normal: number[], mesh = pair) =>
+    keptFaces(mesh.nodes, mesh.mesh, mesh.faces, new Float32Array(2), origin, normal)
+  const triangles = (faces: { positions: Float32Array }) => faces.positions.length / 9
+
+  it('gives 1 for a regular tetrahedron and more for a flat one', () => {
+    const regular = tet10Mesh(
+      [
+        [1, 1, 1],
+        [1, -1, -1],
+        [-1, 1, -1],
+        [-1, -1, 1],
+      ],
+      [[0, 1, 2, 3]],
+    )
+    expect(tetAspectRatios(regular.nodes, regular.mesh.tets)[0]).toBeCloseTo(1, 5)
+    const flat = tet10Mesh(
+      [
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+        [0.3, 0.3, 0.05],
+      ],
+      [[0, 1, 2, 3]],
+    )
+    expect(tetAspectRatios(flat.nodes, flat.mesh.tets)[0]).toBeGreaterThan(1)
+  })
+
+  it('pairs the shared face of 2 tetrahedra', () => {
+    expect(Array.from(pair.faces.neighbor).filter((face) => face >= 0)).toHaveLength(2)
+  })
+
+  it('hides an element with all corners on the hidden side or on the plane', () => {
+    const faces = kept([0, 0, 0], [0, 0, -1])
+    expect(triangles(faces)).toBe(4 * 4)
+    for (let i = 2; i < faces.positions.length; i += 3)
+      expect(faces.positions[i]).toBeGreaterThanOrEqual(0)
+  })
+
+  it('gives the outer faces of 2 cut tetrahedra and not the shared face', () => {
+    const faces = kept([0.3, 0, 0], [1, 0, 0])
+    expect(triangles(faces)).toBe(6 * 4)
+    for (let t = 0; t < triangles(faces); t++)
+      expect([2, 5, 8].every((offset) => faces.positions[t * 9 + offset] === 0)).toBe(false)
+    expect(faces.edges.length).toBe(6 * 6 * 6)
+  })
+
+  it('gives the faces of a prism and a pyramid', () => {
+    for (const [nodes, mesh, count] of [
+      [prismPositions, { tets: [], prisms: prism, pyramids: [] }, 32],
+      [pyramidPositions, { tets: [], prisms: [], pyramids: pyramid }, 24],
+    ] as const) {
+      const faces = keptFaces(nodes, mesh, elementFaces(mesh), [0], [100, 0, 0], [1, 0, 0])
+      expect(triangles(faces)).toBe(count)
+      expect(faces.values.every((value) => value === 0)).toBe(true)
+    }
+  })
+
+  it('gives the section outline of one TET10', () => {
+    const one = tet10Mesh(
+      [
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+      ],
+      [[0, 1, 2, 3]],
+    )
+    const outline = sectionOutline(one.nodes, one.mesh, one.faces, [0, 0, 0.25], [0, 0, 1])
+    let length = 0
+    for (let i = 0; i < outline.length; i += 6) {
+      expect([outline[i + 2], outline[i + 5]]).toEqual([0.25, 0.25])
+      length += Math.hypot(...[0, 1, 2].map((axis) => outline[i + 3 + axis]! - outline[i + axis]!))
+    }
+    expect(length).toBeCloseTo(0.75 * (2 + Math.SQRT2), 5)
   })
 })

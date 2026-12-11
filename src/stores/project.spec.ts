@@ -3417,3 +3417,14 @@ it('solves with the GPU plan and on the CPU when the GPU does not start', async 
   expect(p.solve.gpu).toBeNull()
   expect(p.gpu.error).toBe('The GPU did not start (Device lost).')
 })
+
+it('takes the slice range from the volume mesh in the Solve step', () => {
+  const p = useProjectStore()
+  p.volumeMesh = { positions: new Float32Array([0, 0, 0, 4, 2, 6]) } as GeneratedMesh
+  expect(p.sliceRange).toBeNull()
+  p.step = 3
+  expect(p.sliceRange).toEqual([0, 4])
+  expect(p.slice.offset).toBe(2)
+  p.slice.axis = 'z'
+  expect(p.sliceRange).toEqual([0, 6])
+})

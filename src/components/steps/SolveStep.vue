@@ -4,10 +4,20 @@ import { coreCount, setCores } from '@/core'
 import { detectCores } from '@/cores'
 import { gpuText } from '@/gpu'
 import { vFold } from '@/storage'
-import { plural, UNITS, useProjectStore } from '@/stores/project'
+import { fmt, plural, UNITS, useProjectStore } from '@/stores/project'
 import InfoTip from '../InfoTip.vue'
+import SegmentedControl from '../SegmentedControl.vue'
 
 const p = useProjectStore()
+const axes = [
+  ['x', 'X'],
+  ['y', 'Y'],
+  ['z', 'Z'],
+] as const
+const colorBy = [
+  ['type', 'Element type'],
+  ['aspect', 'Aspect ratio'],
+] as const
 const isolated = globalThis.crossOriginIsolated === true
 const maxCores = navigator.hardwareConcurrency || 1
 const cores = ref(coreCount())
@@ -241,6 +251,40 @@ const computeSummary = computed(() =>
       <input v-model="p.showMeshLines" type="checkbox" />
       Show mesh lines
     </label>
+    <template v-if="p.volumeMesh">
+      <label class="toggle">
+        <input v-model="p.slice.on" type="checkbox" role="switch" /> Slice
+      </label>
+      <template v-if="p.slice.on">
+        <div class="row">
+          <span class="help">Plane normal</span>
+          <SegmentedControl v-model="p.slice.axis" :options="axes" label="Plane normal" />
+        </div>
+        <div v-if="p.sliceRange" class="row">
+          <label class="help" for="solve-slice-offset">Plane offset</label>
+          <input
+            id="solve-slice-offset"
+            v-model.number="p.slice.offset"
+            type="range"
+            :min="p.sliceRange[0]"
+            :max="p.sliceRange[1]"
+            step="any"
+          />
+          <output for="solve-slice-offset">{{ fmt(p.slice.offset * UNITS[p.unit]) }} mm</output>
+        </div>
+        <button class="btn ghost small" type="button" @click="p.slice.flip = !p.slice.flip">
+          Swap side
+        </button>
+        <div class="row">
+          <span class="help">Color by</span>
+          <SegmentedControl v-model="p.slice.colorBy" :options="colorBy" label="Color by" />
+        </div>
+        <label class="mesh-lines">
+          <input v-model="p.slice.whole" type="checkbox" />
+          Show whole elements
+        </label>
+      </template>
+    </template>
     <p v-if="p.meshError" class="error" role="alert">{{ p.meshError }}</p>
     <ul v-if="p.meshWarnings.length" class="warnings" aria-label="Mesh warnings">
       <li v-for="warning in p.meshWarnings" :key="warning">{{ warning }}</li>
@@ -478,6 +522,9 @@ const computeSummary = computed(() =>
 }
 .mesh {
   justify-self: start;
+}
+.row .help {
+  flex: 1;
 }
 .overrides {
   display: grid;

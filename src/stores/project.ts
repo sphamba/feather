@@ -21,7 +21,7 @@ export * from './material'
 export * from './safety'
 export * from './supports'
 export type { Unit } from './use-part'
-export type { SliceAxis, StudyEntry } from './use-results'
+export type { SliceAxis, SliceColor, StudyEntry } from './use-results'
 
 export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Solve', 'Results']
 
@@ -113,7 +113,7 @@ export const useProjectStore = defineStore('project', () => {
     clearVolumeMesh,
     generateMesh,
   } = mesh
-  const results = useResults(partState, print)
+  const results = useResults(partState, print, step, volumeMesh)
   const {
     result,
     time,

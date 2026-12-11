@@ -1,5 +1,5 @@
-import { computed, markRaw, reactive, ref, watch } from 'vue'
-import type { BucklingData, ModalData } from '@/core'
+import { computed, markRaw, reactive, ref, watch, type Ref } from 'vue'
+import type { BucklingData, GeneratedMesh, ModalData } from '@/core'
 import { askConfirm } from '@/dialog'
 import { usageBounds } from '@/orientation'
 import type { ResultField } from '@/viewer/result'
@@ -18,6 +18,7 @@ import type { usePart } from './use-part'
 import type { usePrint } from './use-print'
 
 export type SliceAxis = 'x' | 'y' | 'z'
+export type SliceColor = 'type' | 'aspect'
 
 export interface StudyEntry {
   elements: number
@@ -32,6 +33,8 @@ export interface StudyEntry {
 export function useResults(
   { part, rotation, unit }: ReturnType<typeof usePart>,
   { active, infill, printDirection }: ReturnType<typeof usePrint>,
+  step: Ref<number>,
+  volumeMesh: Ref<GeneratedMesh | null>,
 ) {
   const result = ref<Result | null>(null)
   const buckling = ref<BucklingData | null>(null)
@@ -94,11 +97,21 @@ export function useResults(
       : [],
   )
   const scale = ref(5)
-  const slice = reactive({ on: false, axis: 'x' as SliceAxis, offset: 0, flip: false })
-  const resultBounds = (value: Result | null) =>
-    value?.mesh ? usageBounds(value.mesh.positions, rotation.value) : null
+  const slice = reactive({
+    on: false,
+    axis: 'x' as SliceAxis,
+    offset: 0,
+    flip: false,
+    colorBy: 'type' as SliceColor,
+    whole: false,
+  })
+  /** The bounding box of the sliced mesh: the volume mesh in the Solve step, else the result. */
+  const sliceBox = computed(() => {
+    const mesh = step.value === 3 ? volumeMesh.value : result.value?.mesh
+    return mesh ? usageBounds(mesh.positions, rotation.value) : null
+  })
   const sliceRange = computed<[number, number] | null>(() => {
-    const box = resultBounds(result.value)
+    const box = sliceBox.value
     if (!box) return null
     const axis = 'xyz'.indexOf(slice.axis)
     return [box[0][axis]!, box[1][axis]!]
@@ -152,18 +165,25 @@ export function useResults(
 
   watch(
     result,
-    (value, previous) => {
+    (value) => {
       if (
         field.value === 'plasticStrain' &&
         !(value && value.maxPlasticStrain > 0 && value.fields.plasticStrain)
       )
         field.value = 'stress'
-      const box = resultBounds(value)
+    },
+    { flush: 'sync' },
+  )
+
+  let lastBox: [number[], number[]] | null = null
+  watch(
+    sliceBox,
+    (box) => {
       if (!box) return
-      const oldBox = resultBounds(previous)
       const sameBox =
-        oldBox &&
-        box.every((side, axis) => side.every((bound, end) => bound === oldBox[axis]![end]))
+        lastBox &&
+        box.every((side, axis) => side.every((bound, end) => bound === lastBox![axis]![end]))
+      lastBox = box
       if (sameBox) return
       Object.assign(slice, {
         on: false,
