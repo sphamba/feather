@@ -892,20 +892,31 @@ it('saves the solved settings in the study and the later changes in the browser'
   await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
   store.infill = 100
   setUp(store)
+  storage.saveStudy.mockClear()
   await store.runSolve()
+  await saved()
   const id = store.studyId!
   const before = state(store)
+  const summary = db.records.get(id)!.summary
+  expect(summary.safety).toBeGreaterThan(0)
   storage.saveStudy.mockClear()
   store.followCurvature = true
+  store.infill = 50
   await saved()
   expect(db.edits.has(id)).toBe(true)
+  expect(db.records.get(id)!.summary).toEqual(summary)
   vi.clearAllTimers()
   store.$dispose()
 
   setActivePinia(createPinia())
   const reopened = useProjectStore()
   await reopened.restoreStudy()
-  expect([reopened.studyId, reopened.followCurvature, reopened.outdated]).toEqual([id, true, true])
+  expect([reopened.studyId, reopened.followCurvature, reopened.infill, reopened.outdated]).toEqual([
+    id,
+    true,
+    50,
+    true,
+  ])
   expect(differences(reopened.result, before.result)).toEqual([])
   expect(reopened.volumeMesh).toBeNull()
 

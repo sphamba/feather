@@ -21,6 +21,7 @@ The user can go to all steps at all times. A change of a setting after a solve d
 | Saved study (.fea) | Holds the solved settings, the result and the study. No format change                                                                                                       |
 | Local changes      | The current settings, when outdated, go to `localStorage` (`feather-edits-<id>`). An open applies them on top of the .fea. A delete removes them                            |
 | Download, copy     | The .fea content only: solved settings, result and study                                                                                                                    |
+| Study list         | The summary of the .fea content: solved settings and result. A setting change does not change it                                                                            |
 
 ## 2. Code
 
