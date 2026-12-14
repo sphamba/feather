@@ -6,9 +6,9 @@ use feather_core::fem::quadrature::TET10_POINTS;
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::infill::infill;
-use feather_core::mesh::delaunay_mesher::{mesh_with_infill, with_infill};
+use feather_core::mesh::delaunay_mesher::mesh_with_infill;
 use feather_core::mesh::tet10::tet10;
-use feather_core::mesh::{Params, boundary_triangles, volume};
+use feather_core::mesh::{Constraints, Lock, Params, TetMesh, Zone, boundary_triangles, volume};
 use feather_core::stl::Mesh;
 use robust::{Coord, orient2d};
 
@@ -338,20 +338,19 @@ fn plain_volume(solid: &Geometry) -> f64 {
 /// volumes. A curved part has the volumes of the plain meshes of the part and the infill solid
 /// within `CHORD` of the part volume, because the surface mesh cuts chords.
 fn check(part: Mesh, inner: Option<Mesh>, curved: bool) {
+    check_with(part, inner, curved, &Params::default());
+}
+
+fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) -> TetMesh {
     let geometry = Geometry::from_mesh(part);
     let solid = match inner {
         Some(mesh) => Some(Geometry::from_mesh(mesh)),
         None => infill(&geometry, T, W).unwrap().geometry,
     };
-    let params = Params::default();
     let start = std::time::Instant::now();
-    let mesh = mesh_with_infill(&geometry, solid.as_ref(), &params, None, &mut |_, _| {})
+    let mesh = mesh_with_infill(&geometry, solid.as_ref(), params, None, &mut |_, _| {})
         .unwrap_or_else(|error| panic!("{error}"));
     let elapsed = start.elapsed();
-    let joined = solid.as_ref().map_or_else(
-        || Geometry::from_faces(geometry.mesh.clone(), geometry.triangle_face.clone()),
-        |s| with_infill(&geometry, s),
-    );
     let points = |tet: [u32; 4]| tet.map(|v| mesh.nodes[v as usize]);
     for (t, &tet) in mesh.tets.iter().enumerate() {
         assert!(volume(points(tet)) > 0.0, "tet {t} is not positive");
@@ -410,6 +409,12 @@ fn check(part: Mesh, inner: Option<Mesh>, curved: bool) {
             .iter()
             .all(|&id| (id as usize) < geometry.faces.len())
     );
+    assert!(mesh.locks.iter().all(|lock| match *lock {
+        Lock::Corner(v) => (v as usize) < geometry.vertices.len(),
+        Lock::Edge(e) => (e as usize) < geometry.edges.len(),
+        Lock::Face(f) => (f as usize) < geometry.faces.len(),
+        Lock::Free | Lock::Inner => true,
+    }));
 
     // A tetrahedron clearly on one side of the infill surface has the region of that side.
     if let (Some(s), Some(bvh)) = (&solid, &infill_bvh) {
@@ -465,7 +470,7 @@ fn check(part: Mesh, inner: Option<Mesh>, curved: bool) {
         );
     }
 
-    let quadratic = tet10(&mesh, &joined, &Bvh::new(&joined.mesh));
+    let quadratic = tet10(&mesh, &geometry, &Bvh::new(&geometry.mesh));
     let mut min_det: f64 = f64::INFINITY;
     for tet in &quadratic.tets {
         let p = tet.map(|v| quadratic.nodes[v as usize]);
@@ -482,6 +487,7 @@ fn check(part: Mesh, inner: Option<Mesh>, curved: bool) {
         (core - infill_volume) / part_volume,
         mesh.warnings
     );
+    mesh
 }
 
 const FLAT: bool = false;
@@ -492,6 +498,32 @@ const CHORD: f64 = 1e-2;
 #[test]
 fn cube() {
     check(block([10.0; 3]), None, FLAT);
+}
+
+#[test]
+fn cube_with_support_point_and_zone() {
+    let point = [3.0, 4.0, 10.0];
+    let centre = [6.0, 6.0, 10.0];
+    let params = Params {
+        constraints: Constraints {
+            points: vec![point],
+            zones: vec![Zone {
+                polylines: vec![vec![centre]],
+                radius: 2.0,
+                clip: true,
+            }],
+            edges: Vec::new(),
+        },
+        ..Params::default()
+    };
+    let mesh = check_with(block([10.0; 3]), None, FLAT, &params);
+    assert!(mesh.nodes.contains(&point));
+    let on_circle = mesh
+        .nodes
+        .iter()
+        .filter(|p| p[2] == 10.0 && ((p[0] - 6.0).hypot(p[1] - 6.0) - 2.0).abs() < 0.1)
+        .count();
+    assert!(on_circle >= 12, "{on_circle} nodes on the zone boundary");
 }
 
 #[test]

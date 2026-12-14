@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use super::delaunay_mesher::with_infill;
 use super::layer::segment_distance2;
 use super::{Constraints, Lock, Point, Zone};
 use crate::geometry::bvh::{Bvh, closest_on_triangle};
@@ -80,6 +81,34 @@ impl Imprint {
                 *id = self.face_root[*id as usize];
             }
         }
+    }
+}
+
+impl Imprint {
+    /// Joins the infill solid after the imprinted part, as `with_infill` does. The ids of the
+    /// infill restore to the counts of `part` plus the infill ids.
+    pub fn with_infill(mut self, part: &Geometry, infill: &Geometry) -> Self {
+        let [faces, edges, vertices] =
+            [part.faces.len(), part.edges.len(), part.vertices.len()].map(|n| n as u32);
+        let points = self.geometry.mesh.vertices.len() as u32;
+        self.face_root
+            .extend((0..infill.faces.len() as u32).map(|f| faces + f));
+        self.edge_root
+            .extend((0..infill.edges.len() as u32).map(|e| Lock::Edge(edges + e)));
+        self.vertex_root
+            .extend((0..infill.vertices.len() as u32).map(|v| Lock::Corner(vertices + v)));
+        self.joined
+            .resize(self.joined.len() + infill.faces.len(), false);
+        self.triangle_root
+            .extend(infill.triangle_face.iter().map(|f| faces + f));
+        for (e, edge) in infill.edges.iter().enumerate() {
+            for pair in edge.points.windows(2) {
+                self.edge_of
+                    .insert(key(pair[0] + points, pair[1] + points), edges + e as u32);
+            }
+        }
+        self.geometry = with_infill(&self.geometry, infill);
+        self
     }
 }
 

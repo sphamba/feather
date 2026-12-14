@@ -6,10 +6,11 @@ use super::features::{FeatureError, check, delaunay_feature_nodes, sag_feature_n
 use super::imprint::{Imprint, imprint};
 use super::size::SizeField;
 use super::{
-    Params, Point, TetMesh, boundary_triangles, group, quality, recover, refine, surface, volume,
+    Lock, Params, Point, TetMesh, boundary_triangles, group, quality, recover, refine, surface,
+    volume,
 };
 use crate::geometry::bvh::Bvh;
-use crate::geometry::{Geometry, bodies, dot, sub};
+use crate::geometry::{Edge, Face, Geometry, Vertex, bodies, dot, sub};
 use crate::stl::Mesh;
 
 fn triangle_key(mut triangle: [u32; 3]) -> [u32; 3] {
@@ -91,32 +92,66 @@ pub fn mesh(
     mesh_with_infill(geometry, None, params, results, progress)
 }
 
-/// The part and its infill solid as one geometry. The infill faces come after the part faces.
+/// The part and its infill solid as one geometry. The faces, edges and vertices of the infill come
+/// after those of the part, so ids below the part counts are part ids.
 pub fn with_infill(part: &Geometry, infill: &Geometry) -> Geometry {
-    let offset = part.mesh.vertices.len() as u32;
+    let points = part.mesh.vertices.len() as u32;
+    let triangles = part.mesh.triangles.len() as u32;
     let faces = part.faces.len() as u32;
-    let mesh = Mesh {
-        vertices: [&part.mesh.vertices[..], &infill.mesh.vertices[..]].concat(),
-        triangles: part
-            .mesh
-            .triangles
+    let shift = |ids: &[u32], by: u32| ids.iter().map(|id| id + by).collect::<Vec<_>>();
+    Geometry {
+        mesh: Mesh {
+            vertices: [&part.mesh.vertices[..], &infill.mesh.vertices[..]].concat(),
+            triangles: part
+                .mesh
+                .triangles
+                .iter()
+                .copied()
+                .chain(infill.mesh.triangles.iter().map(|t| t.map(|v| v + points)))
+                .collect(),
+        },
+        triangle_face: [
+            part.triangle_face.clone(),
+            shift(&infill.triangle_face, faces),
+        ]
+        .concat(),
+        faces: part
+            .faces
+            .iter()
+            .cloned()
+            .chain(infill.faces.iter().map(|face| Face {
+                triangles: shift(&face.triangles, triangles),
+            }))
+            .collect(),
+        edges: part
+            .edges
+            .iter()
+            .cloned()
+            .chain(infill.edges.iter().map(|edge| Edge {
+                points: shift(&edge.points, points),
+                faces: shift(&edge.faces, faces),
+            }))
+            .collect(),
+        vertices: part
+            .vertices
+            .iter()
+            .cloned()
+            .chain(infill.vertices.iter().map(|vertex| Vertex {
+                point: vertex.point + points,
+            }))
+            .collect(),
+        smoothed_edges: part
+            .smoothed_edges
             .iter()
             .copied()
-            .chain(infill.mesh.triangles.iter().map(|t| t.map(|v| v + offset)))
+            .chain(
+                infill
+                    .smoothed_edges
+                    .iter()
+                    .map(|&(a, b)| (a + points, b + points)),
+            )
             .collect(),
-    };
-    let triangle_face = part
-        .triangle_face
-        .iter()
-        .copied()
-        .chain(infill.triangle_face.iter().map(|f| f + faces))
-        .collect();
-    Geometry::from_faces_with_smoothed_edges(
-        mesh,
-        triangle_face,
-        part.smoothed_edges.clone(),
-        &Default::default(),
-    )
+    }
 }
 
 /// Size limits on the part and on the infill: 1.5 times the distance to the other surface. Then
@@ -148,8 +183,8 @@ fn wall_sizes(part: &Geometry, infill: &Geometry, wall: f64) -> Vec<(Point, f64)
 }
 
 /// `mesh` with the infill solid `infill` inside `geometry` as an interface. Each infill triangle
-/// is a face of one wall and one infill tetrahedron, `TetMesh::infill` marks the infill
-/// tetrahedra, and the locks refer to `with_infill(geometry, infill)`.
+/// is a face of one wall and one infill tetrahedron, and `TetMesh::infill` marks the infill
+/// tetrahedra. The locks refer to `geometry`, and the nodes on the infill surface are free.
 pub fn mesh_with_infill(
     geometry: &Geometry,
     infill: Option<&Geometry>,
@@ -200,12 +235,11 @@ pub fn mesh_with_infill(
         size.limit(&wall_sizes(geometry, infill, wall), params.g);
     }
     progress("size field", 0);
-    // Support zones are not imprinted on a part with infill yet. To add them, offset the infill
-    // ids in `Imprint::restore` and join the infill after the imprint.
-    let imprinted = infill
-        .is_none()
-        .then(|| imprint(geometry, &params.constraints, |p| size.at(p)))
-        .flatten();
+    let imprinted =
+        imprint(geometry, &params.constraints, |p| size.at(p)).map(|imprinted| match infill {
+            Some(infill) => imprinted.with_infill(part, infill),
+            None => imprinted,
+        });
     if let Some(imprinted) = &imprinted {
         let sizes: Vec<_> = imprinted
             .curve
@@ -214,17 +248,17 @@ pub fn mesh_with_infill(
             .collect();
         size.limit(&sizes, params.g);
     }
-    let joined = infill.map(|infill| with_infill(geometry, infill));
-    let interface = if joined.is_some() {
-        geometry.faces.len() as u32
-    } else {
-        u32::MAX
-    };
+    let joined = infill
+        .filter(|_| imprinted.is_none())
+        .map(|infill| with_infill(geometry, infill));
     let (geometry, bvh) = match (&imprinted, &joined) {
         (Some(imprinted), _) => (&imprinted.geometry, Bvh::new(&imprinted.geometry.mesh)),
         (None, Some(joined)) => (joined, Bvh::new(&joined.mesh)),
         (None, None) => (geometry, bvh),
     };
+    let interface = infill.map_or(u32::MAX, |infill| {
+        (geometry.faces.len() - infill.faces.len()) as u32
+    });
     let zone_curve = imprinted
         .as_ref()
         .map_or(&[][..], |imprinted| &imprinted.curve);
@@ -263,7 +297,7 @@ pub fn mesh_with_infill(
         let labels = bodies(&surface.nodes, &surface.triangles);
         let count = labels.iter().max().map_or(1, |&b| b + 1);
         // A part of more than one body with infill gets one Delaunay mesh for all bodies.
-        let mesh = if count > 1 && !has_inner && joined.is_none() {
+        let mesh = if count > 1 && !has_inner && infill.is_none() {
             // Each body gets its own Delaunay mesh, so a gap between two bodies needs no boundary recovery.
             let mut merged = TetMesh {
                 nodes: Vec::new(),
@@ -335,6 +369,19 @@ pub fn mesh_with_infill(
             &mut mesh.locks,
             &mut mesh.boundary_face_ids,
         );
+    }
+    if infill.is_some() {
+        for lock in &mut mesh.locks {
+            let on_infill = match *lock {
+                Lock::Corner(v) => v as usize >= part.vertices.len(),
+                Lock::Edge(e) => e as usize >= part.edges.len(),
+                Lock::Face(f) => f as usize >= part.faces.len(),
+                Lock::Free | Lock::Inner => false,
+            };
+            if on_infill {
+                *lock = Lock::Free;
+            }
+        }
     }
     Ok(mesh)
 }
