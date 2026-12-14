@@ -264,7 +264,7 @@ it('restores every field when a preset is selected', async () => {
   for (const [label, value] of expected) expect(materialInput(host, label!).value).toBe(value)
 })
 
-it('puts the filament, the infill, the walls and the print direction in open substeps', () => {
+it('puts the filament, the infill, the walls and the print direction in substeps, with walls closed', () => {
   const { host } = render()
   const substeps = [...host.querySelectorAll<HTMLDetailsElement>('details.substep')]
   expect(substeps.map((item) => item.querySelector('summary b')!.textContent)).toEqual([
@@ -273,7 +273,7 @@ it('puts the filament, the infill, the walls and the print direction in open sub
     'Walls',
     'Print direction',
   ])
-  expect(substeps.every((item) => item.open)).toBe(true)
+  expect(substeps.map((item) => item.open)).toEqual([true, true, false, true])
   expect(substeps[0]!.querySelector('.chips')).not.toBeNull()
   expect(substeps[0]!.querySelector('details.material-fields')).not.toBeNull()
   expect(substeps[1]!.querySelector('#infill')).not.toBeNull()

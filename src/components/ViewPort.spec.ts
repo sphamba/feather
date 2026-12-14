@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, toRaw, type App } from 'vue'
 import viewPortSource from './ViewPort.vue?raw'
+import gizmoSource from './AxesGizmo.vue?raw'
 import type { BucklingData } from '@/core'
 import type { GeneratedMesh, PartMesh } from '@/mesh'
 import { updateSafety, useProjectStore, type Result } from '@/stores/project'
@@ -590,7 +591,9 @@ it('applies the viewer bottom inset to the canvas and overlays', async () => {
   const host = document.createElement('div')
   host.style.setProperty('--viewer-bottom-inset', '88px')
   const style = document.head.appendChild(document.createElement('style'))
-  style.textContent = viewPortSource.match(/<style scoped>([\s\S]*?)<\/style>/)![1]!
+  style.textContent = [viewPortSource, gizmoSource]
+    .map((source) => source.match(/<style scoped>([\s\S]*?)<\/style>/)![1]!)
+    .join('\n')
   styles.push(style)
   document.body.append(host)
   const app = createApp((await import('./ViewPort.vue')).default)
@@ -952,8 +955,11 @@ function smallPart(p: ReturnType<typeof useProjectStore>) {
   p.step = 0
 }
 
-it('highlights the faces below the slider size and picks faces only when the slider is hidden', async () => {
+it('highlights the faces below the slider size and picks faces only when Simplify is open and the slider is hidden', async () => {
   const p = await mountViewPort(smallPart)
+  expect(viewerMocks.setPicking).toHaveBeenLastCalledWith(false, true)
+  p.simplifyOpen = true
+  await nextTick()
   expect(viewerMocks.setPicking).toHaveBeenLastCalledWith(true, true)
 
   p.faceSizes = new Float64Array([0.01, 1, 0.2, 0.5])

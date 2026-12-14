@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { openExample, pickFile, useOnline } from '@/files'
+import { openBracket, pickFile, useOnline } from '@/files'
 import { fmt, plural, UNITS, useProjectStore, type Unit } from '@/stores/project'
 import SegmentedControl from '../SegmentedControl.vue'
 import SubStep from '../SubStep.vue'
@@ -45,7 +45,7 @@ const orientation = computed(() =>
       {{ p.part.mesh.repairs.join(' ') }}
     </p>
     <p v-if="p.error" class="error" role="alert">{{ p.error }}</p>
-    <button v-if="!p.part && online" class="btn ghost small start" @click="openExample(p)">
+    <button v-if="!p.part && online" class="btn ghost small start" @click="openBracket(p)">
       Try an example
     </button>
   </SubStep>

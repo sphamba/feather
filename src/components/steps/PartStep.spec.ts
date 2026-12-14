@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
 import { useProjectStore } from '@/stores/project'
-import exampleUrl from '../../../assets/simple_bracket.fea?url'
+import bracketUrl from '../../../assets/bracket.stl?url'
 import PartStep from './PartStep.vue'
 
 const apps: App[] = []
@@ -32,7 +32,7 @@ function mount() {
   return host
 }
 
-it('opens the example study', async () => {
+it('opens the example part', async () => {
   const host = mount()
   const p = useProjectStore()
   const importFile = vi.spyOn(p, 'importFile').mockResolvedValue(undefined)
@@ -45,9 +45,9 @@ it('opens the example study', async () => {
   host.querySelector<HTMLButtonElement>('.start')!.click()
   await vi.waitFor(() => expect(importFile).toHaveBeenCalled())
   expect(host.querySelector('select')).toBeNull()
-  expect(fetchMock).toHaveBeenCalledWith(exampleUrl)
+  expect(fetchMock).toHaveBeenCalledWith(bracketUrl)
   const file = importFile.mock.calls[0]![0]
-  expect(file.name).toBe('simple_bracket.fea')
+  expect(file.name).toBe('bracket.stl')
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes)
 })
 

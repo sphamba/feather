@@ -2,10 +2,10 @@ import { expect, test } from '@playwright/test'
 
 const verdict = /^(Strong enough|Near the limit|Will break)\./
 
-test('the example meshes, solves and shows a verdict', async ({ page }) => {
+test('the example study meshes, solves and shows a verdict', async ({ page }) => {
   test.setTimeout(300_000)
   await page.goto('')
-  await page.getByRole('button', { name: 'Try an example' }).click()
+  await page.getByLabel('Select STL file').setInputFiles('assets/simple_bracket.fea')
   const results = page.getByRole('region', { name: 'Results' })
   await expect(results.getByText(verdict)).toBeVisible()
   const outdated = page.getByText('These results come from another solver version.')
@@ -17,7 +17,7 @@ test('the example meshes, solves and shows a verdict', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Regenerate mesh' })).toBeEnabled({
     timeout: 120_000,
   })
-  await expect(page.getByText(/^\d[\d ]* nodes,/)).toBeVisible()
+  await expect(page.getByText(/^\d[\d ]* nodes, \d[\d ]* tetrahedr/)).toBeVisible()
 
   await page.getByRole('button', { name: 'Run simulation' }).click()
   await expect(results.getByText('Minimum safety factor')).toBeVisible({ timeout: 240_000 })
@@ -37,6 +37,6 @@ test('a bad STL shows an error and the app stays usable', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('This file cannot be read')
 
   await page.getByRole('button', { name: 'Try an example' }).click()
-  await expect(page.getByRole('button', { name: /^Part, step 1 of 5, Done/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Replace' })).toBeVisible()
   await expect(page.getByRole('alert')).toBeHidden()
 })

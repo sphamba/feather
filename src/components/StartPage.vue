@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { askConfirm } from '@/dialog'
-import { download, openExample, pickFile, useOnline } from '@/files'
+import { download, openBracket, pickFile, useOnline } from '@/files'
 import type { StudyRecord } from '@/storage'
 import { useProjectStore } from '@/stores/project'
 import logo from '@/assets/logo.svg'
@@ -115,7 +115,7 @@ async function remove(study: StudyRecord) {
               Select STL file
               <input type="file" accept=".stl,.fea" class="sr-only" @change="pickFile(p, $event)" />
             </label>
-            <button v-if="online" class="btn ghost" type="button" @click="openExample(p)">
+            <button v-if="online" class="btn ghost" type="button" @click="openBracket(p)">
               Try an example
             </button>
           </div>

@@ -21,7 +21,7 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 - A drop of an STL file or a `.fea` file on the drop zone opens the workbench with that file. The drop zone shows the "Release to open the part" state while a file is over it.
 - While a file loads (from a drop, **Select STL file** or **Open .fea file**), the drop zone shows a spinner. The spinner stays until the workbench shows the part. If the app cannot read the file, the spinner goes away and the drop zone shows the error.
 - **Select STL file** opens the file picker (STL and `.fea`, as the Part step).
-- **Try an example** opens the example study `assets/simple_bracket.fea` as a new study. It shows only when the app is online.
+- **Try an example** opens the example part `assets/bracket.stl` as a new study. It shows only when the app is online.
 - The hint under the drop zone gives the STL units.
 
 ## 2. Header and hero
@@ -32,7 +32,7 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 ## 3. Features section
 
 - Six panes in the grid of the design: the scene, "From linear elasticity to buckling", "Made for 3D printed parts", "Refine until the result converges" (with the chart), "Light, and local to your computer", "Validated against analytical results" and "Open data formats".
-- The scene is a live example. It shows the example study of **Try an example** in the app viewer: the von Mises stresses, the initial shape, the mesh lines and the legend. The scene shows the results sliced along Y, with the automatic deformation scale of the app. If the study file has no results, the example runs the app solve. While the example study loads, the scene shows a spinner.
+- The scene is a live example. It shows the example study `assets/simple_bracket.fea` in the app viewer: the von Mises stresses, the initial shape, the mesh lines and the legend. The scene shows the results sliced along Y, with the automatic deformation scale of the app. If the study file has no results, the example runs the app solve. While the example study loads, the scene shows a spinner.
 - **Refine simulation** runs the refinement and the solve of the app (`refine` of the project store). During the refinement and the solve, the scene shows a progress bar ("Meshing", then "Solving"), the refined mesh and the loads. Then it shows the new stresses, with the same slice and the automatic scale of the new result. The button is disabled while the example runs.
 - The live example has its own project store and its own core worker. It does not create, save or change a study of the browser, and it does not change the open study. A file dropped on the scene opens as on the rest of the start page.
 - The app loads the viewer, the WebAssembly module and the example study only when the scene comes near the view.
