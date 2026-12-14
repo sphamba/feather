@@ -1187,6 +1187,7 @@ pub fn layered_mesh(
         &mut separated,
         shape,
         imprinted.as_ref(),
+        u32::MAX,
         params.max_refine_points,
     );
     let mut outer = SurfaceMesh {

@@ -487,12 +487,17 @@ fn perform_flips(
     theta: f64,
     topology: &mut Topology,
     boundary_edges: &HashSet<(u32, u32)>,
+    constraints: &HashSet<[u32; 3]>,
 ) -> bool {
     let mut faces = Vec::new();
     let mut edges = Vec::new();
     for i in bad_tets(nodes, tets, theta) {
         let t = tets[i];
-        faces.extend((0..4).map(|k| face_key(t, k)));
+        faces.extend(
+            (0..4)
+                .map(|k| face_key(t, k))
+                .filter(|face| !constraints.contains(face)),
+        );
         for i in 0..4 {
             for j in i + 1..4 {
                 let (a, b) = (t[i].min(t[j]), t[i].max(t[j]));
@@ -797,22 +802,26 @@ fn smooth_nodes(
 }
 
 /// Stage 8 (docs/design/0002-mesh-delaunay.md section 8): topology improvement followed by constrained smoothing.
+/// `surface`: the boundary and interface triangles that the flips and moves keep.
 pub fn improve(
     nodes: &mut [Point],
     locks: &mut [Lock],
     tets: &mut Vec<[u32; 4]>,
+    surface: &[[u32; 3]],
     geometry: &Geometry,
     bvh: &Bvh,
     params: &Params,
 ) {
-    improve_with_smoothing_hook(nodes, locks, tets, geometry, bvh, params, |_| {});
+    improve_with_smoothing_hook(nodes, locks, tets, surface, geometry, bvh, params, |_| {});
 }
 
 /// Calls `smoothing` with `true` before and `false` after each smoothing pass.
+#[allow(clippy::too_many_arguments)]
 pub fn improve_with_smoothing_hook(
     nodes: &mut [Point],
     locks: &mut [Lock],
     tets: &mut Vec<[u32; 4]>,
+    surface_triangles: &[[u32; 3]],
     geometry: &Geometry,
     bvh: &Bvh,
     params: &Params,
@@ -827,8 +836,11 @@ pub fn improve_with_smoothing_hook(
         mesh: mesh_volume,
         minimum: None,
     };
-    let surface_triangles = boundary_triangles(tets);
-    let boundary_edges = surface_edges(&surface_triangles);
+    let boundary_edges = surface_edges(surface_triangles);
+    let constraints: HashSet<[u32; 3]> = surface_triangles
+        .iter()
+        .map(|&[a, b, c]| face_key([a, b, c, u32::MAX], 3))
+        .collect();
     for _ in 0..params.quality_rounds {
         let mut topology = Topology::new(nodes.len(), tets);
         let mut changed = perform_flips(
@@ -837,6 +849,7 @@ pub fn improve_with_smoothing_hook(
             params.theta_quality,
             &mut topology,
             &boundary_edges,
+            &constraints,
         );
         if tets.iter().any(|t| t[0] == u32::MAX) {
             tets.retain(|t| t[0] != u32::MAX);
@@ -857,7 +870,7 @@ pub fn improve_with_smoothing_hook(
             tets,
             &topology.node_tets,
             &order,
-            &surface_triangles,
+            surface_triangles,
             geometry,
             bvh,
             &mut volumes,
@@ -884,7 +897,7 @@ pub fn improve_with_smoothing_hook(
             tets,
             &topology.node_tets,
             &order,
-            &surface_triangles,
+            surface_triangles,
             geometry,
             bvh,
             &mut volumes,
@@ -967,7 +980,14 @@ mod tests {
         let boundary_edges = surface_edges(&boundary_triangles(&old));
         assert!(!boundary_edges.contains(&(0, 1)));
         let mut topology = Topology::new(nodes.len(), &new);
-        let changed = perform_flips(&nodes, &mut new, 15.0, &mut topology, &boundary_edges);
+        let changed = perform_flips(
+            &nodes,
+            &mut new,
+            15.0,
+            &mut topology,
+            &boundary_edges,
+            &HashSet::new(),
+        );
         assert!(changed);
         assert!(same_cavity_boundary(&old, &new));
         assert!(new.iter().all(|t| !t.contains(&0) || !t.contains(&1)));

@@ -561,6 +561,7 @@ fn hex_solid(
         locks: vec![Lock::Free; vertices.len()],
         tets,
         boundary_face_ids: vec![0; triangles.len()],
+        infill: Vec::new(),
         warnings: Vec::new(),
         passes: 1,
         conflict_counts: Default::default(),
@@ -707,7 +708,7 @@ fn surface_conflicts(geometry: &Geometry, mixed: &LayerMesh) -> usize {
         interior_inserted: 0,
         surface_inserted: 0,
     };
-    let report = separate_features(&mut surface, geometry, None, 0);
+    let report = separate_features(&mut surface, geometry, None, u32::MAX, 0);
     report.invalid_boundary_triangles + report.missing_open_edges
 }
 

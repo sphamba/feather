@@ -895,7 +895,14 @@ fn remesh_face<'a>(mut work: Work<'a>, rounds: u32, h: &(dyn Fn(Point) -> f64 + 
             .map(|(ab, _)| *ab)
             .collect();
         for (a, b) in long {
-            work.split(a, b, None, None);
+            let face = work.face_ids[work.edge_map[&(a, b)][0] as usize];
+            let p = mid(work.nodes[a as usize], work.nodes[b as usize]);
+            let p = if work.faces[face as usize].planar {
+                p
+            } else {
+                work.project_face(p, face)
+            };
+            work.split(a, b, Some(p), None);
         }
 
         let short: Vec<_> = work

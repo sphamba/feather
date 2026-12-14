@@ -2564,6 +2564,7 @@ mod tests {
             nodes,
             locks: vec![Lock::Free; node_count],
             boundary_face_ids: vec![0; mesh::boundary_triangles(&tets).len()],
+            infill: Vec::new(),
             tets,
             warnings: vec!["test warning".into()],
             passes: 3,

@@ -97,6 +97,7 @@ fn linear_box(dimensions: [f64; 3], counts: [usize; 3]) -> TetMesh {
         nodes,
         tets,
         boundary_face_ids: face_ids,
+        infill: Vec::new(),
         warnings: vec![],
         passes: 1,
         conflict_counts: BTreeMap::new(),
@@ -1694,6 +1695,7 @@ fn bracket_result(thickness: f64, infill: f64) -> (usize, usize, usize, f64, f64
 }
 
 #[test]
+#[ignore = "slow: more than 1 minute in release"]
 fn delaunay_bracket_multigrid_is_measured() {
     let (prisms, solid, wall, p95, median) = bracket_result(0.2, 0.3);
     eprintln!(

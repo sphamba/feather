@@ -1,6 +1,6 @@
 //! Bottom-up Delaunay volume mesh generation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::features::{FeatureError, check, delaunay_feature_nodes, sag_feature_nodes};
 use super::imprint::{Imprint, imprint};
@@ -9,7 +9,8 @@ use super::{
     Params, Point, TetMesh, boundary_triangles, group, quality, recover, refine, surface, volume,
 };
 use crate::geometry::bvh::Bvh;
-use crate::geometry::{Geometry, bodies};
+use crate::geometry::{Geometry, bodies, dot, sub};
+use crate::stl::Mesh;
 
 fn triangle_key(mut triangle: [u32; 3]) -> [u32; 3] {
     triangle.sort_unstable();
@@ -45,6 +46,7 @@ fn improve_and_separate(
     refined: &mut refine::Refined,
     geometry: &Geometry,
     source: Option<&Imprint>,
+    interface: u32,
     bvh: &Bvh,
     params: &Params,
     progress: &mut dyn FnMut(&str, u32),
@@ -53,6 +55,7 @@ fn improve_and_separate(
         &mut refined.nodes,
         &mut refined.locks,
         &mut refined.tets,
+        &refined.boundary,
         geometry,
         bvh,
         params,
@@ -66,7 +69,13 @@ fn improve_and_separate(
     {
         Default::default()
     } else {
-        refine::separate_features(refined, geometry, source, params.max_refine_points)
+        refine::separate_features(
+            refined,
+            geometry,
+            source,
+            interface,
+            params.max_refine_points,
+        )
     };
     progress("feature separation", 1);
     separation
@@ -79,7 +88,80 @@ pub fn mesh(
     results: Option<&dyn Fn(Point) -> f64>,
     progress: &mut dyn FnMut(&str, u32),
 ) -> Result<TetMesh, FeatureError> {
+    mesh_with_infill(geometry, None, params, results, progress)
+}
+
+/// The part and its infill solid as one geometry. The infill faces come after the part faces.
+pub fn with_infill(part: &Geometry, infill: &Geometry) -> Geometry {
+    let offset = part.mesh.vertices.len() as u32;
+    let faces = part.faces.len() as u32;
+    let mesh = Mesh {
+        vertices: [&part.mesh.vertices[..], &infill.mesh.vertices[..]].concat(),
+        triangles: part
+            .mesh
+            .triangles
+            .iter()
+            .copied()
+            .chain(infill.mesh.triangles.iter().map(|t| t.map(|v| v + offset)))
+            .collect(),
+    };
+    let triangle_face = part
+        .triangle_face
+        .iter()
+        .copied()
+        .chain(infill.triangle_face.iter().map(|f| f + faces))
+        .collect();
+    Geometry::from_faces_with_smoothed_edges(
+        mesh,
+        triangle_face,
+        part.smoothed_edges.clone(),
+        &Default::default(),
+    )
+}
+
+/// Size limits on the part and on the infill: 1.5 times the distance to the other surface. Then
+/// the circumspheres of their triangles stay clear of the other surface, and the boundary recovery
+/// between them needs few Steiner points.
+fn wall_sizes(part: &Geometry, infill: &Geometry, wall: f64) -> Vec<(Point, f64)> {
+    let mut samples = Vec::new();
+    for (shell, other) in [(part, infill), (infill, part)] {
+        let bvh = Bvh::new(&other.mesh);
+        for triangle in &shell.mesh.triangles {
+            let points = triangle.map(|v| shell.mesh.vertices[v as usize]);
+            let longest = (0..3)
+                .map(|k| sub(points[k], points[(k + 1) % 3]))
+                .map(|e| dot(e, e).sqrt())
+                .fold(0.0, f64::max);
+            let steps = (longest / wall).ceil().max(1.0) as usize;
+            for i in 0..=steps {
+                for j in 0..=steps - i {
+                    let (u, v) = (i as f64 / steps as f64, j as f64 / steps as f64);
+                    let q = [0, 1, 2].map(|k| {
+                        (1.0 - u - v) * points[0][k] + u * points[1][k] + v * points[2][k]
+                    });
+                    samples.push((q, 1.5 * bvh.closest(&other.mesh, q).0.sqrt()));
+                }
+            }
+        }
+    }
+    samples
+}
+
+/// `mesh` with the infill solid `infill` inside `geometry` as an interface. Each infill triangle
+/// is a face of one wall and one infill tetrahedron, `TetMesh::infill` marks the infill
+/// tetrahedra, and the locks refer to `with_infill(geometry, infill)`.
+pub fn mesh_with_infill(
+    geometry: &Geometry,
+    infill: Option<&Geometry>,
+    params: &Params,
+    results: Option<&dyn Fn(Point) -> f64>,
+    progress: &mut dyn FnMut(&str, u32),
+) -> Result<TetMesh, FeatureError> {
     check(geometry)?;
+    if let Some(infill) = infill {
+        check(infill)?;
+    }
+    let part = geometry;
     let stl = &geometry.mesh;
     let bvh = Bvh::new(stl);
     let h_global = if params.h_global > 0.0 {
@@ -87,14 +169,23 @@ pub fn mesh(
     } else {
         super::default_size(&stl.vertices)
     };
-
+    // The smallest wall thickness limits the chord sag of both surfaces, so they do not cross.
+    let wall = infill.map_or(0.0, |infill| {
+        infill
+            .mesh
+            .vertices
+            .iter()
+            .map(|&p| bvh.closest(stl, p).0)
+            .fold(f64::INFINITY, f64::min)
+            .sqrt()
+    });
     let mut size = SizeField::new(
         geometry,
         &bvh,
         h_global,
         params.k_curv,
         params.follow_curvature,
-        0.0,
+        wall,
         params.g,
         results,
     );
@@ -105,8 +196,16 @@ pub fn mesh(
             position,
         });
     }
+    if let Some(infill) = infill {
+        size.limit(&wall_sizes(geometry, infill, wall), params.g);
+    }
     progress("size field", 0);
-    let imprinted = imprint(geometry, &params.constraints, |p| size.at(p));
+    // Support zones are not imprinted on a part with infill yet. To add them, offset the infill
+    // ids in `Imprint::restore` and join the infill after the imprint.
+    let imprinted = infill
+        .is_none()
+        .then(|| imprint(geometry, &params.constraints, |p| size.at(p)))
+        .flatten();
     if let Some(imprinted) = &imprinted {
         let sizes: Vec<_> = imprinted
             .curve
@@ -115,9 +214,16 @@ pub fn mesh(
             .collect();
         size.limit(&sizes, params.g);
     }
-    let (geometry, bvh) = match &imprinted {
-        Some(imprinted) => (&imprinted.geometry, Bvh::new(&imprinted.geometry.mesh)),
-        None => (geometry, bvh),
+    let joined = infill.map(|infill| with_infill(geometry, infill));
+    let interface = if joined.is_some() {
+        geometry.faces.len() as u32
+    } else {
+        u32::MAX
+    };
+    let (geometry, bvh) = match (&imprinted, &joined) {
+        (Some(imprinted), _) => (&imprinted.geometry, Bvh::new(&imprinted.geometry.mesh)),
+        (None, Some(joined)) => (joined, Bvh::new(&joined.mesh)),
+        (None, None) => (geometry, bvh),
     };
     let zone_curve = imprinted
         .as_ref()
@@ -138,7 +244,7 @@ pub fn mesh(
                 |p| size.at(p),
                 params.delaunay_theta_max.to_radians(),
                 size.sag,
-                0.0,
+                wall,
                 |_| false,
                 zone_curve,
             )
@@ -156,13 +262,15 @@ pub fn mesh(
         let has_inner = surface.locks.contains(&super::Lock::Inner);
         let labels = bodies(&surface.nodes, &surface.triangles);
         let count = labels.iter().max().map_or(1, |&b| b + 1);
-        let mesh = if count > 1 && !has_inner {
+        // A part of more than one body with infill gets one Delaunay mesh for all bodies.
+        let mesh = if count > 1 && !has_inner && joined.is_none() {
             // Each body gets its own Delaunay mesh, so a gap between two bodies needs no boundary recovery.
             let mut merged = TetMesh {
                 nodes: Vec::new(),
                 locks: Vec::new(),
                 tets: Vec::new(),
                 boundary_face_ids: Vec::new(),
+                infill: Vec::new(),
                 warnings: Vec::new(),
                 passes: 1,
                 conflict_counts: BTreeMap::new(),
@@ -175,6 +283,7 @@ pub fn mesh(
                     &bvh,
                     &|p| size.at(p),
                     params,
+                    interface,
                     progress,
                 )?;
                 let offset = merged.nodes.len() as u32;
@@ -198,6 +307,7 @@ pub fn mesh(
                 &bvh,
                 &|p| size.at(p),
                 params,
+                interface,
                 progress,
             )?
         };
@@ -216,7 +326,7 @@ pub fn mesh(
         result => result?,
     };
     if !has_inner {
-        mesh.warnings.extend(volume_warning(geometry, &mesh));
+        mesh.warnings.extend(volume_warning(part, &mesh));
     }
     if let Some(imprinted) = imprinted {
         imprinted.restore(
@@ -250,7 +360,16 @@ pub(crate) fn core_recovered(
     params: &Params,
 ) -> Result<TetMesh, FeatureError> {
     let has_inner = recovered.locks.contains(&super::Lock::Inner);
-    let mut mesh = finish(recovered, geometry, None, bvh, &h, params, &mut |_, _| {})?;
+    let mut mesh = finish(
+        recovered,
+        geometry,
+        None,
+        bvh,
+        &h,
+        params,
+        u32::MAX,
+        &mut |_, _| {},
+    )?;
     if !has_inner {
         mesh.warnings.extend(volume_warning(geometry, &mesh));
     }
@@ -314,6 +433,7 @@ fn volume_warning(geometry: &Geometry, mesh: &TetMesh) -> Option<String> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn core_impl(
     surface: surface::SurfaceMesh,
     geometry: &Geometry,
@@ -321,10 +441,13 @@ fn core_impl(
     bvh: &Bvh,
     h: &(dyn Fn(Point) -> f64 + Sync),
     params: &Params,
+    interface: u32,
     progress: &mut dyn FnMut(&str, u32),
 ) -> Result<TetMesh, FeatureError> {
     let recovered = recover_surface(surface, geometry, bvh, params);
-    finish(recovered, geometry, source, bvh, h, params, progress)
+    finish(
+        recovered, geometry, source, bvh, h, params, interface, progress,
+    )
 }
 
 pub(crate) fn recover_surface(
@@ -349,6 +472,7 @@ pub(crate) fn recover_surface(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finish(
     recovered: recover::Recovered,
     geometry: &Geometry,
@@ -356,6 +480,7 @@ fn finish(
     bvh: &Bvh,
     h: &(dyn Fn(Point) -> f64 + Sync),
     params: &Params,
+    interface: u32,
     progress: &mut dyn FnMut(&str, u32),
 ) -> Result<TetMesh, FeatureError> {
     let has_inner = recovered.locks.contains(&super::Lock::Inner);
@@ -366,7 +491,8 @@ fn finish(
             missing_faces: recovered.missing_faces,
         });
     }
-    if recovered.tets.is_empty() {
+    let missing = recovered.missing_edges + recovered.missing_faces > 0;
+    if recovered.tets.is_empty() || missing && interface != u32::MAX {
         return Err(FeatureError::NoElements {
             boundary_recovered: false,
             missing_edges: recovered.missing_edges,
@@ -384,8 +510,15 @@ fn finish(
     progress("refinement", 1);
 
     let retry_refined = refined.clone();
-    let mut separation =
-        improve_and_separate(&mut refined, geometry, source, bvh, params, progress);
+    let mut separation = improve_and_separate(
+        &mut refined,
+        geometry,
+        source,
+        interface,
+        bvh,
+        params,
+        progress,
+    );
     let mut bad_dihedral = count_bad_dihedral(&refined, params.theta_reject);
     let retry_params = Params {
         quality_rounds: 20,
@@ -403,6 +536,7 @@ fn finish(
                 &mut refined.nodes,
                 &mut refined.locks,
                 &mut refined.tets,
+                &refined.boundary,
                 geometry,
                 bvh,
                 quality_params,
@@ -412,12 +546,20 @@ fn finish(
     }
     if bad_dihedral > 0 {
         refined = retry_refined;
-        separation =
-            improve_and_separate(&mut refined, geometry, source, bvh, &retry_params, progress);
+        separation = improve_and_separate(
+            &mut refined,
+            geometry,
+            source,
+            interface,
+            bvh,
+            &retry_params,
+            progress,
+        );
         quality::improve(
             &mut refined.nodes,
             &mut refined.locks,
             &mut refined.tets,
+            &refined.boundary,
             geometry,
             bvh,
             &retry_params,
@@ -427,6 +569,7 @@ fn finish(
                 &mut refined.nodes,
                 &mut refined.locks,
                 &mut refined.tets,
+                &refined.boundary,
                 geometry,
                 bvh,
                 &retry_params,
@@ -445,8 +588,11 @@ fn finish(
     }
     let mut face_ids = BTreeMap::new();
     for (&triangle, &id) in refined.boundary.iter().zip(&refined.face_ids) {
-        face_ids.insert(triangle_key(triangle), id);
+        if !refine::is_interface(id, interface) {
+            face_ids.insert(triangle_key(triangle), id);
+        }
     }
+    let infill = infill_tets(&refined, interface);
     let boundary = boundary_triangles(&refined.tets);
     assert_eq!(
         boundary.len(),
@@ -493,8 +639,62 @@ fn finish(
         locks: refined.locks,
         tets: refined.tets,
         boundary_face_ids,
+        infill,
         warnings,
         passes: 1,
         conflict_counts,
     })
+}
+
+/// Marks the tetrahedra behind the interface triangles (face ids from `interface`, outward from
+/// the infill) and the tetrahedra joined to them through other faces. Empty without interface.
+fn infill_tets(refined: &refine::Refined, interface: u32) -> Vec<bool> {
+    let interface: Vec<_> = refined
+        .boundary
+        .iter()
+        .zip(&refined.face_ids)
+        .filter(|(_, id)| refine::is_interface(**id, interface))
+        .map(|(&triangle, _)| triangle)
+        .collect();
+    if interface.is_empty() {
+        return Vec::new();
+    }
+    let faces =
+        |tet: [u32; 4]| (0..4).map(move |k| triangle_key([1, 2, 3].map(|i| tet[(k + i) % 4])));
+    let mut face_tets: HashMap<[u32; 3], Vec<usize>> = HashMap::new();
+    for (t, &tet) in refined.tets.iter().enumerate() {
+        for face in faces(tet) {
+            face_tets.entry(face).or_default().push(t);
+        }
+    }
+    let keys: HashSet<_> = interface.iter().map(|&t| triangle_key(t)).collect();
+    let mut infill = vec![false; refined.tets.len()];
+    let mut queue = Vec::new();
+    for triangle in interface {
+        let tets = &face_tets[&triangle_key(triangle)];
+        assert_eq!(tets.len(), 2, "an interface triangle lost a side");
+        for &t in tets {
+            let tet = refined.tets[t];
+            let apex = tet
+                .into_iter()
+                .find(|v| !triangle.contains(v))
+                .expect("tet apex");
+            let [a, b, c] = triangle.map(|v| refined.nodes[v as usize]);
+            if volume([a, b, c, refined.nodes[apex as usize]]) < 0.0 && !infill[t] {
+                infill[t] = true;
+                queue.push(t);
+            }
+        }
+    }
+    while let Some(t) = queue.pop() {
+        for face in faces(refined.tets[t]).filter(|face| !keys.contains(face)) {
+            for &next in &face_tets[&face] {
+                if !infill[next] {
+                    infill[next] = true;
+                    queue.push(next);
+                }
+            }
+        }
+    }
+    infill
 }

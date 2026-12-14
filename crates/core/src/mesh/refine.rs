@@ -420,9 +420,9 @@ fn classify_appended(
                     }
                     _ => None,
                 };
-                if let Some(seed) = seed {
-                    let key = face_key(FACES[opposite].map(|i| tet.nodes[i]));
-                    *inside = seed != surface_keys.contains(&key);
+                let key = face_key(FACES[opposite].map(|i| tet.nodes[i]));
+                if let Some(seed) = seed.filter(|_| !surface_keys.contains(&key)) {
+                    *inside = seed;
                     *known = true;
                     break;
                 }
@@ -442,11 +442,11 @@ fn classify_appended(
                 continue;
             };
             let next = next as usize;
-            if next < first_new || known[next - first_new] {
+            let key = face_key(FACES[opposite].map(|i| tet.nodes[i]));
+            if next < first_new || known[next - first_new] || surface_keys.contains(&key) {
                 continue;
             }
-            let key = face_key(FACES[opposite].map(|i| tet.nodes[i]));
-            inside[next] = inside[id as usize] != surface_keys.contains(&key);
+            inside[next] = inside[id as usize];
             known[next - first_new] = true;
             queue.push_back(next as u32);
         }
@@ -812,6 +812,9 @@ struct FeatureChecker<'a> {
     corner_faces: Vec<BTreeSet<u32>>,
     edge_ends: Vec<[Option<u32>; 2]>,
     face_vertices: Vec<BTreeSet<u32>>,
+    /// First infill face id, `u32::MAX` without infill. A part face and an infill face never
+    /// conflict, because a wall tetrahedron joins them.
+    interface: u32,
     source: Option<&'a Imprint>,
 }
 
@@ -1044,6 +1047,7 @@ impl<'a> FeatureChecker<'a> {
             corner_faces,
             edge_ends,
             face_vertices,
+            interface: u32::MAX,
             source: None,
         }
     }
@@ -1066,8 +1070,21 @@ impl<'a> FeatureChecker<'a> {
         self
     }
 
+    fn shells_differ(&self, a: u32, b: u32) -> bool {
+        is_interface(a, self.interface) != is_interface(b, self.interface)
+    }
+
     fn edges_adjacent(&self, a: u32, b: u32) -> bool {
+        let shell = |e: u32| {
+            self.geometry
+                .edges
+                .get(e as usize)
+                .and_then(|e| e.faces.first())
+        };
         a == b
+            || shell(a)
+                .zip(shell(b))
+                .is_some_and(|(&f, &g)| self.shells_differ(f, g))
             || self.source.is_some_and(|imprint| {
                 [a, b]
                     .iter()
@@ -1089,6 +1106,9 @@ impl<'a> FeatureChecker<'a> {
             self.source
                 .map_or(f, |imprint| imprint.face_root[f as usize])
         };
+        if self.shells_differ(a, b) {
+            return true;
+        }
         let (a, b) = (root(a), root(b));
         a == b
             || self
@@ -1601,25 +1621,35 @@ pub(crate) fn edge_conflicts(
     )
 }
 
+/// `u32::MAX` is both "no interface" and the id of inner triangles.
+pub(super) fn is_interface(id: u32, interface: u32) -> bool {
+    interface != u32::MAX && id >= interface
+}
+
 /// Separates non-adjacent features by deterministic longest-edge bisection.
 /// On a stall or exhausted budget, retains the best-effort mesh and records all residuals.
 pub fn separate_features(
     refined: &mut Refined,
     geometry: &Geometry,
     source: Option<&Imprint>,
+    interface: u32,
     max_points: usize,
 ) -> FeatureSeparationReport {
-    separate_features_impl(refined, geometry, source, max_points, |_, _| {})
+    separate_features_impl(refined, geometry, source, interface, max_points, |_, _| {})
 }
 
 fn separate_features_impl(
     refined: &mut Refined,
     geometry: &Geometry,
     source: Option<&Imprint>,
+    interface: u32,
     max_points: usize,
     mut after_insertion: impl FnMut(&Refined, &FeatureScan),
 ) -> FeatureSeparationReport {
-    let checker = FeatureChecker::new(geometry).with_source(source);
+    let checker = FeatureChecker {
+        interface,
+        ..FeatureChecker::new(geometry).with_source(source)
+    };
     let mut scan = checker.scan(refined);
     let mut inserted = 0;
     let mut failed = BTreeSet::new();
@@ -1805,7 +1835,7 @@ mod tests {
     fn one_tet_conflict_is_repaired_atomically() {
         let geometry = conflict_geometry(true);
         let mut refined = one_tet();
-        let report = separate_features(&mut refined, &geometry, None, 1);
+        let report = separate_features(&mut refined, &geometry, None, u32::MAX, 1);
         assert_eq!(report.inserted, 1);
         assert_eq!(report.invalid_tets, 0);
         assert_eq!(report.invalid_boundary_triangles, 0);
@@ -1870,7 +1900,7 @@ mod tests {
             surface_inserted: 0,
         };
         let geometry = conflict_geometry(false);
-        let report = separate_features(&mut refined, &geometry, None, 1);
+        let report = separate_features(&mut refined, &geometry, None, u32::MAX, 1);
         assert_eq!(report.inserted, 1);
         assert_eq!(report.invalid_tets, 0);
         assert_eq!(refined.tets.len(), 6);
@@ -1928,13 +1958,13 @@ mod tests {
             interior_inserted: 0,
             surface_inserted: 0,
         };
-        let report = separate_features(&mut refined, &geometry, None, 2);
+        let report = separate_features(&mut refined, &geometry, None, u32::MAX, 2);
         assert_eq!(report.missing_open_edges, 1);
         assert_eq!(report.inserted, 0);
         refined.nodes[0] = [1.0, 0.0, 0.0];
         refined.warnings.clear();
         assert_eq!(
-            separate_features(&mut refined, &geometry, None, 0).missing_open_edges,
+            separate_features(&mut refined, &geometry, None, u32::MAX, 0).missing_open_edges,
             0
         );
         assert!(refined.warnings.is_empty());
@@ -1954,7 +1984,7 @@ mod tests {
         let scan = FeatureChecker::new(&geometry).scan(&refined);
         assert_eq!(scan.invalid_tets, 0);
         assert_eq!(scan.missing_open_edges, 1);
-        let report = separate_features(&mut refined, &geometry, None, 1);
+        let report = separate_features(&mut refined, &geometry, None, u32::MAX, 1);
         assert_eq!(report.inserted, 1);
         assert_eq!(report.missing_open_edges, 0);
         assert_eq!(report.invalid_tets, 0);
@@ -2006,7 +2036,7 @@ mod tests {
         assert_eq!(scan.missing_open_edges, 1);
         assert!(scan.connectors.contains_key(&(0, 1, Some(1))));
 
-        let report = separate_features(&mut refined, &geometry, None, 1);
+        let report = separate_features(&mut refined, &geometry, None, u32::MAX, 1);
         assert_eq!(report.inserted, 1);
         assert_eq!(report.missing_open_edges, 0);
         assert_eq!(report.invalid_tets, 0);
@@ -2067,10 +2097,17 @@ mod tests {
         };
         let checker = FeatureChecker::new(&geometry);
         let mut checked = 0;
-        let report = separate_features_impl(&mut refined, &geometry, None, 4, |refined, scan| {
-            checked += 1;
-            assert_eq!(scan, &checker.scan(refined));
-        });
+        let report = separate_features_impl(
+            &mut refined,
+            &geometry,
+            None,
+            u32::MAX,
+            4,
+            |refined, scan| {
+                checked += 1;
+                assert_eq!(scan, &checker.scan(refined));
+            },
+        );
         assert_eq!(report.inserted, 2);
         assert_eq!(
             (
@@ -2097,10 +2134,17 @@ mod tests {
         refined.warnings.clear();
         let checker = FeatureChecker::new(&geometry);
         let mut checked = 0;
-        let report = separate_features_impl(&mut refined, &geometry, None, 32, |refined, scan| {
-            checked += 1;
-            assert_eq!(scan, &checker.scan(refined));
-        });
+        let report = separate_features_impl(
+            &mut refined,
+            &geometry,
+            None,
+            u32::MAX,
+            32,
+            |refined, scan| {
+                checked += 1;
+                assert_eq!(scan, &checker.scan(refined));
+            },
+        );
         assert_eq!(checked, report.inserted);
         assert!(report.inserted >= 3);
     }
@@ -2110,7 +2154,7 @@ mod tests {
         let geometry = conflict_geometry(true);
         let mut refined = one_tet();
         let tets = refined.tets.clone();
-        let report = separate_features(&mut refined, &geometry, None, 0);
+        let report = separate_features(&mut refined, &geometry, None, u32::MAX, 0);
         assert_eq!(report.inserted, 0);
         assert_eq!(report.invalid_tets, 1);
         assert_eq!(report.invalid_boundary_triangles, 2);
@@ -2128,7 +2172,7 @@ mod tests {
         geometry.faces.clear();
         let mut refined = one_tet();
         let tets = refined.tets.clone();
-        let report = separate_features(&mut refined, &geometry, None, 2);
+        let report = separate_features(&mut refined, &geometry, None, u32::MAX, 2);
         assert_eq!(report.inserted, 0);
         assert_eq!(report.invalid_tets, 1);
         assert_eq!(report.invalid_boundary_triangles, 2);

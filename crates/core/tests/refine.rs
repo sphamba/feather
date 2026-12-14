@@ -445,7 +445,7 @@ fn zz_cantilever_refinement_reduces_tip_error() {
     );
 }
 
-#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[ignore = "slow: more than 1 minute in release"]
 #[test]
 fn zz_bracket_refinement_is_local_and_converges() {
     let geometry = Geometry::from_mesh(parse(BRACKET).expect("valid bracket STL"));

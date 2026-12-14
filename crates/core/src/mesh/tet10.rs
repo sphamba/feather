@@ -244,6 +244,7 @@ mod tests {
             locks: vec![Lock::Free; 4],
             tets,
             boundary_face_ids: vec![0; 4],
+            infill: Vec::new(),
             warnings: vec!["test warning".into()],
             passes: 0,
             conflict_counts: BTreeMap::new(),

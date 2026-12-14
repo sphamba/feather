@@ -492,14 +492,14 @@ fn delaunay_cylinder() {
     let n = chains(&g, &m);
     eprintln!("delaunay cylinder: locked nodes per circle {n:?}");
     assert!(n.iter().all(|&n| n >= 8));
-    assert_mesh_fingerprint("delaunay cylinder", &m, 0x709ab9ef8336c836);
+    assert_mesh_fingerprint("delaunay cylinder", &m, 0x818f91c340b0d411);
 }
 
 #[cfg_attr(debug_assertions, ignore = "run with --release")]
 #[test]
 fn delaunay_bracket() {
     let (g, m) = run_delaunay("delaunay bracket", BRACKET);
-    assert_mesh_fingerprint("delaunay bracket", &m, 0xeae09dc1b7b74ff4);
+    assert_mesh_fingerprint("delaunay bracket", &m, 0xa7a201a283d8d411);
     assert!(chains(&g, &m).iter().all(|&n| n >= 2));
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
     let bvh = Bvh::new(&g.mesh);
@@ -724,6 +724,7 @@ fn release_mesh_stage_benchmark() {
                     &mut refined.nodes,
                     &mut refined.locks,
                     &mut refined.tets,
+                    &refined.boundary,
                     &geometry,
                     &bvh,
                     params,
@@ -770,6 +771,7 @@ fn release_mesh_stage_benchmark() {
             &mut refined,
             &geometry,
             None,
+            u32::MAX,
             params.max_refine_points,
         );
         stages.push((
@@ -791,6 +793,7 @@ fn release_mesh_stage_benchmark() {
                 &mut refined,
                 &geometry,
                 None,
+                u32::MAX,
                 params.max_refine_points,
             );
             stages.push((
@@ -862,6 +865,7 @@ fn release_mesh_stage_benchmark() {
             locks: refined.locks,
             tets: refined.tets,
             boundary_face_ids,
+            infill: Vec::new(),
             warnings,
             passes: 1,
             conflict_counts,

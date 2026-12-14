@@ -898,11 +898,11 @@ fn recover_with_insertion_hook_enclosure(
     let bad = recovered
         .boundary
         .iter()
-        .filter(|tri| incidence.get(&face_key(**tri)) != Some(&1))
+        .filter(|tri| !matches!(incidence.get(&face_key(**tri)), Some(1 | 2)))
         .count();
     if bad > 0 {
         recovered.warnings.push(format!(
-            "{} final boundary triangles do not have exactly one inside tetrahedron.",
+            "{} final boundary triangles have no inside tetrahedron or more than two.",
             group(bad)
         ));
     }
