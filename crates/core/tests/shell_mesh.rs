@@ -738,3 +738,44 @@ fn reticle_in_box() {
     let a: &[f64] = &[-2.0, 2.0];
     check(cells([a, a, a], |_| true), Some(reticle()), FLAT);
 }
+
+fn asset(bytes: &[u8]) {
+    check(feather_core::stl::parse(bytes).unwrap(), None, CURVED);
+}
+
+#[test]
+#[ignore = "slow: more than 1 minute with tetrahedra in the thin wall; prisms in the wall are the upgrade path"]
+fn bracket_asset() {
+    asset(include_bytes!("../../../assets/bracket.stl"));
+}
+
+#[test]
+fn cube_asset() {
+    asset(include_bytes!("../../../assets/cube_ascii.stl"));
+}
+
+#[test]
+fn cylinder_asset() {
+    asset(include_bytes!("../../../assets/cylinder.stl"));
+}
+
+#[test]
+fn teardrop_asset() {
+    asset(include_bytes!("../../../assets/teardrop.stl"));
+}
+
+#[test]
+fn thin_plate_asset() {
+    asset(include_bytes!("../../../assets/thin_plate.stl"));
+}
+
+#[test]
+fn wedge_asset() {
+    asset(include_bytes!("../../../assets/wedge.stl"));
+}
+
+#[test]
+#[ignore = "meshes the STL file at $SHELL_MESH_STL"]
+fn stl_file() {
+    asset(&std::fs::read(std::env::var("SHELL_MESH_STL").unwrap()).unwrap());
+}
