@@ -20,6 +20,7 @@ import ConvergenceChart from '../ConvergenceChart.vue'
 import InfoTip from '../InfoTip.vue'
 import LineChart, { chartTicks } from '../LineChart.vue'
 import SegmentedControl from '../SegmentedControl.vue'
+import SubStep from '../SubStep.vue'
 
 const p = useProjectStore()
 const base = import.meta.env.BASE_URL
@@ -260,6 +261,21 @@ const adviceSummary = computed(() => {
   if (!value.reaches) return 'Not strong enough'
   return `${value.best.infill} % infill, SF ≈ ${fmt(value.best.safetyFactor)}`
 })
+const displaySummary = computed(() =>
+  [
+    showFields.value.find(([value]) => value === showField.value)?.[1],
+    p.bands ? plural(p.bands, 'band') : 'Continuous',
+    !modeShown.value && `${p.scale}×`,
+  ]
+    .filter(Boolean)
+    .join(', '),
+)
+const refineSummary = computed(() => {
+  const nodes = plural(p.result?.mesh?.nodeCount ?? 0, 'node')
+  return p.refinedFrom === null
+    ? `${nodes}, not refined`
+    : `${nodes}, was ${plural(p.refinedFrom, 'node')}`
+})
 const where = (option: PrintOption) =>
   option.face === null
     ? 'the current print direction'
@@ -283,7 +299,13 @@ async function applyOption(option: PrintOption) {
 
 <template>
   <template v-if="p.result">
-    <div class="field">
+    <SubStep
+      sub="safety"
+      title="Safety"
+      :summary="`SF ${fmt(p.result.minSafetyFactor)}×, ${p.verdict.toLowerCase()}`"
+      :state="p.outdated || p.settingsChanged ? 'outdated' : 'done'"
+      open
+    >
       <div class="safety" :class="safetyClass">
         <div class="summary">
           <div>
@@ -412,14 +434,19 @@ async function applyOption(option: PrintOption) {
           </dd>
         </div>
       </dl>
-    </div>
-    <div v-if="history && curves.length" class="field">
-      <span class="label"
-        >Load history<InfoTip
-          text="The force on each load item as a function of the displacement of its nodes, for each load step. Move the time bar to show the part at a different load."
-      /></span>
+    </SubStep>
+    <SubStep
+      v-if="history && curves.length"
+      sub="load-history"
+      title="Load history"
+      :summary="`${plural(stepCount(history), 'load step')}, ${timeText.toLowerCase()}`"
+    >
       <div class="row">
-        <label class="help" for="curve-item">Items</label>
+        <span class="help"
+          ><label for="curve-item">Items</label
+          ><InfoTip
+            text="The force on each load item as a function of the displacement of its nodes, for each load step. Move the time bar to show the part at a different load."
+        /></span>
         <select id="curve-item" v-model="curveItem">
           <option :value="null">All items</option>
           <option v-for="curve in curves" :key="curve.id" :value="curve.id">
@@ -444,9 +471,9 @@ async function applyOption(option: PrintOption) {
         />
         <output for="time">{{ timeText }}</output>
       </div>
-    </div>
-    <div class="field">
-      <span class="label">Show</span>
+    </SubStep>
+    <SubStep sub="display" title="Display" :summary="displaySummary" open>
+      <span class="help">Show</span>
       <SegmentedControl v-model="showField" :options="showFields" label="Show" />
       <div v-if="modeShown" class="row">
         <label class="help" for="mode">Mode</label>
@@ -516,10 +543,10 @@ async function applyOption(option: PrintOption) {
           Swap side
         </button>
       </template>
-    </div>
-    <div class="field">
+    </SubStep>
+    <SubStep sub="refine" title="Refine" :summary="refineSummary">
       <button
-        class="btn"
+        class="btn start"
         :disabled="p.meshing || p.solve.running || p.settingsChanged || refineLimited"
         @click="p.refine"
       >
@@ -537,82 +564,99 @@ async function applyOption(option: PrintOption) {
       <p v-if="p.refinedFrom !== null && p.result" class="help">
         Mesh: {{ plural(p.result.mesh.nodeCount, 'node') }}, was {{ plural(p.refinedFrom, 'node') }}
       </p>
-    </div>
-    <div v-if="p.studyStarted" class="field">
-      <span class="label"
-        >Convergence study<InfoTip
-          text="The weak point stress for each mesh. If the values change only a little, the mesh is fine enough."
-      /></span>
-      <ConvergenceChart :entries="p.study" :plasticity="p.plasticity" />
-    </div>
-    <details v-if="!p.outdated" v-fold="'print-advice'" class="group advice">
-      <summary><b>Improve printing parameters</b><span>{{ adviceSummary }}</span></summary>
-      <div class="field">
-        <div class="row">
-          <span class="help"
-            ><label for="target-sf">Target SF</label
-            ><InfoTip
-              text="The safety factor that the proposed infill and print direction must reach."
-          /></span>
-          <input
-            id="target-sf"
-            :value="p.targetSafety"
-            type="number"
-            min="0.01"
-            step="any"
-            @change="changeTarget"
-          />
+      <template v-if="p.studyStarted">
+        <span class="label"
+          >Convergence study<InfoTip
+            text="The weak point stress for each mesh. If the values change only a little, the mesh is fine enough."
+        /></span>
+        <ConvergenceChart :entries="p.study" :plasticity="p.plasticity" />
+      </template>
+    </SubStep>
+    <SubStep
+      v-if="!p.outdated"
+      sub="print-advice"
+      class="advice"
+      title="Print advice"
+      :summary="adviceSummary"
+    >
+      <div class="row">
+        <span class="help"
+          ><label for="target-sf">Target SF</label
+          ><InfoTip
+            text="The safety factor that the proposed infill and print direction must reach."
+        /></span>
+        <input
+          id="target-sf"
+          :value="p.targetSafety"
+          type="number"
+          min="0.01"
+          step="any"
+          @change="changeTarget"
+        />
+      </div>
+      <template v-if="advice">
+        <div class="advice-line">
+          <p v-if="advice.reaches">{{ advice.goal }}{{ optionText(advice.best) }}</p>
+          <p v-else>
+            The design is not strong enough for the target SF. The best is SF ≈
+            {{ fmt(advice.best.safetyFactor) }} at {{ advice.best.infill }} % infill, with
+            {{ where(advice.best) }}. Change the shape, the material or the loads.
+          </p>
+          <button
+            v-if="!advice.unchanged"
+            class="btn ghost small"
+            type="button"
+            @click="applyOption(advice.best)"
+          >
+            Apply
+          </button>
         </div>
-        <template v-if="advice">
-          <div class="advice-line">
-            <p v-if="advice.reaches">{{ advice.goal }}{{ optionText(advice.best) }}</p>
-            <p v-else>
-              The design is not strong enough for the target SF. The best is SF ≈
-              {{ fmt(advice.best.safetyFactor) }} at {{ advice.best.infill }} % infill, with
-              {{ where(advice.best) }}. Change the shape, the material or the loads.
-            </p>
-            <button
-              v-if="!advice.unchanged"
-              class="btn ghost small"
-              type="button"
-              @click="applyOption(advice.best)"
-            >
+        <details v-if="advice.others.length" v-fold="'print-options'" class="fold">
+          <summary>Other options</summary>
+          <div v-for="option in advice.others" :key="option.face ?? -1" class="advice-line">
+            <p>{{ optionText(option) }}</p>
+            <button class="btn ghost small" type="button" @click="applyOption(option)">
               Apply
             </button>
           </div>
-          <details v-if="advice.others.length" v-fold="'print-options'" class="fold">
-            <summary>Other options</summary>
-            <div v-for="option in advice.others" :key="option.face ?? -1" class="advice-line">
-              <p>{{ optionText(option) }}</p>
-              <button class="btn ghost small" type="button" @click="applyOption(option)">
-                Apply
-              </button>
-            </div>
-          </details>
-          <p class="disclaimer">
-            Rough estimate from the current stresses and simple infill laws. A new print direction
-            uses the same stresses. Solve again to get the safety factor.
-          </p>
-        </template>
+        </details>
+        <p class="disclaimer">
+          Rough estimate from the current stresses and simple infill laws. A new print direction
+          uses the same stresses. Solve again to get the safety factor.
+        </p>
+      </template>
+    </SubStep>
+    <SubStep sub="export" title="Export" summary=".vtu, FEAther study">
+      <div class="row">
+        <button
+          class="btn ghost small"
+          type="button"
+          :disabled="p.solve.running"
+          @click="exportVtu"
+        >
+          Export .vtu
+        </button>
+        <button
+          class="btn ghost small"
+          type="button"
+          :disabled="p.solve.running"
+          @click="downloadStudy(p)"
+        >
+          Export FEAther study
+        </button>
       </div>
-    </details>
-    <div class="field">
-      <button class="btn ghost small" type="button" :disabled="p.solve.running" @click="exportVtu">
-        Export .vtu
-      </button>
-      <button
-        class="btn ghost small"
-        type="button"
-        :disabled="p.solve.running"
-        @click="downloadStudy(p)"
-      >
-        Export FEAther study
-      </button>
-    </div>
+    </SubStep>
   </template>
 </template>
 
 <style scoped>
+.start {
+  justify-self: start;
+}
+.label {
+  font-weight: 600;
+  font-size: 15px;
+}
 .advice input {
   width: 6em;
 }

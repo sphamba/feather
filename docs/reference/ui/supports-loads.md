@@ -30,7 +30,7 @@ Refer to [solver](../../architecture/solver.md#supports-and-loads) for the model
 
 ## Lists and checks
 
-The step lists the supports, the loads and the displacements. A click on a row opens it, and a row with a problem shows its reason. The switch "Include the weight of the part" adds the weight from the density and the mesh volume.
+The substeps are Supports, Loads, Displacements and Checks. The controls are in substeps on a vertical rail (`SubStep.vue`). Refer to [0043](../../design/0043-substeps.md). Displacements shows only when there is a displacement. The step lists the supports, the loads and the displacements. A click on a row opens it, and a row with a problem shows its reason. The switch "Include the weight of the part" adds the weight from the density and the mesh volume.
 
 The checks must all pass before the Solve step opens:
 

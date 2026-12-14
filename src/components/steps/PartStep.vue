@@ -1,17 +1,33 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { openExample, pickFile, useOnline } from '@/files'
 import { fmt, plural, UNITS, useProjectStore, type Unit } from '@/stores/project'
 import SegmentedControl from '../SegmentedControl.vue'
+import SubStep from '../SubStep.vue'
 import TurnControls from '../TurnControls.vue'
 
 const p = useProjectStore()
 const units = Object.keys(UNITS).map((u) => [u as Unit, u] as const)
 const online = useOnline()
+function toggleSimplify(event: Event) {
+  p.simplifyOpen = (event.target as HTMLDetailsElement).open
+  if (p.simplifyOpen) return
+  p.setSmallFaces(false)
+  p.closePick()
+}
+const orientation = computed(() =>
+  p.rotation.every((value, i) => value === (i % 4 ? 0 : 1)) ? 'As in the file' : 'Turned',
+)
 </script>
 
 <template>
-  <div class="field">
-    <span class="label">Part file</span>
+  <SubStep
+    sub="file"
+    title="File"
+    :summary="p.part ? `${p.part.name}, ${plural(p.part.triangles, 'triangle')}` : 'No file'"
+    :state="p.part ? 'done' : 'not-done'"
+    open
+  >
     <div class="drop">
       <div v-if="p.part" class="file">
         <b>{{ p.part.name }}</b>
@@ -32,18 +48,22 @@ const online = useOnline()
     <button v-if="!p.part && online" class="btn ghost small start" @click="openExample(p)">
       Try an example
     </button>
-  </div>
+  </SubStep>
   <template v-if="p.part">
-    <div class="field">
-      <span class="label">Size</span>
+    <SubStep sub="size" title="Size" :summary="`${p.sizeMm!.map(fmt).join(' × ')} mm`" open>
       <span class="big">{{ p.sizeMm!.map(fmt).join(' × ') }} mm</span>
       <div class="row">
         <span class="help">Units in the file</span>
         <SegmentedControl v-model="p.unit" :options="units" label="Units in the file" />
       </div>
-    </div>
-    <div class="field" :aria-busy="p.simplifying">
-      <span class="label">Simplify geometry</span>
+    </SubStep>
+    <SubStep
+      sub="simplify"
+      title="Simplify"
+      :summary="p.geometryEdited ? 'Geometry edited' : 'Original geometry'"
+      :aria-busy="p.simplifying"
+      @toggle="toggleSimplify"
+    >
       <button
         class="btn ghost small start"
         :disabled="!p.geometryEdited || p.simplifying"
@@ -93,12 +113,11 @@ const online = useOnline()
         <span class="spinner" aria-hidden="true" />Simplifying geometry…
       </p>
       <p v-if="p.simplifyError" class="error" role="alert">{{ p.simplifyError }}</p>
-    </div>
-    <div class="field">
-      <span class="label">Orientation in use</span>
+    </SubStep>
+    <SubStep sub="orientation" title="Orientation" :summary="orientation" open>
       <p class="help">Turn the part as it is when you use it. Gravity points down.</p>
       <TurnControls @turn="p.turn" />
-    </div>
+    </SubStep>
   </template>
 </template>
 

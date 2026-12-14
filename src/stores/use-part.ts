@@ -19,6 +19,7 @@ export function usePart() {
   const geometryEdited = ref(false)
   const smallFacesT = ref(0.1)
   const showSmallFaces = ref(false)
+  const simplifyOpen = ref(false)
   const faceSizes = shallowRef<Float64Array | null>(null)
   const smallFaces = computed(() => {
     const size = smallFacesT.value ** 2 * Math.hypot(...(part.value?.size ?? []))
@@ -49,6 +50,7 @@ export function usePart() {
     geometryEdited,
     smallFacesT,
     showSmallFaces,
+    simplifyOpen,
     faceSizes,
     smallFaces,
     simplifying,

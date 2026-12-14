@@ -503,7 +503,7 @@ const option = (infill: number, safetyFactor: number): PrintOption => ({
   safetyFactor,
 })
 
-it('puts the slice in Show and folds the print advice above the export buttons', async () => {
+it('puts the slice in Display and folds the print advice above the export', async () => {
   printAdvice.options = [option(30, 2.1)]
   const host = render(1.2, 'material', false, undefined, {
     mesh: { positions: new Float32Array(6) } as Result['mesh'],
@@ -519,9 +519,12 @@ it('puts the slice in Show and folds the print advice above the export buttons',
   p.slice.on = true
   await nextTick()
   const blocks = Array.from(host.children).slice(-4)
-  expect(
-    blocks.map((block) => block.querySelector('.label, summary b, button')!.textContent!.trim()),
-  ).toEqual(['Show', 'Refine simulation', 'Improve printing parameters', 'Export .vtu'])
+  expect(blocks.map((block) => block.querySelector('summary b')!.textContent)).toEqual([
+    'Display',
+    'Refine',
+    'Print advice',
+    'Export',
+  ])
   const toggles = Array.from(blocks[0]!.querySelectorAll('.toggle'), (label) =>
     label.textContent!.trim(),
   )
@@ -529,25 +532,29 @@ it('puts the slice in Show and folds the print advice above the export buttons',
   expect(blocks[0]!.querySelector('#slice-offset')).not.toBeNull()
   expect(blocks[0]!.textContent).toContain('Swap side')
   const fold = blocks[2] as HTMLDetailsElement
-  expect(fold.matches('details.group')).toBe(true)
+  expect(fold.matches('details.substep')).toBe(true)
   expect(fold.open).toBe(false)
-  expect(fold.querySelector('summary span')!.textContent).toBe('30 % infill, SF ≈ 2.1')
+  expect(fold.querySelector('summary .sum')!.textContent).toBe('30 % infill, SF ≈ 2.1')
 
   printAdvice.options = [option(100, 0.8)]
   p.targetSafety = 3
   await nextTick()
-  expect(fold.querySelector('summary span')!.textContent).toBe('Not strong enough')
+  expect(fold.querySelector('summary .sum')!.textContent).toBe('Not strong enough')
 
   p.solvedSetup = '{}'
   await nextTick()
-  expect(host.querySelector('details.group')).toBeNull()
+  expect(host.querySelector('details.advice')).toBeNull()
 })
 
-it('groups the safety card and stats without an inline outdated note', () => {
+it('groups the safety card and stats in the Safety substep without an inline outdated note', () => {
   const host = render(2.5, 'material', true)
   const field = host.querySelector('.safety')!.parentElement!
-  expect(host.firstElementChild).toBe(field)
-  expect(field.classList).toContain('field')
+  const safety = host.firstElementChild as HTMLDetailsElement
+  expect(safety.contains(field)).toBe(true)
+  expect(safety.open).toBe(true)
+  expect(safety.classList).toContain('outdated')
+  expect(safety.querySelector('.badge')!.textContent).toBe('!')
+  expect(safety.querySelector('summary .sum')!.textContent).toBe('SF 2.5×, strong enough')
   expect(host.textContent).not.toContain('Outdated: a new simulation is in progress.')
   expect(Array.from(field.children).map((child) => child.tagName)).toEqual(['DIV', 'DIV', 'DL'])
   expect(field.querySelector<HTMLInputElement>('#weak-points')!.value).toBe('1')

@@ -264,21 +264,19 @@ it('restores every field when a preset is selected', async () => {
   for (const [label, value] of expected) expect(materialInput(host, label!).value).toBe(value)
 })
 
-it('puts the infill slider between the filament note and the material values', () => {
+it('puts the filament, the infill, the walls and the print direction in open substeps', () => {
   const { host } = render()
-  const field = host.querySelector('.field')!
-  const order = [
-    field.querySelector('.chips'),
-    [...field.querySelectorAll('.help')].find((item) =>
-      item.textContent?.startsWith('Stiff and easy'),
-    ),
-    field.querySelector('#infill'),
-    field.querySelector('details.material-fields'),
-  ]
-  for (let i = 1; i < order.length; i++)
-    expect(
-      order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
+  const substeps = [...host.querySelectorAll<HTMLDetailsElement>('details.substep')]
+  expect(substeps.map((item) => item.querySelector('summary b')!.textContent)).toEqual([
+    'Filament',
+    'Infill',
+    'Walls',
+    'Print direction',
+  ])
+  expect(substeps.every((item) => item.open)).toBe(true)
+  expect(substeps[0]!.querySelector('.chips')).not.toBeNull()
+  expect(substeps[0]!.querySelector('details.material-fields')).not.toBeNull()
+  expect(substeps[1]!.querySelector('#infill')).not.toBeNull()
   expect(host.querySelectorAll('#infill')).toHaveLength(1)
 })
 
@@ -303,7 +301,7 @@ it('shows a status spinner in the Walls field while the infill is calculated', a
   await nextTick()
   expect(status()!.textContent!.trim()).toBe('Calculating the infill…')
   expect(status()!.querySelector('.spinner')!.getAttribute('aria-hidden')).toBe('true')
-  expect(status()!.closest('.field')!.textContent).toContain('Walls')
+  expect(status()!.closest('details')!.querySelector('summary b')!.textContent).toBe('Walls')
   p.infillBusy = false
   await nextTick()
   expect(status()).toBeNull()

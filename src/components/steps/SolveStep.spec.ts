@@ -171,10 +171,10 @@ it('includes large rotations in the snap-through path and disables the rotation 
 })
 
 const sections = (host: HTMLElement) =>
-  [...host.querySelectorAll<HTMLDetailsElement>('details.group')].map((details) => ({
+  [...host.querySelectorAll<HTMLDetailsElement>('details.substep')].slice(1).map((details) => ({
     open: details.open,
     title: details.querySelector('summary b')!.textContent,
-    summary: details.querySelector('summary span')!.textContent,
+    summary: details.querySelector('summary .sum')!.textContent,
     warn: details.querySelector('summary .warn') !== null,
   }))
 

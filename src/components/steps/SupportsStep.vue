@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onUnmounted } from 'vue'
 import KindIcon from '@/components/KindIcon.vue'
-import InfoTip from '@/components/InfoTip.vue'
+import SubStep from '@/components/SubStep.vue'
 import {
   LOAD_KINDS,
   SUPPORT_KINDS,
   fmt,
+  plural,
   targetText as entityText,
   useProjectStore,
   valueText,
@@ -27,22 +28,26 @@ function open(item: Support | Load) {
   window.dispatchEvent(new CustomEvent('show-item', { detail: item.id }))
 }
 
-const loadGroups = computed(() =>
-  (['Loads', 'Displacements'] as const)
-    .map((label) => ({
-      label,
-      loads: p.loads.filter((l) => (l.kind === 'displacement') === (label === 'Displacements')),
-    }))
-    .filter((group) => group.loads.length),
+const forces = computed<Load[]>(() => p.loads.filter((l) => l.kind !== 'displacement'))
+const displacements = computed<Load[]>(() => p.loads.filter((l) => l.kind === 'displacement'))
+const failedChecks = computed(() => p.supportChecks.filter((check) => !check.ok).length)
+const loadSummary = computed(() =>
+  [plural(forces.value.length, 'load'), p.selfWeight && 'part weight'].filter(Boolean).join(', '),
 )
 
 onUnmounted(() => (p.hoverId = null))
 </script>
 
 <template>
-  <div v-if="p.supports.length" class="field">
-    <span class="label">Supports</span>
-    <ul class="items">
+  <SubStep
+    sub="supports"
+    title="Supports"
+    :summary="plural(p.supports.length, 'support')"
+    :state="p.supports.length ? 'done' : 'not-done'"
+    open
+  >
+    <p v-if="!p.supports.length" class="help">Click the part to add a support.</p>
+    <ul v-if="p.supports.length" class="items">
       <li
         v-for="s in p.supports"
         :key="s.id"
@@ -80,12 +85,17 @@ onUnmounted(() => (p.hoverId = null))
         </button>
       </li>
     </ul>
-  </div>
-  <div v-for="group in loadGroups" :key="group.label" class="field">
-    <span class="label">{{ group.label }}</span>
-    <ul class="items">
+  </SubStep>
+  <SubStep
+    sub="loads"
+    title="Loads"
+    :summary="loadSummary"
+    :state="forces.length || p.selfWeight ? 'done' : 'not-done'"
+    open
+  >
+    <ul v-if="forces.length" class="items">
       <li
-        v-for="l in group.loads"
+        v-for="l in forces"
         :key="l.id"
         :class="{
           open: p.openId === l.id,
@@ -114,8 +124,6 @@ onUnmounted(() => (p.hoverId = null))
         </button>
       </li>
     </ul>
-  </div>
-  <div class="field">
     <p class="help">
       Total: {{ fmt(Math.hypot(...p.totalLoad)) }} N ({{ fmt(Math.hypot(...p.totalLoad) / 9.81) }}
       kg).
@@ -128,19 +136,64 @@ onUnmounted(() => (p.hoverId = null))
       Weight of the part: {{ fmt(p.partWeight) }} N
       <span>({{ fmt((p.partWeight / 9.81) * 1000) }} g) with {{ p.filament }}.</span>
     </p>
-  </div>
-  <div id="checks" class="field">
-    <span class="label"
-      >Checks<InfoTip
-        text="The conditions for a valid simulation. Solve starts only when all of them pass."
-    /></span>
+  </SubStep>
+  <SubStep
+    v-if="displacements.length"
+    sub="displacements"
+    title="Displacements"
+    :summary="plural(displacements.length, 'displacement')"
+    open
+  >
+    <ul class="items">
+      <li
+        v-for="l in displacements"
+        :key="l.id"
+        :class="{
+          open: p.openId === l.id,
+          hover: p.hoverId === l.id,
+          error: p.itemErrors.has(l.id),
+        }"
+        :title="p.itemErrors.get(l.id)"
+        @mouseenter="p.hoverId = l.id"
+        @mouseleave="leave(l.id)"
+        @focusin="p.hoverId = l.id"
+        @focusout="leave(l.id)"
+      >
+        <button class="target" :aria-label="`Open ${LOAD_KINDS[l.kind].label}`" @click="open(l)">
+          <span class="ico" :class="l.kind === 'displacement' ? 'displacement' : 'load'"
+            ><KindIcon :kind="l.kind === 'displacement' ? 'displacement' : 'load'"
+          /></span>
+          <b>{{ LOAD_KINDS[l.kind].label }}</b>
+          <small>{{ valueText(l) }} · {{ targetText(l.target) }}</small>
+        </button>
+        <button
+          class="x"
+          :aria-label="`Remove ${LOAD_KINDS[l.kind].label}`"
+          @click.stop="p.removeLoad(l.id)"
+        >
+          ×
+        </button>
+      </li>
+    </ul>
+  </SubStep>
+  <SubStep
+    sub="checks"
+    id="checks"
+    title="Checks"
+    :summary="failedChecks ? `${plural(failedChecks, 'check')} not done` : 'All checks pass'"
+    :state="failedChecks ? 'failed' : 'done'"
+    open
+  >
+    <p class="help">
+      The conditions for a valid simulation. Solve starts only when all of them pass.
+    </p>
     <ul class="checks">
       <li v-for="(c, i) in p.supportChecks" :key="i">
         <span class="mark" :class="{ ok: c.ok }" aria-hidden="true">{{ c.ok ? '✓' : '✗' }}</span>
         <span>{{ c.text }}<span class="sr-only">{{ c.ok ? ' Done.' : ' Not done.' }}</span></span>
       </li>
     </ul>
-  </div>
+  </SubStep>
 </template>
 
 <style scoped>

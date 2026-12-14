@@ -50,7 +50,7 @@ const status = computed(() => {
 <template>
   <section class="step-section" aria-labelledby="step-title">
     <header class="step-heading">
-      <h2 id="step-title">{{ p.step + 1 }}. {{ STEPS[p.step] }}</h2>
+      <h2 id="step-title">{{ STEPS[p.step] }}</h2>
       <button
         v-if="p.settingsChanged"
         class="btn ghost small"

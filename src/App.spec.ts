@@ -132,7 +132,7 @@ it('renders one logo, one timeline, and one current panel without an app header'
   expect(host.querySelectorAll('.timeline')).toHaveLength(1)
   expect(host.querySelectorAll('[data-panel]')).toHaveLength(1)
   expect(host.querySelector('[data-panel="material"]')).not.toBeNull()
-  expect(host.querySelector('.step-section h2')!.textContent).toBe('2. Material & print')
+  expect(host.querySelector('.step-section h2')!.textContent).toBe('Material & print')
 })
 
 it('navigates from the folded timeline without opening the mobile drawer', async () => {

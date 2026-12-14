@@ -643,14 +643,13 @@ export abstract class ViewerRender extends ViewerInteraction {
         ),
       )
     this.emitLabels()
-    if (!this.options.plate)
-      this.options.onOverlay?.({
-        box:
-          this.dimensionsShown?.map(({ points, opacity }) =>
-            dimensionLabel(points.slice(0, 4).map(this.projectToCanvas), opacity),
-          ) ?? null,
-        gizmo: gizmoAxes(view),
-      })
+    this.options.onOverlay?.({
+      box:
+        this.dimensionsShown?.map(({ points, opacity }) =>
+          dimensionLabel(points.slice(0, 4).map(this.projectToCanvas), opacity),
+        ) ?? null,
+      gizmo: gizmoAxes(view),
+    })
     if ((this.modeShape?.animate || this.motion) && !this.reducedMotion.matches) this.request()
   }
 

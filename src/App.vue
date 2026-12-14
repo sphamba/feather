@@ -65,7 +65,9 @@ async function setOpen(value: boolean) {
 
 async function showChecks() {
   if (mobile.value) await setOpen(true)
-  document.getElementById('checks')?.scrollIntoView({ block: 'start' })
+  const checks = document.getElementById('checks') as HTMLDetailsElement | null
+  if (checks) checks.open = true
+  checks?.scrollIntoView({ block: 'start' })
 }
 
 function finishPicking() {

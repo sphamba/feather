@@ -6,7 +6,7 @@ test('the example meshes, solves and shows a verdict', async ({ page }) => {
   test.setTimeout(300_000)
   await page.goto('')
   await page.getByRole('button', { name: 'Try an example' }).click()
-  const results = page.getByRole('region', { name: '5. Results' })
+  const results = page.getByRole('region', { name: 'Results' })
   await expect(results.getByText(verdict)).toBeVisible()
   const outdated = page.getByText('These results come from another solver version.')
   await expect(outdated).toBeHidden()

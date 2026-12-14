@@ -22,7 +22,7 @@ One Vue tree gives the desktop sidebar and the mobile drawer. CSS changes the la
 
 ## Step section
 
-`StepSection.vue` shows the numbered step title and the step content. The title stays fixed and the content scrolls. A step change scrolls the content to the top.
+`StepSection.vue` shows the step title and the step content. The title has no number, because the timeline gives the position. The title stays fixed and the content scrolls. The content is a vertical rail of substeps (`SubStep.vue`). Each substep is a fold with an icon, a title and a summary line. A task substep shows its state on its circle: done, problem or outdated. The browser keeps the open state of each substep. Refer to [0043](../../design/0043-substeps.md). A step change scrolls the content to the top.
 
 ## Actions
 

@@ -6,6 +6,7 @@ import { gpuText } from '@/gpu'
 import { vFold } from '@/storage'
 import { fmt, plural, UNITS, useProjectStore } from '@/stores/project'
 import InfoTip from '../InfoTip.vue'
+import SubStep from '../SubStep.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 
 const p = useProjectStore()
@@ -168,6 +169,13 @@ function useDefault(key: Override, event: Event, value: number) {
   p[key] = (event.target as HTMLInputElement).checked ? null : value
 }
 
+const meshSummary = computed(() =>
+  p.meshing
+    ? p.summaries[3]!
+    : p.volumeMesh
+      ? `${plural(p.volumeMesh.nodeCount, 'node')}, ${plural(p.volumeMesh.passes, 'pass')}`
+      : 'Not generated',
+)
 const computeWarning = computed(() => !!p.solve.gpu?.fallback)
 const computeSummary = computed(() =>
   [
@@ -181,8 +189,14 @@ const computeSummary = computed(() =>
 </script>
 
 <template>
-  <div class="field" :aria-busy="p.meshing">
-    <span class="label">Volume mesh</span>
+  <SubStep
+    sub="mesh"
+    title="Mesh"
+    :summary="meshSummary"
+    :state="p.meshError ? 'failed' : p.volumeMesh ? 'done' : 'not-done'"
+    :aria-busy="p.meshing"
+    open
+  >
     <p class="help">Make a solid mesh for the simulation.</p>
     <label class="mesh-lines">
       <input v-model="p.followCurvature" type="checkbox" :disabled="p.meshing" />
@@ -289,9 +303,8 @@ const computeSummary = computed(() =>
     <ul v-if="p.meshWarnings.length" class="warnings" aria-label="Mesh warnings">
       <li v-for="warning in p.meshWarnings" :key="warning">{{ warning }}</li>
     </ul>
-  </div>
-  <details v-fold="'physics'" class="group">
-    <summary><b>Physics</b><span>{{ physicsSummary }}</span></summary>
+  </SubStep>
+  <SubStep sub="physics" title="Physics" :summary="physicsSummary">
     <div class="field">
       <label class="toggle">
         <input
@@ -365,9 +378,8 @@ const computeSummary = computed(() =>
         </p>
       </template>
     </div>
-  </details>
-  <details v-fold="'extra-checks'" class="group">
-    <summary><b>Extra checks</b><span>{{ checksSummary }}</span></summary>
+  </SubStep>
+  <SubStep sub="extra-checks" title="Extra checks" :summary="checksSummary">
     <div v-for="[mode, label, help, key] in modeOptions" :key="mode" class="field">
       <label class="toggle">
         <input
@@ -392,11 +404,8 @@ const computeSummary = computed(() =>
         />
       </div>
     </div>
-  </details>
-  <details v-fold="'compute'" class="group">
-    <summary>
-      <b>Compute</b><span :class="{ warn: computeWarning }">{{ computeSummary }}</span>
-    </summary>
+  </SubStep>
+  <SubStep sub="compute" title="Compute" :summary="computeSummary" :warn="computeWarning">
     <div v-if="isolated" class="field" :aria-busy="detecting">
       <label class="label" for="cores">Cores</label>
       <div class="row">
@@ -500,8 +509,8 @@ const computeSummary = computed(() =>
         </div>
       </details>
     </div>
-  </details>
-  <div class="field">
+  </SubStep>
+  <div>
     <p v-if="p.solve.error" class="error" role="alert">{{ p.solve.error }}</p>
     <p v-if="p.bucklingCheck.error" class="error" role="alert">{{ p.bucklingCheck.error }}</p>
     <p v-if="p.modalCheck.error" class="error" role="alert">{{ p.modalCheck.error }}</p>

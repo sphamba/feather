@@ -77,6 +77,7 @@
 - [0036](design/0036-displacement-control.md): Displacement control (Done)
 - [0038](design/0038-load-history.md): Load history (Done)
 - [0039](design/0039-arc-length.md): Arc-length control (Done)
+- [0043](design/0043-substeps.md): Substeps (Done)
 
 ## Design docs that are not done
 

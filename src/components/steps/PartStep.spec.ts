@@ -76,7 +76,7 @@ function button(host: HTMLElement, text: string) {
 }
 
 function smallFaces(host: HTMLElement) {
-  return host.querySelector<HTMLDetailsElement>('details:has(> summary)')!
+  return host.querySelector<HTMLDetailsElement>('details.fold')!
 }
 
 async function setOpen(details: HTMLDetailsElement, open: boolean) {
@@ -88,7 +88,7 @@ it('shows the simplify section with the small faces details and the restore butt
   const host = mount()
   const p = setPart()
   await nextTick()
-  expect(host.textContent).toContain('Simplify geometry')
+  expect(host.textContent).toContain('Original geometry')
   const details = smallFaces(host)
   expect(details.querySelector('summary')!.textContent?.trim()).toBe('Delete small faces')
   expect(details.open).toBe(false)

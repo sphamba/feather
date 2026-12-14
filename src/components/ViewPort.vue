@@ -29,6 +29,7 @@ import {
   Viewer,
   type LabelAnchor,
 } from '@/viewer/viewer'
+import AxesGizmo from './AxesGizmo.vue'
 import KindIcon from './KindIcon.vue'
 import PickDialog from './PickDialog.vue'
 
@@ -66,7 +67,10 @@ const legendBox = useTemplateRef('legends')
 const BADGE = -1
 const picking = computed(
   () =>
-    [p.step === 2 || (p.step === 0 && !p.showSmallFaces), p.step === 0 || !!p.pick?.sideB] as const,
+    [
+      p.step === 2 || (p.step === 0 && p.simplifyOpen && !p.showSmallFaces),
+      p.step === 0 || !!p.pick?.sideB,
+    ] as const,
 )
 const badgeShown = computed(() => p.step === 2 && !!p.freeMode)
 const labelEls = new Map<number, HTMLElement>()
@@ -164,7 +168,6 @@ function kickLabels() {
   labelFrame ||= requestAnimationFrame(layout)
 }
 const overlay = ref<ViewerOverlay | null>(null)
-const GIZMO_COLORS = ['#dc2626', '#16a34a', '#2563eb']
 const result = computed(() => p.result as Result | null)
 const shown = computed(() => p.shownResult as Result | null)
 /** The result of the slice. A history with values on the surface only keeps the result. */
@@ -578,14 +581,7 @@ function drop(e: DragEvent) {
         {{ fmt(p.sizeMm![axis]! / UNITS[p.unit]) }} {{ p.unit }}
       </text>
     </svg>
-    <svg v-if="overlay" class="gizmo" viewBox="0 0 80 80" aria-hidden="true">
-      <g v-for="(axis, index) in overlay.gizmo" :key="index">
-        <line x1="40" y1="40" :x2="axis.x" :y2="axis.y" :stroke="GIZMO_COLORS[index]" />
-        <text :x="axis.labelX" :y="axis.labelY" :fill="GIZMO_COLORS[index]" text-anchor="middle">
-          {{ 'XYZ'[index] }}
-        </text>
-      </g>
-    </svg>
+    <AxesGizmo v-if="overlay" :axes="overlay.gizmo" />
     <template v-if="labels.length">
       <svg class="label-lines" aria-hidden="true">
         <g v-for="label in labels" :key="label.id" :class="lineKind(label.id)">
@@ -750,22 +746,6 @@ canvas {
   paint-order: stroke;
   stroke: var(--paper);
   stroke-width: 3px;
-}
-.gizmo {
-  position: absolute;
-  right: 8px;
-  bottom: calc(8px + var(--viewer-bottom-inset, 0px));
-  width: 72px;
-  height: 72px;
-  pointer-events: none;
-}
-.gizmo line {
-  stroke-width: 2;
-}
-.gizmo text {
-  font-size: 12px;
-  font-weight: 700;
-  dominant-baseline: middle;
 }
 .empty {
   position: absolute;

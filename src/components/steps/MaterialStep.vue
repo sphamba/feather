@@ -4,18 +4,22 @@ import LineChart from '@/components/LineChart.vue'
 import TurnControls from '@/components/TurnControls.vue'
 import { materialCurves } from '@/material-chart'
 import { meanNormal, placeOnPlate, plateSize } from '@/mesh'
-import { interpolateRotation, type Rotation } from '@/orientation'
+import { interpolateRotation, partToUsage, type Rotation } from '@/orientation'
 import { vFold } from '@/storage'
 import {
   FILAMENTS,
   fmt,
+  plural,
   UNITS,
   useProjectStore,
   type MaterialKey,
   type PrintOption,
 } from '@/stores/project'
+import type { GizmoAxis } from '@/viewer/overlay'
 import { Viewer } from '@/viewer/viewer'
+import AxesGizmo from '../AxesGizmo.vue'
 import InfoTip from '../InfoTip.vue'
+import SubStep from '../SubStep.vue'
 
 const p = useProjectStore()
 const FILAMENT_BUTTONS = [
@@ -129,9 +133,16 @@ function changeLineWidth(event: Event) {
   else if (event.type === 'change') input.value = String(p.lineWidth)
 }
 
+const buildText = computed(() => {
+  const up = partToUsage(p.printDirection, p.rotation)
+  const axis = up.findIndex((value) => Math.abs(value) >= 0.9)
+  return axis < 0 ? 'Layers at an angle' : `Layers along ${up[axis]! > 0 ? '+' : '−'}${'XYZ'[axis]}`
+})
+
 const canvas = useTemplateRef('canvas')
 const scene = useTemplateRef('scene')
 const hover = ref<number | null>(null)
+const gizmo = ref<GizmoAxis[]>([])
 const hoverText = computed(() => {
   if (hover.value === null || !p.part) return ''
   return meanNormal(p.part.mesh, hover.value).flat
@@ -195,6 +206,7 @@ onMounted(() => {
     {
       plate: true,
       onHover: (target) => (hover.value = target?.type === 'face' ? target.id : null),
+      onOverlay: (overlay) => (gizmo.value = overlay?.gizmo ?? []),
     },
   )
   updatePlate()
@@ -240,8 +252,12 @@ watch(
 </script>
 
 <template>
-  <div class="field">
-    <span class="label">Filament</span>
+  <SubStep
+    sub="filament"
+    title="Filament"
+    :summary="p.layered ? `${p.filament}, layered` : p.filament"
+    open
+  >
     <div class="chips" role="group" aria-label="Filament">
       <button
         v-for="f in FILAMENT_BUTTONS"
@@ -253,16 +269,6 @@ watch(
       </button>
     </div>
     <p class="help">{{ selected?.note }}</p>
-    <span class="label"
-      ><label for="infill">Infill</label
-      ><InfoTip
-        text="The fill inside the walls, in percent. Less infill makes the part lighter and weaker."
-    /></span>
-    <div class="row">
-      <input id="infill" v-model.number="p.infill" type="range" min="5" max="100" step="5" />
-      <output for="infill">{{ p.infill }} %</output>
-    </div>
-
     <details v-fold="'material-values'" class="material-fields fold">
       <summary>Material values</summary>
       <p class="help">Preset source: {{ selected?.source }}</p>
@@ -300,25 +306,27 @@ watch(
         exponent.
       </p>
     </details>
+  </SubStep>
+  <SubStep sub="infill" title="Infill" :summary="`${p.infill} %`" open>
+    <div class="row">
+      <span class="help"
+        ><label for="infill">Infill</label
+        ><InfoTip
+          text="The fill inside the walls, in percent. Less infill makes the part lighter and weaker."
+      /></span>
+      <input id="infill" v-model.number="p.infill" type="range" min="5" max="100" step="5" />
+      <output for="infill">{{ p.infill }} %</output>
+    </div>
     <p v-if="compliant !== '1'" class="help">
       Infill is more compliant than solid walls <b>{{ compliant }}x</b>
     </p>
     <p v-if="weaker !== '1'" class="help">Infill is weaker than solid walls <b>{{ weaker }}x</b></p>
-  </div>
-  <div class="field">
-    <span class="label">Print direction</span>
-    <p class="help">Click a face to put it on the plate. Drag to turn the view.</p>
-    <div ref="scene" class="plate-scene">
-      <canvas ref="canvas" aria-hidden="true" />
-      <p v-if="hoverText" class="plate-hover">{{ hoverText }}</p>
-    </div>
-    <TurnControls @turn="p.turnPrint" />
-  </div>
-  <div class="field">
-    <span class="label"
-      >Walls<InfoTip
-        text="The solid outer layers of the print. They include the top and bottom layers."
-    /></span>
+  </SubStep>
+  <SubStep
+    sub="walls"
+    title="Walls"
+    :summary="`${plural(p.walls, 'wall')} of ${fmt(p.lineWidth)} mm`"
+  >
     <div class="row">
       <div class="stepper">
         <button aria-label="Fewer walls" :disabled="p.walls <= 1" @click="p.walls--">−</button>
@@ -345,7 +353,16 @@ watch(
     <p v-if="p.infillBusy" class="help row" role="status">
       <span class="spinner" aria-hidden="true" />Calculating the infill…
     </p>
-  </div>
+  </SubStep>
+  <SubStep sub="print-direction" title="Print direction" :summary="buildText" open>
+    <p class="help">Click a face to put it on the plate. Drag to turn the view.</p>
+    <div ref="scene" class="plate-scene">
+      <canvas ref="canvas" aria-hidden="true" />
+      <p v-if="hoverText" class="plate-hover">{{ hoverText }}</p>
+      <AxesGizmo v-if="gizmo.length" :axes="gizmo" />
+    </div>
+    <TurnControls @turn="p.turnPrint" />
+  </SubStep>
 </template>
 
 <style scoped>
@@ -397,9 +414,6 @@ watch(
 .material-chart {
   width: 100%;
   margin-top: 6px;
-}
-.material-fields {
-  border-top: 1px solid var(--soft);
 }
 .material-grid {
   display: grid;
