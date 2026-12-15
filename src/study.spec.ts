@@ -71,7 +71,7 @@ vi.mock('@/storage', async (original) => ({
   ),
   saveStudy: vi.fn<(record: StudyRecord, bytes?: Uint8Array, legacy?: boolean) => Promise<void>>(
     async (record: StudyRecord, bytes?: Uint8Array, legacy = false) => {
-      db.records.set(record.id, record)
+      db.records.set(record.id, structuredClone(record))
       if (bytes) db.files.set(record.id, bytes)
       if (legacy) db.legacy = undefined
     },
@@ -904,6 +904,7 @@ it('saves the solved settings in the study and the later changes in the browser'
   store.followCurvature = true
   store.infill = 50
   await saved()
+  expect(store.saveStatus).toBe('saved')
   expect(db.edits.has(id)).toBe(true)
   expect(db.records.get(id)!.summary).toEqual(summary)
   vi.clearAllTimers()

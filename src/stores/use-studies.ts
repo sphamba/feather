@@ -564,7 +564,7 @@ export function useStudies(core: ReturnType<typeof createCore>, deps: Deps) {
     const changed = touched
     touched = false
     const bytes = await exportStudy()
-    const previous = studies.value.find((record) => record.id === id)
+    const previous = toRaw(studies.value.find((record) => record.id === id))
     // The last save without edits has the summary of the .fea content. A setting change during a solve keeps the summary of the result before it.
     const summary = edits && previous ? previous.summary : current
     if (!bytes || !part.value || id !== studyId.value) return
