@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{Hash, Hasher};
 
 use super::features::{FeatureError, check, delaunay_feature_nodes, sag_feature_nodes};
 use super::imprint::imprint;
@@ -616,6 +617,7 @@ impl OffsetField {
         thickness: f64,
         h: &(dyn Fn(Point) -> f64 + Sync),
         solid: Solid,
+        smoothed: &mut SmoothMemo,
     ) -> Self {
         let neighbours = surface_neighbours(surface);
         let mut directions = surface_directions(surface, &neighbours);
@@ -724,8 +726,52 @@ impl OffsetField {
                         })
                 })
                 .collect();
+            let mut is_moved = vec![false; heights.len()];
+            for &node in &moved {
+                is_moved[node] = true;
+            }
+            // A node keeps its smoothed position from an earlier field if its snap and its
+            // neighbours did not change.
+            let entries: Vec<_> = (0..heights.len())
+                .map(|node| {
+                    let mut others: Vec<[u64; 3]> = neighbours[node]
+                        .iter()
+                        .map(|&other| surface.nodes[other as usize].map(f64::to_bits))
+                        .collect();
+                    others.sort_unstable();
+                    let mut hasher = std::hash::DefaultHasher::new();
+                    others.hash(&mut hasher);
+                    (
+                        positions[node].map(|position| position.map(f64::to_bits)),
+                        hasher.finish(),
+                    )
+                })
+                .collect();
+            let cached: Vec<Option<Option<Point>>> = (0..heights.len())
+                .map(|node| {
+                    smoothed
+                        .get(&surface.nodes[node].map(f64::to_bits))
+                        .filter(|(snapped, signature, position)| {
+                            (*snapped, *signature) == entries[node]
+                                && position.is_some() == is_moved[node]
+                        })
+                        .map(|&(_, _, position)| position)
+                })
+                .collect();
+            for &node in &moved {
+                if let Some(position) = cached[node] {
+                    positions[node] = position;
+                }
+            }
             let tolerance2 = (1e-4 * thickness).powi(2);
-            let mut active = vec![true; heights.len()];
+            let mut active: Vec<bool> = (0..heights.len())
+                .map(|node| {
+                    cached[node].is_none()
+                        || neighbours[node]
+                            .iter()
+                            .any(|&other| cached[other as usize].is_none())
+                })
+                .collect();
             for _ in 0..32 {
                 let mut next = vec![false; heights.len()];
                 for &node in moved.iter().filter(|&&node| active[node]) {
@@ -762,6 +808,16 @@ impl OffsetField {
                     break;
                 }
                 active = next;
+            }
+            for (node, (snapped, signature)) in entries.into_iter().enumerate() {
+                smoothed.insert(
+                    surface.nodes[node].map(f64::to_bits),
+                    (
+                        snapped,
+                        signature,
+                        positions[node].filter(|_| is_moved[node]),
+                    ),
+                );
             }
             // `place_inner` merges the nodes of a small inner triangle, and a merged prism does not
             // match the prisms next to it. The nodes of a triangle that the snap makes small stay
@@ -1276,21 +1332,44 @@ fn envelope_failures(
             (lo, hi, tolerance * edge + 10.0 * epsilon)
         })
         .collect();
+    // A pair is checked from its first triangle. An unchanged first triangle finds the changed
+    // triangles after it in their own tree, whose query box comes from `inner`.
+    let changed = only.map(|_| {
+        let ids: Vec<u32> = (0..inner.triangles.len() as u32)
+            .filter(|&index| fresh[index as usize])
+            .collect();
+        let mesh = Mesh {
+            vertices: inner.vertices.clone(),
+            triangles: ids
+                .iter()
+                .map(|&index| inner.triangles[index as usize])
+                .collect(),
+        };
+        (Bvh::new(&mesh), ids)
+    });
     let marked = crate::par::map_reduce(
         inner.triangles.len(),
         64,
         |range| {
             let mut marked = Vec::new();
-            for index in range.filter(|&index| fresh[index]) {
+            for index in range {
                 let triangle = inner.triangles[index];
                 let points = triangle.map(|node| inner.vertices[node as usize]);
                 let center =
                     [0, 1, 2].map(|axis| points.iter().map(|p| p[axis]).sum::<f64>() / 3.0);
                 let clearance = 0.25 * h(center);
+                let candidates = match &changed {
+                    Some((bvh, ids)) if !fresh[index] => bvh
+                        .nearby_candidates(&inner, index as u32, clearance)
+                        .into_iter()
+                        .map(|other| ids[other as usize])
+                        .collect(),
+                    _ => inner_bvh.nearby_candidates(&inner, index as u32, clearance),
+                };
                 let normal_a = unit(cross(sub(points[1], points[0]), sub(points[2], points[0])));
                 let (lo, hi, gap) = boxes[index];
-                for other in inner_bvh.nearby_candidates(&inner, index as u32, clearance) {
-                    if other as usize <= index && fresh[other as usize] {
+                for other in candidates {
+                    if other as usize <= index {
                         continue;
                     }
                     let (other_lo, other_hi, other_gap) = boxes[other as usize];
@@ -1347,12 +1426,14 @@ fn envelope_failures(
         reduce[node as usize] = true;
     }
     let mut inner_nodes = vec![u32::MAX; outer_count];
-    for prism in prisms {
+    let mut fresh_nodes = vec![only.is_none(); outer_count];
+    for (index, prism) in prisms.iter().enumerate() {
         for i in 0..3 {
             let inner_node = &mut inner_nodes[prism[i] as usize];
             if *inner_node == u32::MAX {
                 *inner_node = prism[3 + i];
             }
+            fresh_nodes[prism[i] as usize] |= only.is_some_and(|only| only[index]);
         }
     }
     crate::par::for_chunks_mut(&mut reduce, 64, |start, chunk| {
@@ -1367,7 +1448,7 @@ fn envelope_failures(
             }
             let outer_point = nodes[outer];
             let inner_point = nodes[inner_node as usize];
-            let original_hit = only.is_none()
+            let original_hit = fresh_nodes[outer]
                 && bvh
                     .segment_hits(&geometry.mesh, outer_point, inner_point)
                     .into_iter()
@@ -1388,7 +1469,7 @@ fn envelope_failures(
                         t > 1e-9 && t < 1.0 - 1e-9 && !incident
                     });
             if original_hit
-                || (only.is_none()
+                || (fresh_nodes[outer]
                     && surface_distance(
                         bvh,
                         geometry,
@@ -2023,10 +2104,16 @@ fn freeze_wall_faces(surface: &mut SurfaceMesh) {
     }
 }
 
-type EnvelopeMemo = HashMap<
-    (Vec<[u64; 3]>, Vec<[u32; 3]>, Vec<Lock>, BTreeSet<[u64; 3]>),
-    (OffsetField, BTreeSet<[u64; 3]>, Vec<[u32; 3]>),
->;
+type EnvelopeMemo = (
+    HashMap<
+        (Vec<[u64; 3]>, Vec<[u32; 3]>, Vec<Lock>, BTreeSet<[u64; 3]>),
+        (OffsetField, BTreeSet<[u64; 3]>, Vec<[u32; 3]>),
+    >,
+    SmoothMemo,
+);
+
+/// The snapped position, the neighbour signature and the smoothed position of a surface node.
+type SmoothMemo = HashMap<[u64; 3], (Option<[u64; 3]>, u64, Option<Point>)>;
 
 type CoreMemo =
     HashMap<(Vec<[u64; 3]>, Vec<[u32; 3]>, Vec<u32>, usize), (FeatureError, RecoveryFailure)>;
@@ -2412,7 +2499,7 @@ fn build_layer_retry(
     let mut evaluating = true;
     let mut nearest_collapse = false;
     let mut collapse_rings = 0;
-    let mut envelopes = HashMap::new();
+    let mut envelopes = EnvelopeMemo::default();
     let mut cores = HashMap::new();
     let mut collapse_position = None;
     let mut retries = 0;
@@ -2631,13 +2718,22 @@ fn inflate_envelope(
         surface.locks.clone(),
         collapsed.clone(),
     );
-    let memo = envelopes.get(&key).cloned();
+    let memo = envelopes.0.get(&key).cloned();
     // The field depends only on the surface, so a retry that only collapses nodes reuses it.
     let field = envelopes
+        .0
         .iter()
         .find(|(other, _)| other.0 == key.0 && other.1 == key.1 && other.2 == key.2)
         .map_or_else(
-            || OffsetField::new(surface, input.thickness, input.h, input.solid),
+            || {
+                OffsetField::new(
+                    surface,
+                    input.thickness,
+                    input.h,
+                    input.solid,
+                    &mut envelopes.1,
+                )
+            },
             |(_, (field, _, _))| field.clone(),
         );
     if let Some((_, after, triangles)) = &memo {
@@ -2672,13 +2768,26 @@ fn inflate_envelope(
         })
         .collect();
     let mut flip_rounds = 0;
-    let mut flipped = None;
+    let mut checked: Option<(Vec<Point>, Vec<[u32; 6]>)> = None;
     loop {
         progress("quality", 1);
         place_inner(&mut nodes, &heights, &directions, &mut linear_prisms);
         if memo.is_some() {
             break;
         }
+        // The prisms that did not change since the last check pass it again.
+        let changed_prisms: Option<Vec<bool>> = checked.map(|(checked_nodes, checked_prisms)| {
+            linear_prisms
+                .iter()
+                .zip(&checked_prisms)
+                .map(|(prism, checked)| {
+                    prism != checked
+                        || prism
+                            .iter()
+                            .any(|&node| nodes[node as usize] != checked_nodes[node as usize])
+                })
+                .collect()
+        });
         let reduce = envelope_failures(
             &nodes,
             outer_count,
@@ -2687,8 +2796,9 @@ fn inflate_envelope(
             input.bvh,
             input.h,
             input.params.theta_reject,
-            flipped.as_deref(),
+            changed_prisms.as_deref(),
         );
+        checked = Some((nodes.clone(), linear_prisms.clone()));
         let mut changed = false;
         for node in 0..outer_count {
             if reduce[node] && heights[node] > 0.0 {
@@ -2697,20 +2807,20 @@ fn inflate_envelope(
                 changed = true;
             }
         }
-        flipped = None;
         if !changed {
-            if flip_rounds == 8 {
-                break;
-            }
-            flipped = flip_inner_to_delaunay(surface, input.geometry, &nodes, &mut linear_prisms);
-            if flipped.is_none() {
+            if flip_rounds == 8
+                || flip_inner_to_delaunay(surface, input.geometry, &nodes, &mut linear_prisms)
+                    .is_none()
+            {
                 break;
             }
             flip_rounds += 1;
         }
     }
     if memo.is_none() {
-        envelopes.insert(key, (field, collapsed.clone(), surface.triangles.clone()));
+        envelopes
+            .0
+            .insert(key, (field, collapsed.clone(), surface.triangles.clone()));
     }
     place_inner(&mut nodes, &heights, &directions, &mut linear_prisms);
     (nodes, locks, linear_prisms, heights)
@@ -3776,8 +3886,20 @@ mod tests {
             triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
         });
         let bvh = Bvh::new(&far.mesh);
-        let first = OffsetField::new(&surface, 0.2, &|_| 0.1, (&far, &bvh));
-        let rebuilt = OffsetField::new(&surface, 0.2, &|_| 0.1, (&far, &bvh));
+        let first = OffsetField::new(
+            &surface,
+            0.2,
+            &|_| 0.1,
+            (&far, &bvh),
+            &mut super::SmoothMemo::default(),
+        );
+        let rebuilt = OffsetField::new(
+            &surface,
+            0.2,
+            &|_| 0.1,
+            (&far, &bvh),
+            &mut super::SmoothMemo::default(),
+        );
         assert_eq!(first.heights, [0.2; 3]);
         assert_eq!(rebuilt.heights, first.heights);
     }
