@@ -228,7 +228,7 @@ async function remove(study: StudyRecord) {
         </ul>
         <div v-else class="empty">
           <strong>No studies yet</strong>
-          <p>Use the "Open .fea file" button below to load an existing study from your device.</p>
+          <p>Drop an STL file to start a study, or try with an example part.</p>
         </div>
         <footer>
           <span
