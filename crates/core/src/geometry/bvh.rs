@@ -367,7 +367,18 @@ impl Bvh {
 
     /// First hit of the ray `o + t d` with `t > eps`: (t, triangle).
     pub fn ray(&self, mesh: &Mesh, o: Point, d: Point) -> Option<(f64, u32)> {
-        self.ray_where(mesh, o, d, |_| true)
+        self.ray_where(mesh, o, d, f64::INFINITY, |_| true)
+    }
+
+    /// Same as `ray` for the hits nearer than `far`.
+    pub(crate) fn ray_below(
+        &self,
+        mesh: &Mesh,
+        o: Point,
+        d: Point,
+        far: f64,
+    ) -> Option<(f64, u32)> {
+        self.ray_where(mesh, o, d, far, |_| true)
     }
 
     /// Same as `ray` for the triangles that `accept` returns `true` for.
@@ -376,19 +387,20 @@ impl Bvh {
         mesh: &Mesh,
         o: Point,
         d: Point,
+        far: f64,
         accept: impl Fn(u32) -> bool,
     ) -> Option<(f64, u32)> {
         let eps = 1e-9 * self.diag / norm2(d).sqrt();
         let mut best: Option<(f64, u32)> = None;
         self.traverse(|n, tris| {
-            let far = best.map_or(f64::INFINITY, |b| b.0);
+            let far = best.map_or(far, |b| b.0);
             if box_entry(n, o, d, eps, far).is_none() {
                 return false;
             }
             for &t in tris {
                 if let Some(s) = intersect(o, d, corners(mesh, t))
                     && s > eps
-                    && best.is_none_or(|b| s < b.0)
+                    && s < best.map_or(far, |b| b.0)
                     && accept(t)
                 {
                     best = Some((s, t));
@@ -465,7 +477,7 @@ pub fn local_thickness(mesh: &Mesh, bvh: &Bvh) -> Vec<f64> {
                     let n = unit(n);
                     let hit = |d: Point| {
                         let d = scale(d, -1.0);
-                        bvh.ray_where(mesh, p, d, |t| {
+                        bvh.ray_where(mesh, p, d, f64::INFINITY, |t| {
                             let f = faces[t as usize];
                             !at.contains(&t) && dot(f, d).abs() >= RAY_GRAZE * norm2(f).sqrt()
                         })

@@ -17,6 +17,8 @@ struct Grid {
     cell: f64,
     n: [usize; 3],
     h: Vec<f64>,
+    /// Cells lowered since the last grading.
+    lowered: Vec<usize>,
 }
 
 /// Target element size on one uniform background grid per body.
@@ -59,7 +61,15 @@ impl Grid {
                 *v = v.min(r([0, 1, 2].map(|k| lo[k] + cell * c[k] as f64)));
             }
         }
-        Grid { lo, hi, cell, n, h }
+        let lowered = (0..h.len()).collect();
+        Grid {
+            lo,
+            hi,
+            cell,
+            n,
+            h,
+            lowered,
+        }
     }
 
     fn deposit(&mut self, q: Point, s: f64) {
@@ -68,7 +78,10 @@ impl Grid {
         });
         for corner in 0..8 {
             let j = self.index([0, 1, 2].map(|k| c[k] + (corner >> k & 1)));
-            self.h[j] = self.h[j].min(s);
+            if s < self.h[j] {
+                self.h[j] = s;
+                self.lowered.push(j);
+            }
         }
     }
 
@@ -76,14 +89,13 @@ impl Grid {
         i[0] + self.n[0] * (i[1] + self.n[1] * i[2])
     }
 
-    /// Gradient-limits the field with ratio g: h(y) <= h(x) + (g-1)|y-x|.
+    /// Gradient-limits the field with ratio g: h(y) <= h(x) + (g-1)|y-x|. The other cells already
+    /// hold the limit, so the grading starts from the lowered cells only.
     fn grade(&mut self, g: f64) {
         let n = self.n;
-        let mut heap: BinaryHeap<_> = self
-            .h
-            .iter()
-            .enumerate()
-            .map(|(i, v)| Reverse((v.to_bits(), i)))
+        let mut heap: BinaryHeap<_> = std::mem::take(&mut self.lowered)
+            .into_iter()
+            .map(|i| Reverse((self.h[i].to_bits(), i)))
             .collect();
         while let Some(Reverse((bits, i))) = heap.pop() {
             if bits != self.h[i].to_bits() {

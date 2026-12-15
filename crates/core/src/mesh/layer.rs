@@ -224,25 +224,44 @@ fn cut_at_infill(
     thickness: f64,
 ) -> (Vec<[u32; 4]>, Vec<bool>) {
     let mesh = &infill.mesh;
-    let signed = |point: Point| {
+    // The ball of radius |level| around a point has no infill surface. A point of `known` whose
+    // ball reaches the ball of `point`, or with no infill triangle on the segment to `point`, gives
+    // the side of `point`.
+    let signed = |point: Point, known: &[(Point, f64)]| {
         let distance = infill_bvh.closest(mesh, point).0;
-        match infill_bvh.winding_number(mesh, point) < 0.5 {
-            true => distance,
-            false => -distance,
-        }
+        let reached = known.iter().find(|&&(at, level)| {
+            let offset = sub(at, point);
+            level != 0.0 && dot(offset, offset).sqrt() < (1.0 - 1e-9) * (level.abs() + distance)
+        });
+        let clear = || {
+            known.iter().find(|&&(at, level)| {
+                level != 0.0 && infill_bvh.segment_hits(mesh, at, point).is_empty()
+            })
+        };
+        let outside = match reached.or_else(clear) {
+            Some(&(_, level)) => level > 0.0,
+            None => infill_bvh.winding_number(mesh, point) < 0.5,
+        };
+        if outside { distance } else { -distance }
     };
-    let mut level = par_map(nodes.len(), 256, |node| match signed(nodes[node]) {
+    let mut level = par_map(nodes.len(), 256, |node| match signed(nodes[node], &[]) {
         level if level.abs() <= 1e-6 * thickness || (level < 0.0 && node < layer_nodes) => 0.0,
         level => level,
     });
     let crossing = |nodes: &[Point], level: &[f64], a: u32, b: u32| {
         let (p, q) = (nodes[a as usize], nodes[b as usize]);
         let at = |t: f64| [0, 1, 2].map(|axis| p[axis] + t * (q[axis] - p[axis]));
+        // One infill triangle on the edge is the crossing.
+        if let [(t, _)] = infill_bvh.segment_hits(mesh, p, q)[..] {
+            return t;
+        }
         let ((mut t0, mut l0), (mut t1, mut l1)) =
             ((0.0, level[a as usize]), (1.0, level[b as usize]));
         let mut t = l0 / (l0 - l1);
+        let mut known = vec![(p, l0), (q, l1)];
         for _ in 0..30 {
-            let l = signed(at(t));
+            let l = signed(at(t), &known);
+            known.push((at(t), l));
             if l.abs() <= 1e-6 * thickness {
                 break;
             }
@@ -325,7 +344,10 @@ fn cut_at_infill(
         let centroid =
             [0, 1, 2].map(|axis| tet.iter().map(|&n| nodes[n as usize][axis]).sum::<f64>() / 4.0);
         let linear = tet.iter().map(|&n| level[n as usize]).sum::<f64>() / 4.0;
-        let exact = signed(centroid);
+        let exact = signed(
+            centroid,
+            &tet.map(|n| (nodes[n as usize], level[n as usize])),
+        );
         let opposite = tet
             .iter()
             .map(|&n| level[n as usize])
@@ -437,6 +459,9 @@ fn cut_at_infill(
     (cells, inside)
 }
 
+/// Signed distance to the infill, positive outside, from the point and evaluated points near it.
+type SignedDistance<'a> = dyn Fn(Point, &[(Point, f64)]) -> f64 + 'a;
+
 /// Bisects the inner core edges that do not cross the infill surface by their levels but have a
 /// quarter point or midpoint on its other side. The edges on the core boundary stay whole, so the
 /// core still fits the layer.
@@ -444,7 +469,7 @@ fn bisect_at_infill(
     mut tets: Vec<[u32; 4]>,
     nodes: &mut Vec<Point>,
     level: &mut Vec<f64>,
-    signed: &dyn Fn(Point) -> f64,
+    signed: &SignedDistance,
     thickness: f64,
 ) -> Vec<[u32; 4]> {
     let mut faces = HashMap::new();
@@ -507,8 +532,11 @@ fn bisect_at_infill(
         }
         let (p, q) = (nodes[a as usize], nodes[b as usize]);
         let (la, lb) = (level[a as usize], level[b as usize]);
+        let mut known = vec![(p, la), (q, lb)];
         let wrong_side = |t: f64| {
-            let exact = signed([0, 1, 2].map(|axis| p[axis] + t * (q[axis] - p[axis])));
+            let point = [0, 1, 2].map(|axis| p[axis] + t * (q[axis] - p[axis]));
+            let exact = signed(point, &known);
+            known.push((point, exact));
             exact.abs() > 1e-2 * thickness && exact * (la + t * (lb - la)) < 0.0
         };
         // The distance changes at most as fast as the position, so such an edge stays on its side.
@@ -551,7 +579,10 @@ fn bisect_at_infill(
         let middle = midpoint(nodes[a as usize], nodes[b as usize]);
         let center = nodes.len() as u32;
         nodes.push(middle);
-        level.push(signed(middle));
+        level.push(signed(
+            middle,
+            &[a, b].map(|end| (nodes[end as usize], level[end as usize])),
+        ));
         generation.push(generation[a as usize].max(generation[b as usize]) + 1);
         for index in around(&edge, &alive) {
             alive[index] = false;
@@ -703,7 +734,16 @@ impl OffsetField {
                     }
                     let mean = [0, 1, 2]
                         .map(|axis| near.iter().map(|p| p[axis]).sum::<f64>() / near.len() as f64);
-                    positions[node] = Some(bvh.closest(mesh, mean).1);
+                    // The node is on the infill, so the nearest point is not farther than it.
+                    let previous = positions[node].expect("a moved node has a position");
+                    let step = sub(mean, previous);
+                    let bound2 = (1.0 + 1e-6) * dot(step, step) + (1e-9 * thickness).powi(2);
+                    let (_, closest, triangle) = bvh.closest_below(mesh, mean, bound2);
+                    positions[node] = Some(if triangle == u32::MAX {
+                        bvh.closest(mesh, mean).1
+                    } else {
+                        closest
+                    });
                 }
             }
             // `place_inner` merges the nodes of a small inner triangle, and a merged prism does not
@@ -1521,13 +1561,23 @@ pub fn layered_mesh(
     size.limit(&gaps, params.g);
     // The size at the part vertices can miss a thin section of the infill. Samples on each infill
     // triangle, half the largest size at its corners apart, limit the size to 4 times the infill
-    // thickness there, but not below the wall thickness.
+    // thickness where it is less than 0.4 times the wall thickness, but not below the wall
+    // thickness. A thicker infill section stays in the cut, and a smaller size there only adds
+    // nodes.
     // Shortcut: on a tapered infill, about 2 % of the infill volume stays in wall cells. A layer
     // that can also be refined next to the infill would resolve it.
     {
         let (Geometry { mesh, .. }, infill_bvh) = solid;
         let normals = crate::geometry::triangle_normals(&mesh.vertices, &mesh.triangles);
         let samples = par_map(mesh.triangles.len(), 64, |t| {
+            // A ray hit needs an opposite triangle near this one.
+            if !infill_bvh
+                .nearby_candidates(mesh, t as u32, 0.4 * thickness)
+                .into_iter()
+                .any(|other| dot(normals[other as usize], normals[t]) < -0.9)
+            {
+                return Vec::new();
+            }
             let corners = mesh.triangles[t].map(|v| mesh.vertices[v as usize]);
             let longest = (0..3)
                 .map(|k| {
@@ -1551,7 +1601,7 @@ pub fn layered_mesh(
                             + v * corners[2][axis]
                     });
                     if let Some((distance, _)) = infill_bvh
-                        .ray(mesh, point, normals[t].map(|n| -n))
+                        .ray_below(mesh, point, normals[t].map(|n| -n), 0.4 * thickness)
                         .filter(|&(_, hit)| dot(normals[hit as usize], normals[t]) < -0.9)
                     {
                         samples.push((point, (4.0 * distance).max(thickness)));
