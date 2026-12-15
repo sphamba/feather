@@ -284,11 +284,11 @@ fn cut_at_infill(
             nodes[node] = infill_bvh.closest(mesh, nodes[node]).1;
         }
     }
-    // A move that inverts a tet goes back, so its node stays off the surface.
+    // A move that inverts or flattens a tet goes back, so its node stays off the surface.
     while !moved.is_empty() {
         let inverted: Vec<u32> = tets
             .iter()
-            .filter(|tet| volume(tet.map(|node| nodes[node as usize])) <= 0.0)
+            .filter(|tet| flat_or_inverted(tet.map(|node| nodes[node as usize])))
             .flatten()
             .copied()
             .filter(|node| moved.contains_key(node))
@@ -469,14 +469,7 @@ fn bisect_at_infill(
     // The flat tets stay whole, because later steps drop them.
     let mut alive: Vec<bool> = tets
         .iter()
-        .map(|tet| {
-            let corners = tet.map(|node| nodes[node as usize]);
-            let longest = TET_EDGES
-                .iter()
-                .map(|&[a, b]| dot(sub(corners[a], corners[b]), sub(corners[a], corners[b])))
-                .fold(0.0_f64, f64::max);
-            volume(corners) > 1e-12 * longest.powf(1.5)
-        })
+        .map(|tet| !flat_or_inverted(tet.map(|node| nodes[node as usize])))
         .collect();
     let flat: Vec<usize> = (0..tets.len()).filter(|&t| !alive[t]).collect();
     let mut edge_tets: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
@@ -716,6 +709,30 @@ impl OffsetField {
                     let mean = [0, 1, 2]
                         .map(|axis| near.iter().map(|p| p[axis]).sum::<f64>() / near.len() as f64);
                     positions[node] = Some(bvh.closest(mesh, mean).1);
+                }
+            }
+            // `place_inner` merges the nodes of a small inner triangle, and a merged prism does not
+            // match the prisms next to it. The nodes of a triangle that the snap makes small stay
+            // at the offset.
+            let mut changed = true;
+            while changed {
+                changed = false;
+                for triangle in &surface.triangles {
+                    let triangle = triangle.map(|node| node as usize);
+                    if triangle.iter().any(|&node| heights[node] == 0.0)
+                        || triangle.iter().all(|&node| positions[node].is_none())
+                    {
+                        continue;
+                    }
+                    let [a, b, c] = triangle.map(|node| surface.nodes[node]);
+                    let [d, e, f] =
+                        triangle.map(|node| positions[node].unwrap_or_else(|| inner(node)));
+                    let area = cross(sub(b, a), sub(c, a));
+                    if dot(cross(sub(e, d), sub(f, d)), area) < 0.2 * dot(area, area) {
+                        for node in triangle {
+                            changed |= positions[node].take().is_some();
+                        }
+                    }
                 }
             }
             for (node, position) in positions.into_iter().enumerate() {
@@ -3144,24 +3161,31 @@ fn classify_tets(
     let mut positive_raw = Vec::with_capacity(raw_tets.len());
     for (tet, raw) in linear_tets.into_iter().zip(raw_tets) {
         let points = tet.map(|node| nodes[node as usize]);
-        let scale = TET_EDGES
-            .iter()
-            .map(|&[a, b]| dot(sub(points[a], points[b]), sub(points[a], points[b])))
-            .fold(0.0_f64, f64::max)
-            .sqrt();
-        let cell_volume = volume(points);
-        if cell_volume < -1e-12 * scale.powi(3) {
+        if volume(points) < -flat_volume(points) {
             return Err(FeatureError::UnrecoveredInner {
                 missing_edges: 0,
                 missing_faces: 0,
             });
         }
-        if cell_volume > 1e-12 * scale.powi(3) {
+        if !flat_or_inverted(points) {
             positive_tets.push(tet);
             positive_raw.push(raw);
         }
     }
     Ok((positive_tets, positive_raw))
+}
+
+/// Volume below which a tet is flat, relative to its longest edge.
+fn flat_volume(points: [Point; 4]) -> f64 {
+    let longest = TET_EDGES
+        .iter()
+        .map(|&[a, b]| dot(sub(points[a], points[b]), sub(points[a], points[b])))
+        .fold(0.0_f64, f64::max);
+    1e-12 * longest.powf(1.5)
+}
+
+fn flat_or_inverted(points: [Point; 4]) -> bool {
+    volume(points) <= flat_volume(points)
 }
 
 fn quadratic_cell<const L: usize, const Q: usize>(
