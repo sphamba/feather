@@ -710,6 +710,9 @@ impl OffsetField {
                         .iter()
                         .filter_map(|&other| positions[other as usize])
                         .collect();
+                    if near.is_empty() {
+                        continue;
+                    }
                     let mean = [0, 1, 2]
                         .map(|axis| near.iter().map(|p| p[axis]).sum::<f64>() / near.len() as f64);
                     positions[node] = Some(bvh.closest(mesh, mean).1);
