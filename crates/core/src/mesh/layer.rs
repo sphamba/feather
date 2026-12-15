@@ -2420,6 +2420,7 @@ fn build_layer_retry(
     let mut stalled = 0;
     let mut history = Vec::new();
     loop {
+        crate::par::count("layer attempts", 1);
         let input = surface.clone();
         let input_collapsed = collapsed.clone();
         let input_warnings = warnings.clone();
@@ -2453,8 +2454,7 @@ fn build_layer_retry(
                     stalled += 1;
                 }
                 let regressed = evaluating
-                    && retry.kind != RepairKind::Collapse
-                    && current_kind.is_some()
+                    && current_kind == Some(RepairKind::Surface)
                     && accepted
                         .as_ref()
                         .is_some_and(|(_, count, _, _)| retry.missing_constraints > *count);

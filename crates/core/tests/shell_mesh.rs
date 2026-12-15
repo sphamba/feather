@@ -82,15 +82,53 @@ fn block(size: P) -> Mesh {
 
 /// Counterclockwise polygon in the xy plane, extruded from z = 0 to `h`.
 fn extrude(poly: &[[f64; 2]], h: f64) -> Mesh {
-    let n = poly.len() as u32;
-    let mut vertices: Vec<P> = poly.iter().map(|p| [p[0], p[1], 0.0]).collect();
-    vertices.extend(poly.iter().map(|p| [p[0], p[1], h]));
+    extrude_rings(&[(poly.to_vec(), 0.0), (poly.to_vec(), h)])
+}
+
+/// Same as `extrude`, with a 45 degree chamfer of width `c` on the cap edges. The vertices move
+/// along the bisectors, so the polygon has no acute corners.
+fn chamfered_extrude(poly: &[[f64; 2]], h: f64, c: f64) -> Mesh {
+    let n = poly.len();
+    let normal = |i: usize| {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+        [(a[1] - b[1]) / length, (b[0] - a[0]) / length]
+    };
+    let inset: Vec<[f64; 2]> = (0..n)
+        .map(|i| {
+            let (p, q) = (normal((i + n - 1) % n), normal(i));
+            let scale = c / (1.0 + p[0] * q[0] + p[1] * q[1]);
+            [
+                poly[i][0] + scale * (p[0] + q[0]),
+                poly[i][1] + scale * (p[1] + q[1]),
+            ]
+        })
+        .collect();
+    extrude_rings(&[
+        (inset.clone(), 0.0),
+        (poly.to_vec(), c),
+        (poly.to_vec(), h - c),
+        (inset, h),
+    ])
+}
+
+/// Rings of the same vertex count at increasing heights, joined by quads, with flat caps.
+fn extrude_rings(rings: &[(Vec<[f64; 2]>, f64)]) -> Mesh {
+    let n = rings[0].0.len() as u32;
+    let top = n * (rings.len() as u32 - 1);
+    let vertices: Vec<P> = rings
+        .iter()
+        .flat_map(|(ring, z)| ring.iter().map(|p| [p[0], p[1], *z]))
+        .collect();
     let mut triangles = Vec::new();
-    for i in 0..n {
-        let j = (i + 1) % n;
-        triangles.push([i, j, j + n]);
-        triangles.push([i, j + n, i + n]);
+    for base in (0..top).step_by(n as usize) {
+        for i in 0..n {
+            let j = (i + 1) % n;
+            triangles.push([base + i, base + j, base + j + n]);
+            triangles.push([base + i, base + j + n, base + i + n]);
+        }
     }
+    let poly = &rings[0].0;
     let c = |i: usize| Coord {
         x: poly[i][0],
         y: poly[i][1],
@@ -114,12 +152,12 @@ fn extrude(poly: &[[f64; 2]], h: f64) -> Mesh {
             .unwrap();
         let (a, b, d) = (ring[(ear + m - 1) % m], ring[ear], ring[(ear + 1) % m]);
         triangles.push([d as u32, b as u32, a as u32]);
-        triangles.push([a as u32 + n, b as u32 + n, d as u32 + n]);
+        triangles.push([a as u32 + top, b as u32 + top, d as u32 + top]);
         ring.remove(ear);
     }
     let [a, b, d] = [ring[0], ring[1], ring[2]].map(|x| x as u32);
     triangles.push([d, b, a]);
-    triangles.push([a + n, b + n, d + n]);
+    triangles.push([a + top, b + top, d + top]);
     Mesh {
         vertices,
         triangles,
@@ -672,6 +710,52 @@ fn chamfered_bar() {
         None,
         FLAT,
     );
+}
+
+/// A plate and a strut at 15 degrees over it, with a finely faceted fillet in the wedge between
+/// them and chamfered ends, as on a printed truss bracket. A split that makes the recovery worse
+/// is undone, so the wall layer does not drift through many attempts.
+#[test]
+fn chamfered_wedge_strut() {
+    let (thickness, angle, radius, length, start) = (3.0, 15f64.to_radians(), 0.5, 20.0, 3.0);
+    let half = 0.5 * angle;
+    let center = [start + radius / half.tan(), thickness + radius];
+    let mut poly = vec![[0.0, 0.0], [length, 0.0], [length, thickness]];
+    poly.extend((0..=48).map(|k| {
+        let turn = 1.5 * PI - (PI - angle) * k as f64 / 48.0;
+        [
+            center[0] + radius * turn.cos(),
+            center[1] + radius * turn.sin(),
+        ]
+    }));
+    let reach = length - start - 2.0;
+    let end = [start + reach * angle.cos(), thickness + reach * angle.sin()];
+    let top = [
+        start - thickness * angle.sin(),
+        thickness + thickness * angle.cos(),
+    ];
+    poly.extend([
+        end,
+        [
+            end[0] - thickness * angle.sin(),
+            end[1] + thickness * angle.cos(),
+        ],
+        [0.0, top[1] - top[0] * angle.tan()],
+    ]);
+    feather_core::par::take_counts();
+    let mesh = check_with(
+        chamfered_extrude(&poly, 15.0, 0.5),
+        None,
+        CURVED,
+        &Params::default(),
+        1.2,
+    );
+    let attempts = feather_core::par::take_counts()
+        .into_iter()
+        .find(|(name, _)| *name == "layer attempts")
+        .map_or(0, |(_, count)| count);
+    assert!(attempts <= 20, "{attempts} wall layer attempts");
+    assert!(!mesh.prisms.is_empty(), "the wall layer has prisms");
 }
 
 #[test]
