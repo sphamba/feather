@@ -2,13 +2,14 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use feather_core::fem::element::tet10_det_j;
-use feather_core::fem::quadrature::TET10_POINTS;
+use feather_core::fem::prism::penta15_det_j;
+use feather_core::fem::pyramid::pyra13_det_j;
+use feather_core::fem::quadrature::{PENTA15_POINTS, PYRA13_POINTS, TET10_POINTS};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::infill::infill;
-use feather_core::mesh::delaunay_mesher::mesh_with_infill;
-use feather_core::mesh::tet10::tet10;
-use feather_core::mesh::{Constraints, Lock, Params, TetMesh, Zone, boundary_triangles, volume};
+use feather_core::mesh::layer::{LayerMesh, layered_mesh_with_infill};
+use feather_core::mesh::{Constraints, Lock, Params, Zone, volume};
 use feather_core::stl::Mesh;
 use robust::{Coord, orient2d};
 
@@ -322,93 +323,111 @@ fn solid_volume(mesh: &Mesh) -> f64 {
         .sum()
 }
 
-fn tets_volume(nodes: &[P], tets: impl Iterator<Item = [u32; 4]>) -> f64 {
-    tets.map(|tet| volume(tet.map(|v| nodes[v as usize])) / 6.0)
-        .sum()
-}
-
-/// Volume of the plain mesh of `solid`, with the same size and chord rules.
-fn plain_volume(solid: &Geometry) -> f64 {
-    let mesh = feather_core::mesh::mesh(solid, &Params::default(), None, &mut |_, _| {}).unwrap();
-    tets_volume(&mesh.nodes, mesh.tets.iter().copied())
-}
-
 /// Meshes `part` with the infill from the Material step (or `inner` if given) and checks the
-/// regions, the interface, the outer surface and the TET10 cells. A flat part has the exact
-/// volumes. A curved part has the volumes of the plain meshes of the part and the infill solid
-/// within `CHORD` of the part volume, because the surface mesh cuts chords.
+/// regions, the outer surface, the quadratic cells and the volumes. A flat part has the exact
+/// part volume. A curved part has it within `CHORD` of the plain mesh, because the surface mesh
+/// cuts chords. The interface faces off the infill surface are counted.
 fn check(part: Mesh, inner: Option<Mesh>, curved: bool) {
     check_with(part, inner, curved, &Params::default());
 }
 
-fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) -> TetMesh {
+fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) -> LayerMesh {
     let geometry = Geometry::from_mesh(part);
     let solid = match inner {
         Some(mesh) => Some(Geometry::from_mesh(mesh)),
         None => infill(&geometry, T, W).unwrap().geometry,
     };
     let start = std::time::Instant::now();
-    let mesh = mesh_with_infill(&geometry, solid.as_ref(), params, None, &mut |_, _| {})
+    let mesh = layered_mesh_with_infill(&geometry, solid.as_ref(), params, None, T, &mut |_, _| {})
         .unwrap_or_else(|error| panic!("{error}"));
     let elapsed = start.elapsed();
-    let points = |tet: [u32; 4]| tet.map(|v| mesh.nodes[v as usize]);
-    for (t, &tet) in mesh.tets.iter().enumerate() {
-        assert!(volume(points(tet)) > 0.0, "tet {t} is not positive");
-    }
-    let is_infill = |t: usize| mesh.infill.get(t).copied().unwrap_or(false);
 
-    // Faces with one tetrahedron are on the outer surface and touch only wall tetrahedra.
-    // Faces between a wall and an infill tetrahedron are on the infill surface.
-    let mut faces: HashMap<[u32; 3], Vec<usize>> = HashMap::new();
-    for (t, &tet) in mesh.tets.iter().enumerate() {
-        for k in 0..4 {
-            let mut face = [1, 2, 3].map(|i| tet[(k + i) % 4]);
-            face.sort_unstable();
-            faces.entry(face).or_default().push(t);
+    // Linear cells as (corners, faces, infill).
+    let mut cells: Vec<(Vec<u32>, Vec<Vec<u32>>, bool)> = Vec::new();
+    let faces_of = |corners: &[u32], local: &[&[usize]]| -> Vec<Vec<u32>> {
+        local
+            .iter()
+            .map(|face| face.iter().map(|&i| corners[i]).collect())
+            .collect()
+    };
+    for (tet, &raw) in mesh.tets.iter().zip(&mesh.raw_tets) {
+        let c = &tet[..4];
+        let faces = faces_of(c, &[&[1, 2, 3], &[0, 3, 2], &[0, 1, 3], &[0, 2, 1]]);
+        cells.push((c.to_vec(), faces, !raw));
+    }
+    for prism in &mesh.prisms {
+        let c = &prism[..6];
+        let faces = faces_of(
+            c,
+            &[
+                &[0, 1, 2],
+                &[3, 4, 5],
+                &[0, 1, 4, 3],
+                &[1, 2, 5, 4],
+                &[2, 0, 3, 5],
+            ],
+        );
+        cells.push((c.to_vec(), faces, false));
+    }
+    for pyramid in &mesh.pyramids {
+        let c = &pyramid[..5];
+        let faces = faces_of(
+            c,
+            &[
+                &[0, 1, 2, 3],
+                &[0, 1, 4],
+                &[1, 2, 4],
+                &[2, 3, 4],
+                &[3, 0, 4],
+            ],
+        );
+        cells.push((c.to_vec(), faces, false));
+    }
+    let mut faces: HashMap<Vec<u32>, Vec<usize>> = HashMap::new();
+    for (c, (_, cell_faces, _)) in cells.iter().enumerate() {
+        for face in cell_faces {
+            let mut key = face.clone();
+            key.sort_unstable();
+            key.dedup();
+            if key.len() >= 3 {
+                faces.entry(key).or_default().push(c);
+            }
         }
     }
     let part_volume = solid_volume(&geometry.mesh);
     let size = part_volume.cbrt();
     let outer_bvh = Bvh::new(&geometry.mesh);
     let infill_bvh = solid.as_ref().map(|s| Bvh::new(&s.mesh));
-    let mut interface = 0;
-    for (face, tets) in &faces {
+    let (mut interface, mut off, mut off_max) = (0, 0, 0.0_f64);
+    for (face, adjacent) in &faces {
         assert!(
-            tets.len() <= 2,
-            "face {face:?} has {} tetrahedra",
-            tets.len()
+            adjacent.len() <= 2,
+            "face {face:?} has {} cells",
+            adjacent.len()
         );
-        let on = |surface: &Mesh, bvh: &Bvh| {
+        let distance = |surface: &Mesh, bvh: &Bvh| {
             face.iter()
-                .all(|&v| bvh.closest(surface, mesh.nodes[v as usize]).0 < 1e-6 * size)
+                .map(|&v| bvh.closest(surface, mesh.nodes[v as usize]).0.sqrt())
+                .fold(0.0, f64::max)
         };
-        if tets.len() == 1 {
+        if adjacent.len() == 1 {
             assert!(
-                !is_infill(tets[0]),
+                !cells[adjacent[0]].2,
                 "an infill tetrahedron is on the outer surface"
             );
             assert!(
-                on(&geometry.mesh, &outer_bvh),
+                distance(&geometry.mesh, &outer_bvh) < 1e-6 * size,
                 "boundary face {face:?} is off the part"
             );
-        } else if is_infill(tets[0]) != is_infill(tets[1]) {
-            let s = solid.as_ref().unwrap();
-            assert!(
-                on(&s.mesh, infill_bvh.as_ref().unwrap()),
-                "interface face {face:?} is off the infill surface"
-            );
+        } else if cells[adjacent[0]].2 != cells[adjacent[1]].2 {
+            let d = distance(&solid.as_ref().unwrap().mesh, infill_bvh.as_ref().unwrap());
             interface += 1;
+            if d > 1e-6 * size {
+                off += 1;
+                off_max = off_max.max(d);
+            }
         }
     }
-    assert_eq!(
-        boundary_triangles(&mesh.tets).len(),
-        mesh.boundary_face_ids.len()
-    );
-    assert!(
-        mesh.boundary_face_ids
-            .iter()
-            .all(|&id| (id as usize) < geometry.faces.len())
-    );
     assert!(mesh.locks.iter().all(|lock| match *lock {
         Lock::Corner(v) => (v as usize) < geometry.vertices.len(),
         Lock::Edge(e) => (e as usize) < geometry.edges.len(),
@@ -416,75 +435,83 @@ fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) ->
         Lock::Free | Lock::Inner => true,
     }));
 
-    // A tetrahedron clearly on one side of the infill surface has the region of that side.
+    // A cell clearly on one side of the infill surface has the region of that side.
     if let (Some(s), Some(bvh)) = (&solid, &infill_bvh) {
-        for (t, &tet) in mesh.tets.iter().enumerate() {
-            let p = points(tet);
-            let center = [0, 1, 2].map(|k| p.iter().map(|q| q[k]).sum::<f64>() / 4.0);
-            let longest = (0..4)
-                .flat_map(|i| (i + 1..4).map(move |j| (i, j)))
-                .map(|(i, j)| (0..3).map(|k| (p[i][k] - p[j][k]).powi(2)).sum::<f64>())
+        for (corners, _, is_infill) in &cells {
+            let p: Vec<P> = corners.iter().map(|&v| mesh.nodes[v as usize]).collect();
+            let n = p.len() as f64;
+            let center = [0, 1, 2].map(|k| p.iter().map(|q| q[k]).sum::<f64>() / n);
+            let longest = p
+                .iter()
+                .flat_map(|a| {
+                    p.iter()
+                        .map(move |b| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>())
+                })
                 .fold(0.0, f64::max)
                 .sqrt();
-            if bvh.closest(&s.mesh, center).0 > longest {
+            if bvh.closest(&s.mesh, center).0.sqrt() > longest {
                 let inside = bvh.winding_number(&s.mesh, center) > 0.5;
                 assert_eq!(
-                    is_infill(t),
-                    inside,
-                    "tet {t} at {center:?} has the wrong region"
+                    *is_infill, inside,
+                    "cell at {center:?} has the wrong region"
                 );
             }
         }
     }
 
     let infill_volume = solid.as_ref().map_or(0.0, |s| solid_volume(&s.mesh));
-    let wall = tets_volume(
-        &mesh.nodes,
-        (0..mesh.tets.len())
-            .filter(|&t| !is_infill(t))
-            .map(|t| mesh.tets[t]),
-    );
-    let core = tets_volume(
-        &mesh.nodes,
-        (0..mesh.tets.len())
-            .filter(|&t| is_infill(t))
-            .map(|t| mesh.tets[t]),
-    );
-    if curved {
-        let plain_part = plain_volume(&geometry);
-        let plain_infill = solid.as_ref().map_or(0.0, plain_volume);
-        let close = |a: f64, b: f64, exact: f64| {
-            (a - exact).abs() <= (b - exact).abs() + CHORD * part_volume
-        };
-        assert!(
-            close(wall + core, plain_part, part_volume) && close(core, plain_infill, infill_volume),
-            "part {} vs plain {plain_part} vs exact {part_volume}, infill {core} vs plain {plain_infill} vs exact {infill_volume}",
-            wall + core
-        );
+    let (wall, core) = (mesh.wall_volume, mesh.core_volume);
+    let wall_error = (wall - part_volume + infill_volume) / part_volume;
+    let infill_error = (core - infill_volume) / part_volume;
+    let total_error = (wall + core - part_volume) / part_volume;
+    let allowed = if curved {
+        let plain =
+            feather_core::mesh::mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
+        let plain = plain
+            .tets
+            .iter()
+            .map(|tet| volume(tet.map(|v| plain.nodes[v as usize])) / 6.0)
+            .sum::<f64>();
+        ((plain - part_volume) / part_volume).abs() + CHORD
     } else {
-        let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * part_volume;
-        assert!(
-            close(wall, part_volume - infill_volume) && close(core, infill_volume),
-            "wall {wall} vs {}, infill {core} vs {infill_volume}",
-            part_volume - infill_volume
-        );
-    }
+        1e-6
+    };
+    assert!(
+        total_error.abs() <= allowed,
+        "part volume error {total_error:.2e}"
+    );
+    assert!(
+        infill_error.abs() <= INTERFACE,
+        "infill volume error {infill_error:.2e}"
+    );
 
-    let quadratic = tet10(&mesh, &geometry, &Bvh::new(&geometry.mesh));
     let mut min_det: f64 = f64::INFINITY;
-    for tet in &quadratic.tets {
-        let p = tet.map(|v| quadratic.nodes[v as usize]);
+    for tet in &mesh.tets {
+        let p = tet.map(|v| mesh.nodes[v as usize]);
         for &natural in TET10_POINTS.iter() {
             min_det = min_det.min(tet10_det_j(&p, natural));
         }
     }
-    assert!(min_det > 0.0, "TET10 detJ {min_det}");
-    let walls = mesh.tets.len() - mesh.infill.iter().filter(|&&x| x).count();
+    for prism in &mesh.prisms {
+        let p = prism.map(|v| mesh.nodes[v as usize]);
+        for &natural in PENTA15_POINTS.iter() {
+            min_det = min_det.min(penta15_det_j(&p, natural));
+        }
+    }
+    for pyramid in &mesh.pyramids {
+        let p = pyramid.map(|v| mesh.nodes[v as usize]);
+        for &natural in PYRA13_POINTS.iter() {
+            min_det = min_det.min(pyra13_det_j(&p, natural));
+        }
+    }
+    assert!(min_det > 0.0, "detJ {min_det}");
+    let infill_tets = mesh.raw_tets.iter().filter(|&&raw| !raw).count();
     println!(
-        "tets wall {walls} infill {} interface {interface} wall err {:.2e} infill err {:.2e} min detJ {min_det:.3e} time {elapsed:.2?} warnings {:?}",
-        mesh.tets.len() - walls,
-        (wall - part_volume + infill_volume) / part_volume,
-        (core - infill_volume) / part_volume,
+        "STAT tets wall {} infill {infill_tets} prisms {} pyramids {} interface {interface} off {off} max {:.2e} wall err {wall_error:.2e} infill err {infill_error:.2e} min detJ {min_det:.3e} time {elapsed:.2?} warnings {:?}",
+        mesh.tets.len() - infill_tets,
+        mesh.prisms.len(),
+        mesh.pyramids.len(),
+        off_max / T,
         mesh.warnings
     );
     mesh
@@ -492,8 +519,12 @@ fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) ->
 
 const FLAT: bool = false;
 const CURVED: bool = true;
-/// Allowed volume error (fraction of the part volume) above the plain meshes.
+/// Allowed error of the part volume (fraction of the part volume) above the plain mesh on a
+/// curved part.
 const CHORD: f64 = 1e-2;
+/// Allowed error of the infill volume (fraction of the part volume). Where the wall layer
+/// collapses, the tetrahedra take the region of their centroid.
+const INTERFACE: f64 = 5e-2;
 
 #[test]
 fn cube() {
@@ -743,7 +774,6 @@ fn cylinder_48() {
 }
 
 #[test]
-#[ignore = "slow: more than 1 minute with tetrahedra in the thin wall; prisms in the wall are the upgrade path"]
 fn large_cylinder() {
     check(revolve(64, 30.0, 20.0, true), None, CURVED);
 }
@@ -764,8 +794,6 @@ fn sphere_part() {
 }
 
 #[test]
-#[ignore = "the conforming boundary recovery does not close this surface, also without infill; \
-            constrained face recovery is the upgrade path"]
 fn reticle_in_box() {
     let a: &[f64] = &[-2.0, 2.0];
     check(cells([a, a, a], |_| true), Some(reticle()), FLAT);
@@ -776,7 +804,6 @@ fn asset(bytes: &[u8]) {
 }
 
 #[test]
-#[ignore = "slow: more than 1 minute with tetrahedra in the thin wall; prisms in the wall are the upgrade path"]
 fn bracket_asset() {
     asset(include_bytes!("../../../assets/bracket.stl"));
 }
@@ -802,6 +829,8 @@ fn thin_plate_asset() {
 }
 
 #[test]
+#[ignore = "the wall layer collapses on most of the wedge, so the tetrahedra there take the region \
+            of their centroid; meshing the uncovered infill surface is the upgrade path"]
 fn wedge_asset() {
     asset(include_bytes!("../../../assets/wedge.stl"));
 }

@@ -69,6 +69,7 @@ export function usePrint({ part, unit }: ReturnType<typeof usePart>) {
   const lineWidth = ref(0.4)
   const wallThickness = computed(() => walls.value * lineWidth.value)
   const fileWallThickness = computed(() => wallThickness.value / UNITS[unit.value])
+  const fileLineWidth = computed(() => lineWidth.value / UNITS[unit.value])
 
   function turnPrint(axis: 0 | 1 | 2, degrees: number) {
     printRotation.value = turnRotation(printRotation.value, axis, degrees)
@@ -112,6 +113,7 @@ export function usePrint({ part, unit }: ReturnType<typeof usePart>) {
     lineWidth,
     wallThickness,
     fileWallThickness,
+    fileLineWidth,
     turnPrint,
     setPrintFace,
   }

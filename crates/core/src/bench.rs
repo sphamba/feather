@@ -105,7 +105,7 @@ async fn run_with(
     let started = now();
     let mut part = load_stl(stl)?;
     part.set_mesh_size(mesh_size)?;
-    let mesh = part.mesh(Some(WALL), Some(INFILL), None, None, None, None)?;
+    let mesh = part.mesh(Some(WALL), Some(INFILL), None, None, None, None, None)?;
     let meshed = now();
     let solution = match physics {
         Some(&(_, large, plastic, contact)) => Some(

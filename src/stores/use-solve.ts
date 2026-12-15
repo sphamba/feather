@@ -58,6 +58,7 @@ export function useSolve(
     infill,
     wallThickness,
     fileWallThickness,
+    fileLineWidth,
     followCurvature,
     fileMeshSize,
   } = print
@@ -468,6 +469,7 @@ export function useSolve(
         constraints.value,
         followCurvature.value,
         fileMeshSize.value,
+        fileLineWidth.value,
       )
       if (id !== meshRun.id) return
       meshProgress.value = 1

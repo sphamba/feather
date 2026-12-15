@@ -145,7 +145,7 @@ fn bracket_plastic_api_wall_times() {
     ] {
         let mut part = load_stl(bytes).unwrap();
         eprintln!("bracket {name}: mesh started");
-        part.mesh(None, None, None, None, None, None).unwrap();
+        part.mesh(None, None, None, None, None, None, None).unwrap();
         eprintln!("bracket {name}: solve started");
         let started = Instant::now();
         let solution = part
@@ -243,7 +243,7 @@ fn mesh_size_applies_to_the_mesh_and_the_refinement() {
         let mut part = load_stl(include_bytes!("data/cube_ascii.stl")).unwrap();
         part.set_mesh_size(size).unwrap();
         let first = part
-            .mesh(None, None, None, None, None, None)
+            .mesh(None, None, None, None, None, None, None)
             .unwrap()
             .tets()
             .len();
@@ -255,7 +255,7 @@ fn mesh_size_applies_to_the_mesh_and_the_refinement() {
             [1.0, 0.0, 0.0, 1.0],
         );
         let refined = part
-            .refine(None, None, None, None, None, None)
+            .refine(None, None, None, None, None, None, None)
             .unwrap()
             .tets()
             .len();

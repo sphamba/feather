@@ -145,6 +145,7 @@ async function handle(request: Request) {
               request.points,
               request.zones,
               request.followCurvature,
+              request.lineWidth || undefined,
             )
           : currentPart.refine(
               request.wallThickness,
@@ -153,6 +154,7 @@ async function handle(request: Request) {
               request.points,
               request.zones,
               request.followCurvature,
+              request.lineWidth || undefined,
             )
       return { volumeMesh: toVolumeMesh(mesh) }
     }

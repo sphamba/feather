@@ -55,7 +55,11 @@ export interface MeshConstraints {
 }
 
 /** `meshSize`: the global element size in the part unit, 0 gives the default. */
-export type MeshOptions = MeshConstraints & { followCurvature: boolean; meshSize: number }
+export type MeshOptions = MeshConstraints & {
+  followCurvature: boolean
+  meshSize: number
+  lineWidth: number
+}
 
 export interface BucklingData {
   factors: Float64Array
@@ -355,12 +359,22 @@ export function createCore() {
     constraints?: MeshConstraints,
     followCurvature = false,
     meshSize = 0,
+    lineWidth = 0,
   ): Promise<GeneratedMesh> {
     const { points, zones } = constraints ?? {
       points: new Float64Array(),
       zones: new Float64Array(),
     }
-    const message = { type, wallThickness, infill, points, zones, followCurvature, meshSize }
+    const message = {
+      type,
+      wallThickness,
+      infill,
+      points,
+      zones,
+      followCurvature,
+      meshSize,
+      lineWidth,
+    }
     const response = await request(message, [], (progress) => {
       if ('pass' in progress) onProgress?.(progress.stage, progress.pass)
     })
@@ -376,7 +390,18 @@ export function createCore() {
     constraints?: MeshConstraints,
     followCurvature?: boolean,
     meshSize?: number,
-  ) => volumeMesh('mesh', onProgress, wallThickness, infill, constraints, followCurvature, meshSize)
+    lineWidth?: number,
+  ) =>
+    volumeMesh(
+      'mesh',
+      onProgress,
+      wallThickness,
+      infill,
+      constraints,
+      followCurvature,
+      meshSize,
+      lineWidth,
+    )
   const refinePart = (
     onProgress?: (stage: string, pass: number) => void,
     wallThickness = 0,
@@ -384,8 +409,18 @@ export function createCore() {
     constraints?: MeshConstraints,
     followCurvature?: boolean,
     meshSize?: number,
+    lineWidth?: number,
   ) =>
-    volumeMesh('refine', onProgress, wallThickness, infill, constraints, followCurvature, meshSize)
+    volumeMesh(
+      'refine',
+      onProgress,
+      wallThickness,
+      infill,
+      constraints,
+      followCurvature,
+      meshSize,
+      lineWidth,
+    )
 
   async function solvePart(
     input: SolveInput,

@@ -22,7 +22,7 @@ fn parallel_phase_times() {
             let started = Instant::now();
             let mut part = load_stl(bytes).unwrap();
             let mut mesh = part
-                .mesh(Some(1.2), Some(0.2), None, None, None, None)
+                .mesh(Some(1.2), Some(0.2), None, None, None, None, None)
                 .unwrap();
             let mut meshed = started.elapsed();
             let rounds: usize =
@@ -32,7 +32,7 @@ fn parallel_phase_times() {
                 if round > 0 {
                     let refining = Instant::now();
                     mesh = part
-                        .refine(Some(1.2), Some(0.2), None, None, None, None)
+                        .refine(Some(1.2), Some(0.2), None, None, None, None, None)
                         .unwrap();
                     meshed += refining.elapsed();
                 }

@@ -13,7 +13,7 @@ use crate::fem::supports::{Contact, Displacement, Supports, SurfacePoint};
 use crate::fem::{solve_linear_contact, solve_linear_contact_mixed_async};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Edge, Face, Geometry, RenderMesh, Vertex, edge_triangles, render_surface};
-use crate::mesh::layer::{LayerMesh, layered_mesh};
+use crate::mesh::layer::{LayerMesh, layered_mesh_with_infill};
 use crate::mesh::tet10::{Tet10Mesh, tet10};
 use crate::mesh::{self, Lock};
 use crate::stl::Mesh;
@@ -152,6 +152,11 @@ impl MixedMesh {
     }
 }
 
+/// The infill fraction of a mesh without an infill solid: walls without infill are solid.
+fn solid_fraction(wall_thickness: f64, infill: f64) -> f64 {
+    if wall_thickness > 0.0 { 1.0 } else { infill }
+}
+
 fn quadratic_mesh(
     linear: &crate::mesh::TetMesh,
     geometry: &Geometry,
@@ -159,6 +164,28 @@ fn quadratic_mesh(
     infill: f64,
 ) -> MixedMesh {
     MixedMesh::from_solid(tet10(linear, geometry, bvh), infill >= 1.0)
+}
+
+/// The infill solid inside walls of `wall_thickness`, or `None` without walls, at 100 % infill
+/// or if the part is too thin for infill. The line width defaults to the wall thickness.
+fn infill_solid(
+    geometry: &Geometry,
+    wall_thickness: f64,
+    infill: f64,
+    line_width: Option<f64>,
+) -> Result<Option<Geometry>, JsError> {
+    if wall_thickness == 0.0 || infill >= 1.0 {
+        return Ok(None);
+    }
+    let line_width = line_width.unwrap_or(wall_thickness);
+    if !(line_width > 0.0 && line_width.is_finite()) {
+        return Err(JsError::new("The line width must be more than 0."));
+    }
+    Ok(
+        crate::geometry::infill::infill(geometry, wall_thickness, line_width)
+            .map_err(|error| JsError::new(&error))?
+            .geometry,
+    )
 }
 
 /// Reads the "Contact" supports from `[kind, nA, A..., nB, B...]` blocks. The kind of side A is
@@ -1871,6 +1898,7 @@ impl Part {
         Ok(result)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn mesh(
         &mut self,
         wall_thickness: Option<f64>,
@@ -1879,6 +1907,7 @@ impl Part {
         points: Option<Vec<f64>>,
         zones: Option<Vec<f64>>,
         follow_curvature: Option<bool>,
+        line_width: Option<f64>,
     ) -> Result<VolumeMesh, JsError> {
         let params = mesh::Params {
             follow_curvature: follow_curvature.unwrap_or(false),
@@ -1898,9 +1927,17 @@ impl Part {
                 callback.call(&JsValue::UNDEFINED, stage, pass);
             }
         };
-        let (fe, passes) = if wall_thickness > 0.0 && infill < 1.0 {
-            let mesh = layered_mesh(&self.geometry, &params, None, wall_thickness, &mut progress)
-                .map_err(|error| JsError::new(&error.to_string()))?;
+        let solid = infill_solid(&self.geometry, wall_thickness, infill, line_width)?;
+        let (fe, passes) = if let Some(solid) = &solid {
+            let mesh = layered_mesh_with_infill(
+                &self.geometry,
+                Some(solid),
+                &params,
+                None,
+                wall_thickness,
+                &mut progress,
+            )
+            .map_err(|error| JsError::new(&error.to_string()))?;
             (MixedMesh::from_layer(mesh), 1)
         } else {
             let linear = mesh::mesh(&self.geometry, &params, None, &mut progress)
@@ -1909,7 +1946,12 @@ impl Part {
                 .bvh
                 .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
             (
-                quadratic_mesh(&linear, &self.geometry, bvh, infill),
+                quadratic_mesh(
+                    &linear,
+                    &self.geometry,
+                    bvh,
+                    solid_fraction(wall_thickness, infill),
+                ),
                 linear.passes,
             )
         };
@@ -1926,6 +1968,7 @@ impl Part {
         Ok(result)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn refine(
         &mut self,
         wall_thickness: Option<f64>,
@@ -1934,6 +1977,7 @@ impl Part {
         points: Option<Vec<f64>>,
         zones: Option<Vec<f64>>,
         follow_curvature: Option<bool>,
+        line_width: Option<f64>,
     ) -> Result<VolumeMesh, JsError> {
         let params = mesh::Params {
             follow_curvature: follow_curvature.unwrap_or(false),
@@ -1962,9 +2006,11 @@ impl Part {
                 callback.call(&JsValue::UNDEFINED, stage, pass);
             }
         };
-        let (refined, limited, passes) = if wall_thickness > 0.0 && infill < 1.0 {
+        let solid = infill_solid(&self.geometry, wall_thickness, infill, line_width)?;
+        let (refined, limited, passes) = if let Some(solid) = &solid {
             let (refined, limited) = refine_layer_mesh(
                 &self.geometry,
+                solid,
                 fe,
                 h_e,
                 epsilon_e,
@@ -1982,7 +2028,12 @@ impl Part {
                 .bvh
                 .get_or_insert_with(|| Bvh::new(&self.geometry.mesh));
             (
-                quadratic_mesh(&linear, &self.geometry, bvh, infill),
+                quadratic_mesh(
+                    &linear,
+                    &self.geometry,
+                    bvh,
+                    solid_fraction(wall_thickness, infill),
+                ),
                 limited,
                 linear.passes,
             )
@@ -2241,6 +2292,7 @@ impl Part {
             Some(self.mesh(
                 Some(wall_thickness / scale),
                 Some(infill),
+                None,
                 None,
                 None,
                 None,
@@ -2914,7 +2966,7 @@ mod tests {
         };
         let mut original = load_stl(stl).unwrap();
         let meshed = original
-            .mesh(Some(1.0), Some(0.2), None, None, None, None)
+            .mesh(Some(1.0), Some(0.2), None, None, None, None, None)
             .unwrap();
         let expected = solve(&mut original);
 

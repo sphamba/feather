@@ -208,6 +208,34 @@ fn surface_directions(surface: &SurfaceMesh, neighbours: &[Vec<u32>]) -> Vec<Poi
     averaged
 }
 
+/// The infill solid and its tree.
+type Solid<'a> = Option<(&'a Geometry, &'a Bvh)>;
+
+/// True if the tet is in the walls. With an infill solid, that is a tet with a face on the part
+/// surface or with its centroid outside the solid. Without, a tet with its centroid nearer than
+/// `thickness` to the part surface.
+fn in_wall(
+    solid: Solid,
+    bvh: &Bvh,
+    geometry: &Geometry,
+    corners: [Point; 4],
+    thickness: f64,
+) -> bool {
+    let centroid = [0, 1, 2].map(|axis| corners.iter().map(|p| p[axis]).sum::<f64>() / 4.0);
+    match solid {
+        Some((solid, solid_bvh)) => {
+            let tolerance = 1e-6 * thickness;
+            corners
+                .iter()
+                .filter(|&&p| surface_distance(bvh, geometry, p, tolerance) <= tolerance)
+                .count()
+                >= 3
+                || solid_bvh.winding_number(&solid.mesh, centroid) < 0.5
+        }
+        None => surface_distance(bvh, geometry, centroid, thickness) < thickness,
+    }
+}
+
 #[derive(Clone)]
 struct OffsetField {
     directions: Vec<Point>,
@@ -215,7 +243,13 @@ struct OffsetField {
 }
 
 impl OffsetField {
-    fn new(surface: &SurfaceMesh, thickness: f64, h: &(dyn Fn(Point) -> f64 + Sync)) -> Self {
+    /// With an infill solid, the inner nodes near its surface go on it.
+    fn new(
+        surface: &SurfaceMesh,
+        thickness: f64,
+        h: &(dyn Fn(Point) -> f64 + Sync),
+        solid: Solid,
+    ) -> Self {
         let neighbours = surface_neighbours(surface);
         let mut directions = surface_directions(surface, &neighbours);
         let mesh = Mesh {
@@ -296,6 +330,47 @@ impl OffsetField {
                     if heights[other as usize] > 0.0 && heights[node] > limit {
                         heights[node] = limit;
                     }
+                }
+            }
+        }
+        if let Some((Geometry { mesh, .. }, bvh)) = solid {
+            let inner = |node: usize| {
+                [0, 1, 2]
+                    .map(|axis| surface.nodes[node][axis] + heights[node] * directions[node][axis])
+            };
+            let mut positions: Vec<Option<Point>> = (0..heights.len())
+                .map(|node| {
+                    let (distance, closest, _) = bvh.closest(mesh, inner(node));
+                    (heights[node] > 0.0 && distance < 0.25 * thickness * thickness)
+                        .then_some(closest)
+                })
+                .collect();
+            // Face nodes near an infill edge pile up on it. Smoothing on the infill surface spreads
+            // the moved nodes out between their neighbours.
+            let moved: Vec<usize> = (0..heights.len())
+                .filter(|&node| {
+                    matches!(surface.locks[node], Lock::Face(_))
+                        && positions[node].is_some_and(|position| {
+                            let offset = sub(position, inner(node));
+                            dot(offset, offset) > 1e-6 * thickness * thickness
+                        })
+                })
+                .collect();
+            for _ in 0..32 {
+                for &node in &moved {
+                    let near: Vec<Point> = neighbours[node]
+                        .iter()
+                        .filter_map(|&other| positions[other as usize])
+                        .collect();
+                    let mean = [0, 1, 2]
+                        .map(|axis| near.iter().map(|p| p[axis]).sum::<f64>() / near.len() as f64);
+                    positions[node] = Some(bvh.closest(mesh, mean).1);
+                }
+            }
+            for (node, position) in positions.into_iter().enumerate() {
+                if let Some(position) = position {
+                    directions[node] =
+                        sub(position, surface.nodes[node]).map(|value| value / heights[node]);
                 }
             }
         }
@@ -688,6 +763,7 @@ fn envelope_failures(
     h: &(dyn Fn(Point) -> f64 + Sync),
     theta: f64,
     only: Option<&[bool]>,
+    reject_merged: bool,
 ) -> Vec<bool> {
     let mut reduce = vec![false; outer_count];
     let append = |mut a: Vec<u32>, mut b: Vec<u32>| {
@@ -705,11 +781,17 @@ fn envelope_failures(
                 .filter(|&(_, index)| only.is_none_or(|only| only[index]))
             {
                 let collapsed = collapsed_count(prism);
-                let valid = collapsed == 3
-                    || (collapsed == 0 && valid_prism(&linear_prism_points(nodes, prism), None))
-                    || (collapsed > 0
-                        && split_prism(nodes, prism).len() + 3 == distinct_count(prism)
-                        && (collapsed != 1 || linear_pyramid(nodes, prism).is_some()));
+                // Merged inner nodes over an uncollapsed outer triangle split the side quads into
+                // tets, which do not match the prisms next to them.
+                let merged =
+                    reject_merged && collapsed == 2 && (0..3).all(|i| prism[i] != prism[i + 3]);
+                let valid = !merged
+                    && (collapsed == 3
+                        || (collapsed == 0
+                            && valid_prism(&linear_prism_points(nodes, prism), None))
+                        || (collapsed > 0
+                            && split_prism(nodes, prism).len() + 3 == distinct_count(prism)
+                            && (collapsed != 1 || linear_pyramid(nodes, prism).is_some())));
                 if !valid {
                     marked.extend(
                         (0..3)
@@ -1030,12 +1112,35 @@ pub fn layered_mesh(
     thickness: f64,
     progress: &mut dyn FnMut(&str, u32),
 ) -> Result<LayerMesh, FeatureError> {
+    layered_mesh_with_infill(geometry, None, params, results, thickness, progress)
+}
+
+/// Same as [`layered_mesh`]. With an infill solid, the inner wall surface goes on the infill
+/// surface and the tetrahedra outside the infill solid are walls.
+pub fn layered_mesh_with_infill(
+    geometry: &Geometry,
+    infill: Option<&Geometry>,
+    params: &Params,
+    results: Option<&dyn Fn(Point) -> f64>,
+    thickness: f64,
+    progress: &mut dyn FnMut(&str, u32),
+) -> Result<LayerMesh, FeatureError> {
     check(geometry)?;
     let bvh = Bvh::new(&geometry.mesh);
+    let solid_bvh = infill.map(|solid| Bvh::new(&solid.mesh));
+    let solid = infill.zip(solid_bvh.as_ref());
     let (lo, hi) = bounds(&geometry.mesh.vertices);
     let extent = sub(hi, lo);
     if extent.iter().any(|&width| width < 2.0 * thickness) {
-        return full_collapse(geometry, &bvh, params, thickness, progress, Vec::new());
+        return full_collapse(
+            geometry,
+            &bvh,
+            solid,
+            params,
+            thickness,
+            progress,
+            Vec::new(),
+        );
     }
     let h_global = if params.h_global > 0.0 {
         params.h_global
@@ -1223,6 +1328,7 @@ pub fn layered_mesh(
                 surface,
                 shape,
                 shape_bvh,
+                solid,
                 &cached_target,
                 params,
                 thickness,
@@ -1824,6 +1930,7 @@ fn build_layer_retry(
     surface: SurfaceMesh,
     geometry: &Geometry,
     bvh: &Bvh,
+    solid: Solid,
     h: &(dyn Fn(Point) -> f64 + Sync),
     params: &Params,
     thickness: f64,
@@ -1861,6 +1968,7 @@ fn build_layer_retry(
             surface,
             geometry,
             bvh,
+            solid,
             h,
             params,
             thickness,
@@ -1915,7 +2023,9 @@ fn build_layer_retry(
                         && (current_kind.is_none() || current_kind == Some(RepairKind::Collapse)));
                 if terminal && !evaluating && nearest_collapse {
                     if stalled_out && !fallback {
-                        return full_collapse(geometry, bvh, params, thickness, progress, warnings);
+                        return full_collapse(
+                            geometry, bvh, solid, params, thickness, progress, warnings,
+                        );
                     }
                     return Err(retry.error);
                 }
@@ -1961,28 +2071,32 @@ fn build_layer_retry(
     }
 }
 
+/// Meshes the part without a wall layer. With an infill solid, the tets conform to its surface.
 fn full_collapse(
     geometry: &Geometry,
     bvh: &Bvh,
+    solid: Solid,
     params: &Params,
     thickness: f64,
     progress: &mut dyn FnMut(&str, u32),
     mut warnings: Vec<String>,
 ) -> Result<LayerMesh, FeatureError> {
-    let linear = super::mesh(geometry, params, None, progress)?;
+    let linear = match solid {
+        Some((infill, _)) => {
+            delaunay_mesher::mesh_with_infill(geometry, Some(infill), params, None, progress)?
+        }
+        None => super::mesh(geometry, params, None, progress)?,
+    };
     let quadratic = super::tet10::tet10(&linear, geometry, bvh);
     let mut raw_tets = Vec::with_capacity(quadratic.tets.len());
     let mut wall_volume = 0.0;
     let mut core_volume = 0.0;
-    for tet in &quadratic.tets {
-        let centroid = [0, 1, 2].map(|axis| {
-            tet[..4]
-                .iter()
-                .map(|&node| quadratic.nodes[node as usize][axis])
-                .sum::<f64>()
-                / 4.0
-        });
-        let raw = surface_distance(bvh, geometry, centroid, thickness) < thickness;
+    for (index, tet) in quadratic.tets.iter().enumerate() {
+        let corners = [0, 1, 2, 3].map(|i| quadratic.nodes[tet[i] as usize]);
+        let raw = match solid {
+            Some(_) => !linear.infill[index],
+            None => in_wall(None, bvh, geometry, corners, thickness),
+        };
         raw_tets.push(raw);
         let cell_volume = TET10_POINTS
             .iter()
@@ -2020,6 +2134,7 @@ struct LayerInput<'a> {
     h: &'a (dyn Fn(Point) -> f64 + Sync),
     params: &'a Params,
     thickness: f64,
+    solid: Solid<'a>,
 }
 
 /// Offsets the surface inwards and collapses the nodes whose prisms leave the envelope.
@@ -2048,7 +2163,7 @@ fn inflate_envelope(
         .iter()
         .find(|(other, _)| other.0 == key.0 && other.1 == key.1 && other.2 == key.2)
         .map_or_else(
-            || OffsetField::new(surface, input.thickness, input.h),
+            || OffsetField::new(surface, input.thickness, input.h, input.solid),
             |(_, (field, _, _))| field.clone(),
         );
     if let Some((_, after, triangles)) = &memo {
@@ -2099,6 +2214,7 @@ fn inflate_envelope(
             input.h,
             input.params.theta_reject,
             flipped.as_deref(),
+            input.solid.is_some(),
         );
         let mut changed = false;
         for node in 0..outer_count {
@@ -2605,7 +2721,7 @@ fn refine_outer_core_tets(
 }
 
 /// Adds the tets of the prisms with two collapsed nodes, marks the wall tets and drops the flat
-/// tets. A negative tet is an error.
+/// tets. A tet on the outer surface is a wall tet. A negative tet is an error.
 fn classify_tets(
     input: LayerInput,
     mut linear_tets: Vec<[u32; 4]>,
@@ -2614,14 +2730,13 @@ fn classify_tets(
     nodes: &[Point],
 ) -> Result<(Vec<[u32; 4]>, Vec<bool>), FeatureError> {
     let mut raw_tets = par_map(linear_tets.len(), 256, |index| {
-        let centroid = [0, 1, 2].map(|axis| {
-            linear_tets[index]
-                .iter()
-                .map(|&node| nodes[node as usize][axis])
-                .sum::<f64>()
-                / 4.0
-        });
-        surface_distance(input.bvh, input.geometry, centroid, input.thickness) < input.thickness
+        in_wall(
+            input.solid,
+            input.bvh,
+            input.geometry,
+            linear_tets[index].map(|node| nodes[node as usize]),
+            input.thickness,
+        )
     });
     for (prism, split) in linear_prisms.iter().zip(split) {
         if collapsed_count(prism) == 2 {
@@ -2761,10 +2876,10 @@ fn curve_mid_edge_nodes(
     let QuadraticCells {
         tets,
         prisms,
+        pyramids,
         pyramid_tets,
         edge_nodes,
         boundary_faces,
-        ..
     } = cells;
     let tet_references = par_map(tets.len(), 1024, |index| {
         det_j_samples(&cell_points(nodes, &tets[index]))
@@ -2839,7 +2954,9 @@ fn curve_mid_edge_nodes(
             valid_tet(
                 &cell_points(nodes, &pyramid_tets[i][j]),
                 Some(&pyramid_references[i][j]),
-            )
+            ) && PYRA13_POINTS
+                .iter()
+                .all(|&natural| pyra13_det_j(&cell_points(nodes, &pyramids[i]), natural) > 0.0)
         })
     };
     let mut rejected = 0;
@@ -2854,7 +2971,8 @@ fn curve_mid_edge_nodes(
         }
     }
     let mut converted_inner = BTreeSet::new();
-    for prism in linear_prisms {
+    // On an infill solid, the straight inner edges stay on its faces.
+    for prism in linear_prisms.iter().filter(|_| input.solid.is_none()) {
         if collapsed_count(prism) != 0 {
             continue;
         }
@@ -3075,6 +3193,7 @@ fn build_layer_attempt(
     mut surface: SurfaceMesh,
     geometry: &Geometry,
     bvh: &Bvh,
+    solid: Solid,
     h: &(dyn Fn(Point) -> f64 + Sync),
     params: &Params,
     thickness: f64,
@@ -3100,6 +3219,7 @@ fn build_layer_attempt(
         h,
         params,
         thickness,
+        solid,
     };
     let outer_count = surface.nodes.len();
     let (mut nodes, mut locks, mut linear_prisms, heights) =
@@ -3108,6 +3228,7 @@ fn build_layer_attempt(
         return full_collapse(
             geometry,
             bvh,
+            solid,
             params,
             thickness,
             progress,
@@ -3234,8 +3355,8 @@ mod tests {
             triangles: vec![[0, 1, 2]],
             face_ids: vec![0],
         };
-        let first = OffsetField::new(&surface, 0.2, &|_| 0.1);
-        let rebuilt = OffsetField::new(&surface, 0.2, &|_| 0.1);
+        let first = OffsetField::new(&surface, 0.2, &|_| 0.1, None);
+        let rebuilt = OffsetField::new(&surface, 0.2, &|_| 0.1, None);
         assert_eq!(first.heights, [0.2; 3]);
         assert_eq!(rebuilt.heights, first.heights);
     }
