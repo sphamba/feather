@@ -1520,6 +1520,48 @@ pub fn layered_mesh_with_infill(
     // be small enough for an empty sphere between that surface and the matched face across the gap.
     let gaps = std::mem::take(&mut size.gaps);
     size.limit(&gaps, params.g);
+    // The size at the part vertices can miss a thin section of the infill. Samples on each infill
+    // triangle, half the largest size at its corners apart, limit the size to 4 times the infill
+    // thickness there, but not below the wall thickness.
+    // Shortcut: on a tapered infill, about 2 % of the infill volume stays in wall cells. A layer
+    // that can also be refined next to the infill would resolve it.
+    if let Some((Geometry { mesh, .. }, infill_bvh)) = solid {
+        let normals = crate::geometry::triangle_normals(&mesh.vertices, &mesh.triangles);
+        let samples = par_map(mesh.triangles.len(), 64, |t| {
+            let corners = mesh.triangles[t].map(|v| mesh.vertices[v as usize]);
+            let longest = (0..3)
+                .map(|k| {
+                    let edge = sub(corners[(k + 1) % 3], corners[k]);
+                    dot(edge, edge)
+                })
+                .fold(0.0, f64::max)
+                .sqrt();
+            let spacing = corners
+                .iter()
+                .map(|&corner| 0.5 * size.at(corner))
+                .fold(thickness, f64::max);
+            let steps = (longest / spacing).ceil().max(1.0) as usize;
+            let mut samples = Vec::new();
+            for i in 0..=steps {
+                for j in 0..=steps - i {
+                    let (u, v) = (i as f64 / steps as f64, j as f64 / steps as f64);
+                    let point = [0, 1, 2].map(|axis| {
+                        (1.0 - u - v) * corners[0][axis]
+                            + u * corners[1][axis]
+                            + v * corners[2][axis]
+                    });
+                    if let Some((distance, _)) = infill_bvh
+                        .ray(mesh, point, normals[t].map(|n| -n))
+                        .filter(|&(_, hit)| dot(normals[hit as usize], normals[t]) < -0.9)
+                    {
+                        samples.push((point, (4.0 * distance).max(thickness)));
+                    }
+                }
+            }
+            samples
+        });
+        size.limit(&samples.concat(), params.g);
+    }
     progress("size field", 0);
     let imprinted = imprint(geometry, &params.constraints, |p| size.at(p));
     if let Some(imprinted) = &imprinted {

@@ -328,18 +328,31 @@ fn solid_volume(mesh: &Mesh) -> f64 {
 /// part volume. A curved part has it within `CHORD` of the plain mesh, because the surface mesh
 /// cuts chords. The interface faces off the infill surface are counted.
 fn check(part: Mesh, inner: Option<Mesh>, curved: bool) {
-    check_with(part, inner, curved, &Params::default());
+    check_with(part, inner, curved, &Params::default(), T);
 }
 
-fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) -> LayerMesh {
+fn check_with(
+    part: Mesh,
+    inner: Option<Mesh>,
+    curved: bool,
+    params: &Params,
+    thickness: f64,
+) -> LayerMesh {
     let geometry = Geometry::from_mesh(part);
     let solid = match inner {
         Some(mesh) => Some(Geometry::from_mesh(mesh)),
-        None => infill(&geometry, T, W).unwrap().geometry,
+        None => infill(&geometry, thickness, W).unwrap().geometry,
     };
     let start = std::time::Instant::now();
-    let mesh = layered_mesh_with_infill(&geometry, solid.as_ref(), params, None, T, &mut |_, _| {})
-        .unwrap_or_else(|error| panic!("{error}"));
+    let mesh = layered_mesh_with_infill(
+        &geometry,
+        solid.as_ref(),
+        params,
+        None,
+        thickness,
+        &mut |_, _| {},
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
     let elapsed = start.elapsed();
 
     // Linear cells as (corners, faces, infill).
@@ -523,7 +536,7 @@ fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) ->
         mesh.tets.len() - infill_tets,
         mesh.prisms.len(),
         mesh.pyramids.len(),
-        off_max / T,
+        off_max / thickness,
         mesh.warnings
     );
     mesh
@@ -559,7 +572,7 @@ fn cube_with_support_point_and_zone() {
         },
         ..Params::default()
     };
-    let mesh = check_with(block([10.0; 3]), None, FLAT, &params);
+    let mesh = check_with(block([10.0; 3]), None, FLAT, &params, T);
     assert!(mesh.nodes.contains(&point));
     let on_circle = mesh
         .nodes
@@ -841,10 +854,22 @@ fn thin_plate_asset() {
 }
 
 #[test]
-#[ignore = "the wall layer collapses on most of the wedge and the core cells on the layer cannot be \
-            split, so the cut misses part of the infill; refining the layer there is the upgrade path"]
 fn wedge_asset() {
-    asset(include_bytes!("../../../assets/wedge.stl"));
+    let wedge = || feather_core::stl::parse(include_bytes!("../../../assets/wedge.stl")).unwrap();
+    for walls in [1.0, 2.0, 3.0] {
+        check_with(wedge(), None, CURVED, &Params::default(), walls * W);
+    }
+    // Without walls there is no infill solid, so the part has the plain mesh.
+    let geometry = Geometry::from_mesh(wedge());
+    let plain =
+        feather_core::mesh::mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
+    let meshed: f64 = plain
+        .tets
+        .iter()
+        .map(|tet| volume(tet.map(|v| plain.nodes[v as usize])) / 6.0)
+        .sum();
+    let part = solid_volume(&geometry.mesh);
+    assert!(((meshed - part) / part).abs() <= CHORD);
 }
 
 #[test]
