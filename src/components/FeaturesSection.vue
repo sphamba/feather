@@ -1,30 +1,5 @@
 <script setup lang="ts">
-import { createPinia, getActivePinia, setActivePinia } from 'pinia'
-import { createApp, onBeforeUnmount, onMounted, useTemplateRef, type App } from 'vue'
-
 const base = import.meta.env.BASE_URL
-const live = useTemplateRef('live')
-let example: App | undefined
-let gone = false
-const observer = new IntersectionObserver(
-  async ([entry]) => {
-    if (!entry?.isIntersecting) return
-    observer.disconnect()
-    const { default: LiveExample } = await import('./LiveExample.vue')
-    if (gone) return
-    const main = getActivePinia()
-    example = createApp(LiveExample).use(createPinia())
-    if (main) setActivePinia(main)
-    example.mount(live.value!)
-  },
-  { rootMargin: '300px' },
-)
-onMounted(() => observer.observe(live.value!))
-onBeforeUnmount(() => {
-  gone = true
-  observer.disconnect()
-  example?.unmount()
-})
 
 const grid = (step: number) =>
   Array.from({ length: 36 / step - 1 }, (_, i) => {
@@ -47,7 +22,6 @@ const meshes = [52, 142, 232].map((x, i) => ({ x, d: grid(18 / 2 ** i) }))
       your files on this computer.
     </p>
     <div class="grid">
-      <figure ref="live" class="scene" aria-label="Live example: simple bracket in FEAther" />
       <article class="f f2" style="--c: #0d0887">
         <span class="n" />
         <div>
@@ -270,29 +244,9 @@ ul {
 }
 .grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  grid-template-areas: 'scene f2' 'scene f4' 'f3 f1' 'f5 f6';
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 40px 56px;
   margin-top: 40px;
-}
-.f2 {
-  grid-area: f2;
-  align-self: end;
-}
-.f4 {
-  grid-area: f4;
-}
-.f3 {
-  grid-area: f3;
-}
-.f1 {
-  grid-area: f1;
-}
-.f5 {
-  grid-area: f5;
-}
-.f6 {
-  grid-area: f6;
 }
 .f3,
 .f1,
@@ -300,19 +254,6 @@ ul {
 .f6 {
   padding-top: 28px;
   border-top: 1px solid var(--line);
-}
-.scene {
-  grid-area: scene;
-  position: relative;
-  display: grid;
-  min-height: 420px;
-  margin: 0;
-  overflow: hidden;
-  border-radius: 16px;
-  border: 1px solid var(--line);
-  background-color: var(--paper);
-  background-image: radial-gradient(#cfd6dd 1px, transparent 1px);
-  background-size: 18px 18px;
 }
 .f {
   display: grid;
@@ -420,18 +361,10 @@ h3 {
   .split {
     grid-template-columns: minmax(0, 1fr);
   }
-  .scene {
-    aspect-ratio: 3 / 4;
-    min-height: 0;
-  }
   .grid {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: none;
     gap: 32px;
     margin-top: 24px;
-  }
-  .grid > * {
-    grid-area: auto;
   }
   .f3,
   .f1,

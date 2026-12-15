@@ -277,7 +277,7 @@ export abstract class ViewerRender extends ViewerInteraction {
     gl.uniform1i(u.uXray!, 0)
     gl.uniform1i(u.uCap!, 0)
     this.clipUniforms(u, !!this.slice)
-    gl.uniform1f(u.uMax!, this.fieldMax)
+    gl.uniform1f(u.uMax!, this.fieldMax / Math.max(this.load, 1e-3))
     gl.uniform1i(u.uBands!, this.bands)
     this.loadRegionUniforms(u, !surface && this.loadSegmentCount > 0)
     gl.bindVertexArray(surface?.vaos[0] ?? mesh.vaos[0]!)

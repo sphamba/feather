@@ -4,7 +4,7 @@ The app has two screens: the start page (`StartPage.vue`) and the workbench (`Ap
 
 ## Start page
 
-The start page shows the drop zone, the studies in the browser and the features. A row opens its study. The list footer shows "Saved in this browser only" and the approximate browser storage of the app of the browser quota (`navigator.storage.estimate`), for example "120 MB of 9.8 GB". The quota is the limit of the browser, not the free disk space. A change of the list updates the value. When the browser does not give the estimate, the footer does not show it. Each row has **Rename**, **Duplicate** and **Delete**. Offline, the page does not show "Try an example". Refer to [app](../../architecture/app.md#studies-in-the-browser).
+The start page shows the hero with the animated example (refer to [0032](../../design/0032-landing.md#2a-animated-example)), the drop zone, the studies in the browser and the features. A row opens its study. The list footer shows "Saved in this browser only" and the approximate browser storage of the app of the browser quota (`navigator.storage.estimate`), for example "120 MB of 9.8 GB". The quota is the limit of the browser, not the free disk space. A change of the list updates the value. When the browser does not give the estimate, the footer does not show it. Each row has **Rename**, **Duplicate** and **Delete**. Offline, the page does not show "Try an example". Refer to [app](../../architecture/app.md#studies-in-the-browser).
 
 ## Desktop and mobile
 

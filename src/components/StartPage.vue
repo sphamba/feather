@@ -1,5 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { createPinia, getActivePinia, setActivePinia } from 'pinia'
+import {
+  computed,
+  createApp,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  useTemplateRef,
+  watch,
+  type App,
+} from 'vue'
 import { askConfirm } from '@/dialog'
 import { download, openBracket, pickFile, storageUse, useOnline } from '@/files'
 import type { StudyRecord } from '@/storage'
@@ -24,6 +35,32 @@ const sort = ref<'date' | 'safety' | 'name'>('date')
 const year = new Date().getFullYear()
 const years = year > 2026 ? `2026-${year}` : '2026'
 let depth = 0
+
+const STEPS = [
+  'Test your part before you print it',
+  'Import an STL file',
+  'Choose the material and the print settings',
+  'Set the supports and the loads',
+  'Simulate',
+  'Find the weak points and improve the print settings',
+]
+const hero = reactive({ index: 0, paused: false, ready: false })
+const scene = useTemplateRef('scene')
+let example: App | undefined
+let gone = false
+onMounted(async () => {
+  const { default: LiveExample } = await import('./LiveExample.vue')
+  if (gone) return
+  const main = getActivePinia()
+  example = createApp(LiveExample, { hero }).use(createPinia())
+  if (main) setActivePinia(main)
+  example.mount(scene.value!)
+})
+onBeforeUnmount(() => {
+  gone = true
+  example?.unmount()
+})
+const go = (delta: number) => (hero.index = (hero.index + delta + STEPS.length) % STEPS.length)
 
 const sorted = computed(() =>
   [...p.studies].sort((a, b) =>
@@ -85,23 +122,54 @@ async function remove(study: StudyRecord) {
     @dragover.prevent
     @drop.prevent="drop"
   >
-    <header class="top">
-      <nav>
-        <a href="#features">Features</a>
-        <a href="https://github.com/sphamba/feather"
-          ><svg viewBox="0 0 16 16" aria-hidden="true">
-            <path
-              fill="currentColor"
-              d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"
-            /></svg
-          >Source code</a
-        >
-      </nav>
-    </header>
-
     <div class="hero">
+      <header class="top">
+        <nav>
+          <a href="#features">Features</a>
+          <a href="https://github.com/sphamba/feather"
+            ><svg viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"
+              /></svg
+            >Source code</a
+          >
+        </nav>
+      </header>
       <div class="brand"><img :src="logo" alt="" />FEAther</div>
       <h1>Finite Element Analysis in your browser, lightweight and free</h1>
+      <div ref="scene" class="scene" :class="{ ready: hero.ready }" />
+      <div class="steps">
+        <p :key="hero.index" class="caption">{{ STEPS[hero.index] }}</p>
+        <div class="dots">
+          <button type="button" class="arrow" aria-label="Previous step" @click="go(-1)">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
+          </button>
+          <button
+            v-for="(step, i) in STEPS"
+            :key="step"
+            type="button"
+            class="dot"
+            :aria-label="step"
+            :aria-current="i === hero.index ? 'step' : undefined"
+            @click="hero.index = i"
+          />
+          <button type="button" class="arrow" aria-label="Next step" @click="go(1)">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
+          </button>
+          <button
+            type="button"
+            class="arrow"
+            :aria-label="hero.paused ? 'Play the animation' : 'Pause the animation'"
+            @click="hero.paused = !hero.paused"
+          >
+            <svg v-if="hero.paused" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M5 3v10l8-5z" class="fill" />
+            </svg>
+            <svg v-else viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3v10M10 3v10" /></svg>
+          </button>
+        </div>
+      </div>
     </div>
 
     <main class="start">
@@ -186,11 +254,9 @@ async function remove(study: StudyRecord) {
 }
 .top {
   display: flex;
-  align-items: center;
   justify-content: flex-end;
-  max-width: 1360px;
-  margin: 0 auto;
-  padding: 20px 24px;
+  justify-self: stretch;
+  padding: 20px 0;
 }
 .top nav {
   display: flex;
@@ -216,10 +282,100 @@ async function remove(study: StudyRecord) {
   display: grid;
   justify-items: center;
   gap: 14px;
-  max-width: 1360px;
-  margin: 8px auto 40px;
-  padding: 0 24px;
+  margin-bottom: 40px;
+  padding: 0 max(24px, (100% - 1360px) / 2) 32px;
   text-align: center;
+  background-image:
+    linear-gradient(transparent calc(100% - 36px), var(--paper)),
+    radial-gradient(#cfd6dd 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    18px 18px;
+}
+.scene {
+  position: relative;
+  justify-self: stretch;
+  height: 440px;
+  opacity: 0;
+  transition: opacity 600ms ease-out;
+}
+.scene.ready {
+  opacity: 1;
+}
+.steps {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+}
+.caption {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  animation: caption 270ms ease-out;
+}
+@keyframes caption {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.dots {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.dot {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.dot::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: #b9c2cc;
+  transition:
+    width 200ms,
+    background-color 200ms;
+}
+.dot[aria-current]::before {
+  width: 22px;
+  background: var(--filament);
+}
+.arrow {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: 0 6px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+}
+.arrow:hover {
+  border-color: var(--muted);
+}
+.arrow svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.arrow .fill {
+  fill: currentColor;
+  stroke: none;
 }
 .brand {
   display: flex;
@@ -281,8 +437,12 @@ async function remove(study: StudyRecord) {
   display: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .drop {
+  .drop,
+  .scene {
     transition: none;
+  }
+  .caption {
+    animation: none;
   }
   .drop.over {
     transform: none;
@@ -426,15 +586,22 @@ label.btn:focus-within {
 }
 @media (max-width: 959.98px) {
   .top {
-    padding: 14px 16px;
+    padding: 14px 0;
   }
   .top nav a {
     display: none;
   }
   .hero {
     margin: 0 0 24px;
-    padding: 0 16px;
+    padding: 0 16px 20px;
     gap: 10px;
+  }
+  .scene {
+    height: 300px;
+  }
+  .caption {
+    font-size: 18px;
+    min-height: 2.6em;
   }
   .brand {
     font-size: 48px;

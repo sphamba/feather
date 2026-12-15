@@ -15,6 +15,7 @@ import impostorCommon from './shaders/impostor-common.glsl?raw'
 import pickImpostorFrag from './shaders/pick-impostor.frag.glsl?raw'
 import vertexFrag from './shaders/vertex.frag.glsl?raw'
 import vertexVert from './shaders/vertex.vert.glsl?raw'
+import { partToUsage } from '@/orientation'
 import { resultColorMap } from './result'
 import { ViewerRender } from './render'
 
@@ -76,6 +77,43 @@ export class Viewer extends ViewerRender {
     })
     this.observer.observe(this.canvas)
     this.listen()
+  }
+
+  /** Frames the part box, without the symbols, from the camera yaw and pitch in degrees. */
+  look(yaw: number, pitch: number, zoom = 1) {
+    const box = this.partBox
+    if (!box) return
+    const camera = this.camera
+    const before = [camera.yaw, camera.pitch, camera.dist, ...camera.target].join()
+    if (this.turn) this.turn.view = undefined
+    this.setClip()
+    camera.fit(...box, true)
+    camera.yaw = (yaw * Math.PI) / 180
+    camera.pitch = (pitch * Math.PI) / 180
+    camera.dist *= zoom
+    if ([camera.yaw, camera.pitch, camera.dist, ...camera.target].join() === before) return
+    this.symbolsStale = true
+    this.request()
+  }
+
+  /** The points, a flat array of part coordinates, on the canvas in CSS pixels. */
+  project(points: ArrayLike<number>) {
+    const { clientWidth: w, clientHeight: h } = this.canvas
+    return Array.from({ length: points.length / 3 }, (_, i) =>
+      this.camera.project(
+        partToUsage([points[3 * i]!, points[3 * i + 1]!, points[3 * i + 2]!], this.rotation),
+        w,
+        h,
+      ),
+    )
+  }
+
+  /** The camera yaw and pitch in degrees. */
+  angles() {
+    return [this.camera.yaw, this.camera.pitch].map((angle) => (angle * 180) / Math.PI) as [
+      number,
+      number,
+    ]
   }
 
   dispose() {

@@ -89,6 +89,7 @@ export abstract class ViewerDeformation extends ViewerScene {
   protected fieldMax = 1
   private resultMax = 1
   private deformation = 0
+  protected load = 1
   protected modeShape: ActiveMode | null = null
   protected modeStarted = 0
   protected reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -193,7 +194,7 @@ export abstract class ViewerDeformation extends ViewerScene {
   }
 
   protected displayDeformation() {
-    if (!this.modeShape) return this.deformation
+    if (!this.modeShape) return this.deformation * this.load
     if (!this.modeShape.animate || this.reducedMotion.matches) return 1
     const time = ((performance.now() - this.modeStarted) / 1600) * Math.PI * 2
     return Math.sin(time)
@@ -202,6 +203,14 @@ export abstract class ViewerDeformation extends ViewerScene {
   setDeformation(k: number) {
     if (this.deformation === k) return
     this.deformation = k
+    this.capStale = true
+    this.request()
+  }
+
+  /** Shows the result at the fraction `k` of the load: the deformation and the field values scale with `k`. */
+  setLoad(k: number) {
+    if (this.load === k) return
+    this.load = k
     this.capStale = true
     this.request()
   }

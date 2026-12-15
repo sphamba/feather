@@ -39,6 +39,8 @@ import AxesGizmo from './AxesGizmo.vue'
 import KindIcon from './KindIcon.vue'
 import PickDialog from './PickDialog.vue'
 
+/** With manualSymbols, the parent sets the supports and loads of the view. */
+const { manualSymbols = false } = defineProps<{ manualSymbols?: boolean }>()
 const p = useProjectStore()
 const over = ref(false)
 const canvas = useTemplateRef('canvas')
@@ -368,7 +370,7 @@ p.$onAction(({ name, after }) => {
 })
 
 function showSupportsAndLoads(v: Viewer | undefined, step: number, animate = false) {
-  const show = step === 2 || step === 3
+  const show = !manualSymbols && (step === 2 || step === 3)
   v?.setSupportsAndLoads(show ? p.supports : [], show ? p.loads : [], p.rotation, p.unit, animate)
 }
 
@@ -563,6 +565,8 @@ watch(
   (selection) => viewer?.setSelection(selection),
   { deep: true },
 )
+
+defineExpose({ viewer: () => viewer })
 
 function drop(e: DragEvent) {
   over.value = false

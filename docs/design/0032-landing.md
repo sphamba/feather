@@ -2,13 +2,13 @@
 
 Status: Done
 
-The start page is the first page of the app when no study is open. It shows the drop zone, the studies in the browser and the features of FEAther.
+The start page is the first page of the app when no study is open. It shows the hero with the animated example, the drop zone, the studies in the browser and the features of FEAther.
 
 The start page is made of these files:
 
-- `src/components/StartPage.vue`: header, hero, drop zone and studies panel. `StudyRow.vue` is one row of the panel.
-- `src/components/FeaturesSection.vue`: the features section, with the live example and the chart.
-- `src/components/LiveExample.vue`: the live example. It is a separate Vue app with its own project store and the app viewer (`ViewPort.vue`).
+- `src/components/StartPage.vue`: header, hero (with the step caption and the step controls), drop zone and studies panel. `StudyRow.vue` is one row of the panel.
+- `src/components/FeaturesSection.vue`: the features section, with the chart.
+- `src/components/LiveExample.vue`: the animated example of the hero. It is a separate Vue app with its own project store and the app viewer (`ViewPort.vue`).
 - `src/assets/landing/bracket-grey.svg`: the part in the drop zone.
 
 The layout changes for mobile at 960 px. Use only the app tokens and fonts in `src/styles.css`.
@@ -27,22 +27,35 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 ## 2. Header and hero
 
 - The header has two links: **Features** (to the features section of the page) and a GitHub link to `https://github.com/sphamba/feather`.
-- The hero has the logo, the name and the title "Finite Element Analysis in your browser, lightweight and free".
+- The hero has the full page width and the dotted paper. The last two rows of dots fade out at the bottom of the hero. The hero has no border.
+- From top to bottom, the hero shows the logo, the name, the title "Finite Element Analysis in your browser, lightweight and free", the animated example, the step caption and the step controls.
+- The drop zone (left) and the studies panel (right) are below the hero.
+
+## 2a. Animated example
+
+- The example shows the example study `assets/simple_bracket.fea` in the app viewer, with no color legend. If the study file has no results, the example runs the app solve first. The scene fades in when the example is ready.
+- The example plays these steps in a loop. The caption shows the step text, with no number:
+  1. "Test your part before you print it": the results, with the mesh lines and the initial shape. The load goes from 100 % to 0 % and back, two times.
+  2. "Import an STL file": the part grows with a small bounce and fades in, with the dimensions.
+  3. "Choose the material and the print settings": the Material step view. Chips with the material, the walls, the infill and the line width pop in. A dashed line links each chip to the part: the material to a part corner, the walls to an inner edge of the walls, the infill to a point in the infill, and the line width to a face that faces the camera.
+  4. "Set the supports and the loads": the camera turns to the support face, the face shows its highlight, then the support symbols and the label show. Then the same for the load.
+  5. "Simulate": a slice plane goes from the bottom to the top and shows the whole elements below it, with the wall and infill colors.
+  6. "Find the weak points and improve the print settings": the load goes from 0 % to 100 %. Then the slice plane comes in from the side and stops at the weak point, and the weak point label shows. The slice and the label stay for some seconds, then the plane goes out again.
+- The camera is continuous over all steps: it swings slowly about the start angle, and it turns smoothly to the faces of step 4. The zoom frames the part box only, so it does not change when symbols show. Only the change from step 1 to step 2 fades: step 1 fades out, then step 2 grows in.
+- The controls are the previous and next arrows, one dot for each step and a pause button. A click on a dot shows its step.
+- A mouse drag on the scene turns the camera. The animation stops during the drag and for 1 s after it. Touch does not turn the camera, so that the page scrolls.
+- The example stops while it is out of view. With the reduced motion setting, each step shows its last frame and the example does not go to the next step.
+- The example has its own project store and its own core worker. It does not create, save or change a study of the browser, and it does not change the open study. A file dropped on the scene opens as on the rest of the start page.
 
 ## 3. Features section
 
-- Six panes in the grid of the design: the scene, "From linear elasticity to buckling", "Made for 3D printed parts", "Refine until the result converges" (with the chart), "Light, and local to your computer", "Validated against analytical results" and "Open data formats".
-- The scene is a live example. It shows the example study `assets/simple_bracket.fea` in the app viewer: the von Mises stresses, the initial shape, the mesh lines and the legend. The scene shows the results sliced along Y, with the automatic deformation scale of the app. If the study file has no results, the example runs the app solve. While the example study loads, the scene shows a spinner.
-- **Refine simulation** runs the refinement and the solve of the app (`refine` of the project store). During the refinement and the solve, the scene shows a progress bar ("Meshing", then "Solving"), the refined mesh and the loads. Then it shows the new stresses, with the same slice and the automatic scale of the new result. The button is disabled while the example runs.
-- The live example has its own project store and its own core worker. It does not create, save or change a study of the browser, and it does not change the open study. A file dropped on the scene opens as on the rest of the start page.
-- The app loads the viewer, the WebAssembly module and the example study only when the scene comes near the view.
-- On desktop, the scene is as tall as the two panes on its right.
+- Six panes in a grid of two columns: "From linear elasticity to buckling", "Made for 3D printed parts", "Refine until the result converges" (with the chart), "Light, and local to your computer", "Validated against analytical results" and "Open data formats".
 - The dot of each feature pane has a color of the stress color map. The colors go from the minimum (first pane) to the last color with a contrast of 3:1 on the page background (last pane), in the reading order.
 
 ## 4. Start and footer
 
 - The start page shows at once, without the loading screen. The app does not wait for the studies in the browser. While it reads them, the studies panel shows "Loading studies…".
-- The start page does not load the viewer and the step panels. The app starts to load them when a file or a study starts to load, so that the workbench shows the part with no blank screen. When a study was open before the reload, the app shows the loading screen until the study, the viewer and the step panels are ready.
+- The start page loads the viewer and the example study for the animated example after it shows. It does not load the step panels. The app starts to load them when a file or a study starts to load, so that the workbench shows the part with no blank screen. When a study was open before the reload, the app shows the loading screen until the study, the viewer and the step panels are ready.
 - If the app cannot start, the loading screen shows the cause.
 - The page footer shows "FEAther 2026". When the current year is after 2026, it shows "FEAther 2026-<current year>".
 
@@ -69,4 +82,5 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 
 - [x] L1: sections 1 to 3 and 5. The studies panel shows the current study as its only row (open, download, delete).
 - [x] L2: section 6.
-- [x] LP: the live example (section 3), section 4 and the thumbnails (section 6).
+- [x] LP: the live example, section 4 and the thumbnails (section 6).
+- [x] LH: the animated example in the hero (sections 2 and 2a). The live example and its refinement leave the features section.
