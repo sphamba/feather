@@ -713,7 +713,8 @@ impl OffsetField {
                 })
                 .collect();
             // Face nodes near an infill edge pile up on it. Smoothing on the infill surface spreads
-            // the moved nodes out between their neighbours.
+            // the moved nodes out between their neighbours. A node moves again only next to a node
+            // that moved more than the tolerance.
             let moved: Vec<usize> = (0..heights.len())
                 .filter(|&node| {
                     matches!(surface.locks[node], Lock::Face(_))
@@ -723,28 +724,44 @@ impl OffsetField {
                         })
                 })
                 .collect();
+            let tolerance2 = (1e-4 * thickness).powi(2);
+            let mut active = vec![true; heights.len()];
             for _ in 0..32 {
-                for &node in &moved {
-                    let near: Vec<Point> = neighbours[node]
+                let mut next = vec![false; heights.len()];
+                for &node in moved.iter().filter(|&&node| active[node]) {
+                    let (sum, count) = neighbours[node]
                         .iter()
                         .filter_map(|&other| positions[other as usize])
-                        .collect();
-                    if near.is_empty() {
+                        .fold(([0.0; 3], 0), |(sum, count), p| {
+                            ([0, 1, 2].map(|axis| sum[axis] + p[axis]), count + 1)
+                        });
+                    if count == 0 {
                         continue;
                     }
-                    let mean = [0, 1, 2]
-                        .map(|axis| near.iter().map(|p| p[axis]).sum::<f64>() / near.len() as f64);
+                    let mean = sum.map(|value| value / count as f64);
                     // The node is on the infill, so the nearest point is not farther than it.
                     let previous = positions[node].expect("a moved node has a position");
                     let step = sub(mean, previous);
                     let bound2 = (1.0 + 1e-6) * dot(step, step) + (1e-9 * thickness).powi(2);
                     let (_, closest, triangle) = bvh.closest_below(mesh, mean, bound2);
-                    positions[node] = Some(if triangle == u32::MAX {
+                    let position = if triangle == u32::MAX {
                         bvh.closest(mesh, mean).1
                     } else {
                         closest
-                    });
+                    };
+                    let shift = sub(position, previous);
+                    if dot(shift, shift) > tolerance2 {
+                        next[node] = true;
+                        for &other in &neighbours[node] {
+                            next[other as usize] = true;
+                        }
+                    }
+                    positions[node] = Some(position);
                 }
+                if !next.contains(&true) {
+                    break;
+                }
+                active = next;
             }
             // `place_inner` merges the nodes of a small inner triangle, and a merged prism does not
             // match the prisms next to it. The nodes of a triangle that the snap makes small stay

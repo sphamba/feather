@@ -396,7 +396,7 @@ impl SizeField {
                     }
                     .min(limit[t]);
                     let gap = bvh
-                        .ray(mesh, q, normals[t])
+                        .ray_below(mesh, q, normals[t], s.max(h_min))
                         .filter(|&(_, hit)| {
                             dot(normals[hit as usize], normals[t]) < -0.9
                                 && !mesh.triangles[hit as usize].iter().any(|v| tri.contains(v))
