@@ -211,29 +211,371 @@ fn surface_directions(surface: &SurfaceMesh, neighbours: &[Vec<u32>]) -> Vec<Poi
 /// The infill solid and its tree.
 type Solid<'a> = Option<(&'a Geometry, &'a Bvh)>;
 
-/// True if the tet is in the walls. With an infill solid, that is a tet with a face on the part
-/// surface or with its centroid outside the solid. Without, a tet with its centroid nearer than
-/// `thickness` to the part surface.
-fn in_wall(
-    solid: Solid,
-    bvh: &Bvh,
-    geometry: &Geometry,
-    corners: [Point; 4],
-    thickness: f64,
-) -> bool {
+/// True if the centroid of the tet is nearer than `thickness` to the part surface.
+fn in_wall(bvh: &Bvh, geometry: &Geometry, corners: [Point; 4], thickness: f64) -> bool {
     let centroid = [0, 1, 2].map(|axis| corners.iter().map(|p| p[axis]).sum::<f64>() / 4.0);
-    match solid {
-        Some((solid, solid_bvh)) => {
-            let tolerance = 1e-6 * thickness;
-            corners
-                .iter()
-                .filter(|&&p| surface_distance(bvh, geometry, p, tolerance) <= tolerance)
-                .count()
-                >= 3
-                || solid_bvh.winding_number(&solid.mesh, centroid) < 0.5
+    surface_distance(bvh, geometry, centroid, thickness) < thickness
+}
+
+/// Cuts the core tets at the infill surface. The core is first refined where the surface passes
+/// between its nodes. Each cut point is on the surface and is shared by all tets on its edge, so
+/// the mesh stays conforming. The nodes before `layer_nodes` stay out of the infill, so the faces
+/// of the layer cells stay whole. Returns the tets and which are in the infill.
+fn cut_at_infill(
+    tets: Vec<[u32; 4]>,
+    nodes: &mut Vec<Point>,
+    locks: &mut Vec<Lock>,
+    layer_nodes: usize,
+    (infill, infill_bvh): (&Geometry, &Bvh),
+    thickness: f64,
+) -> (Vec<[u32; 4]>, Vec<bool>) {
+    let mesh = &infill.mesh;
+    let signed = |point: Point| {
+        let distance = infill_bvh.closest(mesh, point).0.sqrt();
+        match infill_bvh.winding_number(mesh, point) < 0.5 {
+            true => distance,
+            false => -distance,
         }
-        None => surface_distance(bvh, geometry, centroid, thickness) < thickness,
+    };
+    let mut level = par_map(nodes.len(), 256, |node| match signed(nodes[node]) {
+        level if level.abs() <= 1e-6 * thickness || (level < 0.0 && node < layer_nodes) => 0.0,
+        level => level,
+    });
+    let crossing = |nodes: &[Point], level: &[f64], a: u32, b: u32| {
+        let (p, q) = (nodes[a as usize], nodes[b as usize]);
+        let at = |t: f64| [0, 1, 2].map(|axis| p[axis] + t * (q[axis] - p[axis]));
+        let ((mut t0, mut l0), (mut t1, mut l1)) =
+            ((0.0, level[a as usize]), (1.0, level[b as usize]));
+        let mut t = l0 / (l0 - l1);
+        for _ in 0..30 {
+            let l = signed(at(t));
+            if l.abs() <= 1e-6 * thickness {
+                break;
+            }
+            if (l < 0.0) == (l0 < 0.0) {
+                (t0, l0, l1) = (t, l, l1 / 2.0);
+            } else {
+                (t1, l1, l0) = (t, l, l0 / 2.0);
+            }
+            t = t0 + l0 / (l0 - l1) * (t1 - t0);
+        }
+        t
+    };
+    let mut crossings = HashMap::new();
+    let tets = bisect_at_infill(tets, nodes, &mut level, &signed, thickness);
+    // A cut near a node makes a sliver, so that node goes on the surface.
+    let mut snap = vec![false; nodes.len()];
+    for tet in &tets {
+        for [a, b] in TET_EDGES.map(|[a, b]| [tet[a].min(tet[b]), tet[a].max(tet[b])]) {
+            if level[a as usize] * level[b as usize] < 0.0 {
+                let t = *crossings
+                    .entry([a, b])
+                    .or_insert_with(|| crossing(nodes, &level, a, b));
+                snap[a as usize] |= t < 0.15;
+                snap[b as usize] |= t > 0.85;
+            }
+        }
     }
+    let mut moved = HashMap::new();
+    for node in (0..nodes.len()).filter(|&node| snap[node]) {
+        level[node] = 0.0;
+        if node >= layer_nodes && matches!(locks.get(node), None | Some(Lock::Free)) {
+            moved.insert(node as u32, nodes[node]);
+            nodes[node] = infill_bvh.closest(mesh, nodes[node]).1;
+        }
+    }
+    // A move that inverts a tet goes back, so its node stays off the surface.
+    while !moved.is_empty() {
+        let inverted: Vec<u32> = tets
+            .iter()
+            .filter(|tet| volume(tet.map(|node| nodes[node as usize])) <= 0.0)
+            .flatten()
+            .copied()
+            .filter(|node| moved.contains_key(node))
+            .collect();
+        if inverted.is_empty() {
+            break;
+        }
+        for node in inverted {
+            if let Some(point) = moved.remove(&node) {
+                nodes[node as usize] = point;
+            }
+        }
+    }
+    let mut cuts = BTreeMap::new();
+    let mut cut = |nodes: &mut Vec<Point>, level: &[f64], a: u32, b: u32| {
+        let (a, b) = (a.min(b), a.max(b));
+        *cuts.entry([a, b]).or_insert_with(|| {
+            let t = crossings
+                .get(&[a, b])
+                .copied()
+                .unwrap_or_else(|| crossing(nodes, level, a, b));
+            let (p, q) = (nodes[a as usize], nodes[b as usize]);
+            nodes.push([0, 1, 2].map(|axis| p[axis] + t * (q[axis] - p[axis])));
+            nodes.len() as u32 - 1
+        })
+    };
+    let mut cells = Vec::with_capacity(tets.len());
+    let mut inside = Vec::with_capacity(tets.len());
+    let mut push = |mut tet: [u32; 4], infill: bool, nodes: &[Point]| {
+        if volume(tet.map(|node| nodes[node as usize])) < 0.0 {
+            tet.swap(1, 2);
+        }
+        cells.push(tet);
+        inside.push(infill);
+    };
+    // Shortcut: at most 3 centroid splits, and only when the sub-tets keep their shape. A layer
+    // that can also be refined next to the infill would resolve the rest.
+    let mut stack: Vec<_> = tets.into_iter().map(|tet| (tet, 0)).collect();
+    while let Some((tet, depth)) = stack.pop() {
+        let centroid =
+            [0, 1, 2].map(|axis| tet.iter().map(|&n| nodes[n as usize][axis]).sum::<f64>() / 4.0);
+        let linear = tet.iter().map(|&n| level[n as usize]).sum::<f64>() / 4.0;
+        let exact = signed(centroid);
+        let opposite = tet
+            .iter()
+            .map(|&n| level[n as usize])
+            .filter(|level| level * exact < 0.0)
+            .fold(0.0, |most: f64, level| most.max(level.abs()));
+        let shape = |corners: [Point; 4]| {
+            let longest = TET_EDGES
+                .iter()
+                .map(|&[a, b]| dot(sub(corners[a], corners[b]), sub(corners[a], corners[b])))
+                .fold(0.0, f64::max);
+            volume(corners) / longest.powf(1.5)
+        };
+        let fine = (0..4).all(|k| {
+            let mut corners = tet.map(|n| nodes[n as usize]);
+            corners[k] = centroid;
+            shape(corners) > 1e-2
+        });
+        if depth < 3 && fine && exact * linear < 0.0 && exact.abs() > 0.18 * opposite {
+            let center = nodes.len() as u32;
+            nodes.push(centroid);
+            level.resize(center as usize, 0.0);
+            level.push(exact);
+            for k in 0..4 {
+                let mut sub = tet;
+                sub[k] = center;
+                stack.push((sub, depth + 1));
+            }
+            continue;
+        }
+        let side = |sign: f64| -> Vec<u32> {
+            tet.into_iter()
+                .filter(|&node| level[node as usize] * sign > 0.0)
+                .collect()
+        };
+        let (inner, outer) = (side(-1.0), side(1.0));
+        if inner.is_empty() || outer.is_empty() {
+            let on_part = tet
+                .iter()
+                .filter(|&&node| {
+                    (node as usize) < layer_nodes / 2
+                        || matches!(
+                            locks.get(node as usize),
+                            Some(Lock::Face(_) | Lock::Edge(_) | Lock::Corner(_))
+                        )
+                })
+                .count();
+            let infill = on_part < 3 && (!inner.is_empty() || outer.is_empty() && exact < 0.0);
+            push(tet, infill, nodes);
+            continue;
+        }
+        let zero: Vec<u32> = tet
+            .into_iter()
+            .filter(|node| !inner.contains(node) && !outer.contains(node))
+            .collect();
+        for (one, other, infill) in [(&inner, &outer, true), (&outer, &inner, false)] {
+            match (one.as_slice(), other.as_slice(), zero.as_slice()) {
+                (&[m], &[p, q, r], _) => push(
+                    [
+                        m,
+                        cut(nodes, &level, m, p),
+                        cut(nodes, &level, m, q),
+                        cut(nodes, &level, m, r),
+                    ],
+                    infill,
+                    nodes,
+                ),
+                (&[m], &[p], &[y, z]) => push([y, z, m, cut(nodes, &level, m, p)], infill, nodes),
+                (&[m], &[p, q], &[z]) => push(
+                    [z, m, cut(nodes, &level, m, p), cut(nodes, &level, m, q)],
+                    infill,
+                    nodes,
+                ),
+                (&[m, n], &[p], &[z]) => {
+                    // The quad diagonal from its smallest node matches the next cell.
+                    let mut quad = [m, n, cut(nodes, &level, n, p), cut(nodes, &level, m, p)];
+                    let first = (0..4).min_by_key(|&k| quad[k]).expect("a quad has 4 nodes");
+                    quad.rotate_left(first);
+                    push([quad[0], quad[1], quad[2], z], infill, nodes);
+                    push([quad[0], quad[2], quad[3], z], infill, nodes);
+                }
+                (one, other, _) => {
+                    let prism = match (one, other) {
+                        (&[a, b], &[c, d]) => [
+                            a,
+                            cut(nodes, &level, a, c),
+                            cut(nodes, &level, a, d),
+                            b,
+                            cut(nodes, &level, b, c),
+                            cut(nodes, &level, b, d),
+                        ],
+                        (&[m, n, o], &[p]) => [
+                            m,
+                            n,
+                            o,
+                            cut(nodes, &level, m, p),
+                            cut(nodes, &level, n, p),
+                            cut(nodes, &level, o, p),
+                        ],
+                        _ => unreachable!("a cut tet has 4 nodes"),
+                    };
+                    for tet in split_prism(nodes, &prism) {
+                        push(tet, infill, nodes);
+                    }
+                }
+            }
+        }
+    }
+    locks.resize(nodes.len(), Lock::Free);
+    (cells, inside)
+}
+
+/// Bisects the inner core edges that do not cross the infill surface by their levels but have a
+/// quarter point or midpoint on its other side. The edges on the core boundary stay whole, so the
+/// core still fits the layer.
+fn bisect_at_infill(
+    mut tets: Vec<[u32; 4]>,
+    nodes: &mut Vec<Point>,
+    level: &mut Vec<f64>,
+    signed: &dyn Fn(Point) -> f64,
+    thickness: f64,
+) -> Vec<[u32; 4]> {
+    let mut faces = HashMap::new();
+    for tet in &tets {
+        for skip in 0..4 {
+            let mut face: Vec<u32> = (0..4).filter(|&k| k != skip).map(|k| tet[k]).collect();
+            face.sort_unstable();
+            *faces.entry(face).or_insert(0) += 1;
+        }
+    }
+    let boundary: BTreeSet<(u32, u32)> = faces
+        .into_iter()
+        .filter(|&(_, count)| count == 1)
+        .flat_map(|(face, _)| [(face[0], face[1]), (face[0], face[2]), (face[1], face[2])])
+        .collect();
+    // The flat tets stay whole, because later steps drop them.
+    let mut alive: Vec<bool> = tets
+        .iter()
+        .map(|tet| {
+            let corners = tet.map(|node| nodes[node as usize]);
+            let longest = TET_EDGES
+                .iter()
+                .map(|&[a, b]| dot(sub(corners[a], corners[b]), sub(corners[a], corners[b])))
+                .fold(0.0_f64, f64::max);
+            volume(corners) > 1e-12 * longest.powf(1.5)
+        })
+        .collect();
+    let flat: Vec<usize> = (0..tets.len()).filter(|&t| !alive[t]).collect();
+    let mut edge_tets: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+    let mut queue = std::collections::BinaryHeap::new();
+    let add = |index: usize,
+               tet: [u32; 4],
+               nodes: &[Point],
+               edge_tets: &mut HashMap<(u32, u32), Vec<usize>>,
+               queue: &mut std::collections::BinaryHeap<(u64, u32, u32)>| {
+        for [a, b] in TET_EDGES.map(|[a, b]| [tet[a].min(tet[b]), tet[a].max(tet[b])]) {
+            edge_tets.entry((a, b)).or_default().push(index);
+            let length = dot(
+                sub(nodes[a as usize], nodes[b as usize]),
+                sub(nodes[a as usize], nodes[b as usize]),
+            );
+            queue.push((length.sqrt().to_bits(), a, b));
+        }
+    };
+    for (index, &tet) in tets.iter().enumerate() {
+        add(index, tet, nodes, &mut edge_tets, &mut queue);
+    }
+    let mut generation = vec![0_u8; nodes.len()];
+    let edge_length = |nodes: &[Point], (a, b): (u32, u32)| {
+        let d = sub(nodes[a as usize], nodes[b as usize]);
+        dot(d, d).sqrt()
+    };
+    while let Some((length, a, b)) = queue.pop() {
+        let around = |edge: &(u32, u32), alive: &[bool]| -> Vec<usize> {
+            edge_tets[edge]
+                .iter()
+                .copied()
+                .filter(|&t| alive[t])
+                .collect()
+        };
+        if around(&(a, b), &alive).is_empty()
+            || boundary.contains(&(a, b))
+            || f64::from_bits(length) < 0.05 * thickness
+        {
+            continue;
+        }
+        let (p, q) = (nodes[a as usize], nodes[b as usize]);
+        let (la, lb) = (level[a as usize], level[b as usize]);
+        let wrong_side = |t: f64| {
+            let exact = signed([0, 1, 2].map(|axis| p[axis] + t * (q[axis] - p[axis])));
+            exact.abs() > 1e-2 * thickness && exact * (la + t * (lb - la)) < 0.0
+        };
+        if la * lb < 0.0 || ![0.25, 0.5, 0.75].into_iter().any(wrong_side) {
+            continue;
+        }
+        // The longest edge goes first, so the bisection ends and keeps the tet shapes. Next to a
+        // longest edge on the core boundary, the edge itself splits a few times.
+        let mut edge = (a, b);
+        let edge = loop {
+            let longest = around(&edge, &alive)
+                .into_iter()
+                .flat_map(|t| {
+                    TET_EDGES.map(|[i, j]| (tets[t][i].min(tets[t][j]), tets[t][i].max(tets[t][j])))
+                })
+                .max_by(|&x, &y| edge_length(nodes, x).total_cmp(&edge_length(nodes, y)))
+                .expect("an inner edge has tets");
+            if edge_length(nodes, longest) <= edge_length(nodes, edge) {
+                break Some(edge);
+            }
+            if boundary.contains(&longest) {
+                break None;
+            }
+            edge = longest;
+        };
+        let edge = match edge {
+            Some(edge) => edge,
+            None if generation[a as usize].max(generation[b as usize]) < 3 => (a, b),
+            None => continue,
+        };
+        if edge != (a, b) {
+            queue.push((length, a, b));
+        }
+        let (a, b) = edge;
+        let middle = midpoint(nodes[a as usize], nodes[b as usize]);
+        let center = nodes.len() as u32;
+        nodes.push(middle);
+        level.push(signed(middle));
+        generation.push(generation[a as usize].max(generation[b as usize]) + 1);
+        for index in around(&edge, &alive) {
+            alive[index] = false;
+            for end in [a, b] {
+                let tet = tets[index].map(|node| if node == end { center } else { node });
+                alive.push(true);
+                tets.push(tet);
+                add(tets.len() - 1, tet, nodes, &mut edge_tets, &mut queue);
+            }
+        }
+    }
+    for t in flat {
+        alive[t] = true;
+    }
+    tets.into_iter()
+        .zip(alive)
+        .filter_map(|(tet, alive)| alive.then_some(tet))
+        .collect()
 }
 
 #[derive(Clone)]
@@ -2095,7 +2437,7 @@ fn full_collapse(
         let corners = [0, 1, 2, 3].map(|i| quadratic.nodes[tet[i] as usize]);
         let raw = match solid {
             Some(_) => !linear.infill[index],
-            None => in_wall(None, bvh, geometry, corners, thickness),
+            None => in_wall(bvh, geometry, corners, thickness),
         };
         raw_tets.push(raw);
         let cell_volume = TET10_POINTS
@@ -2721,22 +3063,24 @@ fn refine_outer_core_tets(
 }
 
 /// Adds the tets of the prisms with two collapsed nodes, marks the wall tets and drops the flat
-/// tets. A tet on the outer surface is a wall tet. A negative tet is an error.
+/// tets. With an infill solid, `core_infill` marks the core tets in the infill. A negative tet is
+/// an error.
 fn classify_tets(
     input: LayerInput,
     mut linear_tets: Vec<[u32; 4]>,
+    core_infill: &[bool],
     linear_prisms: &[[u32; 6]],
     split: &[Vec<[u32; 4]>],
     nodes: &[Point],
 ) -> Result<(Vec<[u32; 4]>, Vec<bool>), FeatureError> {
-    let mut raw_tets = par_map(linear_tets.len(), 256, |index| {
-        in_wall(
-            input.solid,
+    let mut raw_tets = par_map(linear_tets.len(), 256, |index| match input.solid {
+        Some(_) => !core_infill[index],
+        None => in_wall(
             input.bvh,
             input.geometry,
             linear_tets[index].map(|node| nodes[node as usize]),
             input.thickness,
-        )
+        ),
     });
     for (prism, split) in linear_prisms.iter().zip(split) {
         if collapsed_count(prism) == 2 {
@@ -3301,8 +3645,20 @@ fn build_layer_attempt(
             "the layered mesh has a non-positive linear prism"
         );
     }
-    let linear_tets =
-        refine_outer_core_tets(input, linear_tets, outer_count, &mut nodes, &mut locks);
+    let (linear_tets, core_infill) = match solid {
+        Some(solid) => cut_at_infill(
+            linear_tets,
+            &mut nodes,
+            &mut locks,
+            2 * outer_count,
+            solid,
+            thickness,
+        ),
+        None => (
+            refine_outer_core_tets(input, linear_tets, outer_count, &mut nodes, &mut locks),
+            Vec::new(),
+        ),
+    };
     let linear_pyramids: Vec<[u32; 5]> = linear_prisms
         .iter()
         .filter(|prism| collapsed_count(prism) == 1)
@@ -3310,8 +3666,14 @@ fn build_layer_attempt(
             linear_pyramid(&nodes, prism).expect("the envelope check accepted an invalid pyramid")
         })
         .collect();
-    let (linear_tets, raw_tets) =
-        classify_tets(input, linear_tets, &linear_prisms, &split, &nodes)?;
+    let (linear_tets, raw_tets) = classify_tets(
+        input,
+        linear_tets,
+        &core_infill,
+        &linear_prisms,
+        &split,
+        &nodes,
+    )?;
     let cells = QuadraticCells::new(
         &linear_tets,
         &linear_prisms,

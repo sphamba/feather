@@ -452,8 +452,10 @@ fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) ->
             if bvh.closest(&s.mesh, center).0.sqrt() > longest {
                 let inside = bvh.winding_number(&s.mesh, center) > 0.5;
                 assert_eq!(
-                    *is_infill, inside,
-                    "cell at {center:?} has the wrong region"
+                    *is_infill,
+                    inside,
+                    "cell with {} nodes at {center:?} has the wrong region",
+                    corners.len()
                 );
             }
         }
@@ -829,8 +831,8 @@ fn thin_plate_asset() {
 }
 
 #[test]
-#[ignore = "the wall layer collapses on most of the wedge, so the tetrahedra there take the region \
-            of their centroid; meshing the uncovered infill surface is the upgrade path"]
+#[ignore = "the wall layer collapses on most of the wedge and the core cells on the layer cannot be \
+            split, so the cut misses 6 % of the infill; refining the layer there is the upgrade path"]
 fn wedge_asset() {
     asset(include_bytes!("../../../assets/wedge.stl"));
 }
