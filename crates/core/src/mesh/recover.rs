@@ -144,7 +144,7 @@ fn distance2(a: Point, b: Point) -> f64 {
     dot(sub(a, b), sub(a, b))
 }
 
-fn face_key(mut face: [u32; 3]) -> [u32; 3] {
+pub(crate) fn face_key(mut face: [u32; 3]) -> [u32; 3] {
     face.sort_unstable();
     face
 }

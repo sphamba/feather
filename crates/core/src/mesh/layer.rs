@@ -2481,7 +2481,7 @@ fn build_layer_retry(
     }
 }
 
-/// Meshes the part without a wall layer. With an infill solid, the tets conform to its surface.
+/// Meshes the part without a wall layer. With an infill solid, the tets are cut at its surface.
 fn full_collapse(
     geometry: &Geometry,
     bvh: &Bvh,
@@ -2491,12 +2491,32 @@ fn full_collapse(
     progress: &mut dyn FnMut(&str, u32),
     mut warnings: Vec<String>,
 ) -> Result<LayerMesh, FeatureError> {
-    let linear = match solid {
-        Some((infill, _)) => {
-            delaunay_mesher::mesh_with_infill(geometry, Some(infill), params, None, progress)?
-        }
-        None => super::mesh(geometry, params, None, progress)?,
-    };
+    let mut linear = super::mesh(geometry, params, None, progress)?;
+    if let Some(solid) = solid {
+        // The cut keeps the part faces whole.
+        let face_ids: HashMap<[u32; 3], u32> = boundary_triangles(&linear.tets)
+            .into_iter()
+            .map(recover::face_key)
+            .zip(linear.boundary_face_ids)
+            .collect();
+        let (tets, infill) = cut_at_infill(
+            std::mem::take(&mut linear.tets),
+            &mut linear.nodes,
+            &mut linear.locks,
+            0,
+            solid,
+            thickness,
+        );
+        (linear.tets, linear.infill) = tets
+            .into_iter()
+            .zip(infill)
+            .filter(|(tet, _)| !flat_or_inverted(tet.map(|node| linear.nodes[node as usize])))
+            .unzip();
+        linear.boundary_face_ids = boundary_triangles(&linear.tets)
+            .into_iter()
+            .map(|triangle| face_ids[&recover::face_key(triangle)])
+            .collect();
+    }
     let quadratic = super::tet10::tet10(&linear, geometry, bvh);
     let mut raw_tets = Vec::with_capacity(quadratic.tets.len());
     let mut wall_volume = 0.0;

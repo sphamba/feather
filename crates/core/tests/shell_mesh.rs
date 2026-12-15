@@ -658,6 +658,28 @@ fn thin_chamfer() {
     );
 }
 
+/// A chamfer narrower than the infill offset of its edges leaves a narrow infill face.
+#[test]
+fn chamfered_bar() {
+    check(
+        extrude(
+            &[
+                [0.5, 0.0],
+                [5.5, 0.0],
+                [6.0, 0.5],
+                [6.0, 5.5],
+                [5.5, 6.0],
+                [0.5, 6.0],
+                [0.0, 5.5],
+                [0.0, 0.5],
+            ],
+            20.0,
+        ),
+        None,
+        FLAT,
+    );
+}
+
 #[test]
 fn l_bracket() {
     let poly = [
