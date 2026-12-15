@@ -412,18 +412,18 @@ it('shows the mobile status chip in step 2 and opens the drawer at Checks', asyn
   expect(host.querySelector('.chip')).toBeNull()
 })
 
-it('shows the safety factor chip in mobile Results and opens the drawer', async () => {
-  const { host, handle } = mountApp(true, (project) => {
-    project.step = 4
-    project.result = { minSafetyFactor: 1.3, warnings: [], fields: {} } as never
-  })
-  const chip = host.querySelector<HTMLButtonElement>('.chip')!
-  expect(chip.classList).toContain('near')
-  expect(chip.textContent!.trim()).toBe('SF 1.3 · Near the limit')
-  chip.click()
-  await settle()
-  expect(handle.getAttribute('aria-expanded')).toBe('true')
-  expect(host.querySelector('.chip')).toBeNull()
+it('shows the save status in the sidebar on desktop, at the top right of the screen on mobile, and no safety factor chip', () => {
+  for (const mobile of [false, true]) {
+    const { host, drawer } = mountApp(mobile, (project) => {
+      Object.defineProperty(project, 'saveStatus', { configurable: true, value: 'saved' })
+      project.step = 4
+      project.result = { minSafetyFactor: 1.3, warnings: [], fields: {} } as never
+    })
+    const status = host.querySelectorAll('.save-status')
+    expect(status).toHaveLength(1)
+    expect(drawer.contains(status[0]!)).toBe(!mobile)
+    expect(host.querySelector('.chip')).toBeNull()
+  }
 })
 
 it('shows the start page when no study is open', () => {

@@ -4,7 +4,7 @@ The app has two screens: the start page (`StartPage.vue`) and the workbench (`Ap
 
 ## Start page
 
-The start page shows the drop zone, the studies in the browser and the features. A row opens its study. Each row has **Rename**, **Duplicate** and **Delete**. Offline, the page does not show "Try an example". Refer to [app](../../architecture/app.md#studies-in-the-browser).
+The start page shows the drop zone, the studies in the browser and the features. A row opens its study. The list footer shows "Saved in this browser only" and the approximate browser storage of the app of the browser quota (`navigator.storage.estimate`), for example "120 MB of 9.8 GB". The quota is the limit of the browser, not the free disk space. A change of the list updates the value. When the browser does not give the estimate, the footer does not show it. Each row has **Rename**, **Duplicate** and **Delete**. Offline, the page does not show "Try an example". Refer to [app](../../architecture/app.md#studies-in-the-browser).
 
 ## Desktop and mobile
 
@@ -15,6 +15,18 @@ One Vue tree gives the desktop sidebar and the mobile drawer. CSS changes the la
 | Step panel  | Sidebar on the left, full height | Bottom drawer. Closed, it shows a peek with the timeline and the actions. |
 | 3D view     | The remaining width, full height | Full screen. The camera fit uses the area above the closed peek.          |
 | Pick dialog | Next to the 3D view              | Bottom sheet. The drawer hides while the sheet is open.                   |
+
+## Save status
+
+`SaveStatus.vue` is at the top right of the sidebar. On mobile, it is at the top right of the screen, outside the drawer, and its details open below it. It shows the autosave state of the open study (`saveStatus` in the store).
+
+| State     | Icon             | Color |
+| --------- | ---------------- | ----- |
+| Saved     | Check            | Green |
+| Saving    | Turning arc      | Blue  |
+| Not saved | Warning triangle | Red   |
+
+**Saving** starts at a change and stays until the save is done. While a mesh, a solve or a check runs, it stays until the operation stops and the save is done. A hover, a focus or a tap shows the time of the last save, the size of the study file and the browser storage used of the quota (`navigator.storage.estimate`). When a save fails, it also shows the error, the time of the next try and a **Download .fea** button. The app tries the save again after 1 s, 2 s, 4 s and so on, with a maximum of 60 s between tries. A successful save sets the delay back to 1 s. A change saves 1 s after the change, and does not wait for the next try. A delete of a study tries the save again at once. While a mesh, a solve or a check runs, the app does not try. The save starts when the operation stops.
 
 ## Timeline
 
@@ -51,5 +63,5 @@ All confirmations and errors use the app dialog (`askConfirm`, `AppDialog.vue`),
 | Landmarks   | One `main`. `aside` for the steps, `nav` with `aria-label="Steps"` for the timeline, `section aria-label="3D view"` for the viewer.                                              |
 | Drawer      | The handle is a button with `aria-expanded`. Open on mobile outside picking, the drawer is a modal dialog and the rest is inert. Closed, its content is inert. Escape closes it. |
 | View labels | The support and load labels are buttons in the Supports and loads step and inert in the other steps.                                                                             |
-| Progress    | `role="progressbar"` with numeric values. Status text uses `role="status"`.                                                                                                      |
-| Motion      | Under `prefers-reduced-motion: reduce`, the drawer, step, progress, label and view animations stop. The state changes stay.                                                      |
+| Progress    | `role="progressbar"` with numeric values. Status text, also the save status, uses `role="status"`.                                                                               |
+| Motion      | Under `prefers-reduced-motion: reduce`, the drawer, step, progress, label, save status and view animations stop. The state changes stay.                                         |

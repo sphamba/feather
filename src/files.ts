@@ -39,6 +39,17 @@ export function download(name: string, data: BlobPart, type: string, extension: 
   setTimeout(() => URL.revokeObjectURL(link.href))
 }
 
+export function sizeText(bytes: number) {
+  const i = Math.min(3, Math.floor(Math.log10(Math.max(bytes, 1)) / 3))
+  return `${(bytes / 1000 ** i).toLocaleString('en', { maximumFractionDigits: 1 })} ${['B', 'KB', 'MB', 'GB'][i]}`
+}
+
+/** The browser storage of the app and the quota of the browser, approximate, or '' when the browser does not give them. */
+export async function storageUse() {
+  const estimate = await navigator.storage?.estimate?.().catch(() => undefined)
+  return estimate?.quota ? `${sizeText(estimate.usage ?? 0)} of ${sizeText(estimate.quota)}` : ''
+}
+
 export async function downloadStudy(p: Project) {
   const bytes = await p.exportStudy()
   if (bytes)

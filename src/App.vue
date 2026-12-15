@@ -17,8 +17,9 @@ const StepSection = defineAsyncComponent(async () => (await loadChunks())[1])
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { setOpenStudyId } from '@/storage'
-import { fmt, useProjectStore, verdictClass } from '@/stores/project'
+import { fmt, useProjectStore } from '@/stores/project'
 import AppDialog from './components/AppDialog.vue'
+import SaveStatus from './components/SaveStatus.vue'
 import StartPage from './components/StartPage.vue'
 import StepTimeline from './components/StepTimeline.vue'
 
@@ -37,9 +38,6 @@ const sheet = computed(() => mobile.value && p.pick !== null)
 const modal = computed(() => mobile.value && open.value && !picking.value && !sheet.value)
 const problems = computed(() => p.supportChecks.filter((check) => !check.ok).length)
 const chip = computed(() => mobile.value && p.step === 2 && !!p.part && !sheet.value && !open.value)
-const resultChip = computed(
-  () => mobile.value && p.step === 4 && !!p.result && !sheet.value && !open.value && !picking.value,
-)
 const drawer = useTemplateRef<HTMLElement>('drawer')
 const handle = useTemplateRef<HTMLButtonElement>('handle')
 
@@ -268,16 +266,7 @@ onBeforeUnmount(() => {
       </template>
       <template v-else>✓ Ready · {{ fmt(Math.hypot(...p.totalLoad)) }} N total</template>
     </button>
-    <button
-      v-if="resultChip"
-      type="button"
-      class="chip result"
-      :class="verdictClass(p.result!.minSafetyFactor)"
-      :aria-label="`Minimum safety factor ${fmt(p.result!.minSafetyFactor)}: ${p.verdict}. Open the results.`"
-      @click="setOpen(true)"
-    >
-      SF {{ fmt(p.result!.minSafetyFactor) }} · {{ p.verdict }}
-    </button>
+    <SaveStatus v-if="mobile" class="save" />
     <div v-if="modal" class="backdrop" aria-hidden="true" @click="setOpen(false)" />
     <aside
       v-show="!sheet"
@@ -291,6 +280,7 @@ onBeforeUnmount(() => {
       aria-label="Simulation steps"
       @keydown="onDrawerKeydown"
     >
+      <SaveStatus v-if="!mobile" class="save" />
       <div class="peek">
         <button
           ref="handle"
@@ -359,6 +349,7 @@ h1 {
   letter-spacing: -0.02em;
 }
 .drawer {
+  position: relative;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   grid-column: 1;
@@ -371,6 +362,12 @@ h1 {
 .drawer-content {
   display: grid;
   min-height: 0;
+}
+.save {
+  position: absolute;
+  z-index: 1;
+  top: 20px;
+  right: 16px;
 }
 .peek {
   display: none;
@@ -398,17 +395,6 @@ h1 {
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
-}
-.chip.result {
-  top: 11px;
-  bottom: auto;
-  left: auto;
-  right: 16px;
-  transform: none;
-}
-.chip.near {
-  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
-  color: #8a5f00;
 }
 .chip.fail {
   border-color: color-mix(in srgb, var(--fail) 45%, transparent);
@@ -466,6 +452,14 @@ h1 {
   .peek {
     display: block;
     height: 32px;
+  }
+  .save {
+    position: fixed;
+    z-index: 10;
+    top: 11px;
+    border-radius: 999px;
+    background: var(--panel);
+    box-shadow: 0 4px 12px rgb(24 33 43 / 12%);
   }
   .drawer-handle {
     display: grid;

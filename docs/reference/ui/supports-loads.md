@@ -40,4 +40,4 @@ The checks must all pass before the Solve step opens:
 - No load is on a fixed face.
 - Each item is valid. An entity cannot be in a fixed support and in a displacement, or in 2 displacements.
 
-On mobile, a status chip above the drawer peek shows the check state and opens the checks. In the Results step, the chip shows the minimum safety factor and the verdict, for example "SF 1.3 · Near the limit", and opens the drawer.
+On mobile, a status chip above the drawer peek shows the check state and opens the checks.

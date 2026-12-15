@@ -46,7 +46,7 @@ The app keeps many studies in IndexedDB (`src/storage.ts`), so a page reload doe
 - An import of a part, an example or a `.fea` file makes a new study.
 - The app saves the open study 1 s after the last change, and at once after an import, a mesh, a solve, a refine or a buckling check. It does not save while one of these operations runs.
 - Each save gets a WebP thumbnail from the viewer (`snapshot`).
-- If a save fails, the app keeps the last saved bytes and shows an error with a **Download .fea** button.
+- If a save fails, the app keeps the last saved bytes. The save status shows **Not saved**, the error and a **Download .fea** button. The app tries the save again after 1 s, 2 s, 4 s and so on, with a maximum of 60 s. Refer to [layout](../reference/ui/layout.md#save-status).
 - A study of the old single-record format opens as a new study, and the same transaction deletes the old record.
 - A study in the browser opens with `readStudy`, so the same version rules and migration steps apply as for a `.fea` file.
 

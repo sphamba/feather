@@ -94,6 +94,21 @@ it('shows the empty state with no saved study', () => {
   expect(host.querySelector('.study')).toBeNull()
   expect(host.querySelector('.empty')!.textContent).toContain('No studies yet')
   expect(host.querySelector('.studies footer')!.textContent).toContain('Saved in this browser only')
+  expect(host.querySelector('.studies footer')!.textContent).not.toContain(' of ')
+})
+
+it('shows the browser storage of the app and the quota in the footer', async () => {
+  Object.defineProperty(navigator, 'storage', {
+    configurable: true,
+    value: { estimate: async () => ({ usage: 120_000_000, quota: 9.8e9 }) },
+  })
+  const { host } = mount()
+  await vi.waitFor(() =>
+    expect(host.querySelector('.studies footer span')!.textContent).toBe(
+      'Saved in this browser only · 120 MB of 9.8 GB',
+    ),
+  )
+  Reflect.deleteProperty(navigator, 'storage')
 })
 
 const record = (id: string, name: string, date: number, safety: number | null): StudyRecord => ({

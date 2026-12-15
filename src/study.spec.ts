@@ -9,6 +9,7 @@ import type { SolutionData, StoredMesh, StoredPart } from './core'
 import type { StudyRecord } from './storage'
 import { useProjectStore } from './stores/project'
 import { unzipSync as unzip, zipSync as zip } from 'fflate'
+import SaveStatus from './components/SaveStatus.vue'
 import ViewPort from './components/ViewPort.vue'
 import { historyCurves } from './stores/history'
 import { dataArray } from './vtu'
@@ -1067,4 +1068,78 @@ it('saves 1 s after the last change, and not while a solve runs', async () => {
   const result = await open(await saved())
   expect(result.step).toBe(4)
   expect(result.result).not.toBeNull()
+}, 300_000)
+
+it('shows the save status, and retries a failed save after 1 s, 2 s, then 1 s after a success', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  URL.createObjectURL = () => 'blob:study'
+  URL.revokeObjectURL = () => {}
+  Object.defineProperty(navigator, 'storage', {
+    configurable: true,
+    value: { estimate: async () => ({ usage: 1_500_000, quota: 2e9 }) },
+  })
+  const store = useProjectStore()
+  expect(store.saveStatus).toBe('idle')
+  await store.restoreStudy()
+  await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
+  await saved()
+  await vi.waitUntil(() => store.saveStatus === 'saved')
+  expect(store.savedSize).toBe(db.files.get(store.studyId!)!.length)
+
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(SaveStatus).use(getActivePinia()!)
+  app.mount(host)
+  const button = host.querySelector('button')!
+  const info = document.getElementById(button.getAttribute('aria-describedby')!)!
+  expect(host.querySelector('[role="status"]')!.textContent!.trim()).toBe('Saved')
+
+  const full = new DOMException('The quota is full.', 'QuotaExceededError')
+  const calls = () => storage.saveStudy.mock.calls.length
+  /** Checks that the next try comes `seconds` after the failure, and waits for its result. */
+  async function retry(seconds: number, expected: 'failed' | 'saved') {
+    const before = calls()
+    await vi.advanceTimersByTimeAsync(seconds * 1000 - 1)
+    expect(calls()).toBe(before)
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.waitUntil(() => calls() > before)
+    await vi.waitUntil(
+      () => store.saveStatus === expected && (expected === 'saved' || store.retryAt > 0),
+      {
+        timeout: 60_000,
+      },
+    )
+  }
+
+  storage.saveStudy.mockRejectedValueOnce(full).mockRejectedValueOnce(full)
+  store.infill = 50
+  await nextTick()
+  expect([store.saveStatus, button.textContent!.trim()]).toEqual(['saving', 'Saving'])
+  await vi.advanceTimersByTimeAsync(1000)
+  await vi.waitUntil(() => store.saveStatus === 'failed', { timeout: 60_000 })
+  await nextTick()
+  expect([button.className, button.textContent!.trim()]).toEqual(['failed', 'Not saved'])
+
+  button.focus()
+  await vi.waitUntil(() => info.textContent!.includes('Browser storage'))
+  expect(info.textContent).toContain('The quota is full.')
+  expect(info.textContent).toContain('The next try is at')
+  expect(info.textContent).toContain('1.5 MB of 2 GB')
+  info.querySelector<HTMLButtonElement>('.download')!.click()
+  await vi.waitUntil(() => click.mock.calls.length)
+  expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('beam.fea')
+
+  await retry(1, 'failed')
+  await retry(2, 'saved')
+  expect((await open(db.files.get(store.studyId!)!)).infill).toBe(50)
+
+  storage.saveStudy.mockRejectedValueOnce(full)
+  store.walls = 4
+  await vi.advanceTimersByTimeAsync(1000)
+  await vi.waitUntil(() => error.mock.calls.length === 3, { timeout: 60_000 })
+  await retry(1, 'saved')
+  expect((await open(db.files.get(store.studyId!)!)).walls).toBe(4)
+  app.unmount()
+  host.remove()
 }, 300_000)

@@ -1,7 +1,5 @@
 import { computed, markRaw, ref, toRaw, watch, type ComputedRef, type Ref } from 'vue'
 import type { createCore } from '@/core'
-import { askConfirm } from '@/dialog'
-import { download } from '@/files'
 import { bounds, storedMesh } from '@/mesh'
 import {
   listStudies,
@@ -519,6 +517,7 @@ export function useStudies(core: ReturnType<typeof createCore>, deps: Deps) {
     await removeStudy(id)
     setStoredEdits(id, null)
     studies.value = studies.value.filter((record) => record.id !== id)
+    if (saveStatus.value === 'failed') void writeNow()
   }
 
   /** The bytes of a study file in the list, with the last changes of the open study. */
@@ -578,14 +577,22 @@ export function useStudies(core: ReturnType<typeof createCore>, deps: Deps) {
     }
     setStoredEdits(id, edits)
     await saveStudy(record, bytes, legacy)
+    savedAt.value = Date.now()
+    savedSize.value = bytes.length
     studies.value = [record, ...studies.value.filter((item) => item.id !== id)]
   }
 
   let autosaving = false
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let saveNow = false
-  let saveFailed = false
   let touched = false
+  const saveState = ref<'saving' | 'saved' | 'failed'>('saved')
+  const saveStatus = computed(() => (studyId.value && part.value ? saveState.value : 'idle'))
+  const saveError = ref('')
+  const savedAt = ref(0)
+  const savedSize = ref(0)
+  const retryAt = ref(0)
+  let failures = 0
   const busy = computed(
     () =>
       meshing.value ||
@@ -598,24 +605,20 @@ export function useStudies(core: ReturnType<typeof createCore>, deps: Deps) {
     clearTimeout(saveTimer)
     saveTimer = undefined
     saveNow = false
+    retryAt.value = 0
     if (busy.value || importing) return
     try {
       await save()
-      saveFailed = false
+      failures = 0
+      if (saveTimer === undefined) saveState.value = 'saved'
     } catch (e) {
-      if (saveFailed) return
-      saveFailed = true
       console.error('The study cannot be saved', e)
-      const name = part.value?.name ?? ''
-      void askConfirm({
-        title: 'The study is not saved',
-        text: 'The browser cannot save the study, for example because it has no more space. The browser keeps the last saved version. To keep the changes, download the .fea file.',
-        confirm: 'Download .fea',
-        cancel: 'Close',
-      }).then(async (answer) => {
-        const bytes = answer && (await exportStudy())
-        if (bytes) download(name, bytes as Uint8Array<ArrayBuffer>, 'application/zip', 'fea')
-      })
+      saveError.value = e instanceof Error ? e.message : String(e)
+      saveState.value = 'failed'
+      if (saveTimer !== undefined) return
+      const delay = Math.min(2 ** failures++, 60) * 1000
+      retryAt.value = Date.now() + delay
+      saveTimer = setTimeout(writeNow, delay)
     }
   }
   /** Saves the open study 1 s after the last change, or at once. */
@@ -623,6 +626,7 @@ export function useStudies(core: ReturnType<typeof createCore>, deps: Deps) {
     if (!autosaving || (saveNow && !now)) return
     touched = true
     saveNow = now
+    saveState.value = 'saving'
     clearTimeout(saveTimer)
     saveTimer = setTimeout(writeNow, now ? 0 : 1000)
   }
@@ -681,5 +685,10 @@ export function useStudies(core: ReturnType<typeof createCore>, deps: Deps) {
     renameStudy,
     setThumbnailCapture,
     restoreSolved,
+    saveStatus,
+    saveError,
+    savedAt,
+    savedSize,
+    retryAt,
   }
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { askConfirm } from '@/dialog'
-import { download, openBracket, pickFile, useOnline } from '@/files'
+import { download, openBracket, pickFile, storageUse, useOnline } from '@/files'
 import type { StudyRecord } from '@/storage'
 import { useProjectStore } from '@/stores/project'
 import logo from '@/assets/logo.svg'
@@ -11,6 +11,12 @@ import StudyRow from './StudyRow.vue'
 
 const emit = defineEmits<{ open: [] }>()
 const p = useProjectStore()
+const storage = ref('')
+watch(
+  () => p.studies,
+  async () => (storage.value = await storageUse()),
+  { immediate: true },
+)
 const online = useOnline()
 const over = ref(false)
 const opening = ref('')
@@ -157,7 +163,9 @@ async function remove(study: StudyRecord) {
           <p>Use the "Open .fea file" button below to load an existing study from your device.</p>
         </div>
         <footer>
-          <span>Saved in this browser only</span>
+          <span
+            >Saved in this browser only<template v-if="storage"> · {{ storage }}</template></span
+          >
           <label class="btn ghost small">
             Open .fea file
             <input type="file" accept=".fea" class="sr-only" @change="pickFile(p, $event)" />
