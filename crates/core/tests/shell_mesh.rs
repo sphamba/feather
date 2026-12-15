@@ -397,6 +397,20 @@ fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) ->
     let part_volume = solid_volume(&geometry.mesh);
     let size = part_volume.cbrt();
     let outer_bvh = Bvh::new(&geometry.mesh);
+    // On a curved part the surface nodes are on the smooth surface, off the flat facets.
+    let plain = curved.then(|| {
+        feather_core::mesh::mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap()
+    });
+    let off_part = 1e-6 * size
+        + plain.as_ref().map_or(0.0, |plain| {
+            2.0 * plain
+                .nodes
+                .iter()
+                .zip(&plain.locks)
+                .filter(|(_, lock)| !matches!(lock, Lock::Free | Lock::Inner))
+                .map(|(&p, _)| outer_bvh.closest(&geometry.mesh, p).0)
+                .fold(0.0, f64::max)
+        });
     let infill_bvh = solid.as_ref().map(|s| Bvh::new(&s.mesh));
     let (mut interface, mut off, mut off_max) = (0, 0, 0.0_f64);
     for (face, adjacent) in &faces {
@@ -407,7 +421,7 @@ fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) ->
         );
         let distance = |surface: &Mesh, bvh: &Bvh| {
             face.iter()
-                .map(|&v| bvh.closest(surface, mesh.nodes[v as usize]).0.sqrt())
+                .map(|&v| bvh.closest(surface, mesh.nodes[v as usize]).0)
                 .fold(0.0, f64::max)
         };
         if adjacent.len() == 1 {
@@ -416,7 +430,7 @@ fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) ->
                 "an infill tetrahedron is on the outer surface"
             );
             assert!(
-                distance(&geometry.mesh, &outer_bvh) < 1e-6 * size,
+                distance(&geometry.mesh, &outer_bvh) < off_part,
                 "boundary face {face:?} is off the part"
             );
         } else if cells[adjacent[0]].2 != cells[adjacent[1]].2 {
@@ -449,7 +463,7 @@ fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) ->
                 })
                 .fold(0.0, f64::max)
                 .sqrt();
-            if bvh.closest(&s.mesh, center).0.sqrt() > longest {
+            if bvh.closest(&s.mesh, center).0 > longest {
                 let inside = bvh.winding_number(&s.mesh, center) > 0.5;
                 assert_eq!(
                     *is_infill,
@@ -466,18 +480,14 @@ fn check_with(part: Mesh, inner: Option<Mesh>, curved: bool, params: &Params) ->
     let wall_error = (wall - part_volume + infill_volume) / part_volume;
     let infill_error = (core - infill_volume) / part_volume;
     let total_error = (wall + core - part_volume) / part_volume;
-    let allowed = if curved {
-        let plain =
-            feather_core::mesh::mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap();
+    let allowed = plain.map_or(1e-6, |plain| {
         let plain = plain
             .tets
             .iter()
             .map(|tet| volume(tet.map(|v| plain.nodes[v as usize])) / 6.0)
             .sum::<f64>();
         ((plain - part_volume) / part_volume).abs() + CHORD
-    } else {
-        1e-6
-    };
+    });
     assert!(
         total_error.abs() <= allowed,
         "part volume error {total_error:.2e}"
@@ -832,7 +842,7 @@ fn thin_plate_asset() {
 
 #[test]
 #[ignore = "the wall layer collapses on most of the wedge and the core cells on the layer cannot be \
-            split, so the cut misses 6 % of the infill; refining the layer there is the upgrade path"]
+            split, so the cut misses part of the infill; refining the layer there is the upgrade path"]
 fn wedge_asset() {
     asset(include_bytes!("../../../assets/wedge.stl"));
 }

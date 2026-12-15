@@ -174,7 +174,7 @@ fn wall_sizes(part: &Geometry, infill: &Geometry, wall: f64) -> Vec<(Point, f64)
                     let q = [0, 1, 2].map(|k| {
                         (1.0 - u - v) * points[0][k] + u * points[1][k] + v * points[2][k]
                     });
-                    samples.push((q, 1.5 * bvh.closest(&other.mesh, q).0.sqrt()));
+                    samples.push((q, 1.5 * bvh.closest(&other.mesh, q).0));
                 }
             }
         }

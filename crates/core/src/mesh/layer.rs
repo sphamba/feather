@@ -231,7 +231,7 @@ fn cut_at_infill(
 ) -> (Vec<[u32; 4]>, Vec<bool>) {
     let mesh = &infill.mesh;
     let signed = |point: Point| {
-        let distance = infill_bvh.closest(mesh, point).0.sqrt();
+        let distance = infill_bvh.closest(mesh, point).0;
         match infill_bvh.winding_number(mesh, point) < 0.5 {
             true => distance,
             false => -distance,
@@ -683,8 +683,7 @@ impl OffsetField {
             let mut positions: Vec<Option<Point>> = (0..heights.len())
                 .map(|node| {
                     let (distance, closest, _) = bvh.closest(mesh, inner(node));
-                    (heights[node] > 0.0 && distance < 0.25 * thickness * thickness)
-                        .then_some(closest)
+                    (heights[node] > 0.0 && distance < 0.5 * thickness).then_some(closest)
                 })
                 .collect();
             // Face nodes near an infill edge pile up on it. Smoothing on the infill surface spreads
