@@ -13,7 +13,7 @@ use crate::fem::supports::{Contact, Displacement, Supports, SurfacePoint};
 use crate::fem::{solve_linear_contact, solve_linear_contact_mixed_async};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Edge, Face, Geometry, RenderMesh, Vertex, edge_triangles, render_surface};
-use crate::mesh::layer::{LayerMesh, layered_mesh_with_infill};
+use crate::mesh::layer::{LayerMesh, layered_mesh};
 use crate::mesh::tet10::{Tet10Mesh, tet10};
 use crate::mesh::{self, Lock};
 use crate::stl::Mesh;
@@ -166,14 +166,34 @@ fn quadratic_mesh(
     MixedMesh::from_solid(tet10(linear, geometry, bvh), infill >= 1.0)
 }
 
+/// The infill made in the Material step, keyed by the bits of the wall thickness and the line width.
+type InfillCache = Option<([u64; 2], crate::geometry::infill::Infill)>;
+
+/// The infill of `geometry` for `thickness` and `line_width`, made once per key.
+fn cached_infill<'a>(
+    cache: &'a mut InfillCache,
+    geometry: &Geometry,
+    thickness: f64,
+    line_width: f64,
+) -> Result<&'a crate::geometry::infill::Infill, JsError> {
+    let key = [thickness.to_bits(), line_width.to_bits()];
+    if cache.as_ref().is_none_or(|(cached, _)| *cached != key) {
+        let infill = crate::geometry::infill::infill(geometry, thickness, line_width)
+            .map_err(|error| JsError::new(&error))?;
+        *cache = Some((key, infill));
+    }
+    Ok(&cache.as_ref().expect("the infill is cached").1)
+}
+
 /// The infill solid inside walls of `wall_thickness`, or `None` without walls, at 100 % infill
 /// or if the part is too thin for infill. The line width defaults to the wall thickness.
-fn infill_solid(
+fn infill_solid<'a>(
+    cache: &'a mut InfillCache,
     geometry: &Geometry,
     wall_thickness: f64,
     infill: f64,
     line_width: Option<f64>,
-) -> Result<Option<Geometry>, JsError> {
+) -> Result<Option<&'a Geometry>, JsError> {
     if wall_thickness == 0.0 || infill >= 1.0 {
         return Ok(None);
     }
@@ -181,11 +201,9 @@ fn infill_solid(
     if !(line_width > 0.0 && line_width.is_finite()) {
         return Err(JsError::new("The line width must be more than 0."));
     }
-    Ok(
-        crate::geometry::infill::infill(geometry, wall_thickness, line_width)
-            .map_err(|error| JsError::new(&error))?
-            .geometry,
-    )
+    Ok(cached_infill(cache, geometry, wall_thickness, line_width)?
+        .geometry
+        .as_ref())
 }
 
 /// Reads the "Contact" supports from `[kind, nA, A..., nB, B...]` blocks. The kind of side A is
@@ -1020,6 +1038,7 @@ pub struct Part {
     mesh_size: f64,
     /// `Supports::linear_tolerance` and `Supports::newton_tolerance` of the next solves.
     solve_tolerances: [Option<f64>; 2],
+    infill: InfillCache,
 }
 
 #[wasm_bindgen]
@@ -1637,6 +1656,7 @@ impl Part {
         self.epsilon_e = None;
         self.refine_backup = None;
         self.last_solve = None;
+        self.infill = None;
     }
 
     fn from_geometry(original: Geometry) -> Self {
@@ -1656,6 +1676,7 @@ impl Part {
             repairs: Vec::new(),
             mesh_size: 0.0,
             solve_tolerances: [None; 2],
+            infill: None,
         }
     }
 }
@@ -1927,11 +1948,17 @@ impl Part {
                 callback.call(&JsValue::UNDEFINED, stage, pass);
             }
         };
-        let solid = infill_solid(&self.geometry, wall_thickness, infill, line_width)?;
-        let (fe, passes) = if let Some(solid) = &solid {
-            let mesh = layered_mesh_with_infill(
+        let solid = infill_solid(
+            &mut self.infill,
+            &self.geometry,
+            wall_thickness,
+            infill,
+            line_width,
+        )?;
+        let (fe, passes) = if let Some(solid) = solid {
+            let mesh = layered_mesh(
                 &self.geometry,
-                Some(solid),
+                solid,
                 &params,
                 None,
                 wall_thickness,
@@ -2006,8 +2033,14 @@ impl Part {
                 callback.call(&JsValue::UNDEFINED, stage, pass);
             }
         };
-        let solid = infill_solid(&self.geometry, wall_thickness, infill, line_width)?;
-        let (refined, limited, passes) = if let Some(solid) = &solid {
+        let solid = infill_solid(
+            &mut self.infill,
+            &self.geometry,
+            wall_thickness,
+            infill,
+            line_width,
+        )?;
+        let (refined, limited, passes) = if let Some(solid) = solid {
             let (refined, limited) = refine_layer_mesh(
                 &self.geometry,
                 solid,
@@ -2536,16 +2569,17 @@ impl Part {
     /// Feature edges of the infill solid for the wall thickness and the line width, in part units:
     /// 6 values (2 end points) per segment. Empty if there is no infill.
     #[wasm_bindgen(js_name = infillEdges)]
-    pub fn infill_edges(&self, thickness: f64, line_width: f64) -> Result<Vec<f32>, JsError> {
+    pub fn infill_edges(&mut self, thickness: f64, line_width: f64) -> Result<Vec<f32>, JsError> {
         if !(thickness > 0.0 && thickness.is_finite() && line_width > 0.0 && line_width.is_finite())
         {
             return Err(JsError::new(
                 "The wall thickness and the line width must be more than 0.",
             ));
         }
-        let solid = crate::geometry::infill::infill(&self.geometry, thickness, line_width)
-            .map_err(|error| JsError::new(&error))?;
-        Ok(solid.edge_positions())
+        Ok(
+            cached_infill(&mut self.infill, &self.geometry, thickness, line_width)?
+                .edge_positions(),
+        )
     }
 
     #[wasm_bindgen(getter, js_name = edgeIds)]
@@ -2616,7 +2650,6 @@ mod tests {
             nodes,
             locks: vec![Lock::Free; node_count],
             boundary_face_ids: vec![0; mesh::boundary_triangles(&tets).len()],
-            infill: Vec::new(),
             tets,
             warnings: vec!["test warning".into()],
             passes: 3,
@@ -2688,6 +2721,7 @@ mod tests {
             repairs: Vec::new(),
             mesh_size: 0.0,
             solve_tolerances: [None; 2],
+            infill: None,
         };
 
         assert_eq!(part.vertex_positions(), vec![4.0, 5.0, 6.0, 1.0, 2.0, 3.0]);
@@ -2804,6 +2838,7 @@ mod tests {
                 repairs: Vec::new(),
                 mesh_size: 0.0,
                 solve_tolerances: [None; 2],
+                infill: None,
             };
             let solution = part
                 .solve(

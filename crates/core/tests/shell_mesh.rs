@@ -8,7 +8,7 @@ use feather_core::fem::quadrature::{PENTA15_POINTS, PYRA13_POINTS, TET10_POINTS}
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::infill::infill;
-use feather_core::mesh::layer::{LayerMesh, layered_mesh_with_infill};
+use feather_core::mesh::layer::{LayerMesh, layered_mesh};
 use feather_core::mesh::{Constraints, Lock, Params, Zone, volume};
 use feather_core::stl::Mesh;
 use robust::{Coord, orient2d};
@@ -340,19 +340,15 @@ fn check_with(
 ) -> LayerMesh {
     let geometry = Geometry::from_mesh(part);
     let solid = match inner {
-        Some(mesh) => Some(Geometry::from_mesh(mesh)),
-        None => infill(&geometry, thickness, W).unwrap().geometry,
+        Some(mesh) => Geometry::from_mesh(mesh),
+        None => infill(&geometry, thickness, W)
+            .unwrap()
+            .geometry
+            .expect("the part has infill"),
     };
     let start = std::time::Instant::now();
-    let mesh = layered_mesh_with_infill(
-        &geometry,
-        solid.as_ref(),
-        params,
-        None,
-        thickness,
-        &mut |_, _| {},
-    )
-    .unwrap_or_else(|error| panic!("{error}"));
+    let mesh = layered_mesh(&geometry, &solid, params, None, thickness, &mut |_, _| {})
+        .unwrap_or_else(|error| panic!("{error}"));
     let elapsed = start.elapsed();
 
     // Linear cells as (corners, faces, infill).
@@ -424,7 +420,7 @@ fn check_with(
                 .map(|(&p, _)| outer_bvh.closest(&geometry.mesh, p).0)
                 .fold(0.0, f64::max)
         });
-    let infill_bvh = solid.as_ref().map(|s| Bvh::new(&s.mesh));
+    let infill_bvh = Bvh::new(&solid.mesh);
     let (mut interface, mut off, mut off_max) = (0, 0, 0.0_f64);
     for (face, adjacent) in &faces {
         assert!(
@@ -447,7 +443,7 @@ fn check_with(
                 "boundary face {face:?} is off the part"
             );
         } else if cells[adjacent[0]].2 != cells[adjacent[1]].2 {
-            let d = distance(&solid.as_ref().unwrap().mesh, infill_bvh.as_ref().unwrap());
+            let d = distance(&solid.mesh, &infill_bvh);
             interface += 1;
             if d > 1e-6 * size {
                 off += 1;
@@ -463,32 +459,30 @@ fn check_with(
     }));
 
     // A cell clearly on one side of the infill surface has the region of that side.
-    if let (Some(s), Some(bvh)) = (&solid, &infill_bvh) {
-        for (corners, _, is_infill) in &cells {
-            let p: Vec<P> = corners.iter().map(|&v| mesh.nodes[v as usize]).collect();
-            let n = p.len() as f64;
-            let center = [0, 1, 2].map(|k| p.iter().map(|q| q[k]).sum::<f64>() / n);
-            let longest = p
-                .iter()
-                .flat_map(|a| {
-                    p.iter()
-                        .map(move |b| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>())
-                })
-                .fold(0.0, f64::max)
-                .sqrt();
-            if bvh.closest(&s.mesh, center).0 > longest {
-                let inside = bvh.winding_number(&s.mesh, center) > 0.5;
-                assert_eq!(
-                    *is_infill,
-                    inside,
-                    "cell with {} nodes at {center:?} has the wrong region",
-                    corners.len()
-                );
-            }
+    for (corners, _, is_infill) in &cells {
+        let p: Vec<P> = corners.iter().map(|&v| mesh.nodes[v as usize]).collect();
+        let n = p.len() as f64;
+        let center = [0, 1, 2].map(|k| p.iter().map(|q| q[k]).sum::<f64>() / n);
+        let longest = p
+            .iter()
+            .flat_map(|a| {
+                p.iter()
+                    .map(move |b| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>())
+            })
+            .fold(0.0, f64::max)
+            .sqrt();
+        if infill_bvh.closest(&solid.mesh, center).0 > longest {
+            let inside = infill_bvh.winding_number(&solid.mesh, center) > 0.5;
+            assert_eq!(
+                *is_infill,
+                inside,
+                "cell with {} nodes at {center:?} has the wrong region",
+                corners.len()
+            );
         }
     }
 
-    let infill_volume = solid.as_ref().map_or(0.0, |s| solid_volume(&s.mesh));
+    let infill_volume = solid_volume(&solid.mesh);
     let (wall, core) = (mesh.wall_volume, mesh.core_volume);
     let wall_error = (wall - part_volume + infill_volume) / part_volume;
     let infill_error = (core - infill_volume) / part_volume;
@@ -787,7 +781,6 @@ fn large_flat_thin_wall() {
 fn empty_infill() {
     let geometry = Geometry::from_mesh(block([20.0, 20.0, 1.5 * T]));
     assert!(infill(&geometry, T, W).unwrap().geometry.is_none());
-    check(block([20.0, 20.0, 1.5 * T]), None, FLAT);
 }
 
 #[test]
@@ -872,7 +865,9 @@ fn teardrop_asset() {
 
 #[test]
 fn thin_plate_asset() {
-    asset(include_bytes!("../../../assets/thin_plate.stl"));
+    let part = feather_core::stl::parse(include_bytes!("../../../assets/thin_plate.stl")).unwrap();
+    let geometry = Geometry::from_mesh(part);
+    assert!(infill(&geometry, T, W).unwrap().geometry.is_none());
 }
 
 #[test]

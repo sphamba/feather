@@ -5,7 +5,7 @@ use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
 use crate::fem::shape::tet10_values;
 use crate::geometry::Geometry;
 use crate::mesh::features::FeatureError;
-use crate::mesh::layer::{LayerMesh, layered_mesh_with_infill};
+use crate::mesh::layer::{LayerMesh, layered_mesh};
 use crate::mesh::tet10::Tet10Mesh;
 use crate::mesh::{Params, Point, TetMesh, mesh};
 
@@ -348,9 +348,7 @@ pub fn refine_layer_mesh(
         h_e,
         epsilon_e,
         params,
-        |results, progress| {
-            layered_mesh_with_infill(geometry, Some(infill), params, results, thickness, progress)
-        },
+        |results, progress| layered_mesh(geometry, infill, params, results, thickness, progress),
         |mesh| mesh.nodes.len(),
         progress,
     )

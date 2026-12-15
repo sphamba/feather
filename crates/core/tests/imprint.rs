@@ -1,6 +1,7 @@
 use feather_core::geometry::Geometry;
 use feather_core::mesh::imprint::imprint;
-use feather_core::mesh::layer::layered_mesh;
+mod common;
+use common::layered_mesh;
 use feather_core::mesh::{
     Constraints, Lock, Params, Point, TetMesh, Zone, boundary_triangles, mesh, quality,
 };
@@ -272,7 +273,7 @@ fn beam_zone_cuts_only_its_face() {
 
 /// Zones on the flange top at the beam middle, on the web line and next to it, mesh with and
 /// without walls.
-#[cfg_attr(debug_assertions, ignore = "run with --release")]
+#[ignore = "slow: more than 1 minute in release"]
 #[test]
 fn beam_middle_zones_mesh() {
     let geometry = beam();

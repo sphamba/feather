@@ -2,7 +2,8 @@ use std::time::{Duration, Instant};
 
 use feather_core::geometry::Geometry;
 use feather_core::mesh::Params;
-use feather_core::mesh::layer::layered_mesh;
+mod common;
+use common::layered_mesh;
 use feather_core::stl::{Mesh, parse};
 
 fn cube() -> Geometry {

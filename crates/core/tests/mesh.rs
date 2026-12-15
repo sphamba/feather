@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "threads")]
+mod common;
+
+#[cfg(feature = "threads")]
+use common::layered_mesh;
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
-#[cfg(feature = "threads")]
-use feather_core::mesh::layer::layered_mesh;
 use feather_core::mesh::quality::{self, report};
 use feather_core::mesh::size::SizeField;
 use feather_core::mesh::{
@@ -771,7 +774,6 @@ fn release_mesh_stage_benchmark() {
             &mut refined,
             &geometry,
             None,
-            u32::MAX,
             params.max_refine_points,
         );
         stages.push((
@@ -793,7 +795,6 @@ fn release_mesh_stage_benchmark() {
                 &mut refined,
                 &geometry,
                 None,
-                u32::MAX,
                 params.max_refine_points,
             );
             stages.push((
@@ -865,7 +866,6 @@ fn release_mesh_stage_benchmark() {
             locks: refined.locks,
             tets: refined.tets,
             boundary_face_ids,
-            infill: Vec::new(),
             warnings,
             passes: 1,
             conflict_counts,

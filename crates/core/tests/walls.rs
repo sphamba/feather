@@ -13,7 +13,9 @@ use feather_core::fem::supports::Supports;
 use feather_core::fem::{buckling, solve_linear, solve_linear_contact_mixed, solve_linear_mixed};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
-use feather_core::mesh::layer::{LayerMesh, layered_mesh};
+mod common;
+use common::layered_mesh;
+use feather_core::mesh::layer::LayerMesh;
 use feather_core::mesh::{Lock, Params, Point, TetMesh, boundary_triangles, mesh};
 use feather_core::stl::{Mesh as StlMesh, parse};
 
@@ -97,7 +99,6 @@ fn linear_box(dimensions: [f64; 3], counts: [usize; 3]) -> TetMesh {
         nodes,
         tets,
         boundary_face_ids: face_ids,
-        infill: Vec::new(),
         warnings: vec![],
         passes: 1,
         conflict_counts: BTreeMap::new(),

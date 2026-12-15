@@ -152,8 +152,6 @@ pub struct TetMesh {
     pub tets: Vec<[u32; 4]>,
     /// STL face ids, aligned with `boundary_triangles(&tets)`.
     pub boundary_face_ids: Vec<u32>,
-    /// Per tetrahedron: true in the infill solid. Empty without infill.
-    pub infill: Vec<bool>,
     pub warnings: Vec<String>,
     pub passes: u32,
     pub conflict_counts: BTreeMap<String, usize>,
