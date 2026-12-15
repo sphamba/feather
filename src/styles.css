@@ -180,6 +180,9 @@ input[type='range'] {
   flex: 1;
   min-width: 120px;
 }
+.row > .help:has(~ input[type='range']) {
+  flex: none;
+}
 input[type='number'] {
   width: 7ch;
   border: 1px solid var(--line);
@@ -191,9 +194,21 @@ output,
   font-variant-numeric: tabular-nums;
 }
 output {
-  flex: 0 0 10ch;
+  position: relative;
+  width: calc(var(--w) + 6px);
+  margin-left: calc(var(--x, 0px) - 6px);
+  padding-left: 6px;
+  background: linear-gradient(to right, transparent, var(--panel) 6px);
   font-weight: 700;
   text-align: right;
+  white-space: nowrap;
+  transition:
+    width 120ms,
+    margin-left 120ms;
+}
+output[data-drag] {
+  pointer-events: none;
+  transition: none;
 }
 select {
   border: 1px solid var(--line);
@@ -237,6 +252,9 @@ select {
 @media (prefers-reduced-motion: reduce) {
   .spinner {
     animation: none;
+  }
+  output {
+    transition: none;
   }
 }
 .busy {

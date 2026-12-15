@@ -212,10 +212,6 @@ b {
 .body > :deep(.fold) {
   padding-top: 0;
 }
-.body :deep(output) {
-  flex-basis: 8ch;
-  white-space: nowrap;
-}
 .body :deep(.row > .help) {
   white-space: nowrap;
 }

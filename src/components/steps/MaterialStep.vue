@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { vSliderValue } from '@/slider-value'
 import LineChart from '@/components/LineChart.vue'
 import TurnControls from '@/components/TurnControls.vue'
 import { materialCurves } from '@/material-chart'
@@ -315,7 +316,7 @@ watch(
           text="The fill inside the walls, in percent. Less infill makes the part lighter and weaker."
       /></span>
       <input id="infill" v-model.number="p.infill" type="range" min="5" max="100" step="5" />
-      <output for="infill">{{ p.infill }} %</output>
+      <output v-slider-value for="infill">{{ p.infill }} %</output>
     </div>
     <p v-if="compliant !== '1'" class="help">
       Infill is more compliant than solid walls <b>{{ compliant }}x</b>

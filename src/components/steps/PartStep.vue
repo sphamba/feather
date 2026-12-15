@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { vSliderValue } from '@/slider-value'
 import { openBracket, pickFile, useOnline } from '@/files'
-import { fmt, plural, UNITS, useProjectStore, type Unit } from '@/stores/project'
+import { fmt, fmt1, plural, UNITS, useProjectStore, type Unit } from '@/stores/project'
 import SegmentedControl from '../SegmentedControl.vue'
 import SubStep from '../SubStep.vue'
 import TurnControls from '../TurnControls.vue'
@@ -89,8 +90,8 @@ const orientation = computed(() =>
             max="1"
             step="0.01"
           />
-          <output for="simplify-size"
-            >{{ fmt(p.smallFacesT ** 2 * Math.hypot(...p.part.size) * UNITS[p.unit]) }} mm</output
+          <output v-slider-value for="simplify-size"
+            >{{ fmt1(p.smallFacesT ** 2 * Math.hypot(...p.part.size) * UNITS[p.unit]) }} mm</output
           >
           <button
             class="btn small"

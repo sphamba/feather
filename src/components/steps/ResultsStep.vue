@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
+import { vSliderValue } from '@/slider-value'
 import { download, downloadStudy } from '@/files'
 import { vFold } from '@/storage'
 import {
   faceName,
   fmt,
+  fmt1,
   LOAD_KINDS,
   plural,
   printCandidates,
@@ -337,7 +339,7 @@ async function applyOption(option: PrintOption) {
           max="5"
           step="1"
         />
-        <output for="weak-points">{{ p.weakPointCount }}</output>
+        <output v-slider-value for="weak-points">{{ p.weakPointCount }}</output>
       </div>
       <p v-if="buckling" class="buckling-result" :class="bucklingClass" role="status">
         <template v-if="bucklingFactor !== null">
@@ -469,7 +471,7 @@ async function applyOption(option: PrintOption) {
           :max="stepCount(history) - 1"
           step="any"
         />
-        <output for="time">{{ timeText }}</output>
+        <output v-slider-value for="time">{{ timeText }}</output>
       </div>
     </SubStep>
     <SubStep sub="display" title="Display" :summary="displaySummary" open>
@@ -502,7 +504,7 @@ async function applyOption(option: PrintOption) {
       <div v-if="p.bands" class="row">
         <label class="help" for="bands">Number of bands</label>
         <input id="bands" v-model.number="p.bands" type="range" min="2" max="20" step="1" />
-        <output for="bands">{{ p.bands }}</output>
+        <output v-slider-value for="bands">{{ p.bands }}</output>
       </div>
       <div v-if="!modeShown" class="row">
         <span class="help"
@@ -511,7 +513,7 @@ async function applyOption(option: PrintOption) {
             text="Multiplies the shown shape change to make it visible. It does not change the result."
         /></span>
         <input id="scale" v-model.number="p.scale" type="range" min="1" max="20" />
-        <output for="scale">{{ p.scale }}×</output>
+        <output v-slider-value for="scale">{{ p.scale }}×</output>
       </div>
       <label class="toggle">
         <input v-model="p.showInitialShape" type="checkbox" /> Show initial shape
@@ -537,7 +539,9 @@ async function applyOption(option: PrintOption) {
             :max="p.sliceRange[1]"
             step="any"
           />
-          <output for="slice-offset">{{ fmt(p.slice.offset * UNITS[p.unit]) }} mm</output>
+          <output v-slider-value for="slice-offset"
+            >{{ fmt1(p.slice.offset * UNITS[p.unit]) }} mm</output
+          >
         </div>
         <button class="btn ghost small" type="button" @click="p.slice.flip = !p.slice.flip">
           Swap side

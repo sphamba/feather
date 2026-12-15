@@ -8,6 +8,7 @@ export const group = (text: string) =>
     )
 export const fmt = (n: number) =>
   group(n.toLocaleString('en', { maximumFractionDigits: 1, useGrouping: false }))
+export const fmt1 = (n: number) => group(n.toFixed(1))
 const PLURALS: Record<string, string> = {
   vertex: 'vertices',
   tetrahedron: 'tetrahedra',

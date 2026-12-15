@@ -4,7 +4,8 @@ import { coreCount, setCores } from '@/core'
 import { detectCores } from '@/cores'
 import { gpuText } from '@/gpu'
 import { vFold } from '@/storage'
-import { fmt, plural, UNITS, useProjectStore } from '@/stores/project'
+import { vSliderValue } from '@/slider-value'
+import { fmt, fmt1, plural, UNITS, useProjectStore } from '@/stores/project'
 import InfoTip from '../InfoTip.vue'
 import SubStep from '../SubStep.vue'
 import SegmentedControl from '../SegmentedControl.vue'
@@ -285,7 +286,9 @@ const computeSummary = computed(() =>
             :max="p.sliceRange[1]"
             step="any"
           />
-          <output for="solve-slice-offset">{{ fmt(p.slice.offset * UNITS[p.unit]) }} mm</output>
+          <output v-slider-value for="solve-slice-offset"
+            >{{ fmt1(p.slice.offset * UNITS[p.unit]) }} mm</output
+          >
         </div>
         <button class="btn ghost small" type="button" @click="p.slice.flip = !p.slice.flip">
           Swap side
