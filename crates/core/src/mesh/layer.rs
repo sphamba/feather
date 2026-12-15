@@ -499,6 +499,7 @@ fn bisect_at_infill(
         add(index, tet, nodes, &mut edge_tets, &mut queue);
     }
     let mut generation = vec![0_u8; nodes.len()];
+    let mut checked = HashMap::new();
     let edge_length = |nodes: &[Point], (a, b): (u32, u32)| {
         let d = sub(nodes[a as usize], nodes[b as usize]);
         dot(d, d).sqrt()
@@ -523,7 +524,13 @@ fn bisect_at_infill(
             let exact = signed([0, 1, 2].map(|axis| p[axis] + t * (q[axis] - p[axis])));
             exact.abs() > 1e-2 * thickness && exact * (la + t * (lb - la)) < 0.0
         };
-        if la * lb < 0.0 || ![0.25, 0.5, 0.75].into_iter().any(wrong_side) {
+        // The distance changes at most as fast as the position, so such an edge stays on its side.
+        if la * lb < 0.0
+            || la.abs() + lb.abs() >= f64::from_bits(length)
+            || !*checked
+                .entry((a, b))
+                .or_insert_with(|| [0.25, 0.5, 0.75].into_iter().any(wrong_side))
+        {
             continue;
         }
         // The longest edge goes first, so the bisection ends and keeps the tet shapes. Next to a
