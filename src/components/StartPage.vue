@@ -588,9 +588,6 @@ label.btn:focus-within {
   .top {
     padding: 14px 0;
   }
-  .top nav a {
-    display: none;
-  }
   .hero {
     margin: 0 0 24px;
     padding: 0 16px 20px;
