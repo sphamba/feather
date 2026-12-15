@@ -17,6 +17,7 @@ const axes = [
 ] as const
 const colorBy = [
   ['type', 'Element type'],
+  ['print', 'Print type'],
   ['aspect', 'Aspect ratio'],
 ] as const
 const isolated = globalThis.crossOriginIsolated === true

@@ -33,7 +33,7 @@ export interface SliceSettings {
   axis: 'x' | 'y' | 'z'
   offset: number
   flip: boolean
-  colorBy?: 'type' | 'aspect'
+  colorBy?: 'type' | 'print' | 'aspect'
   whole?: boolean
 }
 

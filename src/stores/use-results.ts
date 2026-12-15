@@ -18,7 +18,7 @@ import type { usePart } from './use-part'
 import type { usePrint } from './use-print'
 
 export type SliceAxis = 'x' | 'y' | 'z'
-export type SliceColor = 'type' | 'aspect'
+export type SliceColor = 'type' | 'print' | 'aspect'
 
 export interface StudyEntry {
   elements: number

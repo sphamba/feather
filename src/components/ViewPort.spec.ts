@@ -1002,7 +1002,7 @@ it('deletes all the faces selected in the Part step in one deletion from the pan
 
 const legend = () => document.querySelector('.legend')
 
-it('shows the element types of the Solve slice with their counts, and the aspect ratio ramp', async () => {
+it('shows the element and print types of the Solve slice with their counts, and the aspect ratio ramp', async () => {
   const flat = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0.3, 0.3, 0.01]
   const mesh = {
     positions: new Float32Array(flat),
@@ -1011,6 +1011,7 @@ it('shows the element types of the Solve slice with their counts, and the aspect
     tets: Uint32Array.from({ length: 10 }, (_, node) => node),
     prisms: Uint32Array.from({ length: 15 }, (_, node) => node + 10),
     pyramids: new Uint32Array(),
+    rawTets: new Uint8Array([0]),
     boundaryTriangles: new Uint32Array(),
     tetCount: 12345,
     prismCount: 1,
@@ -1029,6 +1030,14 @@ it('shows the element types of the Solve slice with their counts, and the aspect
   expect(Array.from(legend()!.querySelectorAll('.type'), (row) => row.textContent)).toEqual([
     'Tetrahedron12 345',
     'Prism1',
+  ])
+
+  p.slice.colorBy = 'print'
+  await nextTick()
+  expect(legend()!.querySelector('b')!.textContent).toBe('Print type')
+  expect(Array.from(legend()!.querySelectorAll('.type'), (row) => row.textContent)).toEqual([
+    'Infill1',
+    'Wall12 345',
   ])
 
   p.slice.colorBy = 'aspect'

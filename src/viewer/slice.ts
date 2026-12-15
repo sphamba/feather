@@ -208,11 +208,14 @@ export interface ElementMesh {
   tets: ArrayLike<number>
   prisms: ArrayLike<number>
   pyramids: ArrayLike<number>
+  /** 1 for a wall tetrahedron, 0 for an infill tetrahedron. Prisms and pyramids are wall. */
+  rawTets?: ArrayLike<number>
 }
 
 /** Element colors in the order tetrahedron, prism, pyramid, then the color of an element that is not rated. */
 export const ELEMENT_COLORS = ['#0072B2', '#E69F00', '#009E73', '#A0A6AD']
 export const ELEMENT_NAMES = ['Tetrahedron', 'Prism', 'Pyramid']
+export const PRINT_NAMES = ['Infill', 'Wall']
 export const ASPECT_RATIO_MAX = 10
 
 /**
@@ -404,10 +407,13 @@ export function tetAspectRatios(nodes: ArrayLike<number>, tets: ArrayLike<number
   return ratios
 }
 
-/** The value of each element: its type (0, 1, 2) or its aspect ratio from 0 (1) to 1 (10 or more). -1 is not rated. */
+/**
+ * The value of each element: its type (0, 1, 2), its print type (0 infill, 1 wall), or its aspect
+ * ratio from 0 (1) to 1 (10 or more). -1 is not rated.
+ */
 export function elementValues(
   mesh: ElementMesh,
-  colorBy: 'type' | 'aspect',
+  colorBy: 'type' | 'print' | 'aspect',
   aspectRatios: ArrayLike<number>,
 ): Float32Array {
   const tets = mesh.tets.length / 10
@@ -415,6 +421,8 @@ export function elementValues(
   const values = new Float32Array(tets + prisms + mesh.pyramids.length / 13)
   for (let element = 0; element < values.length; element++) {
     if (colorBy === 'type') values[element] = element < tets ? 0 : element < tets + prisms ? 1 : 2
+    else if (colorBy === 'print')
+      values[element] = element < tets && mesh.rawTets?.[element] === 0 ? 0 : 1
     else if (element >= tets) values[element] = -1
     else {
       const ratio = (aspectRatios[element]! - 1) / (ASPECT_RATIO_MAX - 1)

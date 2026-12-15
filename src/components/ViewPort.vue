@@ -10,7 +10,13 @@ import {
   type Load,
   type Support,
 } from '@/stores/project'
-import { ASPECT_RATIO_MAX, ELEMENT_COLORS, ELEMENT_NAMES, meshSliceData } from '@/viewer/slice'
+import {
+  ASPECT_RATIO_MAX,
+  ELEMENT_COLORS,
+  ELEMENT_NAMES,
+  meshSliceData,
+  PRINT_NAMES,
+} from '@/viewer/slice'
 import { layoutLabels, type LabelState, type Rect } from '@/viewer/labels'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
@@ -293,6 +299,15 @@ const elementTypes = computed(() => {
         .map((count, type) => ({ name: ELEMENT_NAMES[type]!, color: ELEMENT_COLORS[type]!, count }))
         .filter((type) => type.count > 0)
     : []
+})
+const printTypes = computed(() => {
+  const mesh = p.volumeMesh
+  if (!mesh) return []
+  const infill = mesh.rawTets.filter((raw) => raw === 0).length
+  const total = mesh.tetCount + mesh.prismCount + mesh.pyramidCount
+  return [infill, total - infill]
+    .map((count, type) => ({ name: PRINT_NAMES[type]!, color: ELEMENT_COLORS[type]!, count }))
+    .filter((type) => type.count > 0)
 })
 const aspectRamp = computed(() => resultGradient('stress', p.bands))
 const aspectCapped = computed(
@@ -694,8 +709,12 @@ function drop(e: DragEvent) {
         </div>
       </div>
       <div v-else class="legend">
-        <b>Element type</b>
-        <div v-for="type in elementTypes" :key="type.name" class="type">
+        <b>{{ p.slice.colorBy === 'print' ? 'Print type' : 'Element type' }}</b>
+        <div
+          v-for="type in p.slice.colorBy === 'print' ? printTypes : elementTypes"
+          :key="type.name"
+          class="type"
+        >
           <span class="swatch" :style="{ background: type.color }" />{{ type.name
           }}<span class="count">{{ fmt(type.count) }}</span>
         </div>
