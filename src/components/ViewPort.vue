@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { usageBounds, type Vector3 } from '@/orientation'
+import { partToUsage, usageBounds, type Vector3 } from '@/orientation'
 import {
   fmt,
   UNITS,
@@ -19,7 +19,8 @@ import {
   PRINT_NAMES,
 } from '@/viewer/slice'
 import { layoutLabels, type LabelState, type Rect } from '@/viewer/labels'
-import { loadArrows, reactionArrows } from '@/viewer/symbols'
+import { highlightCenter } from '@/viewer/picking'
+import { loadArrows, loadResultant, reactionArrows } from '@/viewer/symbols'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
   deformedResultPoint,
@@ -111,7 +112,8 @@ function labelText(id: number) {
 }
 
 function lineKind(id: number) {
-  if (forces.value?.chips.has(id)) return 'fixed'
+  const chip = forces.value?.chips.get(id)
+  if (chip) return chip.kind
   const item = items.value.get(id)
   return id === BADGE || p.itemErrors.has(id) ? 'error' : item ? labelKind(item) : 'weak'
 }
@@ -388,7 +390,7 @@ const loadLines = computed(() => {
   })
   return { lines, nodes }
 })
-/** The load and reaction arrows of the shown result, moved by the shown displacement, and a chip for each reaction. */
+/** The load and reaction arrows of the shown result, moved by the shown displacement, and a chip for each reaction and load. */
 const forces = computed(() => {
   const value = shown.value
   if (!forcesShown.value || !value || !loadLines.value) return null
@@ -409,10 +411,24 @@ const forces = computed(() => {
     unit,
     radius,
   ).map((arrow) => ({ ...arrow, line: move(arrow.line, nearestNode(value, arrow.point)[0]) }))
+  const loadChips = solvedLoads.flatMap((load) => {
+    if (load.kind === 'displacement') return []
+    const { type, ids } = load.target
+    const center = highlightCenter(
+      mesh,
+      ids.map((id) => ({ type, id })),
+    )
+    if (!center) return []
+    const [node] = nearestNode(value, center)
+    const point = Array.from(value.nodePositions.subarray(3 * node, 3 * node + 3))
+    const force = partToUsage(loadResultant(load, mesh, rotation, unit), rotation)
+    return [{ id: load.id, point, line: [], force, kind: 'load' }]
+  })
+  const chips = [...arrows.map((arrow) => ({ ...arrow, kind: 'fixed' })), ...loadChips]
   return {
     loads,
     reactions: new Float32Array(arrows.flatMap(({ line }) => line)),
-    labels: arrows.map(({ id, point, line }) => ({
+    labels: chips.map(({ id, point, line }) => ({
       id,
       point: line.length
         ? [0, 1, 2].map((axis) => (line[axis]! + line[axis + 3]!) / 2)
@@ -420,11 +436,12 @@ const forces = computed(() => {
       at: point,
     })),
     chips: new Map(
-      arrows.map(({ id, force }) => [
+      chips.map(({ id, force, kind }) => [
         id,
         {
           text: `${fmt(Math.hypot(...force))} N`,
-          title: force.map((part, axis) => `${'xyz'[axis]}: ${fmt(part)} N`).join(', '),
+          tip: force.map((part, axis) => `${'xyz'[axis]}: ${fmt(part)} N`).join(', '),
+          kind,
         },
       ]),
     ),
@@ -774,10 +791,10 @@ function drop(e: DragEvent) {
           v-for="label in forceLabels"
           :key="label.id"
           :ref="labelRef(label.id)"
-          class="view-label force fixed"
-          :class="{ behind: label.anchor.hidden }"
+          class="view-label force"
+          :class="[label.kind, { behind: label.anchor.hidden }]"
           :style="{ left: `${label.x}px`, top: `${label.y}px` }"
-          :data-tip="label.title"
+          :data-tip="label.tip"
         >
           {{ label.text }}
         </div>

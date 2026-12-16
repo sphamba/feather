@@ -563,7 +563,7 @@ const forceLoad = (value: number): Load => ({
   vector: [0, 0, value],
 })
 
-it('draws the reaction arrows of an outdated result with the solved loads and frame', async () => {
+it('draws the reaction arrows and load chips of an outdated result with the solved loads and frame', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const p = useProjectStore()
@@ -605,14 +605,37 @@ it('draws the reaction arrows of an outdated result with the solved loads and fr
   const app = createApp((await import('./ViewPort.vue')).default)
   apps.push(app)
   app.use(pinia)
-  app.mount(document.createElement('div'))
+  const host = document.createElement('div')
+  app.mount(host)
   await nextTick()
   expect(p.settingsChanged).toBe(true)
   const [, reaction, labels] = viewerMocks.setForces.mock.lastCall!
-  expect(labels).toHaveLength(1)
+  expect(labels.map((label) => (label as { id: number }).id)).toEqual([1, 2])
   const radius = Math.hypot(2, 2) / 2
   expect(reaction[3]! - reaction[0]!).toBeCloseTo(0.4 * radius)
   expect(reaction[4]! - reaction[1]!).toBeCloseTo(0)
+
+  const frames: FrameRequestCallback[] = []
+  const frame = vi
+    .spyOn(window, 'requestAnimationFrame')
+    .mockImplementation((callback) => frames.push(callback))
+  viewerMocks.onOverlay.mock.lastCall![0].onLabels!(
+    [1, 2].map((id) => {
+      const end = { x: 100 * id, y: 200, visible: true, hidden: false }
+      return { id, ...end, ends: [end] }
+    }),
+    { x: 500, y: 400 },
+  )
+  while (frames.length) frames.shift()!(0)
+  frame.mockRestore()
+  await nextTick()
+  const chips = [...host.querySelectorAll<HTMLElement>('.view-label.force')]
+  expect(chips.map((chip) => [chip.className, chip.textContent!.trim(), chip.dataset.tip])).toEqual(
+    [
+      ['view-label force fixed', '5 N', 'x: 5 N, y: 0 N, z: 0 N'],
+      ['view-label force load', '5 N', 'x: 0 N, y: 0 N, z: 5 N'],
+    ],
+  )
 })
 
 it('warps a new result with a changed displacement at the same scale', async () => {
