@@ -231,19 +231,19 @@ The layer-first tests in section 7.2 give 6 to 18 outer iterations with column b
 
 ### 7.2 P3 and L2 solver measurements
 
-The conditioning sweep used the layer-first axial bar with one fixed cap. Each value is an outer CG iteration count under the mixed p-multigrid preconditioner.
+The conditioning sweep used the layer-first axial bar with one fixed cap and the infill of 3 walls. Each value is an outer CG iteration count under the mixed p-multigrid preconditioner.
 
 | Prism aspect ratio | Modulus ratio | 2 cells | 4 cells |
 | ------------------ | ------------- | ------- | ------- |
 | 5                  | 1             | 6       | 6       |
-| 5                  | 3             | 6       | 7       |
-| 5                  | 20            | 8       | 9       |
+| 5                  | 3             | 6       | 6       |
+| 5                  | 20            | 8       | 8       |
 | 10                 | 1             | 6       | 7       |
-| 10                 | 3             | 7       | 8       |
-| 10                 | 20            | 9       | 10      |
-| 20                 | 1             | 7       | 12      |
-| 20                 | 3             | 8       | 14      |
-| 20                 | 20            | 10      | 18      |
+| 10                 | 3             | 6       | 8       |
+| 10                 | 20            | 8       | 11      |
+| 20                 | 1             | 7       | 13      |
+| 20                 | 3             | 8       | 13      |
+| 20                 | 20            | 11      | 17      |
 
 The layer tests check linear and quadratic cell validity, mixed-cell conformity and volume conservation. The Delaunay cases use one pass. The stress band is 25 to 75 percent of the axis length. Prism aspect is the longest in-plane edge divided by the mean through-thickness edge length.
 

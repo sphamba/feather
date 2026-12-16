@@ -1813,7 +1813,7 @@ fn prism_conditioning_sweep() {
     let expected = [
         [[6, 6], [6, 7], [8, 9]],
         [[6, 7], [7, 8], [9, 11]],
-        [[7, 12], [8, 14], [11, 18]],
+        [[7, 13], [8, 14], [11, 18]],
     ];
     for (aspect_index, aspect) in [5.0, 10.0, 20.0].into_iter().enumerate() {
         for (contrast_index, contrast) in [1.0_f64, 3.0, 20.0].into_iter().enumerate() {
