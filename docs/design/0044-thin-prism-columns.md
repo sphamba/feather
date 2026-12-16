@@ -38,15 +38,15 @@ Each step must keep all the mesh tests green. The tests `thin_plate_regions`, `t
 | 7b   | Done   | Cut the targets and the side faces at the cut planes.                                   | Closed geometry with the same volume. Each pair covers its cut target.                                  |
 | 7c   | Done   | One remesh. The nodes on the edges of the targets and of the cuts come from the source. | The columns and the rest make a closed surface.                                                         |
 | 7d   | Done   | Columns in the thin areas, tets in the rest.                                            | Positive `det J`. Conforming cells. Region volumes in the limits.                                       |
+| 7e   | Done   | The mesh entry uses it without walls and for all wall.                                  | `thin_l_bracket_regions` and `ribbed_plate_regions` get columns. Assets and STL files as in step 6.     |
 | 7f   | Done   | The rest recovery splits the joints. The cut joins the faces across tangent edges.      | The clamp gets columns, with fewer tets than the tet route.                                             |
-| 7e   | Open   | The mesh entry uses it without walls and for all wall.                                  | `thin_l_bracket_regions` and `ribbed_plate_regions` get columns. Assets and STL files as in step 6.     |
 
 ## 3. Limits
 
-- Only whole parts made of one thin pair and its side faces get columns until step 7.
 - The cut edges must be straight. A curved concave edge (a rib on a shell) keeps the part out of the column mesh. Cuts along ruled surfaces would remove this limit.
 - With walls and infill, a part with joints keeps the layered mesh, because the wall layer of the rest must meet the wall layers of the columns.
 - Parts with mesh constraints (load points and zones) and result-driven refinement use the tet routes.
 - The rim columns become pyramids and tets, because the boundary faces are 6-node triangles. On a coarse mesh of A, most columns touch the rim. Support for 8-node quad boundary faces would keep them as prisms.
 - With walls, a convex side round with a radius less than the wall thickness folds the inner offset of the rim. Such parts use the layered mesh. A column that is all wall at such a rim would keep them swept.
 - The side faces must be at about 90 degrees to A and B, so that the projections of the boundary nodes of A are on the boundary of B.
+- The column route can take more time than the tet route on a part with many rim columns, but it gives far fewer elements. A part with a small thin area gets few columns for the extra time of the cut.
