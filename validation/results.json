@@ -6250,14 +6250,14 @@
       "families": [
         {
           "family": "tet10",
-          "note": "At n = 8, 1 contact pair changes its state at each step of the active set, and the contact does not converge in 50 steps.",
+          "note": "",
           "levels": [
             {
               "n": 1,
               "h": 5.503212081491043,
               "dofs": 594,
               "cells": 60,
-              "solve_time": 0.011559183,
+              "solve_time": 0.013640548,
               "pcg_iterations": 10,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6278,7 +6278,7 @@
               "h": 2.751606040745524,
               "dofs": 3150,
               "cells": 480,
-              "solve_time": 0.076070455,
+              "solve_time": 0.081992561,
               "pcg_iterations": 12,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6299,7 +6299,7 @@
               "h": 1.3758030203727538,
               "dofs": 19926,
               "cells": 3840,
-              "solve_time": 0.721092594,
+              "solve_time": 0.771062857,
               "pcg_iterations": 13,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6314,12 +6314,33 @@
                 "stress": 1.4005664183969203e-9
               },
               "curve": []
+            },
+            {
+              "n": 8,
+              "h": 0.6879015101864095,
+              "dofs": 140454,
+              "cells": 30720,
+              "solve_time": 4.755724328,
+              "pcg_iterations": 50,
+              "newton_iterations": 0,
+              "load_steps": 0,
+              "values": {
+                "end_displacement": 0.7499999999867728,
+                "contact_force": 1000.0000051182506,
+                "stress": -10.000000002040329
+              },
+              "errors": {
+                "end_displacement": 1.7636262820512154e-11,
+                "contact_force": 5.1182505558244884e-9,
+                "stress": 2.040328794805646e-10
+              },
+              "curve": []
             }
           ],
           "rates": {
-            "end_displacement": [null, null],
-            "contact_force": [null, null],
-            "stress": [null, null]
+            "end_displacement": [null, null, null],
+            "contact_force": [null, null, null],
+            "stress": [null, null, null]
           }
         },
         {
@@ -6331,7 +6352,7 @@
               "h": 7.9370052598409995,
               "dofs": 444,
               "cells": 20,
-              "solve_time": 0.011881973,
+              "solve_time": 0.014449185,
               "pcg_iterations": 9,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6352,7 +6373,7 @@
               "h": 3.968502629920496,
               "dofs": 2190,
               "cells": 160,
-              "solve_time": 0.101751558,
+              "solve_time": 0.106162492,
               "pcg_iterations": 11,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6373,7 +6394,7 @@
               "h": 1.9842513149602419,
               "dofs": 13206,
               "cells": 1280,
-              "solve_time": 1.465850591,
+              "solve_time": 1.726549278,
               "pcg_iterations": 14,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6394,7 +6415,7 @@
               "h": 0.9921256574802294,
               "dofs": 90534,
               "cells": 10240,
-              "solve_time": 8.669040472,
+              "solve_time": 9.325570115,
               "pcg_iterations": 60,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6446,7 +6467,7 @@
               "h": 1.710261037703433,
               "dofs": 9342,
               "cells": 1999,
-              "solve_time": 1.052841357,
+              "solve_time": 1.108167494,
               "pcg_iterations": 45,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6467,7 +6488,7 @@
               "h": 2.0285282520004557,
               "dofs": 6042,
               "cells": 1198,
-              "solve_time": 0.5226776,
+              "solve_time": 0.540147092,
               "pcg_iterations": 50,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6488,7 +6509,7 @@
               "h": 2.060556796948183,
               "dofs": 7335,
               "cells": 1143,
-              "solve_time": 0.726873884,
+              "solve_time": 0.732580211,
               "pcg_iterations": 17,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6509,7 +6530,7 @@
               "h": 1.0092692186087722,
               "dofs": 48705,
               "cells": 9727,
-              "solve_time": 13.261372031,
+              "solve_time": 15.144500926,
               "pcg_iterations": 23,
               "newton_iterations": 0,
               "load_steps": 0,

@@ -221,9 +221,11 @@ fn diagonal(nodes: &[Point]) -> f64 {
 }
 
 /// The next state of a contact: an active state stays active while it pushes, an open state
-/// closes when it goes through.
-fn next_state(active: bool, gap: f64, force: f64) -> bool {
-    if active { force > 0.0 } else { gap > 0.0 }
+/// closes when it goes through by more than `tolerance`. Without the tolerance, a node with zero
+/// contact force (for example a corner node of a TRI6 face under a uniform pressure) can open on a
+/// small negative force and close again on a rounding error of its gap.
+fn next_state(active: bool, gap: f64, force: f64, tolerance: f64) -> bool {
+    if active { force > 0.0 } else { gap > tolerance }
 }
 
 pub(crate) enum ActiveSetUpdate {
@@ -465,6 +467,7 @@ impl ActiveSet {
             .map(|id| supports.lift_faces.contains(id))
             .chain(std::iter::repeat_n(true, 2 * supports.contacts.len()))
             .collect();
+        let tolerance = 1e-10 * diagonal(nodes);
         if let Some(current) = self.nodal_active.clone() {
             let (nodal_gaps, nodal_forces) = self.values(
                 nodes,
@@ -489,12 +492,11 @@ impl ActiveSet {
                         .zip(forces)
                         .zip(&lift)
                         .map(|(((&active, &gap), &force), &lift)| {
-                            lift && next_state(active, gap, force)
+                            lift && next_state(active, gap, force, tolerance)
                         })
                         .collect()
                 })
                 .collect();
-            let tolerance = 1e-10 * diagonal(nodes);
             let settled = current
                 .iter()
                 .flatten()
@@ -570,7 +572,7 @@ impl ActiveSet {
             .iter()
             .zip(&gaps)
             .zip(&forces)
-            .map(|((&active, &gap), &force)| next_state(active, gap, force))
+            .map(|((&active, &gap), &force)| next_state(active, gap, force, tolerance))
             .zip(face_ids)
             .map(|(contact, id)| contact && supports.lift_faces.contains(id))
             .collect();
@@ -595,7 +597,12 @@ impl ActiveSet {
                 .zip(nodal_forces.iter().flatten())
                 .zip(lift.iter().cycle())
                 .all(|(((&active, &gap), &force), &lift)| {
-                    !lift || if active { force >= 0.0 } else { gap <= 0.0 }
+                    !lift
+                        || if active {
+                            force >= 0.0
+                        } else {
+                            gap <= tolerance
+                        }
                 })
             {
                 return Ok(ActiveSetUpdate::Converged {
@@ -823,4 +830,22 @@ pub async fn solve_mixed(
         }
     }
     Err("The contact did not converge.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_state;
+
+    /// A TRI6 corner node on 2 flat faces that touch has zero contact force. The values come from
+    /// 2 bars of 100.5 mm that close a gap: the node opens on a negative force of noise size, and
+    /// it must not close again on a gap of one rounding error.
+    #[test]
+    fn a_node_with_zero_force_does_not_cycle() {
+        let tolerance = 1e-10 * 100.5;
+        let (gap, force) = (7.105427357601002e-15, -3.375347417787199e-8);
+        let opened = next_state(true, gap, force, tolerance);
+        assert!(!opened);
+        assert!(!next_state(opened, gap, 0.0, tolerance));
+        assert!(next_state(false, 2.0 * tolerance, 0.0, tolerance));
+    }
 }

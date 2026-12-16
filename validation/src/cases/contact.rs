@@ -13,8 +13,6 @@ const GAP: f64 = 0.5;
 const FORCE: f64 = 4000.0;
 const QUAD8_END: &str = "The end faces of the PYRA13 hexes are QUAD8 faces. The force load and the \
                          contact of the app solve use only TRI6 faces.";
-const CYCLE: &str = "At n = 8, 1 contact pair changes its state at each step of the active set, \
-                     and the contact does not converge in 50 steps.";
 
 pub fn cases() -> Vec<Case> {
     let contact = (FORCE - GAP * YOUNG * AREA / BAR_LENGTH) / 2.0;
@@ -51,8 +49,8 @@ pub fn cases() -> Vec<Case> {
             },
         ],
         base: 1,
-        levels: [3, 4, 0, 0, 4],
-        notes: [Some(CYCLE), None, Some(QUAD8_END), Some(QUAD8_END), None],
+        levels: [4, 4, 0, 0, 4],
+        notes: [None, None, Some(QUAD8_END), Some(QUAD8_END), None],
         curve: &[],
         reference_curve: Vec::new(),
         run: gap,
