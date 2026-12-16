@@ -65,7 +65,7 @@ export async function resultVtu(
   extraPoints: string[] = [],
   fieldData = '',
 ) {
-  const { tets, prisms, pyramids, rawTets } = result.mesh
+  const { tets, prisms, pyramids, rawCells } = result.mesh
   const groups: [Uint32Array, number[], number][] = [
     [tets, [...Array(10).keys()], 24],
     [prisms, PRISM15_ORDER, 26],
@@ -83,7 +83,7 @@ export async function resultVtu(
       for (const local of order) connectivity[end++] = nodes[i + local]!
       offsets[cell] = end
       types[cell] = type
-      regions[cell] = type === 24 && !rawTets[i / 10] ? 1 : 0
+      regions[cell] = rawCells[cell] === 0 ? 1 : 0
       cell++
     }
   const nodeCount = result.nodePositions.length / 3

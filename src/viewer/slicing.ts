@@ -275,7 +275,7 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
       partNormal,
       this.displayDeformation(),
       result.mesh.prisms,
-      result.mesh.rawTets,
+      result.mesh.rawCells,
       coreValues,
       result.mesh.pyramids,
     )

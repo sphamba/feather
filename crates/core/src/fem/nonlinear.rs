@@ -932,7 +932,7 @@ async fn assemble_nonlinear<'a>(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     infill: f64,
@@ -951,7 +951,6 @@ async fn assemble_nonlinear<'a>(
     gpu: Option<&mut GpuTangent>,
     on_gpu: bool,
 ) -> Result<NonlinearAssembly, String> {
-    assert_eq!(raw_tets.len(), tets.len());
     let current = deformed_nodes(nodes, displacement);
     let core = core_material(material[0], material[1], infill, material[6], layered);
     let raw_d = part_d(material[0], material[1], layered);
@@ -1006,9 +1005,19 @@ async fn assemble_nonlinear<'a>(
         }
     };
     let laws: Laws<'_, 'a> = [
-        &|index| law(raw_tets[index], &committed_tet[index]),
-        &|index| law(true, &committed_prism[index]),
-        &|index| law(true, &committed_pyramid[index]),
+        &|index| law(super::is_raw(raw_cells, index), &committed_tet[index]),
+        &|index| {
+            law(
+                super::is_raw(raw_cells, tets.len() + index),
+                &committed_prism[index],
+            )
+        },
+        &|index| {
+            law(
+                super::is_raw(raw_cells, tets.len() + prisms.len() + index),
+                &committed_pyramid[index],
+            )
+        },
     ];
     let cells = Cells {
         nodes,
@@ -1170,7 +1179,7 @@ pub fn solve_nonlinear_mixed(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     locks: &[Lock],
@@ -1191,7 +1200,7 @@ pub fn solve_nonlinear_mixed(
         tets,
         prisms,
         pyramids,
-        raw_tets,
+        raw_cells,
         faces,
         face_ids,
         locks,
@@ -1222,7 +1231,7 @@ pub fn solve_nonlinear_external(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     locks: &[Lock],
@@ -1246,7 +1255,7 @@ pub fn solve_nonlinear_external(
         tets,
         prisms,
         pyramids,
-        raw_tets,
+        raw_cells,
         faces,
         face_ids,
         locks,
@@ -1275,7 +1284,7 @@ struct NonlinearProblem<'a> {
     tets: &'a [[u32; 10]],
     prisms: &'a [[u32; 15]],
     pyramids: &'a [[u32; 13]],
-    raw_tets: &'a [bool],
+    raw_cells: &'a [bool],
     faces: &'a [[u32; 6]],
     face_ids: &'a [u32],
     locks: &'a [Lock],
@@ -1308,7 +1317,7 @@ impl NonlinearProblem<'_> {
             self.tets,
             self.prisms,
             self.pyramids,
-            self.raw_tets,
+            self.raw_cells,
             self.faces,
             self.face_ids,
             self.locks,
@@ -1414,7 +1423,7 @@ impl NonlinearProblem<'_> {
             self.tets,
             self.prisms,
             self.pyramids,
-            self.raw_tets,
+            self.raw_cells,
             self.infill,
             [
                 self.material[0],
@@ -1511,7 +1520,7 @@ impl NonlinearProblem<'_> {
                 self.tets,
                 self.prisms,
                 self.pyramids,
-                self.raw_tets,
+                self.raw_cells,
                 self.faces,
                 self.face_ids,
                 self.infill,
@@ -1686,7 +1695,7 @@ impl Devices {
             problem.tets,
             problem.prisms,
             problem.pyramids,
-            problem.raw_tets,
+            problem.raw_cells,
             &gpu_params(
                 problem.material,
                 problem.infill,
@@ -2748,7 +2757,7 @@ pub async fn solve_nonlinear_device(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     locks: &[Lock],
@@ -2776,7 +2785,7 @@ pub async fn solve_nonlinear_device(
         tets,
         prisms,
         pyramids,
-        raw_tets,
+        raw_cells,
         faces,
         face_ids,
         locks,

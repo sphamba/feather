@@ -70,7 +70,7 @@ pub fn check(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     infill: f64,
     material: [f64; 4],
     layered: Option<Layered>,
@@ -80,40 +80,48 @@ pub fn check(
     mode_count: usize,
     progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<Buckling, String> {
-    assert_eq!(raw_tets.len(), tets.len());
     progress("Assembly", 0, f64::NAN, 0.0);
     let core = core_material(material[0], material[1], infill, material[3], layered);
     let raw = part_d(material[0], material[1], layered);
+    let d = |cell: usize| {
+        if super::is_raw(raw_cells, cell) {
+            &raw
+        } else {
+            &core
+        }
+    };
     let tet_stresses: Vec<_> = tets
         .iter()
-        .zip(raw_tets)
-        .map(|(tet, &raw_tet)| {
+        .enumerate()
+        .map(|(index, tet)| {
             let positions = tet.map(|node| nodes[node as usize]);
             let local_displacement: [f64; 30] =
                 std::array::from_fn(|i| displacement[3 * tet[i / 3] as usize + i % 3]);
-            tet10_stresses(
-                &positions,
-                if raw_tet { &raw } else { &core },
-                &local_displacement,
-            )
+            tet10_stresses(&positions, d(index), &local_displacement)
         })
         .collect();
     let prism_stresses: Vec<_> = prisms
         .iter()
-        .map(|prism| {
+        .enumerate()
+        .map(|(index, prism)| {
             let positions = prism.map(|node| nodes[node as usize]);
             let local_displacement: [f64; 45] =
                 std::array::from_fn(|i| displacement[3 * prism[i / 3] as usize + i % 3]);
-            penta15_stresses(&positions, &raw, &local_displacement)
+            penta15_stresses(&positions, d(tets.len() + index), &local_displacement)
         })
         .collect();
     let pyramid_stresses: Vec<_> = pyramids
         .iter()
-        .map(|pyramid| {
+        .enumerate()
+        .map(|(index, pyramid)| {
             let positions = pyramid.map(|node| nodes[node as usize]);
             let local_displacement: [f64; 39] =
                 std::array::from_fn(|i| displacement[3 * pyramid[i / 3] as usize + i % 3]);
-            pyra13_stresses(&positions, &raw, &local_displacement)
+            pyra13_stresses(
+                &positions,
+                d(tets.len() + prisms.len() + index),
+                &local_displacement,
+            )
         })
         .collect();
     if tet_stresses

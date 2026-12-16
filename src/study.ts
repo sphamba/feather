@@ -368,13 +368,13 @@ export async function readStudy(
   const types: Uint8Array = vtkData(vtu, 'Cells', 'types')
   const regions: Uint8Array = vtkData(vtu, 'CellData', 'region')
   const groups: Record<number, number[]> = { 24: [], 26: [], 27: [] }
-  const rawTets: number[] = []
+  const rawCells: number[] = []
   types.forEach((type, cell) => {
     const vtk = connectivity.subarray(cell ? offsets[cell - 1]! : 0, offsets[cell]!)
     groups[type]!.push(
       ...(type === 26 ? PRISM15_ORDER.map((_, i) => vtk[PRISM15_ORDER.indexOf(i)]!) : vtk),
     )
-    if (type === 24) rawTets.push(regions[cell] ? 0 : 1)
+    rawCells.push(regions[cell] ? 0 : 1)
   })
   const points = Object.fromEntries(
     Object.entries(vtu.arrays.PointData!).map(([name, { data }]) => [name, data]),
@@ -388,7 +388,7 @@ export async function readStudy(
     tets: Uint32Array.from(groups[24]!),
     prisms: Uint32Array.from(groups[26]!),
     pyramids: Uint32Array.from(groups[27]!),
-    rawTets: Uint8Array.from(rawTets),
+    rawCells: Uint8Array.from(rawCells),
     nodeTags: vtkData(vtu, 'PointData', 'node_tag'),
     boundaryTriangles: vtkData(vtu, 'FieldData', 'boundary_faces'),
     faceIds: vtkData(vtu, 'FieldData', 'boundary_face_id'),

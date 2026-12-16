@@ -895,7 +895,7 @@ pub fn mixed_dead_load_vector(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     locks: &[Lock],
@@ -906,13 +906,20 @@ pub fn mixed_dead_load_vector(
     gravity: [f64; 3],
     loads: &[Load],
 ) -> Vec<f64> {
-    assert_eq!(raw_tets.len(), tets.len());
+    let density = |cell: usize| {
+        density
+            * if super::is_raw(raw_cells, cell) {
+                1.0
+            } else {
+                infill
+            }
+    };
     let mut result = dead_load_vector(
         nodes, tets, faces, face_ids, locks, geometry, scale, 0.0, gravity, loads,
     );
-    for (tet, &raw) in tets.iter().zip(raw_tets) {
+    for (index, tet) in tets.iter().enumerate() {
         let positions = tet.map(|node| nodes[node as usize]);
-        let density = density * if raw { 1.0 } else { infill };
+        let density = density(index);
         for (&natural, weight) in TET10_POINTS.iter().zip(TET10_WEIGHTS) {
             let values = tet10_values(natural[0], natural[1], natural[2]);
             let factor = density * tet10_det_j(&positions, natural) * weight;
@@ -924,18 +931,19 @@ pub fn mixed_dead_load_vector(
             }
         }
     }
-    for prism in prisms {
+    for (index, prism) in prisms.iter().enumerate() {
         let positions = prism.map(|node| nodes[node as usize]);
-        let force = penta15_self_weight(&positions, density, gravity);
+        let force = penta15_self_weight(&positions, density(tets.len() + index), gravity);
         for (local, &node) in prism.iter().enumerate() {
             for component in 0..3 {
                 result[3 * node as usize + component] += force[3 * local + component];
             }
         }
     }
-    for pyramid in pyramids {
+    for (index, pyramid) in pyramids.iter().enumerate() {
         let positions = pyramid.map(|node| nodes[node as usize]);
-        let force = pyra13_self_weight(&positions, density, gravity);
+        let cell = tets.len() + prisms.len() + index;
+        let force = pyra13_self_weight(&positions, density(cell), gravity);
         for (local, &node) in pyramid.iter().enumerate() {
             for component in 0..3 {
                 result[3 * node as usize + component] += force[3 * local + component];
@@ -951,7 +959,7 @@ pub fn mixed_load_vector(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     locks: &[Lock],
@@ -963,7 +971,7 @@ pub fn mixed_load_vector(
     loads: &[Load],
 ) -> Vec<f64> {
     let mut result = mixed_dead_load_vector(
-        nodes, tets, prisms, pyramids, raw_tets, faces, face_ids, locks, geometry, scale, density,
+        nodes, tets, prisms, pyramids, raw_cells, faces, face_ids, locks, geometry, scale, density,
         infill, gravity, loads,
     );
     for ((value, pressure), moment) in result
@@ -979,6 +987,44 @@ pub fn mixed_load_vector(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn infill_prism_weight_scales_with_infill() {
+        let corners = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]];
+        let level = |z: f64| corners.map(|[x, y, _]| [x, y, z]);
+        let mut nodes = [level(0.0), level(2.0)].concat();
+        for face in 0..2 {
+            for i in 0..3 {
+                let [a, b] = [3 * face + i, 3 * face + (i + 1) % 3].map(|k| nodes[k]);
+                nodes.push(std::array::from_fn(|k| 0.5 * (a[k] + b[k])));
+            }
+        }
+        for i in 0..3 {
+            nodes.push(std::array::from_fn(|k| 0.5 * (nodes[i][k] + nodes[i + 3][k])));
+        }
+        let prism = [std::array::from_fn(|i| i as u32)];
+        let weight = |raw_cells: &[bool]| {
+            let f = mixed_dead_load_vector(
+                &nodes,
+                &[],
+                &prism,
+                &[],
+                raw_cells,
+                &[],
+                &[],
+                &[],
+                None,
+                1.0,
+                1.0,
+                0.25,
+                [0.0, 0.0, -1.0],
+                &[],
+            );
+            f.iter().skip(2).step_by(3).sum::<f64>()
+        };
+        assert!((weight(&[]) + 1.0).abs() < 1e-12);
+        assert!((weight(&[false]) + 0.25).abs() < 1e-12);
+    }
 
     #[allow(clippy::type_complexity)]
     fn one_tet() -> (Vec<Point>, [[u32; 10]; 1], [[u32; 6]; 1], [u32; 1]) {

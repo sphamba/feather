@@ -268,26 +268,32 @@ pub fn assemble_mixed(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     infill: f64,
     material: [f64; 4],
     layered: Option<Layered>,
 ) -> BsrMatrix {
-    assert_eq!(raw_tets.len(), tets.len());
     let raw = part_d(material[0], material[1], layered);
     let core = core_material(material[0], material[1], infill, material[3], layered);
+    let d = |cell: usize| {
+        if super::is_raw(raw_cells, cell) {
+            &raw
+        } else {
+            &core
+        }
+    };
     let mut matrix = BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids);
     add_computed_elements(&mut matrix, tets, |index| {
         let positions = tets[index].map(|node| nodes[node as usize]);
-        tet10_stiffness(&positions, if raw_tets[index] { &raw } else { &core })
+        tet10_stiffness(&positions, d(index))
     });
     add_computed_elements(&mut matrix, prisms, |index| {
         let positions = prisms[index].map(|node| nodes[node as usize]);
-        penta15_stiffness(&positions, &raw)
+        penta15_stiffness(&positions, d(tets.len() + index))
     });
     add_computed_elements(&mut matrix, pyramids, |index| {
         let positions = pyramids[index].map(|node| nodes[node as usize]);
-        pyra13_stiffness(&positions, &raw)
+        pyra13_stiffness(&positions, d(tets.len() + prisms.len() + index))
     });
     matrix
 }

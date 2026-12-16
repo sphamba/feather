@@ -23,6 +23,12 @@ use elastic::{Layered, part_d};
 use loads::{Load, load_vector, mixed_load_vector};
 use supports::Supports;
 
+/// The wall flag of the cell `index` in the order tetrahedra, prisms, pyramids. A missing flag is
+/// wall.
+pub fn is_raw(raw_cells: &[bool], index: usize) -> bool {
+    raw_cells.get(index).copied().unwrap_or(true)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn solve_linear_contact(
     nodes: &[Point],
@@ -66,7 +72,7 @@ pub fn solve_linear_contact_mixed(
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     infill: f64,
     material: [f64; 4],
     layered: Option<Layered>,
@@ -76,7 +82,7 @@ pub fn solve_linear_contact_mixed(
     progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<contact::ContactSolution, String> {
     crate::par::block_on(solve_linear_contact_mixed_async(
-        nodes, tets, prisms, pyramids, faces, face_ids, locks, geometry, raw_tets, infill,
+        nodes, tets, prisms, pyramids, faces, face_ids, locks, geometry, raw_cells, infill,
         material, layered, gravity, supports, loads, progress, false,
     ))
 }
@@ -92,7 +98,7 @@ pub async fn solve_linear_contact_mixed_async(
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     infill: f64,
     material: [f64; 4],
     layered: Option<Layered>,
@@ -104,7 +110,7 @@ pub async fn solve_linear_contact_mixed_async(
 ) -> Result<contact::ContactSolution, String> {
     let matrix = crate::par::phase("assembly", || {
         assemble_mixed(
-            nodes, tets, prisms, pyramids, raw_tets, infill, material, layered,
+            nodes, tets, prisms, pyramids, raw_cells, infill, material, layered,
         )
     });
     let f = mixed_load_vector(
@@ -112,7 +118,7 @@ pub async fn solve_linear_contact_mixed_async(
         tets,
         prisms,
         pyramids,
-        raw_tets,
+        raw_cells,
         faces,
         face_ids,
         locks,
@@ -140,7 +146,7 @@ pub fn solve_linear_mixed(
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     infill: f64,
     material: [f64; 4],
     gravity: [f64; 3],
@@ -157,7 +163,7 @@ pub fn solve_linear_mixed(
         face_ids,
         locks,
         geometry,
-        raw_tets,
+        raw_cells,
         infill,
         material,
         None,

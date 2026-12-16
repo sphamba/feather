@@ -305,7 +305,7 @@ const elementTypes = computed(() => {
 const printTypes = computed(() => {
   const mesh = p.volumeMesh
   if (!mesh) return []
-  const infill = mesh.rawTets.filter((raw) => raw === 0).length
+  const infill = mesh.rawCells.filter((raw) => raw === 0).length
   const total = mesh.tetCount + mesh.prismCount + mesh.pyramidCount
   return [infill, total - infill]
     .map((count, type) => ({ name: PRINT_NAMES[type]!, color: ELEMENT_COLORS[type]!, count }))

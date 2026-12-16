@@ -1011,7 +1011,7 @@ it('shows the element and print types of the Solve slice with their counts, and 
     tets: Uint32Array.from({ length: 10 }, (_, node) => node),
     prisms: Uint32Array.from({ length: 15 }, (_, node) => node + 10),
     pyramids: new Uint32Array(),
-    rawTets: new Uint8Array([0]),
+    rawCells: new Uint8Array([0]),
     boundaryTriangles: new Uint32Array(),
     tetCount: 12345,
     prismCount: 1,

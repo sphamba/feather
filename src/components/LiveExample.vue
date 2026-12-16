@@ -145,8 +145,8 @@ function anchorPoints() {
     middles[i] = (edges[2 * i - (i % 3)]! + edges[2 * i - (i % 3) + 3]!) / 2
   const { nodes, tets } = volume
   const centers: number[][] = []
-  volume.rawTets.forEach((raw, tet) => {
-    if (raw === 0)
+  volume.rawCells.forEach((raw, tet) => {
+    if (raw === 0 && 4 * tet < tets.length)
       centers.push(
         [0, 1, 2].map(
           (axis) =>

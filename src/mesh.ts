@@ -110,7 +110,7 @@ export interface GeneratedMesh extends GeneratedSurface {
   prisms: Uint32Array
   pyramidCount: number
   pyramids: Uint32Array
-  rawTets: Uint8Array
+  rawCells: Uint8Array
   wallVolume: number
   coreVolume: number
   nodeTags: Uint32Array
@@ -135,7 +135,7 @@ export type StoredMesh = Pick<
   | 'tets'
   | 'prisms'
   | 'pyramids'
-  | 'rawTets'
+  | 'rawCells'
   | 'nodeTags'
   | 'boundaryTriangles'
   | 'wallVolume'
@@ -194,7 +194,7 @@ export function toVolumeMesh(mesh: VolumeMesh): GeneratedMesh {
       prisms: mesh.prisms,
       pyramidCount: mesh.pyramidCount,
       pyramids: mesh.pyramids,
-      rawTets: mesh.rawTets,
+      rawCells: mesh.rawCells,
       wallVolume: mesh.wallVolume,
       coreVolume: mesh.coreVolume,
       nodeTags: mesh.nodeTags,
@@ -220,7 +220,7 @@ export function restoreMesh(part: Part, stored: StoredMesh): GeneratedMesh {
       stored.tets,
       stored.prisms,
       stored.pyramids,
-      stored.rawTets,
+      stored.rawCells,
       stored.nodeTags,
       stored.boundaryTriangles,
       stored.faceIds,

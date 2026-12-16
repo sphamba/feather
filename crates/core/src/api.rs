@@ -94,7 +94,8 @@ struct MixedMesh {
     solid: Tet10Mesh,
     prisms: Vec<[u32; 15]>,
     pyramids: Vec<[u32; 13]>,
-    raw_tets: Vec<bool>,
+    /// The wall flag of each cell: tetrahedra, then prisms, then pyramids.
+    raw_cells: Vec<bool>,
     wall_volume: f64,
     core_volume: f64,
 }
@@ -124,7 +125,7 @@ impl MixedMesh {
             })
             .sum();
         Self {
-            raw_tets: vec![raw; solid.tets.len()],
+            raw_cells: vec![raw; solid.tets.len()],
             prisms: vec![],
             pyramids: vec![],
             wall_volume: if raw { volume } else { 0.0 },
@@ -145,7 +146,12 @@ impl MixedMesh {
             },
             prisms: mesh.prisms,
             pyramids: mesh.pyramids,
-            raw_tets: mesh.raw_tets,
+            raw_cells: mesh
+                .raw_tets
+                .into_iter()
+                .chain(mesh.raw_prisms)
+                .chain(mesh.raw_pyramids)
+                .collect(),
             wall_volume: mesh.wall_volume,
             core_volume: mesh.core_volume,
         }
@@ -677,7 +683,7 @@ impl SolveInput<'_> {
             &fe.tets,
             &fe.prisms,
             &fe.pyramids,
-            &fe.raw_tets,
+            &fe.raw_cells,
             &solution.contact.displacement,
             self.linear_material(),
             self.infill,
@@ -710,7 +716,7 @@ impl SolveInput<'_> {
                 &fe.tets,
                 &fe.prisms,
                 &fe.pyramids,
-                &fe.raw_tets,
+                &fe.raw_cells,
                 &fe.faces,
                 &fe.face_ids,
                 &fe.locks,
@@ -756,7 +762,7 @@ impl SolveInput<'_> {
                 &fe.face_ids,
                 &fe.locks,
                 Some(self.geometry),
-                &fe.raw_tets,
+                &fe.raw_cells,
                 self.infill,
                 self.linear_material(),
                 self.layered,
@@ -810,7 +816,7 @@ impl SolveInput<'_> {
                         &fe.tets,
                         &fe.prisms,
                         &fe.pyramids,
-                        &fe.raw_tets,
+                        &fe.raw_cells,
                         &solution.displacement,
                         self.linear_material(),
                         self.layered,
@@ -860,7 +866,7 @@ impl SolveInput<'_> {
                             &fe.tets,
                             &fe.prisms,
                             &fe.pyramids,
-                            &fe.raw_tets,
+                            &fe.raw_cells,
                             &linear,
                             self.linear_material(),
                             self.layered,
@@ -1052,7 +1058,8 @@ pub struct VolumeMesh {
     tets: Vec<u32>,
     prisms: Vec<u32>,
     pyramids: Vec<u32>,
-    raw_tets: Vec<u8>,
+    /// 1 for a wall cell, 0 for an infill cell: tetrahedra, then prisms, then pyramids.
+    raw_cells: Vec<u8>,
     wall_volume: f64,
     core_volume: f64,
     boundary_triangles: Vec<u32>,
@@ -1089,7 +1096,7 @@ impl VolumeMesh {
             &mesh.solid,
             &mesh.prisms,
             &mesh.pyramids,
-            &mesh.raw_tets,
+            &mesh.raw_cells,
             mesh.wall_volume,
             mesh.core_volume,
             passes,
@@ -1100,7 +1107,7 @@ impl VolumeMesh {
         mesh: &Tet10Mesh,
         prisms: &[[u32; 15]],
         pyramids: &[[u32; 13]],
-        raw_tets: &[bool],
+        raw_cells: &[bool],
         wall_volume: f64,
         core_volume: f64,
         passes: u32,
@@ -1146,11 +1153,9 @@ impl VolumeMesh {
             tets: mesh.tets.iter().flatten().copied().collect(),
             prisms: prisms.iter().flatten().copied().collect(),
             pyramids: pyramids.iter().flatten().copied().collect(),
-            raw_tets: if raw_tets.is_empty() {
-                vec![1; mesh.tets.len()]
-            } else {
-                raw_tets.iter().map(|&raw| u8::from(raw)).collect()
-            },
+            raw_cells: (0..mesh.tets.len() + prisms.len() + pyramids.len())
+                .map(|cell| u8::from(crate::fem::is_raw(raw_cells, cell)))
+                .collect(),
             wall_volume,
             core_volume,
             boundary_triangles: mesh.faces.iter().flatten().copied().collect(),
@@ -1220,9 +1225,9 @@ impl VolumeMesh {
         self.pyramids.clone()
     }
 
-    #[wasm_bindgen(getter, js_name = rawTets)]
-    pub fn raw_tets(&self) -> Vec<u8> {
-        self.raw_tets.clone()
+    #[wasm_bindgen(getter, js_name = rawCells)]
+    pub fn raw_cells(&self) -> Vec<u8> {
+        self.raw_cells.clone()
     }
 
     #[wasm_bindgen(getter, js_name = wallVolume)]
@@ -1840,7 +1845,7 @@ impl Part {
         Ok(())
     }
 
-    /// Restores the mesh of a study file. `node_tags` and `raw_tets` as in `VolumeMesh`.
+    /// Restores the mesh of a study file. `node_tags` and `raw_cells` as in `VolumeMesh`.
     #[wasm_bindgen(js_name = setMesh)]
     #[allow(clippy::too_many_arguments)]
     pub fn set_mesh(
@@ -1849,7 +1854,7 @@ impl Part {
         tets: Vec<u32>,
         prisms: Vec<u32>,
         pyramids: Vec<u32>,
-        raw_tets: Vec<u8>,
+        raw_cells: Vec<u8>,
         node_tags: Vec<u32>,
         faces: Vec<u32>,
         face_ids: Vec<u32>,
@@ -1866,7 +1871,11 @@ impl Part {
             || !tets.len().is_multiple_of(10)
             || !prisms.len().is_multiple_of(15)
             || !pyramids.len().is_multiple_of(13)
-            || raw_tets.len() * 10 != tets.len()
+            || ![
+                tets.len() / 10,
+                tets.len() / 10 + prisms.len() / 15 + pyramids.len() / 13,
+            ]
+            .contains(&raw_cells.len())
             || node_tags.len() != 2 * count
             || face_ids.len() * 6 != faces.len()
             || face_ids
@@ -1905,7 +1914,7 @@ impl Part {
             },
             prisms: prisms.as_chunks::<15>().0.to_vec(),
             pyramids: pyramids.as_chunks::<13>().0.to_vec(),
-            raw_tets: raw_tets.iter().map(|&raw| raw != 0).collect(),
+            raw_cells: raw_cells.iter().map(|&raw| raw != 0).collect(),
             wall_volume,
             core_volume,
         };
@@ -2475,7 +2484,7 @@ impl Part {
             &fe.tets,
             &fe.prisms,
             &fe.pyramids,
-            &fe.raw_tets,
+            &fe.raw_cells,
             state.infill,
             state.material,
             state.layered,
@@ -2523,7 +2532,7 @@ impl Part {
             &fe.tets,
             &fe.prisms,
             &fe.pyramids,
-            &fe.raw_tets,
+            &fe.raw_cells,
             &fe.faces,
             &fe.face_ids,
             &fe.locks,
@@ -3047,7 +3056,7 @@ mod tests {
                 meshed.tets(),
                 meshed.prisms(),
                 meshed.pyramids(),
-                meshed.raw_tets(),
+                meshed.raw_cells(),
                 meshed.node_tags(),
                 meshed.boundary_triangles(),
                 meshed.boundary_face_ids().into_iter().step_by(4).collect(),

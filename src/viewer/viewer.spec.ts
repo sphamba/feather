@@ -883,7 +883,7 @@ it('builds slice caps with field values and the selected displacement', async ()
   const coreFI = new Float32Array([5, 6, 7, 8])
   const result = {
     nodePositions: positions,
-    mesh: { tets, rawTets: new Uint8Array([1]) },
+    mesh: { tets, rawCells: new Uint8Array([1]) },
     fi: new Float32Array(4).fill(20),
     wallFI,
     coreFI,
@@ -942,7 +942,7 @@ it('builds slice caps with field values and the selected displacement', async ()
     expected(volumeDisplacement, wallFI).values,
   )
 
-  result.mesh.rawTets[0] = 0
+  result.mesh.rawCells[0] = 0
   viewer['updateCap']()
   expect(gl.bufferData.mock.calls[gl.bufferData.mock.calls.length - 1]![1]).toEqual(
     expected(volumeDisplacement, coreFI).values,
@@ -951,12 +951,12 @@ it('builds slice caps with field values and the selected displacement', async ()
   result.wallStressUsage = new Float32Array([0.1, 0.2, 0.3, 0.4])
   result.coreStressUsage = new Float32Array([0.5, 0.6, 0.7, 0.8])
   viewer['field'] = 'stress'
-  result.mesh.rawTets[0] = 1
+  result.mesh.rawCells[0] = 1
   viewer['updateCap']()
   expect(gl.bufferData.mock.calls[gl.bufferData.mock.calls.length - 1]![1]).toEqual(
     expected(volumeDisplacement, result.wallStressUsage).values,
   )
-  result.mesh.rawTets[0] = 0
+  result.mesh.rawCells[0] = 0
   viewer['updateCap']()
   expect(gl.bufferData.mock.calls[gl.bufferData.mock.calls.length - 1]![1]).toEqual(
     expected(volumeDisplacement, result.coreStressUsage).values,

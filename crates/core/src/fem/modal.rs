@@ -35,18 +35,24 @@ pub fn mass_matrix(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     infill: f64,
     density: f64,
 ) -> BsrMatrix {
-    assert_eq!(raw_tets.len(), tets.len());
+    let density = |cell: usize| {
+        density
+            * if super::is_raw(raw_cells, cell) {
+                1.0
+            } else {
+                infill
+            }
+    };
     let mut matrix = BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids);
     add_computed_elements(&mut matrix, tets, |index| {
         let positions = tets[index].map(|node| nodes[node as usize]);
-        let density = density * if raw_tets[index] { 1.0 } else { infill };
         solid_mass::<10, 36, 30>(
             &positions,
-            density,
+            density(index),
             &TET10_MASS_POINTS,
             &TET10_MASS_WEIGHTS,
             tet10_values,
@@ -57,7 +63,7 @@ pub fn mass_matrix(
         let positions = prisms[index].map(|node| nodes[node as usize]);
         solid_mass::<15, 27, 45>(
             &positions,
-            density,
+            density(tets.len() + index),
             &PENTA15_MASS_POINTS,
             &PENTA15_MASS_WEIGHTS,
             penta15_values,
@@ -68,7 +74,7 @@ pub fn mass_matrix(
         let positions = pyramids[index].map(|node| nodes[node as usize]);
         solid_mass::<13, 36, 39>(
             &positions,
-            density,
+            density(tets.len() + prisms.len() + index),
             &PYRA13_POINTS,
             &PYRA13_WEIGHTS,
             pyra13_values,
@@ -87,7 +93,7 @@ pub fn check(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    raw_tets: &[bool],
+    raw_cells: &[bool],
     faces: &[[u32; 6]],
     face_ids: &[u32],
     locks: &[Lock],
@@ -111,9 +117,17 @@ pub fn check(
     }
     let projectors = project_constraints(&constraints);
     let stiffness = assemble_mixed(
-        nodes, tets, prisms, pyramids, raw_tets, infill, material, layered,
+        nodes, tets, prisms, pyramids, raw_cells, infill, material, layered,
     );
-    let mass = mass_matrix(nodes, tets, prisms, pyramids, raw_tets, infill, material[2]);
+    let mass = mass_matrix(
+        nodes,
+        tets,
+        prisms,
+        pyramids,
+        raw_cells,
+        infill,
+        material[2],
+    );
     let rigid = |error: String| {
         if error == MOVEMENT_ERROR || error.contains("positive definite") {
             RIGID_BODY_ERROR.to_string()

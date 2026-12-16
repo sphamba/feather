@@ -602,7 +602,7 @@ impl GpuTangent {
         tets: &[[u32; 10]],
         prisms: &[[u32; 15]],
         pyramids: &[[u32; 13]],
-        raw_tets: &[bool],
+        raw_cells: &[bool],
         params: &[f32; 81],
         plasticity: bool,
         mixed: bool,
@@ -649,7 +649,7 @@ impl GpuTangent {
                 setup.kernel(
                     nodes,
                     tets,
-                    |index| raw_tets[index],
+                    |index| crate::fem::is_raw(raw_cells, index),
                     &TET10_POINTS,
                     &TET10_WEIGHTS,
                     tet10_gradients,
@@ -657,7 +657,7 @@ impl GpuTangent {
                 setup.kernel(
                     nodes,
                     prisms,
-                    |_| true,
+                    |index| crate::fem::is_raw(raw_cells, tets.len() + index),
                     &PENTA15_POINTS,
                     &PENTA15_WEIGHTS,
                     penta15_gradients,
@@ -665,7 +665,7 @@ impl GpuTangent {
                 setup.kernel(
                     nodes,
                     pyramids,
-                    |_| true,
+                    |index| crate::fem::is_raw(raw_cells, tets.len() + prisms.len() + index),
                     &PYRA13_POINTS,
                     &PYRA13_WEIGHTS,
                     pyra13_gradients,

@@ -51,7 +51,7 @@ export function sliceCap(
   normal: ArrayLike<number>,
   scale: number,
   prisms: ArrayLike<number> = [],
-  rawTets: ArrayLike<number> = [],
+  rawCells: ArrayLike<number> = [],
   coreValues: ArrayLike<number> = values,
   pyramids: ArrayLike<number> = [],
   elementValues?: ArrayLike<number>,
@@ -132,7 +132,7 @@ export function sliceCap(
   }
 
   for (let tet = 0; tet + 9 < tets.length; tet += 10) {
-    const sourceValues = rawTets[tet / 10] === 0 ? coreValues : values
+    const sourceValues = rawCells[tet / 10] === 0 ? coreValues : values
     for (let local = 0; local < 10; local++) {
       const node = tets[tet + local]!
       for (let axis = 0; axis < 3; axis++)
@@ -146,13 +146,14 @@ export function sliceCap(
   }
 
   for (let prism = 0; prism + 14 < prisms.length; prism += 15) {
+    const sourceValues = rawCells[tets.length / 10 + prism / 15] === 0 ? coreValues : values
     for (let local = 0; local < 15; local++) {
       const node = prisms[prism + local]!
       for (let axis = 0; axis < 3; axis++)
         points[local]![axis] = positions[node * 3 + axis]! + scale * displacement[node * 3 + axis]!
       cellValues[local] = elementValues
         ? elementValues[tets.length / 10 + prism / 15]!
-        : values[node]!
+        : sourceValues[node]!
     }
     for (let centre = 0; centre < PRISM_CENTRES.length; centre++) {
       const weights = PRISM_CENTRES[centre]!
@@ -176,13 +177,15 @@ export function sliceCap(
   }
 
   for (let pyramid = 0; pyramid + 12 < pyramids.length; pyramid += 13) {
+    const cell = tets.length / 10 + prisms.length / 15 + pyramid / 13
+    const sourceValues = rawCells[cell] === 0 ? coreValues : values
     for (let local = 0; local < 13; local++) {
       const node = pyramids[pyramid + local]!
       for (let axis = 0; axis < 3; axis++)
         points[local]![axis] = positions[node * 3 + axis]! + scale * displacement[node * 3 + axis]!
       cellValues[local] = elementValues
-        ? elementValues[tets.length / 10 + prisms.length / 15 + pyramid / 13]!
-        : values[node]!
+        ? elementValues[cell]!
+        : sourceValues[node]!
     }
     const centre = points[13]!
     centre.fill(0)
@@ -208,8 +211,8 @@ export interface ElementMesh {
   tets: ArrayLike<number>
   prisms: ArrayLike<number>
   pyramids: ArrayLike<number>
-  /** 1 for a wall tetrahedron, 0 for an infill tetrahedron. Prisms and pyramids are wall. */
-  rawTets?: ArrayLike<number>
+  /** 1 for a wall cell, 0 for an infill cell, in the order tetrahedra, prisms, pyramids. */
+  rawCells?: ArrayLike<number>
 }
 
 /** Element colors in the order tetrahedron, prism, pyramid, then the color of an element that is not rated. */
@@ -422,7 +425,7 @@ export function elementValues(
   for (let element = 0; element < values.length; element++) {
     if (colorBy === 'type') values[element] = element < tets ? 0 : element < tets + prisms ? 1 : 2
     else if (colorBy === 'print')
-      values[element] = element < tets && mesh.rawTets?.[element] === 0 ? 0 : 1
+      values[element] = mesh.rawCells?.[element] === 0 ? 0 : 1
     else if (element >= tets) values[element] = -1
     else {
       const ratio = (aspectRatios[element]! - 1) / (ASPECT_RATIO_MAX - 1)
