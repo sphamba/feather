@@ -266,3 +266,29 @@ fn mesh_size_applies_to_the_mesh_and_the_refinement() {
     assert!(small > default);
     assert!(small_refined > default_refined);
 }
+
+#[test]
+fn thin_plate_mesh_has_columns_with_regions() {
+    let mut part = load_stl(include_bytes!("../../../assets/thin_plate.stl")).unwrap();
+    for (wall, infill, regions) in [
+        (None, Some(0.5), [true, false]),
+        (None, Some(1.0), [false, true]),
+        (Some(0.2), Some(0.5), [true, true]),
+        (Some(0.2), Some(1.0), [false, true]),
+    ] {
+        let mesh = part
+            .mesh(wall, infill, None, None, None, None, None)
+            .unwrap();
+        let cells = mesh.tet_count() + mesh.prism_count() + mesh.pyramid_count();
+        let raw = mesh.raw_cells();
+        println!(
+            "wall {wall:?} infill {infill:?}: {} tets, {} prisms, {} pyramids",
+            mesh.tet_count(),
+            mesh.prism_count(),
+            mesh.pyramid_count()
+        );
+        assert!(mesh.prism_count() > 0);
+        assert_eq!(raw.len(), cells as usize);
+        assert_eq!([raw.contains(&0), raw.contains(&1)], regions);
+    }
+}

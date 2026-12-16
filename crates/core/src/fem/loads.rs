@@ -1000,7 +1000,9 @@ mod tests {
             }
         }
         for i in 0..3 {
-            nodes.push(std::array::from_fn(|k| 0.5 * (nodes[i][k] + nodes[i + 3][k])));
+            nodes.push(std::array::from_fn(|k| {
+                0.5 * (nodes[i][k] + nodes[i + 3][k])
+            }));
         }
         let prism = [std::array::from_fn(|i| i as u32)];
         let weight = |raw_cells: &[bool]| {

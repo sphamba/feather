@@ -163,6 +163,38 @@ pub fn solid_fraction(wall_thickness: f64, infill: f64) -> f64 {
     if wall_thickness > 0.0 { 1.0 } else { infill }
 }
 
+/// The column mesh of a swept thin part, or `None` for the other parts. Without an infill solid,
+/// the cells are wall if `fraction` is 1. A part that the column mesh fails on uses the other
+/// routes.
+// Ceiling: parts with mesh constraints (load points, zones) use the other routes, and result-driven
+// refinement remeshes with tets. Upgrade: imprint the constraints on the swept surface and give
+// the swept size field the result sizes.
+fn swept_mesh(
+    geometry: &Geometry,
+    solid: Option<&Geometry>,
+    params: &mesh::Params,
+    wall_thickness: f64,
+    fraction: f64,
+) -> Option<MixedMesh> {
+    let constraints = &params.constraints;
+    if !(constraints.points.is_empty()
+        && constraints.zones.is_empty()
+        && constraints.edges.is_empty())
+    {
+        return None;
+    }
+    let mut fe = MixedMesh::from_layer(
+        mesh::sweep::swept_mesh(geometry, solid, params, wall_thickness).ok()??,
+    );
+    if solid.is_none() {
+        let raw = fraction >= 1.0;
+        let volume = fe.wall_volume + fe.core_volume;
+        fe.raw_cells.fill(raw);
+        (fe.wall_volume, fe.core_volume) = if raw { (volume, 0.0) } else { (0.0, volume) };
+    }
+    Some(fe)
+}
+
 fn quadratic_mesh(
     linear: &crate::mesh::TetMesh,
     geometry: &Geometry,
@@ -1964,7 +1996,16 @@ impl Part {
             line_width,
         )
         .map_err(|error| JsError::new(&error))?;
-        let (fe, passes) = if let Some(solid) = solid {
+        let swept = swept_mesh(
+            &self.geometry,
+            solid,
+            &params,
+            wall_thickness,
+            solid_fraction(wall_thickness, infill),
+        );
+        let (fe, passes) = if let Some(fe) = swept {
+            (fe, 1)
+        } else if let Some(solid) = solid {
             let mesh = layered_mesh(
                 &self.geometry,
                 solid,
