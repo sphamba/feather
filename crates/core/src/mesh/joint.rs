@@ -10,7 +10,7 @@ use super::layer::{LayerMesh, cut_at_infill};
 use super::surface::SurfaceMesh;
 use super::sweep::{
     Columns, area_solid, area_surface, closest_on_segment, columns, distance2, finish, free_size,
-    remesh,
+    remesh, rim_folds,
 };
 use super::thin::{ThinPair, cut_edges, cut_thin_areas, thin_pairs};
 use super::{Lock, Params, Point, boundary_triangles, default_size, volume};
@@ -857,12 +857,13 @@ fn merge(
         else {
             return Ok(None);
         };
-        // Shortcut: an area with infill keeps the part out of the joint mesh. Upgrade: joints of
-        // columns with wall, infill and wall layers.
-        let Some(None) = area_solid(&surface, solid, thickness) else {
+        let Some(area_solid) = area_solid(&surface, solid, thickness) else {
             return Ok(None);
         };
-        let local = columns(geometry, bvh, surface, None, thickness, diagonal)?;
+        if area_solid.is_some() && rim_folds(geometry, bvh, area.pair.source, thickness) {
+            return Ok(None);
+        }
+        let local = columns(geometry, bvh, surface, area_solid, thickness, diagonal)?;
         let map: Vec<u32> = (0..local.nodes.len())
             .map(|node| {
                 original.get(node).copied().unwrap_or_else(|| {

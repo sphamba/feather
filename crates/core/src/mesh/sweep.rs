@@ -90,7 +90,7 @@ fn facet_normal(geometry: &Geometry, triangle: u32) -> Point {
 
 /// True if the inner offset by `t` of a boundary edge of A folds back, as on a convex side round
 /// with a radius less than `t`.
-fn rim_folds(geometry: &Geometry, bvh: &Bvh, source: u32, t: f64) -> bool {
+pub(super) fn rim_folds(geometry: &Geometry, bvh: &Bvh, source: u32, t: f64) -> bool {
     let rims = geometry
         .edges
         .iter()
@@ -562,7 +562,10 @@ pub(super) fn columns(
         for node in [a, b] {
             boundary[node as usize] = true;
             cut[node as usize] |= face == u32::MAX;
-            side_normals[node as usize].push(normal);
+            // The inner nodes at a cut stay on the cut plane.
+            if face != u32::MAX {
+                side_normals[node as usize].push(normal);
+            }
             side_faces[node as usize] = face;
         }
     }
@@ -661,6 +664,10 @@ pub(super) fn columns(
         .iter()
         .map(|triangle| triangle.iter().any(|&node| rim[node as usize]))
         .collect();
+    let cut_ring: Vec<bool> = triangles
+        .iter()
+        .map(|triangle| triangle.iter().any(|&node| cut[node as usize]))
+        .collect();
     let mut faces: Vec<[u32; 3]> = Vec::new();
     let (mut quads, mut quad_ids) = (Vec::new(), Vec::new());
     let mut joints = Vec::new();
@@ -704,8 +711,13 @@ pub(super) fn columns(
             }
         }
     }
-    // If the side quad of the edge (a, b) in `layer` is split from the upper node of a.
+    // If the side quad of the edge (a, b) in `layer` is split from the upper node of a. In the
+    // wall layers of a column with side walls, the quads split from the nodes at a cut, as the
+    // pyramids of the cells next to the side walls.
     let first = |layer: usize, a: u32, b: u32| {
+        if walls.is_some() && layer != 1 && cut[a as usize] != cut[b as usize] {
+            return cut[a as usize];
+        }
         given(layer, a, b) != flipped.contains(&(layer, [a.min(b), a.max(b)]))
     };
     // The side quad of the edge (a, b) between the levels `up` and `down`, as 2 outward triangles.
@@ -728,9 +740,13 @@ pub(super) fn columns(
     let mut raw_tets = Vec::new();
     let mut pyramids: Vec<[u32; 5]> = Vec::new();
     let mut raw_pyramids = Vec::new();
+    // The side walls with a line on a cut edge, with the diagonals of their faces to the layers.
+    let mut cut_walls = Vec::new();
     for &([a, b], face) in &sides {
-        if walls.is_some() {
-            for outer in side_triangles(a, b, &source, &target, rank(a) < rank(b)) {
+        if walls.is_some() && face != u32::MAX && (cut[a as usize] || cut[b as usize]) {
+            cut_walls.push((a, b, face, [0, 1, 2].map(|layer| first(layer, a, b))));
+        } else if walls.is_some() && face != u32::MAX {
+            for outer in side_triangles(a, b, &source, &target, first(1, a, b)) {
                 let inner = outer.map(|node| {
                     if (node as usize) < count {
                         levels[1][node as usize]
@@ -769,20 +785,24 @@ pub(super) fn columns(
     }
 
     for (layer, &wall) in layer_walls.iter().enumerate() {
-        // The wall layers of a column with side walls are prisms. The other layers split at the rim.
-        let split = walls.is_none() || layer == 1;
+        // The wall layers of a column with side walls split only at the cuts, and keep their
+        // quads to the side walls that are not at a cut. The other layers split at the rim.
+        let wall_layer = walls.is_some() && layer != 1;
+        let ring = if wall_layer { &cut_ring } else { &ring };
         for (index, &tri) in triangles.iter().enumerate() {
             let [upper, lower] =
                 [layer, layer + 1].map(|level| tri.map(|node| levels[level][node as usize]));
-            if !(split && ring[index]) {
+            if !ring[index] {
                 prisms.push([upper[0], upper[1], upper[2], lower[0], lower[1], lower[2]]);
                 raw_prisms.push(wall);
                 continue;
             }
             let kept = [0, 1, 2].map(|k| {
-                across
-                    .get(&[tri[(k + 1) % 3], tri[k]])
-                    .is_some_and(|&other| !ring[other])
+                let [u, v] = [tri[k], tri[(k + 1) % 3]];
+                across.get(&[v, u]).map_or(
+                    wall_layer && !cut[u as usize] && !cut[v as usize],
+                    |&other| !ring[other],
+                )
             });
             let (cell_tets, pyramid) =
                 split_column(&nodes, |a, b| first(layer, a, b), tri, upper, lower, kept)?;
@@ -792,6 +812,68 @@ pub(super) fn columns(
                 pyramids.push(pyramid);
                 raw_pyramids.push(wall);
             }
+        }
+    }
+
+    // A side wall at a cut gets a center node. Its face to the next side wall stays a quad, its
+    // face on the cut plane is a joint, and its other faces split by their diagonals.
+    let invalid = |position: Point| FeatureError::LayerRecovery {
+        cause: "A side wall at the end of a thin area is not valid.".to_string(),
+        position,
+    };
+    for (a, b, face, firsts) in cut_walls {
+        let line = |node: u32| [0, 1, 2, 3].map(|level| levels[level][node as usize]);
+        let hex: Vec<u32> = line(a).into_iter().chain(line(b)).collect();
+        let center =
+            [0, 1, 2].map(|k| hex.iter().map(|&n| nodes[n as usize][k]).sum::<f64>() / 8.0);
+        let c = add_node(&mut nodes, &mut locks, center, Lock::Free);
+        // The faces of the side wall, outward.
+        let mut outward = Vec::new();
+        for outer in side_triangles(a, b, &source, &target, firsts[1]) {
+            faces.push(outer);
+            face_ids.push(face);
+            outward.push(outer);
+        }
+        for (layer, &first) in firsts.iter().enumerate() {
+            outward.extend(
+                side_triangles(a, b, &levels[layer], &levels[layer + 1], first)
+                    .map(|[p, q, r]| [p, r, q]),
+            );
+        }
+        let along = sub(nodes[b as usize], nodes[a as usize]);
+        for (node, sign) in [(a, -1.0), (b, 1.0)] {
+            let [p0, p1, p2, p3] = line(node);
+            let at = |n: u32| nodes[n as usize];
+            let normal = cross(sub(at(p2), at(p0)), sub(at(p3), at(p1)));
+            let quad = if sign * dot(normal, along) > 0.0 {
+                [p0, p1, p2, p3]
+            } else {
+                [p3, p2, p1, p0]
+            };
+            if cut[node as usize] {
+                for tri in [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]] {
+                    joints.push(tri);
+                    outward.push(tri);
+                }
+                continue;
+            }
+            let pyramid = [quad[3], quad[2], quad[1], quad[0], c];
+            let positive = (0..4).all(|i| {
+                volume([i, (i + 1) % 4, (i + 3) % 4, 4].map(|k| nodes[pyramid[k] as usize])) > 0.0
+            });
+            if !positive {
+                return Err(invalid(nodes[node as usize]));
+            }
+            pyramids.push(pyramid);
+            raw_pyramids.push(true);
+        }
+        for [p, q, r] in outward {
+            let tet = [p, r, q, c];
+            if volume(tet.map(|n| nodes[n as usize])) <= 0.0 {
+                return Err(invalid(center));
+            }
+            tets.push(tet);
+            raw_tets.push(true);
         }
     }
 

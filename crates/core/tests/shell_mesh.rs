@@ -1154,7 +1154,6 @@ fn shell_regions(
     d: f64,
     depth: impl Fn(P) -> f64,
     curved: bool,
-    joints: bool,
 ) {
     let part_volume = solid_volume(&part());
     println!(
@@ -1172,31 +1171,28 @@ fn shell_regions(
             let columns = swept_mesh(&geometry, solid.as_ref(), &Params::default(), t)
                 .unwrap_or_else(|error| panic!("{case}: {error}"));
             let elapsed = start.elapsed();
-            let swept = !joints || solid.is_none();
-            assert_eq!(columns.is_some(), swept, "{case}: column mesh");
-            if let Some(swept) = columns {
-                check_layer_mesh(&geometry, solid.as_ref(), &swept, curved, t, elapsed);
-                let count = |raw: &[bool], wall: bool| raw.iter().filter(|&&r| r == wall).count();
-                let cells: Vec<&[u32]> = swept
-                    .tets
-                    .iter()
-                    .map(|tet| &tet[..4])
-                    .chain(swept.prisms.iter().map(|prism| &prism[..6]))
-                    .chain(swept.pyramids.iter().map(|pyramid| &pyramid[..5]))
-                    .collect();
-                println!(
-                    "SWEEP {case}: prisms wall {} infill {}, pyramids wall {} infill {}, tets wall {} infill {}, wall volume {:.3}, infill volume {:.3}, {}",
-                    count(&swept.raw_prisms, true),
-                    count(&swept.raw_prisms, false),
-                    count(&swept.raw_pyramids, true),
-                    count(&swept.raw_pyramids, false),
-                    count(&swept.raw_tets, true),
-                    count(&swept.raw_tets, false),
-                    swept.wall_volume,
-                    swept.core_volume,
-                    shell_stats(&swept.nodes, &cells, &swept.prisms, d, &depth)
-                );
-            }
+            let swept = columns.unwrap_or_else(|| panic!("{case}: no column mesh"));
+            check_layer_mesh(&geometry, solid.as_ref(), &swept, curved, t, elapsed);
+            let count = |raw: &[bool], wall: bool| raw.iter().filter(|&&r| r == wall).count();
+            let cells: Vec<&[u32]> = swept
+                .tets
+                .iter()
+                .map(|tet| &tet[..4])
+                .chain(swept.prisms.iter().map(|prism| &prism[..6]))
+                .chain(swept.pyramids.iter().map(|pyramid| &pyramid[..5]))
+                .collect();
+            println!(
+                "SWEEP {case}: prisms wall {} infill {}, pyramids wall {} infill {}, tets wall {} infill {}, wall volume {:.3}, infill volume {:.3}, {}",
+                count(&swept.raw_prisms, true),
+                count(&swept.raw_prisms, false),
+                count(&swept.raw_pyramids, true),
+                count(&swept.raw_pyramids, false),
+                count(&swept.raw_tets, true),
+                count(&swept.raw_tets, false),
+                swept.wall_volume,
+                swept.core_volume,
+                shell_stats(&swept.nodes, &cells, &swept.prisms, d, &depth)
+            );
             let Some(solid) = solid else {
                 let plain =
                     feather_core::mesh::mesh(&geometry, &Params::default(), None, &mut |_, _| {})
@@ -1265,14 +1261,7 @@ fn span(half: f64, n: usize) -> Vec<f64> {
 
 #[test]
 fn thin_plate_regions() {
-    shell_regions(
-        "plate",
-        || block([20.0, 20.0, 2.0]),
-        2.0,
-        |p| p[2],
-        FLAT,
-        false,
-    );
+    shell_regions("plate", || block([20.0, 20.0, 2.0]), 2.0, |p| p[2], FLAT);
 }
 
 /// A 90 degree sector of a tube with inner radius 20 mm, 2 mm thick and 20 mm long.
@@ -1304,14 +1293,13 @@ fn thin_cylindrical_shell_regions() {
         2.0,
         |p| p[0].hypot(p[1]) - 20.0,
         CURVED,
-        false,
     );
 }
 
 #[test]
 fn thin_spherical_shell_regions() {
     let depth = |p: P| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() - 20.0;
-    shell_regions("sphere", spherical_shell, 2.0, depth, CURVED, false);
+    shell_regions("sphere", spherical_shell, 2.0, depth, CURVED);
 }
 
 /// An L-bracket with 2 mm thick legs, 40 mm long and 20 mm wide.
@@ -1338,12 +1326,12 @@ fn ribbed_plate() -> Mesh {
 #[test]
 fn thin_l_bracket_regions() {
     let depth = |p: P| p[0].min(p[1]);
-    shell_regions("l-bracket", thin_l_bracket, 2.0, depth, FLAT, true);
+    shell_regions("l-bracket", thin_l_bracket, 2.0, depth, FLAT);
 }
 
 #[test]
 fn ribbed_plate_regions() {
-    shell_regions("ribbed plate", ribbed_plate, 2.0, |p| p[2], FLAT, true);
+    shell_regions("ribbed plate", ribbed_plate, 2.0, |p| p[2], FLAT);
 }
 
 /// A 10 mm block, 20 mm wide, with a fin 2 mm thick and 30 mm long at its bottom.
