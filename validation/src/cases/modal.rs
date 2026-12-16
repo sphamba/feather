@@ -46,7 +46,7 @@ pub fn cases() -> Vec<Case> {
             },
         ],
         base: 1,
-        levels: [3, 3, 3, 3, 3],
+        levels: [4; 5],
         notes: [None; 5],
         curve: &[],
         reference_curve: Vec::new(),

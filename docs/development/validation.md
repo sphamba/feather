@@ -4,11 +4,12 @@ The validation cases compare the solver with analytical and reference values on 
 
 ## Run
 
-| Command                                                                                 | Function                                                                                     |
-| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `cargo run --release -p feather-validation -- --quick`                                  | Quick run: the first (coarsest) level of all cases, less than 1 min. CI runs it              |
-| `pnpm validation`                                                                       | Full run: all the levels of all the cases to `validation/results.json`, approximately 1 hour |
-| `cargo run --release -p feather-validation -- --case <id> --levels <k> --family <name>` | Run one case, fewer levels or one family                                                     |
+| Command                                                                                 | Function                                                                                        |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `cargo run --release -p feather-validation -- --quick`                                  | Quick run: the first (coarsest) level of all cases, less than 1 min. CI runs it                 |
+| `pnpm validation`                                                                       | Full run: all the levels of all the cases to `validation/results.json`, approximately 2.5 hours |
+| `cargo run --release -p feather-validation -- --case <id> --levels <k> --family <name>` | Run one case, fewer levels or one family                                                        |
+| `cargo run --release -p feather-validation -- --case <id> --family <name> --level <n>`  | Run only the level n (1, 2, 4 or 8), also a level that the full run does not run                |
 
 The run has no random input, and the thread count does not change the meshes.
 

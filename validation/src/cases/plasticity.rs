@@ -126,7 +126,7 @@ pub fn cases() -> Vec<Case> {
                 limit: 0.2,
             }],
             base: 1,
-            levels: [3, 3, 3, 3, 4],
+            levels: [4, 3, 3, 3, 4],
             notes: [None; 5],
             curve: &["moment", "end_rotation"],
             reference_curve: (0..=40)

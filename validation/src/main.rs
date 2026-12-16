@@ -248,6 +248,7 @@ fn main() -> Result<(), String> {
     let mut level_count = 4;
     let mut selected_family = None;
     let mut out = None;
+    let mut only_level = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--quick" {
@@ -272,6 +273,15 @@ fn main() -> Result<(), String> {
                         .into_iter()
                         .find(|family| family.name() == value)
                         .ok_or_else(|| format!("Unknown family {value}."))?,
+                )
+            }
+            "--level" => {
+                only_level = Some(
+                    value
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| n.is_power_of_two() && *n <= 8)
+                        .ok_or("--level must be 1, 2, 4 or 8.")?,
                 )
             }
             "--out" => out = Some(value),
@@ -311,8 +321,15 @@ fn main() -> Result<(), String> {
                 continue;
             }
             let mut levels: Vec<Level> = Vec::new();
-            let count = level_count.min(case.levels[family as usize]);
+            let count = if only_level.is_some() {
+                4
+            } else {
+                level_count.min(case.levels[family as usize])
+            };
             for k in 0..count {
+                if only_level.is_some_and(|n| case.base << k != n) {
+                    continue;
+                }
                 let level = (case.run)(family, case.base << k)
                     .map_err(|message| format!("{} {}: {message}", case.id, family.name()))?;
                 let errors: Vec<String> = case
