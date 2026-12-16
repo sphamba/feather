@@ -82,7 +82,7 @@ The wall of the rest has an effect on the wall and infill volumes and on the sti
 | B. Wall prism layer in the rest, open at the joints | Prisms                            | On the infill solid                     | Best wall shape                                                                      | Large: the layered mesh must leave the joints open and use the column nodes |
 | C. Flag of each rest tetrahedron from its center    | Tetrahedra                        | Error up to one tetrahedron at the wall | The wall and infill boundary is not on the infill surface                            | Smallest                                                                    |
 
-We use option A, because the wall and infill volumes stay on the infill solid, as in the layered mesh. Option B is the upgrade path.
+We use option A, because the wall and infill volumes stay on the infill solid, as in the layered mesh. Option B is the upgrade path, see section 5.
 
 ### 4.2 Steps
 
@@ -113,3 +113,43 @@ Walls 1.2 mm, line width 0.4 mm, infill 20 %. The time is the time of the mesh. 
 |                                                      | Columns | 114354 | 2713   | 1077     | 7.47 s | 1.003                 | Yes   |
 
 The mean displacement of the loaded face, with the face at the other end fixed, changes by -0.15 % for the part with plates and by +1.5 % for the H section, from the layered mesh to the column mesh.
+
+## 5. Wall layer in the rest of parts with joints
+
+In section 4, the rest of a part with joints gets tetrahedra, and the cut at the infill surface refines them at the edges and corners of the infill solid. This block gives the rest the wall prism layer of the layered mesh. The layer is open to the infill at the joints (option B of section 4.1).
+
+### 5.1 Rules
+
+| Item          | Rule                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rest surface  | The rest surface of section 4 (the faces out of the thin areas and the joint triangles) is the outer surface of the layered mesh. The rest geometry, with one planar face for each joint triangle, is its geometry. The layered mesh makes the offset, the prisms, the core and the cut as for a part.                                                                                      |
+| Open faces    | The joint faces are open faces. A node with only open faces around it (a column node in a joint, off the part surface) gets the height 0. The other nodes get the offset of the layered mesh from the normals of all their faces, also of the open faces.                                                                                                                                   |
+| Wall at a cut | Where a face of the rest meets a joint, the offset of the node on the cut goes away from the joint by `t`. The joint triangles of the wall bands have one node at the height 0, so they get a pyramid or a tet between the joint and the wall layer. Thus the wall goes around the cut, and the wall bands of the columns touch wall cells. The infill band of a joint is open to the core. |
+| Cut types     | The rule is the same at the cut line on the target, at the cut lines on the side faces and at the concave edge of the source. Where the rest face at a concave edge is in the cut plane, the offset goes below the joint, and the wall cells under the wall band of the source are wall.                                                                                                    |
+| Fixed nodes   | The nodes of the rest surface do not move, so the joints stay as the columns make them. The boundary recovery of the core can split the open faces. Then they are frozen, and the column cells split as in section 1 (Joint). The repairs of the layered mesh do not flip the joint triangles, because each joint triangle is a face.                                                       |
+| Core          | The core gets tetrahedra, and the cut of the layered core cuts them at the infill surface. In the layered mesh, a core tetrahedron with 3 nodes on the part surface is wall. The nodes with only open faces do not count, so a core tetrahedron on the infill band of a joint takes the side of its centroid.                                                                               |
+| Regions       | The wall layer cells of the rest are wall. The core tetrahedra get the flag of their side of the infill surface. The column cells keep their flags.                                                                                                                                                                                                                                         |
+| Fallback      | If the layer of the rest fails (the core recovery fails after the repairs of the layered mesh, all nodes collapse, or the column cells cannot split at the joints), the rest gets the tetrahedra of section 4 (option A). If that fails too, the part gets the layered mesh.                                                                                                                |
+
+The shape of the wall at the cuts has an effect on the cells next to the joints. These are the options:
+
+| Option                      | Wall at the cut                                                     | Cells at the cut                                                                                        | Change                                                                                        |
+| --------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| B1. Height 0 at the cut     | The wall gets thinner to 0 over one element                         | A core wedge between the joint and the wall. The cut at the infill surface makes small tetrahedra in it | Small                                                                                         |
+| B2. Wall around the cut     | The wall goes around the edge between the rest face and the joint   | Pyramids and tetrahedra with edges near `t` between the joint and the wall layer. No core wedge         | Small: open faces in the layered mesh. The columns do not change                              |
+| B3. Shared quads at the cut | The inner node of a node on the cut is the inner node of its column | Wall prisms on the two sides of the cut, with a shared quad                                             | Large: the column cells at the cuts change. A rest face in the cut plane still needs B1 or B2 |
+
+We use B2, because it has no small cells at the cuts, it applies to all cut types, and the columns do not change. B3 is the upgrade path where a rest face is at 90 degrees to the cut plane.
+
+### 5.2 Steps
+
+| Step | Status | Change                                                                                                                                                                                                   | Check                                                                                                                                                                             |
+| ---- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 10a  | Done   | Plan.                                                                                                                                                                                                    | This block.                                                                                                                                                                       |
+| 10b  |        | The layered mesh gives its linear cells, and it takes open faces: the height 0 at the nodes with only open faces, the core flag rule, the freeze of the open faces after the recovery, no full collapse. | The layered mesh does not change: the layer and mesh tests give the same counts.                                                                                                  |
+| 10c  |        | The joint route uses the layer in the rest, with the fallback to section 4.                                                                                                                              | `finned_block_regions`, `thin_l_bracket_regions` and `ribbed_plate_regions`: prisms in the rest, positive `det J`, conforming cells, wall and infill volumes on the infill solid. |
+| 10d  |        | Measure the STL test files and the `assets/` files at the app defaults and at 100 % infill, before and after. Compare the displacement and the solve time of 2 parts.                                    | Element counts, time, volumes, `det J` and mesh validity.                                                                                                                         |
+
+### 5.3 Limits
+
+- The cells at the cuts are pyramids and tetrahedra (option B2). Option B3 would keep prisms there.
