@@ -330,7 +330,8 @@ export abstract class ViewerScene {
       GL.RENDERBUFFER,
       renderbuffers[1]!,
     )
-    const [hw, hh] = [Math.max(1, w >> 1), Math.max(1, h >> 1)]
+    const s = this.options.plate ? 0 : 1
+    const [hw, hh] = [Math.max(1, w >> s), Math.max(1, h >> s)]
     const textures = [
       texture(GL.RGBA8, w, h, GL.NEAREST),
       texture(GL.RGBA8, w, h, GL.NEAREST),

@@ -195,7 +195,8 @@ export abstract class ViewerRender extends ViewerInteraction {
     const { gl, targets, mesh, volumeMesh, programs: p } = this
     if (!targets) return
     const { width: w, height: h } = this.canvas
-    const [hw, hh] = [Math.max(1, w >> 1), Math.max(1, h >> 1)]
+    const s = this.options.plate ? 0 : 1
+    const [hw, hh] = [Math.max(1, w >> s), Math.max(1, h >> s)]
     gl.bindFramebuffer(GL.FRAMEBUFFER, null)
     gl.viewport(0, 0, w, h)
     gl.clearColor(0, 0, 0, 0)
