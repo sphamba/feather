@@ -19,7 +19,6 @@ import {
   PRINT_NAMES,
 } from '@/viewer/slice'
 import { layoutLabels, type LabelState, type Rect } from '@/viewer/labels'
-import { highlightCenter } from '@/viewer/picking'
 import { loadArrows, loadResultant, reactionArrows } from '@/viewer/symbols'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
@@ -32,6 +31,7 @@ import {
   type ResultField,
 } from '@/viewer/result'
 import {
+  highlightCenter,
   MARKER_LABEL,
   MESH_UPLOAD_SPINNER_TRIANGLES,
   normalizedMode,

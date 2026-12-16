@@ -42,6 +42,7 @@ const view = vi.hoisted(() => ({
 vi.mock('@/viewer/viewer', () => ({
   MESH_UPLOAD_SPINNER_TRIANGLES: 100_000,
   normalizedBucklingMode: () => null,
+  highlightCenter: () => null,
   Viewer: function () {
     const calls: Record<string, (...values: unknown[]) => void> = {
       setMesh: () => Object.assign(view, { mesh: null, fields: null }),
