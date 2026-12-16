@@ -91,10 +91,25 @@ We use option A, because the wall and infill volumes stay on the infill solid, a
 | 9a   | Done   | Plan.                                                                                                                                                            | This block.                                                                                                                                    |
 | 9b   | Done   | Thin limit with walls, the layers of each area and the rest cut at the infill surface. The mesh entry uses the joint mesh with walls when each area is all wall. | A block with a thin fin: columns in the fin, positive `det J`, conforming cells, and wall and infill volumes that agree with the infill solid. |
 | 9c   | Done   | Joints of columns with infill: inner nodes at the cuts, joint bands, wall cells at the cuts and side walls at the cuts.                                          | `thin_l_bracket_regions` and `ribbed_plate_regions` get columns with walls and infill, with the same checks.                                   |
-| 9d   | To do  | Measure the STL test files and the `assets/` files at the app defaults and at 100 % infill. Compare the displacement of one solve with the layered mesh.         | Element counts, time, volumes and mesh validity.                                                                                               |
+| 9d   | Done   | Measure the STL test files and the `assets/` files at the app defaults and at 100 % infill. Compare the displacement of one solve with the layered mesh.         | Element counts, time, volumes and mesh validity.                                                                                               |
 
 ### 4.3 Limits
 
 - An area where the infill solid is between A and B at some inner nodes but not at others (a tapered area) uses the layered mesh. A transition ring between columns with 3 and 2 layers would remove this limit.
 - The rest has no wall prisms (option A). At the edges and corners of the infill solid, the cut refines the rest tetrahedra down to edges of `t / 3`, so the rest can have more tetrahedra than the layered core. In a 10 mm block with 1 mm walls, the infill volume is 1 % less than the infill solid. Option B would remove this limit.
 - The rim fold limit of section 3 applies to each area with infill. Such a part uses the layered mesh.
+- An area with a side that is a chain of faces (a fillet or a chamfer between the plate face and its side wall, or at the edge of a hole) has no side face that touches both A and B. Also, the cut joins the plate faces and their tangent fillets into one face, which is not a thin face. Such a part uses the layered mesh. A rule for side chains, with cells under the fillet or chamfer where the outlines of A and B are not the same, would remove this limit.
+- A tapered area is found only after the remesh of the outer surface. Then the part uses the layered mesh, but the time of the remesh is lost (5 s for a part with 300 000 tetrahedra).
+
+### 4.4 Results
+
+Walls 1.2 mm, line width 0.4 mm, infill 20 %. The time is the time of the mesh. The files in `assets/` and the other test parts do not change, at 20 % and at 100 % infill.
+
+| Part                                                 | Route   | Tets   | Prisms | Pyramids | Time   | Infill / infill solid | Valid |
+| ---------------------------------------------------- | ------- | ------ | ------ | -------- | ------ | --------------------- | ----- |
+| Part with 2 mm plates and joints (all-wall areas)    | Layered | 47308  | 2473   | 1099     | 5.46 s | 0.970                 | Yes   |
+|                                                      | Columns | 78637  | 98     | 44       | 3.08 s | 0.971                 | Yes   |
+| H section with 3 to 4 mm flanges (areas with infill) | Layered | 216885 | 18     | 182      | 8.28 s | 0.978                 | Yes   |
+|                                                      | Columns | 114354 | 2713   | 1077     | 7.47 s | 1.003                 | Yes   |
+
+The mean displacement of the loaded face, with the face at the other end fixed, changes by -0.15 % for the part with plates and by +1.5 % for the H section, from the layered mesh to the column mesh.
