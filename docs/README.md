@@ -54,6 +54,7 @@
 - [0013](design/0013-large-rotation.md): Large rotations (Done)
 - [0014](design/0014-buckling.md): Buckling (Partly done)
 - [0015](design/0015-parallel.md): Multi-core meshing and solving (Partly done)
+- [0046](design/0046-optimize.md): the shape optimization with holes
 - [0016](design/0016-print-layers.md): Print layers on the shaded part (Done)
 - [0017](design/0017-nonlinear-material.md): Large strain and plasticity (Done)
 - [0018](design/0018-solve-switches.md): Solve switches and result fields (Done)
@@ -85,6 +86,7 @@
 - [0001](design/0001-plan.md): the open items of the phase plan
 - [0014](design/0014-buckling.md): the nonlinear buckling solve
 - [0015](design/0015-parallel.md): the stage times, the speed targets and the phone check
+- [0046](design/0046-optimize.md): the shape optimization with holes
 
 ## Rules
 
