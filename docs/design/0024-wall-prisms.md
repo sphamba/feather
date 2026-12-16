@@ -273,7 +273,7 @@ The signed error is `(wall tip - reference tip) / reference tip`. Positive error
 
 | Nominal in-plane cell aspect ratio | Wall tip (mm) | TET10 tip (mm) | Signed error | Limit |
 | ---------------------------------: | ------------: | -------------: | -----------: | ----: |
-|                                 10 |  -0.026172559 |   -0.025034911 |  +4.544246 % |   5 % |
+|                                 10 |  -0.025104238 |   -0.025034911 |  +0.276921 % |   5 % |
 
 The result passes the displacement target. This result does not set a stress accuracy target.
 
