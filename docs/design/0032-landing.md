@@ -49,7 +49,13 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 
 ## 3. Features section
 
-- Six panes in a grid of two columns: "From linear elasticity to buckling", "Made for 3D printed parts", "Refine until the result converges" (with the chart), "Light, and local to your computer", "Validated against analytical results" and "Open data formats".
+- Six panes in a grid of two columns: "From linear elasticity to buckling", "Refine until the result converges", "Made for 3D printed parts", "Light, and local to your computer", "Validated against analytical results" and "Open data formats".
+- Each pane has, from top to bottom, the title, the text, a graphic or a list, and the chips or a link. The parts of the panes in the same row align. A line is above each pane.
+- The graphics are schematic, with thin grey axes and leader lines, 12 px labels and no frame:
+  - Analyses: the load and displacement curves of a linear elastic, a plastic and a snap-through part. The chips of the analyses are below.
+  - Convergence: the stress at the weak point for 3 meshes of an L-shaped part. Each mesh is finer at the inner corner, and the points come near a dashed "Converged value" line.
+  - Printed parts: the section of a beam with 3 walls around a 20 % infill.
+- The validation and the format panes have no graphic.
 - The dot of each feature pane has a color of the stress color map. The colors go from the minimum (first pane) to the last color with a contrast of 3:1 on the page background (last pane), in the reading order.
 
 ## 4. Start and footer
