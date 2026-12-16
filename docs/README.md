@@ -84,6 +84,7 @@
 - [0001](design/0001-plan.md): the open items of the phase plan
 - [0014](design/0014-buckling.md): the nonlinear buckling solve
 - [0015](design/0015-parallel.md): the stage times, the speed targets and the phone check
+- [0045](design/0045-reaction-forces.md): reaction forces in the Results step
 
 ## Rules
 
