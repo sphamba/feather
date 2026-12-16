@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // @ts-check
 /**
- * Validator of FEAther study files (.fea), format version 1.8.0 and older versions that it can migrate.
+ * Validator of FEAther study files (.fea), format version 1.9.0 and older versions that it can migrate.
  * See README.md in this directory. No dependency: the caller unzips the file.
  */
 
-export const FORMAT_VERSION = '1.8.0'
+export const FORMAT_VERSION = '1.9.0'
 /** @param {unknown} version @returns {number[]} the major and the minor number, or none */
 const numbers = (version) =>
   (typeof version === 'string' && /^(\d+)\.(\d+)\.\d+$/.exec(version)?.slice(1).map(Number)) || []
@@ -248,6 +248,8 @@ const RESULT_ARRAYS = {
   FieldData: {
     boundary_faces: ['UInt32', 6, 'required'],
     boundary_face_id: ['UInt32', 1, 'required'],
+    boundary_quads: ['UInt32', 8, 'optional'],
+    boundary_quad_id: ['UInt32', 1, 'optional'],
   },
 }
 
@@ -528,24 +530,24 @@ export async function validateStudy(entries, schema) {
       false,
     'does not have a valid kind and id',
   )
-  const boundary = data(results, 'FieldData', 'boundary_faces')
-  const boundaryFaces = data(results, 'FieldData', 'boundary_face_id')
-  if (boundary.length !== boundaryFaces.length * 6)
-    errors.push(
-      'results.vtu FieldData: boundary_faces and boundary_face_id do not have the same number of tuples',
+  for (const [faces, ids, size] of /** @type {const} */ ([
+    ['boundary_faces', 'boundary_face_id', 6],
+    ['boundary_quads', 'boundary_quad_id', 8],
+  ])) {
+    const boundary = data(results, 'FieldData', faces) ?? []
+    const boundaryIds = data(results, 'FieldData', ids) ?? []
+    if (boundary.length !== boundaryIds.length * size)
+      errors.push(
+        `results.vtu FieldData: ${faces} and ${ids} do not have the same number of tuples`,
+      )
+    every(
+      `results.vtu FieldData ${faces}`,
+      boundary,
+      (node) => node < nodes,
+      'is not a point index',
     )
-  every(
-    'results.vtu FieldData boundary_faces',
-    boundary,
-    (node) => node < nodes,
-    'is not a point index',
-  )
-  every(
-    'results.vtu FieldData boundary_face_id',
-    boundaryFaces,
-    exists.face,
-    'is not a face of part.vtp',
-  )
+    every(`results.vtu FieldData ${ids}`, boundaryIds, exists.face, 'is not a face of part.vtp')
+  }
   if (json.results && json.results.maxDeformationNode >= nodes)
     errors.push('study.json /results/maxDeformationNode: the value is not a point of results.vtu')
   return report

@@ -1,6 +1,6 @@
 # FEAther study file format (.fea)
 
-Format version `1.8.0`
+Format version `1.9.0`
 
 This specification tells how a FEAther study file (`.fea`) is made. Use it to read or write a study file with another tool. Section 1 gives an overview. Sections 2 to 14 are the full reference.
 
@@ -25,7 +25,7 @@ This is a short `study.json`. The part is a beam in mm. One face is fixed, and a
 
 ```json
 {
-  "formatVersion": "1.8.0",
+  "formatVersion": "1.9.0",
   "app": { "version": "0.1.0" },
   "part": { "name": "beam.stl", "unit": "mm", "simplify": { "enabled": false, "t": 0.1 } },
   "orientation": {
@@ -101,7 +101,7 @@ All the fields are required, but `app`.
 
 | Field           | Type           | Content                                                         |
 | --------------- | -------------- | --------------------------------------------------------------- |
-| `formatVersion` | string         | `"1.8.0"`. Refer to section 10                                  |
+| `formatVersion` | string         | `"1.9.0"`. Refer to section 10                                  |
 | `app`           | object         | Optional. `version`: the version of the app that wrote the file |
 | `part`          | object         | The part name, the unit and the simplification (3.3)            |
 | `orientation`   | object         | The view rotation, the print rotation and the print face (3.4)  |
@@ -454,6 +454,8 @@ The column "When" tells when the file has an array:
 | `PointData` | `history_plastic_strain_<s>` | Float32 | 1          |      | Optional | The plastic strain at load step `s`. With plasticity only      |
 | `FieldData` | `boundary_faces`             | UInt32  | 6          |      | Always   | The nodes of each boundary triangle (6.5)                      |
 | `FieldData` | `boundary_face_id`           | UInt32  | 1          |      | Always   | The part face id of each boundary triangle                     |
+| `FieldData` | `boundary_quads`             | UInt32  | 8          |      | Optional | The nodes of each boundary quadrilateral (6.5)                 |
+| `FieldData` | `boundary_quad_id`           | UInt32  | 1          |      | Optional | The part face id of each boundary quadrilateral                |
 
 FEAther writes `Points` as Float64 in both VTK files. A reader must also accept Float32 `Points`. Each `PointData` array has one tuple for each point. Each `CellData` array has one value for each cell. A missing `plastic_strain` array means zero plastic strain.
 
@@ -471,9 +473,13 @@ Each node has the stress of its own region. A node on the wall has the wall stre
 | 3    | On a face         | The face id of `part.vtp`   |
 | 4    | Inside the part   | 4294967295                  |
 
-### 6.5 Boundary triangles
+### 6.5 Boundary faces
 
 `boundary_faces` gives 6 point indices for each triangle on the surface of the mesh: the 3 corner nodes, then the 3 mid-edge nodes. `boundary_face_id` gives the part face of the same triangle, with the same index.
+
+`boundary_quads` gives 8 point indices for each quadrilateral on the surface of the mesh: the 4 corner nodes, then the mid-edge nodes of the edges 0-1, 1-2, 2-3 and 3-0. The corners go around the face, counterclockwise when you look from outside the part. `boundary_quad_id` gives the part face of the same quadrilateral. The quadrilaterals are the sides of prisms on the surface of the part. The 2 arrays are both present or both missing. A file with no quadrilateral has neither.
+
+The triangles and the quadrilaterals together are all the cell faces on the surface of the part. A reader of version 1.8.0 or older ignores the quadrilaterals, and then it does not have these faces.
 
 ## 7. Links between the files
 
@@ -491,6 +497,7 @@ The ids in `study.json` and `results.vtu` refer to the cells of `part.vtp`.
 | `results.maxDeformationNode`             | A point index of `results.vtu`                                                                                       |
 | `node_tag` ids in `results.vtu`          | A corner, an edge or a face of `part.vtp`, from the kind                                                             |
 | `boundary_face_id` in `results.vtu`      | A `face_id` value of `part.vtp`                                                                                      |
+| `boundary_quad_id` in `results.vtu`      | A `face_id` value of `part.vtp`                                                                                      |
 | `buckling.factors[n − 1]`                | The array `buckling_mode_<n>` of `results.vtu`                                                                       |
 | `modal.frequencies[n − 1]`               | The array `vibration_mode_<n>` of `results.vtu`                                                                      |
 | Step `s` of `results.history`            | The arrays `history_<field>_<s>` of `results.vtu`                                                                    |
@@ -538,7 +545,7 @@ A reader that uses VTK can read the files with no change. A reader with its own 
 
 ## 10. Version
 
-`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.8.0`.
+`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.9.0`.
 
 | Change | Content                                                                                         | Example            |
 | ------ | ----------------------------------------------------------------------------------------------- | ------------------ |
@@ -566,6 +573,7 @@ When a reader opens a file:
 | `1.6.0` | The optional field `solve.plasticUnload`                                                  |
 | `1.7.0` | The optional fields `print.meshSize`, `solve.linearTolerance` and `solve.newtonTolerance` |
 | `1.8.0` | Prisms and pyramids can have the cell region code 1 (infill)                              |
+| `1.9.0` | The optional arrays `boundary_quads` and `boundary_quad_id` of `results.vtu`              |
 
 ## 11. Study states
 

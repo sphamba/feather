@@ -183,9 +183,7 @@ export function sliceCap(
       const node = pyramids[pyramid + local]!
       for (let axis = 0; axis < 3; axis++)
         points[local]![axis] = positions[node * 3 + axis]! + scale * displacement[node * 3 + axis]!
-      cellValues[local] = elementValues
-        ? elementValues[cell]!
-        : sourceValues[node]!
+      cellValues[local] = elementValues ? elementValues[cell]! : sourceValues[node]!
     }
     const centre = points[13]!
     centre.fill(0)
@@ -279,7 +277,7 @@ export interface ElementFaces {
   element: Uint32Array
   /** The face of the neighbor element on the same corners, or -1 on the boundary. */
   neighbor: Int32Array
-  /** The element of each boundary triangle, `NONE` if no element has it. */
+  /** The element of each boundary face, `NONE` if no element has it. */
   boundary: Uint32Array
 }
 
@@ -301,10 +299,14 @@ function sortCorners(corners: number[], count: number) {
   corners.sort((a, b) => a - b)
 }
 
-/** The faces of all the elements, their neighbors, and the element of each 6-node boundary triangle. */
+/**
+ * The faces of all the elements, their neighbors, and the element of each boundary face: the 6-node
+ * triangles, then the 8-node quadrilaterals.
+ */
 export function elementFaces(
   mesh: ElementMesh,
   boundaryTriangles: ArrayLike<number> = [],
+  boundaryQuads: ArrayLike<number> = [],
 ): ElementFaces {
   const faceCount =
     (mesh.tets.length / 10) * 4 + (mesh.prisms.length / 15 + mesh.pyramids.length / 13) * 5
@@ -355,10 +357,13 @@ export function elementFaces(
     }
   }
 
-  const boundary = new Uint32Array(boundaryTriangles.length / 6).fill(NONE)
-  for (let triangle = 0; triangle < boundary.length; triangle++) {
-    for (let k = 0; k < 3; k++) corners[k] = boundaryTriangles[triangle * 6 + k]!
-    sortCorners(corners, 3)
+  const triangles = boundaryTriangles.length / 6
+  const boundary = new Uint32Array(triangles + boundaryQuads.length / 8).fill(NONE)
+  for (let face = 0; face < boundary.length; face++) {
+    const [nodes, size, at] =
+      face < triangles ? [boundaryTriangles, 6, face] : [boundaryQuads, 8, face - triangles]
+    for (let k = 0; k < size / 2; k++) corners[k] = nodes[at * size + k]!
+    sortCorners(corners, size / 2)
     const node = corners[0]!
     if (node >= nodeCount) continue
     for (let i = start[node]!; i < start[node + 1]!; i++) {
@@ -367,9 +372,9 @@ export function elementFaces(
         neighbor[f]! < 0 &&
         keys[f * 4 + 1] === corners[1] &&
         keys[f * 4 + 2] === corners[2] &&
-        keys[f * 4 + 3] === NONE
+        keys[f * 4 + 3] === corners[3]
       ) {
-        boundary[triangle] = element[f]!
+        boundary[face] = element[f]!
         break
       }
     }
@@ -424,8 +429,7 @@ export function elementValues(
   const values = new Float32Array(tets + prisms + mesh.pyramids.length / 13)
   for (let element = 0; element < values.length; element++) {
     if (colorBy === 'type') values[element] = element < tets ? 0 : element < tets + prisms ? 1 : 2
-    else if (colorBy === 'print')
-      values[element] = mesh.rawCells?.[element] === 0 ? 0 : 1
+    else if (colorBy === 'print') values[element] = mesh.rawCells?.[element] === 0 ? 0 : 1
     else if (element >= tets) values[element] = -1
     else {
       const ratio = (aspectRatios[element]! - 1) / (ASPECT_RATIO_MAX - 1)
@@ -438,6 +442,7 @@ export function elementValues(
 interface SliceMesh extends ElementMesh {
   nodes: ArrayLike<number>
   boundaryTriangles: ArrayLike<number>
+  boundaryQuads?: ArrayLike<number>
 }
 const sliceData = new WeakMap<SliceMesh, { faces: ElementFaces; aspectRatios: Float32Array }>()
 
@@ -446,7 +451,7 @@ export function meshSliceData(mesh: SliceMesh) {
   let data = sliceData.get(mesh)
   if (!data) {
     data = {
-      faces: elementFaces(mesh, mesh.boundaryTriangles),
+      faces: elementFaces(mesh, mesh.boundaryTriangles, mesh.boundaryQuads),
       aspectRatios: tetAspectRatios(mesh.nodes, mesh.tets),
     }
     sliceData.set(mesh, data)

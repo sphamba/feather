@@ -1102,6 +1102,9 @@ pub struct VolumeMesh {
     wall_volume: f64,
     core_volume: f64,
     boundary_triangles: Vec<u32>,
+    /// The QUAD8 boundary faces, 8 nodes each. `boundary_face_ids` has 4 values for each
+    /// boundary triangle, then 6 values for each QUAD8 face.
+    boundary_quads: Vec<u32>,
     boundary_edges: Vec<u32>,
     /// Lock-kind and entity-id pairs, two values per node.
     node_tags: Vec<u32>,
@@ -1151,11 +1154,23 @@ impl VolumeMesh {
         core_volume: f64,
         passes: u32,
     ) -> Self {
-        let mut surface_triangles = Vec::with_capacity(4 * mesh.faces.len());
-        let mut surface_face_ids = Vec::with_capacity(4 * mesh.faces.len());
+        let mut surface_triangles = Vec::with_capacity(4 * mesh.faces.len() + 6 * mesh.quads.len());
+        let mut surface_face_ids = Vec::with_capacity(surface_triangles.capacity());
         for (&[a, b, c, ab, bc, ca], &id) in mesh.faces.iter().zip(&mesh.face_ids) {
             surface_triangles.extend([[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]);
             surface_face_ids.extend([id; 4]);
+        }
+        let quad_ids = &mesh.face_ids[mesh.faces.len()..];
+        for (&[a, b, c, d, ab, bc, cd, da], &id) in mesh.quads.iter().zip(quad_ids) {
+            surface_triangles.extend([
+                [a, ab, da],
+                [ab, b, bc],
+                [bc, c, cd],
+                [cd, d, da],
+                [ab, bc, cd],
+                [ab, cd, da],
+            ]);
+            surface_face_ids.extend([id; 6]);
         }
         let surface = render_surface(&mesh.nodes, &surface_triangles, &surface_face_ids);
         let node_by_position: BTreeMap<_, _> = mesh
@@ -1177,9 +1192,13 @@ impl VolumeMesh {
             .map(|position| node_by_position[&position.map(f32::to_bits)])
             .collect();
         let mut edges = BTreeSet::new();
-        for &[a, b, c, ab, bc, ca] in &mesh.faces {
-            for (u, v) in [(a, ab), (ab, b), (b, bc), (bc, c), (c, ca), (ca, a)] {
-                edges.insert([u.min(v), u.max(v)]);
+        let faces = (mesh.faces.iter().map(|face| &face[..]))
+            .chain(mesh.quads.iter().map(|quad| &quad[..]));
+        for face in faces {
+            let corners = face.len() / 2;
+            for k in 0..corners {
+                let (u, m, v) = (face[k], face[corners + k], face[(k + 1) % corners]);
+                edges.extend([[u.min(m), u.max(m)], [m.min(v), m.max(v)]]);
             }
         }
         Self {
@@ -1198,6 +1217,7 @@ impl VolumeMesh {
             wall_volume,
             core_volume,
             boundary_triangles: mesh.faces.iter().flatten().copied().collect(),
+            boundary_quads: mesh.quads.iter().flatten().copied().collect(),
             boundary_edges: edges.into_iter().flatten().collect(),
             node_tags: mesh
                 .locks
@@ -1282,6 +1302,11 @@ impl VolumeMesh {
     #[wasm_bindgen(getter, js_name = boundaryTriangles)]
     pub fn boundary_triangles(&self) -> Vec<u32> {
         self.boundary_triangles.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = boundaryQuads)]
+    pub fn boundary_quads(&self) -> Vec<u32> {
+        self.boundary_quads.clone()
     }
 
     #[wasm_bindgen(getter, js_name = boundaryEdges)]
@@ -1896,6 +1921,7 @@ impl Part {
         raw_cells: Vec<u8>,
         node_tags: Vec<u32>,
         faces: Vec<u32>,
+        quads: Vec<u32>,
         face_ids: Vec<u32>,
         wall_volume: f64,
         core_volume: f64,
@@ -1916,7 +1942,9 @@ impl Part {
             ]
             .contains(&raw_cells.len())
             || node_tags.len() != 2 * count
-            || face_ids.len() * 6 != faces.len()
+            || !faces.len().is_multiple_of(6)
+            || !quads.len().is_multiple_of(8)
+            || face_ids.len() != faces.len() / 6 + quads.len() / 8
             || face_ids
                 .iter()
                 .any(|&face| face as usize >= geometry.faces.len())
@@ -1925,6 +1953,7 @@ impl Part {
                 .chain(&prisms)
                 .chain(&pyramids)
                 .chain(&faces)
+                .chain(&quads)
                 .any(|&node| node as usize >= count)
         {
             return Err(invalid());
@@ -1948,7 +1977,7 @@ impl Part {
                 locks,
                 tets: tets.as_chunks::<10>().0.to_vec(),
                 faces: faces.as_chunks::<6>().0.to_vec(),
-                quads: Vec::new(),
+                quads: quads.as_chunks::<8>().0.to_vec(),
                 face_ids,
                 warnings,
             },
@@ -3026,7 +3055,14 @@ mod tests {
 
     #[test]
     fn stored_geometry_and_mesh_solve_like_the_original() {
-        let stl = include_bytes!("../tests/data/cube_ascii.stl");
+        let cube = include_bytes!("../tests/data/cube_ascii.stl");
+        let plate = include_bytes!("../../../assets/thin_plate.stl");
+        for (stl, wall, infill) in [(&cube[..], Some(1.0), Some(0.2)), (&plate[..], None, None)] {
+            stored_mesh_solves_like_the_original(stl, wall, infill);
+        }
+    }
+
+    fn stored_mesh_solves_like_the_original(stl: &[u8], wall: Option<f64>, infill: Option<f64>) {
         let solve = |part: &mut Part| {
             part.solve(
                 vec![2000.0, 0.3, 0.0],
@@ -3061,8 +3097,9 @@ mod tests {
         };
         let mut original = load_stl(stl).unwrap();
         let meshed = original
-            .mesh(Some(1.0), Some(0.2), None, None, None, None, None)
+            .mesh(wall, infill, None, None, None, None, None)
             .unwrap();
+        assert_eq!(meshed.boundary_quads.is_empty(), wall.is_some());
         let expected = solve(&mut original);
 
         let geometry = &original.geometry;
@@ -3108,7 +3145,8 @@ mod tests {
                 meshed.raw_cells(),
                 meshed.node_tags(),
                 meshed.boundary_triangles(),
-                meshed.boundary_face_ids().into_iter().step_by(4).collect(),
+                meshed.boundary_quads(),
+                original.fe.as_ref().unwrap().face_ids.clone(),
                 meshed.wall_volume(),
                 meshed.core_volume(),
                 meshed.warnings(),
@@ -3117,6 +3155,7 @@ mod tests {
             .unwrap();
         assert_eq!(mesh.node_tags, meshed.node_tags);
         assert_eq!(mesh.surface_nodes, meshed.surface_nodes);
+        assert_eq!(mesh.boundary_face_ids, meshed.boundary_face_ids);
         assert_eq!(solve(&mut restored), expected);
     }
 

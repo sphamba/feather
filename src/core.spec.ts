@@ -13,6 +13,7 @@ const workers: FakeWorker[] = []
 const generated = {
   nodes: new Float64Array([0.5, 1, 2]),
   linePositions: new Float32Array([0.5, 1, 2]),
+  boundaryTriangles: new Uint32Array(6),
   boundaryFaceIds: new Uint32Array([3, 3, 3, 3]),
 } as GeneratedMesh
 

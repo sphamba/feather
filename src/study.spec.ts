@@ -388,6 +388,19 @@ it('opens an old study with the isotropic solve and the preset or isotropic laye
   }
 }, 300_000)
 
+it('saves and opens a thin plate with quadrilateral boundary faces', async () => {
+  const plate = BOX.map(([y, z]) => [y!, z! / 5])
+  const store = await solved('plate.stl', beamStl(plate, BOX_TRIANGLES), { infill: 100 })
+  expect(store.volumeMesh!.boundaryQuads.length).toBeGreaterThan(0)
+  const before = state(store)
+  const bytes = (await store.exportStudy())!
+  expect(await validate(bytes)).toEqual(VALID)
+  expect(differences(state(await open(bytes)), before)).toEqual([])
+  expect((await validate(edit(bytes, () => {}, withoutArray('boundary_quad_id')))).errors).toEqual([
+    'results.vtu FieldData: boundary_quads and boundary_quad_id do not have the same number of tuples',
+  ])
+}, 300_000)
+
 it('saves and opens a study with a displacement and its reaction force, and opens a 1.1.0 file', async () => {
   const store = useProjectStore()
   await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))

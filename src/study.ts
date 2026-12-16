@@ -25,6 +25,7 @@ import {
   resultVtu,
   toVtkStress,
 } from './vtu'
+import { storedMesh } from './mesh'
 import { unzipSync, zipSync } from 'fflate'
 import schema from '../docs/reference/fea-format/study.schema.json'
 import { type VtkFile, migrate, validateStudy } from '../docs/reference/fea-format/validate.js'
@@ -289,14 +290,15 @@ async function studyVtu(
           scatter(modes.subarray(mode * surface, (mode + 1) * surface), surfaceNodes, count, 3),
         ),
       )
-  const fieldData =
+  const faceIds = storedMesh(mesh).faceIds
+  const triangles = mesh.boundaryTriangles.length / 6
+  let fieldData =
     (await dataArray('boundary_faces', 'UInt32', 6, mesh.boundaryTriangles)) +
-    (await dataArray(
-      'boundary_face_id',
-      'UInt32',
-      1,
-      mesh.boundaryFaceIds.filter((_, i) => i % 4 === 0),
-    ))
+    (await dataArray('boundary_face_id', 'UInt32', 1, faceIds.subarray(0, triangles)))
+  if (mesh.boundaryQuads.length)
+    fieldData +=
+      (await dataArray('boundary_quads', 'UInt32', 8, mesh.boundaryQuads)) +
+      (await dataArray('boundary_quad_id', 'UInt32', 1, faceIds.subarray(triangles)))
   return resultVtu(result ?? { mesh, nodePositions: mesh.linePositions }, scale, points, fieldData)
 }
 
@@ -379,6 +381,12 @@ export async function readStudy(
   const points = Object.fromEntries(
     Object.entries(vtu.arrays.PointData!).map(([name, { data }]) => [name, data]),
   )
+  const field = (name: string) =>
+    (vtu.arrays.FieldData![name]?.data ?? new Uint32Array()) as Uint32Array
+  const [triangleIds, quadIds] = [field('boundary_face_id'), field('boundary_quad_id')]
+  const boundaryIds = new Uint32Array(triangleIds.length + quadIds.length)
+  boundaryIds.set(triangleIds)
+  boundaryIds.set(quadIds, triangleIds.length)
   const mesh: StoredMesh = {
     ...json.mesh,
     nodes: Float64Array.from(
@@ -390,8 +398,9 @@ export async function readStudy(
     pyramids: Uint32Array.from(groups[27]!),
     rawCells: Uint8Array.from(rawCells),
     nodeTags: vtkData(vtu, 'PointData', 'node_tag'),
-    boundaryTriangles: vtkData(vtu, 'FieldData', 'boundary_faces'),
-    faceIds: vtkData(vtu, 'FieldData', 'boundary_face_id'),
+    boundaryTriangles: field('boundary_faces'),
+    boundaryQuads: field('boundary_quads'),
+    faceIds: boundaryIds,
   }
   return { json, stl, part, mesh, points, scale, note }
 }

@@ -1,4 +1,4 @@
-import { bounds, type GeneratedMesh } from '@/mesh'
+import { boundaryFace, bounds, type GeneratedMesh } from '@/mesh'
 import { usageBounds, usageToPart, type Rotation, type Vector3 } from '@/orientation'
 import { UNITS } from '@/stores/project'
 import { stressValues, type Result } from './result'
@@ -326,7 +326,7 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
     const scalars = new Float32Array(triangles * 3)
     for (let triangle = 0; triangle < triangles; triangle++)
       scalars.fill(
-        gpu.elementValues[faces.boundary[triangle >> 2]!] ?? -1,
+        gpu.elementValues[faces.boundary[boundaryFace(mesh, triangle)]!] ?? -1,
         triangle * 3,
         triangle * 3 + 3,
       )

@@ -115,6 +115,9 @@ export interface GeneratedMesh extends GeneratedSurface {
   coreVolume: number
   nodeTags: Uint32Array
   boundaryTriangles: Uint32Array
+  /** The 8-node boundary quadrilaterals: 4 corner nodes, then 4 mid-edge nodes. */
+  boundaryQuads: Uint32Array
+  /** The part face id of each display triangle, in the order of `boundaryFace`. */
   boundaryFaceIds: Uint32Array
   surfaceNodes: Uint32Array
 }
@@ -138,16 +141,30 @@ export type StoredMesh = Pick<
   | 'rawCells'
   | 'nodeTags'
   | 'boundaryTriangles'
+  | 'boundaryQuads'
   | 'wallVolume'
   | 'coreVolume'
   | 'warnings'
   | 'passes'
 > & { nodes: Float64Array; faceIds: Uint32Array }
 
+/** The boundary face of a display triangle: 4 triangles for each 6-node face, then 6 for each 8-node face. */
+export function boundaryFace(mesh: Pick<GeneratedMesh, 'boundaryTriangles'>, triangle: number) {
+  const triangles = mesh.boundaryTriangles.length / 6
+  return triangle < 4 * triangles
+    ? triangle >> 2
+    : triangles + Math.floor((triangle - 4 * triangles) / 6)
+}
+
 export const storedMesh = (mesh: GeneratedMesh | StoredMesh): StoredMesh =>
   'faceIds' in mesh
     ? mesh
-    : { ...mesh, faceIds: mesh.boundaryFaceIds.filter((_, i) => i % 4 === 0) }
+    : {
+        ...mesh,
+        faceIds: mesh.boundaryFaceIds.filter(
+          (_, i) => boundaryFace(mesh, i) !== boundaryFace(mesh, i - 1),
+        ),
+      }
 
 export function toMesh(part: Part, free = true): PartMesh {
   try {
@@ -199,6 +216,7 @@ export function toVolumeMesh(mesh: VolumeMesh): GeneratedMesh {
       coreVolume: mesh.coreVolume,
       nodeTags: mesh.nodeTags,
       boundaryTriangles: mesh.boundaryTriangles,
+      boundaryQuads: mesh.boundaryQuads,
       boundaryFaceIds: mesh.boundaryFaceIds,
       surfaceNodes: mesh.surfaceNodes,
     }
@@ -223,6 +241,7 @@ export function restoreMesh(part: Part, stored: StoredMesh): GeneratedMesh {
       stored.rawCells,
       stored.nodeTags,
       stored.boundaryTriangles,
+      stored.boundaryQuads,
       stored.faceIds,
       stored.wallVolume,
       stored.coreVolume,

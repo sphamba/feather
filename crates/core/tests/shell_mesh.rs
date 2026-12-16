@@ -500,6 +500,40 @@ fn check_layer_mesh(
         "boundary faces off the cells {extra:?}, cell faces off the boundary {missing:?}"
     );
     assert_eq!(mesh.face_ids.len(), mesh.faces.len() + mesh.quads.len());
+    // Each boundary face turns its normal (Newell) away from the center of its cell.
+    let corners =
+        (mesh.faces.iter().map(|face| &face[..3])).chain(mesh.quads.iter().map(|quad| &quad[..4]));
+    for corners in corners {
+        let p: Vec<P> = corners.iter().map(|&v| mesh.nodes[v as usize]).collect();
+        let normal: P = std::array::from_fn(|k| {
+            let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+            (0..p.len())
+                .map(|a| {
+                    let (u, v) = (p[a], p[(a + 1) % p.len()]);
+                    u[i] * v[j] - u[j] * v[i]
+                })
+                .sum()
+        });
+        let mut key = corners.to_vec();
+        key.sort_unstable();
+        let cell = &cells[faces[&key][0]].0;
+        let inward: f64 = (0..3)
+            .map(|k| {
+                let center = |nodes: &[u32]| {
+                    nodes
+                        .iter()
+                        .map(|&v| mesh.nodes[v as usize][k])
+                        .sum::<f64>()
+                        / nodes.len() as f64
+                };
+                normal[k] * (center(cell) - center(corners))
+            })
+            .sum();
+        assert!(
+            inward < 0.0,
+            "boundary face {corners:?} turns into its cell"
+        );
+    }
     let (mut interface, mut off, mut off_max) = (0, 0, 0.0_f64);
     for (face, adjacent) in &faces {
         assert!(

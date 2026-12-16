@@ -488,6 +488,16 @@ describe('element slice', () => {
     expect(faces.edges.length).toBe(6 * 6 * 6)
   })
 
+  it('finds the element of a boundary triangle and of a boundary quadrilateral', () => {
+    const mesh = { tets: [], prisms: prism, pyramids: [] }
+    const triangle = [0, 2, 1, 8, 7, 6]
+    const quad = [0, 1, 4, 3, 6, 13, 9, 12]
+    expect(Array.from(elementFaces(mesh, triangle, quad).boundary)).toEqual([0, 0])
+    expect(Array.from(elementFaces(mesh, [], [0, 1, 2, 3, 6, 7, 8, 9]).boundary)).toEqual([
+      0xffffffff,
+    ])
+  })
+
   it('gives the faces of a prism and a pyramid', () => {
     for (const [nodes, mesh, count] of [
       [prismPositions, { tets: [], prisms: prism, pyramids: [] }, 32],
