@@ -8,7 +8,7 @@ use super::layer::{
 use super::quality::project_face;
 use super::size::SizeField;
 use super::tet10::edge_key;
-use super::thin::{ThinPair, thin_pairs};
+use super::thin::{ThinPair, cut_edges, thin_pairs};
 use super::{Lock, Params, Point, default_size, surface, volume};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot, sub, unit};
@@ -42,6 +42,9 @@ pub fn swept_pair(geometry: &Geometry, bvh: &Bvh, h: f64) -> Option<ThinPair> {
     let [pair] = thin_pairs(geometry, bvh, h)[..] else {
         return None;
     };
+    if pair.partial || !cut_edges(geometry, &pair).is_empty() {
+        return None;
+    }
     let mut touches = vec![[false; 2]; geometry.faces.len()];
     for edge in &geometry.edges {
         for (side, face) in [pair.source, pair.target].into_iter().enumerate() {

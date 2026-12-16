@@ -10,7 +10,7 @@ use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::infill::infill;
 use feather_core::mesh::layer::{LayerMesh, layered_mesh};
 use feather_core::mesh::sweep::{swept_mesh, swept_surface};
-use feather_core::mesh::thin::thin_pairs;
+use feather_core::mesh::thin::{cut_edges, thin_pairs};
 use feather_core::mesh::{Constraints, Lock, Params, Zone, volume};
 use feather_core::stl::Mesh;
 use robust::{Coord, orient2d};
@@ -1071,7 +1071,7 @@ fn shell_regions(
                 .unwrap_or_else(|error| panic!("{case}: {error}"));
             let elapsed = start.elapsed();
             assert_eq!(columns.is_some(), swept, "{case}: column mesh");
-            for swept in columns {
+            if let Some(swept) = columns {
                 check_layer_mesh(&geometry, solid.as_ref(), &swept, curved, t, elapsed);
                 let count = |raw: &[bool], wall: bool| raw.iter().filter(|&&r| r == wall).count();
                 let cells: Vec<&[u32]> = swept
@@ -1258,6 +1258,27 @@ fn thin_pairs_of_shells_and_assets() {
         let found = pairs(part);
         assert_eq!(found.len(), 1, "{name}: {found:?}");
         assert!((found[0].thickness - 2.0).abs() < 0.01, "{name}: {found:?}");
+        assert!(!found[0].partial, "{name}: {found:?}");
+    }
+    // Each leg of the L-bracket, each half of the ribbed plate and the rib are thin. The legs and
+    // the halves are partial and end at one cut edge. The rib walls cover each other.
+    for (name, part, partial) in [
+        ("l-bracket", thin_l_bracket(), vec![true, true]),
+        ("ribbed plate", ribbed_plate(), vec![false, true, true]),
+    ] {
+        let h = feather_core::mesh::default_size(&part.vertices);
+        let geometry = Geometry::from_mesh(part);
+        let mut found = thin_pairs(&geometry, &Bvh::new(&geometry.mesh), h);
+        found.sort_by_key(|pair| pair.partial);
+        assert_eq!(
+            found.iter().map(|pair| pair.partial).collect::<Vec<_>>(),
+            partial,
+            "{name}: {found:?}"
+        );
+        for pair in &found {
+            assert!((pair.thickness - 2.0).abs() < 1e-9, "{name}: {pair:?}");
+            assert_eq!(cut_edges(&geometry, pair).len(), 1, "{name}: {pair:?}");
+        }
     }
     for (name, bytes) in [
         (

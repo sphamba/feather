@@ -1,23 +1,31 @@
+use super::quality::project_face;
 use crate::geometry::bvh::Bvh;
-use crate::geometry::{Geometry, cross, dot, sub, triangle_normals};
+use crate::geometry::{Geometry, cross, dot, edge_triangles, sub, triangle_normals, unit};
 
 /// Two geometry faces on the two sides of a thin area of the solid. The inward ray from each
-/// triangle center of one face hits the other face, against its normal.
+/// triangle center of the source hits the target, against its normal, and the closest point on
+/// the target of each vertex of the source is along the normal.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThinPair {
-    /// The face with the larger area.
+    /// The face with the larger area, or the only face that the other face covers.
     pub source: u32,
     pub target: u32,
     /// The longest ray between the two faces.
     pub thickness: f64,
+    /// The target is larger than the source, so the thin area ends at the cut edges of the source.
+    pub partial: bool,
 }
 
 /// Cosine of the largest angle between a normal and the reversed normal across a thin area.
 const OPPOSITE: f64 = 0.95;
 
+/// Sine of the smallest turn at a convex edge.
+const CONVEX: f64 = 0.1;
+
 /// The thin pairs with a thickness less than `h / 2`, where the size limit of twice the local
 /// thickness is less than `h`, and less than a quarter of the square root of each face area, so
-/// that the two faces are wide and their side faces are narrow.
+/// that the two faces are wide and their side faces are narrow. A face can be the target of more
+/// than one partial pair.
 pub fn thin_pairs(geometry: &Geometry, bvh: &Bvh, h: f64) -> Vec<ThinPair> {
     let mesh = &geometry.mesh;
     let normals = triangle_normals(&mesh.vertices, &mesh.triangles);
@@ -47,6 +55,25 @@ pub fn thin_pairs(geometry: &Geometry, bvh: &Bvh, h: f64) -> Vec<ThinPair> {
         }
         Some((first, thickness, area))
     };
+    // The longest offset from a vertex of `face` to its closest point on `other`, if each offset is
+    // along the normal of a triangle of `face` at the vertex.
+    let covers = |face: u32, other: u32| {
+        let mut along = std::collections::HashMap::new();
+        for &t in &geometry.faces[face as usize].triangles {
+            for v in mesh.triangles[t as usize] {
+                let p = mesh.vertices[v as usize];
+                let (q, _) = project_face(geometry, bvh, other, p)?;
+                let offset = sub(q, p);
+                let ok = dot(unit(offset), normals[t as usize]) < -OPPOSITE;
+                let length = dot(offset, offset).sqrt();
+                let entry = along.entry(v).or_insert((false, length));
+                entry.0 |= ok;
+            }
+        }
+        along.values().try_fold(0.0f64, |longest, &(ok, length)| {
+            ok.then_some(longest.max(length))
+        })
+    };
     let partners: Vec<_> = (0..geometry.faces.len() as u32).map(partner).collect();
     let mut pairs = Vec::new();
     for (a, &found) in partners.iter().enumerate() {
@@ -54,21 +81,77 @@ pub fn thin_pairs(geometry: &Geometry, bvh: &Bvh, h: f64) -> Vec<ThinPair> {
         let Some((b, thickness_a, area_a)) = found else {
             continue;
         };
-        let Some((back, thickness_b, area_b)) = partners[b as usize] else {
+        let Some(offset_a) = covers(a, b) else {
             continue;
         };
-        let thickness = thickness_a.max(thickness_b);
-        if a < b && back == a && 2.0 * thickness < h && 4.0 * thickness < area_a.min(area_b).sqrt()
-        {
-            let (source, target) = if area_b > area_a { (b, a) } else { (a, b) };
+        let back = partners[b as usize]
+            .filter(|&(back, ..)| back == a)
+            .and_then(|found| Some((found, covers(b, a)?)));
+        let (thickness, area, partial) = match back {
+            Some(((_, thickness_b, area_b), offset_b)) => {
+                if b < a {
+                    continue;
+                }
+                let thickness = thickness_a.max(thickness_b).max(offset_a).max(offset_b);
+                (thickness, area_a.min(area_b), false)
+            }
+            None => (thickness_a.max(offset_a), area_a, true),
+        };
+        if 2.0 * thickness < h && 4.0 * thickness < area.sqrt() {
+            let larger = back.is_some_and(|((_, _, area_b), _)| area_b > area_a);
+            let (source, target) = if larger { (b, a) } else { (a, b) };
             pairs.push(ThinPair {
                 source,
                 target,
                 thickness,
+                partial,
             });
         }
     }
     pairs
+}
+
+/// The edges of the source where the thin area ends: the concave edges, so that the part goes on
+/// past them.
+pub fn cut_edges(geometry: &Geometry, pair: &ThinPair) -> Vec<u32> {
+    let mesh = &geometry.mesh;
+    let around = edge_triangles(&mesh.triangles);
+    let normal = |t: u32| {
+        let [a, b, c] = mesh.triangles[t as usize].map(|v| mesh.vertices[v as usize]);
+        unit(cross(sub(b, a), sub(c, a)))
+    };
+    let concave = |edge: &crate::geometry::Edge| {
+        let [a, b] = [edge.points[0], edge.points[1]];
+        let triangles = &around[&(a.min(b), a.max(b))];
+        let side = |t: &&u32| geometry.triangle_face[**t as usize] == pair.source;
+        let (Some(&inside), Some(&outside)) = (
+            triangles.iter().find(side),
+            triangles.iter().find(|t| !side(t)),
+        ) else {
+            return false;
+        };
+        let tri = mesh.triangles[inside as usize];
+        let forward = (0..3).any(|k| tri[k] == a && tri[(k + 1) % 3] == b);
+        let along = unit(sub(mesh.vertices[b as usize], mesh.vertices[a as usize]));
+        let turn = dot(cross(normal(inside), normal(outside)), along);
+        let turn = if forward { turn } else { -turn };
+        // At a tangent edge, a round goes in and a fillet goes out.
+        let far = mesh.triangles[outside as usize]
+            .into_iter()
+            .find(|&v| v != a && v != b)
+            .expect("a triangle has 3 vertices");
+        let rise = dot(
+            sub(mesh.vertices[far as usize], mesh.vertices[a as usize]),
+            normal(inside),
+        );
+        turn < -CONVEX || (turn < CONVEX && rise >= 0.0)
+    };
+    (0..geometry.edges.len() as u32)
+        .filter(|&id| {
+            let edge = &geometry.edges[id as usize];
+            edge.faces.contains(&pair.source) && concave(edge)
+        })
+        .collect()
 }
 
 #[cfg(test)]
