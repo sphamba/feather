@@ -282,6 +282,10 @@ pub fn joint_mesh(
     }
     let pairs: Vec<ThinPair> = areas.iter().map(|area| area.pair).collect();
     let size = free_size(geometry, &bvh, params, h_global, thickness, &pairs);
+    // The tet route reports the gap.
+    if size.narrow_gap.is_some() {
+        return Ok(None);
+    }
     let kept: Vec<[Point; 2]> = lines
         .iter()
         .flat_map(|(edge, (line, sides))| [*edge, *line].into_iter().chain(sides.iter().copied()))
