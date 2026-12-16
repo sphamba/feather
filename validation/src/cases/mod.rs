@@ -163,29 +163,73 @@ pub fn app_supports(mesh: &Mesh, fixed: &[u32], sliding: &[(u32, Point)]) -> Sup
     supports
 }
 
-/// The linear solve of `Part::solve` on a Production mesh, with the walls and the infill of the
-/// mesh. The loads use the STL face ids.
+/// The supports, the faces and the face ids of the app solve.
+pub type AppInput = (Supports, Vec<[u32; 6]>, Vec<u32>);
+
+/// The supports and the faces of the app solve. A Production mesh uses `app_supports` and the app
+/// faces. A hand-built mesh uses `constraints`, a one-node face on each node of the ids in `held`,
+/// and the faces of the ids in `loaded`, which must be TRI6.
+pub fn app_input(
+    mesh: &Mesh,
+    fixed: &[u32],
+    sliding: &[(u32, Point)],
+    held: &[u32],
+    loaded: &[u32],
+) -> Result<AppInput, String> {
+    if let Some(app) = &mesh.app {
+        let supports = app_supports(mesh, fixed, sliding);
+        return Ok((supports, app.faces.clone(), app.face_ids.clone()));
+    }
+    let (supports, mut faces, mut face_ids) = constraints(mesh, fixed, sliding);
+    for &id in held {
+        for node in mesh.nodes_on(id) {
+            faces.push([node; 6]);
+            face_ids.push(id);
+        }
+    }
+    for (face, &id) in mesh.faces.iter().zip(&mesh.face_ids) {
+        if loaded.contains(&id) {
+            faces.push(
+                face.as_slice()
+                    .try_into()
+                    .map_err(|_| "A load or a contact of the app needs TRI6 faces.")?,
+            );
+            face_ids.push(id);
+        }
+    }
+    Ok((supports, faces, face_ids))
+}
+
+/// The linear solve of `Part::solve` with the input of `app_input`. A Production mesh has the
+/// walls and the infill of the mesh. A hand-built mesh has the filament material in all cells and
+/// no geometry.
 pub fn solve_app(
     mesh: &Mesh,
-    supports: &Supports,
+    (supports, faces, face_ids): &AppInput,
     loads: &[Load],
     (young, poisson, layered): Material,
 ) -> Result<Solution, String> {
     let started = Instant::now();
-    let app = mesh
-        .app
-        .as_ref()
-        .ok_or("The mesh is not a Production mesh.")?;
+    let all = vec![true; mesh.tets.len()];
+    let (locks, geometry, raw_tets, infill) = match &mesh.app {
+        Some(app) => (
+            app.locks.as_slice(),
+            Some(&app.geometry),
+            app.raw_tets.as_slice(),
+            app.infill,
+        ),
+        None => (&[][..], None, all.as_slice(), 1.0),
+    };
     let mut iterations = 0;
     let mut progress = |_: &str, iteration, _, _| iterations = iterations.max(iteration);
-    let solution = if mesh.prisms.is_empty() && mesh.pyramids.is_empty() && app.infill >= 1.0 {
+    let solution = if mesh.prisms.is_empty() && mesh.pyramids.is_empty() && infill >= 1.0 {
         solve_linear_contact(
             &mesh.nodes,
             &mesh.tets,
-            &app.faces,
-            &app.face_ids,
-            &app.locks,
-            Some(&app.geometry),
+            faces,
+            face_ids,
+            locks,
+            geometry,
             [young, poisson, 0.0],
             layered,
             [0.0; 3],
@@ -199,12 +243,12 @@ pub fn solve_app(
             &mesh.tets,
             &mesh.prisms,
             &mesh.pyramids,
-            &app.faces,
-            &app.face_ids,
-            &app.locks,
-            Some(&app.geometry),
-            &app.raw_tets,
-            app.infill,
+            faces,
+            face_ids,
+            locks,
+            geometry,
+            raw_tets,
+            infill,
             [young, poisson, 0.0, INFILL_MODULUS_N],
             layered,
             [0.0; 3],
@@ -249,7 +293,8 @@ pub fn solve_material(
     material: Material,
 ) -> Result<Solution, String> {
     if mesh.app.is_some() {
-        return solve_app(mesh, &app_supports(mesh, fixed, sliding), loads, material);
+        let input = app_input(mesh, fixed, sliding, &[], &[])?;
+        return solve_app(mesh, &input, loads, material);
     }
     let started = Instant::now();
     let (supports, faces, face_ids) = constraints(mesh, fixed, sliding);

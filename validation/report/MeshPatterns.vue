@@ -169,8 +169,9 @@ const mix = [
       </figure>
     </div>
     <p>
-      The midside nodes are on the true geometry. Production uses the app mesher (TET10) on an STL
-      of the part.
+      The midside nodes are on the true geometry. Production uses the app mesher on an STL of the
+      part, with the app default walls: a wall layer of PENTA15 cells and a TET10 core, with TET10
+      and PYRA13 cells where the wall layer collapses.
     </p>
   </section>
 

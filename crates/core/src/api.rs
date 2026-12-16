@@ -153,7 +153,7 @@ impl MixedMesh {
 }
 
 /// The infill fraction of a mesh without an infill solid: walls without infill are solid.
-fn solid_fraction(wall_thickness: f64, infill: f64) -> f64 {
+pub fn solid_fraction(wall_thickness: f64, infill: f64) -> f64 {
     if wall_thickness > 0.0 { 1.0 } else { infill }
 }
 
@@ -167,7 +167,7 @@ fn quadratic_mesh(
 }
 
 /// The infill made in the Material step, keyed by the bits of the wall thickness and the line width.
-type InfillCache = Option<([u64; 2], crate::geometry::infill::Infill)>;
+pub type InfillCache = Option<([u64; 2], crate::geometry::infill::Infill)>;
 
 /// The infill of `geometry` for `thickness` and `line_width`, made once per key.
 fn cached_infill<'a>(
@@ -175,11 +175,10 @@ fn cached_infill<'a>(
     geometry: &Geometry,
     thickness: f64,
     line_width: f64,
-) -> Result<&'a crate::geometry::infill::Infill, JsError> {
+) -> Result<&'a crate::geometry::infill::Infill, String> {
     let key = [thickness.to_bits(), line_width.to_bits()];
     if cache.as_ref().is_none_or(|(cached, _)| *cached != key) {
-        let infill = crate::geometry::infill::infill(geometry, thickness, line_width)
-            .map_err(|error| JsError::new(&error))?;
+        let infill = crate::geometry::infill::infill(geometry, thickness, line_width)?;
         *cache = Some((key, infill));
     }
     Ok(&cache.as_ref().expect("the infill is cached").1)
@@ -187,19 +186,19 @@ fn cached_infill<'a>(
 
 /// The infill solid inside walls of `wall_thickness`, or `None` without walls, at 100 % infill
 /// or if the part is too thin for infill. The line width defaults to the wall thickness.
-fn infill_solid<'a>(
+pub fn infill_solid<'a>(
     cache: &'a mut InfillCache,
     geometry: &Geometry,
     wall_thickness: f64,
     infill: f64,
     line_width: Option<f64>,
-) -> Result<Option<&'a Geometry>, JsError> {
+) -> Result<Option<&'a Geometry>, String> {
     if wall_thickness == 0.0 || infill >= 1.0 {
         return Ok(None);
     }
     let line_width = line_width.unwrap_or(wall_thickness);
     if !(line_width > 0.0 && line_width.is_finite()) {
-        return Err(JsError::new("The line width must be more than 0."));
+        return Err("The line width must be more than 0.".into());
     }
     Ok(cached_infill(cache, geometry, wall_thickness, line_width)?
         .geometry
@@ -1954,7 +1953,8 @@ impl Part {
             wall_thickness,
             infill,
             line_width,
-        )?;
+        )
+        .map_err(|error| JsError::new(&error))?;
         let (fe, passes) = if let Some(solid) = solid {
             let mesh = layered_mesh(
                 &self.geometry,
@@ -2039,7 +2039,8 @@ impl Part {
             wall_thickness,
             infill,
             line_width,
-        )?;
+        )
+        .map_err(|error| JsError::new(&error))?;
         let (refined, limited, passes) = if let Some(solid) = solid {
             let (refined, limited) = refine_layer_mesh(
                 &self.geometry,
@@ -2577,7 +2578,8 @@ impl Part {
             ));
         }
         Ok(
-            cached_infill(&mut self.infill, &self.geometry, thickness, line_width)?
+            cached_infill(&mut self.infill, &self.geometry, thickness, line_width)
+                .map_err(|error| JsError::new(&error))?
                 .edge_positions(),
         )
     }

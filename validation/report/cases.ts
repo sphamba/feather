@@ -152,7 +152,7 @@ export const CASES: Record<string, CaseText> = {
     ],
     notes: [
       'The walls and the core have the same $\\nu$. Thus plane sections stay plane, and the composite section gives the exact strain and curvature away from the ends. The values are on the centroid line between $x = 3L/8$ and $x = 5L/8$.',
-      'Each tet gets the filament or the infill material from the wall distance at its centroid. Where the wall prisms collapse into tets, the material boundary is not on the wall surface. This error decreases with $h$, but not at a constant rate. Thus the values have no expected rate.',
+      'The mesh is the app layer mesh: a wall layer of thickness $t$ and a core inside the infill solid of the app. The core tets get the infill material. At $n = 1$ and $n = 2$ the errors are below $10^{-3}$. At $n = 4$ and $n = 8$ they are approximately $10^{-2}$ for $\\varepsilon_{xx}$ and $2 \\times 10^{-3}$ to $5 \\times 10^{-3}$ for $\\kappa$. The error does not decrease with $h$. Thus the values have no expected rate.',
     ],
   },
   'PL-1': {
@@ -240,7 +240,7 @@ export const CASES: Record<string, CaseText> = {
     ],
     notes: [
       '$f_1$ and $f_2$ are the first and the third mode. They bend about the weak axis. The second mode bends about the strong axis.',
-      'The Euler-Bernoulli beam has no shear deformation and no rotary inertia. At $L/b = 20$ they decrease $f_1$ by approximately 0.15 % and $f_2$ by approximately 1 %. Each family converges to these values below the reference. Thus the frequencies have no expected rate. The limits are 1 % for $f_1$ and 2 % for $f_2$ on the first level.',
+      'The Euler-Bernoulli beam has no shear deformation and no rotary inertia. At $L/b = 20$ they decrease $f_1$ by approximately 0.15 % and $f_2$ by approximately 1 %. Each family converges to these values below the reference. Thus the frequencies have no expected rate. The limit is 1 % for $f_1$ and $f_2$ on the first level.',
     ],
   },
   'CT-1': {
@@ -253,7 +253,7 @@ export const CASES: Record<string, CaseText> = {
     ],
     notes: [
       'The stress in each bar is homogeneous. $\\delta$ is the mean x displacement of the loaded face. $R$ is the sum of the forces of the active contact pairs. $\\sigma$ is $\\sigma_{xx}$ at the middle of the second bar.',
-      'The 2 contact faces have different meshes. Thus the node-to-surface contact is not exact on each mesh, but its error stays small.',
+      'On the hand-built meshes the 2 contact faces have the same mesh, and the values are exact. On the Production meshes the 2 contact faces have different meshes. Thus the node-to-surface contact is not exact, but its error stays below $10^{-4}$.',
     ],
   },
   'DC-1': {
@@ -264,7 +264,7 @@ export const CASES: Record<string, CaseText> = {
       'R = \\frac{\\delta}{\\frac{L^3}{3EI} + \\frac{L}{\\kappa GA}} = P, \\quad \\kappa = \\frac{5}{6}',
     ],
     notes: [
-      '$R$ is the reaction force of the item along z. The set tip face cannot rotate and the clamped root is stiffer than the shear term of the beam formula. Thus $R$ is 1 % to 2 % above $P$ and has no expected rate. The limit is the LE-2 limit 5 %.',
+      '$R$ is the reaction force of the item along z. The set tip face cannot rotate and the clamped root is stiffer than the shear term of the beam formula. Thus $R$ is 0.7 % to 2.5 % above $P$ and has no expected rate. The limit is the LE-2 limit 5 %.',
     ],
   },
   'AL-1': {

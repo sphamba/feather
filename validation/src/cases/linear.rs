@@ -7,7 +7,9 @@ use super::{
     Case, Level, Material, POISSON, Quantity, YOUNG, add_traction, level, sample, sliding_root,
     solve, solve_material, stress, surface_mean,
 };
-use crate::meshes::{Family, INNER, X0, X1, Y0, Z0, bar, dot, production_bar, sphere, unit};
+use crate::meshes::{
+    Family, INFILL, INNER, WALL, X0, X1, Y0, Z0, bar, dot, production_bar, sphere, unit,
+};
 
 pub const SHEAR: f64 = YOUNG / (2.0 * (1.0 + POISSON));
 pub const SIDE: f64 = 10.0;
@@ -30,9 +32,6 @@ const PLA: [f64; 5] = [2900.0, 0.36, 2500.0, 0.36, 920.0];
 /// Angle in degrees from the bar axis x to the print direction, in the x-z plane. At 30°,
 /// cos²θ ≠ sin²θ, thus all the terms of the transformed compliance are in the values.
 const OFF_AXIS: f64 = 30.0;
-/// The app default walls: 3 walls of 0.4 mm.
-const WALL: f64 = 1.2;
-const INFILL: f64 = 0.2;
 const BEAM_MOMENT: f64 = BEAM_FORCE * BEAM_LENGTH;
 
 /// The PLA preset with the print direction in the x-z plane at `angle` degrees from x.
@@ -499,7 +498,7 @@ fn sphere_pressure(family: Family, n: usize) -> Result<Level, String> {
 /// walls, so the state there is the composite section solution.
 fn walls_infill(_: Family, n: usize) -> Result<Level, String> {
     let size = [BEAM_LENGTH, SIDE, SIDE];
-    let mut mesh = production_bar(size, n, Some((WALL, INFILL)))?;
+    let mut mesh = production_bar(size, n, Some(INFILL))?;
     let sliding = sliding_root(&mut mesh, SIDE);
     let faces = mesh.app_ids(X1);
     let loads = [

@@ -42,7 +42,7 @@ pub fn cases() -> Vec<Case> {
                 name: "frequency_2",
                 reference: frequency(4.694_091_132_974_175),
                 expected_rate: None,
-                limit: 0.02,
+                limit: 0.01,
             },
         ],
         base: 1,

@@ -1,7 +1,7 @@
 use feather_core::fem::supports::Displacement;
 
 use super::linear::{AREA, BEAM_LENGTH, SHEAR, SIDE};
-use super::{Case, Level, POISSON, Quantity, YOUNG, app_supports, level, solve_app};
+use super::{Case, Level, POISSON, Quantity, YOUNG, app_input, level, solve_app};
 use crate::meshes::{Family, X0, X1, bar};
 
 /// The tip force of LE-2. The set tip deflection is the beam deflection under this force.
@@ -33,7 +33,7 @@ pub fn cases() -> Vec<Case> {
             limit: 0.05,
         }],
         base: 1,
-        levels: [0, 0, 0, 0, 4],
+        levels: [4; 5],
         notes: [None; 5],
         curve: &[],
         reference_curve: Vec::new(),
@@ -44,13 +44,13 @@ pub fn cases() -> Vec<Case> {
 /// The LE-2 cantilever with a Free displacement item on the tip face in place of the force.
 fn tip_deflection(family: Family, n: usize) -> Result<Level, String> {
     let mesh = bar(family, [BEAM_LENGTH, SIDE, SIDE], [10 * n, n, n])?;
-    let mut supports = app_supports(&mesh, &[X0], &[]);
-    supports.displacements.push(Displacement {
+    let mut input = app_input(&mesh, &[X0], &[], &[X1], &[])?;
+    input.0.displacements.push(Displacement {
         faces: mesh.app_ids(X1),
         value: [0.0, 0.0, FORCE * compliance()],
         ..Displacement::default()
     });
-    let solution = solve_app(&mesh, &supports, &[], (YOUNG, POISSON, None))?;
+    let solution = solve_app(&mesh, &input, &[], (YOUNG, POISSON, None))?;
     let reaction = solution
         .reactions
         .first()
