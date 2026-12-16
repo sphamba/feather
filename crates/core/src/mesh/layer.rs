@@ -1270,17 +1270,22 @@ fn envelope_failures(
                 .zip(range)
                 .filter(|&(_, index)| only.is_none_or(|only| only[index]))
             {
+                // Two merged inner nodes over an uncollapsed outer triangle split the side quads
+                // into tets, which do not match the prisms next to them. A collapse of the third
+                // node makes the cell a tet.
+                if let Some(lone) = (0..3).find(|&i| {
+                    let [a, b, c] = [i, (i + 1) % 3, (i + 2) % 3].map(|k| prism[3 + k]);
+                    a != b && b == c && (0..3).all(|k| prism[k] != prism[k + 3])
+                }) {
+                    marked.push(prism[lone]);
+                    continue;
+                }
                 let collapsed = collapsed_count(prism);
-                // Merged inner nodes over an uncollapsed outer triangle split the side quads into
-                // tets, which do not match the prisms next to them.
-                let merged = collapsed == 2 && (0..3).all(|i| prism[i] != prism[i + 3]);
-                let valid = !merged
-                    && (collapsed == 3
-                        || (collapsed == 0
-                            && valid_prism(&linear_prism_points(nodes, prism), None))
-                        || (collapsed > 0
-                            && split_prism(nodes, prism).len() + 3 == distinct_count(prism)
-                            && (collapsed != 1 || linear_pyramid(nodes, prism).is_some())));
+                let valid = collapsed == 3
+                    || (collapsed == 0 && valid_prism(&linear_prism_points(nodes, prism), None))
+                    || (collapsed > 0
+                        && split_prism(nodes, prism).len() + 3 == distinct_count(prism)
+                        && (collapsed != 1 || linear_pyramid(nodes, prism).is_some()));
                 if !valid {
                     marked.extend(
                         (0..3)

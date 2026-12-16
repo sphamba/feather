@@ -725,7 +725,6 @@ fn thin_plate_next_to_block_has_half_walls() {
     }
 }
 
-#[ignore = "the wall layer merges the prisms on the caps next to the infill"]
 #[test]
 fn small_convex_fillets_give_a_valid_wall() {
     let (size, height, radius, segments, thickness) = (6.0, 3.0, 0.2, 6, 0.5);
@@ -866,7 +865,7 @@ fn concave_corner_keeps_its_prisms() {
     assert!(share > 0.5);
 }
 
-#[ignore = "the wall layer merges the prisms next to the thin infill"]
+#[ignore = "the inner nodes snap onto the thin infill, and the clearance check collapses them"]
 #[test]
 fn wall_height_tapers_next_to_a_step() {
     let thickness = 0.4;
