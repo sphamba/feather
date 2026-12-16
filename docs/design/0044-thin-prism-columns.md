@@ -45,7 +45,7 @@ Each step must keep all the mesh tests green. The tests `thin_plate_regions`, `t
 | 8b   | Done   | The rim cells stay prisms, with QUAD8 faces on the part surface. Joints split as before. | Each boundary cell face is one TRI6 or QUAD8 face. The thin plate is (almost) all prisms.               |
 | 8c   | Done   | The solvers use the QUAD8 faces: loads, supports, contact, follower pressure, checks.    | Uniform pressure on a QUAD8 face gives the exact force. A prism plate agrees with a tet plate.          |
 | 8d   | Done   | The wasm API, the viewer, the study file (1.9.0) and the VTU export show and keep them.  | Picking and face ids are correct. A study file with QUAD8 faces opens again. Old files open.            |
-| 8e   | To do  | All mesh tests and the element counts of the thin parts.                                 | Fewer tets and pyramids. The mesh tests stay green.                                                     |
+| 8e   | Done   | All mesh tests and the element counts of the thin parts.                                 | Fewer tets and pyramids. The mesh tests stay green.                                                     |
 
 ## 3. Limits
 
