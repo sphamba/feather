@@ -10,6 +10,9 @@ use super::{IdMap, IdSet, Lock, Point, group, plural, volume};
 use crate::geometry::bvh::{Bvh, closest_on_triangle};
 use crate::geometry::{Geometry, cross, dot, edge_triangles, sub};
 
+/// The size of the enclosing tetrahedron, relative to the bounding box, without inner nodes.
+pub const ENCLOSURE: f64 = 4.0;
+
 const FACES: [[usize; 3]; 4] = [[1, 3, 2], [0, 2, 3], [0, 3, 1], [0, 1, 2]];
 
 /// Recovered boundary, inside tetrahedra, and the Delaunay structure used to make them.
@@ -758,7 +761,7 @@ pub fn recover_with_insertion_hook(
     max_steiner: usize,
     inserted: impl FnOnce(usize),
 ) -> Recovered {
-    recover_with_insertion_hook_enclosure(surface, geometry, bvh, max_steiner, inserted, 4.0)
+    recover_with_insertion_hook_enclosure(surface, geometry, bvh, max_steiner, inserted, ENCLOSURE)
 }
 
 fn initial_delaunay(nodes: &[Point], geometry: &Geometry, enclosure: f64) -> (Delaunay, Vec<u32>) {

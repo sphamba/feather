@@ -66,7 +66,7 @@ pub fn swept_pair(geometry: &Geometry, bvh: &Bvh, h: f64) -> Option<ThinPair> {
         .then_some(pair)
 }
 
-fn closest_on_segment(p: Point, a: Point, b: Point) -> Point {
+pub(super) fn closest_on_segment(p: Point, a: Point, b: Point) -> Point {
     let ab = sub(b, a);
     let length2 = dot(ab, ab);
     let s = if length2 > 0.0 {
@@ -77,7 +77,7 @@ fn closest_on_segment(p: Point, a: Point, b: Point) -> Point {
     [0, 1, 2].map(|k| a[k] + s * ab[k])
 }
 
-fn distance2(a: Point, b: Point) -> f64 {
+pub(super) fn distance2(a: Point, b: Point) -> f64 {
     let d = sub(a, b);
     dot(d, d)
 }
@@ -624,9 +624,8 @@ pub(super) fn columns(
         let ranked = rank(a) < rank(b);
         let (x, y) = if ranked { (a, b) } else { (b, a) };
         let split = |x: u32, y: u32| {
-            let [p, q] = [(layer, x), (layer + 1, y)].map(|(level, node)| {
-                nodes[levels[level][node as usize] as usize]
-            });
+            let [p, q] = [(layer, x), (layer + 1, y)]
+                .map(|(level, node)| nodes[levels[level][node as usize] as usize]);
             diagonal(p, q)
         };
         ranked != (split(x, y) == Some(false) && split(y, x) == Some(true))
@@ -803,8 +802,14 @@ pub(super) fn finish(
         let last = levels.len() - 1;
         for &(u, v) in &edges {
             let [u, v] = [u, v].map(|node| node as usize);
-            let [ma, mb] = [0, last]
-                .map(|level| cells.edge_nodes[&edge_key(levels[level][u], levels[level][v])]);
+            // A joint can split the edge.
+            let [Some(&ma), Some(&mb)] = [0, last].map(|level| {
+                cells
+                    .edge_nodes
+                    .get(&edge_key(levels[level][u], levels[level][v]))
+            }) else {
+                continue;
+            };
             let ab = sub(nodes[mb as usize], nodes[ma as usize]);
             // The edges of the column between (u, v) at the levels i and j, with the diagonals.
             for i in 0..levels.len() {

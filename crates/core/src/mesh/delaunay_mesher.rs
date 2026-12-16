@@ -331,13 +331,17 @@ fn core_impl(
 
 const INNER_ENCLOSURE: f64 = 16.0;
 
-/// The Delaunay edges that `recover_surface` starts from on the nodes of a surface with inner
-/// nodes.
-pub(crate) fn inner_delaunay_edges(
-    nodes: &[Point],
+/// The Delaunay edges between the nodes of `surface` that `recover_surface` starts from.
+pub(crate) fn start_edges(
+    surface: &surface::SurfaceMesh,
     geometry: &Geometry,
 ) -> std::collections::BTreeSet<[u32; 2]> {
-    recover::delaunay_edges(nodes, geometry, INNER_ENCLOSURE)
+    let enclosure = if surface.locks.contains(&super::Lock::Inner) {
+        INNER_ENCLOSURE
+    } else {
+        recover::ENCLOSURE
+    };
+    recover::delaunay_edges(&surface.nodes, geometry, enclosure)
 }
 
 pub(crate) fn recover_surface(
@@ -350,7 +354,13 @@ pub(crate) fn recover_surface(
         .max_steiner_factor
         .saturating_mul(surface.nodes.len());
     if surface.locks.contains(&super::Lock::Inner) {
-        return recover::recover_with_enclosure(surface, geometry, bvh, max_steiner, INNER_ENCLOSURE);
+        return recover::recover_with_enclosure(
+            surface,
+            geometry,
+            bvh,
+            max_steiner,
+            INNER_ENCLOSURE,
+        );
     }
     let retry_surface = surface.clone();
     let recovered = recover::recover(surface, geometry, bvh, max_steiner);

@@ -591,13 +591,8 @@ impl Cut {
     }
 }
 
-/// Imprints the constraints, or `None` if there are none and no faces join. `h` gives the local
-/// mesh size.
-pub fn imprint(
-    geometry: &Geometry,
-    constraints: &Constraints,
-    h: impl Fn(Point) -> f64,
-) -> Option<Imprint> {
+/// The root face of each face, where the faces join across the tangent edges out of `kept`.
+fn tangent_groups(geometry: &Geometry, kept: &[u32]) -> Vec<u32> {
     let mut group: Vec<u32> = (0..geometry.faces.len() as u32).collect();
     for ((id, edge), tangent) in geometry
         .edges
@@ -605,13 +600,24 @@ pub fn imprint(
         .enumerate()
         .zip(geometry.tangent_edges())
     {
-        if tangent && !constraints.edges.contains(&(id as u32)) {
+        if tangent && !kept.contains(&(id as u32)) {
             merge(&mut group, edge.faces[0], edge.faces[1]);
         }
     }
     for face in 0..group.len() as u32 {
         group[face as usize] = root(&mut group, face);
     }
+    group
+}
+
+/// Imprints the constraints, or `None` if there are none and no faces join. `h` gives the local
+/// mesh size.
+pub fn imprint(
+    geometry: &Geometry,
+    constraints: &Constraints,
+    h: impl Fn(Point) -> f64,
+) -> Option<Imprint> {
+    let group = tangent_groups(geometry, &constraints.edges);
     if constraints.points.is_empty()
         && constraints.zones.is_empty()
         && group.iter().enumerate().all(|(face, &g)| face as u32 == g)
@@ -645,6 +651,22 @@ pub struct PlaneCut {
 }
 
 /// Cuts the planes into a copy of the STL. Each piece of a face between the cuts becomes a face.
+/// The STL of `geometry` with a vertex at each of the surface `points`, the face of each triangle,
+/// and the vertex of each point. The STL vertices of `geometry` keep their ids.
+pub(super) fn with_vertices(geometry: &Geometry, points: &[Point]) -> (Mesh, Vec<u32>, Vec<u32>) {
+    let mut cut = Cut::new(geometry);
+    // Ceiling: each point scans all triangles. Upgrade: a BVH that follows the splits.
+    let ids = points
+        .iter()
+        .map(|&point| cut.insert_point(point))
+        .collect();
+    let mesh = Mesh {
+        vertices: cut.vertices,
+        triangles: cut.triangles,
+    };
+    (mesh, cut.face, ids)
+}
+
 pub fn cut_planes(geometry: &Geometry, planes: &[PlaneCut]) -> Imprint {
     let mut cut = Cut::new(geometry);
     let size = super::default_size(&geometry.mesh.vertices);
@@ -708,6 +730,5 @@ pub fn cut_planes(geometry: &Geometry, planes: &[PlaneCut]) -> Imprint {
     for (zones, &piece) in cut.zones.iter_mut().zip(&piece) {
         zones.push(piece);
     }
-    let group: Vec<u32> = (0..geometry.faces.len() as u32).collect();
-    cut.finish(geometry, &group, &BTreeSet::new())
+    cut.finish(geometry, &tangent_groups(geometry, &[]), &BTreeSet::new())
 }

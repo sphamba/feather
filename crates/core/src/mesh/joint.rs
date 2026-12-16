@@ -1,15 +1,18 @@
 //! The column mesh of a part where thin areas join thick areas: columns in the thin areas and tets
 //! in the rest, with the column sides at the cuts as a fixed inner boundary of the rest.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::delaunay_mesher;
 use super::features::{FeatureError, FeatureNode, FeatureSegment};
+use super::imprint::with_vertices;
 use super::layer::LayerMesh;
 use super::surface::SurfaceMesh;
-use super::sweep::{Columns, area_surface, columns, finish, free_size, remesh};
+use super::sweep::{
+    Columns, area_surface, closest_on_segment, columns, distance2, finish, free_size, remesh,
+};
 use super::thin::{ThinPair, cut_edges, cut_thin_areas, thin_pairs};
-use super::{Lock, Params, Point, boundary_triangles, default_size};
+use super::{Lock, Params, Point, boundary_triangles, default_size, volume};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 
@@ -324,26 +327,27 @@ pub fn joint_mesh(
                 .chain(area.sides.iter().copied())
         })
         .collect();
+    let first_joint = geometry.faces.len() as u32;
     let merge = |diagonal: &dyn Fn(Point, Point) -> Option<bool>| {
         let Some(merged) = merge(geometry, &bvh, &outer, &areas, thickness, &lookup, diagonal)?
         else {
             return Ok(None);
         };
-        let (rest, global, joint_keys) = rest_surface(&outer, &merged, &thin);
-        Ok(Some((merged, rest, global, joint_keys)))
+        let (rest, global) = rest_surface(&outer, &merged, &thin, first_joint);
+        Ok(Some((merged, rest, global)))
     };
-    let Some((mut merged, mut rest, mut global, mut joint_keys)) = merge(&|_, _| None)? else {
+    let Some((mut merged, mut rest, mut global)) = merge(&|_, _| None)? else {
         return Ok(None);
     };
     // The 4 nodes of a joint quad are on one sphere, so the Delaunay tets can have either diagonal.
     // The columns take the diagonals of the Delaunay tets that the rest recovery starts from.
-    let edges = delaunay_mesher::inner_delaunay_edges(&rest.nodes, geometry);
+    let edges = delaunay_mesher::start_edges(&rest, geometry);
     let joined = |a: u32, b: u32| edges.contains(&[a.min(b), a.max(b)]);
     let joints_in_delaunay = rest
         .triangles
         .iter()
         .zip(&rest.face_ids)
-        .filter(|(_, face)| **face == u32::MAX)
+        .filter(|(_, face)| **face >= first_joint)
         .all(|(t, _)| (0..3).all(|k| joined(t[k], t[(k + 1) % 3])));
     if !joints_in_delaunay {
         let index: HashMap<[u64; 3], u32> = rest
@@ -359,15 +363,42 @@ pub fn joint_mesh(
         let Some(found) = merge(&diagonal)? else {
             return Ok(None);
         };
-        (merged, rest, global, joint_keys) = found;
+        (merged, rest, global) = found;
     }
+
+    // The rest gets its own geometry, where the mesher can split the joints.
+    let joints = RestGeometry::new(geometry, &thin, &merged, first_joint);
     let position: HashMap<[u64; 3], u32> = rest
         .nodes
         .iter()
         .zip(&global)
         .map(|(p, &node)| (p.map(f64::to_bits), node))
         .collect();
-    let core = delaunay_mesher::core(rest, geometry, &bvh, |p| size.at(p), params)?;
+    for ((lock, p), &node) in rest.locks.iter_mut().zip(&rest.nodes).zip(&global) {
+        *lock = joints.lock(geometry, merged.locks[node as usize], node, *p, tolerance);
+    }
+    for face in &mut rest.face_ids {
+        *face = joints.new_face[face];
+    }
+    // Only the boundary recovery splits the joints. Then they are frozen, so that the refinement
+    // does not split them more.
+    let mut recovered =
+        delaunay_mesher::recover_surface(rest, &joints.geometry, &joints.bvh, params);
+    for (triangle, &face) in recovered.boundary.iter().zip(&recovered.face_ids) {
+        if joints.old_face[face as usize] >= first_joint {
+            for &node in triangle {
+                recovered.locks[node as usize] = Lock::Inner;
+            }
+        }
+    }
+    let core = delaunay_mesher::core_recovered(
+        recovered,
+        &joints.geometry,
+        &joints.bvh,
+        |p| size.at(p),
+        params,
+    )?;
+    let cut_segments = segments(geometry);
     let map: Vec<u32> = core
         .nodes
         .iter()
@@ -377,28 +408,46 @@ pub fn joint_mesh(
                 .get(&p.map(f64::to_bits))
                 .copied()
                 .unwrap_or_else(|| {
+                    let lock = match lock {
+                        Lock::Face(face) if joints.old_face[face as usize] < first_joint => {
+                            Lock::Face(joints.old_face[face as usize])
+                        }
+                        Lock::Edge(_) | Lock::Corner(_) | Lock::Inner => {
+                            classify(geometry, &bvh, &cut_segments, *p, tolerance)
+                        }
+                        _ => Lock::Free,
+                    };
                     merged.nodes.push(*p);
                     merged.locks.push(lock);
                     merged.nodes.len() as u32 - 1
                 })
         })
         .collect();
-    let wall = thickness > 0.0;
-    for tet in &core.tets {
-        merged.tets.push(tet.map(|node| map[node as usize]));
-        merged.raw_tets.push(wall);
-    }
+    let mut parts = vec![Vec::new(); merged.joints.len()];
+    let mut faces = Vec::new();
     for (triangle, &face) in boundary_triangles(&core.tets)
         .iter()
         .zip(&core.boundary_face_ids)
     {
         let triangle = triangle.map(|node| map[node as usize]);
-        let mut key = triangle;
-        key.sort_unstable();
-        if !joint_keys.contains(&key) {
-            merged.faces.push(triangle);
-            merged.face_ids.push(face);
+        let old = joints.old_face[face as usize];
+        if old >= first_joint {
+            parts[(old - first_joint) as usize].push(triangle);
+        } else {
+            faces.push((triangle, old));
         }
+    }
+    if !split_columns(&mut merged, &parts) {
+        return Ok(None);
+    }
+    let wall = thickness > 0.0;
+    for tet in &core.tets {
+        merged.tets.push(tet.map(|node| map[node as usize]));
+        merged.raw_tets.push(wall);
+    }
+    for (triangle, face) in faces {
+        merged.faces.push(triangle);
+        merged.face_ids.push(face);
     }
     let mut mesh = finish(geometry, &bvh, merged)?;
     let faces = mesh
@@ -408,6 +457,333 @@ pub fn joint_mesh(
         .collect();
     cut.restore(&mesh.nodes, || faces, &mut mesh.locks, &mut mesh.face_ids);
     Ok(Some(mesh))
+}
+
+/// The geometry of the rest: its faces of the part and one planar face for each joint triangle,
+/// with the joint nodes as corners.
+struct RestGeometry {
+    geometry: Geometry,
+    bvh: Bvh,
+    /// The STL vertex of each joint node.
+    vertex: HashMap<u32, u32>,
+    /// The corner at each STL vertex.
+    corner: HashMap<u32, u32>,
+    /// The rest face of each face of the part or joint label, and the reverse.
+    new_face: HashMap<u32, u32>,
+    old_face: Vec<u32>,
+    segments: Vec<(Point, Point, u32)>,
+}
+
+impl RestGeometry {
+    /// The joint `j` has the face label `first_joint + j`.
+    fn new(geometry: &Geometry, thin: &BTreeSet<u32>, merged: &Columns, first_joint: u32) -> Self {
+        let joint_nodes: BTreeSet<u32> = merged.joints.iter().flatten().copied().collect();
+        let on_surface: Vec<u32> = joint_nodes
+            .into_iter()
+            .filter(|&node| {
+                matches!(
+                    merged.locks[node as usize],
+                    Lock::Face(_) | Lock::Edge(_) | Lock::Corner(_)
+                )
+            })
+            .collect();
+        let points: Vec<Point> = on_surface
+            .iter()
+            .map(|&node| merged.nodes[node as usize])
+            .collect();
+        let (mut mesh, faces, ids) = with_vertices(geometry, &points);
+        let mut vertex: HashMap<u32, u32> = on_surface.into_iter().zip(ids).collect();
+        let (mut triangles, mut labels) = (Vec::new(), Vec::new());
+        for (&triangle, &face) in mesh.triangles.iter().zip(&faces) {
+            if !thin.contains(&face) {
+                triangles.push(triangle);
+                labels.push(face);
+            }
+        }
+        for (j, &[a, b, c]) in merged.joints.iter().enumerate() {
+            triangles.push([a, c, b].map(|node| {
+                *vertex.entry(node).or_insert_with(|| {
+                    mesh.vertices.push(merged.nodes[node as usize]);
+                    mesh.vertices.len() as u32 - 1
+                })
+            }));
+            labels.push(first_joint + j as u32);
+        }
+        split_t_junctions(&mesh.vertices, &mut triangles, &mut labels);
+        mesh.triangles = triangles;
+        let old_face: Vec<u32> = labels
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let new_face = old_face
+            .iter()
+            .enumerate()
+            .map(|(new, &old)| (old, new as u32))
+            .collect();
+        let corners = vertex.values().copied().collect();
+        let geometry =
+            Geometry::from_faces_with_smoothed_edges(mesh, labels, BTreeSet::new(), &corners);
+        let corner = geometry
+            .vertices
+            .iter()
+            .enumerate()
+            .map(|(c, v)| (v.point, c as u32))
+            .collect();
+        let bvh = Bvh::new(&geometry.mesh);
+        let segments = segments(&geometry);
+        Self {
+            segments,
+            geometry,
+            bvh,
+            vertex,
+            corner,
+            new_face,
+            old_face,
+        }
+    }
+
+    /// The lock in the rest geometry of the merged `node` at `p`, with the `lock` in the part.
+    fn lock(&self, part: &Geometry, lock: Lock, node: u32, p: Point, tolerance: f64) -> Lock {
+        let corner = match lock {
+            _ if self.vertex.contains_key(&node) => self.corner.get(&self.vertex[&node]),
+            Lock::Corner(c) => self.corner.get(&part.vertices[c as usize].point),
+            Lock::Face(face) => return Lock::Face(self.new_face[&face]),
+            _ => None,
+        };
+        corner.map_or_else(
+            || classify(&self.geometry, &self.bvh, &self.segments, p, tolerance),
+            |&c| Lock::Corner(c),
+        )
+    }
+}
+
+/// The straight pieces of the edges of `geometry`, with their edge.
+fn segments(geometry: &Geometry) -> Vec<(Point, Point, u32)> {
+    let p = |v: u32| geometry.mesh.vertices[v as usize];
+    geometry
+        .edges
+        .iter()
+        .enumerate()
+        .flat_map(|(e, edge)| {
+            edge.points
+                .windows(2)
+                .map(move |w| (p(w[0]), p(w[1]), e as u32))
+        })
+        .collect()
+}
+
+/// The edge or face lock of the point `p` on the surface of `geometry`, else free.
+fn classify(
+    geometry: &Geometry,
+    bvh: &Bvh,
+    segments: &[(Point, Point, u32)],
+    p: Point,
+    tolerance: f64,
+) -> Lock {
+    if let Some(&(_, _, edge)) = segments
+        .iter()
+        .find(|(a, b, _)| distance2(p, closest_on_segment(p, *a, *b)) <= tolerance * tolerance)
+    {
+        return Lock::Edge(edge);
+    }
+    let (distance, _, triangle) = bvh.closest(&geometry.mesh, p);
+    if distance <= tolerance {
+        Lock::Face(geometry.triangle_face[triangle as usize])
+    } else {
+        Lock::Free
+    }
+}
+
+/// Splits each triangle edge with vertices of other open edges on it, so that the triangles close.
+fn split_t_junctions(vertices: &[Point], triangles: &mut Vec<[u32; 3]>, labels: &mut Vec<u32>) {
+    loop {
+        let directed: HashSet<[u32; 2]> = triangles
+            .iter()
+            .flat_map(|t| (0..3).map(move |k| [t[k], t[(k + 1) % 3]]))
+            .collect();
+        let open: Vec<(usize, usize)> = (0..triangles.len())
+            .flat_map(|t| (0..3).map(move |k| (t, k)))
+            .filter(|&(t, k)| !directed.contains(&[triangles[t][(k + 1) % 3], triangles[t][k]]))
+            .collect();
+        let loose: BTreeSet<u32> = open
+            .iter()
+            .flat_map(|&(t, k)| [triangles[t][k], triangles[t][(k + 1) % 3]])
+            .collect();
+        let mut done = vec![false; triangles.len()];
+        for (t, k) in open {
+            if done[t] {
+                continue;
+            }
+            let [a, b, c] = [0, 1, 2].map(|i| triangles[t][(k + i) % 3]);
+            let (pa, pb) = (vertices[a as usize], vertices[b as usize]);
+            let d = sub(pb, pa);
+            let length2 = dot(d, d);
+            let mut inside: Vec<(f64, u32)> = loose
+                .iter()
+                .filter_map(|&v| {
+                    let q = vertices[v as usize];
+                    let s = dot(sub(q, pa), d) / length2;
+                    let foot = [0, 1, 2].map(|i| pa[i] + s * d[i]);
+                    (s > 1e-9 && s < 1.0 - 1e-9 && distance2(foot, q) <= 1e-18 * length2)
+                        .then_some((s, v))
+                })
+                .collect();
+            if inside.is_empty() {
+                continue;
+            }
+            inside.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let chain: Vec<u32> = std::iter::once(a)
+                .chain(inside.into_iter().map(|(_, v)| v))
+                .chain([b])
+                .collect();
+            triangles[t] = [chain[0], chain[1], c];
+            for w in chain[1..].windows(2) {
+                triangles.push([w[0], w[1], c]);
+                labels.push(labels[t]);
+            }
+            done[t] = true;
+        }
+        if !done.contains(&true) {
+            break;
+        }
+    }
+}
+
+/// Splits the column cells and faces at the joints into the joint triangles `parts` of the rest
+/// mesh. A tet on a joint triangle becomes a cone over its parts. A tet or a face with a split
+/// edge becomes a fan from the edge. `false` if a prism or a pyramid has a split edge.
+fn split_columns(merged: &mut Columns, parts: &[Vec<[u32; 3]>]) -> bool {
+    let nodes = &merged.nodes;
+    let sorted = |mut key: [u32; 3]| {
+        key.sort_unstable();
+        key
+    };
+    // The nodes on each joint edge, from its lower node to its upper node.
+    let mut on_edge: HashMap<[u32; 2], Vec<u32>> = HashMap::new();
+    let mut joint_of = HashMap::new();
+    for (j, (&joint, part)) in merged.joints.iter().zip(parts).enumerate() {
+        joint_of.insert(sorted(joint), j);
+        for k in 0..3 {
+            let (u, v) = (
+                joint[k].min(joint[(k + 1) % 3]),
+                joint[k].max(joint[(k + 1) % 3]),
+            );
+            let (pu, pv) = (nodes[u as usize], nodes[v as usize]);
+            let d = sub(pv, pu);
+            let length2 = dot(d, d);
+            let mut inside: Vec<(f64, u32)> = part
+                .iter()
+                .flatten()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .filter_map(|n| {
+                    let q = nodes[n as usize];
+                    let s = dot(sub(q, pu), d) / length2;
+                    let foot = [0, 1, 2].map(|i| pu[i] + s * d[i]);
+                    (s > 1e-9 && s < 1.0 - 1e-9 && distance2(foot, q) <= 1e-18 * length2)
+                        .then_some((s, n))
+                })
+                .collect();
+            if !inside.is_empty() {
+                inside.sort_by(|x, y| x.0.total_cmp(&y.0));
+                on_edge.insert([u, v], inside.into_iter().map(|(_, n)| n).collect());
+            }
+        }
+    }
+    let split_edge = |cell: &[u32]| {
+        let mut found = None;
+        for (i, &a) in cell.iter().enumerate() {
+            for &b in &cell[i + 1..] {
+                if let Some(points) = on_edge.get(&[a.min(b), a.max(b)]) {
+                    if found.is_some() {
+                        return Err(());
+                    }
+                    found = Some(([a.min(b), a.max(b)], points));
+                }
+            }
+        }
+        Ok(found)
+    };
+    if merged
+        .prisms
+        .iter()
+        .map(|cell| &cell[..])
+        .chain(merged.pyramids.iter().map(|cell| &cell[..]))
+        .any(|cell| split_edge(cell) != Ok(None))
+    {
+        return false;
+    }
+    let orient = |mut tet: [u32; 4]| {
+        if volume(tet.map(|node| nodes[node as usize])) < 0.0 {
+            tet.swap(1, 2);
+        }
+        tet
+    };
+    let (mut tets, mut raw_tets) = (Vec::new(), Vec::new());
+    for (&tet, &raw) in merged.tets.iter().zip(&merged.raw_tets) {
+        let joint = (0..4).find_map(|k| {
+            let face = [0, 1, 2, 3].map(|i| tet[i]);
+            let face = [face[(k + 1) % 4], face[(k + 2) % 4], face[(k + 3) % 4]];
+            joint_of.get(&sorted(face)).map(|&j| (tet[k], j))
+        });
+        let cells: Vec<[u32; 4]> = if let Some((apex, j)) = joint {
+            parts[j]
+                .iter()
+                .map(|s| orient([s[0], s[1], s[2], apex]))
+                .collect()
+        } else {
+            match split_edge(&tet) {
+                Err(()) => return false,
+                Ok(None) => vec![tet],
+                Ok(Some(([u, v], points))) => {
+                    let [c, d] = {
+                        let mut others = tet.iter().copied().filter(|&n| n != u && n != v);
+                        [others.next().unwrap(), others.next().unwrap()]
+                    };
+                    let chain: Vec<u32> = std::iter::once(u)
+                        .chain(points.iter().copied())
+                        .chain([v])
+                        .collect();
+                    chain
+                        .windows(2)
+                        .map(|w| orient([w[0], w[1], c, d]))
+                        .collect()
+                }
+            }
+        };
+        raw_tets.extend(cells.iter().map(|_| raw));
+        tets.extend(cells);
+    }
+    let (mut faces, mut face_ids) = (Vec::new(), Vec::new());
+    for (&face, &id) in merged.faces.iter().zip(&merged.face_ids) {
+        let split = (0..3).find_map(|k| {
+            let (a, b) = (face[k], face[(k + 1) % 3]);
+            on_edge.get(&[a.min(b), a.max(b)]).map(|points| (k, points))
+        });
+        let Some((k, points)) = split else {
+            faces.push(face);
+            face_ids.push(id);
+            continue;
+        };
+        let (a, b, c) = (face[k], face[(k + 1) % 3], face[(k + 2) % 3]);
+        let mut chain: Vec<u32> = std::iter::once(a.min(b))
+            .chain(points.iter().copied())
+            .chain([a.max(b)])
+            .collect();
+        if a > b {
+            chain.reverse();
+        }
+        for w in chain.windows(2) {
+            faces.push([w[0], w[1], c]);
+            face_ids.push(id);
+        }
+    }
+    (merged.tets, merged.raw_tets, merged.faces, merged.face_ids) =
+        (tets, raw_tets, faces, face_ids);
+    true
 }
 
 /// The columns of all areas on the nodes of `outer`.
@@ -487,13 +863,14 @@ fn merge(
     Ok(Some(merged))
 }
 
-/// The rest surface: the faces out of the thin areas, closed by the joints with frozen nodes. Also
-/// the merged node of each rest node and the sorted joint triangles.
+/// The rest surface: the faces out of the thin areas, closed by the joints with the face labels
+/// `first_joint + j`. Also the merged node of each rest node.
 fn rest_surface(
     outer: &SurfaceMesh,
     merged: &Columns,
     thin: &BTreeSet<u32>,
-) -> (SurfaceMesh, Vec<u32>, BTreeSet<[u32; 3]>) {
+    first_joint: u32,
+) -> (SurfaceMesh, Vec<u32>) {
     let mut compact = HashMap::new();
     let mut rest = SurfaceMesh {
         nodes: Vec::new(),
@@ -520,17 +897,13 @@ fn rest_surface(
     // The joint nodes in a fixed order, so that the rest nodes do not depend on the diagonals.
     let joint_nodes: BTreeSet<u32> = merged.joints.iter().flatten().copied().collect();
     for &node in &joint_nodes {
-        let node = add(&mut rest, node);
-        rest.locks[node as usize] = Lock::Inner;
+        add(&mut rest, node);
     }
-    let mut joint_keys = BTreeSet::new();
-    for &[a, b, c] in &merged.joints {
+    for (j, &[a, b, c]) in merged.joints.iter().enumerate() {
         let triangle = [a, c, b].map(|node| add(&mut rest, node));
         rest.triangles.push(triangle);
-        rest.face_ids.push(u32::MAX);
-        let mut key = [a, b, c];
-        key.sort_unstable();
-        joint_keys.insert(key);
+        rest.face_ids.push(first_joint + j as u32);
     }
-    (rest, global, joint_keys)
+    split_t_junctions(&rest.nodes, &mut rest.triangles, &mut rest.face_ids);
+    (rest, global)
 }
