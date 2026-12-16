@@ -181,16 +181,15 @@ fn box_locks(geometry: &Geometry, nodes: &[Point], dimensions: [f64; 3]) -> Vec<
         .collect()
 }
 
-fn wall_box(dimensions: [f64; 3], _counts: [usize; 3], thickness: f64) -> LayerMesh {
+/// The layered mesh of a box with the size of `cells` cells along x.
+fn wall_box(dimensions: [f64; 3], cells: usize, thickness: f64) -> LayerMesh {
     let geometry = box_geometry(dimensions);
-    let mut mesh = layered_mesh(
-        &geometry,
-        &Params::default(),
-        None,
-        thickness,
-        &mut |_, _| {},
-    )
-    .expect("box wall layer");
+    let params = Params {
+        h_global: dimensions[0] / cells as f64,
+        ..Params::default()
+    };
+    let mut mesh =
+        layered_mesh(&geometry, &params, None, thickness, &mut |_, _| {}).expect("box wall layer");
     box_face_ids(&mut mesh, dimensions);
     mesh
 }
@@ -569,7 +568,7 @@ fn pyramid_nonlinear_solve_and_post_use_the_mixed_patch() {
 #[test]
 fn mixed_constant_strain_patch_uses_each_material_without_a_scale() {
     const INFILL: f64 = 0.3;
-    let mesh = wall_box([4.0, 3.0, 2.0], [2, 1, 1], 0.2);
+    let mesh = wall_box([4.0, 3.0, 2.0], 2, 0.2);
     let strain = 0.001;
     let displacement: Vec<_> = mesh
         .nodes
@@ -612,7 +611,7 @@ fn wall_and_core_bar_matches_axial_stiffness() {
     const T: f64 = 0.2;
     const INFILL: f64 = 0.5;
     const FORCE: f64 = 2.0;
-    let mesh = wall_box([L, A, A], [6, 1, 1], T);
+    let mesh = wall_box([L, A, A], 6, T);
     let displacement = solve(&mesh, INFILL, [FORCE, 0.0, 0.0]);
     let actual = FORCE
         / tip_average(
@@ -644,7 +643,7 @@ fn validate_wall_bending(aspect: f64, contrast: f64) -> BendingValidation {
     const T: f64 = 0.2;
     let dimensions = [100.0 * T, 5.0 * T, 10.0 * T];
     let nx = (100.0 / aspect) as usize;
-    let wall = wall_box(dimensions, [nx, 5, 1], T);
+    let wall = wall_box(dimensions, nx, T);
     let infill = (1.0 / contrast).powf(1.0 / INFILL_MODULUS_N);
     let wall_displacement = solve(&wall, infill, [0.0, 0.0, -0.01]);
     let wall_tip = tip_average(
@@ -810,7 +809,7 @@ fn one_prism_layer_bending_sweep() {
 fn mixed_self_weight_uses_the_cell_volumes_and_densities() {
     const INFILL: f64 = 0.3;
     const DENSITY: f64 = 1.2e-9;
-    let mesh = wall_box([12.0, 3.0, 2.0], [2, 1, 1], 0.2);
+    let mesh = wall_box([12.0, 3.0, 2.0], 2, 0.2);
     let gravity = [3.0, -4.0, -9810.0];
     let f = mixed_load_vector(
         &mesh.nodes,
@@ -1175,7 +1174,7 @@ fn delaunay_cylinder_stress_is_measured() {
 
 #[test]
 fn mixed_mesh_ninety_degree_rigid_rotation_has_zero_stress() {
-    let mesh = wall_box([4.0, 3.0, 2.0], [1, 1, 1], 0.2);
+    let mesh = wall_box([4.0, 3.0, 2.0], 1, 0.2);
     let rotation = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
     let displacement: Vec<_> = mesh
         .nodes
@@ -1237,7 +1236,7 @@ fn mixed_mesh_ninety_degree_rigid_rotation_has_zero_stress() {
 #[test]
 fn small_load_nonlinear_wall_matches_linear_wall_and_post_materials() {
     const INFILL: f64 = 0.4;
-    let mesh = wall_box([12.0, 3.0, 3.0], [2, 1, 1], 0.2);
+    let mesh = wall_box([12.0, 3.0, 3.0], 2, 0.2);
     let load = [2.0e-3, 0.0, -1.0e-3];
     let linear = solve(&mesh, INFILL, load);
     let nonlinear =
@@ -1307,7 +1306,7 @@ fn small_load_nonlinear_wall_matches_linear_wall_and_post_materials() {
 
 #[test]
 fn mixed_plastic_failed_and_stopped_steps_restore_committed_history() {
-    let mesh = wall_box([12.0, 3.0, 3.0], [1, 1, 1], 0.2);
+    let mesh = wall_box([12.0, 3.0, 3.0], 1, 0.2);
     let run = |stop_fraction: f64| {
         solve_nonlinear_wall(
             &mesh,
@@ -1346,7 +1345,7 @@ fn wall_euler_column_buckling_matches_composite_theory() {
     const T: f64 = 0.2;
     const INFILL: f64 = 0.5;
     const E: f64 = 2000.0;
-    let mesh = wall_box([L, B, B], [12, 2, 2], T);
+    let mesh = wall_box([L, B, B], 12, T);
     let solution = solve_linear_contact_mixed(
         &mesh.nodes,
         &mesh.tets,
@@ -1462,7 +1461,7 @@ fn pyramid_solve_and_post_are_identical_across_thread_counts() {
 #[cfg(feature = "threads")]
 #[test]
 fn mixed_solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
-    let mesh = wall_box([12.0, 3.0, 3.0], [2, 1, 1], 0.2);
+    let mesh = wall_box([12.0, 3.0, 3.0], 2, 0.2);
     let infill = 0.4;
     let material = [2000.0, 0.3, 0.0, INFILL_MODULUS_N];
     let run = || {
@@ -1505,8 +1504,8 @@ fn mixed_solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
 #[cfg(feature = "threads")]
 #[test]
 fn mixed_nonlinear_buckling_and_post_are_identical_with_one_two_four_and_eight_threads() {
-    let mesh = wall_box([12.0, 3.0, 3.0], [2, 1, 1], 0.2);
-    let column = wall_box([40.0, 1.0, 1.0], [12, 2, 2], 0.2);
+    let mesh = wall_box([12.0, 3.0, 3.0], 2, 0.2);
+    let column = wall_box([40.0, 1.0, 1.0], 12, 0.2);
     let infill = 0.4;
     let run = || {
         let nonlinear = solve_nonlinear_wall(
@@ -1813,14 +1812,14 @@ fn prism_conditioning_sweep() {
     let expected = [
         [[6, 6], [6, 7], [8, 9]],
         [[6, 7], [7, 8], [9, 11]],
-        [[7, 13], [8, 14], [11, 18]],
+        [[11, 13], [11, 14], [14, 18]],
     ];
     for (aspect_index, aspect) in [5.0, 10.0, 20.0].into_iter().enumerate() {
         for (contrast_index, contrast) in [1.0_f64, 3.0, 20.0].into_iter().enumerate() {
             let infill = (1.0 / contrast).powf(1.0 / INFILL_MODULUS_N);
             for (division_index, divisions) in [2, 4].into_iter().enumerate() {
                 let length = divisions as f64 * aspect * 0.2;
-                let mesh = wall_box([length, 2.0, 2.0], [divisions, 1, 1], 0.2);
+                let mesh = wall_box([length, 2.0, 2.0], divisions, 0.2);
                 let mut iterations = 0;
                 let displacement = solve_linear_mixed(
                     &mesh.nodes,
