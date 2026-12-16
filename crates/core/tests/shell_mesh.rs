@@ -934,6 +934,23 @@ fn thin_infill_plate() {
     check(block([20.0, 20.0, 2.0 * T + 2.0 * W]), None, FLAT);
 }
 
+/// Walls of 1.2 mm in a plate of 2.5 mm leave an infill slab of 0.1 mm. The core is not refined
+/// below one line width to fit the slab.
+#[test]
+fn infill_slab_thinner_than_a_line() {
+    let slab = transform(block([17.6, 17.6, 0.1]), |p| {
+        [p[0] + 1.2, p[1] + 1.2, p[2] + 1.2]
+    });
+    let mesh = check_with(
+        block([20.0, 20.0, 2.5]),
+        Some(slab),
+        FLAT,
+        &Params::default(),
+        1.2,
+    );
+    assert!(mesh.tets.len() < 18_000, "{} tets", mesh.tets.len());
+}
+
 #[test]
 fn large_flat_thin_wall() {
     check(block([60.0, 60.0, 4.0]), None, FLAT);

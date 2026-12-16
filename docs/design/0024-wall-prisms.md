@@ -28,7 +28,7 @@ The model has two materials and no corrections. The walls are one layer of PENTA
 | ---------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `r = 1`          | Current TET10 mesh, no prisms | Raw filament. The result is bit for bit the same as now.                                                                                                                 |
 | `t = 0`, `r < 1` | Current TET10 mesh, no prisms | Reduced infill everywhere                                                                                                                                                |
-| `t > 0`, `r < 1` | PENTA15, PYRA13 and TET10     | Prisms, pyramids and layer tets are raw. A core tet is raw if the distance from its centroid to the STL is less than `t` (section 2.2). All other core tets are reduced. |
+| `t > 0`, `r < 1` | PENTA15, PYRA13 and TET10     | Prisms, pyramids and layer tets are raw. A core tet is raw if it is out of the infill solid or has a face on the STL (section 2.2). All the other core tets are reduced. |
 
 - **Raw material:** `E`, `nu`, the full density, the full yield stress and the full hardening.
 - **Reduced material:** `E_core = E * r^m` (for a layered material, `D_core = D * r^m`, refer to `docs/design/0034-layered-material.md`), the same `nu`, the density `r * rho`, the strengths multiplied by `min(1, 1.32 * r^n)`, and the same hardening. `m` and `n` are the infill stiffness and strength exponents of the material values (defaults 1.37 and 1.89).
@@ -39,13 +39,19 @@ Each cell has one material for its full volume and its full history. All solve p
 
 Each vertex that does not collapse has height `t`, or half of the local thickness in a thin area (section 3.5). A vertex has height 0 where the part is very thin, the miter direction is not valid, or the envelope is not valid. One collapsed vertex changes a prism to a pyramid. Two collapsed vertices change it to a tet. Three collapsed vertices leave no layer cell.
 
-The tet rule completes the wall in collapsed areas. A core tet whose centroid is nearer than `t` to the STL is raw. The query is `Bvh::closest`. It is a distance, not a ray. The results are:
+The tet rule completes the wall in collapsed areas. The core is cut at the surface of the infill solid (`docs/design/0040-infill-solid.md`):
+
+1. Bisect each inner core edge of length `t/3` (one line width of a wall with 3 lines) or more that has a quarter point or its midpoint on the other side of the infill surface.
+2. Put a cut node on the infill surface on each core edge with its two ends on different sides. A cut node near an end moves that end onto the surface. Split the tets at the cut nodes, so the regions meet at conforming faces on the infill surface.
+3. A core tet in the infill solid is reduced. A core tet out of the infill solid, or with a face on the part surface, is raw. A tet that the surface still cuts between its nodes, for example in an infill slab thinner than `t/3`, takes the region of its centroid.
+
+The results are:
 
 - **Part thinner than `2t`:** the two opposing walls each get half of the local thickness. The raw prisms and the raw tets fill the section, with no reduced core.
-- **Thick part:** the inner prism faces are at distance `t`, so the centroids of the core tets behind them are farther than `t`. These tets are reduced.
-- **Transition from thin to thick:** each core tet gets its material from its own distance. No flood fill and no pocket logic is necessary.
+- **Thick part:** the inner prism faces are on the infill surface, so the core tets behind them are reduced.
+- **Transition from thin to thick:** each core tet gets its material from its own side of the infill surface. No flood fill and no pocket logic is necessary.
 
-This rule defines the wall as the volume nearer than `t` to the surface. At the boundary of this volume, the material steps from one tet to the next. In ordinary areas, this boundary is the prism inner face, so the step has no error.
+This rule defines the wall as the part minus the infill solid. The regions meet on the infill surface, except where the surface passes between the core nodes with no cut, for example in an infill slab thinner than `t/3`. There, the material steps from one tet to the next.
 
 ## 3. Mesh
 

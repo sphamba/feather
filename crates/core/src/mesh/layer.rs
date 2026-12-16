@@ -219,9 +219,11 @@ fn surface_directions(surface: &SurfaceMesh, neighbours: &[Vec<u32>]) -> Vec<Poi
 type Solid<'a> = (&'a Geometry, &'a Bvh);
 
 /// Cuts the core tets at the infill surface. The core is first refined where the surface passes
-/// between its nodes. Each cut point is on the surface and is shared by all tets on its edge, so
-/// the mesh stays conforming. The nodes before `layer_nodes` stay out of the infill, so the faces
-/// of the layer cells stay whole. Returns the tets and which are in the infill.
+/// between its nodes, down to edges of one line width t/3. Each cut point is on the surface and is
+/// shared by all tets on its edge, so the mesh stays conforming. A tet that the surface still cuts
+/// between its nodes takes the side of its centroid. The nodes before `layer_nodes` stay out of
+/// the infill, so the faces of the layer cells stay whole. Returns the tets and which are in the
+/// infill.
 fn cut_at_infill(
     tets: Vec<[u32; 4]>,
     nodes: &mut Vec<Point>,
@@ -282,7 +284,8 @@ fn cut_at_infill(
         t
     };
     let mut crossings = HashMap::new();
-    let tets = bisect_at_infill(tets, nodes, &mut level, &signed, thickness);
+    let line = thickness / 3.0;
+    let tets = bisect_at_infill(tets, nodes, &mut level, &signed, thickness, line);
     // A cut near a node makes a sliver, so that node goes on the surface.
     let mut snap = vec![false; nodes.len()];
     for tet in &tets {
@@ -360,18 +363,18 @@ fn cut_at_infill(
             .map(|&n| level[n as usize])
             .filter(|level| level * exact < 0.0)
             .fold(0.0, |most: f64, level| most.max(level.abs()));
-        let shape = |corners: [Point; 4]| {
-            let longest = TET_EDGES
+        let longest = |corners: [Point; 4]| {
+            TET_EDGES
                 .iter()
                 .map(|&[a, b]| dot(sub(corners[a], corners[b]), sub(corners[a], corners[b])))
-                .fold(0.0, f64::max);
-            volume(corners) / longest.powf(1.5)
+                .fold(0.0, f64::max)
         };
-        let fine = (0..4).all(|k| {
-            let mut corners = tet.map(|n| nodes[n as usize]);
-            corners[k] = centroid;
-            shape(corners) > 1e-2
-        });
+        let fine = longest(tet.map(|n| nodes[n as usize])) >= line * line
+            && (0..4).all(|k| {
+                let mut corners = tet.map(|n| nodes[n as usize]);
+                corners[k] = centroid;
+                volume(corners) / longest(corners).powf(1.5) > 1e-2
+            });
         if depth < 3 && fine && exact * linear < 0.0 && exact.abs() > 0.18 * opposite {
             let center = nodes.len() as u32;
             nodes.push(centroid);
@@ -401,7 +404,12 @@ fn cut_at_infill(
                         )
                 })
                 .count();
-            let infill = on_part < 3 && (!inner.is_empty() || outer.is_empty() && exact < 0.0);
+            let infill = on_part < 3
+                && if exact * linear < 0.0 && exact.abs() > 1e-6 * thickness {
+                    exact < 0.0
+                } else {
+                    !inner.is_empty() || outer.is_empty() && exact < 0.0
+                };
             push(tet, infill, nodes);
             continue;
         }
@@ -469,15 +477,16 @@ fn cut_at_infill(
 /// Signed distance to the infill, positive outside, from the point and evaluated points near it.
 type SignedDistance<'a> = dyn Fn(Point, &[(Point, f64)]) -> f64 + 'a;
 
-/// Bisects the inner core edges that do not cross the infill surface by their levels but have a
-/// quarter point or midpoint on its other side. The edges on the core boundary stay whole, so the
-/// core still fits the layer.
+/// Bisects the inner core edges of length `line` or more that do not cross the infill surface by
+/// their levels but have a quarter point or midpoint on its other side. The edges on the core
+/// boundary stay whole, so the core still fits the layer.
 fn bisect_at_infill(
     mut tets: Vec<[u32; 4]>,
     nodes: &mut Vec<Point>,
     level: &mut Vec<f64>,
     signed: &SignedDistance,
     thickness: f64,
+    line: f64,
 ) -> Vec<[u32; 4]> {
     let mut faces = HashMap::new();
     for tet in &tets {
@@ -533,7 +542,7 @@ fn bisect_at_infill(
         };
         if around(&(a, b), &alive).is_empty()
             || boundary.contains(&(a, b))
-            || f64::from_bits(length) < 0.05 * thickness
+            || f64::from_bits(length) < line
         {
             continue;
         }
