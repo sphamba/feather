@@ -138,7 +138,7 @@ pub fn swept_surface(
         return Ok(None);
     }
     let size = free_size(geometry, bvh, params, h_global, thickness, &[pair]);
-    let outer = remesh(geometry, bvh, params, &size, thickness, |_, _| {})?;
+    let outer = remesh(geometry, bvh, params, &size, thickness, &[], |_, _| {})?;
     Ok(area_surface(geometry, bvh, &outer, pair, &[]).map(|(surface, _)| surface))
 }
 
@@ -168,13 +168,15 @@ pub(super) fn free_size(
     )
 }
 
-/// The surface mesh of the part. `adjust` can change the feature nodes before the remesh.
+/// The surface mesh of the part. `adjust` can change the feature nodes before the remesh. The
+/// remesh does not split or join the feature segments on the straight `lines`.
 pub(super) fn remesh(
     geometry: &Geometry,
     bvh: &Bvh,
     params: &Params,
     size: &SizeField,
     thickness: f64,
+    lines: &[[Point; 2]],
     adjust: impl FnOnce(&mut Vec<FeatureNode>, &mut Vec<FeatureSegment>),
 ) -> Result<SurfaceMesh, FeatureError> {
     let target = |point: Point| size.at(point);
@@ -193,10 +195,23 @@ pub(super) fn remesh(
         )
     };
     adjust(&mut feature_nodes, &mut feature_segments);
+    let longest = lines
+        .iter()
+        .map(|&[a, b]| distance2(a, b).sqrt())
+        .fold(0.0, f64::max);
+    let tolerance = 1e-6 * longest;
+    let on_line = |p: Point| {
+        lines
+            .iter()
+            .any(|&[a, b]| distance2(p, closest_on_segment(p, a, b)) <= tolerance * tolerance)
+    };
     surface::remesh(
         geometry,
         bvh,
-        target,
+        |p: Point| {
+            let h = size.at(p);
+            if on_line(p) { h.max(2.0 * longest) } else { h }
+        },
         &feature_nodes,
         &feature_segments,
         params.remesh_rounds,

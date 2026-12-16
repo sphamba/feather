@@ -661,7 +661,7 @@ pub fn cut_planes(geometry: &Geometry, planes: &[PlaneCut]) -> Imprint {
                 && (-tolerance..=plane.depth + tolerance).contains(&dot(offset, plane.inward))
         };
         let ends = |cut: &Cut, (a, b): Key| [a, b].map(|v| cut.vertices[v as usize]);
-        let crossings: Vec<(Key, Point)> = cut
+        let mut crossings: Vec<(Key, Point)> = cut
             .adjacent
             .keys()
             .filter_map(|&edge| {
@@ -671,6 +671,7 @@ pub fn cut_planes(geometry: &Geometry, planes: &[PlaneCut]) -> Imprint {
                 (da * db < 0.0 && inside(x)).then_some((edge, x))
             })
             .collect();
+        crossings.sort_unstable_by_key(|&(edge, _)| edge);
         for ((a, b), x) in crossings {
             cut.split_edge(a, b, x);
         }

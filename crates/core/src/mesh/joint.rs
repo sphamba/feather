@@ -279,12 +279,21 @@ pub fn joint_mesh(
     }
     let pairs: Vec<ThinPair> = areas.iter().map(|area| area.pair).collect();
     let size = free_size(geometry, &bvh, params, h_global, thickness, &pairs);
+    let kept: Vec<[Point; 2]> = lines
+        .iter()
+        .flat_map(|(edge, (line, sides))| [*edge, *line].into_iter().chain(sides.iter().copied()))
+        .map(|edge| {
+            let points = &geometry.edges[edge as usize].points;
+            [points[0], points[points.len() - 1]].map(|v| geometry.mesh.vertices[v as usize])
+        })
+        .collect();
     let outer = remesh(
         geometry,
         &bvh,
         params,
         &size,
         thickness,
+        &kept,
         |nodes, segments| {
             for (edge, (line, sides)) in &lines {
                 let interior: Vec<Point> = segments
