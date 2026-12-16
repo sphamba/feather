@@ -9,6 +9,7 @@ use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::infill::infill;
 use feather_core::mesh::layer::{LayerMesh, layered_mesh};
+use feather_core::mesh::thin::thin_pairs;
 use feather_core::mesh::{Constraints, Lock, Params, Zone, volume};
 use feather_core::stl::Mesh;
 use robust::{Coord, orient2d};
@@ -1119,41 +1120,76 @@ fn thin_plate_regions() {
 }
 
 /// A 90 degree sector of a tube with inner radius 20 mm, 2 mm thick and 20 mm long.
-#[test]
-fn thin_cylindrical_shell_regions() {
-    let (r, d) = (20.0, 2.0);
-    let part = || {
-        let angles = span(PI / 4.0, 24);
-        transform(
-            cells([&angles, &[0.0, 20.0], &[0.0, d]], |_| true),
-            |[a, y, w]| [(r + w) * a.cos(), (r + w) * a.sin(), y],
-        )
-    };
-    shell_regions("cylinder", part, d, |p| p[0].hypot(p[1]) - r, CURVED);
+fn cylindrical_shell() -> Mesh {
+    let angles = span(PI / 4.0, 24);
+    transform(
+        cells([&angles, &[0.0, 20.0], &[0.0, 2.0]], |_| true),
+        |[a, y, w]| [(20.0 + w) * a.cos(), (20.0 + w) * a.sin(), y],
+    )
 }
 
 /// A 60 by 60 degree patch of a sphere with inner radius 20 mm, 2 mm thick.
+fn spherical_shell() -> Mesh {
+    let angles = span(PI / 6.0, 16);
+    transform(
+        cells([&angles, &angles, &[0.0, 2.0]], |_| true),
+        |[a, b, w]| {
+            let r = 20.0 + w;
+            [r * b.cos() * a.cos(), r * b.cos() * a.sin(), r * b.sin()]
+        },
+    )
+}
+
 #[test]
-fn thin_spherical_shell_regions() {
-    let (r, d) = (20.0, 2.0);
-    let part = || {
-        let angles = span(PI / 6.0, 16);
-        transform(
-            cells([&angles, &angles, &[0.0, d]], |_| true),
-            |[a, b, w]| {
-                [
-                    (r + w) * b.cos() * a.cos(),
-                    (r + w) * b.cos() * a.sin(),
-                    (r + w) * b.sin(),
-                ]
-            },
-        )
-    };
+fn thin_cylindrical_shell_regions() {
     shell_regions(
-        "sphere",
-        part,
-        d,
-        |p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() - r,
+        "cylinder",
+        cylindrical_shell,
+        2.0,
+        |p| p[0].hypot(p[1]) - 20.0,
         CURVED,
     );
+}
+
+#[test]
+fn thin_spherical_shell_regions() {
+    let depth = |p: P| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() - 20.0;
+    shell_regions("sphere", spherical_shell, 2.0, depth, CURVED);
+}
+
+#[test]
+fn thin_pairs_of_shells_and_assets() {
+    let pairs = |mesh: Mesh| {
+        let h = feather_core::mesh::default_size(&mesh.vertices);
+        let geometry = Geometry::from_mesh(mesh);
+        thin_pairs(&geometry, &Bvh::new(&geometry.mesh), h)
+    };
+    for (name, part) in [
+        ("plate", block([20.0, 20.0, 2.0])),
+        ("cylinder", cylindrical_shell()),
+        ("sphere", spherical_shell()),
+    ] {
+        let found = pairs(part);
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        assert!((found[0].thickness - 2.0).abs() < 0.01, "{name}: {found:?}");
+    }
+    for (name, bytes) in [
+        (
+            "bracket",
+            &include_bytes!("../../../assets/bracket.stl")[..],
+        ),
+        ("cube", include_bytes!("../../../assets/cube_ascii.stl")),
+        ("cylinder", include_bytes!("../../../assets/cylinder.stl")),
+        ("teardrop", include_bytes!("../../../assets/teardrop.stl")),
+        (
+            "thin_plate",
+            include_bytes!("../../../assets/thin_plate.stl"),
+        ),
+        ("wedge", include_bytes!("../../../assets/wedge.stl")),
+    ] {
+        println!(
+            "PAIRS {name}: {:?}",
+            pairs(feather_core::stl::parse(bytes).unwrap())
+        );
+    }
 }

@@ -9,6 +9,7 @@ pub mod refine;
 pub mod size;
 pub mod surface;
 pub mod tet10;
+pub mod thin;
 
 use std::collections::BTreeMap;
 
