@@ -87,11 +87,11 @@ export const CASES: Record<string, CaseText> = {
       'A cantilever with a square section $a$ and $L/a = 10$. The root is clamped. A shear force $P$ is on the tip face.',
     formula: [
       '\\delta = \\frac{PL^3}{3EI} + \\frac{PL}{\\kappa GA}, \\quad \\kappa = \\frac{5}{6}',
-      '\\Delta = \\frac{P}{EI} \\left( \\frac{l^2 c}{2} - \\frac{l^3}{6} \\right), \\quad l = 0.4L, \\quad c = 0.7L',
+      '\\Delta = \\frac{P (L - m) d^2}{2EI}, \\quad m = 0.5L, \\quad d = 0.2L',
     ],
     notes: [
       '$\\delta$ is the mean deflection of the tip face. The clamped solid is stiffer than the shear term of $\\delta$. Each family converges to a value 0.7 % below $\\delta$. Thus $\\delta$ has no expected rate.',
-      '$\\Delta$ is the deflection of the centroid line at $0.7L$ from the tangent at $0.3L$. $\\Delta$ is far from the 2 ends and has the expected rate 2.',
+      '$\\Delta$ is the deflection of the centroid line at $m$ from the chord between $m - d$ and $m + d$. It uses no displacement gradient. The 3 points are nodes of the hand-built meshes, and there $\\Delta$ is exact to the solver tolerance from $n = 2$. Thus $\\Delta$ has no expected rate.',
     ],
   },
   'LE-3': {

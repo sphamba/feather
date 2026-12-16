@@ -402,9 +402,9 @@
         },
         {
           "name": "bending_deflection",
-          "reference": 0.27199999999999996,
-          "expected_rate": 2,
-          "limit": 0.01
+          "reference": 0.06,
+          "expected_rate": null,
+          "limit": 0.0005
         }
       ],
       "curve": {
@@ -421,17 +421,17 @@
               "h": 5.503212081491043,
               "dofs": 567,
               "cells": 60,
-              "solve_time": 0.015619908,
+              "solve_time": 0.016908082,
               "pcg_iterations": 31,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.9665094786670887,
-                "bending_deflection": 0.27122779465513513
+                "bending_deflection": 0.05999902111154343
               },
               "errors": {
                 "tip_deflection": 0.024355289409064975,
-                "bending_deflection": 0.002838990238473637
+                "bending_deflection": 1.6314807609515057e-5
               },
               "curve": []
             },
@@ -440,17 +440,17 @@
               "h": 2.751606040745524,
               "dofs": 3075,
               "cells": 480,
-              "solve_time": 0.182489205,
+              "solve_time": 0.197621502,
               "pcg_iterations": 40,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.993206718058016,
-                "bending_deflection": 0.27159791366262775
+                "bending_deflection": 0.060000000441121415
               },
               "errors": {
                 "tip_deflection": 0.01110998310279028,
-                "bending_deflection": 0.001478258593280182
+                "bending_deflection": 7.352023619529765e-9
               },
               "curve": []
             },
@@ -459,17 +459,17 @@
               "h": 1.3758030203727538,
               "dofs": 19683,
               "cells": 3840,
-              "solve_time": 1.170544777,
+              "solve_time": 1.338893607,
               "pcg_iterations": 93,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.999325064691478,
-                "bending_deflection": 0.27187802331094424
+                "bending_deflection": 0.06000000004322881
               },
               "errors": {
                 "tip_deflection": 0.008074486658326099,
-                "bending_deflection": 0.00044844370976369495
+                "bending_deflection": 7.204801570163493e-10
               },
               "curve": []
             },
@@ -478,24 +478,24 @@
               "h": 0.6879015101864095,
               "dofs": 139587,
               "cells": 30720,
-              "solve_time": 13.916337257,
+              "solve_time": 16.952953862,
               "pcg_iterations": 178,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 2.001079956797794,
-                "bending_deflection": 0.27196876911758183
+                "bending_deflection": 0.06000000004984041
               },
               "errors": {
                 "tip_deflection": 0.007203831713735811,
-                "bending_deflection": 0.00011481942065489621
+                "bending_deflection": 8.306734929538114e-10
               },
               "curve": []
             }
           ],
           "rates": {
             "tip_deflection": [1.1323785040096885, 0.4604141751366244, 0.16460606295046476],
-            "bending_deflection": [0.9414792248652514, 1.7208998542209035, 1.9655602230144837]
+            "bending_deflection": [null, null, null]
           }
         },
         {
@@ -507,17 +507,17 @@
               "h": 7.937005259840997,
               "dofs": 417,
               "cells": 20,
-              "solve_time": 0.017370235,
+              "solve_time": 0.017197499,
               "pcg_iterations": 19,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.971001267080248,
-                "bending_deflection": 0.2702454026319109
+                "bending_deflection": 0.060001898986788316
               },
               "errors": {
                 "tip_deflection": 0.02212677759463789,
-                "bending_deflection": 0.006450725617974573
+                "bending_deflection": 3.164977980529837e-5
               },
               "curve": []
             },
@@ -526,17 +526,17 @@
               "h": 3.968502629920494,
               "dofs": 2115,
               "cells": 160,
-              "solve_time": 0.296809765,
+              "solve_time": 0.314113589,
               "pcg_iterations": 37,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.9940770241794752,
-                "bending_deflection": 0.27150329496423986
+                "bending_deflection": 0.059999925376893026
               },
               "errors": {
                 "tip_deflection": 0.010678197966126646,
-                "bending_deflection": 0.00182612145500038
+                "bending_deflection": 1.2437184495247187e-6
               },
               "curve": []
             },
@@ -545,17 +545,17 @@
               "h": 1.9842513149602419,
               "dofs": 12963,
               "cells": 1280,
-              "solve_time": 3.620121186,
+              "solve_time": 4.797806066,
               "pcg_iterations": 106,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.9993760588664502,
-                "bending_deflection": 0.2718750033780363
+                "bending_deflection": 0.060000000047214175
               },
               "errors": {
                 "tip_deflection": 0.008049186908885621,
-                "bending_deflection": 0.0004595464042782762
+                "bending_deflection": 7.869029502079646e-10
               },
               "curve": []
             },
@@ -564,24 +564,24 @@
               "h": 0.9921256574802294,
               "dofs": 89667,
               "cells": 10240,
-              "solve_time": 37.031143222,
+              "solve_time": 41.80910806,
               "pcg_iterations": 177,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 2.001039144100784,
-                "bending_deflection": 0.27196875348004534
+                "bending_deflection": 0.06000000006334516
               },
               "errors": {
                 "tip_deflection": 0.007224080124635767,
-                "bending_deflection": 0.00011487691159786652
+                "bending_deflection": 1.0557527074794848e-9
               },
               "curve": []
             }
           ],
           "rates": {
             "tip_deflection": [1.0511251604693597, 0.4077532394809732, 0.15602916198992134],
-            "bending_deflection": [1.8206787311342345, 1.9905002668185676, 2.000121681224807]
+            "bending_deflection": [4.669463629384112, null, null]
           }
         },
         {
@@ -593,17 +593,17 @@
               "h": 5.5032120814910614,
               "dofs": 654,
               "cells": 60,
-              "solve_time": 0.027336901,
+              "solve_time": 0.02818835,
               "pcg_iterations": 19,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.978504647447758,
-                "bending_deflection": 0.2711790500576158
+                "bending_deflection": 0.06000259814280606
               },
               "errors": {
                 "tip_deflection": 0.018404124108078075,
-                "bending_deflection": 0.0030181983175889193
+                "bending_deflection": 4.330238010108456e-5
               },
               "curve": []
             },
@@ -612,17 +612,17 @@
               "h": 2.751606040745555,
               "dofs": 4023,
               "cells": 480,
-              "solve_time": 0.438199686,
+              "solve_time": 0.446289829,
               "pcg_iterations": 34,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.9962459360210887,
-                "bending_deflection": 0.27159135897938247
+                "bending_deflection": 0.06000000659448246
               },
               "errors": {
                 "tip_deflection": 0.009602135333851644,
-                "bending_deflection": 0.0015023566934466732
+                "bending_deflection": 1.0990804100163842e-7
               },
               "curve": []
             },
@@ -631,17 +631,17 @@
               "h": 1.3758030203730327,
               "dofs": 28275,
               "cells": 3840,
-              "solve_time": 4.568295039,
+              "solve_time": 4.240798054,
               "pcg_iterations": 81,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 2.000097897370327,
-                "bending_deflection": 0.2718980521465989
+                "bending_deflection": 0.06000000007371631
               },
               "errors": {
                 "tip_deflection": 0.007691061038734316,
-                "bending_deflection": 0.00037480828456273223
+                "bending_deflection": 1.2286051805550833e-9
               },
               "curve": []
             },
@@ -650,24 +650,24 @@
               "h": 0.6879015101857652,
               "dofs": 212355,
               "cells": 30720,
-              "solve_time": 31.481213917,
+              "solve_time": 31.508512464,
               "pcg_iterations": 106,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 2.001311235116402,
-                "bending_deflection": 0.27197451240029835
+                "bending_deflection": 0.06000000013294016
               },
               "errors": {
                 "tip_deflection": 0.007089087558839983,
-                "bending_deflection": 9.370441066769268e-5
+                "bending_deflection": 2.2156693146868633e-9
               },
               "curve": []
             }
           ],
           "rates": {
             "tip_deflection": [0.9386019155900879, 0.3201726273228526, 0.11758269318587576],
-            "bending_deflection": [1.0064602225978534, 2.003002634917486, 1.9999639796417108]
+            "bending_deflection": [8.622005574749167, null, null]
           }
         },
         {
@@ -679,17 +679,17 @@
               "h": 5.503212081491043,
               "dofs": 567,
               "cells": 60,
-              "solve_time": 0.015768489,
+              "solve_time": 0.015576043,
               "pcg_iterations": 31,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.9665094786670887,
-                "bending_deflection": 0.27122779465513513
+                "bending_deflection": 0.05999902111154343
               },
               "errors": {
                 "tip_deflection": 0.024355289409064975,
-                "bending_deflection": 0.002838990238473637
+                "bending_deflection": 1.6314807609515057e-5
               },
               "curve": []
             },
@@ -698,17 +698,17 @@
               "h": 3.1498026247372324,
               "dofs": 2886,
               "cells": 320,
-              "solve_time": 0.210188579,
+              "solve_time": 0.215503928,
               "pcg_iterations": 29,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.9950450974360154,
-                "bending_deflection": 0.27153021858104465
+                "bending_deflection": 0.060000001774175304
               },
               "errors": {
                 "tip_deflection": 0.01019790760269132,
-                "bending_deflection": 0.0017271375696886668
+                "bending_deflection": 2.9569588444466888e-8
               },
               "curve": []
             },
@@ -717,17 +717,17 @@
               "h": 1.574901312368851,
               "dofs": 18687,
               "cells": 2560,
-              "solve_time": 2.32337435,
+              "solve_time": 2.352573961,
               "pcg_iterations": 72,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.9999235228399417,
-                "bending_deflection": 0.2718752780420871
+                "bending_deflection": 0.06000000006125028
               },
               "errors": {
                 "tip_deflection": 0.007777573506677107,
-                "bending_deflection": 0.0004585366099737297
+                "bending_deflection": 1.0208380437267315e-9
               },
               "curve": []
             },
@@ -736,24 +736,24 @@
               "h": 0.7874506561839975,
               "dofs": 133683,
               "cells": 20480,
-              "solve_time": 28.217177659,
+              "solve_time": 28.00632733,
               "pcg_iterations": 195,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 2.0012802135648267,
-                "bending_deflection": 0.2719690922367024
+                "bending_deflection": 0.060000000075648874
               },
               "errors": {
                 "tip_deflection": 0.0071044782869485006,
-                "bending_deflection": 0.00011363148271162035
+                "bending_deflection": 1.2608146008711667e-9
               },
               "curve": []
             }
           ],
           "rates": {
             "tip_deflection": [1.5601769602286288, 0.39088114171635713, 0.13059141496574722],
-            "bending_deflection": [0.8906630493199758, 1.9132741711653256, 2.012674321511337]
+            "bending_deflection": [11.313926303283303, null, null]
           }
         },
         {
@@ -765,17 +765,17 @@
               "h": 3.0313437240381047,
               "dofs": 2538,
               "cells": 359,
-              "solve_time": 0.100181425,
+              "solve_time": 0.099116893,
               "pcg_iterations": 28,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.9856084412622252,
-                "bending_deflection": 0.2740649676555975
+                "bending_deflection": 0.059976710070509975
               },
               "errors": {
                 "tip_deflection": 0.014879717571827156,
-                "bending_deflection": 0.007591792851461579
+                "bending_deflection": 0.0003881654915003733
               },
               "curve": []
             },
@@ -784,17 +784,17 @@
               "h": 2.732758832531991,
               "dofs": 3453,
               "cells": 490,
-              "solve_time": 0.085637509,
+              "solve_time": 0.116263109,
               "pcg_iterations": 15,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.9941916117947072,
-                "bending_deflection": 0.2722132141305966
+                "bending_deflection": 0.06000518862532955
               },
               "errors": {
                 "tip_deflection": 0.010621347591433267,
-                "bending_deflection": 0.0007838754801347858
+                "bending_deflection": 8.647708882592031e-5
               },
               "curve": []
             },
@@ -803,17 +803,17 @@
               "h": 1.4095161293135294,
               "dofs": 17736,
               "cells": 3571,
-              "solve_time": 0.649719015,
+              "solve_time": 0.702381774,
               "pcg_iterations": 41,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 1.99760480118459,
-                "bending_deflection": 0.27196699388461365
+                "bending_deflection": 0.059999366057634895
               },
               "errors": {
                 "tip_deflection": 0.008927961309491028,
-                "bending_deflection": 0.00012134601244968276
+                "bending_deflection": 1.0565706085041704e-5
               },
               "curve": []
             },
@@ -822,24 +822,24 @@
               "h": 0.8245363975787413,
               "dofs": 85362,
               "cells": 17839,
-              "solve_time": 4.694193215,
+              "solve_time": 4.914413156,
               "pcg_iterations": 77,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
                 "tip_deflection": 2.000324786198624,
-                "bending_deflection": 0.2718671216183901
+                "bending_deflection": 0.0599990045197234
               },
               "errors": {
                 "tip_deflection": 0.0075784946424767245,
-                "bending_deflection": 0.0004885234618009478
+                "bending_deflection": 1.6591337943331712e-5
               },
               "curve": []
             }
           ],
           "rates": {
             "tip_deflection": [3.2512205397494784, 0.2623273831668574, 0.3056312154752869],
-            "bending_deflection": [21.896788198025156, 2.8178556289097174, -2.5975236151096355]
+            "bending_deflection": [14.480562268797902, 3.175315776358212, -0.8416331709072371]
           }
         }
       ]

@@ -132,12 +132,12 @@ pub fn cases() -> Vec<Case> {
                 Quantity {
                     name: "bending_deflection",
                     reference: {
-                        let (span, arm) = (BEND_END - BEND_START, BEAM_LENGTH - BEND_START);
-                        BEAM_FORCE / (YOUNG * inertia)
-                            * (span * span * arm / 2.0 - span.powi(3) / 6.0)
+                        let half = (BEND_END - BEND_START) / 2.0;
+                        let arm = BEAM_LENGTH - (BEND_START + BEND_END) / 2.0;
+                        BEAM_FORCE * arm * half * half / (2.0 * YOUNG * inertia)
                     },
-                    expected_rate: Some(2.0),
-                    limit: 0.01,
+                    expected_rate: None,
+                    limit: 5e-4,
                 },
             ],
             base: 1,
@@ -381,13 +381,12 @@ fn cantilever(family: Family, n: usize) -> Result<Level, String> {
     let solution = solve(&mesh, &[X0], &[], &f, &[force])?;
     let u = &solution.displacement;
     let tip = surface_mean(&mesh, X1, u, |_, _, u| u[2]);
-    // The curvature of the centroid line is M/(EI) in the 3D flexure solution, so the deflection
-    // from the tangent at BEND_START has no shear term.
-    let start = sample(&mesh, u, [BEND_START, SIDE / 2.0, SIDE / 2.0])?;
-    let end = sample(&mesh, u, [BEND_END, SIDE / 2.0, SIDE / 2.0])?;
-    let bending = end.displacement[2]
-        - start.displacement[2]
-        - start.gradient[2][0] * (BEND_END - BEND_START);
+    // The centroid line of the 3D flexure solution is a cubic with the curvature M/(EI) plus a
+    // linear shear term. The midpoint deflection from the chord is exact for a cubic and has no
+    // shear term. It uses no displacement gradient, which is not accurate at a single point.
+    let w =
+        |x: f64| sample(&mesh, u, [x, SIDE / 2.0, SIDE / 2.0]).map(|point| point.displacement[2]);
+    let bending = (w(BEND_START)? + w(BEND_END)?) / 2.0 - w((BEND_START + BEND_END) / 2.0)?;
     Ok(level(&mesh, n, &solution, vec![tip, bending]))
 }
 
