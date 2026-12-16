@@ -57,3 +57,44 @@ Each step must keep all the mesh tests green. The tests `thin_plate_regions`, `t
 - With walls, a convex side round with a radius less than the wall thickness folds the inner offset of the rim. Such parts use the layered mesh. A column that is all wall at such a rim would keep them swept.
 - The side faces must be at about 90 degrees to A and B, so that the projections of the boundary nodes of A are on the boundary of B.
 - The column route can take more time than the tet route on a part with many rim columns, but it gives far fewer elements. A part with a small thin area gets few columns for the extra time of the cut.
+
+## 4. Walls and infill in parts with joints
+
+With walls and infill less than 100 %, a part with joints uses the layered mesh: a wall prism layer and a tetrahedron core that the infill surface cuts. In a thin area with a thickness `c` near `2t`, the core is very thin, and it gets many small tetrahedra. This block puts columns in the thin areas of these parts too. Each column has wall, infill and wall layers where the infill solid of the Material step is between A and B, and only wall layers where it is not.
+
+### 4.1 Rules
+
+| Item                 | Rule                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Thin limit           | With walls (`t > 0`), the infill between the walls must be thin: the pair is thin if `c - 2t < h / 2`, and `4c` is less than the square root of each face area as before. Thus a part thinner than `2t` plus one line width is a thin area when the line width is less than `h / 2`.                                                                                                   |
+| Layers of an area    | The infill step removes the infill that is thinner than one line width. If the inner offset by `t` of each inner node of A is on the infill solid, the area gets wall `t`, infill and wall `t`, with side walls. If no such offset is on the infill solid, the area gets 2 wall layers without side walls, so each wall takes half the thickness. Else the part uses the layered mesh. |
+| Inner nodes at a cut | The inner nodes of a node on a cut edge use the normal of A (or B) and the normals of the side faces, but not the normal of the cut plane. Thus they stay on the cut plane when the side faces are at 90 degrees to it.                                                                                                                                                                |
+| Joints               | The column side at a cut has one band of joint triangles for each layer: wall, infill and wall. In the wall layers, a cell with a node on a cut edge splits as the rim cells (3 tets, or 1 pyramid and 1 tet).                                                                                                                                                                         |
+| Side walls at a cut  | A side wall between 2 column lines where a line is on a cut edge gets a center node. Its face to the next side wall stays a quad and gets a pyramid (if that line is not on a cut edge). Each other face gets 2 tets. Its face on the cut plane is a joint.                                                                                                                            |
+| Rest                 | The rest gets tetrahedra as before. Then the cut of the layered core (the same function) cuts them at the infill surface. The nodes of the columns and of the joints do not move.                                                                                                                                                                                                      |
+| Regions              | The column cells get the flag of their layer, the side walls are wall, and the rest tetrahedra get the flag of their side of the infill surface. Thus the wall and infill volumes agree with the infill solid.                                                                                                                                                                         |
+
+The wall of the rest has an effect on the wall and infill volumes and on the stiffness. These are the options:
+
+| Option                                              | Wall of the rest                  | Infill volume                           | Quality                                                                              | Change                                                                      |
+| --------------------------------------------------- | --------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| A. Cut the rest tetrahedra at the infill surface    | Tetrahedra, 1 or more through `t` | On the infill solid                     | The cut can make small tetrahedra next to the infill surface, as in the layered core | Small: the same cut function                                                |
+| B. Wall prism layer in the rest, open at the joints | Prisms                            | On the infill solid                     | Best wall shape                                                                      | Large: the layered mesh must leave the joints open and use the column nodes |
+| C. Flag of each rest tetrahedron from its center    | Tetrahedra                        | Error up to one tetrahedron at the wall | The wall and infill boundary is not on the infill surface                            | Smallest                                                                    |
+
+We use option A, because the wall and infill volumes stay on the infill solid, as in the layered mesh. Option B is the upgrade path.
+
+### 4.2 Steps
+
+| Step | Status | Change                                                                                                                                                           | Check                                                                                                                                          |
+| ---- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| 9a   | Done   | Plan.                                                                                                                                                            | This block.                                                                                                                                    |
+| 9b   | To do  | Thin limit with walls, the layers of each area and the rest cut at the infill surface. The mesh entry uses the joint mesh with walls when each area is all wall. | A block with a thin fin: columns in the fin, positive `det J`, conforming cells, and wall and infill volumes that agree with the infill solid. |
+| 9c   | To do  | Joints of columns with infill: inner nodes at the cuts, joint bands, wall cells at the cuts and side walls at the cuts.                                          | `thin_l_bracket_regions` and `ribbed_plate_regions` get columns with walls and infill, with the same checks.                                   |
+| 9d   | To do  | Measure the STL test files and the `assets/` files at the app defaults and at 100 % infill. Compare the displacement of one solve with the layered mesh.         | Element counts, time, volumes and mesh validity.                                                                                               |
+
+### 4.3 Limits
+
+- An area where the infill solid is between A and B at some inner nodes but not at others (a tapered area) uses the layered mesh. A transition ring between columns with 3 and 2 layers would remove this limit.
+- The rest has no wall prisms (option A).
+- The rim fold limit of section 3 applies to each area with infill.
