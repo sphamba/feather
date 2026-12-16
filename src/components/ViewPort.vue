@@ -422,17 +422,15 @@ const forces = computed(() => {
     const [node] = nearestNode(value, center)
     const point = Array.from(value.nodePositions.subarray(3 * node, 3 * node + 3))
     const force = partToUsage(loadResultant(load, mesh, rotation, unit), rotation)
-    return [{ id: load.id, point, line: [], force, kind: 'load' }]
+    return [{ id: load.id, point, force, kind: 'load' }]
   })
   const chips = [...arrows.map((arrow) => ({ ...arrow, kind: 'fixed' })), ...loadChips]
   return {
     loads,
     reactions: new Float32Array(arrows.flatMap(({ line }) => line)),
-    labels: chips.map(({ id, point, line }) => ({
+    labels: chips.map(({ id, point }) => ({
       id,
-      point: line.length
-        ? [0, 1, 2].map((axis) => (line[axis]! + line[axis + 3]!) / 2)
-        : move(point, nearestNode(value, point)[0]),
+      point: move(point, nearestNode(value, point)[0]),
       at: point,
     })),
     chips: new Map(
@@ -795,6 +793,7 @@ function drop(e: DragEvent) {
           :class="[label.kind, { behind: label.anchor.hidden }]"
           :style="{ left: `${label.x}px`, top: `${label.y}px` }"
           :data-tip="label.tip"
+          data-tip-keys
         >
           {{ label.text }}
         </div>

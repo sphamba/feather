@@ -22,3 +22,17 @@ it('shows the data-tip text of the hovered element and hides it after a press', 
   expect(button.hasAttribute('aria-describedby')).toBe(false)
   app.unmount()
 })
+
+it('greys the keys of a tip with data-tip-keys', async () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp({
+    render: () => [h('div', { 'data-tip': 'x: 5 N, y: 0 N', 'data-tip-keys': '' }), h(TipLayer)],
+  })
+  app.mount(host)
+  host.querySelector('div[data-tip]')!.dispatchEvent(new Event('pointerover', { bubbles: true }))
+  await nextTick()
+  const tip = host.querySelector<HTMLElement>('[role="tooltip"]')!
+  expect([...tip.querySelectorAll('.tip-key')].map((key) => key.textContent)).toEqual(['x:', ' y:'])
+  expect(tip.textContent!.trim()).toBe('x: 5 N, y: 0 N')
+  app.unmount()
+})

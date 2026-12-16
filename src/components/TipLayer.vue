@@ -4,6 +4,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, useId, useTemplateRef } from
 const id = useId()
 const tip = useTemplateRef<HTMLElement>('tip')
 const text = ref('')
+const keys = ref(false)
 const position = ref({ left: 0, top: 0 })
 let anchor: HTMLElement | null = null
 
@@ -21,6 +22,7 @@ async function show(target: EventTarget | null) {
   if (!next?.dataset.tip) return
   anchor = next
   text.value = next.dataset.tip
+  keys.value = next.dataset.tipKeys !== undefined
   if (!anchor.hasAttribute('aria-describedby')) anchor.setAttribute('aria-describedby', id)
   tip.value?.showPopover?.()
   await nextTick()
@@ -63,6 +65,8 @@ onBeforeUnmount(() => {
     class="tip"
     :style="{ left: `${position.left}px`, top: `${position.top}px` }"
   >
-    {{ text }}
+    <template v-for="(part, i) in keys ? text.split(/([^,:]+:)/) : [text]" :key="i">
+      <span v-if="i % 2" class="tip-key">{{ part }}</span><template v-else>{{ part }}</template>
+    </template>
   </div>
 </template>

@@ -294,3 +294,6 @@ select {
   text-align: left;
   white-space: normal;
 }
+.tip-key {
+  opacity: 0.75;
+}
