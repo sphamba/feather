@@ -492,6 +492,9 @@ pub(super) struct Columns {
     /// Outward boundary triangles with their face ids.
     pub faces: Vec<[u32; 3]>,
     pub face_ids: Vec<u32>,
+    /// Outward boundary quads with their face ids.
+    pub quads: Vec<[u32; 4]>,
+    pub quad_ids: Vec<u32>,
     /// The column sides at the cut edges, outward from the columns.
     pub joints: Vec<[u32; 3]>,
     pub areas: Vec<Area>,
@@ -517,6 +520,7 @@ pub(super) fn columns(
         normals,
     } = surface;
     let mut boundary = vec![false; count];
+    let mut cut = vec![false; count];
     let mut side_normals = vec![Vec::new(); count];
     let mut side_faces = vec![u32::MAX; count];
     for &([a, b], face) in &sides {
@@ -524,15 +528,19 @@ pub(super) fn columns(
         let normal = unit(cross(sub(pa, pb), sub(qa, pb)));
         for node in [a, b] {
             boundary[node as usize] = true;
+            cut[node as usize] |= face == u32::MAX;
             side_normals[node as usize].push(normal);
             side_faces[node as usize] = face;
         }
     }
-    let rank = |node: u32| (!boundary[node as usize], node);
+    let walls = solid.filter(|_| thickness > 0.0);
+    // The cells that split at the rim: next to the triangle faces of the side walls, or next to
+    // the joints. The split diagonals go through these rim nodes.
+    let rim = if walls.is_some() { &boundary } else { &cut };
+    let rank = |node: u32| (!rim[node as usize], node);
     let below = |node: u32| node + count as u32;
     let source: Vec<u32> = (0..count as u32).collect();
     let target: Vec<u32> = source.iter().map(|&node| below(node)).collect();
-    let walls = solid.filter(|_| thickness > 0.0);
     let add_node = |nodes: &mut Vec<Point>, locks: &mut Vec<Lock>, point, lock| {
         nodes.push(point);
         locks.push(lock);
@@ -610,7 +618,18 @@ pub(super) fn columns(
         )
     };
 
+    let mut across = HashMap::new();
+    for (index, triangle) in triangles.iter().enumerate() {
+        for k in 0..3 {
+            across.insert([triangle[k], triangle[(k + 1) % 3]], index);
+        }
+    }
+    let ring: Vec<bool> = triangles
+        .iter()
+        .map(|triangle| triangle.iter().any(|&node| rim[node as usize]))
+        .collect();
     let mut faces: Vec<[u32; 3]> = Vec::new();
+    let (mut quads, mut quad_ids) = (Vec::new(), Vec::new());
     let mut joints = Vec::new();
     let mut face_ids = Vec::new();
     for triangle in &triangles {
@@ -693,8 +712,18 @@ pub(super) fn columns(
             }
         } else {
             for layer in 0..layer_walls.len() {
-                let first = first(layer, a, b);
-                for outer in side_triangles(a, b, &levels[layer], &levels[layer + 1], first) {
+                let (up, down) = (&levels[layer], &levels[layer + 1]);
+                if face != u32::MAX && !ring[across[&[a, b]]] {
+                    quads.push([
+                        up[b as usize],
+                        up[a as usize],
+                        down[a as usize],
+                        down[b as usize],
+                    ]);
+                    quad_ids.push(face);
+                    continue;
+                }
+                for outer in side_triangles(a, b, up, down, first(layer, a, b)) {
                     if face == u32::MAX {
                         joints.push(outer);
                     } else {
@@ -706,16 +735,6 @@ pub(super) fn columns(
         }
     }
 
-    let mut across = HashMap::new();
-    for (index, triangle) in triangles.iter().enumerate() {
-        for k in 0..3 {
-            across.insert([triangle[k], triangle[(k + 1) % 3]], index);
-        }
-    }
-    let ring: Vec<bool> = triangles
-        .iter()
-        .map(|triangle| triangle.iter().any(|&node| boundary[node as usize]))
-        .collect();
     for (layer, &wall) in layer_walls.iter().enumerate() {
         // The wall layers of a column with side walls are prisms. The other layers split at the rim.
         let split = walls.is_none() || layer == 1;
@@ -754,6 +773,8 @@ pub(super) fn columns(
         raw_pyramids,
         faces,
         face_ids,
+        quads,
+        quad_ids,
         joints,
         areas: vec![Area { triangles, levels }],
     })
@@ -777,6 +798,8 @@ pub(super) fn finish(
         raw_pyramids,
         faces,
         face_ids,
+        quads,
+        quad_ids,
         areas,
         ..
     } = columns;
@@ -787,6 +810,8 @@ pub(super) fn finish(
         &prisms,
         &pyramids,
         &face_ids,
+        &quads,
+        &quad_ids,
         &mut nodes,
         &mut locks,
         geometry,
@@ -844,10 +869,10 @@ pub(super) fn finish(
         raw_tets,
         raw_prisms,
         raw_pyramids,
-        face_ids,
+        face_ids: [face_ids, quad_ids].concat(),
         wall_volume,
         core_volume,
         warnings,
-        ..compact_layer_mesh(cells, &face_cells, &nodes, &locks)
+        ..compact_layer_mesh(cells, &face_cells, &quads, &nodes, &locks)
     })
 }

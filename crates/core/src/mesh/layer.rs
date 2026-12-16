@@ -63,7 +63,9 @@ pub struct LayerMesh {
     /// Wall pyramids. The other pyramids are infill.
     pub raw_pyramids: Vec<bool>,
     pub faces: Vec<[u32; 6]>,
-    /// STL face ids, aligned with `faces`.
+    /// QUAD8 boundary faces: the 4 corners, then the mid-edge nodes of the edges 01, 12, 23, 30.
+    pub quads: Vec<[u32; 8]>,
+    /// STL face ids, aligned with `faces` and then `quads`.
     pub face_ids: Vec<u32>,
     pub wall_volume: f64,
     pub core_volume: f64,
@@ -2688,6 +2690,7 @@ fn full_collapse(
         raw_pyramids: Vec::new(),
         faces: quadratic.faces,
         face_ids: quadratic.face_ids,
+        quads: Vec::new(),
         wall_volume,
         core_volume,
         warnings,
@@ -3343,6 +3346,7 @@ pub(super) struct QuadraticCells {
 impl QuadraticCells {
     /// Adds straight mid-edge nodes to the linear cells and locks the outer ones to the geometry.
     /// `linear_prisms` have their outer face on the part surface. `inner_prisms` have no outer face.
+    /// `quads` are the other outer faces.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         linear_tets: &[[u32; 4]],
@@ -3350,6 +3354,8 @@ impl QuadraticCells {
         inner_prisms: &[[u32; 6]],
         linear_pyramids: &[[u32; 5]],
         face_ids: &[u32],
+        quads: &[[u32; 4]],
+        quad_ids: &[u32],
         nodes: &mut Vec<Point>,
         locks: &mut Vec<Lock>,
         geometry: &Geometry,
@@ -3395,6 +3401,12 @@ impl QuadraticCells {
                 (prism[2], prism[0]),
             ] {
                 boundary_faces.entry(edge_key(a, b)).or_default().insert(id);
+            }
+        }
+        for (quad, &id) in quads.iter().zip(quad_ids) {
+            for k in 0..4 {
+                let key = edge_key(quad[k], quad[(k + 1) % 4]);
+                boundary_faces.entry(key).or_default().insert(id);
             }
         }
         for (&(a, b), &node) in &edge_nodes {
@@ -3669,6 +3681,7 @@ pub(super) fn layer_volumes(
 pub(super) fn compact_layer_mesh(
     cells: QuadraticCells,
     linear_prisms: &[[u32; 6]],
+    linear_quads: &[[u32; 4]],
     nodes: &[Point],
     locks: &[Lock],
 ) -> LayerMesh {
@@ -3693,6 +3706,18 @@ pub(super) fn compact_layer_mesh(
             ]
         })
         .collect();
+    let quads: Vec<[u32; 8]> = linear_quads
+        .iter()
+        .map(|&q| {
+            std::array::from_fn(|k| {
+                if k < 4 {
+                    q[k]
+                } else {
+                    edge_nodes[&edge_key(q[k - 4], q[(k - 3) % 4])]
+                }
+            })
+        })
+        .collect();
     let mut used = vec![false; nodes.len()];
     for &node in tets
         .iter()
@@ -3700,6 +3725,7 @@ pub(super) fn compact_layer_mesh(
         .chain(prisms.iter().flatten())
         .chain(pyramids.iter().flatten())
         .chain(faces.iter().flatten())
+        .chain(quads.iter().flatten())
     {
         used[node as usize] = true;
     }
@@ -3740,6 +3766,10 @@ pub(super) fn compact_layer_mesh(
             .map(|face| face.map(|node| remap[node as usize]))
             .collect(),
         face_ids: Vec::new(),
+        quads: quads
+            .into_iter()
+            .map(|quad| quad.map(|node| remap[node as usize]))
+            .collect(),
         wall_volume: 0.0,
         core_volume: 0.0,
         warnings: Vec::new(),
@@ -3882,6 +3912,8 @@ fn build_layer_attempt(
         &[],
         &linear_pyramids,
         &output_face_ids,
+        &[],
+        &[],
         &mut nodes,
         &mut locks,
         geometry,
@@ -3903,7 +3935,7 @@ fn build_layer_attempt(
         wall_volume,
         core_volume,
         warnings: std::mem::take(warnings),
-        ..compact_layer_mesh(cells, &linear_prisms, &nodes, &locks)
+        ..compact_layer_mesh(cells, &linear_prisms, &[], &nodes, &locks)
     }))
 }
 

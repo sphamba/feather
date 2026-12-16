@@ -401,6 +401,7 @@ fn pyramid_patch() -> LayerMesh {
         raw_tets: vec![true],
         faces: vec![[0, 2, 1, 10, 9, 8], [1, 6, 7, 18, 23, 22]],
         face_ids: vec![0, 1],
+        quads: vec![],
         wall_volume: 0.0,
         core_volume: 0.0,
         warnings: vec![],

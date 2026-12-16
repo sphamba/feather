@@ -458,6 +458,7 @@ pub fn joint_mesh(
         .faces
         .iter()
         .map(|face| [face[0], face[1], face[2]])
+        .chain(mesh.quads.iter().map(|quad| [quad[0], quad[1], quad[2]]))
         .collect();
     cut.restore(&mesh.nodes, || faces, &mut mesh.locks, &mut mesh.face_ids);
     Ok(Some(mesh))
@@ -657,7 +658,7 @@ fn split_t_junctions(vertices: &[Point], triangles: &mut Vec<[u32; 3]>, labels: 
 
 /// Splits the column cells and faces at the joints into the joint triangles `parts` of the rest
 /// mesh. A tet on a joint triangle becomes a cone over its parts. A tet or a face with a split
-/// edge becomes a fan from the edge. `false` if a prism or a pyramid has a split edge.
+/// edge becomes a fan from the edge. `false` if a prism, a pyramid or a quad has a split edge.
 fn split_columns(merged: &mut Columns, parts: &[Vec<[u32; 3]>]) -> bool {
     let nodes = &merged.nodes;
     let sorted = |mut key: [u32; 3]| {
@@ -712,6 +713,7 @@ fn split_columns(merged: &mut Columns, parts: &[Vec<[u32; 3]>]) -> bool {
         .iter()
         .map(|cell| &cell[..])
         .chain(merged.pyramids.iter().map(|cell| &cell[..]))
+        .chain(merged.quads.iter().map(|quad| &quad[..]))
         .any(|cell| split_edge(cell).is_some())
     {
         return false;
@@ -810,6 +812,8 @@ fn merge(
         raw_pyramids: Vec::new(),
         faces: Vec::new(),
         face_ids: Vec::new(),
+        quads: Vec::new(),
+        quad_ids: Vec::new(),
         joints: Vec::new(),
         areas: Vec::new(),
     };
@@ -849,6 +853,10 @@ fn merge(
             .faces
             .extend(local.faces.iter().map(|face| face.map(|n| to(&n))));
         merged.face_ids.extend(local.face_ids);
+        merged
+            .quads
+            .extend(local.quads.iter().map(|quad| quad.map(|n| to(&n))));
+        merged.quad_ids.extend(local.quad_ids);
         merged
             .joints
             .extend(local.joints.iter().map(|face| face.map(|n| to(&n))));

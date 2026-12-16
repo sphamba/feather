@@ -475,6 +475,31 @@ fn check_layer_mesh(
                 .fold(0.0, f64::max)
         });
     let infill_bvh = solid.map(|solid| Bvh::new(&solid.mesh));
+    // Each boundary face of a cell is one TRI6 or QUAD8 face of the mesh.
+    let mut outer: Vec<Vec<u32>> = mesh
+        .faces
+        .iter()
+        .map(|face| face[..3].to_vec())
+        .chain(mesh.quads.iter().map(|quad| quad[..4].to_vec()))
+        .map(|mut key| {
+            key.sort_unstable();
+            key
+        })
+        .collect();
+    outer.sort_unstable();
+    let mut single: Vec<Vec<u32>> = faces
+        .iter()
+        .filter(|(_, adjacent)| adjacent.len() == 1)
+        .map(|(face, _)| face.clone())
+        .collect();
+    single.sort_unstable();
+    let extra: Vec<_> = outer.iter().filter(|f| !single.contains(f)).collect();
+    let missing: Vec<_> = single.iter().filter(|f| !outer.contains(f)).collect();
+    assert!(
+        extra.is_empty() && missing.is_empty() && outer.len() == single.len(),
+        "boundary faces off the cells {extra:?}, cell faces off the boundary {missing:?}"
+    );
+    assert_eq!(mesh.face_ids.len(), mesh.faces.len() + mesh.quads.len());
     let (mut interface, mut off, mut off_max) = (0, 0, 0.0_f64);
     for (face, adjacent) in &faces {
         assert!(
@@ -583,10 +608,11 @@ fn check_layer_mesh(
     assert!(min_det > 0.0, "detJ {min_det}");
     let infill_tets = mesh.raw_tets.iter().filter(|&&raw| !raw).count();
     println!(
-        "STAT tets wall {} infill {infill_tets} prisms {} pyramids {} interface {interface} off {off} max {:.2e} wall err {wall_error:.2e} infill err {infill_error:.2e} min detJ {min_det:.3e} time {elapsed:.2?} warnings {:?}",
+        "STAT tets wall {} infill {infill_tets} prisms {} pyramids {} quads {} interface {interface} off {off} max {:.2e} wall err {wall_error:.2e} infill err {infill_error:.2e} min detJ {min_det:.3e} time {elapsed:.2?} warnings {:?}",
         mesh.tets.len() - infill_tets,
         mesh.prisms.len(),
         mesh.pyramids.len(),
+        mesh.quads.len(),
         off_max / thickness,
         mesh.warnings
     );
