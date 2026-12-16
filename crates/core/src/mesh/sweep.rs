@@ -1,9 +1,15 @@
 use std::collections::HashMap;
 
 use super::features::{FeatureError, delaunay_feature_nodes, sag_feature_nodes};
+use super::layer::{
+    LayerMesh, QuadraticCells, compact_layer_mesh, curve_mid_edge_nodes, layer_volumes,
+    straighten_invalid_tets,
+};
+use super::quality::project_face;
 use super::size::SizeField;
+use super::tet10::edge_key;
 use super::thin::{ThinPair, thin_pairs};
-use super::{Lock, Params, Point, default_size, surface};
+use super::{Lock, Params, Point, default_size, surface, volume};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::stl::Mesh;
@@ -19,6 +25,8 @@ pub struct SweptSurface {
     pub triangles: Vec<[u32; 3]>,
     /// The boundary edges of A, in the direction of their triangle, with the id of the side face.
     pub sides: Vec<([u32; 2], u32)>,
+    /// The unit outward normals at the nodes of A.
+    pub normals: Vec<Point>,
 }
 
 impl SweptSurface {
@@ -135,15 +143,16 @@ pub fn swept_surface(
         }
     }
     let count = nodes.len();
-    let mut normals = vec![[0.0; 3]; count];
-    for triangle in &triangles {
-        let [a, b, c] = triangle.map(|node| nodes[node as usize]);
-        let normal = cross(sub(b, a), sub(c, a));
-        for &node in triangle {
-            let sum = &mut normals[node as usize];
-            *sum = [0, 1, 2].map(|k| sum[k] + normal[k]);
-        }
-    }
+    // The normal of the closest facet of A, which follows the part better than a coarse A mesh.
+    let normals: Vec<Point> = nodes
+        .iter()
+        .map(|&p| {
+            let (_, t) = project_face(geometry, bvh, pair.source, p).expect("A has facets");
+            let [a, b, c] =
+                geometry.mesh.triangles[t as usize].map(|v| geometry.mesh.vertices[v as usize]);
+            cross(sub(b, a), sub(c, a))
+        })
+        .collect();
 
     // The boundary edges of A with the side face across each edge.
     let mut directed = HashMap::new();
@@ -244,5 +253,361 @@ pub fn swept_surface(
         locks,
         triangles,
         sides,
+        normals: normals.into_iter().map(unit).collect(),
+    }))
+}
+
+/// The smallest vector `m` with `m · n = t` for each unit normal `n`, after the merge of nearly
+/// equal normals. At most 3 normals count.
+fn miter(normals: &[Point], t: f64) -> Point {
+    let mut unique: Vec<Point> = Vec::new();
+    for &normal in normals {
+        if unique.len() < 3 && !unique.iter().any(|&other| dot(other, normal) > 0.99) {
+            unique.push(normal);
+        }
+    }
+    let g = |i: usize, j: usize| dot(unique[i], unique[j]);
+    let weights = match unique.len() {
+        1 => vec![t],
+        2 => vec![t / (1.0 + g(0, 1)); 2],
+        _ => {
+            let det = |m: [[f64; 3]; 3]| dot(m[0], cross(m[1], m[2]));
+            let gram = [0, 1, 2].map(|i| [0, 1, 2].map(|j| g(i, j)));
+            let full = det(gram);
+            (0..3)
+                .map(|column| {
+                    let mut m = gram;
+                    for row in &mut m {
+                        row[column] = t;
+                    }
+                    det(m) / full
+                })
+                .collect()
+        }
+    };
+    unique
+        .iter()
+        .zip(weights)
+        .fold([0.0; 3], |sum, (normal, w)| {
+            [0, 1, 2].map(|k| sum[k] + w * normal[k])
+        })
+}
+
+/// The tets and the pyramid of a column cell.
+type ColumnCells = (Vec<[u32; 4]>, Option<[u32; 5]>);
+
+/// The cells of a column cell between the triangles `upper` and `lower` of the A triangle `tri`,
+/// where the quad sides `kept[k]` (edge k to k + 1) stay quads. The other quads are split from the
+/// upper node of their first node in `rank` order to the lower node of the other. One kept quad
+/// gives a pyramid and a tet, no kept quad gives 3 tets.
+fn split_column(
+    nodes: &[Point],
+    rank: impl Fn(u32) -> (bool, u32),
+    tri: [u32; 3],
+    upper: [u32; 3],
+    lower: [u32; 3],
+    kept: [bool; 3],
+) -> Result<ColumnCells, FeatureError> {
+    let orient = |mut tet: [u32; 4]| {
+        if volume(tet.map(|node| nodes[node as usize])) < 0.0 {
+            tet.swap(1, 2);
+        }
+        tet
+    };
+    let invalid = || FeatureError::LayerRecovery {
+        cause: "A column cell next to the rim of a thin area is not valid.".to_string(),
+        position: nodes[upper[0] as usize],
+    };
+    if let Some(k) = kept.iter().position(|&kept| kept) {
+        let (u, v, w) = (k, (k + 1) % 3, (k + 2) % 3);
+        let pyramid = super::layer::linear_pyramid(
+            nodes,
+            &[upper[w], upper[u], upper[v], upper[w], lower[u], lower[v]],
+        )
+        .ok_or_else(invalid)?;
+        return Ok((
+            vec![orient([upper[w], lower[w], lower[u], lower[v]])],
+            Some(pyramid),
+        ));
+    }
+    let mut corners = [0, 1, 2];
+    corners.sort_by_key(|&corner| rank(tri[corner]));
+    let [i, j, k] = corners;
+    let (x, y) = (upper, lower);
+    Ok((
+        vec![
+            orient([x[i], y[i], y[j], y[k]]),
+            orient([x[i], x[j], y[j], y[k]]),
+            orient([x[i], x[j], y[k], x[k]]),
+        ],
+        None,
+    ))
+}
+
+/// The volume mesh of a swept part: columns of cells through the thickness, from the triangles of
+/// A to their projections on B. With walls (`thickness > 0` and an infill `solid`), the columns
+/// have a wall, an infill and a wall layer, and the side faces have wall prisms. Else they have 2
+/// layers of infill (`thickness == 0`) or of wall. `None` if the part is not a swept part.
+pub fn swept_mesh(
+    geometry: &Geometry,
+    solid: Option<&Geometry>,
+    params: &Params,
+    thickness: f64,
+) -> Result<Option<LayerMesh>, FeatureError> {
+    let bvh = Bvh::new(&geometry.mesh);
+    let Some(surface) = swept_surface(geometry, &bvh, params, thickness)? else {
+        return Ok(None);
+    };
+    let count = surface.source_count();
+    let SweptSurface {
+        pair,
+        mut nodes,
+        mut locks,
+        triangles,
+        sides,
+        normals,
+    } = surface;
+    let mut boundary = vec![false; count];
+    let mut side_normals = vec![Vec::new(); count];
+    let mut side_faces = vec![u32::MAX; count];
+    for &([a, b], face) in &sides {
+        let [pa, pb, qa] = [a, b, a + count as u32].map(|node| nodes[node as usize]);
+        let normal = unit(cross(sub(pa, pb), sub(qa, pb)));
+        for node in [a, b] {
+            boundary[node as usize] = true;
+            side_normals[node as usize].push(normal);
+            side_faces[node as usize] = face;
+        }
+    }
+    let rank = |node: u32| (!boundary[node as usize], node);
+    let below = |node: u32| node + count as u32;
+    let source: Vec<u32> = (0..count as u32).collect();
+    let target: Vec<u32> = source.iter().map(|&node| below(node)).collect();
+    let walls = solid.filter(|_| thickness > 0.0);
+    let add_node = |nodes: &mut Vec<Point>, locks: &mut Vec<Lock>, point, lock| {
+        nodes.push(point);
+        locks.push(lock);
+        nodes.len() as u32 - 1
+    };
+    // The node of each column at each level, and the wall flag of each layer.
+    let (levels, layer_walls): (Vec<Vec<u32>>, Vec<bool>) = if let Some(solid) = walls {
+        let solid_bvh = Bvh::new(&solid.mesh);
+        let mut inner = |outward: Point, node: u32, at: u32| {
+            let mut all = vec![outward];
+            all.extend(&side_normals[node as usize]);
+            let m = miter(&all, thickness);
+            let p = nodes[at as usize];
+            let point = solid_bvh
+                .closest(&solid.mesh, [0, 1, 2].map(|k| p[k] - m[k]))
+                .1;
+            add_node(&mut nodes, &mut locks, point, Lock::Inner)
+        };
+        let upper: Vec<u32> = source
+            .iter()
+            .map(|&node| inner(normals[node as usize], node, node))
+            .collect();
+        let lower: Vec<u32> = source
+            .iter()
+            .map(|&node| inner(normals[node as usize].map(|n| -n), node, below(node)))
+            .collect();
+        (
+            vec![source.clone(), upper, lower, target.clone()],
+            vec![true, false, true],
+        )
+    } else {
+        let vertical: Vec<(usize, &crate::geometry::Edge)> = geometry
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, edge)| {
+                !edge.faces.contains(&pair.source) && !edge.faces.contains(&pair.target)
+            })
+            .collect();
+        let middle: Vec<u32> = source
+            .iter()
+            .map(|&node| {
+                let [p, q] = [node, below(node)].map(|node| nodes[node as usize]);
+                let mid = [0, 1, 2].map(|k| 0.5 * (p[k] + q[k]));
+                let (point, lock) = if !boundary[node as usize] {
+                    (mid, Lock::Free)
+                } else if let Lock::Corner(_) = locks[node as usize] {
+                    vertical
+                        .iter()
+                        .flat_map(|(index, edge)| {
+                            edge.points.windows(2).map(move |w| {
+                                let [a, b] =
+                                    [w[0], w[1]].map(|v| geometry.mesh.vertices[v as usize]);
+                                (closest_on_segment(mid, a, b), *index as u32)
+                            })
+                        })
+                        .min_by(|a, b| distance2(mid, a.0).total_cmp(&distance2(mid, b.0)))
+                        .map_or((mid, Lock::Free), |(point, edge)| (point, Lock::Edge(edge)))
+                } else {
+                    (
+                        bvh.closest(&geometry.mesh, mid).1,
+                        Lock::Face(side_faces[node as usize]),
+                    )
+                };
+                add_node(&mut nodes, &mut locks, point, lock)
+            })
+            .collect();
+        let wall = thickness > 0.0;
+        (
+            vec![source.clone(), middle, target.clone()],
+            vec![wall, wall],
+        )
+    };
+
+    let mut faces: Vec<[u32; 3]> = Vec::new();
+    let mut face_ids = Vec::new();
+    for triangle in &triangles {
+        faces.push(*triangle);
+        face_ids.push(pair.source);
+        let [a, b, c] = triangle.map(below);
+        faces.push([a, c, b]);
+        face_ids.push(pair.target);
+    }
+    // The side quad of the edge (a, b) between the levels `up` and `down`, as 2 outward triangles.
+    let side_triangles = |a: u32, b: u32, up: &[u32], down: &[u32]| {
+        let [au, bu, ad, bd] = [
+            up[a as usize],
+            up[b as usize],
+            down[a as usize],
+            down[b as usize],
+        ];
+        if rank(a) < rank(b) {
+            [[bu, au, bd], [au, ad, bd]]
+        } else {
+            [[bu, au, ad], [bu, ad, bd]]
+        }
+    };
+    let mut prisms: Vec<[u32; 6]> = Vec::new();
+    let mut raw_prisms = Vec::new();
+    let mut tets: Vec<[u32; 4]> = Vec::new();
+    let mut raw_tets = Vec::new();
+    let mut pyramids: Vec<[u32; 5]> = Vec::new();
+    let mut raw_pyramids = Vec::new();
+    for &([a, b], face) in &sides {
+        if walls.is_some() {
+            for outer in side_triangles(a, b, &source, &target) {
+                let inner = outer.map(|node| {
+                    if (node as usize) < count {
+                        levels[1][node as usize]
+                    } else {
+                        levels[2][node as usize - count]
+                    }
+                });
+                faces.push(outer);
+                face_ids.push(face);
+                prisms.push([outer[0], outer[1], outer[2], inner[0], inner[1], inner[2]]);
+                raw_prisms.push(true);
+            }
+        } else {
+            for layer in 0..layer_walls.len() {
+                for outer in side_triangles(a, b, &levels[layer], &levels[layer + 1]) {
+                    faces.push(outer);
+                    face_ids.push(face);
+                }
+            }
+        }
+    }
+
+    let mut across = HashMap::new();
+    for (index, triangle) in triangles.iter().enumerate() {
+        for k in 0..3 {
+            across.insert([triangle[k], triangle[(k + 1) % 3]], index);
+        }
+    }
+    let ring: Vec<bool> = triangles
+        .iter()
+        .map(|triangle| triangle.iter().any(|&node| boundary[node as usize]))
+        .collect();
+    for (layer, &wall) in layer_walls.iter().enumerate() {
+        // The wall layers of a column with side walls are prisms. The other layers split at the rim.
+        let split = walls.is_none() || layer == 1;
+        for (index, &tri) in triangles.iter().enumerate() {
+            let [upper, lower] =
+                [layer, layer + 1].map(|level| tri.map(|node| levels[level][node as usize]));
+            if !(split && ring[index]) {
+                prisms.push([upper[0], upper[1], upper[2], lower[0], lower[1], lower[2]]);
+                raw_prisms.push(wall);
+                continue;
+            }
+            let kept = [0, 1, 2].map(|k| {
+                across
+                    .get(&[tri[(k + 1) % 3], tri[k]])
+                    .is_some_and(|&other| !ring[other])
+            });
+            let (cell_tets, pyramid) = split_column(&nodes, rank, tri, upper, lower, kept)?;
+            raw_tets.extend(cell_tets.iter().map(|_| wall));
+            tets.extend(cell_tets);
+            if let Some(pyramid) = pyramid {
+                pyramids.push(pyramid);
+                raw_pyramids.push(wall);
+            }
+        }
+    }
+
+    let face_cells: Vec<[u32; 6]> = faces.iter().map(|&[a, b, c]| [a, b, c, a, b, c]).collect();
+    let cells = QuadraticCells::new(
+        &tets,
+        &face_cells,
+        &prisms,
+        &pyramids,
+        &face_ids,
+        &mut nodes,
+        &mut locks,
+        geometry,
+    );
+    // The inner mid-edge nodes of each column follow the curved A and B, linear through the
+    // thickness, so that the thin layers next to A and B stay valid.
+    let edges: std::collections::BTreeSet<(u32, u32)> = triangles
+        .iter()
+        .flat_map(|t| [0, 1, 2].map(|k| edge_key(t[k], t[(k + 1) % 3])))
+        .collect();
+    let mut followers = vec![Vec::new(); nodes.len()];
+    for &(u, v) in &edges {
+        let [ma, mb] =
+            [(u, v), (below(u), below(v))].map(|(a, b)| cells.edge_nodes[&edge_key(a, b)]);
+        let ab = sub(nodes[mb as usize], nodes[ma as usize]);
+        // The edges of the column between (u, v) at the levels i and j, with the diagonals.
+        for i in 0..levels.len() {
+            for j in i.saturating_sub(1)..(i + 2).min(levels.len()) {
+                let Some(&m) = cells
+                    .edge_nodes
+                    .get(&edge_key(levels[i][u as usize], levels[j][v as usize]))
+                else {
+                    continue;
+                };
+                if matches!(locks[m as usize], Lock::Free | Lock::Inner) {
+                    let w = dot(sub(nodes[m as usize], nodes[ma as usize]), ab) / dot(ab, ab);
+                    followers[ma as usize].push((m, 1.0 - w));
+                    followers[mb as usize].push((m, w));
+                }
+            }
+        }
+    }
+    let (rejected, straight) =
+        curve_mid_edge_nodes(geometry, &bvh, &cells, &mut nodes, &locks, &followers);
+    straighten_invalid_tets(&cells, &mut nodes, &straight)?;
+    let mut warnings = Vec::new();
+    if rejected * 100 > cells.edge_nodes.len() {
+        warnings.push(format!(
+            "{} of {} mid-edge nodes stayed straight. The wall surface can be inaccurate.",
+            super::group(rejected),
+            super::group(cells.edge_nodes.len())
+        ));
+    }
+    let (wall_volume, core_volume) =
+        layer_volumes(&cells, &nodes, &raw_tets, &raw_prisms, &raw_pyramids);
+    Ok(Some(LayerMesh {
+        raw_tets,
+        raw_prisms,
+        raw_pyramids,
+        face_ids,
+        wall_volume,
+        core_volume,
+        warnings,
+        ..compact_layer_mesh(cells, &face_cells, &nodes, &locks)
     }))
 }

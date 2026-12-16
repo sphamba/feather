@@ -9,7 +9,7 @@ use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::infill::infill;
 use feather_core::mesh::layer::{LayerMesh, layered_mesh};
-use feather_core::mesh::sweep::swept_surface;
+use feather_core::mesh::sweep::{swept_mesh, swept_surface};
 use feather_core::mesh::thin::thin_pairs;
 use feather_core::mesh::{Constraints, Lock, Params, Zone, volume};
 use feather_core::stl::Mesh;
@@ -390,7 +390,21 @@ fn check_with(
     let mesh = layered_mesh(&geometry, &solid, params, None, thickness, &mut |_, _| {})
         .unwrap_or_else(|error| panic!("{error}"));
     let elapsed = start.elapsed();
+    check_layer_mesh(&geometry, Some(&solid), &mesh, curved, thickness, elapsed);
+    mesh
+}
 
+/// Checks a layered mesh: conforming cells on the part surface, the region of each cell next to
+/// the infill surface `solid`, the volumes and positive Jacobians. Without `solid`, only the part
+/// volume is checked.
+fn check_layer_mesh(
+    geometry: &Geometry,
+    solid: Option<&Geometry>,
+    mesh: &LayerMesh,
+    curved: bool,
+    thickness: f64,
+    elapsed: std::time::Duration,
+) {
     // Linear cells as (corners, faces, infill).
     let mut cells: Vec<(Vec<u32>, Vec<Vec<u32>>, bool)> = Vec::new();
     let faces_of = |corners: &[u32], local: &[&[usize]]| -> Vec<Vec<u32>> {
@@ -404,7 +418,7 @@ fn check_with(
         let faces = faces_of(c, &[&[1, 2, 3], &[0, 3, 2], &[0, 1, 3], &[0, 2, 1]]);
         cells.push((c.to_vec(), faces, !raw));
     }
-    for prism in &mesh.prisms {
+    for (prism, &raw) in mesh.prisms.iter().zip(&mesh.raw_prisms) {
         let c = &prism[..6];
         let faces = faces_of(
             c,
@@ -416,9 +430,9 @@ fn check_with(
                 &[2, 0, 3, 5],
             ],
         );
-        cells.push((c.to_vec(), faces, false));
+        cells.push((c.to_vec(), faces, !raw));
     }
-    for pyramid in &mesh.pyramids {
+    for (pyramid, &raw) in mesh.pyramids.iter().zip(&mesh.raw_pyramids) {
         let c = &pyramid[..5];
         let faces = faces_of(
             c,
@@ -430,7 +444,7 @@ fn check_with(
                 &[3, 0, 4],
             ],
         );
-        cells.push((c.to_vec(), faces, false));
+        cells.push((c.to_vec(), faces, !raw));
     }
     let mut faces: HashMap<Vec<u32>, Vec<usize>> = HashMap::new();
     for (c, (_, cell_faces, _)) in cells.iter().enumerate() {
@@ -448,7 +462,7 @@ fn check_with(
     let outer_bvh = Bvh::new(&geometry.mesh);
     // On a curved part the surface nodes are on the smooth surface, off the flat facets.
     let plain = curved.then(|| {
-        feather_core::mesh::mesh(&geometry, &Params::default(), None, &mut |_, _| {}).unwrap()
+        feather_core::mesh::mesh(geometry, &Params::default(), None, &mut |_, _| {}).unwrap()
     });
     let off_part = 1e-6 * size
         + plain.as_ref().map_or(0.0, |plain| {
@@ -460,7 +474,7 @@ fn check_with(
                 .map(|(&p, _)| outer_bvh.closest(&geometry.mesh, p).0)
                 .fold(0.0, f64::max)
         });
-    let infill_bvh = Bvh::new(&solid.mesh);
+    let infill_bvh = solid.map(|solid| Bvh::new(&solid.mesh));
     let (mut interface, mut off, mut off_max) = (0, 0, 0.0_f64);
     for (face, adjacent) in &faces {
         assert!(
@@ -475,15 +489,17 @@ fn check_with(
         };
         if adjacent.len() == 1 {
             assert!(
-                !cells[adjacent[0]].2,
+                solid.is_none() || !cells[adjacent[0]].2,
                 "an infill tetrahedron is on the outer surface"
             );
             assert!(
                 distance(&geometry.mesh, &outer_bvh) < off_part,
                 "boundary face {face:?} is off the part"
             );
-        } else if cells[adjacent[0]].2 != cells[adjacent[1]].2 {
-            let d = distance(&solid.mesh, &infill_bvh);
+        } else if let (Some(solid), Some(infill_bvh)) = (solid, &infill_bvh)
+            && cells[adjacent[0]].2 != cells[adjacent[1]].2
+        {
+            let d = distance(&solid.mesh, infill_bvh);
             interface += 1;
             if d > 1e-6 * size {
                 off += 1;
@@ -499,7 +515,8 @@ fn check_with(
     }));
 
     // A cell clearly on one side of the infill surface has the region of that side.
-    for (corners, _, is_infill) in &cells {
+    for (corners, _, is_infill) in cells.iter().filter(|_| solid.is_some()) {
+        let (solid, infill_bvh) = (solid.unwrap(), infill_bvh.as_ref().unwrap());
         let p: Vec<P> = corners.iter().map(|&v| mesh.nodes[v as usize]).collect();
         let n = p.len() as f64;
         let center = [0, 1, 2].map(|k| p.iter().map(|q| q[k]).sum::<f64>() / n);
@@ -522,7 +539,7 @@ fn check_with(
         }
     }
 
-    let infill_volume = solid_volume(&solid.mesh);
+    let infill_volume = solid.map_or(mesh.core_volume, |solid| solid_volume(&solid.mesh));
     let (wall, core) = (mesh.wall_volume, mesh.core_volume);
     let wall_error = (wall - part_volume + infill_volume) / part_volume;
     let infill_error = (core - infill_volume) / part_volume;
@@ -573,7 +590,6 @@ fn check_with(
         off_max / thickness,
         mesh.warnings
     );
-    mesh
 }
 
 const FLAT: bool = false;
@@ -1049,6 +1065,32 @@ fn shell_regions(
                 .then(|| infill(&geometry, t, W).unwrap().geometry)
                 .flatten();
             let case = format!("{name} infill {fraction} wall {t}");
+            let start = std::time::Instant::now();
+            let swept = swept_mesh(&geometry, solid.as_ref(), &Params::default(), t)
+                .unwrap_or_else(|error| panic!("{case}: {error}"))
+                .unwrap_or_else(|| panic!("{case}: not a swept part"));
+            let elapsed = start.elapsed();
+            check_layer_mesh(&geometry, solid.as_ref(), &swept, curved, t, elapsed);
+            let count = |raw: &[bool], wall: bool| raw.iter().filter(|&&r| r == wall).count();
+            let cells: Vec<&[u32]> = swept
+                .tets
+                .iter()
+                .map(|tet| &tet[..4])
+                .chain(swept.prisms.iter().map(|prism| &prism[..6]))
+                .chain(swept.pyramids.iter().map(|pyramid| &pyramid[..5]))
+                .collect();
+            println!(
+                "SWEEP {case}: prisms wall {} infill {}, pyramids wall {} infill {}, tets wall {} infill {}, wall volume {:.3}, infill volume {:.3}, {}",
+                count(&swept.raw_prisms, true),
+                count(&swept.raw_prisms, false),
+                count(&swept.raw_pyramids, true),
+                count(&swept.raw_pyramids, false),
+                count(&swept.raw_tets, true),
+                count(&swept.raw_tets, false),
+                swept.wall_volume,
+                swept.core_volume,
+                shell_stats(&swept.nodes, &cells, &swept.prisms, d, &depth)
+            );
             let Some(solid) = solid else {
                 let plain =
                     feather_core::mesh::mesh(&geometry, &Params::default(), None, &mut |_, _| {})

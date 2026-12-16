@@ -394,6 +394,8 @@ fn pyramid_patch() -> LayerMesh {
         locks: vec![Lock::Free; nodes.len()],
         nodes,
         tets,
+        raw_prisms: vec![true; prisms.len()],
+        raw_pyramids: vec![true; pyramids.len()],
         prisms,
         pyramids,
         raw_tets: vec![true],

@@ -58,6 +58,10 @@ pub struct LayerMesh {
     pub prisms: Vec<[u32; 15]>,
     pub pyramids: Vec<[u32; 13]>,
     pub raw_tets: Vec<bool>,
+    /// Wall prisms. The other prisms are infill.
+    pub raw_prisms: Vec<bool>,
+    /// Wall pyramids. The other pyramids are infill.
+    pub raw_pyramids: Vec<bool>,
     pub faces: Vec<[u32; 6]>,
     /// STL face ids, aligned with `faces`.
     pub face_ids: Vec<u32>,
@@ -999,7 +1003,7 @@ fn pyramid_tets(nodes: &[Point], pyramid: &[u32; 5]) -> [[u32; 4]; 2] {
     tets
 }
 
-fn linear_pyramid(nodes: &[Point], prism: &[u32; 6]) -> Option<[u32; 5]> {
+pub(super) fn linear_pyramid(nodes: &[Point], prism: &[u32; 6]) -> Option<[u32; 5]> {
     let collapsed = (0..3).find(|&i| prism[i] == prism[i + 3])?;
     if collapsed_count(prism) != 1 {
         return None;
@@ -2680,6 +2684,8 @@ fn full_collapse(
         prisms: Vec::new(),
         pyramids: Vec::new(),
         raw_tets,
+        raw_prisms: Vec::new(),
+        raw_pyramids: Vec::new(),
         faces: quadratic.faces,
         face_ids: quadratic.face_ids,
         wall_volume,
@@ -3324,21 +3330,24 @@ fn quadratic_cell<const L: usize, const Q: usize>(
     cell
 }
 
-struct QuadraticCells {
+pub(super) struct QuadraticCells {
     tets: Vec<[u32; 10]>,
     prisms: Vec<[u32; 15]>,
     pyramids: Vec<[u32; 13]>,
     pyramid_tets: Vec<[[u32; 10]; 2]>,
-    edge_nodes: BTreeMap<(u32, u32), u32>,
+    pub(super) edge_nodes: BTreeMap<(u32, u32), u32>,
     /// The face ids at each outer edge.
     boundary_faces: BTreeMap<(u32, u32), BTreeSet<u32>>,
 }
 
 impl QuadraticCells {
     /// Adds straight mid-edge nodes to the linear cells and locks the outer ones to the geometry.
-    fn new(
+    /// `linear_prisms` have their outer face on the part surface. `inner_prisms` have no outer face.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
         linear_tets: &[[u32; 4]],
         linear_prisms: &[[u32; 6]],
+        inner_prisms: &[[u32; 6]],
         linear_pyramids: &[[u32; 5]],
         face_ids: &[u32],
         nodes: &mut Vec<Point>,
@@ -3363,6 +3372,7 @@ impl QuadraticCells {
         let prisms: Vec<[u32; 15]> = linear_prisms
             .iter()
             .filter(|prism| collapsed_count(prism) == 0)
+            .chain(inner_prisms)
             .map(|source| quadratic_cell(source, &PRISM_EDGES, nodes, locks, &mut edge_nodes))
             .collect();
         let pyramids: Vec<[u32; 13]> = linear_pyramids
@@ -3403,14 +3413,17 @@ impl QuadraticCells {
     }
 }
 
-/// Projects the outer mid-edge nodes to the geometry and moves the inner ones with the offset.
-/// A move that makes an incident cell invalid is undone. Returns the count of undone moves and
+/// Projects the outer mid-edge nodes to the geometry. Each follower `(node, weight)` in
+/// `followers[outer]` moves by `weight` times the move of the outer node. A move that makes an
+/// incident cell invalid is undone. Returns the count of undone moves and
 /// the straight node positions.
-fn curve_mid_edge_nodes(
-    input: LayerInput,
+pub(super) fn curve_mid_edge_nodes(
+    geometry: &Geometry,
+    bvh: &Bvh,
     cells: &QuadraticCells,
     nodes: &mut [Point],
     locks: &[Lock],
+    followers: &[Vec<(u32, f64)>],
 ) -> (usize, Vec<Point>) {
     let QuadraticCells {
         tets,
@@ -3462,12 +3475,11 @@ fn curve_mid_edge_nodes(
             outer_middle[range]
                 .iter()
                 .map(|&node| match locks[node as usize] {
-                    Lock::Face(id) => {
-                        project_face(input.geometry, input.bvh, id, straight[node as usize])
-                            .map(|(point, _)| point)
-                    }
-                    Lock::Edge(id) => project_edge(input.geometry, id, straight[node as usize])
+                    Lock::Face(id) => project_face(geometry, bvh, id, straight[node as usize])
                         .map(|(point, _)| point),
+                    Lock::Edge(id) => {
+                        project_edge(geometry, id, straight[node as usize]).map(|(point, _)| point)
+                    }
                     Lock::Free | Lock::Inner | Lock::Corner(_) => None,
                 })
                 .collect::<Vec<_>>()
@@ -3503,9 +3515,22 @@ fn curve_mid_edge_nodes(
         let Some(candidate) = candidate else {
             continue;
         };
+        let shift = sub(candidate, straight[node as usize]);
+        let followers = followers.get(node as usize).map_or(&[][..], Vec::as_slice);
+        let before: Vec<Point> = followers.iter().map(|&(f, _)| nodes[f as usize]).collect();
         nodes[node as usize] = candidate;
-        if !valid_node(nodes, node as usize) {
+        for &(f, weight) in followers {
+            nodes[f as usize] = [0, 1, 2].map(|k| nodes[f as usize][k] + weight * shift[k]);
+        }
+        if !valid_node(nodes, node as usize)
+            || !followers
+                .iter()
+                .all(|&(f, _)| valid_node(nodes, f as usize))
+        {
             nodes[node as usize] = straight[node as usize];
+            for (&(f, _), p) in followers.iter().zip(before) {
+                nodes[f as usize] = p;
+            }
             rejected += 1;
         }
     }
@@ -3513,7 +3538,7 @@ fn curve_mid_edge_nodes(
 }
 
 /// Makes the mid-edge nodes of each invalid quadratic tet straight again, for at most 24 rounds.
-fn straighten_invalid_tets(
+pub(super) fn straighten_invalid_tets(
     cells: &QuadraticCells,
     nodes: &mut [Point],
     straight: &[Point],
@@ -3579,8 +3604,14 @@ fn straighten_invalid_tets(
     Ok(())
 }
 
-/// Returns the wall and core volumes. The prisms, pyramids and raw tets are wall.
-fn layer_volumes(cells: &QuadraticCells, nodes: &[Point], raw_tets: &[bool]) -> (f64, f64) {
+/// The wall and infill volumes. Without flags, the prisms and pyramids are wall.
+pub(super) fn layer_volumes(
+    cells: &QuadraticCells,
+    nodes: &[Point],
+    raw_tets: &[bool],
+    raw_prisms: &[bool],
+    raw_pyramids: &[bool],
+) -> (f64, f64) {
     let tet_volume = |tet: &[u32; 10]| {
         let points = cell_points(nodes, tet);
         TET10_POINTS
@@ -3602,16 +3633,26 @@ fn layer_volumes(cells: &QuadraticCells, nodes: &[Point], raw_tets: &[bool]) -> 
     });
     let mut wall_volume = 0.0;
     let mut core_volume = 0.0;
-    for cell_volume in prism_volumes {
-        wall_volume += cell_volume;
+    let mut add = |raw: Option<&bool>, cell_volume: f64| {
+        if raw.copied().unwrap_or(true) {
+            wall_volume += cell_volume;
+        } else {
+            core_volume += cell_volume;
+        }
+    };
+    for (index, cell_volume) in prism_volumes.into_iter().enumerate() {
+        add(raw_prisms.get(index), cell_volume);
     }
-    for pyramid in &cells.pyramids {
+    for (index, pyramid) in cells.pyramids.iter().enumerate() {
         let points = cell_points(nodes, pyramid);
-        wall_volume += PYRA13_POINTS
-            .iter()
-            .zip(PYRA13_WEIGHTS)
-            .map(|(&natural, weight)| weight * pyra13_det_j(&points, natural))
-            .sum::<f64>();
+        add(
+            raw_pyramids.get(index),
+            PYRA13_POINTS
+                .iter()
+                .zip(PYRA13_WEIGHTS)
+                .map(|(&natural, weight)| weight * pyra13_det_j(&points, natural))
+                .sum::<f64>(),
+        );
     }
     for (cell_volume, &raw) in tet_volumes.into_iter().zip(raw_tets) {
         if raw {
@@ -3625,7 +3666,7 @@ fn layer_volumes(cells: &QuadraticCells, nodes: &[Point], raw_tets: &[bool]) -> 
 
 /// Drops the unused nodes and frees the inner locks. The caller sets the raw tets, the face ids,
 /// the volumes and the warnings.
-fn compact_layer_mesh(
+pub(super) fn compact_layer_mesh(
     cells: QuadraticCells,
     linear_prisms: &[[u32; 6]],
     nodes: &[Point],
@@ -3638,6 +3679,7 @@ fn compact_layer_mesh(
         edge_nodes,
         ..
     } = cells;
+    let (prisms_len, pyramids_len) = (prisms.len(), pyramids.len());
     let faces: Vec<[u32; 6]> = linear_prisms
         .iter()
         .map(|source| {
@@ -3691,6 +3733,8 @@ fn compact_layer_mesh(
             .map(|pyramid| pyramid.map(|node| remap[node as usize]))
             .collect(),
         raw_tets: Vec::new(),
+        raw_prisms: vec![true; prisms_len],
+        raw_pyramids: vec![true; pyramids_len],
         faces: faces
             .into_iter()
             .map(|face| face.map(|node| remap[node as usize]))
@@ -3835,13 +3879,15 @@ fn build_layer_attempt(
     let cells = QuadraticCells::new(
         &linear_tets,
         &linear_prisms,
+        &[],
         &linear_pyramids,
         &output_face_ids,
         &mut nodes,
         &mut locks,
         geometry,
     );
-    let (rejected, straight) = curve_mid_edge_nodes(input, &cells, &mut nodes, &locks);
+    let (rejected, straight) =
+        curve_mid_edge_nodes(input.geometry, input.bvh, &cells, &mut nodes, &locks, &[]);
     straighten_invalid_tets(&cells, &mut nodes, &straight)?;
     if rejected * 100 > cells.edge_nodes.len() {
         warnings.push(format!(
@@ -3850,7 +3896,7 @@ fn build_layer_attempt(
             group(cells.edge_nodes.len())
         ));
     }
-    let (wall_volume, core_volume) = layer_volumes(&cells, &nodes, &raw_tets);
+    let (wall_volume, core_volume) = layer_volumes(&cells, &nodes, &raw_tets, &[], &[]);
     Ok(Ok(LayerMesh {
         raw_tets,
         face_ids: output_face_ids,
