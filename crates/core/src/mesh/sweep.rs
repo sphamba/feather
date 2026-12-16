@@ -397,15 +397,17 @@ fn miter(normals: &[Point], t: f64) -> Point {
         })
 }
 
-/// The tets and the pyramid of a column cell.
-type ColumnCells = (Vec<[u32; 4]>, Option<[u32; 5]>);
+/// The tets, the pyramid and the center node of a column cell.
+type ColumnCells = (Vec<[u32; 4]>, Option<[u32; 5]>, Option<Point>);
 
 /// The cells of a column cell between the triangles `upper` and `lower` of the A triangle `tri`,
 /// where the quad sides `kept[k]` (edge k to k + 1) stay quads. The other quads of the edges
 /// (a, b) are split from the upper node of a to the lower node of b if `first(a, b)`. One kept quad
-/// gives a pyramid and a tet, no kept quad gives 3 tets.
+/// gives a pyramid and a tet, no kept quad gives 3 tets. If the splits of the quads are cyclic,
+/// the cell gets a center node with the index `center` and a tet on each face triangle.
 fn split_column(
     nodes: &[Point],
+    center: u32,
     first: impl Fn(u32, u32) -> bool,
     tri: [u32; 3],
     upper: [u32; 3],
@@ -432,6 +434,7 @@ fn split_column(
         return Ok((
             vec![orient([upper[w], lower[w], lower[u], lower[v]])],
             Some(pyramid),
+            None,
         ));
     }
     let before = |p: usize, q: usize| first(tri[p], tri[q]);
@@ -439,7 +442,45 @@ fn split_column(
     corners.sort_by(|&p, &q| before(q, p).cmp(&before(p, q)));
     let [i, j, k] = corners;
     if !(before(i, j) && before(j, k) && before(i, k)) {
-        return Err(invalid());
+        let mut faces = vec![upper, [lower[0], lower[2], lower[1]]];
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            let [au, bu, ad, bd] = [upper[a], upper[b], lower[a], lower[b]];
+            faces.extend(if first(tri[a], tri[b]) {
+                [[bu, au, bd], [au, ad, bd]]
+            } else {
+                [[bu, au, ad], [bu, ad, bd]]
+            });
+        }
+        let corners: Vec<u32> = upper.into_iter().chain(lower).collect();
+        let point = [0, 1, 2].map(|axis| {
+            corners
+                .iter()
+                .map(|&n| nodes[n as usize][axis])
+                .sum::<f64>()
+                / 6.0
+        });
+        let signs: Vec<f64> = faces
+            .iter()
+            .map(|face| {
+                let [p, q, r] = face.map(|n| nodes[n as usize]);
+                volume([p, q, r, point])
+            })
+            .collect();
+        let outward = signs.iter().all(|&v| v > 0.0);
+        if !outward && !signs.iter().all(|&v| v < 0.0) {
+            return Err(invalid());
+        }
+        let tets = faces
+            .into_iter()
+            .map(|[p, q, r]| {
+                if outward {
+                    [p, q, r, center]
+                } else {
+                    [q, p, r, center]
+                }
+            })
+            .collect();
+        return Ok((tets, None, Some(point)));
     }
     let (x, y) = (upper, lower);
     Ok((
@@ -448,6 +489,7 @@ fn split_column(
             orient([x[i], x[j], y[j], y[k]]),
             orient([x[i], x[j], y[k], x[k]]),
         ],
+        None,
         None,
     ))
 }
@@ -784,6 +826,7 @@ pub(super) fn columns(
         }
     }
 
+    let mut centers = Vec::new();
     for (layer, &wall) in layer_walls.iter().enumerate() {
         // The wall layers of a column with side walls split only at the cuts, and keep their
         // quads to the side walls that are not at a cut. The other layers split at the rim.
@@ -804,8 +847,17 @@ pub(super) fn columns(
                     |&other| !ring[other],
                 )
             });
-            let (cell_tets, pyramid) =
-                split_column(&nodes, |a, b| first(layer, a, b), tri, upper, lower, kept)?;
+            let center = (nodes.len() + centers.len()) as u32;
+            let (cell_tets, pyramid, point) = split_column(
+                &nodes,
+                center,
+                |a, b| first(layer, a, b),
+                tri,
+                upper,
+                lower,
+                kept,
+            )?;
+            centers.extend(point);
             raw_tets.extend(cell_tets.iter().map(|_| wall));
             tets.extend(cell_tets);
             if let Some(pyramid) = pyramid {
@@ -814,6 +866,9 @@ pub(super) fn columns(
             }
         }
     }
+
+    locks.resize(nodes.len() + centers.len(), Lock::Free);
+    nodes.extend(centers);
 
     // A side wall at a cut gets a center node. Its face to the next side wall stays a quad, its
     // face on the cut plane is a joint, and its other faces split by their diagonals.
