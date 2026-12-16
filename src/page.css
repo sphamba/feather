@@ -11,9 +11,7 @@ main {
   padding: 8px 24px 80px;
 }
 .brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  display: block;
   margin-bottom: 40px;
   color: inherit;
   font-size: 20px;
@@ -24,6 +22,8 @@ main {
 .brand img {
   width: 24px;
   height: 24px;
+  margin-right: 8px;
+  vertical-align: middle;
 }
 h1 {
   font-size: 34px;
@@ -45,7 +45,7 @@ p a {
   top: 0;
   z-index: 1;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   padding: 20px max(24px, calc(50% - 576px));
   border-bottom: 1px solid var(--line);
@@ -56,13 +56,11 @@ p a {
 }
 .doc .top nav {
   display: flex;
+  align-items: baseline;
   gap: 20px;
   font-size: 14px;
 }
 .doc .top nav a {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   color: var(--muted);
   text-decoration: none;
 }
@@ -72,6 +70,8 @@ p a {
 .doc .top nav svg {
   width: 16px;
   height: 16px;
+  margin-right: 6px;
+  vertical-align: middle;
 }
 .doc-layout {
   display: grid;

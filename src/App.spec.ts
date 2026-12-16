@@ -433,7 +433,7 @@ it('shows the start page when no study is open', () => {
 
   expect(host.querySelector('main.shell')).toBeNull()
   expect(host.querySelector('.hero h1')!.textContent).toBe(
-    'Finite Element Analysis in your browser, lightweight and free',
+    'Finite element analysis in your browser',
   )
   expect(host.querySelector('.empty strong')!.textContent).toBe('No studies yet')
 })

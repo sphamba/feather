@@ -18,7 +18,7 @@ One Vue tree gives the desktop sidebar and the mobile drawer. CSS changes the la
 
 ## Save status
 
-`SaveStatus.vue` is at the top right of the sidebar. On mobile, it is at the top right of the screen, outside the drawer, and its details open below it. It shows the autosave state of the open study (`saveStatus` in the store).
+`SaveStatus.vue` is at the top right of the sidebar. On mobile, it is at the top right of the screen, outside the drawer, and its details open below it. Its text has the same baseline as the name of the app. It shows the autosave state of the open study (`saveStatus` in the store).
 
 | State     | Icon             | Color |
 | --------- | ---------------- | ----- |

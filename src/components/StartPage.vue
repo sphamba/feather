@@ -44,11 +44,17 @@ const STEPS = [
   'Simulate',
   'Find the weak points and improve the print settings',
 ]
-const hero = reactive({ index: 0, paused: false, ready: false })
+const hero = reactive({ index: 0, paused: false, ready: false, progress: 0 })
 const scene = useTemplateRef('scene')
+const dots = useTemplateRef('dots')
+watch(
+  () => hero.progress,
+  (k) => dots.value?.style.setProperty('--progress', `${k * 100}%`),
+)
 let example: App | undefined
 let gone = false
 onMounted(async () => {
+  if (!('WebGL2RenderingContext' in window)) return
   const { default: LiveExample } = await import('./LiveExample.vue')
   if (gone) return
   const main = getActivePinia()
@@ -124,6 +130,7 @@ async function remove(study: StudyRecord) {
   >
     <div class="hero">
       <header class="top">
+        <span class="brand"><img :src="logo" alt="" />FEAther</span>
         <nav>
           <a href="#features">Features</a>
           <a href="https://github.com/sphamba/feather"
@@ -136,12 +143,12 @@ async function remove(study: StudyRecord) {
           >
         </nav>
       </header>
-      <div class="brand"><img :src="logo" alt="" />FEAther</div>
-      <h1>Finite Element Analysis in your browser, lightweight and free</h1>
+      <h1>Finite element analysis <br />in your browser</h1>
+      <p class="sub">Lightweight and free.</p>
       <div ref="scene" class="scene" :class="{ ready: hero.ready }" />
       <div class="steps">
         <p :key="hero.index" class="caption">{{ STEPS[hero.index] }}</p>
-        <div class="dots">
+        <div ref="dots" class="dots">
           <button type="button" class="arrow" aria-label="Previous step" @click="go(-1)">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
           </button>
@@ -254,20 +261,18 @@ async function remove(study: StudyRecord) {
 }
 .top {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: baseline;
   justify-self: stretch;
-  padding: 20px 0;
+  padding: 18px 0;
 }
 .top nav {
   display: flex;
   gap: 20px;
-  align-items: center;
+  align-items: baseline;
   font-size: 14px;
 }
 .top nav a {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   color: var(--muted);
   text-decoration: none;
 }
@@ -277,6 +282,8 @@ async function remove(study: StudyRecord) {
 .top nav svg {
   width: 16px;
   height: 16px;
+  margin-right: 6px;
+  vertical-align: middle;
 }
 .hero {
   display: grid;
@@ -344,9 +351,12 @@ async function remove(study: StudyRecord) {
     width 200ms,
     background-color 200ms;
 }
+.dot[aria-current] {
+  width: 48px;
+}
 .dot[aria-current]::before {
-  width: 22px;
-  background: var(--filament);
+  width: 40px;
+  background: linear-gradient(90deg, var(--filament) var(--progress, 0%), #b9c2cc 0);
 }
 .arrow {
   display: grid;
@@ -378,24 +388,26 @@ async function remove(study: StudyRecord) {
   stroke: none;
 }
 .brand {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  font-size: 76px;
+  font-size: 26px;
   font-weight: 800;
-  letter-spacing: -0.045em;
-  line-height: 1;
+  letter-spacing: -0.03em;
 }
 .brand img {
-  width: 72px;
-  height: 72px;
+  width: 32px;
+  height: 32px;
+  margin-right: 8px;
+  vertical-align: middle;
 }
 .hero h1 {
-  font-size: 24px;
-  font-weight: 500;
-  line-height: 1.3;
+  margin-top: 10px;
+  font-size: 66px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+.sub {
+  font-size: 21px;
   color: var(--muted);
-  letter-spacing: -0.01em;
 }
 .start {
   display: grid;
@@ -601,16 +613,19 @@ label.btn:focus-within {
     min-height: 2.6em;
   }
   .brand {
-    font-size: 48px;
-    gap: 10px;
+    font-size: 22px;
   }
   .brand img {
-    width: 44px;
-    height: 44px;
+    width: 26px;
+    height: 26px;
+    margin-right: 6px;
   }
   .hero h1 {
-    font-size: 18px;
-    max-width: 24ch;
+    margin-top: 6px;
+    font-size: min(40px, 8.4vw);
+  }
+  .sub {
+    font-size: 17px;
   }
   .idle {
     display: none;

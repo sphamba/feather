@@ -13,6 +13,8 @@ interface HeroState {
   index: number
   paused: boolean
   ready: boolean
+  /** The part of the current step that is done, from 0 to 1. */
+  progress: number
 }
 
 /** The time of each step, in the order of the captions of the start page. */
@@ -219,6 +221,7 @@ function tick(now: number) {
     cam.yaw += turnOf(yaw - cam.yaw) * k
     cam.pitch += (pitch - cam.pitch) * k
   } else if (reduce && aim) [cam.yaw, cam.pitch] = aim
+  hero.progress = reduce ? 1 : time / end
   fading.value = hero.index === 0 && time > end - 0.5
   const t = reduce ? end - 0.01 : time
   if (t !== shown) {

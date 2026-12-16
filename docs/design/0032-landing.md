@@ -26,9 +26,9 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 
 ## 2. Header and hero
 
-- The header has two links: **Features** (to the features section of the page) and a GitHub link to `https://github.com/sphamba/feather`.
+- The header shows the logo and the name at the left. At the right, it has two links: **Features** (to the features section of the page) and a GitHub link to `https://github.com/sphamba/feather`. The name and the links have the same baseline.
 - The hero has the full page width and the dotted paper. The last two rows of dots fade out at the bottom of the hero. The hero has no border.
-- From top to bottom, the hero shows the logo, the name, the title "Finite Element Analysis in your browser, lightweight and free", the animated example, the step caption and the step controls.
+- From top to bottom, the hero shows the header, the title "Finite element analysis in your browser" on two lines, the subtitle "Lightweight and free.", the animated example, the step caption and the step controls.
 - The drop zone (left) and the studies panel (right) are below the hero.
 
 ## 2a. Animated example
@@ -42,7 +42,7 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
   5. "Simulate": a slice plane goes from the bottom to the top and shows the whole elements below it, with the wall and infill colors.
   6. "Find the weak points and improve the print settings": the load goes from 0 % to 100 %. Then the slice plane comes in from the side and stops at the weak point, and the weak point label shows. The slice and the label stay for some seconds, then the plane goes out again.
 - The camera is continuous over all steps: it swings slowly about the start angle, and it turns smoothly to the faces of step 4. The zoom frames the part box only, so it does not change when symbols show. Only the change from step 1 to step 2 fades: step 1 fades out, then step 2 grows in.
-- The controls are the previous and next arrows, one dot for each step and a pause button. A click on a dot shows its step.
+- The controls are the previous and next arrows, one dot for each step and a pause button. A click on a dot shows its step. The dot of the current step is longer, and it fills with blue as the step plays.
 - A mouse drag on the scene turns the camera. The animation stops during the drag and for 1 s after it. Touch does not turn the camera, so that the page scrolls.
 - The example stops while it is out of view. With the reduced motion setting, each step shows its last frame and the example does not go to the next step.
 - The example has its own project store and its own core worker. It does not create, save or change a study of the browser, and it does not change the open study. A file dropped on the scene opens as on the rest of the start page.
@@ -84,3 +84,4 @@ The layout changes for mobile at 960 px. Use only the app tokens and fonts in `s
 - [x] L2: section 6.
 - [x] LP: the live example, section 4 and the thumbnails (section 6).
 - [x] LH: the animated example in the hero (sections 2 and 2a). The live example and its refinement leave the features section.
+- [x] LT: the header with the name, the title and subtitle, and the step progress in the dot (sections 2 and 2a).

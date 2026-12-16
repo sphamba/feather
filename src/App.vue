@@ -363,10 +363,11 @@ h1 {
   display: grid;
   min-height: 0;
 }
+/* 8px below the brand puts the save text on the brand baseline. */
 .save {
   position: absolute;
   z-index: 1;
-  top: 20px;
+  top: 28px;
   right: 16px;
 }
 .peek {
@@ -456,7 +457,7 @@ h1 {
   .save {
     position: fixed;
     z-index: 10;
-    top: 11px;
+    top: calc(max(14px, env(safe-area-inset-top)) + 8px);
     border-radius: 999px;
     background: var(--panel);
     box-shadow: 0 4px 12px rgb(24 33 43 / 12%);
