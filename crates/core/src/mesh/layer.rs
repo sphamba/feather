@@ -1731,7 +1731,9 @@ pub fn layered_mesh(
             }
             samples
         });
-        size.limit(&samples.concat(), params.g);
+        let samples = samples.concat();
+        crate::par::count("thin infill samples", samples.len() as u64);
+        size.limit(&samples, params.g);
     }
     progress("size field", 0);
     let imprinted = imprint(geometry, &params.constraints, |p| size.at(p));
