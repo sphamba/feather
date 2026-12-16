@@ -1,3 +1,4 @@
+use super::imprint::{Imprint, PlaneCut, cut_planes};
 use super::quality::project_face;
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Geometry, cross, dot, edge_triangles, sub, triangle_normals, unit};
@@ -152,6 +153,47 @@ pub fn cut_edges(geometry: &Geometry, pair: &ThinPair) -> Vec<u32> {
             edge.faces.contains(&pair.source) && concave(edge)
         })
         .collect()
+}
+
+/// The geometry cut at the planes through the straight cut edges of the thin pairs, along the
+/// normal of the source, or `None` if there is no such edge. A pair with a curved cut edge gets
+/// no cut. Ceiling: straight cut edges only; cuts along ruled surfaces would also take curved ones.
+pub fn cut_thin_areas(geometry: &Geometry, bvh: &Bvh, h: f64) -> Option<Imprint> {
+    let mesh = &geometry.mesh;
+    let point = |v: u32| mesh.vertices[v as usize];
+    let mut planes = Vec::new();
+    for pair in thin_pairs(geometry, bvh, h) {
+        let mut cuts = Vec::new();
+        for edge in cut_edges(geometry, &pair) {
+            let points = &geometry.edges[edge as usize].points;
+            let [a, b] = [points[0], points[points.len() - 1]].map(point);
+            let length = dot(sub(b, a), sub(b, a)).sqrt();
+            let along = unit(sub(b, a));
+            let straight = points.iter().all(|&v| {
+                let offset = sub(point(v), a);
+                let off = cross(offset, along);
+                dot(off, off).sqrt() <= 1e-6 * length
+            });
+            if !straight {
+                cuts.clear();
+                break;
+            }
+            let (_, t) =
+                project_face(geometry, bvh, pair.source, a).expect("the source has facets");
+            let [p, q, r] = mesh.triangles[t as usize].map(point);
+            let outward = unit(cross(sub(q, p), sub(r, p)));
+            cuts.push(PlaneCut {
+                origin: a,
+                normal: unit(cross(along, outward)),
+                along,
+                length,
+                inward: outward.map(|n| -n),
+                depth: 1.01 * pair.thickness,
+            });
+        }
+        planes.extend(cuts);
+    }
+    (!planes.is_empty()).then(|| cut_planes(geometry, &planes))
 }
 
 #[cfg(test)]

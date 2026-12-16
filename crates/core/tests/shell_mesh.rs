@@ -10,7 +10,7 @@ use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::infill::infill;
 use feather_core::mesh::layer::{LayerMesh, layered_mesh};
 use feather_core::mesh::sweep::{swept_mesh, swept_surface};
-use feather_core::mesh::thin::{cut_edges, thin_pairs};
+use feather_core::mesh::thin::{cut_edges, cut_thin_areas, thin_pairs};
 use feather_core::mesh::{Constraints, Lock, Params, Zone, volume};
 use feather_core::stl::Mesh;
 use robust::{Coord, orient2d};
@@ -1298,6 +1298,37 @@ fn thin_pairs_of_shells_and_assets() {
             "PAIRS {name}: {:?}",
             pairs(feather_core::stl::parse(bytes).unwrap())
         );
+    }
+}
+
+/// The cut at the ends of the thin areas keeps the part closed and its volume, and leaves pairs
+/// that cover each other, each with one cut edge at the joint.
+#[test]
+fn thin_area_cuts() {
+    for (name, part, count) in [
+        ("l-bracket", thin_l_bracket(), 2),
+        ("ribbed plate", ribbed_plate(), 3),
+    ] {
+        let h = feather_core::mesh::default_size(&part.vertices);
+        let volume = solid_volume(&part);
+        let geometry = Geometry::from_mesh(part);
+        let cut = cut_thin_areas(&geometry, &Bvh::new(&geometry.mesh), h)
+            .unwrap_or_else(|| panic!("{name}: no cut"))
+            .geometry;
+        feather_core::mesh::features::check(&cut).unwrap();
+        let error = (solid_volume(&cut.mesh) - volume) / volume;
+        assert!(error.abs() < 1e-12, "{name}: volume error {error:.2e}");
+        let pairs = thin_pairs(&cut, &Bvh::new(&cut.mesh), h);
+        println!(
+            "CUT {name}: {} faces from {}, pairs {pairs:?}",
+            cut.faces.len(),
+            geometry.faces.len()
+        );
+        assert_eq!(pairs.len(), count, "{name}: {pairs:?}");
+        for pair in &pairs {
+            assert!(!pair.partial, "{name}: {pair:?}");
+            assert_eq!(cut_edges(&cut, pair).len(), 1, "{name}: {pair:?}");
+        }
     }
 }
 
