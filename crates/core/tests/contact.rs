@@ -450,7 +450,7 @@ fn solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
         let result = solve_linear_contact(
             &mesh.nodes,
             &mesh.tets,
-            &mesh.faces,
+            Faces::tri6(&mesh.faces),
             &mesh.face_ids,
             &mesh.locks,
             None,

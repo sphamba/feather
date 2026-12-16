@@ -249,7 +249,7 @@ fn solve_large_strain(mesh: &Mesh, loads: &[Load]) -> NonlinearSolution {
     solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,

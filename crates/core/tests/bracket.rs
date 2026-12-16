@@ -222,7 +222,7 @@ fn solve_and_post_are_identical_with_one_two_four_and_eight_threads() {
         let displacement = solve_linear(
             &case.fe.nodes,
             &case.fe.tets,
-            &case.fe.faces,
+            Faces::new(&case.fe.faces, &case.fe.quads),
             &case.fe.face_ids,
             &case.fe.locks,
             Some(&case.geometry),

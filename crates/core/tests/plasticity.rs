@@ -994,7 +994,7 @@ fn pl_8_plastic_solve_is_identical_with_one_two_four_and_eight_threads() {
         solve_nonlinear(
             &mesh.nodes,
             &mesh.tets,
-            &mesh.faces,
+            Faces::tri6(&mesh.faces),
             &mesh.face_ids,
             &vec![Lock::Free; mesh.nodes.len()],
             None,
