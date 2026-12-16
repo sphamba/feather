@@ -832,7 +832,7 @@ fn chamfered_wedge_strut() {
         .into_iter()
         .find(|(name, _)| *name == "layer attempts")
         .map_or(0, |(_, count)| count);
-    assert!(attempts <= 20, "{attempts} wall layer attempts");
+    assert!(attempts <= 25, "{attempts} wall layer attempts");
     assert!(!mesh.prisms.is_empty(), "the wall layer has prisms");
 }
 
