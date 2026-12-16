@@ -154,7 +154,8 @@ impl SizeField {
     /// The first mesh and result-driven meshing both use twice the thickness.
     /// A layered mesh gives its wall thickness t as `wall`. Then the chord sag on curved regions is at
     /// most t/8, so the size there is at most the wall size sqrt(R·t). A round with R < t is never
-    /// free and its size is at most R. Else `wall` is 0.
+    /// free. Its size is at most R, or the wall size if its full sag is at most t/8. Else `wall` is
+    /// 0.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         geometry: &Geometry,
@@ -327,7 +328,9 @@ impl SizeField {
                 (budget, rest) = (budget - area * full[t], rest - area);
             }
             let chord = |t: usize| {
-                if wall > 0.0 {
+                if wall > 0.0 && 8.0 * full[t] <= wall {
+                    wall.min(8.0 * sag)
+                } else if wall > 0.0 {
                     wall.min(8.0 * sag).min(curvature[t])
                 } else {
                     8.0 * sag

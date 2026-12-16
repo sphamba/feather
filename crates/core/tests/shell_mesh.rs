@@ -951,6 +951,30 @@ fn infill_slab_thinner_than_a_line() {
     assert!(mesh.tets.len() < 18_000, "{} tets", mesh.tets.len());
 }
 
+/// A round with R < t and a full sag of at most t/8 gets the wall size, not the size R.
+#[test]
+fn small_rounds_get_the_wall_size() {
+    let (size, radius, segments) = (20.0, 0.2, 6);
+    let corners = [
+        (size - radius, radius),
+        (size - radius, size - radius),
+        (radius, size - radius),
+        (radius, radius),
+    ];
+    let ring: Vec<[f64; 2]> = (0..4)
+        .flat_map(|corner| {
+            let (x, y) = corners[corner];
+            (0..=segments).map(move |k| {
+                let angle = (corner as f64 - 1.0 + k as f64 / segments as f64)
+                    * std::f64::consts::FRAC_PI_2;
+                [x + radius * angle.cos(), y + radius * angle.sin()]
+            })
+        })
+        .collect();
+    let mesh = check_with(extrude(&ring, 5.0), None, CURVED, &Params::default(), 1.2);
+    assert!(mesh.tets.len() < 8_000, "{} tets", mesh.tets.len());
+}
+
 #[test]
 fn large_flat_thin_wall() {
     check(block([60.0, 60.0, 4.0]), None, FLAT);
