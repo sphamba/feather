@@ -131,7 +131,8 @@ pub fn swept_surface(
     } else {
         default_size(&geometry.mesh.vertices)
     };
-    let Some(pair) = swept_pair(geometry, bvh, h_global) else {
+    // With walls, the infill between them must be thin.
+    let Some(pair) = swept_pair(geometry, bvh, h_global + 4.0 * thickness) else {
         return Ok(None);
     };
     if thickness > 0.0 && rim_folds(geometry, bvh, pair.source, thickness) {
@@ -454,8 +455,8 @@ fn split_column(
 /// The volume mesh of a swept part: columns of cells through the thickness, from the triangles of
 /// A to their projections on B. With walls (`thickness > 0` and an infill `solid`), the columns
 /// have a wall, an infill and a wall layer, and the side faces have wall prisms. Else they have 2
-/// layers of infill (`thickness == 0`) or of wall. Without walls and infill, a part where thin
-/// areas join thick areas gets the joint mesh. `None` if the part has no such column mesh.
+/// layers of infill (`thickness == 0`) or of wall. A part where thin areas join thick areas gets
+/// the joint mesh. `None` if the part has no such column mesh.
 pub fn swept_mesh(
     geometry: &Geometry,
     solid: Option<&Geometry>,
@@ -464,13 +465,45 @@ pub fn swept_mesh(
 ) -> Result<Option<LayerMesh>, FeatureError> {
     let bvh = Bvh::new(&geometry.mesh);
     let Some(surface) = swept_surface(geometry, &bvh, params, thickness)? else {
-        if solid.is_some() && thickness > 0.0 {
-            return Ok(None);
-        }
-        return super::joint::joint_mesh(geometry, params, thickness);
+        return super::joint::joint_mesh(geometry, solid, params, thickness);
+    };
+    let Some(solid) = area_solid(&surface, solid, thickness) else {
+        return Ok(None);
     };
     let columns = columns(geometry, &bvh, surface, solid, thickness, &|_, _| None)?;
     finish(geometry, &bvh, columns).map(Some)
+}
+
+/// The infill solid of the columns of `surface`: the `solid` if it is between A and B at each
+/// inner node of A, no solid (only wall layers) if it is between them at no inner node, and `None`
+/// if it is between them at some only.
+pub(super) fn area_solid<'a>(
+    surface: &SweptSurface,
+    solid: Option<&'a Geometry>,
+    thickness: f64,
+) -> Option<Option<&'a Geometry>> {
+    let Some(solid) = solid.filter(|_| thickness > 0.0) else {
+        return Some(None);
+    };
+    let count = surface.source_count();
+    let mut rim = vec![false; count];
+    for &([a, b], _) in &surface.sides {
+        rim[a as usize] = true;
+        rim[b as usize] = true;
+    }
+    let bvh = Bvh::new(&solid.mesh);
+    let inside: HashSet<bool> = (0..count)
+        .filter(|&node| !rim[node])
+        .map(|node| {
+            let [p, q] = [node, node + count].map(|node| surface.nodes[node]);
+            bvh.winding_number(&solid.mesh, [0, 1, 2].map(|k| 0.5 * (p[k] + q[k]))) > 0.5
+        })
+        .collect();
+    match (inside.contains(&true), inside.contains(&false)) {
+        (true, false) => Some(Some(solid)),
+        (false, true) => Some(None),
+        _ => None,
+    }
 }
 
 /// The triangles of A on the indices of its nodes, and the node of each column at each level.

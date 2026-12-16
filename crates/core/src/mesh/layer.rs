@@ -219,12 +219,13 @@ fn surface_directions(surface: &SurfaceMesh, neighbours: &[Vec<u32>]) -> Vec<Poi
 type Solid<'a> = (&'a Geometry, &'a Bvh);
 
 /// Cuts the core tets at the infill surface. The core is first refined where the surface passes
-/// between its nodes, down to edges of one line width t/3. Each cut point is on the surface and is
-/// shared by all tets on its edge, so the mesh stays conforming. A tet that the surface still cuts
-/// between its nodes takes the side of its centroid. The nodes before `layer_nodes` stay out of
-/// the infill, so the faces of the layer cells stay whole. Returns the tets and which are in the
-/// infill.
-fn cut_at_infill(
+/// between its nodes, down to edges of one line width t/3. With no layer, the core is also refined
+/// where the cut would cut off the edges and corners of the infill. Each cut point is on the
+/// surface and is shared by all tets on its edge, so the mesh stays conforming. A tet that the
+/// surface still cuts between its nodes takes the side of its centroid. The nodes before
+/// `layer_nodes` stay out of the infill, so the faces of the layer cells stay whole. Returns the
+/// tets and which are in the infill.
+pub(super) fn cut_at_infill(
     tets: Vec<[u32; 4]>,
     nodes: &mut Vec<Point>,
     locks: &mut Vec<Lock>,
@@ -285,7 +286,16 @@ fn cut_at_infill(
     };
     let mut crossings = HashMap::new();
     let line = thickness / 3.0;
-    let tets = bisect_at_infill(tets, nodes, &mut level, &signed, thickness, line);
+    // With no layer, the core cut also makes the edges and corners of the infill.
+    let tets = bisect_at_infill(
+        tets,
+        nodes,
+        &mut level,
+        &signed,
+        thickness,
+        line,
+        layer_nodes == 0,
+    );
     // A cut near a node makes a sliver, so that node goes on the surface.
     let mut snap = vec![false; nodes.len()];
     for tet in &tets {
@@ -487,6 +497,7 @@ fn bisect_at_infill(
     signed: &SignedDistance,
     thickness: f64,
     line: f64,
+    corners: bool,
 ) -> Vec<[u32; 4]> {
     let mut faces = HashMap::new();
     for tet in &tets {
@@ -528,6 +539,7 @@ fn bisect_at_infill(
     }
     let mut generation = vec![0_u8; nodes.len()];
     let mut checked = HashMap::new();
+    let mut cut_off = HashMap::new();
     let edge_length = |nodes: &[Point], (a, b): (u32, u32)| {
         let d = sub(nodes[a as usize], nodes[b as usize]);
         dot(d, d).sqrt()
@@ -555,12 +567,43 @@ fn bisect_at_infill(
             known.push((point, exact));
             exact.abs() > 1e-2 * thickness && exact * (la + t * (lb - la)) < 0.0
         };
+        let longest_edge = |tet: [u32; 4]| {
+            TET_EDGES
+                .map(|[i, j]| (tet[i].min(tet[j]), tet[i].max(tet[j])))
+                .into_iter()
+                .max_by(|&x, &y| edge_length(nodes, x).total_cmp(&edge_length(nodes, y)))
+                .expect("a tet has edges")
+        };
+        // The cut plane of a tet that crosses the surface cuts off the edges and corners of the
+        // infill. With `corners`, such a tet splits at its longest edge when its centroid or a
+        // face centroid is far on the other side of that plane.
+        let cuts_off = |tet: [u32; 4]| {
+            let levels = tet.map(|node| level[node as usize]);
+            if !corners || !levels.iter().any(|&l| l < 0.0) || !levels.iter().any(|&l| l > 0.0) {
+                return false;
+            }
+            let corners = tet.map(|node| nodes[node as usize]);
+            let known: Vec<_> = corners.into_iter().zip(levels).collect();
+            (0..5).any(|skip| {
+                let used: Vec<usize> = (0..4).filter(|&k| k != skip).collect();
+                let n = used.len() as f64;
+                let point =
+                    [0, 1, 2].map(|axis| used.iter().map(|&k| corners[k][axis]).sum::<f64>() / n);
+                let linear = used.iter().map(|&k| levels[k]).sum::<f64>() / n;
+                let exact = signed(point, &known);
+                exact.abs() > 0.1 * thickness && exact * linear <= 0.0
+            })
+        };
         // The distance changes at most as fast as the position, so such an edge stays on its side.
-        if la * lb < 0.0
+        if (la * lb < 0.0
             || la.abs() + lb.abs() >= f64::from_bits(length)
             || !*checked
                 .entry((a, b))
-                .or_insert_with(|| [0.25, 0.5, 0.75].into_iter().any(wrong_side))
+                .or_insert_with(|| [0.25, 0.5, 0.75].into_iter().any(wrong_side)))
+            && !around(&(a, b), &alive).into_iter().any(|t| {
+                longest_edge(tets[t]) == (a, b)
+                    && *cut_off.entry(t).or_insert_with(|| cuts_off(tets[t]))
+            })
         {
             continue;
         }

@@ -6,10 +6,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::delaunay_mesher;
 use super::features::{FeatureError, FeatureNode, FeatureSegment};
 use super::imprint::with_vertices;
-use super::layer::LayerMesh;
+use super::layer::{LayerMesh, cut_at_infill};
 use super::surface::SurfaceMesh;
 use super::sweep::{
-    Columns, area_surface, closest_on_segment, columns, distance2, finish, free_size, remesh,
+    Columns, area_solid, area_surface, closest_on_segment, columns, distance2, finish, free_size,
+    remesh,
 };
 use super::thin::{ThinPair, cut_edges, cut_thin_areas, thin_pairs};
 use super::{Lock, Params, Point, boundary_triangles, default_size, volume};
@@ -251,9 +252,11 @@ impl Lookup {
 }
 
 /// The column mesh of a part with thin areas that end at straight concave edges, without walls
-/// (`thickness == 0`) or all wall. `None` if the part has no such area.
+/// (`thickness == 0`), all wall, or with walls and an infill `solid`. With the solid, the rest is
+/// cut at the infill surface. `None` if the part has no such area.
 pub fn joint_mesh(
     geometry: &Geometry,
+    solid: Option<&Geometry>,
     params: &Params,
     thickness: f64,
 ) -> Result<Option<LayerMesh>, FeatureError> {
@@ -262,12 +265,14 @@ pub fn joint_mesh(
     } else {
         default_size(&geometry.mesh.vertices)
     };
-    let Some(cut) = cut_thin_areas(geometry, &Bvh::new(&geometry.mesh), h_global) else {
+    // With walls, the infill between them must be thin.
+    let limit = h_global + 4.0 * thickness;
+    let Some(cut) = cut_thin_areas(geometry, &Bvh::new(&geometry.mesh), limit) else {
         return Ok(None);
     };
     let geometry = &cut.geometry;
     let bvh = Bvh::new(&geometry.mesh);
-    let areas = areas(geometry, &bvh, h_global);
+    let areas = areas(geometry, &bvh, limit);
     if areas.is_empty() {
         return Ok(None);
     }
@@ -333,7 +338,9 @@ pub fn joint_mesh(
         .collect();
     let first_joint = geometry.faces.len() as u32;
     let merge = |diagonal: &dyn Fn(Point, Point) -> Option<bool>| {
-        let Some(merged) = merge(geometry, &bvh, &outer, &areas, thickness, &lookup, diagonal)?
+        let Some(merged) = merge(
+            geometry, &bvh, &outer, &areas, solid, thickness, &lookup, diagonal,
+        )?
         else {
             return Ok(None);
         };
@@ -444,10 +451,36 @@ pub fn joint_mesh(
     if !split_columns(&mut merged, &parts) {
         return Ok(None);
     }
-    let wall = thickness > 0.0;
-    for tet in &core.tets {
-        merged.tets.push(tet.map(|node| map[node as usize]));
-        merged.raw_tets.push(wall);
+    let rest: Vec<[u32; 4]> = core
+        .tets
+        .iter()
+        .map(|tet| tet.map(|node| map[node as usize]))
+        .collect();
+    if let Some(solid) = solid.filter(|_| thickness > 0.0) {
+        // The joint nodes stay in place, so that the column cells on them keep their shape.
+        let joint_nodes: Vec<u32> = parts.iter().flatten().flatten().copied().collect();
+        let locks: Vec<Lock> = joint_nodes
+            .iter()
+            .map(|&node| std::mem::replace(&mut merged.locks[node as usize], Lock::Inner))
+            .collect();
+        let (tets, infill) = cut_at_infill(
+            rest,
+            &mut merged.nodes,
+            &mut merged.locks,
+            0,
+            (solid, &Bvh::new(&solid.mesh)),
+            thickness,
+        );
+        for (node, lock) in joint_nodes.into_iter().zip(locks) {
+            merged.locks[node as usize] = lock;
+        }
+        merged.tets.extend(tets);
+        merged
+            .raw_tets
+            .extend(infill.into_iter().map(|infill| !infill));
+    } else {
+        merged.raw_tets.extend(rest.iter().map(|_| thickness > 0.0));
+        merged.tets.extend(rest);
     }
     for (triangle, face) in faces {
         merged.faces.push(triangle);
@@ -797,6 +830,7 @@ fn merge(
     bvh: &Bvh,
     outer: &SurfaceMesh,
     areas: &[Area],
+    solid: Option<&Geometry>,
     thickness: f64,
     lookup: &Lookup,
     diagonal: &dyn Fn(Point, Point) -> Option<bool>,
@@ -821,6 +855,11 @@ fn merge(
         let Some((surface, original)) =
             area_surface(geometry, bvh, outer, area.pair, &area.cut_faces)
         else {
+            return Ok(None);
+        };
+        // Shortcut: an area with infill keeps the part out of the joint mesh. Upgrade: joints of
+        // columns with wall, infill and wall layers.
+        let Some(None) = area_solid(&surface, solid, thickness) else {
             return Ok(None);
         };
         let local = columns(geometry, bvh, surface, None, thickness, diagonal)?;

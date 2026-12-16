@@ -1346,6 +1346,29 @@ fn ribbed_plate_regions() {
     shell_regions("ribbed plate", ribbed_plate, 2.0, |p| p[2], FLAT, true);
 }
 
+/// A 10 mm block, 20 mm wide, with a fin 2 mm thick and 30 mm long at its bottom.
+fn finned_block() -> Mesh {
+    cells(
+        [&[0.0, 10.0, 40.0], &[0.0, 20.0], &[0.0, 2.0, 10.0]],
+        |[i, _, k]| i == 0 || k == 0,
+    )
+}
+
+/// With walls thicker than half the fin, the fin has no infill. Its columns have 2 wall layers,
+/// and the rest is cut at the infill surface of the block.
+#[test]
+fn finned_block_regions() {
+    let t = 1.0;
+    let geometry = Geometry::from_mesh(finned_block());
+    let solid = infill(&geometry, t, W).unwrap().geometry.unwrap();
+    let start = std::time::Instant::now();
+    let mesh = swept_mesh(&geometry, Some(&solid), &Params::default(), t)
+        .unwrap()
+        .expect("columns in the fin");
+    check_layer_mesh(&geometry, Some(&solid), &mesh, FLAT, t, start.elapsed());
+    assert!(!mesh.prisms.is_empty() && mesh.raw_prisms.iter().all(|&raw| raw));
+}
+
 #[test]
 fn thin_pairs_of_shells_and_assets() {
     let pairs = |mesh: Mesh| {
