@@ -184,7 +184,13 @@ fn swept_mesh(
         return None;
     }
     let mut fe = MixedMesh::from_layer(
-        mesh::sweep::swept_mesh(geometry, solid, params, wall_thickness).ok()??,
+        mesh::sweep::swept_mesh(
+            geometry,
+            solid,
+            params,
+            solid.map_or(0.0, |_| wall_thickness),
+        )
+        .ok()??,
     );
     if solid.is_none() {
         let raw = fraction >= 1.0;

@@ -75,8 +75,44 @@ fn distance2(a: Point, b: Point) -> f64 {
     dot(d, d)
 }
 
-/// The surface of a swept part, or `None` if the part is not a swept part or a node of A has no
-/// projection on B. On the pair faces, the local thickness does not limit the size.
+fn facet_normal(geometry: &Geometry, triangle: u32) -> Point {
+    let [a, b, c] =
+        geometry.mesh.triangles[triangle as usize].map(|v| geometry.mesh.vertices[v as usize]);
+    cross(sub(b, a), sub(c, a))
+}
+
+/// True if the inner offset by `t` of a boundary edge of A folds back, as on a convex side round
+/// with a radius less than `t`.
+fn rim_folds(geometry: &Geometry, bvh: &Bvh, source: u32, t: f64) -> bool {
+    let rims = geometry
+        .edges
+        .iter()
+        .filter(|edge| edge.faces.contains(&source));
+    rims.into_iter().any(|edge| {
+        let Some(&side) = edge.faces.iter().find(|&&face| face != source) else {
+            return false;
+        };
+        let offsets: Vec<(Point, Point)> = edge
+            .points
+            .windows(2)
+            .map(|w| {
+                let [a, b] = [w[0], w[1]].map(|v| geometry.mesh.vertices[v as usize]);
+                let m = [0, 1, 2].map(|k| 0.5 * (a[k] + b[k]));
+                let n = project_face(geometry, bvh, side, m).map_or([0.0; 3], |(_, triangle)| {
+                    unit(facet_normal(geometry, triangle))
+                });
+                (m, [0, 1, 2].map(|k| m[k] - t * n[k]))
+            })
+            .collect();
+        offsets
+            .windows(2)
+            .any(|w| dot(sub(w[1].1, w[0].1), sub(w[1].0, w[0].0)) <= 0.0)
+    })
+}
+
+/// The surface of a swept part, or `None` if the part is not a swept part, a node of A has no
+/// projection on B, or the inner offset by a wall `thickness` folds at a boundary edge of A. On
+/// the pair faces, the local thickness does not limit the size.
 pub fn swept_surface(
     geometry: &Geometry,
     bvh: &Bvh,
@@ -91,6 +127,9 @@ pub fn swept_surface(
     let Some(pair) = swept_pair(geometry, bvh, h_global) else {
         return Ok(None);
     };
+    if thickness > 0.0 && rim_folds(geometry, bvh, pair.source, thickness) {
+        return Ok(None);
+    }
     let size = SizeField::with_free_faces(
         geometry,
         bvh,
@@ -148,9 +187,7 @@ pub fn swept_surface(
         .iter()
         .map(|&p| {
             let (_, t) = project_face(geometry, bvh, pair.source, p).expect("A has facets");
-            let [a, b, c] =
-                geometry.mesh.triangles[t as usize].map(|v| geometry.mesh.vertices[v as usize]);
-            cross(sub(b, a), sub(c, a))
+            facet_normal(geometry, t)
         })
         .collect();
 

@@ -1308,4 +1308,16 @@ fn swept_surface_of_shells() {
                 .is_none()
         );
     }
+    // A plate with a corner round of radius 0.2: the inner offset of a 0.4 wall folds there.
+    let mut rounded = vec![[0.0, 0.0], [20.0, 0.0], [20.0, 20.0]];
+    rounded.extend((0..=8).map(|i| {
+        let a = std::f64::consts::FRAC_PI_2 * (1.0 + i as f64 / 8.0);
+        [0.2 + 0.2 * a.cos(), 19.8 + 0.2 * a.sin()]
+    }));
+    let geometry = Geometry::from_mesh(extrude(&rounded, 2.0));
+    let bvh = Bvh::new(&geometry.mesh);
+    for (t, swept) in [(0.1, true), (0.4, false)] {
+        let surface = swept_surface(&geometry, &bvh, &Params::default(), t).unwrap();
+        assert_eq!(surface.is_some(), swept, "rounded plate, wall {t}");
+    }
 }
