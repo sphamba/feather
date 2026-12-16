@@ -318,13 +318,13 @@ const computeSummary = computed(() =>
           role="switch"
           @click="toggleSolveMode($event, 'largeRotation', !p.largeRotation)"
         />
-        Large rotations
+        Large rotations<InfoTip clock />
       </label>
       <p v-if="p.largeStrain" class="help">Large strain includes large rotations.</p>
       <p v-else-if="p.arcLength" class="help">The snap-through path includes large rotations.</p>
       <p v-else class="help">
         Useful for compliant mechanisms and thin flexures that bend a lot. The strain must stay
-        small. The solve takes about 10 times longer.
+        small.
       </p>
     </div>
     <div class="field">
@@ -335,7 +335,7 @@ const computeSummary = computed(() =>
           role="switch"
           @click="toggleSolveMode($event, 'arcLength', !p.arcLength)"
         />
-        Follow snap-through (arc-length)
+        Follow snap-through (arc-length)<InfoTip clock />
       </label>
       <p class="help">
         Useful for arches, domes and snap-fit features that snap through. The load can go down and
@@ -350,12 +350,9 @@ const computeSummary = computed(() =>
           role="switch"
           @click="toggleSolveMode($event, 'largeStrain', !p.largeStrain)"
         />
-        Large strain
+        Large strain<InfoTip clock />
       </label>
-      <p class="help">
-        Useful for rubber-like materials that stretch more than 3 %. The solve takes about 10 times
-        longer.
-      </p>
+      <p class="help">Useful for rubber-like materials that stretch more than 3 %.</p>
     </div>
     <div class="field">
       <label class="toggle">
@@ -365,12 +362,9 @@ const computeSummary = computed(() =>
           role="switch"
           @click="toggleSolveMode($event, 'plasticity', !p.plasticity)"
         />
-        Plasticity
+        Plasticity<InfoTip clock />
       </label>
-      <p class="help">
-        Useful for materials that yield and keep a permanent strain. The solve takes about 10 times
-        longer.
-      </p>
+      <p class="help">Useful for materials that yield and keep a permanent strain.</p>
       <template v-if="p.plasticity">
         <label class="toggle">
           <input v-model="p.plasticUnload" type="checkbox" role="switch" />

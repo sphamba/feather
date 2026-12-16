@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef, watch } from 'vue'
 
-defineProps<{ text: string }>()
+defineProps<{ text?: string; clock?: boolean }>()
 
 const id = useId()
 const button = useTemplateRef<HTMLButtonElement>('button')
@@ -63,7 +63,7 @@ onBeforeUnmount(() => listeners?.abort())
     ref="button"
     type="button"
     class="info-tip"
-    aria-label="More information"
+    :aria-label="clock ? 'Slow solve' : 'More information'"
     :aria-describedby="id"
     @pointerenter="$event.pointerType === 'mouse' && (hover = true)"
     @pointerleave="$event.pointerType === 'mouse' && (hover = false)"
@@ -71,7 +71,21 @@ onBeforeUnmount(() => listeners?.abort())
     @blur="close"
     @click.stop.prevent="toggle"
   >
-    ?
+    <svg
+      v-if="clock"
+      viewBox="0 0 24 24"
+      width="12"
+      height="12"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2.5"
+      stroke-linecap="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+    <template v-else> ? </template>
   </button>
   <Teleport to="body">
     <span
@@ -82,7 +96,7 @@ onBeforeUnmount(() => listeners?.abort())
       class="info-tip-text"
       :style="{ left: `${position.left}px`, top: `${position.top}px` }"
     >
-      {{ text }}
+      {{ clock ? 'The solve takes about 10 times longer.' : text }}
     </span>
   </Teleport>
 </template>

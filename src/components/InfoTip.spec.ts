@@ -67,3 +67,15 @@ it('stays after a tap and hides after a tap elsewhere', async () => {
   await nextTick()
   expect(shown()).toBe(false)
 })
+
+it('shows the slow-solve text with a clock', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(InfoTip, { clock: true }) })
+  apps.push(app)
+  app.mount(host)
+  const button = host.querySelector<HTMLButtonElement>('.info-tip')!
+  expect(button.querySelector('svg')).not.toBeNull()
+  expect(
+    document.getElementById(button.getAttribute('aria-describedby')!)!.textContent!.trim(),
+  ).toBe('The solve takes about 10 times longer.')
+})

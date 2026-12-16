@@ -13,6 +13,7 @@ import {
   type Support,
   type SupportKind,
 } from '@/stores/project'
+import InfoTip from './InfoTip.vue'
 import KindIcon from './KindIcon.vue'
 import SegmentedControl from './SegmentedControl.vue'
 
@@ -309,23 +310,24 @@ onUnmounted(() => {
     </div>
 
     <div v-else-if="p.pick.choice === 'support'" class="group cards" role="group" aria-label="Kind">
-      <button
-        v-for="[kind, label] in supportKinds"
-        :key="kind"
-        type="button"
-        class="card"
-        :class="kind === 'fixed' ? 'fixed' : 'resting'"
-        :aria-pressed="support?.kind === kind"
-        :disabled="!supportFits(kind)"
-        :title="supportFits(kind) ? undefined : RESTING_REASON"
-        @click="chooseSupport(kind)"
-      >
-        <KindIcon :kind="kind" />
-        <span>
-          <b>{{ label }}</b>
-          <small>{{ supportLines[kind] }}</small>
-        </span>
-      </button>
+      <div v-for="[kind, label] in supportKinds" :key="kind" class="slot">
+        <button
+          type="button"
+          class="card"
+          :class="kind === 'fixed' ? 'fixed' : 'resting'"
+          :aria-pressed="support?.kind === kind"
+          :disabled="!supportFits(kind)"
+          :title="supportFits(kind) ? undefined : RESTING_REASON"
+          @click="chooseSupport(kind)"
+        >
+          <KindIcon :kind="kind" />
+          <span>
+            <b>{{ label }}</b>
+            <small>{{ supportLines[kind] }}</small>
+          </span>
+        </button>
+        <InfoTip v-if="kind === 'lift' || kind === 'contact'" clock />
+      </div>
       <small v-if="!supportFits('rests')" class="reason">{{ RESTING_REASON }}</small>
     </div>
 
@@ -615,6 +617,15 @@ svg {
 .group {
   display: grid;
   gap: 6px;
+}
+.slot {
+  display: grid;
+  position: relative;
+}
+.slot :deep(.info-tip) {
+  position: absolute;
+  top: 8px;
+  right: 10px;
 }
 .card {
   display: flex;
