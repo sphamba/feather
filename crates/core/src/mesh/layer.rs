@@ -406,12 +406,10 @@ pub(super) fn cut_at_infill(
         if inner.is_empty() || outer.is_empty() {
             let on_part = tet
                 .iter()
-                .filter(|&&node| {
-                    (node as usize) < layer_nodes / 2
-                        || matches!(
-                            locks.get(node as usize),
-                            Some(Lock::Face(_) | Lock::Edge(_) | Lock::Corner(_))
-                        )
+                .filter(|&&node| match locks.get(node as usize) {
+                    Some(Lock::Face(_) | Lock::Edge(_) | Lock::Corner(_)) => true,
+                    Some(Lock::Inner) => false,
+                    _ => (node as usize) < layer_nodes / 2,
                 })
                 .count();
             let infill = on_part < 3
@@ -948,7 +946,7 @@ fn distinct_count(prism: &[u32; 6]) -> usize {
 }
 
 /// Counts the collapsed edges. A prism with merged inner nodes counts as two, so it becomes tets.
-fn collapsed_count(prism: &[u32; 6]) -> usize {
+pub(super) fn collapsed_count(prism: &[u32; 6]) -> usize {
     let collapsed = (0..3).filter(|&i| prism[i] == prism[i + 3]).count();
     let merged = (0..3).any(|i| prism[3 + i] == prism[3 + (i + 1) % 3]);
     if merged && collapsed < 2 {
@@ -1932,7 +1930,7 @@ pub fn layered_mesh(
     let build = |surface: SurfaceMesh, warnings, progress: &mut dyn FnMut(&str, u32), fallback| {
         let mut seen = BTreeSet::from([surface.triangles.clone()]);
         crate::par::phase("layer", || {
-            build_layer_retry(
+            match build_layer_retry(
                 surface,
                 shape,
                 shape_bvh,
@@ -1946,7 +1944,13 @@ pub fn layered_mesh(
                 &mut seen,
                 &mut BTreeMap::new(),
                 fallback,
-            )
+                u32::MAX,
+            )? {
+                Built::Layer(layer) => quadratic_layer(layer, shape, shape_bvh),
+                Built::Collapse(warnings) => full_collapse(
+                    shape, shape_bvh, solid, params, thickness, progress, warnings,
+                ),
+            }
         })
     };
     let mut mesh = match build(outer, separated.warnings, progress, separation.inserted > 0) {
@@ -2539,8 +2543,30 @@ fn split_outer_edge(
 
 const PROGRESS_WINDOW: usize = 12;
 
+/// The linear cells of a layer. The prisms have their outer face on the surface, with the ids
+/// `face_ids`. The prisms with collapsed nodes give the pyramids and some of the tets.
+pub(super) struct LinearLayer {
+    pub nodes: Vec<Point>,
+    pub locks: Vec<Lock>,
+    pub tets: Vec<[u32; 4]>,
+    /// Wall tets. The other tets are infill.
+    pub raw_tets: Vec<bool>,
+    pub prisms: Vec<[u32; 6]>,
+    pub face_ids: Vec<u32>,
+    pub pyramids: Vec<[u32; 5]>,
+    pub warnings: Vec<String>,
+}
+
+/// A layer, or the warnings of a part where the layer collapses fully.
+pub(super) enum Built {
+    Layer(LinearLayer),
+    Collapse(Vec<String>),
+}
+
+/// The surface faces with ids from `open` on are open faces: they get no wall, and the core is
+/// open to the infill at them. `u32::MAX` if the surface has no open faces.
 #[allow(clippy::too_many_arguments)]
-fn build_layer_retry(
+pub(super) fn build_layer_retry(
     surface: SurfaceMesh,
     geometry: &Geometry,
     bvh: &Bvh,
@@ -2554,7 +2580,8 @@ fn build_layer_retry(
     seen: &mut BTreeSet<Vec<[u32; 3]>>,
     split_counts: &mut BTreeMap<[u64; 3], u32>,
     fallback: bool,
-) -> Result<LayerMesh, FeatureError> {
+    open: u32,
+) -> Result<Built, FeatureError> {
     let mut surface = surface;
     let mut warnings = warnings;
     let initial_surface = surface.clone();
@@ -2598,8 +2625,9 @@ fn build_layer_retry(
             &mut collapse_rings,
             &mut envelopes,
             &mut cores,
+            open,
         )? {
-            Ok(mesh) => return Ok(mesh),
+            Ok(built) => return Ok(built),
             Err(retry) => {
                 retries += 1;
                 if retry.missing_constraints < best {
@@ -2637,9 +2665,7 @@ fn build_layer_retry(
                         && (current_kind.is_none() || current_kind == Some(RepairKind::Collapse)));
                 if terminal && !evaluating && nearest_collapse {
                     if stalled_out && !fallback {
-                        return full_collapse(
-                            geometry, bvh, solid, params, thickness, progress, warnings,
-                        );
+                        return Ok(Built::Collapse(warnings));
                     }
                     return Err(retry.error);
                 }
@@ -2767,6 +2793,7 @@ struct LayerInput<'a> {
     params: &'a Params,
     thickness: f64,
     solid: Solid<'a>,
+    open: u32,
 }
 
 /// Offsets the surface inwards and collapses the nodes whose prisms leave the envelope.
@@ -2928,12 +2955,20 @@ fn recover_core(
     }
     let mut failure = RecoveryFailure::default();
     let result = crate::par::phase("volume mesh", || {
-        let recovered =
+        let mut recovered =
             delaunay_mesher::recover_surface(frozen, input.geometry, input.bvh, &params);
         if recovered.locks.contains(&Lock::Inner)
             && recovered.missing_edges + recovered.missing_faces > 0
         {
             failure = recovery_failure(&recovered);
+        }
+        // Only the recovery splits the open faces, so that the cells behind them split less.
+        for (triangle, &id) in recovered.boundary.iter().zip(&recovered.face_ids) {
+            if id != u32::MAX && id >= input.open {
+                for &node in triangle {
+                    recovered.locks[node as usize] = Lock::Inner;
+                }
+            }
         }
         delaunay_mesher::core_recovered(recovered, input.geometry, input.bvh, input.h, &params)
     });
@@ -3858,7 +3893,8 @@ fn build_layer_attempt(
     collapse_rings: &mut usize,
     envelopes: &mut EnvelopeMemo,
     cores: &mut CoreMemo,
-) -> Result<Result<LayerMesh, LayerRetry>, FeatureError> {
+    open: u32,
+) -> Result<Result<Built, LayerRetry>, FeatureError> {
     assert!(
         thickness > 0.0,
         "the layer step requires a positive thickness"
@@ -3870,21 +3906,28 @@ fn build_layer_attempt(
         params,
         thickness,
         solid,
+        open,
     };
     let outer_count = surface.nodes.len();
+    // The nodes with only open faces around them get no wall.
+    let mut closed = vec![false; outer_count];
+    for (triangle, &id) in surface.triangles.iter().zip(&surface.face_ids) {
+        if id < open {
+            for &node in triangle {
+                closed[node as usize] = true;
+            }
+        }
+    }
+    let open_nodes: Vec<usize> = (0..outer_count).filter(|&node| !closed[node]).collect();
+    collapsed.extend(
+        open_nodes
+            .iter()
+            .map(|&node| surface.nodes[node].map(f64::to_bits)),
+    );
     let (mut nodes, mut locks, mut linear_prisms, heights) =
         inflate_envelope(input, &mut surface, collapsed, envelopes, progress);
     if heights.iter().all(|&height| height == 0.0) {
-        return full_collapse(
-            geometry,
-            bvh,
-            solid,
-            params,
-            thickness,
-            progress,
-            std::mem::take(warnings),
-        )
-        .map(Ok);
+        return Ok(Ok(Built::Collapse(std::mem::take(warnings))));
     }
     let mut output_face_ids = surface.face_ids.clone();
     let mut split = par_map(linear_prisms.len(), 256, |index| {
@@ -3951,6 +3994,10 @@ fn build_layer_attempt(
             "the layered mesh has a non-positive linear prism"
         );
     }
+    // A core tet on an open face is not on the part surface.
+    for &node in &open_nodes {
+        locks[node] = Lock::Inner;
+    }
     let (linear_tets, core_infill) = cut_at_infill(
         linear_tets,
         &mut nodes,
@@ -3968,6 +4015,34 @@ fn build_layer_attempt(
         .collect();
     let (linear_tets, raw_tets) =
         classify_tets(linear_tets, &core_infill, &linear_prisms, &split, &nodes)?;
+    Ok(Ok(Built::Layer(LinearLayer {
+        nodes,
+        locks,
+        tets: linear_tets,
+        raw_tets,
+        prisms: linear_prisms,
+        face_ids: output_face_ids,
+        pyramids: linear_pyramids,
+        warnings: std::mem::take(warnings),
+    })))
+}
+
+/// The quadratic layered mesh of the linear `layer` on `geometry`.
+fn quadratic_layer(
+    layer: LinearLayer,
+    geometry: &Geometry,
+    bvh: &Bvh,
+) -> Result<LayerMesh, FeatureError> {
+    let LinearLayer {
+        mut nodes,
+        mut locks,
+        tets: linear_tets,
+        raw_tets,
+        prisms: linear_prisms,
+        face_ids: output_face_ids,
+        pyramids: linear_pyramids,
+        mut warnings,
+    } = layer;
     let cells = QuadraticCells::new(
         &linear_tets,
         &linear_prisms,
@@ -3980,8 +4055,7 @@ fn build_layer_attempt(
         &mut locks,
         geometry,
     );
-    let (rejected, straight) =
-        curve_mid_edge_nodes(input.geometry, input.bvh, &cells, &mut nodes, &locks, &[]);
+    let (rejected, straight) = curve_mid_edge_nodes(geometry, bvh, &cells, &mut nodes, &locks, &[]);
     straighten_invalid_tets(&cells, &mut nodes, &straight)?;
     if rejected * 100 > cells.edge_nodes.len() {
         warnings.push(format!(
@@ -3991,14 +4065,14 @@ fn build_layer_attempt(
         ));
     }
     let (wall_volume, core_volume) = layer_volumes(&cells, &nodes, &raw_tets, &[], &[]);
-    Ok(Ok(LayerMesh {
+    Ok(LayerMesh {
         raw_tets,
         face_ids: output_face_ids,
         wall_volume,
         core_volume,
-        warnings: std::mem::take(warnings),
+        warnings,
         ..compact_layer_mesh(cells, &linear_prisms, &[], &nodes, &locks)
-    }))
+    })
 }
 
 #[cfg(test)]

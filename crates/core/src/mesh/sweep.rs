@@ -549,12 +549,14 @@ pub(super) fn area_solid<'a>(
 }
 
 /// The triangles of A on the indices of its nodes, and the node of each column at each level.
+#[derive(Clone)]
 pub(super) struct Area {
     pub triangles: Vec<[u32; 3]>,
     pub levels: Vec<Vec<u32>>,
 }
 
 /// Linear cells with their boundary faces, before the mid-edge nodes.
+#[derive(Clone)]
 pub(super) struct Columns {
     pub nodes: Vec<Point>,
     pub locks: Vec<Lock>,

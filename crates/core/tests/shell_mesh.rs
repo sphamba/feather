@@ -404,7 +404,7 @@ fn check_layer_mesh(
     curved: bool,
     thickness: f64,
     elapsed: std::time::Duration,
-) {
+) -> f64 {
     // Linear cells as (corners, faces, infill).
     let mut cells: Vec<(Vec<u32>, Vec<Vec<u32>>, bool)> = Vec::new();
     let faces_of = |corners: &[u32], local: &[&[usize]]| -> Vec<Vec<u32>> {
@@ -650,6 +650,7 @@ fn check_layer_mesh(
         off_max / thickness,
         mesh.warnings
     );
+    min_det
 }
 
 const FLAT: bool = false;
@@ -1343,7 +1344,7 @@ fn finned_block() -> Mesh {
 }
 
 /// With walls thicker than half the fin, the fin has no infill. Its columns have 2 wall layers,
-/// and the rest is cut at the infill surface of the block.
+/// and the block gets the wall prism layer.
 #[test]
 fn finned_block_regions() {
     let t = 1.0;
@@ -1353,8 +1354,17 @@ fn finned_block_regions() {
     let mesh = swept_mesh(&geometry, Some(&solid), &Params::default(), t)
         .unwrap()
         .expect("columns in the fin");
-    check_layer_mesh(&geometry, Some(&solid), &mesh, FLAT, t, start.elapsed());
+    let min_det = check_layer_mesh(&geometry, Some(&solid), &mesh, FLAT, t, start.elapsed());
     assert!(!mesh.prisms.is_empty() && mesh.raw_prisms.iter().all(|&raw| raw));
+    let in_block = |cell: &[u32]| {
+        cell.iter()
+            .all(|&v| mesh.nodes[v as usize][0] < 10.0 - 1e-9)
+    };
+    assert!(
+        mesh.prisms.iter().any(|prism| in_block(prism)),
+        "the block has no wall prisms"
+    );
+    assert!(min_det > 1e-2, "detJ {min_det}");
 }
 
 #[test]

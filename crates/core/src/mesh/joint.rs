@@ -1,12 +1,12 @@
 //! The column mesh of a part where thin areas join thick areas: columns in the thin areas and tets
 //! in the rest, with the column sides at the cuts as a fixed inner boundary of the rest.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::delaunay_mesher;
 use super::features::{FeatureError, FeatureNode, FeatureSegment};
 use super::imprint::with_vertices;
-use super::layer::{LayerMesh, cut_at_infill};
+use super::layer::{Built, LayerMesh, build_layer_retry, collapsed_count, cut_at_infill};
 use super::surface::SurfaceMesh;
 use super::sweep::{
     Columns, area_solid, area_surface, closest_on_segment, columns, distance2, finish, free_size,
@@ -391,6 +391,103 @@ pub fn joint_mesh(
     for face in &mut rest.face_ids {
         *face = joints.new_face[face];
     }
+    let cut_segments = segments(geometry);
+    // The lock in the part of a rest node, merged by its position.
+    let map_node = |merged: &mut Columns, p: Point, lock: Lock| {
+        position
+            .get(&p.map(f64::to_bits))
+            .copied()
+            .unwrap_or_else(|| {
+                let lock = match lock {
+                    Lock::Face(face) if joints.old_face[face as usize] < first_joint => {
+                        Lock::Face(joints.old_face[face as usize])
+                    }
+                    Lock::Edge(_) | Lock::Corner(_) | Lock::Inner => {
+                        classify(geometry, &bvh, &cut_segments, p, tolerance)
+                    }
+                    _ => Lock::Free,
+                };
+                merged.nodes.push(p);
+                merged.locks.push(lock);
+                merged.nodes.len() as u32 - 1
+            })
+    };
+    // The faces of the rest on the part, the columns and the rest cells as a mesh.
+    let complete = |mut merged: Columns, faces: Vec<([u32; 3], u32)>| {
+        for (triangle, face) in faces {
+            merged.faces.push(triangle);
+            merged.face_ids.push(face);
+        }
+        let mut mesh = finish(geometry, &bvh, merged)?;
+        let faces = mesh
+            .faces
+            .iter()
+            .map(|face| [face[0], face[1], face[2]])
+            .chain(mesh.quads.iter().map(|quad| [quad[0], quad[1], quad[2]]))
+            .collect();
+        cut.restore(&mesh.nodes, || faces, &mut mesh.locks, &mut mesh.face_ids);
+        Ok::<_, FeatureError>(mesh)
+    };
+
+    // With walls and infill, the rest gets the wall layer of the layered mesh. The joints are open
+    // faces of the layer, so the infill of the columns goes on in the core.
+    if let Some(solid) = solid.filter(|_| thickness > 0.0) {
+        let solid_bvh = Bvh::new(&solid.mesh);
+        let built = build_layer_retry(
+            rest.clone(),
+            &joints.geometry,
+            &joints.bvh,
+            (solid, &solid_bvh),
+            &|p| size.at(p),
+            params,
+            thickness,
+            Vec::new(),
+            &mut |_, _| {},
+            &mut BTreeSet::new(),
+            &mut BTreeSet::from([rest.triangles.clone()]),
+            &mut BTreeMap::new(),
+            false,
+            joints.new_face[&first_joint],
+        );
+        if let Ok(Built::Layer(layer)) = built {
+            let mut merged = merged.clone();
+            let map: Vec<u32> = layer
+                .nodes
+                .iter()
+                .zip(&layer.locks)
+                .map(|(&p, &lock)| map_node(&mut merged, p, lock))
+                .collect();
+            let mut parts = vec![Vec::new(); merged.joints.len()];
+            let mut faces = Vec::new();
+            for (prism, &face) in layer.prisms.iter().zip(&layer.face_ids) {
+                let triangle = [prism[0], prism[1], prism[2]].map(|n| map[n as usize]);
+                let old = joints.old_face[face as usize];
+                if old >= first_joint {
+                    parts[(old - first_joint) as usize].push(triangle);
+                } else {
+                    faces.push((triangle, old));
+                }
+                if collapsed_count(prism) == 0 {
+                    merged.prisms.push(prism.map(|n| map[n as usize]));
+                    merged.raw_prisms.push(true);
+                }
+            }
+            for pyramid in &layer.pyramids {
+                merged.pyramids.push(pyramid.map(|n| map[n as usize]));
+                merged.raw_pyramids.push(true);
+            }
+            merged
+                .tets
+                .extend(layer.tets.iter().map(|tet| tet.map(|n| map[n as usize])));
+            merged.raw_tets.extend(&layer.raw_tets);
+            if split_columns(&mut merged, &parts)
+                && let Ok(mesh) = complete(merged, faces)
+            {
+                return Ok(Some(mesh));
+            }
+        }
+    }
+
     // Only the boundary recovery splits the joints. Then they are frozen, so that the refinement
     // does not split them more.
     let mut recovered =
@@ -409,30 +506,11 @@ pub fn joint_mesh(
         |p| size.at(p),
         params,
     )?;
-    let cut_segments = segments(geometry);
     let map: Vec<u32> = core
         .nodes
         .iter()
         .zip(&core.locks)
-        .map(|(p, &lock)| {
-            position
-                .get(&p.map(f64::to_bits))
-                .copied()
-                .unwrap_or_else(|| {
-                    let lock = match lock {
-                        Lock::Face(face) if joints.old_face[face as usize] < first_joint => {
-                            Lock::Face(joints.old_face[face as usize])
-                        }
-                        Lock::Edge(_) | Lock::Corner(_) | Lock::Inner => {
-                            classify(geometry, &bvh, &cut_segments, *p, tolerance)
-                        }
-                        _ => Lock::Free,
-                    };
-                    merged.nodes.push(*p);
-                    merged.locks.push(lock);
-                    merged.nodes.len() as u32 - 1
-                })
-        })
+        .map(|(&p, &lock)| map_node(&mut merged, p, lock))
         .collect();
     let mut parts = vec![Vec::new(); merged.joints.len()];
     let mut faces = Vec::new();
@@ -482,19 +560,7 @@ pub fn joint_mesh(
         merged.raw_tets.extend(rest.iter().map(|_| thickness > 0.0));
         merged.tets.extend(rest);
     }
-    for (triangle, face) in faces {
-        merged.faces.push(triangle);
-        merged.face_ids.push(face);
-    }
-    let mut mesh = finish(geometry, &bvh, merged)?;
-    let faces = mesh
-        .faces
-        .iter()
-        .map(|face| [face[0], face[1], face[2]])
-        .chain(mesh.quads.iter().map(|quad| [quad[0], quad[1], quad[2]]))
-        .collect();
-    cut.restore(&mesh.nodes, || faces, &mut mesh.locks, &mut mesh.face_ids);
-    Ok(Some(mesh))
+    complete(merged, faces).map(Some)
 }
 
 /// The geometry of the rest: its faces of the part and one planar face for each joint triangle,
@@ -620,18 +686,17 @@ fn classify(
     p: Point,
     tolerance: f64,
 ) -> Lock {
-    if let Some(&(_, _, edge)) = segments
+    let (distance, _, triangle) = bvh.closest(&geometry.mesh, p);
+    if distance > tolerance {
+        return Lock::Free;
+    }
+    segments
         .iter()
         .find(|(a, b, _)| distance2(p, closest_on_segment(p, *a, *b)) <= tolerance * tolerance)
-    {
-        return Lock::Edge(edge);
-    }
-    let (distance, _, triangle) = bvh.closest(&geometry.mesh, p);
-    if distance <= tolerance {
-        Lock::Face(geometry.triangle_face[triangle as usize])
-    } else {
-        Lock::Free
-    }
+        .map_or(
+            Lock::Face(geometry.triangle_face[triangle as usize]),
+            |&(_, _, edge)| Lock::Edge(edge),
+        )
 }
 
 /// Splits each triangle edge with vertices of other open edges on it, so that the triangles close.
