@@ -978,3 +978,121 @@ fn wedge_asset() {
 fn stl_file() {
     asset(&std::fs::read(std::env::var("SHELL_MESH_STL").unwrap()).unwrap());
 }
+
+/// Top-face edge lengths (mean, max), prism heights (min, max) and node z levels of a plate mesh.
+fn plate_stats(nodes: &[P], cells: &[&[u32]], prisms: &[[u32; 15]], d: f64) -> String {
+    let (mut sum, mut count, mut longest) = (0.0, 0, 0.0f64);
+    for cell in cells {
+        for (i, &a) in cell.iter().enumerate() {
+            for &b in &cell[i + 1..] {
+                let [p, q] = [a, b].map(|v| nodes[v as usize]);
+                if a < b && (p[2] - d).abs() < 1e-9 && (q[2] - d).abs() < 1e-9 {
+                    let length = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
+                    (sum, count, longest) = (sum + length, count + 1, longest.max(length));
+                }
+            }
+        }
+    }
+    let heights: Vec<f64> = prisms
+        .iter()
+        .flat_map(|p| {
+            (0..3).map(|i| {
+                let [a, b] = [p[i], p[i + 3]].map(|v| nodes[v as usize]);
+                (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+            })
+        })
+        .collect();
+    let mut used: Vec<u32> = cells.iter().flat_map(|cell| cell.iter().copied()).collect();
+    used.sort_unstable();
+    used.dedup();
+    let inside = |p: P| {
+        p.iter()
+            .zip([20.0, 20.0, d])
+            .all(|(&x, size)| x > 1e-9 && x < size - 1e-9)
+    };
+    let interior = used.iter().filter(|&&v| inside(nodes[v as usize])).count();
+    format!(
+        "top edges mean {:.3} max {longest:.3}, prism height {:.3}..{:.3}, {interior} of {} nodes inside",
+        sum / count.max(1) as f64,
+        heights.iter().copied().fold(f64::INFINITY, f64::min),
+        heights.iter().copied().fold(0.0, f64::max),
+        used.len()
+    )
+}
+
+/// A 2 mm plate with all infill (no walls), wall-infill-wall, and all wall, at 20 % and 100 %
+/// infill. The mesh choice is the same as in the app: no walls or 100 % infill, or infill thinner
+/// than the line width, give the plain mesh of one region.
+#[test]
+fn thin_plate_regions() {
+    let d = 2.0;
+    let part = || block([20.0, 20.0, d]);
+    let part_volume = 20.0 * 20.0 * d;
+    println!(
+        "PLATE h {:.3}",
+        feather_core::mesh::default_size(&part().vertices)
+    );
+    for fraction in [0.2, 0.5, 1.0] {
+        for t in [0.0, 0.4, 0.6, 1.0] {
+            let geometry = Geometry::from_mesh(part());
+            let solid = (t > 0.0 && fraction < 1.0)
+                .then(|| infill(&geometry, t, W).unwrap().geometry)
+                .flatten();
+            let case = format!("infill {fraction} wall {t}");
+            let Some(solid) = solid else {
+                let plain =
+                    feather_core::mesh::mesh(&geometry, &Params::default(), None, &mut |_, _| {})
+                        .unwrap();
+                let meshed: f64 = plain
+                    .tets
+                    .iter()
+                    .map(|tet| volume(tet.map(|v| plain.nodes[v as usize])) / 6.0)
+                    .sum();
+                let error = (meshed - part_volume) / part_volume;
+                let region = if t > 0.0 || fraction >= 1.0 {
+                    "wall"
+                } else {
+                    "infill"
+                };
+                let cells: Vec<&[u32]> = plain.tets.iter().map(|tet| &tet[..]).collect();
+                println!(
+                    "PLATE {case}: plain, all {region}, {} tets, volume err {error:.2e}, {}",
+                    plain.tets.len(),
+                    plate_stats(&plain.nodes, &cells, &[], d)
+                );
+                assert!(error.abs() <= 1e-9, "{case}: volume error {error:.2e}");
+                continue;
+            };
+            let infill_volume = solid_volume(&solid.mesh);
+            let mesh = check_with(part(), None, FLAT, &Params::default(), t);
+            let wall_error = (mesh.wall_volume - part_volume + infill_volume) / part_volume;
+            let infill_error = (mesh.core_volume - infill_volume) / part_volume;
+            let infill_tets = mesh.raw_tets.iter().filter(|&&raw| !raw).count();
+            let cells: Vec<&[u32]> = mesh
+                .tets
+                .iter()
+                .map(|tet| &tet[..4])
+                .chain(mesh.prisms.iter().map(|prism| &prism[..6]))
+                .chain(mesh.pyramids.iter().map(|pyramid| &pyramid[..5]))
+                .collect();
+            println!(
+                "PLATE {case}: layered, infill {:.3} mm, tets wall {} infill {infill_tets}, prisms {}, pyramids {}, wall err {wall_error:.2e} ({:.2e} of wall), infill err {infill_error:.2e} ({:.2e} of infill), {}",
+                d - 2.0 * t,
+                mesh.tets.len() - infill_tets,
+                mesh.prisms.len(),
+                mesh.pyramids.len(),
+                wall_error * part_volume / (part_volume - infill_volume),
+                infill_error * part_volume / infill_volume,
+                plate_stats(&mesh.nodes, &cells, &mesh.prisms, d)
+            );
+            assert!(
+                wall_error.abs() <= INTERFACE,
+                "{case}: wall volume error {wall_error:.2e}"
+            );
+            assert!(
+                infill_error.abs() <= INTERFACE,
+                "{case}: infill volume error {infill_error:.2e}"
+            );
+        }
+    }
+}
