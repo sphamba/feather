@@ -761,7 +761,7 @@ function drop(e: DragEvent) {
             },
           ]"
           :style="{ left: `${label.x}px`, top: `${label.y}px` }"
-          :title="p.itemErrors.get(label.id)"
+          :data-tip="p.itemErrors.get(label.id)"
           @click="p.openItem(label.id)"
           @mouseenter="p.hoverId = label.id"
           @mouseleave="p.hoverId === label.id && (p.hoverId = null)"
@@ -777,7 +777,7 @@ function drop(e: DragEvent) {
           class="view-label force fixed"
           :class="{ behind: label.anchor.hidden }"
           :style="{ left: `${label.x}px`, top: `${label.y}px` }"
-          :title="label.title"
+          :data-tip="label.title"
         >
           {{ label.text }}
         </div>

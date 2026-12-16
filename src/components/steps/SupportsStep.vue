@@ -56,7 +56,7 @@ onUnmounted(() => (p.hoverId = null))
           hover: p.hoverId === s.id,
           error: p.itemErrors.has(s.id),
         }"
-        :title="p.itemErrors.get(s.id)"
+        :data-tip="p.itemErrors.get(s.id)"
         @mouseenter="p.hoverId = s.id"
         @mouseleave="leave(s.id)"
         @focusin="p.hoverId = s.id"
@@ -102,7 +102,7 @@ onUnmounted(() => (p.hoverId = null))
           hover: p.hoverId === l.id,
           error: p.itemErrors.has(l.id),
         }"
-        :title="p.itemErrors.get(l.id)"
+        :data-tip="p.itemErrors.get(l.id)"
         @mouseenter="p.hoverId = l.id"
         @mouseleave="leave(l.id)"
         @focusin="p.hoverId = l.id"
@@ -153,7 +153,7 @@ onUnmounted(() => (p.hoverId = null))
           hover: p.hoverId === l.id,
           error: p.itemErrors.has(l.id),
         }"
-        :title="p.itemErrors.get(l.id)"
+        :data-tip="p.itemErrors.get(l.id)"
         @mouseenter="p.hoverId = l.id"
         @mouseleave="leave(l.id)"
         @focusin="p.hoverId = l.id"

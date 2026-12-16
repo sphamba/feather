@@ -108,7 +108,7 @@ it('disables Pressure and Normal off faces and maps the force radius with t squa
   button('Load').click()
   await nextTick()
   expect(button('Pressure').disabled).toBe(true)
-  expect(button('Pressure').title).toBe('Pressure needs a face.')
+  expect(button('Pressure').dataset.tip).toBe('Pressure needs a face.')
   button('Force').click()
   await nextTick()
   const load = p.loads[0]!
@@ -116,7 +116,7 @@ it('disables Pressure and Normal off faces and maps the force radius with t squa
   const vector = () => (p.loads[0]!.kind === 'force' ? p.loads[0]!.vector.map((v) => v + 0) : [])
   expect(host.textContent).toContain('Direction ↓ −Z')
   expect(button('⊥ Normal').disabled).toBe(true)
-  expect(button('⊥ Normal').title).toBe('Normal needs a face.')
+  expect(button('⊥ Normal').dataset.tip).toBe('Normal needs a face.')
 
   expect(button('−Z').getAttribute('aria-pressed')).toBe('true')
   expect(button('⇅ Flip').hasAttribute('aria-pressed')).toBe(false)
@@ -189,7 +189,7 @@ it('uses only the clicked point, allows resting on points and toggles Add more',
   button('Support').click()
   await nextTick()
   expect(button('Resting').disabled).toBe(true)
-  expect(button('Resting').title).toBe('Resting needs faces or picked points.')
+  expect(button('Resting').dataset.tip).toBe('Resting needs faces or picked points.')
   button('Fixed').click()
   await nextTick()
   const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!

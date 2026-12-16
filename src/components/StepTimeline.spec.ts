@@ -113,7 +113,7 @@ it('disables Material without a part and supplies the tooltip and accessible rea
   const material = steps(host)[1]!
 
   expect(stepButtons(host)[1]!.disabled).toBe(true)
-  expect(material.title).toBe('Import a part first.')
+  expect(material.dataset.tip).toBe('Import a part first.')
   expect(stepButtons(host)[1]!.getAttribute('aria-label')).toBe(
     'Material & print, step 2 of 5, Not done. Import a part first.',
   )
@@ -132,7 +132,7 @@ it('uses a failed support check as the disabled Solve reason', () => {
   })
 
   expect(stepButtons(host)[3]!.disabled).toBe(true)
-  expect(steps(host)[3]!.title).toBe('The part can turn around Z.')
+  expect(steps(host)[3]!.dataset.tip).toBe('The part can turn around Z.')
   expect(stepButtons(host)[3]!.getAttribute('aria-label')).toContain('The part can turn around Z.')
 })
 
@@ -144,7 +144,7 @@ it('disables Results without a result and supplies a reason after valid support 
   })
 
   expect(stepButtons(host)[4]!.disabled).toBe(true)
-  expect(steps(host)[4]!.title).toBe('Run a simulation first.')
+  expect(steps(host)[4]!.dataset.tip).toBe('Run a simulation first.')
   expect(stepButtons(host)[4]!.getAttribute('aria-label')).toContain('Run a simulation first.')
 })
 

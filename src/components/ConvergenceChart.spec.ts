@@ -45,7 +45,7 @@ it('plots node counts on x and starts the y scale at zero', () => {
   ])
   const circles = [...host.querySelectorAll<SVGCircleElement>('circle')]
   expect(circles.map((circle) => circle.getAttribute('cx'))).toEqual(['58', '204', '350'])
-  expect(circles[1]!.querySelector('title')!.textContent).toContain('400 nodes')
+  expect(circles[1]!.dataset.tip).toContain('400 nodes')
   expect(host.querySelector('line')!.getAttribute('y1')).toBe('122')
   expect(host.textContent).toContain('Nodes (log scale)')
 })
@@ -76,8 +76,8 @@ it('shows moved markers, titles, a summary and an accessible table', () => {
   const host = render([entry(3000, 30), entry(120000, 37, true)])
   const moved = host.querySelector<SVGCircleElement>('circle[data-moved="true"]')!
   expect(moved.getAttribute('fill')).toBe('var(--panel)')
-  expect(moved.querySelector('title')!.textContent).toContain('240\u202f000 nodes')
-  expect(moved.querySelector('title')!.textContent).toContain('37 MPa')
+  expect(moved.dataset.tip).toContain('240\u202f000 nodes')
+  expect(moved.dataset.tip).toContain('37 MPa')
   expect(host.querySelector('polyline')).not.toBeNull()
   expect(host.querySelector('svg')!.getAttribute('aria-label')).toContain(
     'Change from the previous mesh: +23.3 %.',

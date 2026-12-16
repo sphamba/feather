@@ -274,3 +274,23 @@ select {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.tip {
+  position: fixed;
+  inset: auto;
+  z-index: 1000;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 16px));
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ink);
+  box-shadow: 0 6px 18px rgb(24 33 43 / 18%);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+}

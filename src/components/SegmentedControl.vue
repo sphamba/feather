@@ -15,7 +15,7 @@ const model = defineModel<T>()
       type="button"
       :aria-pressed="model === value"
       :disabled="!!disabled?.[value]"
-      :title="disabled?.[value] || undefined"
+      :data-tip="disabled?.[value] || undefined"
       @click="model = value"
     >
       {{ text }}

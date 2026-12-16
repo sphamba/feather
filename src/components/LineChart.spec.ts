@@ -110,7 +110,7 @@ it('renders axes, series, references, markers, a key and an accessible label', (
   expect(marker.getAttribute('cx')).toBe('204')
   expect(marker.getAttribute('cy')).toBe('65')
   expect(marker.getAttribute('data-probe')).toBe('yield')
-  expect(marker.querySelector('title')!.textContent).toBe('0.5 %, 50 MPa')
+  expect(marker.dataset.tip).toBe('0.5 %, 50 MPa')
   expect(chart.textContent).toContain('Yield')
   expect(host.querySelector('.series-key')!.textContent).toContain('Solver model')
   expect(host.querySelector('.series-key')!.textContent).toContain('Linear only')

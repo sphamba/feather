@@ -116,7 +116,7 @@ onBeforeUnmount(() => {
       :id="id"
       ref="tip"
       popover="manual"
-      class="save-info"
+      class="tip save-info"
       :style="{ right: `${position.right}px`, top: `${position.top}px` }"
     >
       <template v-if="p.saveStatus === 'failed'">
@@ -183,19 +183,7 @@ svg {
   }
 }
 .save-info {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  width: max-content;
   max-width: min(280px, calc(100vw - 16px));
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--ink);
-  box-shadow: 0 6px 18px rgb(24 33 43 / 18%);
-  color: #fff;
-  font-size: 13px;
-  line-height: 1.4;
 }
 .save-info p {
   margin: 0 0 6px;

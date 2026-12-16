@@ -93,7 +93,7 @@ onBeforeUnmount(() => listeners?.abort())
       :id="id"
       ref="tip"
       role="tooltip"
-      class="info-tip-text"
+      class="tip"
       :style="{ left: `${position.left}px`, top: `${position.top}px` }"
     >
       {{ clock ? 'The solve takes about 10 times longer.' : text }}
@@ -125,20 +125,5 @@ onBeforeUnmount(() => listeners?.abort())
 .info-tip:focus-visible {
   border-color: var(--filament);
   color: var(--filament);
-}
-.info-tip-text {
-  position: fixed;
-  z-index: 1000;
-  max-width: min(260px, calc(100vw - 16px));
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--ink);
-  box-shadow: 0 6px 18px rgb(24 33 43 / 18%);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 1.4;
-  text-align: left;
-  white-space: normal;
 }
 </style>

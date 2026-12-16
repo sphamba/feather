@@ -43,7 +43,7 @@ function stateText(i: number) {
       v-for="(name, i) in STEPS"
       :key="name"
       :class="[p.stepState(i), { current: i === p.step }]"
-      :title="disabledReason(i)"
+      :data-tip="disabledReason(i)"
     >
       <button
         type="button"

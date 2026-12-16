@@ -22,6 +22,7 @@ import AppDialog from './components/AppDialog.vue'
 import SaveStatus from './components/SaveStatus.vue'
 import StartPage from './components/StartPage.vue'
 import StepTimeline from './components/StepTimeline.vue'
+import TipLayer from './components/TipLayer.vue'
 
 const p = useProjectStore()
 const base = import.meta.env.BASE_URL
@@ -225,7 +226,7 @@ onBeforeUnmount(() => {
     <a
       class="brand"
       :href="base"
-      title="Start page"
+      data-tip="Start page"
       :inert="modal ? true : undefined"
       @click.prevent="home = true"
     >
@@ -312,6 +313,7 @@ onBeforeUnmount(() => {
     </aside>
   </main>
   <AppDialog />
+  <TipLayer />
 </template>
 
 <style scoped>

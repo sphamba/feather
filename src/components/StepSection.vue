@@ -56,7 +56,7 @@ const status = computed(() => {
         class="btn ghost small"
         type="button"
         :disabled="p.meshing || p.solve.running"
-        title="Apply the settings of the shown result"
+        data-tip="Apply the settings of the shown result"
         @click="p.restoreSolved"
       >
         Restore solved settings

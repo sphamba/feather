@@ -215,11 +215,11 @@ it('marks a failed item in red with its reason and gives the checks an anchor', 
   })
   const item = host.querySelector<HTMLElement>('.items > li')!
   expect(item.classList).toContain('error')
-  expect(item.title).toBe('Pressure load: Enter a value greater than zero.')
+  expect(item.dataset.tip).toBe('Pressure load: Enter a value greater than zero.')
 
   p.updateLoad(p.loads[0]!.id, { value: 1 })
   await nextTick()
   expect(item.classList).not.toContain('error')
-  expect(item.title).toBe('')
+  expect(item.dataset.tip).toBeUndefined()
   expect(host.querySelector('#checks .checks')).not.toBeNull()
 })

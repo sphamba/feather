@@ -317,7 +317,7 @@ onUnmounted(() => {
           :class="kind === 'fixed' ? 'fixed' : 'resting'"
           :aria-pressed="support?.kind === kind"
           :disabled="!supportFits(kind)"
-          :title="supportFits(kind) ? undefined : RESTING_REASON"
+          :data-tip="supportFits(kind) ? undefined : RESTING_REASON"
           @click="chooseSupport(kind)"
         >
           <KindIcon :kind="kind" />
@@ -385,7 +385,7 @@ onUnmounted(() => {
               type="button"
               :aria-pressed="mode === 'normal'"
               :disabled="!normal"
-              :title="normal ? undefined : 'Normal needs a face.'"
+              :data-tip="normal ? undefined : 'Normal needs a face.'"
               @click="pickNormal"
             >
               ⊥ Normal

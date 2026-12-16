@@ -900,7 +900,7 @@ it('lays out the free-body badge with the labels, shows the motion and marks fai
   const label = host.querySelector<HTMLElement>('.view-label')!
   expect(label.classList).toContain('error')
   expect(label.textContent!.trim()).toBe('! Resting')
-  expect(label.title).toBe('Resting support: Select one face.')
+  expect(label.dataset.tip).toBe('Resting support: Select one face.')
   frame.mockRestore()
 })
 

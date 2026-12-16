@@ -306,9 +306,8 @@ function out(event: PointerEvent) {
         :fill="marker.hollow ? 'var(--panel)' : (marker.color ?? 'var(--ink)')"
         :stroke="marker.color ?? 'var(--ink)'"
         stroke-width="1.5"
-      >
-        <title v-if="marker.title">{{ marker.title }}</title>
-      </circle>
+        :data-tip="marker.title"
+      />
       <text
         v-for="line in horizontalLines"
         :key="`reference-label-${line.label}`"
