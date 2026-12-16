@@ -148,9 +148,29 @@ We use B2, because it has no small cells at the cuts, it applies to all cut type
 | 10a  | Done   | Plan.                                                                                                                                                                                                    | This block.                                                                                                                                                                       |
 | 10b  | Done   | The layered mesh gives its linear cells, and it takes open faces: the height 0 at the nodes with only open faces, the core flag rule, the freeze of the open faces after the recovery, no full collapse. | The layered mesh does not change: the layer and mesh tests give the same counts.                                                                                                  |
 | 10c  | Done   | The joint route uses the layer in the rest, with the fallback to section 4.                                                                                                                              | `finned_block_regions`, `thin_l_bracket_regions` and `ribbed_plate_regions`: prisms in the rest, positive `det J`, conforming cells, wall and infill volumes on the infill solid. |
-| 10d  |        | Measure the STL test files and the `assets/` files at the app defaults and at 100 % infill, before and after. Compare the displacement and the solve time of 2 parts.                                    | Element counts, time, volumes, `det J` and mesh validity.                                                                                                                         |
+| 10d  | Done   | Measure the STL test files and the `assets/` files at the app defaults and at 100 % infill, before and after. Compare the displacement and the solve time of 2 parts.                                    | Element counts, time, volumes, `det J` and mesh validity.                                                                                                                         |
 
 ### 5.3 Limits
 
 - The cells at the cuts are pyramids and tetrahedra (option B2). Option B3 would keep prisms there.
 - A rest that is as thin as 2 walls (a bar of 2 mm between the columns at a corner or at a rib) gets no wall prisms. The nodes on the cuts move away from the joints, so the wall layer collapses, or the frozen core boundary has long thin faces that the recovery cannot recover. Then the rest gets the tetrahedra of the layer core, or the tetrahedra of option A. Option B3 would remove this limit.
+
+### 5.4 Results
+
+Walls 1.2 mm, line width 0.4 mm, infill 20 %. The time is the time of the mesh. Before is section 4 (option A), after is this block. The other STL test files and the files in `assets/` do not change, at 20 % and at 100 % infill. At 100 % infill, no part changes.
+
+| Part                                                 | Mesh   | Tets   | Prisms | Pyramids | Time   | Infill / infill solid | Smallest `det J` | Valid |
+| ---------------------------------------------------- | ------ | ------ | ------ | -------- | ------ | --------------------- | ---------------- | ----- |
+| Part with 2 mm plates and joints (all-wall areas)    | Before | 78637  | 98     | 44       | 3.11 s | 0.971                 | 4.6e-5           | Yes   |
+|                                                      | After  | 38493  | 1269   | 859      | 3.84 s | 0.961                 | 5.9e-5           | Yes   |
+| H section with 3 to 4 mm flanges (areas with infill) | Before | 114354 | 2713   | 1077     | 7.53 s | 1.003                 | 5.5e-5           | Yes   |
+|                                                      | After  | 35169  | 2714   | 1428     | 2.86 s | 1.004                 | 3.3e-4           | Yes   |
+
+The mean displacement of the loaded face, with the face at the other end fixed:
+
+| Part                             | Change from the layered mesh, before | Change from the layered mesh, after | Solve time, before | Solve time, after |
+| -------------------------------- | ------------------------------------ | ----------------------------------- | ------------------ | ----------------- |
+| Part with 2 mm plates and joints | -0.15 %                              | -0.91 %                             | 219 s (1.30)       | 143 s (0.74)      |
+| H section                        | +1.5 %                               | -2.7 %                              | 141 s (0.95)       | 26 s (0.17)       |
+
+The number in parentheses is the solve time divided by the solve time of the layered mesh in the same run, because the load of the computer changes the times. In the part with plates, the retries of the layer in the thin rest make the mesh time longer. The H section after has fewer cells than the layered mesh (216885 tets), so its displacement is a little smaller.
