@@ -911,6 +911,7 @@ it('builds slice caps with field values and the selected displacement', async ()
     sliceGpu: gpu,
     modeShape: null,
     deformation: 1,
+    load: 1,
     unit: 'mm',
     field: 'plasticStrain',
   }) as InstanceType<typeof Viewer>
