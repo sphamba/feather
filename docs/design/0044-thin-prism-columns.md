@@ -38,4 +38,5 @@ Each step must keep all the mesh tests green. The tests `thin_plate_regions`, `t
 - Only whole parts made of one thin pair and its side faces get columns until step 7.
 - Parts with mesh constraints (load points and zones) and result-driven refinement use the tet routes.
 - The rim columns become pyramids and tets, because the boundary faces are 6-node triangles. On a coarse mesh of A, most columns touch the rim. Support for 8-node quad boundary faces would keep them as prisms.
+- With walls, a convex side round with a radius less than the wall thickness folds the inner offset of the rim. Such parts use the layered mesh. A column that is all wall at such a rim would keep them swept.
 - The side faces must be at about 90 degrees to A and B, so that the projections of the boundary nodes of A are on the boundary of B.
