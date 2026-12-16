@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // @ts-check
 /**
- * Validator of FEAther study files (.fea), format version 1.7.0 and older versions that it can migrate.
+ * Validator of FEAther study files (.fea), format version 1.8.0 and older versions that it can migrate.
  * See README.md in this directory. No dependency: the caller unzips the file.
  */
 
-export const FORMAT_VERSION = '1.7.0'
+export const FORMAT_VERSION = '1.8.0'
 /** @param {unknown} version @returns {number[]} the major and the minor number, or none */
 const numbers = (version) =>
   (typeof version === 'string' && /^(\d+)\.(\d+)\.\d+$/.exec(version)?.slice(1).map(Number)) || []
@@ -504,12 +504,7 @@ export async function validateStudy(entries, schema) {
     (type, i) => CELL_NODES[/** @type {24} */ (type)] === sizes[i],
     'is not a cell type with the number of nodes of the cell',
   )
-  every(
-    'results.vtu CellData region',
-    regions,
-    (region, i) => region === 0 || (region === 1 && types[i] === 24),
-    'is not 0, or 1 on a tetrahedron',
-  )
+  every('results.vtu CellData region', regions, (region) => region <= 1, 'is not 0 or 1')
   for (const [name, { data: values, components }] of Object.entries(results.arrays.PointData ?? {}))
     if (values.length !== nodes * components)
       errors.push(`results.vtu PointData ${name}: the number of tuples is not the number of points`)

@@ -1,6 +1,6 @@
 # FEAther study file format (.fea)
 
-Format version `1.7.0`
+Format version `1.8.0`
 
 This specification tells how a FEAther study file (`.fea`) is made. Use it to read or write a study file with another tool. Section 1 gives an overview. Sections 2 to 14 are the full reference.
 
@@ -25,7 +25,7 @@ This is a short `study.json`. The part is a beam in mm. One face is fixed, and a
 
 ```json
 {
-  "formatVersion": "1.7.0",
+  "formatVersion": "1.8.0",
   "app": { "version": "0.1.0" },
   "part": { "name": "beam.stl", "unit": "mm", "simplify": { "enabled": false, "t": 0.1 } },
   "orientation": {
@@ -101,7 +101,7 @@ All the fields are required, but `app`.
 
 | Field           | Type           | Content                                                         |
 | --------------- | -------------- | --------------------------------------------------------------- |
-| `formatVersion` | string         | `"1.7.0"`. Refer to section 10                                  |
+| `formatVersion` | string         | `"1.8.0"`. Refer to section 10                                  |
 | `app`           | object         | Optional. `version`: the version of the app that wrote the file |
 | `part`          | object         | The part name, the unit and the simplification (3.3)            |
 | `orientation`   | object         | The view rotation, the print rotation and the print face (3.4)  |
@@ -406,12 +406,18 @@ The nodes of each cell are in the VTK node order. Refer to the cell figures of t
 
 The walls of a print are solid. The core inside the walls has the infill density. The cells and the nodes have a region code:
 
-| Code | Cell `region`                                          | Point `region`                     |
-| ---- | ------------------------------------------------------ | ---------------------------------- |
-| 0    | A wall cell: a prism, a pyramid or a solid tetrahedron | The node touches a wall cell       |
-| 1    | An infill tetrahedron of the core                      | The node touches only infill cells |
+| Code | Cell `region`                                               | Point `region`                     |
+| ---- | ----------------------------------------------------------- | ---------------------------------- |
+| 0    | A solid wall cell: a tetrahedron, prism or pyramid          | The node touches a wall cell       |
+| 1    | An infill cell of the core: a tetrahedron, prism or pyramid | The node touches only infill cells |
 
-A part with no wall, or with 100 % infill, has only code 0.
+All cell types can have each code. The wall layers are prisms and pyramids. A thin area of the part (a plate or a shell) can be columns of prisms and pyramids through its thickness, with wall and infill layers. The rules for the full part:
+
+- With 100 % infill, all cells have code 0.
+- With walls and no core (the part is thinner than two walls), all cells have code 0.
+- With no wall and less than 100 % infill, all cells have code 1.
+
+In a file of version 1.7.0 or older, only tetrahedra have code 1.
 
 ### 6.3 Arrays
 
@@ -532,7 +538,7 @@ A reader that uses VTK can read the files with no change. A reader with its own 
 
 ## 10. Version
 
-`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.7.0`.
+`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.8.0`.
 
 | Change | Content                                                                                         | Example            |
 | ------ | ----------------------------------------------------------------------------------------------- | ------------------ |
@@ -559,6 +565,7 @@ When a reader opens a file:
 | `1.5.0` | The arrays `history_<field>_<s>` have the values of all the nodes                         |
 | `1.6.0` | The optional field `solve.plasticUnload`                                                  |
 | `1.7.0` | The optional fields `print.meshSize`, `solve.linearTolerance` and `solve.newtonTolerance` |
+| `1.8.0` | Prisms and pyramids can have the cell region code 1 (infill)                              |
 
 ## 11. Study states
 
