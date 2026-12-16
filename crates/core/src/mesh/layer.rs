@@ -626,8 +626,8 @@ struct OffsetField {
 }
 
 impl OffsetField {
-    /// The inner nodes at the full height near the infill surface go on it. A lower node keeps the
-    /// core gap of the thin rule, and the core cut at the infill gives the interface there.
+    /// The inner nodes near the infill surface go on it. A node that the thin rule keeps below the
+    /// full height keeps the core gap, and the core cut at the infill gives the interface there.
     fn new(
         surface: &SurfaceMesh,
         thickness: f64,
@@ -707,6 +707,7 @@ impl OffsetField {
                 directions[node] = sub(inner, point).map(|value| value / heights[node]);
             }
         }
+        let thin: Vec<bool> = heights.iter().map(|&height| height < thickness).collect();
         for _ in 0..8 {
             for node in 0..heights.len() {
                 for &other in &neighbours[node] {
@@ -727,7 +728,8 @@ impl OffsetField {
             let mut positions: Vec<Option<Point>> = (0..heights.len())
                 .map(|node| {
                     let (distance, closest, _) = bvh.closest(mesh, inner(node));
-                    (heights[node] >= thickness && distance < 0.5 * thickness).then_some(closest)
+                    (heights[node] > 0.0 && !thin[node] && distance < 0.5 * thickness)
+                        .then_some(closest)
                 })
                 .collect();
             // Face nodes near an infill edge pile up on it. Smoothing on the infill surface spreads
