@@ -36,8 +36,8 @@ impl SweptSurface {
     }
 }
 
-/// The thin pair of a swept part: the part has one thin pair, and each other face touches both
-/// faces of the pair.
+/// The thin pair of a swept part: the part has one thin pair, the faces of the pair do not touch,
+/// and each other face touches both faces of the pair.
 pub fn swept_pair(geometry: &Geometry, bvh: &Bvh, h: f64) -> Option<ThinPair> {
     let [pair] = thin_pairs(geometry, bvh, h)[..] else {
         return None;
@@ -54,7 +54,8 @@ pub fn swept_pair(geometry: &Geometry, bvh: &Bvh, h: f64) -> Option<ThinPair> {
     }
     (0..geometry.faces.len() as u32)
         .all(|face| {
-            face == pair.source || face == pair.target || touches[face as usize] == [true, true]
+            let in_pair = face == pair.source || face == pair.target;
+            in_pair != (touches[face as usize] == [true, true])
         })
         .then_some(pair)
 }

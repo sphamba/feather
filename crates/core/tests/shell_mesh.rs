@@ -1239,7 +1239,7 @@ fn thin_pairs_of_shells_and_assets() {
 
 /// The swept surface of the thin shells is closed, has the part volume, and has its nodes on the
 /// part surface. Its flat triangles cut the curved faces, and the quadratic mesh removes most of
-/// that volume error. A cube and the bracket are not swept parts.
+/// that volume error. A cube, the bracket and a wedge with a sharp edge are not swept parts.
 #[test]
 fn swept_surface_of_shells() {
     for (name, part) in [
@@ -1299,6 +1299,7 @@ fn swept_surface_of_shells() {
     for part in [
         block([10.0; 3]),
         feather_core::stl::parse(include_bytes!("../../../assets/bracket.stl")).unwrap(),
+        feather_core::stl::parse(include_bytes!("../../../assets/wedge.stl")).unwrap(),
     ] {
         let geometry = Geometry::from_mesh(part);
         let bvh = Bvh::new(&geometry.mesh);
