@@ -1045,13 +1045,14 @@ fn shell_stats(
 /// Meshes a shell of thickness `d` with all infill (no walls), wall-infill-wall, and all wall, at
 /// 20 %, 50 % and 100 % infill, and checks the volume of each region. The mesh choice is the same
 /// as in the app: no walls or 100 % infill, or infill thinner than the line width, give the plain
-/// mesh of one region.
+/// mesh of one region. `swept` tells if the part gets the column mesh.
 fn shell_regions(
     name: &str,
     part: impl Fn() -> Mesh,
     d: f64,
     depth: impl Fn(P) -> f64,
     curved: bool,
+    swept: bool,
 ) {
     let part_volume = solid_volume(&part());
     println!(
@@ -1066,31 +1067,33 @@ fn shell_regions(
                 .flatten();
             let case = format!("{name} infill {fraction} wall {t}");
             let start = std::time::Instant::now();
-            let swept = swept_mesh(&geometry, solid.as_ref(), &Params::default(), t)
-                .unwrap_or_else(|error| panic!("{case}: {error}"))
-                .unwrap_or_else(|| panic!("{case}: not a swept part"));
+            let columns = swept_mesh(&geometry, solid.as_ref(), &Params::default(), t)
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
             let elapsed = start.elapsed();
-            check_layer_mesh(&geometry, solid.as_ref(), &swept, curved, t, elapsed);
-            let count = |raw: &[bool], wall: bool| raw.iter().filter(|&&r| r == wall).count();
-            let cells: Vec<&[u32]> = swept
-                .tets
-                .iter()
-                .map(|tet| &tet[..4])
-                .chain(swept.prisms.iter().map(|prism| &prism[..6]))
-                .chain(swept.pyramids.iter().map(|pyramid| &pyramid[..5]))
-                .collect();
-            println!(
-                "SWEEP {case}: prisms wall {} infill {}, pyramids wall {} infill {}, tets wall {} infill {}, wall volume {:.3}, infill volume {:.3}, {}",
-                count(&swept.raw_prisms, true),
-                count(&swept.raw_prisms, false),
-                count(&swept.raw_pyramids, true),
-                count(&swept.raw_pyramids, false),
-                count(&swept.raw_tets, true),
-                count(&swept.raw_tets, false),
-                swept.wall_volume,
-                swept.core_volume,
-                shell_stats(&swept.nodes, &cells, &swept.prisms, d, &depth)
-            );
+            assert_eq!(columns.is_some(), swept, "{case}: column mesh");
+            for swept in columns {
+                check_layer_mesh(&geometry, solid.as_ref(), &swept, curved, t, elapsed);
+                let count = |raw: &[bool], wall: bool| raw.iter().filter(|&&r| r == wall).count();
+                let cells: Vec<&[u32]> = swept
+                    .tets
+                    .iter()
+                    .map(|tet| &tet[..4])
+                    .chain(swept.prisms.iter().map(|prism| &prism[..6]))
+                    .chain(swept.pyramids.iter().map(|pyramid| &pyramid[..5]))
+                    .collect();
+                println!(
+                    "SWEEP {case}: prisms wall {} infill {}, pyramids wall {} infill {}, tets wall {} infill {}, wall volume {:.3}, infill volume {:.3}, {}",
+                    count(&swept.raw_prisms, true),
+                    count(&swept.raw_prisms, false),
+                    count(&swept.raw_pyramids, true),
+                    count(&swept.raw_pyramids, false),
+                    count(&swept.raw_tets, true),
+                    count(&swept.raw_tets, false),
+                    swept.wall_volume,
+                    swept.core_volume,
+                    shell_stats(&swept.nodes, &cells, &swept.prisms, d, &depth)
+                );
+            }
             let Some(solid) = solid else {
                 let plain =
                     feather_core::mesh::mesh(&geometry, &Params::default(), None, &mut |_, _| {})
@@ -1159,7 +1162,14 @@ fn span(half: f64, n: usize) -> Vec<f64> {
 
 #[test]
 fn thin_plate_regions() {
-    shell_regions("plate", || block([20.0, 20.0, 2.0]), 2.0, |p| p[2], FLAT);
+    shell_regions(
+        "plate",
+        || block([20.0, 20.0, 2.0]),
+        2.0,
+        |p| p[2],
+        FLAT,
+        true,
+    );
 }
 
 /// A 90 degree sector of a tube with inner radius 20 mm, 2 mm thick and 20 mm long.
@@ -1191,13 +1201,46 @@ fn thin_cylindrical_shell_regions() {
         2.0,
         |p| p[0].hypot(p[1]) - 20.0,
         CURVED,
+        true,
     );
 }
 
 #[test]
 fn thin_spherical_shell_regions() {
     let depth = |p: P| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() - 20.0;
-    shell_regions("sphere", spherical_shell, 2.0, depth, CURVED);
+    shell_regions("sphere", spherical_shell, 2.0, depth, CURVED, true);
+}
+
+/// An L-bracket with 2 mm thick legs, 40 mm long and 20 mm wide.
+fn thin_l_bracket() -> Mesh {
+    let poly = [
+        [0.0, 0.0],
+        [40.0, 0.0],
+        [40.0, 2.0],
+        [2.0, 2.0],
+        [2.0, 40.0],
+        [0.0, 40.0],
+    ];
+    extrude(&poly, 20.0)
+}
+
+/// A 40 by 40 mm plate, 2 mm thick, with a rib 2 mm wide and 10 mm high across its middle.
+fn ribbed_plate() -> Mesh {
+    cells(
+        [&[0.0, 19.0, 21.0, 40.0], &[0.0, 40.0], &[0.0, 2.0, 12.0]],
+        |[i, _, k]| k == 0 || i == 1,
+    )
+}
+
+#[test]
+fn thin_l_bracket_regions() {
+    let depth = |p: P| p[0].min(p[1]);
+    shell_regions("l-bracket", thin_l_bracket, 2.0, depth, FLAT, false);
+}
+
+#[test]
+fn ribbed_plate_regions() {
+    shell_regions("ribbed plate", ribbed_plate, 2.0, |p| p[2], FLAT, false);
 }
 
 #[test]
