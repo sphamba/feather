@@ -1,7 +1,7 @@
 use feather_core::fem::contact::ContactSolution;
 use feather_core::fem::loads::Load;
-use feather_core::fem::solve_linear_contact;
 use feather_core::fem::supports::{Supports, SurfacePoint, resolve};
+use feather_core::fem::{Faces, solve_linear_contact};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::tet10::{Tet10Mesh, tet10};
@@ -43,7 +43,7 @@ fn solve(
     solve_linear_contact(
         &fe.nodes,
         &fe.tets,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(geometry),
@@ -96,9 +96,9 @@ fn resting_and_lifting_points_hold_the_normal_at_one_node() {
         lift_points: vec![point],
         ..fixed.clone()
     };
-    let (resolved, faces, _) = resolve(
+    let (resolved, faces, ..) = resolve(
         &fe.nodes,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(&geometry),
@@ -153,9 +153,9 @@ fn fixed_edge_radius_fixes_the_surface_nodes_near_the_edge() {
         fixed_radii: vec![radius],
         ..Supports::default()
     };
-    let (resolved, _, _) = resolve(
+    let (resolved, ..) = resolve(
         &fe.nodes,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(&geometry),
@@ -203,9 +203,9 @@ fn resting_point_radius_stays_on_its_face_and_matches_the_resting_face() {
     };
 
     let near_border = region([0.9, 0.0, -1.0], 0.5);
-    let (_, faces, _) = resolve(
+    let (_, faces, ..) = resolve(
         &fe.nodes,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(&geometry),
@@ -220,9 +220,9 @@ fn resting_point_radius_stays_on_its_face_and_matches_the_resting_face() {
     }
 
     let whole = region([0.0, 0.0, -1.0], 3.0);
-    let (_, faces, _) = resolve(
+    let (_, faces, ..) = resolve(
         &fe.nodes,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(&geometry),

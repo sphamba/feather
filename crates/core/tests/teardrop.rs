@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use feather_core::fem::assembly::BsrMatrix;
 use feather_core::fem::elastic::isotropic_d;
 use feather_core::fem::loads::{Load, load_vector};
-use feather_core::fem::solve_linear;
 use feather_core::fem::supports::{Supports, projectors};
+use feather_core::fem::{Faces, solve_linear};
 use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::simplify::simplify;
 use feather_core::geometry::{FACE_ANGLE_DEG, Geometry};
@@ -496,7 +496,7 @@ fn release_fixed_bottom_and_force_on_top_balance_reactions() {
     let displacement = solve_linear(
         &fe.nodes,
         &fe.tets,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(&geometry),
@@ -522,7 +522,7 @@ fn release_fixed_bottom_and_force_on_top_balance_reactions() {
     let external = load_vector(
         &fe.nodes,
         &fe.tets,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(&geometry),
@@ -586,7 +586,7 @@ fn release_resting_side_edge_keeps_one_direction() {
     };
     let projectors = projectors(
         &fe.nodes,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(&geometry),

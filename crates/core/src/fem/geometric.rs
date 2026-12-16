@@ -1,4 +1,4 @@
-use crate::fem::assembly::{BsrMatrix, add_element_serial, add_elements};
+use crate::fem::assembly::{BsrMatrix, add_elements};
 use crate::fem::element::tet10_gradients;
 use crate::fem::prism::penta15_gradients;
 use crate::fem::pyramid::pyra13_gradients;
@@ -97,14 +97,6 @@ pub fn pyra13_geometric_stiffness(
         &PYRA13_WEIGHTS,
         pyra13_gradients,
     )
-}
-
-pub(crate) fn add_element<const N: usize>(
-    matrix: &mut BsrMatrix,
-    cell: &[u32; N],
-    stiffness: impl Fn(usize, usize) -> f64,
-) {
-    add_element_serial(matrix, cell, stiffness);
 }
 
 pub fn assemble_geometric(

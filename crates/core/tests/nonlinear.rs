@@ -8,8 +8,8 @@ use feather_core::fem::nonlinear::{
     NonlinearSolution, solve_nonlinear, solve_nonlinear_external, tet10_large_strain,
     tet10_nonlinear,
 };
-use feather_core::fem::solve_linear;
 use feather_core::fem::supports::{Contact, Supports};
+use feather_core::fem::{Faces, solve_linear};
 use feather_core::mesh::{Lock, boundary_triangles};
 
 /// The load `q₀ cos kx` of the shallow-arch solution at `Q = 2ē`, the full load of AL-1, as 2
@@ -219,7 +219,7 @@ fn solve_with_supports(
     solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,
@@ -329,7 +329,7 @@ fn small_load_matches_linear_solid() {
     let linear = solve_linear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &locks,
         None,
@@ -508,7 +508,7 @@ fn progress_stop_returns_cached_complete_load_step() {
     let linear = solve_linear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,
@@ -636,7 +636,7 @@ fn solve_arc(
         &[],
         &[],
         &vec![true; mesh.tets.len()],
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,
@@ -1000,7 +1000,7 @@ fn ls_6_legacy_displacements_match_fixed_bitwise_fingerprints() {
     let linear = solve_linear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &locks,
         None,
@@ -1068,7 +1068,7 @@ fn solve_plastic(mesh: &Mesh, flags: [bool; 2], force: f64) -> NonlinearSolution
     solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,

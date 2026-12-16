@@ -10,7 +10,7 @@ use crate::fem::nonlinear::{NonlinearQuadratureState, NonlinearSolution, Tangent
 use crate::fem::post::{Post, post_process_mixed, post_process_nonlinear, von_mises};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
 use crate::fem::supports::{Contact, Displacement, Supports, SurfacePoint};
-use crate::fem::{solve_linear_contact, solve_linear_contact_mixed_async};
+use crate::fem::{Faces, solve_linear_contact, solve_linear_contact_mixed_async};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{Edge, Face, Geometry, RenderMesh, Vertex, edge_triangles, render_surface};
 use crate::mesh::layer::{LayerMesh, layered_mesh};
@@ -141,6 +141,7 @@ impl MixedMesh {
                 locks: mesh.locks,
                 tets: mesh.tets,
                 faces: mesh.faces,
+                quads: mesh.quads,
                 face_ids: mesh.face_ids,
                 warnings: mesh.warnings,
             },
@@ -633,7 +634,7 @@ impl SolveInput<'_> {
                 let reference = load_vector(
                     &self.nodes,
                     &[],
-                    &self.fe.faces,
+                    Faces::new(&self.fe.faces, &self.fe.quads),
                     &self.fe.face_ids,
                     &self.fe.locks,
                     Some(self.geometry),
@@ -701,7 +702,7 @@ impl SolveInput<'_> {
             let force = if item.pressure && follower {
                 vector_sum(&follower_pressure_vector(
                     &deformed(),
-                    &self.fe.faces,
+                    Faces::new(&self.fe.faces, &self.fe.quads),
                     &self.fe.face_ids,
                     std::slice::from_ref(load),
                     load_fraction,
@@ -755,7 +756,7 @@ impl SolveInput<'_> {
                 &fe.prisms,
                 &fe.pyramids,
                 &fe.raw_cells,
-                &fe.faces,
+                Faces::new(&fe.faces, &fe.quads),
                 &fe.face_ids,
                 &fe.locks,
                 Some(self.geometry),
@@ -796,7 +797,7 @@ impl SolveInput<'_> {
                 &fe.tets,
                 &fe.prisms,
                 &fe.pyramids,
-                &fe.faces,
+                Faces::new(&fe.faces, &fe.quads),
                 &fe.face_ids,
                 &fe.locks,
                 Some(self.geometry),
@@ -820,7 +821,7 @@ impl SolveInput<'_> {
             solve_linear_contact(
                 &self.nodes,
                 &fe.tets,
-                &fe.faces,
+                Faces::new(&fe.faces, &fe.quads),
                 &fe.face_ids,
                 &fe.locks,
                 Some(self.geometry),
@@ -1947,6 +1948,7 @@ impl Part {
                 locks,
                 tets: tets.as_chunks::<10>().0.to_vec(),
                 faces: faces.as_chunks::<6>().0.to_vec(),
+                quads: Vec::new(),
                 face_ids,
                 warnings,
             },
@@ -2580,7 +2582,7 @@ impl Part {
             &fe.prisms,
             &fe.pyramids,
             &fe.raw_cells,
-            &fe.faces,
+            Faces::new(&fe.faces, &fe.quads),
             &fe.face_ids,
             &fe.locks,
             Some(scaled_geometry.as_ref().unwrap_or(&self.geometry)),

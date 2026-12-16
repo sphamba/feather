@@ -299,8 +299,8 @@ use std::collections::BTreeMap;
 use feather_core::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N};
 use feather_core::fem::loads::Load;
 use feather_core::fem::nonlinear::{NonlinearSolution, solve_nonlinear};
-use feather_core::fem::solve_linear;
 use feather_core::fem::supports::Supports;
+use feather_core::fem::{Faces, solve_linear};
 use feather_core::mesh::{Lock, boundary_triangles};
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
@@ -425,7 +425,7 @@ fn solve_force_with_progress(
     solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,
@@ -506,7 +506,7 @@ fn sw_2_unloaded_bar_keeps_only_plastic_strain() {
     let linear = solve_linear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,
@@ -549,7 +549,7 @@ fn sw_4_follower_load_has_one_bounded_permanent_deformation_solve_and_keeps_load
     let result = solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,
@@ -728,7 +728,7 @@ fn pl_3_very_high_yield_matches_elasticity_for_each_kinematics() {
                 solve_linear(
                     &mesh.nodes,
                     &mesh.tets,
-                    &mesh.faces,
+                    Faces::tri6(&mesh.faces),
                     &mesh.face_ids,
                     &vec![Lock::Free; mesh.nodes.len()],
                     None,
@@ -860,7 +860,7 @@ fn pl_6_cantilever_converges_for_all_eight_switch_combinations() {
             let displacement = solve_linear(
                 &mesh.nodes,
                 &mesh.tets,
-                &mesh.faces,
+                Faces::tri6(&mesh.faces),
                 &mesh.face_ids,
                 &vec![Lock::Free; mesh.nodes.len()],
                 None,
@@ -905,7 +905,7 @@ fn solve_with_stop_at(
     solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,

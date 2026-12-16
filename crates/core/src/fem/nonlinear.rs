@@ -1,14 +1,15 @@
 use std::fmt;
 use std::sync::OnceLock;
 
-use crate::fem::assembly::BsrMatrix;
+use crate::fem::Faces;
+use crate::fem::assembly::{BsrMatrix, add_element_serial};
 use crate::fem::contact::{
     ActiveSet, ActiveSetUpdate, ContactPair, ContactSolution, MAX_ACTIVE_SET_STEPS,
 };
 use crate::fem::elastic::{Layered, core_material, core_modulus, core_strength_scale, part_d};
 use crate::fem::element::{add_btcb, det3, tet10_gradients};
 use crate::fem::geometric::{
-    add_element, penta15_geometric_stiffness, pyra13_geometric_stiffness, tet10_geometric_stiffness,
+    penta15_geometric_stiffness, pyra13_geometric_stiffness, tet10_geometric_stiffness,
 };
 use crate::fem::loads::{
     Load, follower_moment_vector, follower_pressure_face_tangent, follower_pressure_vector,
@@ -933,7 +934,7 @@ async fn assemble_nonlinear<'a>(
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
     raw_cells: &[bool],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     infill: f64,
     material: [f64; 7],
@@ -1076,7 +1077,7 @@ async fn assemble_nonlinear<'a>(
             if !selected.contains(&id) {
                 continue;
             }
-            let positions: [Point; 6] = std::array::from_fn(|i| current[face[i] as usize]);
+            let positions: Vec<Point> = face.iter().map(|&node| current[node as usize]).collect();
             let tangent = follower_pressure_face_tangent(&positions, *p, load_fraction);
             let preconditioner = assembly
                 .preconditioner_matrix
@@ -1086,7 +1087,7 @@ async fn assemble_nonlinear<'a>(
                     values: assembly.matrix.values.clone(),
                     n: assembly.matrix.n,
                 });
-            add_element(&mut assembly.matrix, face, |row, column| {
+            add_element_serial(&mut assembly.matrix, face, |row, column| {
                 -tangent[row][column]
             });
             let _ = preconditioner;
@@ -1110,8 +1111,8 @@ async fn assemble_nonlinear<'a>(
         );
         for (index, force) in forces {
             let face = &faces[index];
-            let reference: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-            let positions: [Point; 6] = std::array::from_fn(|i| current[face[i] as usize]);
+            let reference: Vec<Point> = face.iter().map(|&node| nodes[node as usize]).collect();
+            let positions: Vec<Point> = face.iter().map(|&node| current[node as usize]).collect();
             let tangent = moment_face_tangent(&reference, &positions, &force);
             let preconditioner = assembly
                 .preconditioner_matrix
@@ -1121,10 +1122,10 @@ async fn assemble_nonlinear<'a>(
                     values: assembly.matrix.values.clone(),
                     n: assembly.matrix.n,
                 });
-            add_element(&mut assembly.matrix, face, |row, column| {
+            add_element_serial(&mut assembly.matrix, face, |row, column| {
                 -tangent[row][column]
             });
-            add_element(preconditioner, face, |row, column| {
+            add_element_serial(preconditioner, face, |row, column| {
                 -0.5 * (tangent[row][column] + tangent[column][row])
             });
         }
@@ -1136,7 +1137,7 @@ async fn assemble_nonlinear<'a>(
 pub fn solve_nonlinear(
     nodes: &[Point],
     tets: &[[u32; 10]],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -1180,7 +1181,7 @@ pub fn solve_nonlinear_mixed(
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
     raw_cells: &[bool],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -1232,7 +1233,7 @@ pub fn solve_nonlinear_external(
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
     raw_cells: &[bool],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -1285,7 +1286,7 @@ struct NonlinearProblem<'a> {
     prisms: &'a [[u32; 15]],
     pyramids: &'a [[u32; 13]],
     raw_cells: &'a [bool],
-    faces: &'a [[u32; 6]],
+    faces: Faces<'a>,
     face_ids: &'a [u32],
     locks: &'a [Lock],
     geometry: Option<&'a Geometry>,
@@ -1301,7 +1302,7 @@ struct NonlinearProblem<'a> {
     /// With plasticity, unload to zero load for the permanent deformation.
     unload: bool,
     supports: Supports,
-    support_faces: Vec<[u32; 6]>,
+    support_faces: (Vec<[u32; 6]>, Vec<[u32; 8]>),
     support_face_ids: Vec<u32>,
     pattern: Pattern,
     /// The dead load at the full load. With small deformation, it includes the follower loads.
@@ -1447,7 +1448,7 @@ impl NonlinearProblem<'_> {
             self.tets,
             self.prisms,
             self.pyramids,
-            &self.support_faces,
+            Faces::new(&self.support_faces.0, &self.support_faces.1),
             &self.support_face_ids,
             self.locks,
             self.geometry,
@@ -2369,7 +2370,7 @@ impl NonlinearSolver<'_, '_> {
             let (projectors, couplings) = crate::par::phase("contact constraints", || {
                 active_set.constraints(
                     problem.nodes,
-                    &problem.support_faces,
+                    Faces::new(&problem.support_faces.0, &problem.support_faces.1),
                     &problem.support_face_ids,
                     problem.locks,
                     problem.geometry,
@@ -2419,7 +2420,7 @@ impl NonlinearSolver<'_, '_> {
             match crate::par::phase("contact update", || {
                 active_set.update(
                     problem.nodes,
-                    &problem.support_faces,
+                    Faces::new(&problem.support_faces.0, &problem.support_faces.1),
                     &problem.support_face_ids,
                     problem.locks,
                     problem.geometry,
@@ -2758,7 +2759,7 @@ pub async fn solve_nonlinear_device(
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
     raw_cells: &[bool],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -2778,7 +2779,7 @@ pub async fn solve_nonlinear_device(
     on_step: &mut dyn FnMut(f64, &NonlinearSolution, usize),
     tangent: TangentDevice,
 ) -> Result<NonlinearSolution, String> {
-    let (supports, support_faces, support_face_ids) =
+    let (supports, tri6, quad8, support_face_ids) =
         resolve(nodes, faces, face_ids, locks, geometry, supports);
     let mut problem = NonlinearProblem {
         nodes,
@@ -2800,7 +2801,7 @@ pub async fn solve_nonlinear_device(
         arc_length,
         unload: plasticity && unload,
         supports,
-        support_faces,
+        support_faces: (tri6, quad8),
         support_face_ids,
         pattern: Pattern {
             matrix: BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids),
@@ -3110,7 +3111,7 @@ mod tests {
             &[],
             &[],
             &[true],
-            &faces,
+            Faces::tri6(&faces),
             &[1],
             &[],
             None,
@@ -3127,7 +3128,7 @@ mod tests {
                 &[],
                 &[],
                 &[true],
-                &faces,
+                Faces::tri6(&faces),
                 &[1],
                 &[],
                 None,

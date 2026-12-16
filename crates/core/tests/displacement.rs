@@ -1,8 +1,8 @@
 use feather_core::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N};
 use feather_core::fem::loads::Load;
 use feather_core::fem::nonlinear::solve_nonlinear;
-use feather_core::fem::solve_linear_contact;
 use feather_core::fem::supports::{Displacement, Supports, resolve};
+use feather_core::fem::{Faces, solve_linear_contact};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::tet10::{Tet10Mesh, tet10};
@@ -65,7 +65,7 @@ fn linear(
     solve_linear_contact(
         &fe.nodes,
         &fe.tets,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(geometry),
@@ -155,7 +155,7 @@ fn fixed_supports_and_earlier_items_keep_their_nodes() {
     };
     let (resolved, ..) = resolve(
         &fe.nodes,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(&geometry),
@@ -172,7 +172,7 @@ fn fixed_supports_and_earlier_items_keep_their_nodes() {
     };
     let (resolved, ..) = resolve(
         &fe.nodes,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(&geometry),
@@ -193,7 +193,7 @@ fn nonlinear_solves_ramp_the_displacement_with_the_load() {
         solve_nonlinear(
             &fe.nodes,
             &fe.tets,
-            &fe.faces,
+            Faces::new(&fe.faces, &fe.quads),
             &fe.face_ids,
             &fe.locks,
             Some(&geometry),
@@ -249,7 +249,7 @@ fn large_set_displacement_needs_no_smaller_step() {
     let solution = solve_nonlinear(
         &fe.nodes,
         &fe.tets,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(&geometry),

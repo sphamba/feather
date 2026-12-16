@@ -3,8 +3,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
 use feather_core::fem::loads::Load;
-use feather_core::fem::solve_linear;
 use feather_core::fem::supports::Supports;
+use feather_core::fem::{Faces, solve_linear};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::simplify::{delete_faces, face_sizes, simplify};
@@ -1194,7 +1194,7 @@ fn solve(name: &str, geometry: &Geometry, linear: &TetMesh) {
     let displacement = solve_linear(
         &fe.nodes,
         &fe.tets,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(geometry),

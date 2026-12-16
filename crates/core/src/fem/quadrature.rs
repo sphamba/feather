@@ -23,6 +23,31 @@ const GAUSS_4_WEIGHTS: [f64; 4] = [
     0.652_145_154_862_546_1,
     0.347_854_845_137_453_85,
 ];
+const fn quad8_quadrature() -> ([[f64; 2]; 9], [f64; 9]) {
+    let mut points = [[0.0; 2]; 9];
+    let mut weights = [0.0; 9];
+    let mut k = 0;
+    while k < 9 {
+        points[k] = [GAUSS_3[k % 3], GAUSS_3[k / 3]];
+        weights[k] = GAUSS_3_WEIGHTS[k % 3] * GAUSS_3_WEIGHTS[k / 3];
+        k += 1;
+    }
+    (points, weights)
+}
+const QUAD8_QUADRATURE: ([[f64; 2]; 9], [f64; 9]) = quad8_quadrature();
+/// The 3 x 3 Gauss rule on the square `[-1, 1]²`.
+pub const QUAD8_POINTS: [[f64; 2]; 9] = QUAD8_QUADRATURE.0;
+pub const QUAD8_WEIGHTS: [f64; 9] = QUAD8_QUADRATURE.1;
+
+/// The quadrature points and weights of a TRI6 face (6 nodes) or a QUAD8 face (8 nodes).
+pub fn face_quadrature(nodes: usize) -> (&'static [[f64; 2]], &'static [f64]) {
+    if nodes == 8 {
+        (&QUAD8_POINTS, &QUAD8_WEIGHTS)
+    } else {
+        (&TRI6_POINTS, &TRI6_WEIGHTS)
+    }
+}
+
 pub const PENTA15_POINTS: [[f64; 3]; 9] = [
     [1.0 / 6.0, 1.0 / 6.0, -GAUSS],
     [2.0 / 3.0, 1.0 / 6.0, -GAUSS],

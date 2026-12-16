@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
+use feather_core::fem::Faces;
 use feather_core::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N, isotropic_d};
 use feather_core::fem::nonlinear::{solve_nonlinear, tet10_nonlinear};
 #[cfg(feature = "threads")]
@@ -208,7 +209,7 @@ fn solve(
     solve_linear_contact(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -255,7 +256,7 @@ fn assert_no_penetration_or_tension(
     let f = load_vector(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -342,7 +343,7 @@ fn partial_contact_has_no_penetration_or_tension() {
     let result = solve_linear_contact(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -414,7 +415,7 @@ fn partial_contact_has_no_nodal_tension_at_three_mesh_sizes() {
         let result = solve_linear_contact(
             &mesh.nodes,
             &mesh.tets,
-            &mesh.faces,
+            Faces::tri6(&mesh.faces),
             &mesh.face_ids,
             &mesh.locks,
             None,
@@ -638,7 +639,7 @@ fn assert_contact_equilibrium(
     let f = load_vector(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -763,7 +764,7 @@ fn check_linear(mesh: &Mesh, supports: &Supports, loads: &[Load]) -> ContactSolu
     let result = solve_linear_contact(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -778,7 +779,7 @@ fn check_linear(mesh: &Mesh, supports: &Supports, loads: &[Load]) -> ContactSolu
     let f = load_vector(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -807,7 +808,7 @@ fn check_large_rotation(mesh: &Mesh, supports: &Supports, loads: &[Load]) -> Con
     let result = solve_nonlinear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -836,7 +837,7 @@ fn check_large_rotation(mesh: &Mesh, supports: &Supports, loads: &[Load]) -> Con
     let mut reaction = load_vector(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -1006,7 +1007,7 @@ fn assert_pairs(mesh: &Mesh, solution: &ContactSolution, push: f64) {
     };
     for pair in &solution.pairs {
         let mut point = position(pair.node);
-        for (&node, shape) in pair.face.iter().zip(pair.shape) {
+        for (&node, shape) in pair.face.iter().zip(&pair.shape) {
             point = std::array::from_fn(|axis| point[axis] - shape * position(node)[axis]);
         }
         let gap = dot(pair.normal, point);
@@ -1170,7 +1171,7 @@ fn gpu_contact_step_with_tied_nodes_uses_the_mixed_solver() {
             &[],
             &[],
             &vec![false; mesh.tets.len()],
-            &mesh.faces,
+            Faces::tri6(&mesh.faces),
             &mesh.face_ids,
             &mesh.locks,
             None,

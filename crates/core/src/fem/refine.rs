@@ -376,6 +376,7 @@ mod tests {
             locks: vec![Lock::Free; 10],
             tets: vec![[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]],
             faces: vec![],
+            quads: vec![],
             face_ids: vec![],
             warnings: vec![],
         }

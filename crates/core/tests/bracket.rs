@@ -5,7 +5,7 @@ use feather_core::fem::elastic::{INFILL_MODULUS_N, isotropic_d};
 use feather_core::fem::loads::{Load, load_vector};
 use feather_core::fem::post::{Post, post_process};
 use feather_core::fem::supports::{Supports, projectors};
-use feather_core::fem::{solve_linear, solve_linear_contact};
+use feather_core::fem::{Faces, solve_linear, solve_linear_contact};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::tet10::{Tet10Mesh, tet10};
@@ -118,7 +118,7 @@ fn benchmark_solve(case: &BracketCase, multigrid: bool) -> (Vec<f64>, SolveTimin
     let f = load_vector(
         &case.fe.nodes,
         &case.fe.tets,
-        &case.fe.faces,
+        Faces::new(&case.fe.faces, &case.fe.quads),
         &case.fe.face_ids,
         &case.fe.locks,
         Some(&case.geometry),
@@ -129,7 +129,7 @@ fn benchmark_solve(case: &BracketCase, multigrid: bool) -> (Vec<f64>, SolveTimin
     );
     let projectors = projectors(
         &case.fe.nodes,
-        &case.fe.faces,
+        Faces::new(&case.fe.faces, &case.fe.quads),
         &case.fe.face_ids,
         &case.fe.locks,
         Some(&case.geometry),
@@ -322,7 +322,7 @@ fn buckling_time() {
     let solution = solve_linear_contact(
         &case.fe.nodes,
         &case.fe.tets,
-        &case.fe.faces,
+        Faces::new(&case.fe.faces, &case.fe.quads),
         &case.fe.face_ids,
         &case.fe.locks,
         Some(&case.geometry),
@@ -422,7 +422,7 @@ fn bracket_back_contact_converges_without_penetration_or_tension() {
     let result = solve_linear_contact(
         &case.fe.nodes,
         &case.fe.tets,
-        &case.fe.faces,
+        Faces::new(&case.fe.faces, &case.fe.quads),
         &case.fe.face_ids,
         &case.fe.locks,
         Some(&case.geometry),
@@ -494,7 +494,7 @@ fn bracket_back_contact_converges_without_penetration_or_tension() {
     let f = load_vector(
         &case.fe.nodes,
         &case.fe.tets,
-        &case.fe.faces,
+        Faces::new(&case.fe.faces, &case.fe.quads),
         &case.fe.face_ids,
         &case.fe.locks,
         Some(&case.geometry),
@@ -614,7 +614,7 @@ fn bracket_mesh_tet10_linear_solve_and_post_process() {
     let displacement = solve_linear(
         &fe.nodes,
         &fe.tets,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(&geometry),

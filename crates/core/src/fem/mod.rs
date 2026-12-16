@@ -23,6 +23,54 @@ use elastic::{Layered, part_d};
 use loads::{Load, load_vector, mixed_load_vector};
 use supports::Supports;
 
+/// The boundary faces of a mesh: the TRI6 faces, then the QUAD8 faces (4 corners, then the
+/// mid-edge nodes of the edges 01, 12, 23, 30). The face ids are in the same order.
+#[derive(Clone, Copy, Default)]
+pub struct Faces<'a> {
+    pub tri6: &'a [[u32; 6]],
+    pub quad8: &'a [[u32; 8]],
+}
+
+impl<'a> Faces<'a> {
+    pub fn new(tri6: &'a [[u32; 6]], quad8: &'a [[u32; 8]]) -> Self {
+        Self { tri6, quad8 }
+    }
+
+    pub fn tri6(tri6: &'a [[u32; 6]]) -> Self {
+        Self { tri6, quad8: &[] }
+    }
+
+    pub fn len(&self) -> usize {
+        self.tri6.len() + self.quad8.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The nodes of each face.
+    pub fn iter(&self) -> impl Iterator<Item = &'a [u32]> + use<'a> {
+        let quad8 = self.quad8.iter().map(|face| &face[..]);
+        self.tri6.iter().map(|face| &face[..]).chain(quad8)
+    }
+}
+
+impl std::ops::Index<usize> for Faces<'_> {
+    type Output = [u32];
+
+    fn index(&self, index: usize) -> &[u32] {
+        match self.tri6.get(index) {
+            Some(face) => face,
+            None => &self.quad8[index - self.tri6.len()],
+        }
+    }
+}
+
+/// The corner nodes of a TRI6 or QUAD8 face.
+pub fn corners(face: &[u32]) -> &[u32] {
+    &face[..face.len() / 2]
+}
+
 /// The wall flag of the cell `index` in the order tetrahedra, prisms, pyramids. A missing flag is
 /// wall.
 pub fn is_raw(raw_cells: &[bool], index: usize) -> bool {
@@ -33,7 +81,7 @@ pub fn is_raw(raw_cells: &[bool], index: usize) -> bool {
 pub fn solve_linear_contact(
     nodes: &[Point],
     tets: &[[u32; 10]],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -68,7 +116,7 @@ pub fn solve_linear_contact_mixed(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -94,7 +142,7 @@ pub async fn solve_linear_contact_mixed_async(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -142,7 +190,7 @@ pub fn solve_linear_mixed(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -179,7 +227,7 @@ pub fn solve_linear_mixed(
 pub fn solve_linear(
     nodes: &[Point],
     tets: &[[u32; 10]],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,

@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, VecDeque};
 use crate::fem::element::tet10_det_j;
 use crate::fem::prism::penta15_self_weight;
 use crate::fem::pyramid::pyra13_self_weight;
-use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS, TRI6_POINTS, TRI6_WEIGHTS};
-use crate::fem::shape::{tet10_values, tri6_derivatives, tri6_values};
+use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS, face_quadrature};
+use crate::fem::shape::{face_center, face_shape, tet10_values};
+use crate::fem::{Faces, corners};
 use crate::geometry::bvh::closest_on_triangle;
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
@@ -41,21 +42,22 @@ pub enum Load {
 
 struct Sample {
     point: Point,
-    values: [f64; 6],
-    derivatives: [[f64; 2]; 6],
+    values: [f64; 8],
+    derivatives: [[f64; 2]; 8],
     tangents: [[f64; 3]; 2],
     normal: Point,
     area: f64,
     weight: f64,
 }
 
-fn position_samples(positions: &[Point; 6]) -> Vec<Sample> {
-    TRI6_POINTS
+/// The quadrature samples of a TRI6 face (6 positions) or a QUAD8 face (8 positions).
+fn position_samples(positions: &[Point]) -> Vec<Sample> {
+    let (points, weights) = face_quadrature(positions.len());
+    points
         .iter()
-        .zip(TRI6_WEIGHTS)
-        .map(|(&natural, weight)| {
-            let values = tri6_values(natural[0], natural[1]);
-            let derivatives = tri6_derivatives(natural[0], natural[1]);
+        .zip(weights)
+        .map(|(&natural, &weight)| {
+            let (values, derivatives) = face_shape(positions.len(), natural);
             let mut tangents = [[0.0; 3]; 2];
             for (position, derivative) in positions.iter().zip(derivatives) {
                 for coordinate in 0..2 {
@@ -86,15 +88,19 @@ fn position_samples(positions: &[Point; 6]) -> Vec<Sample> {
         .collect()
 }
 
-fn face_samples(nodes: &[Point], face: &[u32; 6]) -> Vec<Sample> {
-    let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-    position_samples(&positions)
+fn face_positions(nodes: &[Point], face: &[u32]) -> Vec<Point> {
+    face.iter().map(|&node| nodes[node as usize]).collect()
 }
 
-fn pressure_face_vector(positions: &[Point; 6], p: f64, load_fraction: f64) -> [f64; 18] {
-    let mut result = [0.0; 18];
+fn face_samples(nodes: &[Point], face: &[u32]) -> Vec<Sample> {
+    position_samples(&face_positions(nodes, face))
+}
+
+/// The nodal forces of a pressure on a TRI6 or QUAD8 face, 3 values for each node.
+fn pressure_face_vector(positions: &[Point], p: f64, load_fraction: f64) -> [f64; 24] {
+    let mut result = [0.0; 24];
     for sample in position_samples(positions) {
-        for local in 0..6 {
+        for local in 0..positions.len() {
             for component in 0..3 {
                 result[3 * local + component] += sample.values[local]
                     * p
@@ -110,7 +116,7 @@ fn pressure_face_vector(positions: &[Point; 6], p: f64, load_fraction: f64) -> [
 /// Assemble pressure on deformed positions at the given load fraction.
 pub fn follower_pressure_vector(
     nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     loads: &[Load],
     load_fraction: f64,
@@ -124,8 +130,7 @@ pub fn follower_pressure_vector(
             if !selected.contains(&id) {
                 continue;
             }
-            let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-            let local = pressure_face_vector(&positions, *p, load_fraction);
+            let local = pressure_face_vector(&face_positions(nodes, face), *p, load_fraction);
             for (local_node, &node) in face.iter().enumerate() {
                 for component in 0..3 {
                     result[3 * node as usize + component] += local[3 * local_node + component];
@@ -136,19 +141,20 @@ pub fn follower_pressure_vector(
     result
 }
 
-/// Return `d f_external / d u` for one deformed TRI6 pressure face.
+/// Return `d f_external / d u` for one deformed TRI6 or QUAD8 pressure face.
 ///
 /// Rows and columns use local DOF `3 * node + component`. The matrix is
 /// generally nonsymmetric. Its symmetric part can be used by a symmetric solver.
 pub fn follower_pressure_face_tangent(
-    positions: &[Point; 6],
+    positions: &[Point],
     p: f64,
     load_fraction: f64,
-) -> [[f64; 18]; 18] {
-    let mut result = [[0.0; 18]; 18];
+) -> [[f64; 24]; 24] {
+    let mut result = [[0.0; 24]; 24];
+    let count = positions.len();
     for sample in position_samples(positions) {
-        for row_node in 0..6 {
-            for column_node in 0..6 {
+        for row_node in 0..count {
+            for column_node in 0..count {
                 for column_component in 0..3 {
                     let mut delta_tangent0 = [0.0; 3];
                     let mut delta_tangent1 = [0.0; 3];
@@ -173,7 +179,7 @@ pub fn follower_pressure_face_tangent(
 
 fn add_force_samples(
     result: &mut [f64],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     loaded: Vec<(usize, Vec<Sample>)>,
     force: [f64; 3],
 ) {
@@ -197,12 +203,13 @@ fn add_force_samples(
     }
 }
 
-pub(crate) fn face_adjacency(faces: &[[u32; 6]]) -> Vec<Vec<usize>> {
+pub(crate) fn face_adjacency(faces: Faces<'_>) -> Vec<Vec<usize>> {
     let mut edges: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
     for (index, face) in faces.iter().enumerate() {
-        for local in 0..3 {
-            let a = face[local];
-            let b = face[(local + 1) % 3];
+        let corners = corners(face);
+        for local in 0..corners.len() {
+            let a = corners[local];
+            let b = corners[(local + 1) % corners.len()];
             edges.entry((a.min(b), a.max(b))).or_default().push(index);
         }
     }
@@ -234,14 +241,22 @@ pub(crate) enum Target<'a> {
     Point(Point),
 }
 
-pub(crate) fn nearest_face(nodes: &[Point], faces: &[[u32; 6]], point: Point) -> Option<usize> {
-    faces
-        .iter()
-        .map(|face| {
-            let [a, b, c] = [0, 1, 2].map(|corner| nodes[face[corner] as usize]);
+/// The squared distance from `point` to the flat triangles on the corners of `face`.
+pub(crate) fn face_distance2(nodes: &[Point], face: &[u32], point: Point) -> f64 {
+    let corners = corners(face);
+    (1..corners.len() - 1)
+        .map(|k| {
+            let [a, b, c] = [0, k, k + 1].map(|corner| nodes[corners[corner] as usize]);
             let offset = sub(point, closest_on_triangle(point, a, b, c));
             dot(offset, offset)
         })
+        .fold(f64::INFINITY, f64::min)
+}
+
+pub(crate) fn nearest_face(nodes: &[Point], faces: Faces<'_>, point: Point) -> Option<usize> {
+    faces
+        .iter()
+        .map(|face| face_distance2(nodes, face, point))
         .enumerate()
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(index, _)| index)
@@ -249,7 +264,7 @@ pub(crate) fn nearest_face(nodes: &[Point], faces: &[[u32; 6]], point: Point) ->
 
 pub(crate) fn target_seeds(
     nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     locks: &[Lock],
     geometry: Option<&Geometry>,
     scale: f64,
@@ -381,11 +396,11 @@ pub(crate) fn within(polylines: &[Vec<Point>], radius: f64, point: Point) -> boo
 /// mesh nodes on the zone boundary.
 pub(crate) fn face_within(
     nodes: &[Point],
-    face: &[u32; 6],
+    face: &[u32],
     polylines: &[Vec<Point>],
     radius: f64,
 ) -> bool {
-    face[..3]
+    corners(face)
         .iter()
         .all(|&node| within(polylines, radius * (1.0 + 1e-6), nodes[node as usize]))
 }
@@ -395,7 +410,7 @@ pub(crate) fn face_within(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn region_faces(
     nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     adjacency: &[Vec<usize>],
     seeds: &[bool],
     polylines: &[Vec<Point>],
@@ -434,7 +449,7 @@ pub(crate) fn region_faces(
 fn add_localized_force(
     result: &mut [f64],
     nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     adjacency: &[Vec<usize>],
     locks: &[Lock],
     geometry: &Geometry,
@@ -482,7 +497,7 @@ fn add_localized_force(
 pub fn dead_load_vector(
     nodes: &[Point],
     tets: &[[u32; 10]],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -588,8 +603,10 @@ pub fn dead_load_vector(
     result
 }
 
-fn face_area_normal(positions: &[Point; 6]) -> (f64, Point) {
-    let derivatives = tri6_derivatives(1.0 / 3.0, 1.0 / 3.0);
+/// The area and the unit normal of a TRI6 or QUAD8 face from its center.
+fn face_area_normal(positions: &[Point]) -> (f64, Point) {
+    let area = if positions.len() == 8 { 4.0 } else { 0.5 };
+    let (_, derivatives) = face_shape(positions.len(), face_center(positions.len()));
     let mut tangents = [[0.0; 3]; 2];
     for (position, derivative) in positions.iter().zip(derivatives) {
         for axis in 0..2 {
@@ -599,7 +616,7 @@ fn face_area_normal(positions: &[Point; 6]) -> (f64, Point) {
         }
     }
     let normal = cross(tangents[0], tangents[1]);
-    (0.5 * dot(normal, normal).sqrt(), unit(normal))
+    (area * dot(normal, normal).sqrt(), unit(normal))
 }
 
 fn orthogonal_rotation(covariance: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
@@ -673,9 +690,9 @@ fn area_center(samples: &[Sample], weights: &[Sample]) -> Point {
 
 /// Best-fit rotation of the current faces to the reference faces: the polar part of the area
 /// covariance about the area centroids, plus a normal term that keeps a planar selection regular.
-fn best_fit_rotation(reference: &[[Point; 6]], current: &[[Point; 6]]) -> [[f64; 3]; 3] {
-    let samples: Vec<Sample> = reference.iter().flat_map(position_samples).collect();
-    let current_samples: Vec<Sample> = current.iter().flat_map(position_samples).collect();
+fn best_fit_rotation(reference: &[Vec<Point>], current: &[Vec<Point>]) -> [[f64; 3]; 3] {
+    let samples: Vec<Sample> = reference.iter().flat_map(|p| position_samples(p)).collect();
+    let current_samples: Vec<Sample> = current.iter().flat_map(|p| position_samples(p)).collect();
     let center = area_center(&samples, &samples);
     let current_center = area_center(&current_samples, &samples);
     let mut covariance = [[0.0; 3]; 3];
@@ -718,23 +735,23 @@ fn best_fit_rotation(reference: &[[Point; 6]], current: &[[Point; 6]]) -> [[f64;
 pub fn moment_face_forces(
     reference_nodes: &[Point],
     current_nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     selected: &[u32],
     moment: [f64; 3],
     load_fraction: f64,
-) -> Vec<(usize, [f64; 18])> {
+) -> Vec<(usize, [f64; 24])> {
     let indices: Vec<usize> = (0..faces.len())
         .filter(|&index| selected.contains(&face_ids[index]))
         .collect();
-    let positions = |nodes: &[Point]| -> Vec<[Point; 6]> {
+    let positions = |nodes: &[Point]| -> Vec<Vec<Point>> {
         indices
             .iter()
-            .map(|&index| std::array::from_fn(|i| nodes[faces[index][i] as usize]))
+            .map(|&index| face_positions(nodes, &faces[index]))
             .collect()
     };
     let (reference, current) = (positions(reference_nodes), positions(current_nodes));
-    let samples: Vec<Sample> = reference.iter().flat_map(position_samples).collect();
+    let samples: Vec<Sample> = reference.iter().flat_map(|p| position_samples(p)).collect();
     let center = area_center(&samples, &samples);
     let mut inertia = [[0.0; 3]; 3];
     for sample in &samples {
@@ -754,14 +771,16 @@ pub fn moment_face_forces(
             .sum()
     });
     let rotation = best_fit_rotation(&reference, &current);
+    let mut rest = &samples[..];
     indices
         .into_iter()
-        .zip(samples.chunks(TRI6_POINTS.len()))
-        .map(|(index, samples)| {
-            let mut force = [0.0; 18];
+        .map(|index| {
+            let (samples, tail) = rest.split_at(face_quadrature(faces[index].len()).1.len());
+            rest = tail;
+            let mut force = [0.0; 24];
             for sample in samples {
                 let traction = cross(axis_vector, sub(sample.point, center));
-                for node in 0..6 {
+                for node in 0..faces[index].len() {
                     for row in 0..3 {
                         for column in 0..3 {
                             force[3 * node + row] += load_fraction
@@ -781,7 +800,7 @@ pub fn moment_face_forces(
 pub fn follower_moment_vector(
     reference_nodes: &[Point],
     current_nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     loads: &[Load],
     load_fraction: f64,
@@ -813,7 +832,7 @@ pub fn follower_moment_vector(
 
 pub fn moment_vector(
     nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     loads: &[Load],
     load_fraction: f64,
@@ -825,32 +844,28 @@ pub fn moment_vector(
 /// the best-fit rotation of this face. This is exact for a rigid rotation of the selection, and it
 /// keeps the matrix pattern of the face.
 pub fn moment_face_tangent(
-    reference: &[Point; 6],
-    current: &[Point; 6],
-    force: &[f64; 18],
-) -> [[f64; 18]; 18] {
+    reference: &[Point],
+    current: &[Point],
+    force: &[f64; 24],
+) -> [[f64; 24]; 24] {
     let step = 1e-6;
-    let rotation = |current: &[Point; 6]| {
-        best_fit_rotation(
-            std::slice::from_ref(reference),
-            std::slice::from_ref(current),
-        )
-    };
-    let base = rotation(current);
-    let local: [f64; 18] = std::array::from_fn(|index| {
+    let reference = [reference.to_vec()];
+    let rotation = |current: Vec<Point>| best_fit_rotation(&reference, &[current]);
+    let base = rotation(current.to_vec());
+    let local: [f64; 24] = std::array::from_fn(|index| {
         let node = index / 3;
         (0..3)
             .map(|k| base[k][index % 3] * force[3 * node + k])
             .sum()
     });
-    let mut tangent = [[0.0; 18]; 18];
-    for column in 0..18 {
-        let mut plus = *current;
-        let mut minus = *current;
+    let mut tangent = [[0.0; 24]; 24];
+    for column in 0..3 * current.len() {
+        let mut plus = current.to_vec();
+        let mut minus = current.to_vec();
         plus[column / 3][column % 3] += step;
         minus[column / 3][column % 3] -= step;
-        let (r_plus, r_minus) = (rotation(&plus), rotation(&minus));
-        for node in 0..6 {
+        let (r_plus, r_minus) = (rotation(plus), rotation(minus));
+        for node in 0..current.len() {
             for row in 0..3 {
                 tangent[3 * node + row][column] = (0..3)
                     .map(|k| (r_plus[row][k] - r_minus[row][k]) * local[3 * node + k])
@@ -866,7 +881,7 @@ pub fn moment_face_tangent(
 pub fn load_vector(
     nodes: &[Point],
     tets: &[[u32; 10]],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -896,7 +911,7 @@ pub fn mixed_dead_load_vector(
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
     raw_cells: &[bool],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -960,7 +975,7 @@ pub fn mixed_load_vector(
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
     raw_cells: &[bool],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -1012,7 +1027,7 @@ mod tests {
                 &prism,
                 &[],
                 raw_cells,
-                &[],
+                Faces::default(),
                 &[],
                 &[],
                 None,
@@ -1074,7 +1089,7 @@ mod tests {
         let f = load_vector(
             &nodes,
             &tets,
-            &faces,
+            Faces::tri6(&faces),
             &face_ids,
             &[],
             None,
@@ -1097,7 +1112,7 @@ mod tests {
         let f = load_vector(
             &nodes,
             &tets,
-            &faces,
+            Faces::tri6(&faces),
             &face_ids,
             &[],
             None,
@@ -1117,7 +1132,7 @@ mod tests {
         let f = load_vector(
             &nodes,
             &tets,
-            &faces,
+            Faces::tri6(&faces),
             &face_ids,
             &[],
             None,
@@ -1139,7 +1154,13 @@ mod tests {
         let p = -2.5;
         let load_fraction = 0.4;
         let loads = [Load::Pressure { faces: vec![7], p }];
-        let f = follower_pressure_vector(&nodes, &faces, &face_ids, &loads, load_fraction);
+        let f = follower_pressure_vector(
+            &nodes,
+            Faces::tri6(&faces),
+            &face_ids,
+            &loads,
+            load_fraction,
+        );
         close(resultant(&f), [0.0, p * load_fraction * 0.5, 0.0]);
 
         let positions: [Point; 6] = std::array::from_fn(|i| nodes[faces[0][i] as usize]);
@@ -1170,7 +1191,7 @@ mod tests {
         let force = follower_moment_vector(
             &nodes,
             &current,
-            &faces,
+            Faces::tri6(&faces),
             &face_ids,
             &[Load::Moment {
                 faces: vec![7],
@@ -1219,6 +1240,87 @@ mod tests {
         (nodes, faces, face_ids)
     }
 
+    /// The square of [`split_square`] in `n²` QUAD8 faces, with 2 face ids.
+    fn quad_square(n: usize) -> (Vec<Point>, Vec<[u32; 8]>, Vec<u32>) {
+        let (nodes, _, _) = split_square(n);
+        let side = 2 * n + 1;
+        let id = |i: usize, j: usize| (j * side + i) as u32;
+        let mut quads = Vec::new();
+        for j in (0..2 * n).step_by(2) {
+            for i in (0..2 * n).step_by(2) {
+                quads.push([
+                    id(i, j),
+                    id(i + 2, j),
+                    id(i + 2, j + 2),
+                    id(i, j + 2),
+                    id(i + 1, j),
+                    id(i + 2, j + 1),
+                    id(i + 1, j + 2),
+                    id(i, j + 1),
+                ]);
+            }
+        }
+        let face_ids = (0..quads.len()).map(|index| (index % 2) as u32).collect();
+        (nodes, quads, face_ids)
+    }
+
+    #[test]
+    fn uniform_pressure_on_a_quad8_face_gives_the_exact_nodal_forces() {
+        let (nodes, quads, _) = quad_square(1);
+        let p = 1.5;
+        let loads = [Load::Pressure { faces: vec![4], p }];
+        let f = follower_pressure_vector(&nodes, Faces::new(&[], &quads), &[4], &loads, 1.0);
+        // The area is 4: the corners take -1/12 and the mid-edge nodes 1/3 of the force.
+        close(resultant(&f), [0.0, 0.0, 4.0 * p]);
+        for (local, &node) in quads[0].iter().enumerate() {
+            let share = if local < 4 { -1.0 / 12.0 } else { 1.0 / 3.0 };
+            close(
+                f[3 * node as usize..][..3].try_into().unwrap(),
+                [0.0, 0.0, 4.0 * p * share],
+            );
+        }
+        let force = [1.0, -2.0, 3.0];
+        let loads = [Load::Force {
+            faces: vec![4],
+            f: force,
+        }];
+        let f = load_vector(
+            &nodes,
+            &[],
+            Faces::new(&[], &quads),
+            &[4],
+            &[],
+            None,
+            1.0,
+            0.0,
+            [0.0; 3],
+            &loads,
+        );
+        close(resultant(&f), force);
+    }
+
+    #[test]
+    fn follower_pressure_tangent_of_a_quad8_face_matches_finite_differences() {
+        let (nodes, quads, _) = quad_square(1);
+        let mut positions: Vec<Point> = quads[0].iter().map(|&n| nodes[n as usize]).collect();
+        positions[5][2] += 0.3;
+        positions[2][0] += 0.2;
+        let (p, load_fraction) = (-2.5, 0.4);
+        let tangent = follower_pressure_face_tangent(&positions, p, load_fraction);
+        let step = 1e-6;
+        for column in 0..24 {
+            let (mut plus, mut minus) = (positions.clone(), positions.clone());
+            plus[column / 3][column % 3] += step;
+            minus[column / 3][column % 3] -= step;
+            let f_plus = pressure_face_vector(&plus, p, load_fraction);
+            let f_minus = pressure_face_vector(&minus, p, load_fraction);
+            for row in 0..24 {
+                let expected = (f_plus[row] - f_minus[row]) / (2.0 * step);
+                assert!((tangent[row][column] - expected).abs() < 1e-8);
+            }
+        }
+    }
+
     #[test]
     fn moment_is_one_linear_traction_on_the_whole_selection() {
         let loads = [Load::Moment {
@@ -1226,9 +1328,17 @@ mod tests {
             m: [1.0, 2.0, 3.0],
         }];
         let expected = [[0.0, -1.5, 0.0], [1.5, 0.0, 0.0], [-2.0, 1.0, 0.0]];
-        for n in [1, 3] {
+        let cases = [1, 3].into_iter().flat_map(|n| {
             let (nodes, faces, face_ids) = split_square(n);
-            let force = moment_vector(&nodes, &faces, &face_ids, &loads, 1.0);
+            let (_, quads, quad_ids) = quad_square(n);
+            [
+                (nodes.clone(), faces, vec![], face_ids),
+                (nodes, vec![], quads, quad_ids),
+            ]
+        });
+        for (nodes, faces, quads, face_ids) in cases {
+            let faces = Faces::new(&faces, &quads);
+            let force = moment_vector(&nodes, faces, &face_ids, &loads, 1.0);
             close(resultant(&force), [0.0; 3]);
             for (row, expected) in expected.iter().enumerate() {
                 let actual = std::array::from_fn(|column| {
@@ -1241,7 +1351,7 @@ mod tests {
                 close(actual, *expected);
             }
             let current: Vec<Point> = nodes.iter().map(|x| [x[0], -x[2], x[1]]).collect();
-            let turned = follower_moment_vector(&nodes, &current, &faces, &face_ids, &loads, 1.0);
+            let turned = follower_moment_vector(&nodes, &current, faces, &face_ids, &loads, 1.0);
             for (f, turned) in force
                 .as_chunks::<3>()
                 .0

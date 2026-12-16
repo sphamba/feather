@@ -1,5 +1,6 @@
 use std::f64::consts::PI;
 
+use crate::fem::Faces;
 use crate::fem::assembly::{BsrMatrix, add_computed_elements, assemble_mixed};
 use crate::fem::buckling::normalize;
 use crate::fem::elastic::Layered;
@@ -94,7 +95,7 @@ pub fn check(
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
     raw_cells: &[bool],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -109,8 +110,16 @@ pub fn check(
         return Err("The vibration check needs a density more than 0.".to_string());
     }
     progress("Assembly", 0, f64::NAN, 0.0);
-    let (supports, faces, face_ids) = resolve(nodes, faces, face_ids, locks, geometry, supports);
-    let data = contact_data(nodes, &faces, &face_ids, locks, geometry, &supports);
+    let (supports, tri6, quad8, face_ids) =
+        resolve(nodes, faces, face_ids, locks, geometry, supports);
+    let data = contact_data(
+        nodes,
+        Faces::new(&tri6, &quad8),
+        &face_ids,
+        locks,
+        geometry,
+        &supports,
+    );
     let constraints = selected_constraints(nodes, &supports, &data, None);
     if !rigid_body_held(nodes, &constraints) {
         return Err(RIGID_BODY_ERROR.to_string());

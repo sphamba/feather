@@ -10,12 +10,15 @@ use feather_core::fem::nonlinear::{
 };
 use feather_core::fem::post::{Region, post_process_mixed, post_process_nonlinear};
 use feather_core::fem::supports::Supports;
-use feather_core::fem::{buckling, solve_linear, solve_linear_contact_mixed, solve_linear_mixed};
+use feather_core::fem::{
+    Faces, buckling, solve_linear, solve_linear_contact_mixed, solve_linear_mixed,
+};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 mod common;
 use common::layered_mesh;
 use feather_core::mesh::layer::LayerMesh;
+use feather_core::mesh::sweep::swept_mesh;
 use feather_core::mesh::{Lock, Params, Point, TetMesh, boundary_triangles, mesh};
 use feather_core::stl::{Mesh as StlMesh, parse};
 
@@ -188,13 +191,20 @@ fn wall_box(dimensions: [f64; 3], _counts: [usize; 3], thickness: f64) -> LayerM
         &mut |_, _| {},
     )
     .expect("box wall layer");
-    for (face, id) in mesh.faces.iter().zip(&mut mesh.face_ids) {
+    box_face_ids(&mut mesh, dimensions);
+    mesh
+}
+
+/// Sets the face ids of a box mesh: 0 and 1 at x = 0 and x = max, then y, then z.
+fn box_face_ids(mesh: &mut LayerMesh, dimensions: [f64; 3]) {
+    let corners =
+        (mesh.faces.iter().map(|face| &face[..3])).chain(mesh.quads.iter().map(|quad| &quad[..4]));
+    for (face, id) in corners.zip(&mut mesh.face_ids) {
         let center: Point = std::array::from_fn(|axis| {
-            face[..3]
-                .iter()
+            face.iter()
                 .map(|&node| mesh.nodes[node as usize][axis])
                 .sum::<f64>()
-                / 3.0
+                / face.len() as f64
         });
         *id = if center[0].abs() < 1e-10 {
             0
@@ -211,7 +221,6 @@ fn wall_box(dimensions: [f64; 3], _counts: [usize; 3], thickness: f64) -> LayerM
             5
         };
     }
-    mesh
 }
 
 fn solid_box(dimensions: [f64; 3], counts: [usize; 3]) -> Tet10 {
@@ -240,7 +249,7 @@ fn solve(mesh: &LayerMesh, infill: f64, load: [f64; 3]) -> Vec<f64> {
         &mesh.tets,
         &mesh.prisms,
         &mesh.pyramids,
-        &mesh.faces,
+        Faces::new(&mesh.faces, &mesh.quads),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -269,7 +278,7 @@ fn solve_nonlinear_wall(
         &mesh.prisms,
         &mesh.pyramids,
         &mesh.raw_tets,
-        &mesh.faces,
+        Faces::new(&mesh.faces, &mesh.quads),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -300,12 +309,7 @@ fn solve_nonlinear_wall(
     )
 }
 
-fn tip_average(
-    faces: &[[u32; 6]],
-    face_ids: &[u32],
-    displacement: &[f64],
-    component: usize,
-) -> f64 {
+fn tip_average(faces: Faces<'_>, face_ids: &[u32], displacement: &[f64], component: usize) -> f64 {
     let nodes: BTreeSet<_> = faces
         .iter()
         .zip(face_ids)
@@ -486,7 +490,7 @@ fn pyramid_nonlinear_solve_and_post_use_the_mixed_patch() {
         &mesh.tets,
         &mesh.prisms,
         &mesh.pyramids,
-        &mesh.faces,
+        Faces::new(&mesh.faces, &mesh.quads),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -506,7 +510,7 @@ fn pyramid_nonlinear_solve_and_post_use_the_mixed_patch() {
         &mesh.prisms,
         &mesh.pyramids,
         &mesh.raw_tets,
-        &mesh.faces,
+        Faces::new(&mesh.faces, &mesh.quads),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -610,7 +614,13 @@ fn wall_and_core_bar_matches_axial_stiffness() {
     const FORCE: f64 = 2.0;
     let mesh = wall_box([L, A, A], [6, 1, 1], T);
     let displacement = solve(&mesh, INFILL, [FORCE, 0.0, 0.0]);
-    let actual = FORCE / tip_average(&mesh.faces, &mesh.face_ids, &displacement, 0);
+    let actual = FORCE
+        / tip_average(
+            Faces::new(&mesh.faces, &mesh.quads),
+            &mesh.face_ids,
+            &displacement,
+            0,
+        );
     let core_e = core_modulus(2000.0, INFILL, INFILL_MODULUS_N);
     let wall_area = A * A - (A - 2.0 * T).powi(2);
     let expected = (2000.0 * wall_area + core_e * (A - 2.0 * T).powi(2)) / L;
@@ -637,7 +647,12 @@ fn validate_wall_bending(aspect: f64, contrast: f64) -> BendingValidation {
     let wall = wall_box(dimensions, [nx, 5, 1], T);
     let infill = (1.0 / contrast).powf(1.0 / INFILL_MODULUS_N);
     let wall_displacement = solve(&wall, infill, [0.0, 0.0, -0.01]);
-    let wall_tip = tip_average(&wall.faces, &wall.face_ids, &wall_displacement, 2);
+    let wall_tip = tip_average(
+        Faces::new(&wall.faces, &wall.quads),
+        &wall.face_ids,
+        &wall_displacement,
+        2,
+    );
 
     let reference = solid_box(dimensions, [nx, 5, 30]);
     let raw_tets: Vec<_> = reference
@@ -663,7 +678,7 @@ fn validate_wall_bending(aspect: f64, contrast: f64) -> BendingValidation {
         &reference.tets,
         &[],
         &[],
-        &reference.faces,
+        Faces::tri6(&reference.faces),
         &reference.face_ids,
         &locks,
         None,
@@ -683,7 +698,7 @@ fn validate_wall_bending(aspect: f64, contrast: f64) -> BendingValidation {
     )
     .unwrap();
     let reference_tip = tip_average(
-        &reference.faces,
+        Faces::tri6(&reference.faces),
         &reference.face_ids,
         &reference_displacement,
         2,
@@ -720,6 +735,61 @@ fn thin_plate_wall_bending_matches_resolved_tet10() {
     );
 }
 
+/// A plate of prism columns with QUAD8 side faces bends as a fine TET10 plate. The plate is
+/// fixed at x = 0 and has a shear force on the QUAD8 faces at x = max.
+#[test]
+fn prism_column_plate_bending_matches_resolved_tet10() {
+    let dimensions = [40.0, 10.0, 2.0];
+    let mut plate = swept_mesh(&box_geometry(dimensions), None, &Params::default(), 0.0)
+        .unwrap()
+        .expect("plate columns");
+    assert!(plate.tets.is_empty() && plate.pyramids.is_empty());
+    box_face_ids(&mut plate, dimensions);
+    assert!(plate.face_ids[plate.faces.len()..].contains(&0));
+    assert!(plate.face_ids[plate.faces.len()..].contains(&1));
+    let load = [0.0, 0.0, -0.01];
+    let tip = tip_average(
+        Faces::new(&plate.faces, &plate.quads),
+        &plate.face_ids,
+        &solve(&plate, 1.0, load),
+        2,
+    );
+    let reference = solid_box(dimensions, [40, 10, 6]);
+    let reference_displacement = solve_linear(
+        &reference.nodes,
+        &reference.tets,
+        Faces::tri6(&reference.faces),
+        &reference.face_ids,
+        &vec![Lock::Free; reference.nodes.len()],
+        None,
+        [2000.0, 0.3, 0.0],
+        [0.0; 3],
+        &Supports {
+            fixed_faces: vec![0],
+            ..Supports::default()
+        },
+        &[Load::Force {
+            faces: vec![1],
+            f: load,
+        }],
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    let reference_tip = tip_average(
+        Faces::tri6(&reference.faces),
+        &reference.face_ids,
+        &reference_displacement,
+        2,
+    );
+    let error = (tip - reference_tip) / reference_tip;
+    eprintln!(
+        "prism plate: {} prisms, tip {tip:.9}, TET10 {reference_tip:.9}, error {:.4} %",
+        plate.prisms.len(),
+        100.0 * error
+    );
+    assert!(error.abs() < 0.02, "tip error {:.4} %", 100.0 * error);
+}
+
 #[test]
 #[ignore = "six resolved TET10 reference solves"]
 fn one_prism_layer_bending_sweep() {
@@ -748,7 +818,7 @@ fn mixed_self_weight_uses_the_cell_volumes_and_densities() {
         &mesh.prisms,
         &mesh.pyramids,
         &mesh.raw_tets,
-        &mesh.faces,
+        Faces::new(&mesh.faces, &mesh.quads),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -786,7 +856,7 @@ fn full_infill_is_bit_for_bit_identical_to_the_solid_solve() {
     let solid = solve_linear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &locks,
         None,
@@ -802,7 +872,7 @@ fn full_infill_is_bit_for_bit_identical_to_the_solid_solve() {
         &mesh.tets,
         &[],
         &[],
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &locks,
         None,
@@ -958,7 +1028,7 @@ fn cylinder_result() -> CylinderResult {
         &fe.tets,
         &fe.prisms,
         &fe.pyramids,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(&geometry),
@@ -1007,7 +1077,7 @@ fn cylinder_result() -> CylinderResult {
     let displacement = solve_linear(
         &solid.nodes,
         &solid.tets,
-        &solid.faces,
+        Faces::new(&solid.faces, &solid.quads),
         &solid.face_ids,
         &solid.locks,
         Some(&geometry),
@@ -1282,7 +1352,7 @@ fn wall_euler_column_buckling_matches_composite_theory() {
         &mesh.tets,
         &mesh.prisms,
         &mesh.pyramids,
-        &mesh.faces,
+        Faces::new(&mesh.faces, &mesh.quads),
         &mesh.face_ids,
         &mesh.locks,
         None,
@@ -1613,7 +1683,7 @@ fn bracket_result(thickness: f64, infill: f64) -> (usize, usize, usize, f64, f64
     let solid = solve_linear(
         &solid.nodes,
         &solid.tets,
-        &solid.faces,
+        Faces::new(&solid.faces, &solid.quads),
         &solid.face_ids,
         &solid.locks,
         Some(&geometry),
@@ -1630,7 +1700,7 @@ fn bracket_result(thickness: f64, infill: f64) -> (usize, usize, usize, f64, f64
         &wall_mesh.tets,
         &wall_mesh.prisms,
         &wall_mesh.pyramids,
-        &wall_mesh.faces,
+        Faces::new(&wall_mesh.faces, &wall_mesh.quads),
         &wall_mesh.face_ids,
         &wall_mesh.locks,
         Some(&geometry),
@@ -1757,7 +1827,7 @@ fn prism_conditioning_sweep() {
                     &mesh.tets,
                     &mesh.prisms,
                     &mesh.pyramids,
-                    &mesh.faces,
+                    Faces::new(&mesh.faces, &mesh.quads),
                     &mesh.face_ids,
                     &mesh.locks,
                     None,

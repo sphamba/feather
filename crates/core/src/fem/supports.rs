@@ -3,8 +3,9 @@ use std::sync::OnceLock;
 use crate::fem::loads::{
     Target, face_adjacency, face_within, region_faces, target_polylines, target_seeds, within,
 };
-use crate::fem::quadrature::{TRI6_POINTS, TRI6_WEIGHTS};
-use crate::fem::shape::{tri6_derivatives, tri6_values};
+use crate::fem::quadrature::face_quadrature;
+use crate::fem::shape::{face_center, face_natural, face_shape};
+use crate::fem::{Faces, corners};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::{FACE_ANGLE_DEG, Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
@@ -126,7 +127,7 @@ impl Supports {
     }
 }
 
-fn nearest_node(nodes: &[Point], faces: &[[u32; 6]], point: Point) -> Option<u32> {
+fn nearest_node(nodes: &[Point], faces: Faces<'_>, point: Point) -> Option<u32> {
     let distance = |node: u32| {
         let offset = sub(nodes[node as usize], point);
         dot(offset, offset)
@@ -138,32 +139,38 @@ fn nearest_node(nodes: &[Point], faces: &[[u32; 6]], point: Point) -> Option<u32
         .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
 }
 
+/// The resolved supports, the TRI6 faces, the QUAD8 faces and the ids of both in this order.
+type Resolved = (Supports, Vec<[u32; 6]>, Vec<[u32; 8]>, Vec<u32>);
+
 /// Converts the radii and the surface points to mesh data. A fixed region uses the region rule
 /// of a localized force. A resting or lifting point adds faces with a new id: the faces of its
 /// mesh face that are fully inside the radius, or one face on the nearest node with the point
 /// normal. The returned faces are the input faces followed by the added faces.
 pub fn resolve(
     nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
     supports: &Supports,
-) -> (Supports, Vec<[u32; 6]>, Vec<u32>) {
+) -> Resolved {
     let mut resolved = Supports {
         fixed_radii: Vec::new(),
         rest_points: Vec::new(),
         lift_points: Vec::new(),
         ..supports.clone()
     };
-    let mut all_faces = faces.to_vec();
-    let mut all_ids = face_ids.to_vec();
     if supports.fixed_radii.iter().all(|&radius| radius <= 0.0)
         && supports.rest_points.is_empty()
         && supports.lift_points.is_empty()
         && supports.displacements.is_empty()
     {
-        return (resolved, all_faces, all_ids);
+        return (
+            resolved,
+            faces.tri6.to_vec(),
+            faces.quad8.to_vec(),
+            face_ids.to_vec(),
+        );
     }
     if !supports.displacements.is_empty() {
         let fixed = |supports: &Supports| {
@@ -202,9 +209,18 @@ pub fn resolve(
             && supports.rest_points.is_empty()
             && supports.lift_points.is_empty()
         {
-            return (resolved, all_faces, all_ids);
+            return (
+                resolved,
+                faces.tri6.to_vec(),
+                faces.quad8.to_vec(),
+                face_ids.to_vec(),
+            );
         }
     }
+    let mut all_faces = faces.tri6.to_vec();
+    let mut all_quads = faces.quad8.to_vec();
+    let (all_ids, quad_ids) = face_ids.split_at(all_faces.len());
+    let (mut all_ids, mut quad_ids) = (all_ids.to_vec(), quad_ids.to_vec());
     let adjacency = face_adjacency(faces);
     let targets = supports
         .fixed_edges
@@ -280,8 +296,13 @@ pub fn resolve(
         };
         if region.iter().any(|&active| active) {
             for (face, _) in faces.iter().zip(region).filter(|(_, active)| *active) {
-                all_faces.push(*face);
-                all_ids.push(id);
+                if let Ok(quad) = face.try_into() {
+                    all_quads.push(quad);
+                    quad_ids.push(id);
+                } else {
+                    all_faces.push(face.try_into().expect("a face has 6 or 8 nodes"));
+                    all_ids.push(id);
+                }
             }
         } else if let Some(node) = nearest_node(nodes, faces, point.point) {
             all_faces.push([node; 6]);
@@ -289,24 +310,16 @@ pub fn resolve(
             resolved.point_normals.push((id, unit(point.normal)));
         }
     }
-    (resolved, all_faces, all_ids)
+    all_ids.extend(quad_ids);
+    (resolved, all_faces, all_quads, all_ids)
 }
-
-const TRI6_NATURAL: [[f64; 2]; 6] = [
-    [0.0, 0.0],
-    [1.0, 0.0],
-    [0.0, 1.0],
-    [0.5, 0.0],
-    [0.5, 0.5],
-    [0.0, 0.5],
-];
 
 /// The fixed nodes, the rest face ids and the normals of each node on each rest face.
 pub(crate) type SupportData = (Vec<bool>, Vec<u32>, Vec<Vec<Vec<Point>>>);
 
 pub(crate) fn support_data(
     nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -372,10 +385,11 @@ pub(crate) fn support_data(
             normals[face[0] as usize][slot].push(normal);
             continue;
         }
-        let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
+        let positions: Vec<Point> = face.iter().map(|&node| nodes[node as usize]).collect();
         let mut area = 0.0;
-        for (&natural, weight) in TRI6_POINTS.iter().zip(TRI6_WEIGHTS) {
-            let derivatives = tri6_derivatives(natural[0], natural[1]);
+        let (points, weights) = face_quadrature(face.len());
+        for (&natural, weight) in points.iter().zip(weights) {
+            let (_, derivatives) = face_shape(face.len(), natural);
             let mut tangents = [[0.0; 3]; 2];
             for (position, derivative) in positions.iter().zip(derivatives) {
                 for coordinate in 0..2 {
@@ -390,8 +404,7 @@ pub(crate) fn support_data(
         }
 
         for (local, &node) in face.iter().enumerate() {
-            let natural = TRI6_NATURAL[local];
-            let derivatives = tri6_derivatives(natural[0], natural[1]);
+            let (_, derivatives) = face_shape(face.len(), face_natural(face.len(), local));
             let mut tangents = [[0.0; 3]; 2];
             for (position, derivative) in positions.iter().zip(derivatives) {
                 for coordinate in 0..2 {
@@ -434,7 +447,10 @@ pub(crate) fn support_data(
                     .iter()
                     .zip(face_ids)
                     .filter(|(_, face_id)| **face_id == id)
-                    .map(|(face, _)| [face[0], face[1], face[2]])
+                    .flat_map(|(face, _)| {
+                        let c = corners(face);
+                        (1..c.len() - 1).map(move |k| [c[0], c[k], c[k + 1]])
+                    })
                     .collect(),
             };
             if wall.triangles.is_empty() {
@@ -472,7 +488,7 @@ pub(crate) fn support_data(
 /// [`contact_slots`].
 pub(crate) fn contact_data(
     nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -540,7 +556,7 @@ pub(crate) fn selected_constraints(
 
 pub(crate) fn constraints(
     nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -579,7 +595,7 @@ pub(crate) fn project_constraints(constraints: &[Vec<Point>]) -> Vec<[[f64; 3]; 
 
 pub fn projectors(
     nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -593,7 +609,7 @@ pub fn projectors(
 /// Gap and normal force of each lift face. `data` is the [`contact_data`] of the faces.
 pub(crate) fn contact_values(
     nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     supports: &Supports,
     (_, slots, normals): &SupportData,
@@ -610,8 +626,8 @@ pub(crate) fn contact_values(
             if supports.lift_faces.contains(&id)
                 && let Ok(slot) = slots.binary_search(&id)
             {
-                let positions: [Point; 6] = std::array::from_fn(|i| nodes[face[i] as usize]);
-                let derivatives = tri6_derivatives(1.0 / 3.0, 1.0 / 3.0);
+                let positions: Vec<Point> = face.iter().map(|&n| nodes[n as usize]).collect();
+                let (shape, derivatives) = face_shape(face.len(), face_center(face.len()));
                 let mut tangents = [[0.0; 3]; 2];
                 for (position, derivative) in positions.iter().zip(derivatives) {
                     for coordinate in 0..2 {
@@ -628,7 +644,6 @@ pub(crate) fn contact_values(
                     .map_or_else(|| cross(tangents[0], tangents[1]), |&(_, normal)| normal);
                 if dot(normal, normal) != 0.0 {
                     let normal = unit(normal);
-                    let shape = tri6_values(1.0 / 3.0, 1.0 / 3.0);
                     let mut center = [0.0; 3];
                     for (local, &node) in face.iter().enumerate() {
                         let node = node as usize;
@@ -879,7 +894,7 @@ mod tests {
         };
         let p = projectors(
             &nodes,
-            &[[0, 1, 2, 3, 4, 5]],
+            Faces::tri6(&[[0, 1, 2, 3, 4, 5]]),
             &[2],
             &[Lock::Free; 6],
             None,
@@ -912,7 +927,14 @@ mod tests {
             rests_on_faces: vec![0, 1],
             ..Supports::default()
         };
-        let p = projectors(&nodes, &faces, &[0, 1], &[Lock::Free; 9], None, &supports);
+        let p = projectors(
+            &nodes,
+            Faces::tri6(&faces),
+            &[0, 1],
+            &[Lock::Free; 9],
+            None,
+            &supports,
+        );
         close(p[0], [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]);
     }
 
@@ -923,14 +945,28 @@ mod tests {
             rests_on_faces: vec![0],
             ..Supports::default()
         };
-        let p = projectors(&nodes, &faces, &[0, 0], &[Lock::Free; 9], None, &rest);
+        let p = projectors(
+            &nodes,
+            Faces::tri6(&faces),
+            &[0, 0],
+            &[Lock::Free; 9],
+            None,
+            &rest,
+        );
         close(p[0], [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]);
         let lift = Supports {
             lift_faces: vec![0],
             ..Supports::default()
         };
         let active = vec![vec![true]; nodes.len()];
-        let data = contact_data(&nodes, &faces, &[0, 0], &[Lock::Free; 9], None, &lift);
+        let data = contact_data(
+            &nodes,
+            Faces::tri6(&faces),
+            &[0, 0],
+            &[Lock::Free; 9],
+            None,
+            &lift,
+        );
         let held = selected_constraints(&nodes, &lift, &data, Some(&active));
         assert_eq!(held[0].len(), 1);
     }
@@ -977,12 +1013,12 @@ mod tests {
             lift_faces: vec![0],
             ..Supports::default()
         };
-        let directions = constraints(&nodes, &faces, &face_ids, &[], None, &supports);
-        let data = contact_data(&nodes, &faces, &face_ids, &[], None, &supports);
+        let directions = constraints(&nodes, Faces::tri6(&faces), &face_ids, &[], None, &supports);
+        let data = contact_data(&nodes, Faces::tri6(&faces), &face_ids, &[], None, &supports);
         let run = || {
             let contact = contact_values(
                 &nodes,
-                &faces,
+                Faces::tri6(&faces),
                 &face_ids,
                 &supports,
                 &data,
@@ -1014,7 +1050,14 @@ mod tests {
             rests_on_faces: vec![0, 1],
             ..Supports::default()
         };
-        let p = projectors(&nodes, &faces, &[0, 1], &[Lock::Free; 9], None, &supports);
+        let p = projectors(
+            &nodes,
+            Faces::tri6(&faces),
+            &[0, 1],
+            &[Lock::Free; 9],
+            None,
+            &supports,
+        );
         close(p[0], [[0.0; 3]; 3]);
     }
 }

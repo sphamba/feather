@@ -4,8 +4,8 @@ use std::time::Instant;
 use feather_core::fem::loads::Load;
 use feather_core::fem::post::{Post, post_process};
 use feather_core::fem::refine::{indicator, refine_mesh};
-use feather_core::fem::solve_linear;
 use feather_core::fem::supports::Supports;
+use feather_core::fem::{Faces, solve_linear};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::mesh::features::delaunay_feature_nodes;
@@ -343,7 +343,7 @@ fn solve_case(
     let displacement = solve_linear(
         &fe.nodes,
         &fe.tets,
-        &fe.faces,
+        Faces::new(&fe.faces, &fe.quads),
         &fe.face_ids,
         &fe.locks,
         Some(geometry),

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
+use feather_core::fem::Faces;
 use feather_core::fem::{
     assembly::BsrMatrix,
     elastic::{Layered, isotropic_d},
@@ -293,7 +294,7 @@ fn mesh_load_vector(mesh: &Mesh, loads: &[Load]) -> Vec<f64> {
     load_vector(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &mesh.locks,
         Some(&mesh.geometry),
@@ -455,7 +456,7 @@ fn benchmark_solve(mesh: &Mesh, multigrid: bool) -> (Vec<f64>, SolveTiming) {
     let f = mesh_load_vector(mesh, &loads);
     let projectors = projectors(
         &mesh.nodes,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &[],
         None,
@@ -969,7 +970,7 @@ fn tip_edge_cantilever_matches_euler_bernoulli_within_five_percent() {
     let displacement = solve_linear(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &mesh.locks,
         Some(&mesh.geometry),
@@ -1026,7 +1027,7 @@ fn timoshenko_cantilever_convergence_and_reactions() {
         let u = solve_linear(
             &mesh.nodes,
             &mesh.tets,
-            &mesh.faces,
+            Faces::tri6(&mesh.faces),
             &mesh.face_ids,
             &mesh.locks,
             Some(&mesh.geometry),
@@ -1135,7 +1136,7 @@ fn layered_cantilever_bends_with_the_modulus_along_the_bar() {
         let u = solve_linear_contact(
             &mesh.nodes,
             &mesh.tets,
-            &mesh.faces,
+            Faces::tri6(&mesh.faces),
             &mesh.face_ids,
             &mesh.locks,
             Some(&mesh.geometry),

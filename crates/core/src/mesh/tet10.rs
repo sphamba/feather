@@ -26,7 +26,8 @@ pub struct Tet10Mesh {
     pub locks: Vec<Lock>,
     pub tets: Vec<[u32; 10]>,
     pub faces: Vec<[u32; 6]>,
-    /// STL face ids, aligned with `faces`.
+    pub quads: Vec<[u32; 8]>,
+    /// STL face ids, aligned with `faces` and then `quads`.
     pub face_ids: Vec<u32>,
     pub warnings: Vec<String>,
 }
@@ -221,6 +222,7 @@ pub fn tet10(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh) -> Tet10Mesh {
         locks,
         tets,
         faces,
+        quads: Vec::new(),
         face_ids: mesh.boundary_face_ids.clone(),
         warnings,
     }

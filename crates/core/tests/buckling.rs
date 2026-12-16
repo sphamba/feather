@@ -8,8 +8,8 @@ use feather_core::fem::contact::ContactSolution;
 use feather_core::fem::elastic::{INFILL_MODULUS_N, isotropic_d};
 use feather_core::fem::loads::{Load, load_vector};
 use feather_core::fem::modal::{self, Modal, RIGID_BODY_ERROR};
-use feather_core::fem::solve_linear_contact;
 use feather_core::fem::supports::Supports;
+use feather_core::fem::{Faces, solve_linear_contact};
 use feather_core::mesh::{Lock, boundary_triangles};
 use feather_core::solver::pcg;
 use feather_core::solver::pmg::Multigrid;
@@ -155,7 +155,7 @@ fn solve(mesh: &Mesh, supports: &Supports) -> ContactSolution {
     solve_linear_contact(
         &mesh.nodes,
         &mesh.tets,
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,
@@ -269,7 +269,7 @@ fn pinned_buckling() -> &'static Buckling {
         let load = load_vector(
             &mesh.nodes,
             &mesh.tets,
-            &mesh.faces,
+            Faces::tri6(&mesh.faces),
             &mesh.face_ids,
             &locks,
             None,
@@ -519,7 +519,7 @@ fn vibration(supports: &Supports, mode_count: usize) -> Result<Modal, String> {
         &[],
         &[],
         &vec![true; mesh.tets.len()],
-        &mesh.faces,
+        Faces::tri6(&mesh.faces),
         &mesh.face_ids,
         &vec![Lock::Free; mesh.nodes.len()],
         None,

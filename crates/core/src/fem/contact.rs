@@ -2,8 +2,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use crate::fem::Faces;
 use crate::fem::assembly::BsrMatrix;
-use crate::fem::shape::{tri6_derivatives, tri6_values};
+use crate::fem::shape::{face_natural, face_shape};
 use crate::fem::supports::{
     SupportData, Supports, contact_data, contact_slots, contact_values, nodal_contact_values,
     project_constraints, resolve, rigid_body_held, selected_constraints, support_data,
@@ -46,7 +47,7 @@ fn active_face_ids(supports: &Supports, face_ids: &[u32], active: &[bool]) -> Ve
 
 /// A node of one side of a "Contact" and the nearest point of a face of the other side. The gap is
 /// `g = n · (x - Σ Nᵢ xᵢ)` on the positions `x = X + u`, with the normal `n` into the face and
-/// the TRI6 shape values `Nᵢ` at the nearest point. `g > 0` is a penetration.
+/// the TRI6 or QUAD8 shape values `Nᵢ` at the nearest point. `g > 0` is a penetration.
 #[derive(Clone, Debug)]
 pub struct ContactPair {
     pub node: u32,
@@ -54,8 +55,8 @@ pub struct ContactPair {
     pub side: usize,
     /// Index of the face in the support faces.
     pub target: usize,
-    pub face: [u32; 6],
-    pub shape: [f64; 6],
+    pub face: Vec<u32>,
+    pub shape: Vec<f64>,
     pub normal: Point,
     pub gap: f64,
     /// Push of the face on the node along `-n`, equal and opposite on the face nodes.
@@ -69,8 +70,8 @@ impl ContactPair {
             .chain(
                 self.face
                     .iter()
-                    .zip(self.shape)
-                    .map(|(&node, shape)| (node, self.normal.map(|value| -shape * value))),
+                    .zip(&self.shape)
+                    .map(|(&node, &shape)| (node, self.normal.map(|value| -shape * value))),
             )
             .collect()
     }
@@ -95,7 +96,7 @@ impl ContactPair {
 /// A node is not paired with a face that uses it.
 pub(crate) fn contact_pairs(
     nodes: &[Point],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -128,13 +129,20 @@ pub(crate) fn contact_pairs(
             sides.push((b_nodes, &contact.faces));
         }
         for (side, (slaves, targets)) in sides.into_iter().enumerate() {
-            let (indices, triangles): (Vec<usize>, Vec<[u32; 3]>) = faces
+            // The flat corner triangles (0, k, k + 1) of the target faces.
+            let fans: Vec<(usize, [usize; 3])> = faces
                 .iter()
                 .zip(face_ids)
                 .enumerate()
                 .filter(|(_, (_, id))| targets.contains(id))
-                .map(|(target, (face, _))| (target, [face[0], face[1], face[2]]))
-                .unzip();
+                .flat_map(|(target, (face, _))| {
+                    (1..face.len() / 2 - 1).map(move |k| (target, [0, k, k + 1]))
+                })
+                .collect();
+            let triangles: Vec<[u32; 3]> = fans
+                .iter()
+                .map(|&(target, corners)| corners.map(|corner| faces[target][corner]))
+                .collect();
             if triangles.is_empty() {
                 continue;
             }
@@ -145,18 +153,22 @@ pub(crate) fn contact_pairs(
             let bvh = Bvh::new(&surface);
             for node in (0..nodes.len()).filter(|&node| slaves[node]) {
                 let (_, nearest, triangle) = bvh.closest(&surface, positions[node]);
-                let target = indices[triangle as usize];
-                let face = faces[target];
+                let (target, corners) = fans[triangle as usize];
+                let face = &faces[target];
+                let corners = corners.map(|corner| face_natural(face.len(), corner));
                 if face.contains(&(node as u32)) {
                     continue;
                 }
-                let [_, xi, eta] = barycentric(
+                let weights = barycentric(
                     &surface.vertices,
                     surface.triangles[triangle as usize],
                     nearest,
                 );
+                let natural =
+                    std::array::from_fn(|axis| (0..3).map(|k| weights[k] * corners[k][axis]).sum());
+                let (shape, derivatives) = face_shape(face.len(), natural);
                 let mut tangents = [[0.0; 3]; 2];
-                for (&vertex, derivative) in face.iter().zip(tri6_derivatives(xi, eta)) {
+                for (&vertex, derivative) in face.iter().zip(derivatives) {
                     for coordinate in 0..2 {
                         for component in 0..3 {
                             tangents[coordinate][component] +=
@@ -172,8 +184,8 @@ pub(crate) fn contact_pairs(
                     node: node as u32,
                     side: 2 * index + side,
                     target,
-                    face,
-                    shape: tri6_values(xi, eta),
+                    face: face.to_vec(),
+                    shape: shape[..face.len()].to_vec(),
                     normal: unit(normal).map(|value| -value),
                     gap: 0.0,
                     force: 0.0,
@@ -279,7 +291,7 @@ impl ActiveSet {
     fn data(
         &self,
         nodes: &[Point],
-        faces: &[[u32; 6]],
+        faces: Faces<'_>,
         face_ids: &[u32],
         locks: &[Lock],
         geometry: Option<&Geometry>,
@@ -305,7 +317,7 @@ impl ActiveSet {
     fn face_states(
         &self,
         count: usize,
-        faces: &[[u32; 6]],
+        faces: Faces<'_>,
         face_ids: &[u32],
         supports: &Supports,
     ) -> Vec<Vec<bool>> {
@@ -330,7 +342,7 @@ impl ActiveSet {
     fn directions(
         &self,
         nodes: &[Point],
-        faces: &[[u32; 6]],
+        faces: Faces<'_>,
         face_ids: &[u32],
         locks: &[Lock],
         geometry: Option<&Geometry>,
@@ -348,7 +360,7 @@ impl ActiveSet {
     fn current_pairs(
         &self,
         nodes: &[Point],
-        faces: &[[u32; 6]],
+        faces: Faces<'_>,
         face_ids: &[u32],
         locks: &[Lock],
         geometry: Option<&Geometry>,
@@ -370,7 +382,7 @@ impl ActiveSet {
     pub(crate) fn constraints(
         &mut self,
         nodes: &[Point],
-        faces: &[[u32; 6]],
+        faces: Faces<'_>,
         face_ids: &[u32],
         locks: &[Lock],
         geometry: Option<&Geometry>,
@@ -397,7 +409,7 @@ impl ActiveSet {
     fn values(
         &self,
         nodes: &[Point],
-        faces: &[[u32; 6]],
+        faces: Faces<'_>,
         face_ids: &[u32],
         locks: &[Lock],
         geometry: Option<&Geometry>,
@@ -427,7 +439,7 @@ impl ActiveSet {
     pub(crate) fn update(
         &mut self,
         nodes: &[Point],
-        faces: &[[u32; 6]],
+        faces: Faces<'_>,
         face_ids: &[u32],
         locks: &[Lock],
         geometry: Option<&Geometry>,
@@ -651,7 +663,7 @@ impl ActiveSet {
 pub fn solve(
     nodes: &[Point],
     tets: &[[u32; 10]],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -686,7 +698,7 @@ pub async fn solve_mixed(
     tets: &[[u32; 10]],
     prisms: &[[u32; 15]],
     pyramids: &[[u32; 13]],
-    faces: &[[u32; 6]],
+    faces: Faces<'_>,
     face_ids: &[u32],
     locks: &[Lock],
     geometry: Option<&Geometry>,
@@ -698,8 +710,9 @@ pub async fn solve_mixed(
 ) -> Result<ContactSolution, String> {
     #[cfg(feature = "gpu")]
     let mut gpu = gpu;
-    let (supports, faces, face_ids) = resolve(nodes, faces, face_ids, locks, geometry, supports);
-    let (supports, faces, face_ids) = (&supports, &faces[..], &face_ids[..]);
+    let (supports, tri6, quad8, face_ids) =
+        resolve(nodes, faces, face_ids, locks, geometry, supports);
+    let (supports, faces, face_ids) = (&supports, Faces::new(&tri6, &quad8), &face_ids[..]);
     let contact = supports.unilateral();
     let mut active_set = ActiveSet::new(face_ids, supports);
     let mut displacement = vec![0.0; 3 * nodes.len()];
@@ -834,7 +847,59 @@ pub async fn solve_mixed(
 
 #[cfg(test)]
 mod tests {
-    use super::next_state;
+    use super::*;
+    use crate::fem::supports::Contact;
+
+    /// The nodes of a TRI6 face above a flat QUAD8 face pair with their projection on the QUAD8.
+    #[test]
+    fn a_node_above_a_quad8_face_pairs_with_its_projection() {
+        let mut nodes = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+            .map(|[x, y]| [x, y, 0.0])
+            .to_vec();
+        for k in 0..4 {
+            let [a, b] = [nodes[k], nodes[(k + 1) % 4]];
+            nodes.push(std::array::from_fn(|axis| 0.5 * (a[axis] + b[axis])));
+        }
+        let corners = [[0.3, 0.6, 0.1], [0.7, 0.2, 0.1], [0.8, 0.9, 0.1]];
+        nodes.extend(corners);
+        for k in 0..3 {
+            let [a, b] = [corners[k], corners[(k + 1) % 3]];
+            nodes.push(std::array::from_fn(|axis| 0.5 * (a[axis] + b[axis])));
+        }
+        let tri6 = [[8, 9, 10, 11, 12, 13]];
+        let quad8 = [[0, 1, 2, 3, 4, 5, 6, 7]];
+        let supports = Supports {
+            contacts: vec![Contact {
+                faces: vec![0],
+                b_faces: vec![1],
+                ..Contact::default()
+            }],
+            ..Supports::default()
+        };
+        let pairs = contact_pairs(
+            &nodes,
+            Faces::new(&tri6, &quad8),
+            &[0, 1],
+            &vec![Lock::Free; nodes.len()],
+            None,
+            &supports,
+        );
+        assert_eq!(pairs.iter().filter(|pair| pair.side == 0).count(), 6);
+        for pair in pairs.iter().filter(|pair| pair.side == 0) {
+            assert_eq!((pair.target, &pair.face[..]), (1, &quad8[0][..]));
+            assert!((pair.shape.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+            let point: Point = std::array::from_fn(|axis| {
+                (pair.face.iter().zip(&pair.shape))
+                    .map(|(&node, shape)| shape * nodes[node as usize][axis])
+                    .sum()
+            });
+            let [x, y, _] = nodes[pair.node as usize];
+            for (actual, expected) in point.iter().zip([x, y, 0.0]) {
+                assert!((actual - expected).abs() < 1e-12);
+            }
+            assert!((pair.normal[2].abs() - 1.0).abs() < 1e-12);
+        }
+    }
 
     /// A TRI6 corner node on 2 flat faces that touch has zero contact force. The values come from
     /// 2 bars of 100.5 mm that close a gap: the node opens on a negative force of noise size, and

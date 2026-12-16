@@ -46,6 +46,83 @@ pub fn tri6_values(xi: f64, eta: f64) -> [f64; 6] {
     ]
 }
 
+/// The natural coordinates of the QUAD8 nodes: the 4 corners, then the mid-edge nodes of the
+/// edges 01, 12, 23, 30.
+pub const QUAD8_NATURAL: [[f64; 2]; 8] = [
+    [-1.0, -1.0],
+    [1.0, -1.0],
+    [1.0, 1.0],
+    [-1.0, 1.0],
+    [0.0, -1.0],
+    [1.0, 0.0],
+    [0.0, 1.0],
+    [-1.0, 0.0],
+];
+
+const TRI6_NATURAL: [[f64; 2]; 6] = [
+    [0.0, 0.0],
+    [1.0, 0.0],
+    [0.0, 1.0],
+    [0.5, 0.0],
+    [0.5, 0.5],
+    [0.0, 0.5],
+];
+
+/// The natural coordinates of the node `local` of a TRI6 or QUAD8 face.
+pub fn face_natural(nodes: usize, local: usize) -> [f64; 2] {
+    if nodes == 8 {
+        QUAD8_NATURAL[local]
+    } else {
+        TRI6_NATURAL[local]
+    }
+}
+
+pub fn quad8_values(xi: f64, eta: f64) -> [f64; 8] {
+    std::array::from_fn(|i| {
+        let [a, b] = QUAD8_NATURAL[i];
+        if i < 4 {
+            0.25 * (1.0 + xi * a) * (1.0 + eta * b) * (xi * a + eta * b - 1.0)
+        } else if a == 0.0 {
+            0.5 * (1.0 - xi * xi) * (1.0 + eta * b)
+        } else {
+            0.5 * (1.0 + xi * a) * (1.0 - eta * eta)
+        }
+    })
+}
+
+pub fn quad8_derivatives(xi: f64, eta: f64) -> [[f64; 2]; 8] {
+    std::array::from_fn(|i| {
+        let [a, b] = QUAD8_NATURAL[i];
+        if i < 4 {
+            [
+                0.25 * a * (1.0 + eta * b) * (2.0 * xi * a + eta * b),
+                0.25 * b * (1.0 + xi * a) * (xi * a + 2.0 * eta * b),
+            ]
+        } else if a == 0.0 {
+            [-xi * (1.0 + eta * b), 0.5 * b * (1.0 - xi * xi)]
+        } else {
+            [0.5 * a * (1.0 - eta * eta), -eta * (1.0 + xi * a)]
+        }
+    })
+}
+
+/// The natural coordinates of the center of a TRI6 face (6 nodes) or a QUAD8 face (8 nodes).
+pub fn face_center(nodes: usize) -> [f64; 2] {
+    if nodes == 8 { [0.0; 2] } else { [1.0 / 3.0; 2] }
+}
+
+/// The shape values and derivatives of a TRI6 face (6 nodes) or a QUAD8 face (8 nodes), with
+/// zeros past the last node.
+pub fn face_shape(nodes: usize, [xi, eta]: [f64; 2]) -> ([f64; 8], [[f64; 2]; 8]) {
+    if nodes == 8 {
+        return (quad8_values(xi, eta), quad8_derivatives(xi, eta));
+    }
+    let (mut values, mut derivatives) = ([0.0; 8], [[0.0; 2]; 8]);
+    values[..6].copy_from_slice(&tri6_values(xi, eta));
+    derivatives[..6].copy_from_slice(&tri6_derivatives(xi, eta));
+    (values, derivatives)
+}
+
 pub fn tri6_derivatives(xi: f64, eta: f64) -> [[f64; 2]; 6] {
     [
         [4.0 * (xi + eta) - 3.0; 2],
@@ -95,6 +172,25 @@ mod tests {
                 let sum: f64 = tri6_derivatives(xi, eta).iter().map(|d| d[component]).sum();
                 close(sum, 0.0, 2e-15);
             }
+        }
+    }
+
+    #[test]
+    fn quad8_is_one_at_its_node_and_its_derivatives_match_finite_differences() {
+        for (node, &[xi, eta]) in QUAD8_NATURAL.iter().enumerate() {
+            for (other, value) in quad8_values(xi, eta).into_iter().enumerate() {
+                close(value, f64::from(u8::from(node == other)), 1e-15);
+            }
+        }
+        let (h, [xi, eta]) = (1e-6, [0.37, -0.61]);
+        let derivatives = quad8_derivatives(xi, eta);
+        for (node, derivative) in derivatives.iter().enumerate() {
+            let d_xi =
+                (quad8_values(xi + h, eta)[node] - quad8_values(xi - h, eta)[node]) / (2.0 * h);
+            let d_eta =
+                (quad8_values(xi, eta + h)[node] - quad8_values(xi, eta - h)[node]) / (2.0 * h);
+            close(derivative[0], d_xi, 1e-9);
+            close(derivative[1], d_eta, 1e-9);
         }
     }
 
