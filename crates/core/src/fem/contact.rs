@@ -29,6 +29,8 @@ pub struct ContactSolution {
     pub pairs: Vec<ContactPair>,
     /// The reaction force on the nodes of each displacement, see [`Supports::reactions`].
     pub reactions: Vec<Point>,
+    /// The reaction force of each support item, see [`Supports::reactions`].
+    pub support_reactions: Vec<Point>,
 }
 
 fn active_face_ids(supports: &Supports, face_ids: &[u32], active: &[bool]) -> Vec<u32> {
@@ -243,6 +245,10 @@ fn next_state(active: bool, gap: f64, force: f64, tolerance: f64) -> bool {
 pub(crate) enum ActiveSetUpdate {
     Converged {
         active: Vec<bool>,
+        /// The contact state of each node and each slot of [`ActiveSet`].
+        nodal: Vec<Vec<bool>>,
+        /// The support data of the slots of [`ActiveSet`].
+        data: Rc<SupportData>,
         gaps: Vec<f64>,
         forces: Vec<f64>,
         pairs: Vec<ContactPair>,
@@ -562,6 +568,8 @@ impl ActiveSet {
                 }
                 return Ok(ActiveSetUpdate::Converged {
                     active,
+                    nodal: current,
+                    data,
                     gaps,
                     forces,
                     pairs,
@@ -619,6 +627,8 @@ impl ActiveSet {
             {
                 return Ok(ActiveSetUpdate::Converged {
                     active: next,
+                    nodal: nodes_active,
+                    data,
                     gaps,
                     forces,
                     pairs,
@@ -814,6 +824,8 @@ pub async fn solve_mixed(
         )? {
             ActiveSetUpdate::Converged {
                 active,
+                nodal,
+                data,
                 gaps,
                 forces,
                 pairs,
@@ -821,8 +833,11 @@ pub async fn solve_mixed(
                 if contact {
                     progress(&stage, last_iteration, f64::NAN, 1.0);
                 }
+                let (reactions, support_reactions) =
+                    supports.reactions(faces, face_ids, &nodal, &data.2, &reaction, &projectors);
                 return Ok(ContactSolution {
-                    reactions: supports.reactions(&reaction, &projectors),
+                    reactions,
+                    support_reactions,
                     displacement,
                     active,
                     gaps,

@@ -27,6 +27,7 @@ const viewer = vi.hoisted(() => {
     setPicking() {}
     setPoints() {}
     setInfillEdges() {}
+    setForces() {}
     setAnchor() {}
     turnTo() {}
     setSelection() {}

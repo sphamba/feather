@@ -15,6 +15,9 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
   protected loads: Load[] = []
   protected unit: Unit = 'mm'
   protected arrows?: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }
+  /** The load arrows, then the reaction arrows of the result. */
+  protected forces?: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; counts: number[] }
+  protected forceLabels: { id: number; point: number[]; at: number[] }[] = []
   protected glyphs?: {
     vao: WebGLVertexArrayObject
     buffer: WebGLBuffer
@@ -193,6 +196,47 @@ export abstract class ViewerGlyphs extends ViewerDeformation {
       this.gl.deleteBuffer(this.glyphs.buffer)
       this.glyphs = undefined
     }
+  }
+
+  /**
+   * Shows the load arrows and the reaction arrows of the result, 6 part coordinates per arrow. Each
+   * label has a point and the part surface point `at` for the test of the hidden labels.
+   */
+  setForces(
+    loads: Float32Array,
+    reactions: Float32Array,
+    labels: { id: number; point: number[]; at: number[] }[],
+  ) {
+    const gl = this.gl
+    if (this.forces) {
+      gl.deleteVertexArray(this.forces.vao)
+      gl.deleteBuffer(this.forces.buffer)
+      this.forces = undefined
+    }
+    const data = new Float32Array(loads.length + reactions.length)
+    data.set(loads)
+    data.set(reactions, loads.length)
+    if (data.length) {
+      const vao = gl.createVertexArray()
+      const buffer = gl.createBuffer()
+      gl.bindVertexArray(vao)
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+      gl.bufferData(GL.ARRAY_BUFFER, data, GL.STATIC_DRAW)
+      for (const location of [0, 1]) {
+        gl.enableVertexAttribArray(location)
+        gl.vertexAttribDivisor(location, 1)
+      }
+      gl.vertexAttribI4ui(2, 0, 0, 0, 0)
+      this.forces = { vao, buffer, counts: [loads.length / 6, reactions.length / 6] }
+    }
+    this.forceBox = data.length
+      ? (usageBounds(data, this.rotation) as [number[], number[]])
+      : undefined
+    this.forceLabels = labels
+    this.labelAnchors = undefined
+    this.hiddenAt = -Infinity
+    this.setClip()
+    this.request()
   }
 
   protected freeArrows() {

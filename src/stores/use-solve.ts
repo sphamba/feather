@@ -338,6 +338,22 @@ export function useSolve(
           maxDeformationNode = node
         }
       }
+      const reactions = [
+        ...displacementIds.map((item, i) => [item, solution.reactions, i] as const),
+        ...input.supportIds.map((item, i) => [item, solution.supportReactions, i] as const),
+      ].flatMap(([item, values, i]) =>
+        values && 3 * i + 3 <= values.length
+          ? [
+              {
+                id: item,
+                force: partToUsage(
+                  Array.from(values.subarray(3 * i, 3 * i + 3)) as Vector3,
+                  solveRotation,
+                ),
+              },
+            ]
+          : [],
+      )
       const solved: StressResult = {
         mesh,
         stressComponents: solution.stressComponents,
@@ -353,15 +369,7 @@ export function useSolve(
         maxVonMises: solution.maxVonMises,
         maxVonMisesAt: at(solution.maxVonMisesAt),
         loadFraction: solution.loadFraction,
-        ...(displacementIds.length && {
-          reactions: displacementIds.map((id, i) => ({
-            id,
-            force: partToUsage(
-              Array.from(solution.reactions!.subarray(i * 3, i * 3 + 3)) as Vector3,
-              solveRotation,
-            ),
-          })),
-        }),
+        ...(reactions.length && { reactions }),
         maxStrain: solution.maxStrain,
         maxPlasticStrain: solution.maxPlasticStrain,
         note: solution.note,
@@ -370,7 +378,13 @@ export function useSolve(
         volumePlasticStrain: solution.volumePlasticStrain,
         deformationGradients: solution.deformationGradients,
         coreDeformationGradients: solution.coreDeformationGradients,
-        history: solutionHistory(solution, loads.value, input.loadItems, solveRotation),
+        history: solutionHistory(
+          solution,
+          loads.value,
+          input.loadItems,
+          solveRotation,
+          input.supportIds,
+        ),
         fields: {
           displacement,
           deformation: solution.deformation,

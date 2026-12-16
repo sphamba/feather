@@ -111,6 +111,8 @@ export abstract class ViewerScene {
   protected partBox?: [number[], number[]]
   /** The usage box of all symbols: arrows, ghosts and support glyphs. */
   protected glyphBox?: [number[], number[]]
+  /** The usage box of the force arrows of the result. */
+  protected forceBox?: [number[], number[]]
   protected rotation: Rotation = identityRotation()
   protected symbolsStale = false
   protected capStale = false
@@ -245,7 +247,7 @@ export abstract class ViewerScene {
 
   /** Sets the near and far planes so that they include the part, the plate and all symbols. */
   protected setClip() {
-    return (this.camera.clip = joinBoxes(this.box, this.glyphBox))
+    return (this.camera.clip = joinBoxes(joinBoxes(this.box, this.glyphBox), this.forceBox))
   }
 
   protected request() {

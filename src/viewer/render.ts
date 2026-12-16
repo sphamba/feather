@@ -15,6 +15,8 @@ import { dot, modelView, stacked, type Program } from './scene'
 
 const GL = WebGL2RenderingContext
 const FORCE_ARROW_LINE_WIDTH = 8
+const REACTION_ARROW_LINE_WIDTH = 14
+const LOAD_COLOR: [number, number, number] = [0.153, 0.278, 0.847]
 const PURPLE: [number, number, number] = [0.553, 0.247, 0.82]
 /** The colors of the glyph groups: fixed, other, displacement arrow, mark and ghost line. */
 const GLYPH_COLORS: [number, number, number][] = [
@@ -470,9 +472,31 @@ export abstract class ViewerRender extends ViewerInteraction {
         gl.uniform1f(u.uWidth!, FORCE_ARROW_LINE_WIDTH * devicePixelRatio)
         gl.uniform1f(u.uHeadSize!, ARROW_HEAD)
         gl.uniform1f(u.uHeadFraction!, 1)
-        gl.uniform4f(u.uColor!, 0.153, 0.278, 0.847, 1)
+        gl.uniform4f(u.uColor!, ...LOAD_COLOR, 1)
         gl.bindVertexArray(this.arrows.vao)
         gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, this.arrows.count)
+      }
+      if (this.forces) {
+        u = use(p.arrow, {})
+        gl.uniformMatrix4fv(u.uView!, false, partView)
+        gl.uniformMatrix4fv(u.uProj!, false, proj)
+        gl.uniform2f(u.uViewport!, w, h)
+        gl.uniform1f(u.uHeadSize!, ARROW_HEAD)
+        gl.uniform1f(u.uHeadFraction!, 1)
+        gl.bindVertexArray(this.forces.vao)
+        gl.bindBuffer(GL.ARRAY_BUFFER, this.forces.buffer)
+        const [loads = 0, reactions = 0] = this.forces.counts
+        for (const [first, count, width, rgb] of [
+          [0, loads, FORCE_ARROW_LINE_WIDTH, LOAD_COLOR],
+          [loads, reactions, REACTION_ARROW_LINE_WIDTH, GLYPH_COLORS[0]!],
+        ] as const) {
+          if (!count) continue
+          for (const location of [0, 1])
+            gl.vertexAttribPointer(location, 3, GL.FLOAT, false, 24, first * 24 + location * 12)
+          gl.uniform1f(u.uWidth!, width * devicePixelRatio)
+          gl.uniform4f(u.uColor!, ...rgb, 1)
+          gl.drawArraysInstanced(GL.TRIANGLES, 0, 6, count)
+        }
       }
       if (this.glyphs) {
         u = use(p.arrow, {})
@@ -679,6 +703,7 @@ export abstract class ViewerRender extends ViewerInteraction {
             ]
           : []
       }),
+      ...this.forceLabels.map(({ id, point, at }) => ({ id, point, ends: [{ point, at }] })),
     ]
     if (!this.labelAnchors.length) return this.options.onLabels([], null)
     const now = performance.now()

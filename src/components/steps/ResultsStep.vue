@@ -71,15 +71,16 @@ const needsLargeRotation = computed(() => {
 })
 
 const reactions = computed(() =>
-  (p.shownResult?.reactions ?? []).map(({ id, force }) => {
+  (p.shownResult?.reactions ?? []).flatMap(({ id, force }) => {
     const item = p.loads.find((load) => load.id === id)
-    const vector = item && 'vector' in item ? item.vector : [0, 0, 0]
+    if (!item) return []
+    const vector = 'vector' in item ? item.vector : [0, 0, 0]
     const size = Math.hypot(...force)
     const length = Math.hypot(...vector)
     const along = length
       ? force.reduce((sum, value, axis) => sum + (value * vector[axis]!) / length, 0)
       : size
-    return { id, size, along: Math.abs(along - size) > 1e-3 * size ? along : null }
+    return [{ id, size, along: Math.abs(along - size) > 1e-3 * size ? along : null }]
   }),
 )
 
@@ -517,6 +518,9 @@ async function applyOption(option: PrintOption) {
       </div>
       <label class="toggle">
         <input v-model="p.showInitialShape" type="checkbox" /> Show initial shape
+      </label>
+      <label v-if="!modeShown" class="toggle">
+        <input v-model="p.showForces" type="checkbox" /> Show forces
       </label>
       <label class="toggle">
         <input v-model="p.showResultMeshLines" type="checkbox" /> Show mesh lines

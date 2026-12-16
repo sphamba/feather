@@ -24,7 +24,7 @@ export function makeSolveInput(
   baseVertices = Infinity,
   points: number[] = [],
   mesh: PartMesh | null = null,
-): SolveInput & { loadItems: number[] } {
+): SolveInput & { loadItems: number[]; supportIds: number[] } {
   const isPoint = (type: SupportTarget['type'], id: number) =>
     type === 'vertex' && id >= baseVertices
   const rawPointAt = (id: number) =>
@@ -34,6 +34,11 @@ export function makeSolveInput(
     supports.filter((support) => support.kind === kind && support.target.type === type)
   const supportIds = (kind: SupportKind, type: SupportTarget['type']) =>
     supportsOf(kind, type).flatMap((support) => support.target.ids)
+  const reacting = supports.filter((support) => support.kind !== 'contact')
+  const itemsOf = (kind: SupportKind, type: SupportTarget['type'], keep = (_id: number) => true) =>
+    supportsOf(kind, type).flatMap((support) =>
+      support.target.ids.filter(keep).map(() => reacting.indexOf(support)),
+    )
   const radiusOf = (support: Support) => (support.radius ?? 0) * UNITS[unit]
   const surfacePoints = (kind: SupportKind) =>
     new Float64Array(
@@ -124,6 +129,17 @@ export function makeSolveInput(
     fixedRadii: new Float64Array(fixedRadii.some((radius) => radius > 0) ? fixedRadii : []),
     restPoints: surfacePoints('rests'),
     liftPoints: surfacePoints('lift'),
+    supportItems: new Uint32Array([
+      ...itemsOf('fixed', 'face'),
+      ...itemsOf('fixed', 'edge'),
+      ...itemsOf('fixed', 'vertex', (id) => !isPoint('vertex', id)),
+      ...itemsOf('fixed', 'vertex', (id) => isPoint('vertex', id)),
+      ...itemsOf('rests', 'face'),
+      ...itemsOf('lift', 'face'),
+      ...itemsOf('rests', 'vertex'),
+      ...itemsOf('lift', 'vertex'),
+    ]),
+    supportIds: reacting.map((support) => support.id),
     contacts: new Uint32Array(
       supports
         .filter((support) => support.kind === 'contact')

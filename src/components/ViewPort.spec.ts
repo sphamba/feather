@@ -5,7 +5,13 @@ import viewPortSource from './ViewPort.vue?raw'
 import gizmoSource from './AxesGizmo.vue?raw'
 import type { BucklingData } from '@/core'
 import type { GeneratedMesh, PartMesh } from '@/mesh'
-import { updateSafety, useProjectStore, type Result } from '@/stores/project'
+import {
+  updateSafety,
+  useProjectStore,
+  type Load,
+  type Result,
+  type Support,
+} from '@/stores/project'
 import { safetyMarkerLabel, type ResultField } from '@/viewer/result'
 import type { LabelAnchor } from '@/viewer/viewer'
 
@@ -24,6 +30,7 @@ const viewerMocks = vi.hoisted(() => ({
   setInfillEdges: vi.fn<(positions: Float32Array) => void>(),
   turnTo: vi.fn<(...args: unknown[]) => void>(),
   showMotion: vi.fn<(...args: unknown[]) => void>(),
+  setForces: vi.fn<(loads: Float32Array, reactions: Float32Array, labels: unknown[]) => void>(),
   onOverlay:
     vi.fn<
       (options: {
@@ -61,6 +68,7 @@ vi.mock('@/viewer/viewer', async (importOriginal) => {
             if (key === 'setInfillEdges') return viewerMocks.setInfillEdges
             if (key === 'turnTo') return viewerMocks.turnTo
             if (key === 'showMotion') return viewerMocks.showMotion
+            if (key === 'setForces') return viewerMocks.setForces
             return vi.fn<() => void>()
           },
         },
@@ -97,6 +105,7 @@ afterEach(() => {
   viewerMocks.setInfillEdges.mockClear()
   viewerMocks.turnTo.mockClear()
   viewerMocks.showMotion.mockClear()
+  viewerMocks.setForces.mockClear()
   viewerMocks.onOverlay.mockReset()
 })
 
@@ -545,6 +554,66 @@ it.each(['linear', 'largeRotation', 'largeStrain', 'plasticity'] as const)(
     expect(viewerMocks.setResultMarkers.mock.lastCall![0]).toEqual([[26, 0, 0]])
   },
 )
+
+const forceLoad = (value: number): Load => ({
+  id: 2,
+  kind: 'force',
+  target: { type: 'face', ids: [1] },
+  unit: 'N',
+  vector: [0, 0, value],
+})
+
+it('draws the reaction arrows of an outdated result with the solved loads and frame', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const p = useProjectStore()
+  const support: Support = { id: 1, kind: 'fixed', target: { type: 'face', ids: [0] } }
+  p.part = {
+    name: 'plate',
+    triangles: 2,
+    size: [2, 2, 0],
+    bytes: new Uint8Array(),
+    mesh: {
+      positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0]),
+      normals: new Float32Array(Array.from({ length: 6 }, () => [0, 0, 1]).flat()),
+      indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
+      faceIds: new Uint32Array([0, 0, 0, 1, 1, 1]),
+      edgePositions: new Float32Array(),
+      edgeIds: new Uint32Array(),
+      triangleFace: new Uint32Array([0, 1]),
+      vertexPositions: new Float32Array(),
+      faceCount: 2,
+      edgeCount: 0,
+    } as PartMesh,
+  }
+  p.supports = [support]
+  p.loads = [forceLoad(10)]
+  p.rotation = [0, -1, 0, 1, 0, 0, 0, 0, 1]
+  p.result = {
+    ...displacedResult(0),
+    surfaceNodes: Uint32Array.of(0, 1),
+    reactions: [{ id: 1, force: [5, 0, 0] }],
+  }
+  p.solvedSetup = JSON.stringify({
+    part: { unit: 'mm' },
+    orientation: { rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1] },
+    points: [],
+    supports: [support],
+    loads: [forceLoad(5)],
+  })
+  p.step = 4
+  const app = createApp((await import('./ViewPort.vue')).default)
+  apps.push(app)
+  app.use(pinia)
+  app.mount(document.createElement('div'))
+  await nextTick()
+  expect(p.settingsChanged).toBe(true)
+  const [, reaction, labels] = viewerMocks.setForces.mock.lastCall!
+  expect(labels).toHaveLength(1)
+  const radius = Math.hypot(2, 2) / 2
+  expect(reaction[3]! - reaction[0]!).toBeCloseTo(0.4 * radius)
+  expect(reaction[4]! - reaction[1]!).toBeCloseTo(0)
+})
 
 it('warps a new result with a changed displacement at the same scale', async () => {
   const pinia = createPinia()

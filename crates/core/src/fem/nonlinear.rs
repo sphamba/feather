@@ -2432,6 +2432,8 @@ impl NonlinearSolver<'_, '_> {
             })? {
                 ActiveSetUpdate::Converged {
                     active,
+                    nodal,
+                    data,
                     gaps,
                     forces,
                     pairs,
@@ -2444,12 +2446,21 @@ impl NonlinearSolver<'_, '_> {
                             step.overall_progress(step.target),
                         );
                     }
+                    let (reactions, support_reactions) = problem.supports.reactions(
+                        Faces::new(&problem.support_faces.0, &problem.support_faces.1),
+                        &problem.support_face_ids,
+                        &nodal,
+                        &data.2,
+                        &reaction,
+                        &pass.projectors,
+                    );
                     let solution = NonlinearSolution {
                         item_reactions: problem
                             .supports
                             .node_reactions(&reaction, &pass.projectors),
                         contact: ContactSolution {
-                            reactions: problem.supports.reactions(&reaction, &pass.projectors),
+                            reactions,
+                            support_reactions,
                             displacement,
                             active,
                             gaps,

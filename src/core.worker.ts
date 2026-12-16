@@ -91,6 +91,7 @@ function toSolution(solution: Solution): SolutionData {
       openFaces: solution.openFaces,
       loadFraction: solution.loadFraction,
       reactions: solution.reactions,
+      supportReactions: solution.supportReactions,
       maxStrain: solution.maxStrain,
       maxPlasticStrain: plastic.maxPlasticStrain,
       note: solution.note,
@@ -105,6 +106,7 @@ function toSolution(solution: Solution): SolutionData {
       historyPlasticStrain: solution.historyPlasticStrain,
       historyLoads: solution.historyLoads,
       historyReactions: solution.historyReactions,
+      historySupportReactions: solution.historySupportReactions,
     }
   } finally {
     solution.free()
@@ -240,6 +242,7 @@ async function handle(request: Request) {
         request.displacements,
         request.arcLength ?? false,
         request.plasticUnload ?? true,
+        request.supportItems,
       ]
       const { tangent = 'cpu', solver = 'cpu' } = request
       if (tangent === 'cpu' && solver === 'cpu')

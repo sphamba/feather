@@ -28,7 +28,7 @@ import {
   type SupportTarget,
 } from './project'
 import { regionSamples } from '@/viewer/load-region'
-import { displacementArrows, displacementGhosts } from '@/viewer/symbols'
+import { displacementArrows, displacementGhosts, reactionArrows } from '@/viewer/symbols'
 import { makeSolveInput } from './solve-input'
 import { valuesOf } from './material'
 import { displacementConflict } from './supports'
@@ -815,6 +815,54 @@ it('scales force arrows by surface traction and applies the usage-to-part direct
   const z = faceZ(p.part!.mesh, 1)
   expect(arrows[2]).toBeCloseTo(z + 40 * 0.01)
   expect(arrows[5]).toBeCloseTo(z + 40 * 1.01)
+})
+
+const lineLength = (line: number[]) =>
+  Math.hypot(...[0, 1, 2].map((axis) => line[3 + axis]! - line[axis]!))
+
+it('gives one reaction arrow per support item, scaled with the load totals, and none for contact', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const mesh = p.part!.mesh
+  const outward = (face: number, size: number) => meanNormal(mesh, face).normal.map((n) => n * size)
+  const items: (Support | Load)[] = [
+    { id: 1, kind: 'fixed', target: { type: 'face', ids: [0] } },
+    { id: 2, kind: 'rests', target: { type: 'face', ids: [1] } },
+    { id: 3, kind: 'contact', target: { type: 'face', ids: [2] } },
+    forceLoad(4, 10, [3]),
+  ]
+  const reactions = [
+    { id: 1, force: outward(0, 30) },
+    { id: 2, force: outward(1, 15) },
+    { id: 3, force: outward(2, 5) },
+  ]
+  const arrows = reactionArrows(reactions, items, mesh, identityRotation(), 'mm', 100)
+  expect(arrows.map(({ id }) => id)).toEqual([1, 2])
+  expect(lineLength(arrows[0]!.line)).toBeCloseTo(40)
+  expect(lineLength(arrows[1]!.line)).toBeCloseTo(20)
+  expect(arrows[0]!.force).toBe(reactions[0]!.force)
+  const heavier = reactionArrows(
+    reactions,
+    items.map((item) => (item.id === 4 ? forceLoad(4, 60, [3]) : item)),
+    mesh,
+    identityRotation(),
+    'mm',
+    100,
+  )
+  expect(lineLength(heavier[0]!.line)).toBeCloseTo(20)
+  const normal = meanNormal(mesh, 0).normal
+  const into = [normal[1], normal[2], normal[0]].map(
+    (t, axis) => (10 * (t - 0.04 * normal[axis]!)) / Math.hypot(1, 0.04),
+  )
+  const [grazing] = reactionArrows(
+    [{ id: 1, force: into }],
+    items,
+    mesh,
+    identityRotation(),
+    'mm',
+    1,
+  )
+  expect(lineLength(grazing!.line)).toBeCloseTo(0.4, 9)
 })
 
 it('places edge and vertex force arrows only inside the target radius', () => {

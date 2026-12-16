@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { usageBounds } from '@/orientation'
+import { usageBounds, type Vector3 } from '@/orientation'
 import {
   fmt,
   UNITS,
@@ -10,6 +10,7 @@ import {
   type Load,
   type Support,
 } from '@/stores/project'
+import type { studySetup } from '@/stores/use-studies'
 import {
   ASPECT_RATIO_MAX,
   ELEMENT_COLORS,
@@ -18,6 +19,7 @@ import {
   PRINT_NAMES,
 } from '@/viewer/slice'
 import { layoutLabels, type LabelState, type Rect } from '@/viewer/labels'
+import { loadArrows, reactionArrows } from '@/viewer/symbols'
 import type { ViewerOverlay } from '@/viewer/overlay'
 import {
   deformedResultPoint,
@@ -101,12 +103,15 @@ function labelKind(item: Support | Load) {
 }
 
 function labelText(id: number) {
+  const chip = forces.value?.chips.get(id)
+  if (chip) return chip.text
   const item = items.value.get(id)
   const point = p.weakPoints[MARKER_LABEL - id]
   return item ? valueText(item) : point ? safetyMarkerLabel(point) : ''
 }
 
 function lineKind(id: number) {
+  if (forces.value?.chips.has(id)) return 'fixed'
   const item = items.value.get(id)
   return id === BADGE || p.itemErrors.has(id) ? 'error' : item ? labelKind(item) : 'weak'
 }
@@ -160,7 +165,15 @@ function layout() {
   if (moving && !reduce) kickLabels()
 }
 
-const itemLabels = computed(() => labels.value.filter((label) => items.value.has(label.id)))
+const itemLabels = computed(() =>
+  labels.value.filter((label) => items.value.has(label.id) && !forces.value?.chips.has(label.id)),
+)
+const forceLabels = computed(() =>
+  labels.value.flatMap((label) => {
+    const chip = forces.value?.chips.get(label.id)
+    return chip ? [{ ...label, ...chip }] : []
+  }),
+)
 const weakLabels = computed(() =>
   labels.value.filter((label) => p.weakPoints[MARKER_LABEL - label.id]),
 )
@@ -320,7 +333,111 @@ const aspectCapped = computed(
 const currentDeformation = computed(() => (result.value?.fields ? p.scale : 0))
 
 function resultPoint(value: Result, position: [number, number, number], node: number) {
-  return deformedResultPoint(value, position, node, currentDeformation.value)
+  return deformedResultPoint(value, position, node, currentDeformation.value, field.value)
+}
+
+/** The surface node of `value` nearest to `point` and the squared distance to it. */
+function nearestNode(value: Result, point: ArrayLike<number>) {
+  let best = 0
+  let distance = Infinity
+  for (const node of value.surfaceNodes) {
+    const d = [0, 1, 2].reduce(
+      (sum, axis) => sum + (value.nodePositions[node * 3 + axis]! - point[axis]!) ** 2,
+      0,
+    )
+    if (d < distance) [best, distance] = [node, d]
+  }
+  return [best, distance] as const
+}
+
+const forcesShown = computed(
+  () =>
+    p.step === 4 && p.showForces && modeMaximum.value === null && !!shown.value?.fields && !!p.part,
+)
+/** The items, frame and mesh with picked points of the shown result: the solved settings when they changed. */
+const forceSetup = computed(() => {
+  const solved =
+    p.settingsChanged && p.solvedSetup
+      ? (JSON.parse(p.solvedSetup) as ReturnType<typeof studySetup>)
+      : null
+  const points = solved?.points ?? p.points
+  const mesh = p.part!.mesh
+  const rotation = solved?.orientation.rotation ?? p.rotation
+  const [lo, hi] = usageBounds(mesh.positions, rotation)
+  return {
+    supports: solved?.supports ?? p.supports,
+    loads: solved?.loads ?? p.loads,
+    rotation,
+    unit: solved?.part.unit ?? p.unit,
+    mesh: {
+      ...mesh,
+      vertexPositions: Float32Array.from([...mesh.vertexPositions, ...points]),
+    },
+    radius: Math.hypot(...lo.map((value, axis) => hi[axis]! - value)) / 2,
+  }
+})
+/** The load arrows and the node of each arrow end on the surface. */
+const loadLines = computed(() => {
+  const value = result.value
+  if (!forcesShown.value || !value) return null
+  const { loads, mesh, rotation, unit, radius } = forceSetup.value
+  const lines = loadArrows(loads, mesh, rotation, unit, radius)
+  const nodes = Array.from({ length: lines.length / 6 }, (_, k) => {
+    const [tail, head] = [0, 3].map((end) => nearestNode(value, lines.subarray(6 * k + end)))
+    return tail![1] <= head![1] ? tail![0] : head![0]
+  })
+  return { lines, nodes }
+})
+/** The load and reaction arrows of the shown result, moved by the shown displacement, and a chip for each reaction. */
+const forces = computed(() => {
+  const value = shown.value
+  if (!forcesShown.value || !value || !loadLines.value) return null
+  const move = (points: ArrayLike<number>, node: number) =>
+    Array.from({ length: points.length / 3 }, (_, k) =>
+      resultPoint(value, Array.from(points).slice(3 * k, 3 * k + 3) as Vector3, node),
+    ).flat()
+  const { lines, nodes } = loadLines.value
+  const loads = new Float32Array(
+    nodes.flatMap((node, k) => move(lines.subarray(6 * k, 6 * k + 6), node)),
+  )
+  const { supports, loads: solvedLoads, mesh, rotation, unit, radius } = forceSetup.value
+  const arrows = reactionArrows(
+    value.reactions ?? [],
+    [...supports, ...solvedLoads],
+    mesh,
+    rotation,
+    unit,
+    radius,
+  ).map((arrow) => ({ ...arrow, line: move(arrow.line, nearestNode(value, arrow.point)[0]) }))
+  return {
+    loads,
+    reactions: new Float32Array(arrows.flatMap(({ line }) => line)),
+    labels: arrows.map(({ id, point, line }) => ({
+      id,
+      point: line.length
+        ? [0, 1, 2].map((axis) => (line[axis]! + line[axis + 3]!) / 2)
+        : move(point, nearestNode(value, point)[0]),
+      at: point,
+    })),
+    chips: new Map(
+      arrows.map(({ id, force }) => [
+        id,
+        {
+          text: `${fmt(Math.hypot(...force))} N`,
+          title: force.map((part, axis) => `${'xyz'[axis]}: ${fmt(part)} N`).join(', '),
+        },
+      ]),
+    ),
+  }
+})
+
+function updateForces() {
+  const value = forces.value
+  viewer?.setForces(
+    value?.loads ?? new Float32Array(),
+    value?.reactions ?? new Float32Array(),
+    value?.labels ?? [],
+  )
 }
 
 function showResults(v: Viewer, step: number) {
@@ -460,6 +577,7 @@ onMounted(() => {
   updateResults()
   updateModeShape()
   updateLayers()
+  updateForces()
   p.setThumbnailCapture(thumbnail)
   window.addEventListener('show-weak-point', showWeakPoint)
   window.addEventListener('show-item', showItem)
@@ -547,6 +665,7 @@ watch(
     ] as const,
   updateResults,
 )
+watch(forces, updateForces)
 watch(meshLines, (show) => viewer?.setShowMeshLines(show))
 watch(
   () => [p.step, p.showInitialShape] as const,
@@ -616,7 +735,7 @@ function drop(e: DragEvent) {
           </template>
         </g>
       </svg>
-      <div class="labels" :inert="p.step !== 2">
+      <div class="labels" :inert="p.step !== 2 && p.step !== 4">
         <div
           v-if="badge"
           :ref="labelRef(BADGE)"
@@ -651,6 +770,17 @@ function drop(e: DragEvent) {
           <template v-if="p.itemErrors.has(label.id)">!</template>
           {{ valueText(items.get(label.id)!) }}
         </button>
+        <div
+          v-for="label in forceLabels"
+          :key="label.id"
+          :ref="labelRef(label.id)"
+          class="view-label force fixed"
+          :class="{ behind: label.anchor.hidden }"
+          :style="{ left: `${label.x}px`, top: `${label.y}px` }"
+          :title="label.title"
+        >
+          {{ label.text }}
+        </div>
         <div
           v-for="label in weakLabels"
           :key="label.id"
@@ -868,6 +998,9 @@ canvas {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+.view-label.force {
+  cursor: default;
 }
 .view-label:hover,
 .view-label:focus-visible {

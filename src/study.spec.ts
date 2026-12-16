@@ -136,6 +136,7 @@ vi.mock('@/core', async () => {
           input.displacements,
           input.arcLength ?? false,
           input.plasticUnload ?? true,
+          input.supportItems,
         ),
       )
       return {
@@ -401,7 +402,7 @@ it('saves and opens a thin plate with quadrilateral boundary faces', async () =>
   ])
 }, 300_000)
 
-it('saves and opens a study with a displacement and its reaction force, and opens a 1.1.0 file', async () => {
+it('saves and opens a study with the displacement and support reactions, and opens 1.9.0 and 1.1.0 files', async () => {
   const store = useProjectStore()
   await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
   store.infill = 100
@@ -411,9 +412,11 @@ it('saves and opens a study with a displacement and its reaction force, and open
   store.updateLoad(store.loads[0]!.id, { others: 'fixed' })
   await store.runSolve()
   expect(store.solve.error).toBe('')
-  const [reaction] = store.result!.reactions!
+  const [reaction, support] = store.result!.reactions!
   expect(reaction!.id).toBe(store.loads[0]!.id)
   expect(reaction!.force[2]).toBeLessThan(0)
+  expect(support!.id).toBe(store.supports[0]!.id)
+  expect(support!.force[2]).toBeCloseTo(-reaction!.force[2], 3)
   expect(store.result!.maxDeformation).toBeCloseTo(1, 3)
 
   const before = state(store)
@@ -421,7 +424,8 @@ it('saves and opens a study with a displacement and its reaction force, and open
   const json = studyJson(bytes)
   expect(json.formatVersion).toBe(FORMAT_VERSION)
   expect(json.loads[0]).toMatchObject({ kind: 'displacement', unit: 'mm', others: 'fixed' })
-  expect(json.results.reactions).toEqual([reaction])
+  expect(json.results.reactions).toEqual([reaction, support])
+  expect(json.results.history.supports).toEqual(store.result!.history!.supports)
   const [curve] = historyCurves(store.result!.history!, store.result!.loadFraction)
   expect(curve!.reaction).toBe(true)
   expect(curve!.points[0]).toEqual([0, 0])
@@ -430,6 +434,16 @@ it('saves and opens a study with a displacement and its reaction force, and open
   expect(json.results.history.scalars).toHaveLength(8)
   expect(await validate(bytes)).toEqual(VALID)
   expect(differences(state(await open(bytes)), before)).toEqual([])
+
+  const withoutSupports = edit(bytes, (study) => {
+    study.formatVersion = '1.9.0'
+    study.results.reactions = [reaction]
+    delete study.results.history.supports
+  })
+  expect(await validate(withoutSupports)).toEqual(VALID)
+  const old = await open(withoutSupports)
+  expect(old.result!.reactions).toEqual([reaction])
+  expect(old.result!.history!.supports).toBeUndefined()
 
   const older = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 100 })
   const oldBytes = edit(

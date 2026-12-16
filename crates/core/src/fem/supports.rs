@@ -68,6 +68,12 @@ pub struct Supports {
     pub deformed: Vec<Point>,
     pub contacts: Vec<Contact>,
     pub displacements: Vec<Displacement>,
+    /// The support item of each fixed face, edge, vertex and point, then of each rest face, lift
+    /// face, rest point and lift point. Empty gives no support reactions.
+    pub items: Vec<u32>,
+    /// The nodes that each support item fixes and the ids of its rest and lift faces. `resolve`
+    /// sets them.
+    pub item_supports: Vec<(Vec<u32>, Vec<u32>)>,
     /// Relative residual of the linear static solve. None gives the default of `contact::solve_mixed`.
     pub linear_tolerance: Option<f64>,
     /// Relative residual of the load at each Newton step. None gives the default of the nonlinear
@@ -107,18 +113,126 @@ impl Supports {
             .collect()
     }
 
-    /// The sum of the constrained part `r - P r` of `reaction` on the nodes of each displacement.
-    pub(crate) fn reactions(&self, reaction: &[f64], projectors: &[[[f64; 3]; 3]]) -> Vec<Point> {
-        let mut nodes = self.node_reactions(reaction, projectors).into_iter();
-        self.displacements
-            .iter()
-            .map(|item| {
-                nodes
-                    .by_ref()
-                    .take(item.nodes.len())
-                    .fold([0.0; 3], |sum, r| std::array::from_fn(|i| sum[i] + r[i]))
+    /// The reaction of each displacement and of each support item: the sum of the constrained part
+    /// `r - P r` of `reaction` on the nodes that the item holds. A displacement keeps all of its
+    /// nodes. At a node that fixed and resting items hold, each resting item gets the part of `r`
+    /// on its normals `normals` (the slots of [`contact_slots`]) and the fixed items get equal parts
+    /// of the remainder. Each other node gives an equal part to each support item that holds it. A
+    /// lift face holds only the nodes that touch in the contact state `nodal` of its slot.
+    pub(crate) fn reactions(
+        &self,
+        faces: Faces<'_>,
+        face_ids: &[u32],
+        nodal: &[Vec<bool>],
+        normals: &[Vec<Vec<Point>>],
+        reaction: &[f64],
+        projectors: &[[[f64; 3]; 3]],
+    ) -> (Vec<Point>, Vec<Point>) {
+        let sum = |nodes: &mut dyn Iterator<Item = (Point, f64)>| {
+            nodes.fold([0.0; 3], |sum, (r, share)| {
+                std::array::from_fn(|i| sum[i] + share * r[i])
             })
-            .collect()
+        };
+        let mut nodes = self.node_reactions(reaction, projectors).into_iter();
+        let displacements = self
+            .displacements
+            .iter()
+            .map(|item| sum(&mut nodes.by_ref().take(item.nodes.len()).map(|r| (r, 1.0))))
+            .collect();
+        let mut taken = vec![false; projectors.len()];
+        for item in &self.displacements {
+            for &node in &item.nodes {
+                taken[node as usize] = true;
+            }
+        }
+        let slots = contact_slots(self);
+        let held: Vec<Vec<u32>> = self
+            .item_supports
+            .iter()
+            .map(|(fixed, ids)| {
+                let mut nodes: Vec<u32> = faces
+                    .iter()
+                    .zip(face_ids)
+                    .filter(|(_, id)| ids.contains(id))
+                    .flat_map(|(face, id)| {
+                        let slot = self
+                            .lift_faces
+                            .contains(id)
+                            .then(|| slots.binary_search(id).ok());
+                        face.iter().copied().filter(move |&node| {
+                            slot.is_none_or(|slot| {
+                                slot.is_some_and(|slot| nodal[node as usize][slot])
+                            })
+                        })
+                    })
+                    .chain(fixed.iter().copied())
+                    .filter(|&node| !taken[node as usize])
+                    .collect();
+                nodes.sort_unstable();
+                nodes.dedup();
+                nodes
+            })
+            .collect();
+        let resting = |item: usize| !self.item_supports[item].1.is_empty();
+        let mut counts = vec![[0u32; 2]; projectors.len()];
+        for (item, nodes) in held.iter().enumerate() {
+            for &node in nodes {
+                counts[node as usize][usize::from(resting(item))] += 1;
+            }
+        }
+        let owners: Vec<Option<usize>> = slots
+            .iter()
+            .map(|id| {
+                self.item_supports
+                    .iter()
+                    .position(|(_, ids)| ids.contains(id))
+            })
+            .collect();
+        let share = |item: usize, node: u32| -> (Point, f64) {
+            let node = node as usize;
+            let r: Point = std::array::from_fn(|i| reaction[3 * node + i]);
+            let r: Point = std::array::from_fn(|i| r[i] - dot(projectors[node][i], r));
+            let [fixed, rests] = counts[node];
+            if fixed == 0 || rests == 0 {
+                return (r, 1.0 / f64::from(fixed + rests));
+            }
+            let (owner, directions): (Vec<usize>, Vec<Point>) = normals[node]
+                .iter()
+                .enumerate()
+                .filter(|(slot, _)| !self.lift_faces.contains(&slots[*slot]) || nodal[node][*slot])
+                .filter_map(|(slot, directions)| owners[slot].map(|owner| (owner, directions)))
+                .flat_map(|(owner, directions)| {
+                    directions
+                        .iter()
+                        .filter(|normal| dot(**normal, **normal) > 0.0)
+                        .map(move |normal| (owner, unit(*normal)))
+                })
+                .unzip();
+            let (mut own, mut normal) = ([0.0; 3], [0.0; 3]);
+            for ((&owner, direction), lambda) in owner
+                .iter()
+                .zip(&directions)
+                .zip(multipliers(&directions, r))
+            {
+                for i in 0..3 {
+                    normal[i] -= lambda * direction[i];
+                    if owner == item {
+                        own[i] -= lambda * direction[i];
+                    }
+                }
+            }
+            if resting(item) {
+                (own, 1.0)
+            } else {
+                (sub(r, normal), 1.0 / f64::from(fixed))
+            }
+        };
+        let supports = held
+            .iter()
+            .enumerate()
+            .map(|(item, nodes)| sum(&mut nodes.iter().map(|&node| share(item, node))))
+            .collect();
+        (displacements, supports)
     }
 
     /// True if a support can open: "Resting (can lift)" or "Contact".
@@ -137,6 +251,74 @@ fn nearest_node(nodes: &[Point], faces: Faces<'_>, point: Point) -> Option<u32> 
         .flatten()
         .copied()
         .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+}
+
+/// The nodes that each item of `supports.items` fixes, from the fixed node mask `fixed` of its
+/// fixed entities, and the ids of its rest and lift faces. A rest or lift point has the face id
+/// that [`resolve`] gives it.
+fn item_supports(
+    supports: &Supports,
+    fixed: &dyn Fn(&Supports) -> Vec<bool>,
+) -> Vec<(Vec<u32>, Vec<u32>)> {
+    let faces = supports.fixed_faces.len();
+    let lines = faces + supports.fixed_edges.len();
+    let corners = lines + supports.fixed_vertices.len();
+    let points = corners + supports.fixed_points.len();
+    let surface_points = (supports.rest_points.len() + supports.lift_points.len()) as u32;
+    let mut ids = supports
+        .rests_on_faces
+        .iter()
+        .chain(&supports.lift_faces)
+        .copied()
+        .chain((0..surface_points).map(|index| u32::MAX - 1 - index));
+    let mut items = vec![
+        (Supports::default(), Vec::new());
+        supports
+            .items
+            .iter()
+            .max()
+            .map_or(0, |&item| item as usize + 1)
+    ];
+    for (entity, &item) in supports.items.iter().enumerate() {
+        let (own, rest) = &mut items[item as usize];
+        let radius = || {
+            supports
+                .fixed_radii
+                .get(entity - faces)
+                .copied()
+                .unwrap_or(0.0)
+        };
+        if entity < faces {
+            own.fixed_faces.push(supports.fixed_faces[entity]);
+        } else if entity < lines {
+            own.fixed_edges.push(supports.fixed_edges[entity - faces]);
+            own.fixed_radii.push(radius());
+        } else if entity < corners {
+            own.fixed_vertices
+                .push(supports.fixed_vertices[entity - lines]);
+            own.fixed_radii.push(radius());
+        } else if entity < points {
+            own.fixed_points
+                .push(supports.fixed_points[entity - corners]);
+            own.fixed_radii.push(radius());
+        } else if let Some(id) = ids.next() {
+            rest.push(id);
+        }
+    }
+    items
+        .into_iter()
+        .map(|(own, rest)| {
+            let held = if own.fixed_faces.len() + own.fixed_radii.len() > 0 {
+                (0..)
+                    .zip(fixed(&own))
+                    .filter_map(|(node, held)| held.then_some(node))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (held, rest)
+        })
+        .collect()
 }
 
 /// The resolved supports, the TRI6 faces, the QUAD8 faces and the ids of both in this order.
@@ -160,6 +342,11 @@ pub fn resolve(
         lift_points: Vec::new(),
         ..supports.clone()
     };
+    let fixed = |supports: &Supports| {
+        let (resolved, ..) = resolve(nodes, faces, face_ids, locks, geometry, supports);
+        support_data(nodes, faces, face_ids, locks, geometry, &resolved).0
+    };
+    resolved.item_supports = item_supports(supports, &fixed);
     if supports.fixed_radii.iter().all(|&radius| radius <= 0.0)
         && supports.rest_points.is_empty()
         && supports.lift_points.is_empty()
@@ -173,10 +360,6 @@ pub fn resolve(
         );
     }
     if !supports.displacements.is_empty() {
-        let fixed = |supports: &Supports| {
-            let (resolved, ..) = resolve(nodes, faces, face_ids, locks, geometry, supports);
-            support_data(nodes, faces, face_ids, locks, geometry, &resolved).0
-        };
         let mut taken = fixed(&Supports {
             fixed_faces: supports.fixed_faces.clone(),
             fixed_edges: supports.fixed_edges.clone(),
@@ -864,6 +1047,26 @@ pub(crate) fn rigid_body_held(nodes: &[Point], constraints: &[Vec<Point>]) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lifted_node_of_a_touching_lift_face_goes_to_the_other_items() {
+        let supports = Supports {
+            lift_faces: vec![1],
+            item_supports: vec![(Vec::new(), vec![1]), (vec![0], Vec::new())],
+            ..Supports::default()
+        };
+        let mut nodal = vec![vec![true]; 6];
+        nodal[0][0] = false;
+        let (_, reactions) = supports.reactions(
+            Faces::tri6(&[[0, 1, 2, 3, 4, 5]]),
+            &[1],
+            &nodal,
+            &[],
+            &[0.0, 0.0, 1.0].repeat(6),
+            &[[[0.0; 3]; 3]; 6],
+        );
+        assert_eq!(reactions, vec![[0.0, 0.0, 5.0], [0.0, 0.0, 1.0]]);
+    }
 
     fn close(actual: [[f64; 3]; 3], expected: [[f64; 3]; 3]) {
         for i in 0..3 {

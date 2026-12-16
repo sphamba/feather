@@ -87,7 +87,9 @@ export interface StudyJson {
         current: boolean
       })
     | null
-  results: (ResultScalars & { history?: Pick<LoadHistory, 'scalars' | 'items'> }) | null
+  results:
+    | (ResultScalars & { history?: Pick<LoadHistory, 'scalars' | 'items' | 'supports'> })
+    | null
   buckling: { factors: Float64Array } | null
   modal?: { frequencies: Float64Array } | null
   convergence: StudyEntry[]
@@ -457,6 +459,7 @@ export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
     history: history && {
       scalars: Float64Array.from(history.scalars),
       items: history.items,
+      supports: history.supports,
       displacement: steps('displacement', 3),
       stress: steps('von_mises', 1),
       stressComponents: fromVtkStress(steps('stress', 6)),

@@ -563,6 +563,7 @@ struct History {
     /// The mean displacement of the nodes and the force of each load.
     loads: Vec<f64>,
     reactions: Vec<f64>,
+    support_reactions: Vec<f64>,
 }
 
 impl History {
@@ -571,7 +572,13 @@ impl History {
     }
 
     /// Keeps the steps up to the last step at `load_fraction`, the result.
-    fn truncate_to_result(&mut self, load_fraction: f64, loads: usize, reactions: usize) {
+    fn truncate_to_result(
+        &mut self,
+        load_fraction: f64,
+        loads: usize,
+        reactions: usize,
+        support_reactions: usize,
+    ) {
         let Some(steps) = self
             .scalars
             .iter()
@@ -592,6 +599,8 @@ impl History {
         self.plastic_strain.truncate(plastic * steps);
         self.loads.truncate(6 * loads * steps);
         self.reactions.truncate(3 * reactions * steps);
+        self.support_reactions
+            .truncate(3 * support_reactions * steps);
     }
 }
 
@@ -656,6 +665,7 @@ impl SolveInput<'_> {
     }
 
     /// Adds a step with its node fields `post` to `history`.
+    #[allow(clippy::too_many_arguments)]
     fn record(
         &self,
         history: &mut History,
@@ -663,6 +673,7 @@ impl SolveInput<'_> {
         load_fraction: f64,
         displacement: &[f64],
         reactions: &[mesh::Point],
+        support_reactions: &[mesh::Point],
         post: &Post,
     ) {
         history.scalars.extend([
@@ -713,6 +724,9 @@ impl SolveInput<'_> {
             history.loads.extend(force);
         }
         history.reactions.extend(reactions.iter().flatten());
+        history
+            .support_reactions
+            .extend(support_reactions.iter().flatten());
     }
 
     fn nonlinear_post(&self, solution: &NonlinearSolution) -> Post {
@@ -782,6 +796,7 @@ impl SolveInput<'_> {
                         load_fraction,
                         &contact.displacement,
                         &contact.reactions,
+                        &contact.support_reactions,
                         &post,
                     );
                 },
@@ -868,6 +883,7 @@ impl SolveInput<'_> {
                     1.0,
                     &solution.displacement,
                     &solution.reactions,
+                    &solution.support_reactions,
                     &post,
                 );
                 SolveResult {
@@ -884,11 +900,13 @@ impl SolveInput<'_> {
             CompletedSolve::Nonlinear(solution) => {
                 let post = crate::par::phase("post", || self.nonlinear_post(&solution));
                 let reactions = self.supports.displacements.len();
+                let support_reactions = solution.contact.support_reactions.len();
                 match &solution.permanent_displacement {
                     None => history.truncate_to_result(
                         solution.load_fraction,
                         self.loads.len(),
                         reactions,
+                        support_reactions,
                     ),
                     Some(permanent)
                         if history.scalars.iter().step_by(4).next_back() > Some(&0.0) =>
@@ -949,6 +967,7 @@ impl SolveInput<'_> {
                             0.0,
                             permanent,
                             &vec![[0.0; 3]; reactions],
+                            &vec![[0.0; 3]; support_reactions],
                             &unloaded,
                         );
                     }
@@ -1045,6 +1064,13 @@ impl SolveResult {
                 .iter()
                 .fold(0.0_f64, |maximum, &value| maximum.max(value)),
             reactions: self.contact.reactions.iter().flatten().copied().collect(),
+            support_reactions: self
+                .contact
+                .support_reactions
+                .iter()
+                .flatten()
+                .copied()
+                .collect(),
             history: History::default(),
         }
     }
@@ -1464,6 +1490,7 @@ pub struct Solution {
     volume_plastic_strain: Vec<f32>,
     max_plastic_strain: f64,
     reactions: Vec<f64>,
+    support_reactions: Vec<f64>,
     history: History,
 }
 
@@ -1524,6 +1551,19 @@ impl Solution {
     #[wasm_bindgen(getter)]
     pub fn reactions(&self) -> Vec<f64> {
         self.reactions.clone()
+    }
+
+    /// The force in N that each support item applies to the part, 3 values per item, in the
+    /// order of the support items of the input.
+    #[wasm_bindgen(getter, js_name = supportReactions)]
+    pub fn support_reactions(&self) -> Vec<f64> {
+        self.support_reactions.clone()
+    }
+
+    /// The force of each support item of each step, 3 values per item.
+    #[wasm_bindgen(getter, js_name = historySupportReactions)]
+    pub fn history_support_reactions(&self) -> Vec<f64> {
+        self.history.support_reactions.clone()
     }
 
     #[wasm_bindgen(getter)]
@@ -2205,6 +2245,7 @@ impl Part {
         displacements: Option<Vec<f64>>,
         arc_length: Option<bool>,
         unload: Option<bool>,
+        support_items: Option<Vec<u32>>,
     ) -> Result<Solution, JsError> {
         crate::par::block_on(self.solve_with(
             material,
@@ -2233,6 +2274,7 @@ impl Part {
             displacements,
             arc_length,
             unload,
+            support_items,
             TangentDevice::Cpu,
         ))
     }
@@ -2273,6 +2315,7 @@ impl Part {
         displacements: Option<Vec<f64>>,
         arc_length: Option<bool>,
         unload: Option<bool>,
+        support_items: Option<Vec<u32>>,
         tangent: String,
         solver: String,
     ) -> SolveOutput {
@@ -2308,6 +2351,7 @@ impl Part {
                     displacements,
                     arc_length,
                     unload,
+                    support_items,
                     device,
                 )
                 .await
@@ -2351,6 +2395,7 @@ impl Part {
         displacements: Option<Vec<f64>>,
         arc_length: Option<bool>,
         unload: Option<bool>,
+        support_items: Option<Vec<u32>>,
         tangent: TangentDevice,
     ) -> Result<Solution, JsError> {
         #[cfg(feature = "gpu")]
@@ -2382,6 +2427,22 @@ impl Part {
         {
             return Err(JsError::new("Invalid support radii."));
         }
+        let rest_points = solve_surface_points(rest_points)?;
+        let lift_points = solve_surface_points(lift_points)?;
+        let items = support_items.unwrap_or_default();
+        let entities = fixed_faces.len()
+            + fixed_edges.len()
+            + fixed_vertices.len()
+            + fixed_points.len()
+            + rests_on_faces.len()
+            + lift_faces.len()
+            + rest_points.len()
+            + lift_points.len();
+        if !items.is_empty()
+            && (items.len() != entities || items.iter().any(|&item| item as usize >= entities))
+        {
+            return Err(JsError::new("Invalid support items."));
+        }
         let supports = Supports {
             fixed_faces,
             fixed_edges,
@@ -2390,8 +2451,9 @@ impl Part {
             rests_on_faces,
             lift_faces,
             fixed_radii,
-            rest_points: solve_surface_points(rest_points)?,
-            lift_points: solve_surface_points(lift_points)?,
+            rest_points,
+            lift_points,
+            items,
             contacts: solve_contacts(&contacts.unwrap_or_default()).map_err(JsError::new)?,
             displacements: solve_displacements(&displacements.unwrap_or_default())
                 .map_err(JsError::new)?,
@@ -2957,6 +3019,7 @@ mod tests {
                     None,
                     None,
                     None,
+                    None,
                 )
                 .unwrap();
             assert_eq!(solution.warnings, part.fe.as_ref().unwrap().warnings);
@@ -3046,6 +3109,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap();
 
@@ -3079,6 +3143,7 @@ mod tests {
                 None,
                 Some(1.0),
                 Some(0.2),
+                None,
                 None,
                 None,
                 None,
@@ -3233,6 +3298,7 @@ mod tests {
                     .then(|| vec![1.0, top as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0]),
                 None,
                 Some(unload),
+                None,
             )
             .unwrap()
         };
@@ -3341,6 +3407,119 @@ mod tests {
             assert!(loaded.volume_permanent_displacement().is_none());
             assert_eq!(loaded.note(), None);
         }
+    }
+
+    #[test]
+    fn support_reactions_balance_the_loads_and_split_the_shared_nodes() {
+        let mut part = load_stl(include_bytes!("../tests/data/cube_ascii.stl")).unwrap();
+        part.solve_tolerances = [Some(1e-10), Some(1e-10)];
+        let geometry = &part.geometry;
+        let face_at = |axis: usize, value: f64| {
+            geometry
+                .mesh
+                .triangles
+                .iter()
+                .zip(&geometry.triangle_face)
+                .find(|(triangle, _)| {
+                    triangle.iter().all(|&vertex| {
+                        (geometry.mesh.vertices[vertex as usize][axis] - value).abs() < 1e-9
+                    })
+                })
+                .map(|(_, &face)| face)
+                .unwrap()
+        };
+        let [bottom, side, top] =
+            [(2, -1.0), (0, -1.0), (2, 1.0)].map(|(axis, value)| face_at(axis, value));
+        let force = [5.0, 0.0, -10.0];
+        let mut solve = |fixed: Vec<u32>,
+                         rests: Vec<u32>,
+                         lift: Vec<u32>,
+                         items: Vec<u32>,
+                         large_rotation: bool,
+                         displacements: Option<Vec<f64>>| {
+            part.solve(
+                vec![2000.0, 0.3, 0.0],
+                vec![0.0; 3],
+                1.0,
+                fixed,
+                vec![],
+                vec![],
+                rests,
+                lift,
+                vec![top],
+                vec![0],
+                vec![1.0, force[0], force[1], force[2]],
+                None,
+                None,
+                None,
+                Some(large_rotation),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                displacements,
+                None,
+                None,
+                (!items.is_empty()).then_some(items),
+            )
+            .unwrap()
+        };
+        let sum = |values: &[f64]| -> [f64; 3] {
+            std::array::from_fn(|axis| values.iter().skip(axis).step_by(3).sum())
+        };
+        let size = |vector: [f64; 3]| vector.iter().map(|value| value * value).sum::<f64>().sqrt();
+
+        for (fixed, lift, items, large_rotation) in [
+            (vec![bottom], vec![], vec![0], false),
+            (vec![bottom], vec![], vec![0], true),
+            (vec![side], vec![bottom], vec![0, 1], false),
+        ] {
+            let solution = solve(fixed, vec![], lift, items, large_rotation, None);
+            let reactions = solution.support_reactions();
+            let total = sum(&reactions);
+            let balance = std::array::from_fn(|axis| total[axis] + force[axis]);
+            assert!(size(balance) < 1e-6 * size(force), "{reactions:?}");
+            assert_eq!(
+                solution.history_support_reactions().len(),
+                reactions.len() * solution.history_scalars().len() / 4
+            );
+        }
+
+        let split =
+            solve(vec![bottom, side], vec![], vec![], vec![0, 1], false, None).support_reactions();
+        let whole =
+            solve(vec![bottom, side], vec![], vec![], vec![0, 0], false, None).support_reactions();
+        assert_eq!(split.len(), 6);
+        assert!(size(sum(&split[..3])) > 0.0 && size(sum(&split[3..])) > 0.0);
+        let difference: [f64; 3] = std::array::from_fn(|axis| sum(&split)[axis] - whole[axis]);
+        assert!(size(difference) < 1e-9 * size(force), "{split:?} {whole:?}");
+
+        let rested = solve(vec![side], vec![bottom], vec![], vec![0, 1], false, None);
+        let rested = rested.support_reactions();
+        let total = sum(&rested);
+        let balance: [f64; 3] = std::array::from_fn(|axis| total[axis] + force[axis]);
+        assert!(size(balance) < 1e-6 * size(force), "{rested:?}");
+        assert!(
+            rested[3].abs() + rested[4].abs() < 1e-9 * size(force),
+            "{rested:?}"
+        );
+        assert!(rested[5] > 0.0, "{rested:?}");
+
+        let lifted = Some(vec![
+            1.0, top as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0,
+        ]);
+        let alone = solve(vec![bottom], vec![], vec![], vec![], false, lifted.clone());
+        let with_items = solve(vec![bottom], vec![], vec![], vec![0], false, lifted);
+        assert_eq!(alone.reactions(), with_items.reactions());
+        assert!(alone.support_reactions().is_empty());
+        let total = sum(&with_items.support_reactions());
+        let balance: [f64; 3] =
+            std::array::from_fn(|axis| total[axis] + with_items.reactions()[axis] + force[axis]);
+        assert!(size(balance) < 1e-6 * size(total), "{balance:?}");
     }
 
     #[test]

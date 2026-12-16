@@ -41,6 +41,8 @@ export interface SolveInput {
   contacts?: Uint32Array
   /** Per item: the face, edge and vertex ids and the points, each with its count first, then the radius, the displacement in mm and 1 if the other directions are fixed. */
   displacements?: Float64Array
+  /** The support item of each fixed face, edge, vertex and point, then of each rest face, lift face, rest point and lift point. */
+  supportItems?: Uint32Array
   /** E_z, nu_z, G_xz and the print direction. */
   layered?: Float64Array
   /** Where the element tangents of the nonlinear assembly run. The GPU needs `initGpu` first. */
@@ -94,6 +96,8 @@ export interface SolutionData {
   loadFraction: number
   /** The reaction force in N on each displacement item, 3 values per item. */
   reactions?: Float64Array
+  /** The force in N that each support item applies to the part, 3 values per item. */
+  supportReactions?: Float64Array
   maxStrain: number
   maxPlasticStrain: number
   note?: string
@@ -112,6 +116,8 @@ export interface SolutionData {
   historyLoads?: Float64Array
   /** The reaction on each displacement item of each step, 3 values per item. */
   historyReactions?: Float64Array
+  /** The force of each support item of each step, 3 values per item. */
+  historySupportReactions?: Float64Array
   /** The GPU variants that ran, only for a solve with the GPU. */
   gpu?: GpuReport
 }

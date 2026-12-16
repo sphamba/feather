@@ -528,7 +528,7 @@ it('puts the slice in Display and folds the print advice above the export', asyn
   const toggles = Array.from(blocks[0]!.querySelectorAll('.toggle'), (label) =>
     label.textContent!.trim(),
   )
-  expect(toggles).toEqual(['Show initial shape', 'Show mesh lines', 'Slice'])
+  expect(toggles).toEqual(['Show initial shape', 'Show forces', 'Show mesh lines', 'Slice'])
   expect(blocks[0]!.querySelector('#slice-offset')).not.toBeNull()
   expect(blocks[0]!.textContent).toContain('Swap side')
   const fold = blocks[2] as HTMLDetailsElement

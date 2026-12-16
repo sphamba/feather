@@ -1169,6 +1169,7 @@ it('sends a label anchor per item and weak point and marks the anchors behind th
     options: { onLabels },
     hidden: new Map(),
     hiddenAt: -Infinity,
+    forceLabels: [],
     supports: [{ id: 1, kind: 'fixed', target: { type: 'vertex', ids: [0] } }],
     loads: [
       { id: 2, kind: 'force', unit: 'N', vector: [0, 0, -1], target: { type: 'vertex', ids: [1] } },
@@ -1213,6 +1214,7 @@ it('sends one label line end per target entity with its own ray test, up to the 
     options: { onLabels },
     hidden: new Map(),
     hiddenAt: -Infinity,
+    forceLabels: [],
     supports: [{ id: 1, kind: 'fixed', target: { type: 'vertex', ids: [0, 1] } }],
     loads: [
       { id: 2, kind: 'force', unit: 'N', vector: [0, 0, -1], target: { type: 'vertex', ids: [0] } },

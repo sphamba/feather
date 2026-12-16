@@ -77,12 +77,17 @@ type Arrow = {
   inward: boolean
 }
 
-/** Arrow length is proportional to the magnitude. An arrow starts off the surface and stops before it enters the part. */
-function arrowLines(raw: Arrow[], mesh: PartMesh, radius: number) {
-  const max = raw.reduce(
+/** Arrow length is proportional to the magnitude, 0.4 × `radius` at `max`. An arrow starts off the surface and, with `clip`, stops before it enters the part. */
+function arrowLines(
+  raw: Arrow[],
+  mesh: PartMesh,
+  radius: number,
+  max = raw.reduce(
     (peak, arrow) => (Number.isFinite(arrow.magnitude) ? Math.max(peak, arrow.magnitude) : peak),
     0,
-  )
+  ),
+  clip = true,
+) {
   const lines: number[] = []
   if (max === 0) return lines
   for (const { sample, direction, magnitude, inward } of raw) {
@@ -90,7 +95,7 @@ function arrowLines(raw: Arrow[], mesh: PartMesh, radius: number) {
     const full = (radius * 0.4 * magnitude) / max
     const surface = sample.position.map((value, axis) => value + sample.normal[axis]! * full * 0.01)
     const free = direction.map((n) => (inward ? -n : n))
-    const hit = rayHit(mesh.positions, mesh.indices, surface, free)
+    const hit = clip && rayHit(mesh.positions, mesh.indices, surface, free)
     const length = Math.min(
       full,
       hit ? Math.hypot(...hit.map((value, axis) => value - surface[axis]!)) * 0.9 : full,
@@ -143,6 +148,57 @@ export function loadArrows(
     }
   }
   return new Float32Array(arrowLines(raw, mesh, radius))
+}
+
+/**
+ * One arrow for each reaction of a fixed, resting or displacement item, at the point of its region
+ * nearest to the region center. `reactions` are in the usage frame. The reactions and the load
+ * totals of `items` have one N scale: the largest gets 0.4 × `radius`.
+ */
+export function reactionArrows(
+  reactions: { id: number; force: number[] }[],
+  items: (Support | Load)[],
+  mesh: PartMesh,
+  rotation: Rotation,
+  unit: Unit,
+  radius: number,
+) {
+  const peak = Math.max(
+    ...reactions.map(({ force }) => Math.hypot(...force)),
+    ...items.map((item) =>
+      item.kind === 'force' || item.kind === 'pressure'
+        ? Math.hypot(...loadResultant(item, mesh, rotation, unit))
+        : 0,
+    ),
+  )
+  const targets = reactions.flatMap((reaction) => {
+    const item = items.find(({ id }) => id === reaction.id)
+    if (!item || item.kind === 'contact' || item.kind === 'pressure' || item.kind === 'force')
+      return []
+    const clip = item.kind === 'rests' || item.kind === 'lift'
+    return [{ target: item.target, radius: item.radius, clip, tag: reaction }]
+  })
+  if (!targets.length) return []
+  const samples = glyphSamples(targets, mesh, radius)
+  return targets.flatMap(({ tag: { id, force } }) => {
+    const own = samples.filter(({ tag }) => tag.id === id)
+    const center = [0, 1, 2].map(
+      (axis) => own.reduce((sum, { position }) => sum + position[axis]!, 0) / own.length,
+    )
+    const distance = (position: Vector) =>
+      Math.hypot(...position.map((value, axis) => value - center[axis]!))
+    const sample = own.reduce<(typeof own)[number] | undefined>(
+      (best, next) => (best && distance(best.position) <= distance(next.position) ? best : next),
+      undefined,
+    )
+    if (!sample) return []
+    const vector = usageToPart(force as Vector, rotation)
+    const magnitude = Math.hypot(...vector)
+    const direction = vector.map((value) => value / magnitude) as Vector
+    const inward = direction.reduce((dot, n, axis) => dot + n * sample.normal[axis]!, 0) < -0.05
+    const line = arrowLines([{ sample, direction, magnitude, inward }], mesh, radius, peak, false)
+    return [{ id, point: sample.position, force: force as Vector, line }]
+  })
 }
 
 type Vector = [number, number, number]

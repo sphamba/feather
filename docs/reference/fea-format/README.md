@@ -1,6 +1,6 @@
 # FEAther study file format (.fea)
 
-Format version `1.9.0`
+Format version `1.10.0`
 
 This specification tells how a FEAther study file (`.fea`) is made. Use it to read or write a study file with another tool. Section 1 gives an overview. Sections 2 to 14 are the full reference.
 
@@ -25,7 +25,7 @@ This is a short `study.json`. The part is a beam in mm. One face is fixed, and a
 
 ```json
 {
-  "formatVersion": "1.9.0",
+  "formatVersion": "1.10.0",
   "app": { "version": "0.1.0" },
   "part": { "name": "beam.stl", "unit": "mm", "simplify": { "enabled": false, "t": 0.1 } },
   "orientation": {
@@ -101,7 +101,7 @@ All the fields are required, but `app`.
 
 | Field           | Type           | Content                                                         |
 | --------------- | -------------- | --------------------------------------------------------------- |
-| `formatVersion` | string         | `"1.9.0"`. Refer to section 10                                  |
+| `formatVersion` | string         | `"1.10.0"`. Refer to section 10                                 |
 | `app`           | object         | Optional. `version`: the version of the app that wrote the file |
 | `part`          | object         | The part name, the unit and the simplification (3.3)            |
 | `orientation`   | object         | The view rotation, the print rotation and the print face (3.4)  |
@@ -282,25 +282,25 @@ All the fields are required.
 
 `results` is `null` if the study has no result. A study with a result must have a mesh.
 
-| Field                | Type                          | Unit      | Content                                                                                                                        |
-| -------------------- | ----------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `minSafetyFactor`    | number or string              |           | The smallest safety factor                                                                                                     |
-| `minSafetyFactorAt`  | array of 3 numbers or strings | part unit | The position of the smallest safety factor                                                                                     |
-| `weakestCause`       | string                        |           | `material`, `layers` or `infill`: the strength that sets the smallest safety factor                                            |
-| `maxDeformation`     | number or string              | mm        | The largest displacement                                                                                                       |
-| `maxDeformationAt`   | array of 3 numbers or strings | part unit | The position of the largest displacement                                                                                       |
-| `maxDeformationNode` | integer                       |           | The point index in `results.vtu` of the largest displacement                                                                   |
-| `maxVonMises`        | number or string              | MPa       | The largest von Mises stress                                                                                                   |
-| `maxVonMisesAt`      | array of 3 numbers or strings | part unit | The position of the largest von Mises stress                                                                                   |
-| `loadFraction`       | number or string              |           | The fraction of the load that the solve applied. 1 for a full solve                                                            |
-| `note`               | string                        |           | Optional. A note about the solve                                                                                               |
-| `warnings`           | array of strings              |           | The solve warnings                                                                                                             |
-| `maxStrain`          | number or string              |           | The largest strain of a nonlinear solve, else 0                                                                                |
-| `maxPlasticStrain`   | number or string              |           | The largest plastic strain, else 0                                                                                             |
-| `openFaces`          | array of integers             |           | The face ids of `lift` supports that lifted off, and the faces of `contact` supports that touch                                |
-| `solver`             | string                        |           | Optional. The version of the solver that calculated the results                                                                |
-| `reactions`          | array of objects              | N         | Optional. One item for each displacement: `id`, the id of the displacement, and `force`, the reaction force in the usage frame |
-| `history`            | object                        |           | Optional. The load history (3.12.1)                                                                                            |
+| Field                | Type                          | Unit      | Content                                                                                                                                                                                       |
+| -------------------- | ----------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `minSafetyFactor`    | number or string              |           | The smallest safety factor                                                                                                                                                                    |
+| `minSafetyFactorAt`  | array of 3 numbers or strings | part unit | The position of the smallest safety factor                                                                                                                                                    |
+| `weakestCause`       | string                        |           | `material`, `layers` or `infill`: the strength that sets the smallest safety factor                                                                                                           |
+| `maxDeformation`     | number or string              | mm        | The largest displacement                                                                                                                                                                      |
+| `maxDeformationAt`   | array of 3 numbers or strings | part unit | The position of the largest displacement                                                                                                                                                      |
+| `maxDeformationNode` | integer                       |           | The point index in `results.vtu` of the largest displacement                                                                                                                                  |
+| `maxVonMises`        | number or string              | MPa       | The largest von Mises stress                                                                                                                                                                  |
+| `maxVonMisesAt`      | array of 3 numbers or strings | part unit | The position of the largest von Mises stress                                                                                                                                                  |
+| `loadFraction`       | number or string              |           | The fraction of the load that the solve applied. 1 for a full solve                                                                                                                           |
+| `note`               | string                        |           | Optional. A note about the solve                                                                                                                                                              |
+| `warnings`           | array of strings              |           | The solve warnings                                                                                                                                                                            |
+| `maxStrain`          | number or string              |           | The largest strain of a nonlinear solve, else 0                                                                                                                                               |
+| `maxPlasticStrain`   | number or string              |           | The largest plastic strain, else 0                                                                                                                                                            |
+| `openFaces`          | array of integers             |           | The face ids of `lift` supports that lifted off, and the faces of `contact` supports that touch                                                                                               |
+| `solver`             | string                        |           | Optional. The version of the solver that calculated the results                                                                                                                               |
+| `reactions`          | array of objects              | N         | Optional. One item for each displacement and each `fixed`, `rests` and `lift` support: `id`, the id of the item, and `force`, the force that the item applies to the part, in the usage frame |
+| `history`            | object                        |           | Optional. The load history (3.12.1)                                                                                                                                                           |
 
 All the fields are required, but `note`, `solver`, `reactions` and `history`. If `solver` is missing or is not the version of the FEAther solver, FEAther shows the results as outdated, and tells the user to solve again. The positions are in the part frame. FEAther calculates the safety factor values again when it opens a study, from the stresses in `results.vtu`.
 
@@ -308,10 +308,11 @@ All the fields are required, but `note`, `solver`, `reactions` and `history`. If
 
 `history` has the converged load steps of the solve, from zero load. Step 0 has zero load. A linear solve has 2 steps: zero load and the result. A nonlinear solve has each converged load step. With plasticity and `solve.plasticUnload`, the unload steps to zero load follow the step of the result.
 
-| Field     | Type                        | Content                                                                                                                                      |
-| --------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scalars` | array of numbers or strings | 4 values for each step: the load fraction, the maximum deformation in mm, the maximum von Mises stress in MPa and the maximum plastic strain |
-| `items`   | array of objects            | One item for each load and each displacement, in the order of `loads`                                                                        |
+| Field      | Type                        | Content                                                                                                                                                                                                     |
+| ---------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scalars`  | array of numbers or strings | 4 values for each step: the load fraction, the maximum deformation in mm, the maximum von Mises stress in MPa and the maximum plastic strain                                                                |
+| `items`    | array of objects            | One item for each load and each displacement, in the order of `loads`                                                                                                                                       |
+| `supports` | array of objects            | Optional. One item for each `fixed`, `rests` and `lift` support: `id`, the id of the support, and `force`, 3 values for each step: the force that the support applies to the part, in N, in the usage frame |
 
 Each object of `items` has these fields:
 
@@ -502,6 +503,7 @@ The ids in `study.json` and `results.vtu` refer to the cells of `part.vtp`.
 | `modal.frequencies[n − 1]`               | The array `vibration_mode_<n>` of `results.vtu`                                                                      |
 | Step `s` of `results.history`            | The arrays `history_<field>_<s>` of `results.vtu`                                                                    |
 | `results.history.items[i].id`            | The `id` of an item of `loads`                                                                                       |
+| `results.history.supports[i].id`         | The `id` of an item of `supports`                                                                                    |
 
 The ids must stay the same between the files. Thus a reader must read the processed part from `part.vtp`. It must not find the faces again from `part.stl`.
 
@@ -537,6 +539,7 @@ A reader that uses VTK can read the files with no change. A reader with its own 
 | Displacement `vector`                                        | Usage frame | mm          |
 | `results.reactions`                                          | Usage frame | N           |
 | `results.history.items`                                      | Usage frame | mm and N    |
+| `results.history.supports`                                   | Usage frame | N           |
 
 - The part frame is the frame of `part.stl`. The part unit is `part.unit`: 1 part unit is 1 mm, 10 mm (`cm`), 1 000 mm (`m`) or 25.4 mm (`inch`).
 - Stresses and strengths are in MPa.
@@ -545,7 +548,7 @@ A reader that uses VTK can read the files with no change. A reader with its own 
 
 ## 10. Version
 
-`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.9.0`.
+`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.10.0`.
 
 | Change | Content                                                                                         | Example            |
 | ------ | ----------------------------------------------------------------------------------------------- | ------------------ |
@@ -562,18 +565,19 @@ When a reader opens a file:
 - If the major version is newer, the reader must not open the file. FEAther shows: "This study was saved by a newer version of FEAther (format 2.0.0). Open it in the newest version of the app."
 - If the major version is older and no migration step goes to the current major version, the reader must not open the file.
 
-| Version | Changes                                                                                   |
-| ------- | ----------------------------------------------------------------------------------------- |
-| `1.0.0` | The first version                                                                         |
-| `1.1.0` | The optional fields `app` and `results.solver`                                            |
-| `1.2.0` | Displacement items in `loads`, and the optional field `results.reactions`                 |
-| `1.3.0` | The optional field `results.history` and the arrays `history_<field>_<s>`                 |
-| `1.4.0` | The optional field `solve.arcLength`                                                      |
-| `1.5.0` | The arrays `history_<field>_<s>` have the values of all the nodes                         |
-| `1.6.0` | The optional field `solve.plasticUnload`                                                  |
-| `1.7.0` | The optional fields `print.meshSize`, `solve.linearTolerance` and `solve.newtonTolerance` |
-| `1.8.0` | Prisms and pyramids can have the cell region code 1 (infill)                              |
-| `1.9.0` | The optional arrays `boundary_quads` and `boundary_quad_id` of `results.vtu`              |
+| Version  | Changes                                                                                                                          |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `1.0.0`  | The first version                                                                                                                |
+| `1.1.0`  | The optional fields `app` and `results.solver`                                                                                   |
+| `1.2.0`  | Displacement items in `loads`, and the optional field `results.reactions`                                                        |
+| `1.3.0`  | The optional field `results.history` and the arrays `history_<field>_<s>`                                                        |
+| `1.4.0`  | The optional field `solve.arcLength`                                                                                             |
+| `1.5.0`  | The arrays `history_<field>_<s>` have the values of all the nodes                                                                |
+| `1.6.0`  | The optional field `solve.plasticUnload`                                                                                         |
+| `1.7.0`  | The optional fields `print.meshSize`, `solve.linearTolerance` and `solve.newtonTolerance`                                        |
+| `1.8.0`  | Prisms and pyramids can have the cell region code 1 (infill)                                                                     |
+| `1.9.0`  | The optional arrays `boundary_quads` and `boundary_quad_id` of `results.vtu`                                                     |
+| `1.10.0` | The forces of the `fixed`, `rests` and `lift` supports in `results.reactions`, and the optional field `results.history.supports` |
 
 ## 11. Study states
 
@@ -590,6 +594,7 @@ A study file can hold a study in each state of the app. The table shows what eac
 
 - A result with a vibration check also has `modal` and the arrays `vibration_mode_<n>`, the same as `buckling`.
 - A result has `results.history` and the arrays `history_<field>_<s>`. A file of version 1.2.0 or older has no history. FEAther then shows no load history chart. In a file of version 1.3.0 or 1.4.0, the arrays `history_<field>_<s>` have the values of the surface nodes only, and 0 inside. FEAther then shows the slice and the color scale of the result at each step of the time bar.
+- A file of version 1.9.0 or older has the reactions of the displacements only. FEAther then shows no support force arrows.
 - A part with no setup is a study with no mesh, no support and no load.
 - An outdated result is a result that does not agree with the setup. FEAther shows it, and a new solve makes a new mesh.
 

@@ -443,6 +443,7 @@ export function useStudies(core: ReturnType<typeof createCore>, deps: Deps) {
           history: result.value.history && {
             scalars: result.value.history.scalars,
             items: result.value.history.items,
+            supports: result.value.history.supports,
           },
         },
         buckling: buckling.value && { factors: buckling.value.factors },

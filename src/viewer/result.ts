@@ -153,21 +153,35 @@ export function resultGradient(field: ResultField, bands: number): string {
   return `linear-gradient(90deg, ${stops.join(', ')})`
 }
 
-export function warpDisplacement(fields: ResultFields, field: ResultField): Float32Array {
+export function warpDisplacement(
+  fields: Pick<ResultFields, 'displacement' | 'permanentDisplacement'>,
+  field: ResultField,
+): Float32Array {
   return field === 'plasticStrain'
     ? (fields.permanentDisplacement ?? new Float32Array(fields.displacement.length))
     : fields.displacement
 }
 
+/** `position` moved with node `node` of the volume displacement that `field` draws, at `scale`. */
 export function deformedResultPoint(
-  result: Pick<Result, 'volumeDisplacement'>,
+  result: Pick<Result, 'volumeDisplacement' | 'volumePermanentDisplacement'>,
   position: [number, number, number],
   node: number,
   scale: number,
+  field: ResultField = 'stress',
 ): [number, number, number] {
-  return position.map(
-    (value, axis) => value + scale * result.volumeDisplacement[node * 3 + axis]!,
-  ) as [number, number, number]
+  const displacement = warpDisplacement(
+    {
+      displacement: result.volumeDisplacement,
+      permanentDisplacement: result.volumePermanentDisplacement,
+    },
+    field,
+  )
+  return position.map((value, axis) => value + scale * displacement[node * 3 + axis]!) as [
+    number,
+    number,
+    number,
+  ]
 }
 
 /** The slider scale in [1, 20] that draws the maximum displacement nearest to 5 % of the diagonal. */

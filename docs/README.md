@@ -78,13 +78,13 @@
 - [0038](design/0038-load-history.md): Load history (Done)
 - [0039](design/0039-arc-length.md): Arc-length control (Done)
 - [0043](design/0043-substeps.md): Substeps (Done)
+- [0045](design/0045-reaction-forces.md): Reaction forces (Done)
 
 ## Design docs that are not done
 
 - [0001](design/0001-plan.md): the open items of the phase plan
 - [0014](design/0014-buckling.md): the nonlinear buckling solve
 - [0015](design/0015-parallel.md): the stage times, the speed targets and the phone check
-- [0045](design/0045-reaction-forces.md): reaction forces in the Results step
 
 ## Rules
 

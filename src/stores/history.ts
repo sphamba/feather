@@ -23,6 +23,8 @@ export interface LoadHistory {
   coreStressComponents?: Float32Array
   plasticStrain?: Float32Array
   items: HistoryItem[]
+  /** The force in N that each support item applies to the part, 3 values per step, in the usage frame. */
+  supports?: { id: number; force: number[] }[]
   /** True for a file of format 1.4.0 or older: the node fields are 0 inside the part. */
   surface?: boolean
 }
@@ -43,12 +45,13 @@ export function resultStep(history: LoadHistory, loadFraction: number) {
   return step
 }
 
-/** The history of a solution, with a zero load step first. `loadItems` has the load id of each core load. */
+/** The history of a solution, with a zero load step first. `loadItems` has the load id of each core load, `supportIds` the id of each support item of the core. */
 export function solutionHistory(
   solution: SolutionData,
   loads: Load[],
   loadItems: number[],
   rotation: Rotation,
+  supportIds: number[] = [],
 ): LoadHistory | undefined {
   const raw = solution.historyScalars
   if (!raw?.length) return undefined
@@ -64,6 +67,7 @@ export function solutionHistory(
   const scalars = from0(raw)
   const loadValues = from0(solution.historyLoads ?? new Float64Array())
   const reactions = from0(solution.historyReactions ?? new Float64Array())
+  const supportForces = from0(solution.historySupportReactions ?? new Float64Array())
   const displacements = loads.filter((load) => load.kind === 'displacement')
   const all = steps + zero
   const usage = (values: ArrayLike<number>) =>
@@ -98,6 +102,19 @@ export function solutionHistory(
       force: values.flatMap((value) => value.force),
     }
   })
+  const size = supportForces.length / all
+  const supports = supportIds.flatMap((id, item) =>
+    3 * item + 3 > size
+      ? []
+      : [
+          {
+            id,
+            force: Array.from({ length: all }, (_, s) =>
+              usage(supportForces.subarray(s * size + 3 * item, s * size + 3 * item + 3)),
+            ).flat(),
+          },
+        ],
+  )
   return {
     scalars,
     displacement: from0(solution.historyDisplacement!),
@@ -106,6 +123,7 @@ export function solutionHistory(
     coreStressComponents: optional(solution.historyCoreStressComponents),
     plasticStrain: optional(solution.historyPlasticStrain),
     items,
+    supports,
   }
 }
 
@@ -188,12 +206,13 @@ export function resultAt(result: Result, time: number, scale: number): StressRes
     maxVonMises: scalar(2),
     maxVonMisesAt: maxVonMisesAt as Vector3,
     maxPlasticStrain: scalar(3),
-    reactions: result.reactions?.map(({ id }) => ({
-      id,
-      force: Array.from(
-        lerp(history.items.find((item) => item.id === id)!.force, 3, step, weight),
-      ) as Vector3,
-    })),
+    reactions: result.reactions?.map(({ id, force }) => {
+      const values = [...history.items, ...(history.supports ?? [])].find((item) => item.id === id)
+      return {
+        id,
+        force: values ? (Array.from(lerp(values.force, 3, step, weight)) as Vector3) : force,
+      }
+    }),
     fields: {
       ...result.fields,
       displacement: gather(volumeDisplacement, nodes, 3),

@@ -98,9 +98,7 @@ it('uses permanent displacement for plastic warp and no warp when it is missing'
   expect(warpDisplacement(fields, 'plasticStrain')).toBe(permanentDisplacement)
   expect(warpDisplacement(fields, 'stress')).toBe(displacement)
   expect(warpDisplacement(fields, 'deformation')).toBe(displacement)
-  expect(
-    warpDisplacement({ displacement, stress, safetyFactor, deformation }, 'plasticStrain'),
-  ).toEqual(new Float32Array(3))
+  expect(warpDisplacement({ displacement }, 'plasticStrain')).toEqual(new Float32Array(3))
 })
 
 it('moves surface and interior result points by scaled volume displacement', () => {
@@ -112,6 +110,18 @@ it('moves surface and interior result points by scaled volume displacement', () 
   expect(deformedResultPoint(result, [10, 20, 30], 9, 3)).toEqual([4, 32, 33])
   expect(deformedResultPoint(result, [10, 20, 30], 7, 2)).toEqual([20, 18, 34])
   expect(deformedResultPoint(result, [10, 20, 30], 7, 3)).toEqual([25, 17, 36])
+  expect(deformedResultPoint(result, [10, 20, 30], 9, 2, 'plasticStrain')).toEqual([10, 20, 30])
+  const volumePermanentDisplacement = new Float32Array(30)
+  volumePermanentDisplacement.set([1, 0, -1], 9 * 3)
+  expect(
+    deformedResultPoint(
+      { volumeDisplacement, volumePermanentDisplacement },
+      [10, 20, 30],
+      9,
+      2,
+      'plasticStrain',
+    ),
+  ).toEqual([12, 20, 28])
 })
 
 describe('autoDeformationScale', () => {

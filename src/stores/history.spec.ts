@@ -103,18 +103,25 @@ it('puts the result at the end of a load path that goes down and up again', () =
   expect(historyCurves(history, 1)[0]!.points).toHaveLength(7)
 })
 
-it('interpolates the volume fields, the maxima and the reactions between the steps', () => {
+it('interpolates the volume fields, the maxima and the load and support reactions between the steps', () => {
   const history = solutionHistory(
-    solution([1, 2, 30, 0], { historyReactions: Float64Array.of(0, 0, -12) }),
+    solution([1, 2, 30, 0], {
+      historyReactions: Float64Array.of(0, 0, -12),
+      historySupportReactions: Float64Array.of(0, 0, 12),
+    }),
     [moved],
     [],
     identityRotation(),
+    [3],
   )!
   const result = {
     surfaceNodes: Uint32Array.of(0, 2),
     nodeRegions: new Uint8Array(3),
     nodePositions: Float32Array.of(0, 0, 0, 1, 0, 0, 2, 0, 0),
-    reactions: [{ id: 9, force: [0, 0, -12] }],
+    reactions: [
+      { id: 9, force: [0, 0, -12] },
+      { id: 3, force: [0, 0, 12] },
+    ],
     fields: {},
     history,
   } as unknown as Result
@@ -131,7 +138,10 @@ it('interpolates the volume fields, the maxima and the reactions between the ste
   expect([...shown.stressComponents]).toEqual(
     [7.5, 22.5, 15].flatMap((value) => Array<number>(6).fill(value)),
   )
-  expect(shown.reactions).toEqual([{ id: 9, force: [0, 0, -3] }])
+  expect(shown.reactions).toEqual([
+    { id: 9, force: [0, 0, -3] },
+    { id: 3, force: [0, 0, 3] },
+  ])
   expect(shown.deformationGradients).toBeUndefined()
   const safe = updateSafety(shown, [0, 0, 1], 50, 30, 20)
   expect(findWeakPoints(safe, 1, 0.5).map((point) => point.node)).toEqual([1])

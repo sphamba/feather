@@ -38,6 +38,7 @@ fn solve_cube(
         None,
         None,
         None,
+        None,
     )
     .unwrap()
 }
@@ -176,6 +177,7 @@ fn bracket_plastic_api_wall_times() {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap();
         let milliseconds = 1000.0 * started.elapsed().as_secs_f64();
@@ -217,6 +219,7 @@ fn solve_tolerances_change_the_stop_criteria() {
             None,
             None,
             Some(large_rotation),
+            None,
             None,
             None,
             None,

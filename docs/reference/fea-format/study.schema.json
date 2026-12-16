@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sphamba.github.io/feather/study.schema.json",
   "$comment": "SPDX-License-Identifier: MIT",
-  "title": "FEAther study.json, format version 1.9.0",
+  "title": "FEAther study.json, format version 1.10.0",
   "description": "The settings, the supports, the loads and the scalar results of a FEAther study file (.fea). Refer to README.md in this directory.",
   "type": "object",
   "required": [
@@ -180,7 +180,7 @@
         "openFaces": { "$ref": "#/$defs/ids" },
         "solver": { "type": "string" },
         "reactions": {
-          "description": "The reaction force in N on each displacement item, in the usage frame.",
+          "description": "The force in N that each displacement item and each fixed, rest and lift support item applies to the part, in the usage frame.",
           "type": "array",
           "items": {
             "type": "object",
@@ -211,6 +211,18 @@
                   "id": { "type": "integer" },
                   "reaction": { "type": "boolean" },
                   "displacement": { "type": "array", "items": { "$ref": "#/$defs/number" } },
+                  "force": { "type": "array", "items": { "$ref": "#/$defs/number" } }
+                }
+              }
+            },
+            "supports": {
+              "description": "For each fixed, rest and lift support item: the force in N on the part, 3 values per step, in the usage frame.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "force"],
+                "properties": {
+                  "id": { "type": "integer" },
                   "force": { "type": "array", "items": { "$ref": "#/$defs/number" } }
                 }
               }

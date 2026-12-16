@@ -48,6 +48,7 @@ export function useMesh(
   const meshError = ref('')
   const showMeshLines = ref(true)
   const showInitialShape = ref(true)
+  const showForces = ref(true)
   const showResultMeshLines = ref(false)
   const meshWarnings = computed(() => volumeMesh.value?.warnings ?? [])
   const refinedFrom = ref<number | null>(null)
@@ -140,6 +141,7 @@ export function useMesh(
     meshError,
     showMeshLines,
     showInitialShape,
+    showForces,
     showResultMeshLines,
     meshWarnings,
     refinedFrom,
