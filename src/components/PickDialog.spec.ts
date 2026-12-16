@@ -195,14 +195,14 @@ it('uses only the clicked point, allows resting on points and toggles Add more',
   const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
   expect(slider.min).toBe('0')
 
-  button('◎ Use only the clicked point').click()
+  button('◎ Use area around the clicked point').click()
   await nextTick()
   expect(p.points).toEqual([1, 2, 3])
   expect(p.supports[0]!.target).toEqual({ type: 'vertex', ids: [1] })
   expect(p.pick!.point).toBeNull()
   expect(host.querySelector('[role="dialog"]')!.getAttribute('aria-label')).toBe('1 point')
   expect(button('Resting').disabled).toBe(false)
-  expect(host.textContent).not.toContain('Use only the clicked point')
+  expect(host.textContent).not.toContain('Use area around the clicked point')
 
   button('Add more').click()
   await nextTick()

@@ -498,7 +498,7 @@ onUnmounted(() => {
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
     <button v-if="showPoint" type="button" class="link" @click="p.addPoint(p.pick!.point!)">
-      ◎ Use only the clicked point
+      ◎ Use area around the clicked point
     </button>
     <button
       type="button"
