@@ -329,6 +329,17 @@ fn core_impl(
     finish(recovered, geometry, source, bvh, h, params, progress)
 }
 
+const INNER_ENCLOSURE: f64 = 16.0;
+
+/// The Delaunay edges that `recover_surface` starts from on the nodes of a surface with inner
+/// nodes.
+pub(crate) fn inner_delaunay_edges(
+    nodes: &[Point],
+    geometry: &Geometry,
+) -> std::collections::BTreeSet<[u32; 2]> {
+    recover::delaunay_edges(nodes, geometry, INNER_ENCLOSURE)
+}
+
 pub(crate) fn recover_surface(
     surface: surface::SurfaceMesh,
     geometry: &Geometry,
@@ -339,13 +350,13 @@ pub(crate) fn recover_surface(
         .max_steiner_factor
         .saturating_mul(surface.nodes.len());
     if surface.locks.contains(&super::Lock::Inner) {
-        return recover::recover_with_enclosure(surface, geometry, bvh, max_steiner, 16.0);
+        return recover::recover_with_enclosure(surface, geometry, bvh, max_steiner, INNER_ENCLOSURE);
     }
     let retry_surface = surface.clone();
     let recovered = recover::recover(surface, geometry, bvh, max_steiner);
     // Retry a clean flat-hull failure. Do not repeat a divergent split sequence.
     if recovered.tets.is_empty() && recovered.warnings.len() == 2 {
-        recover::recover_with_enclosure(retry_surface, geometry, bvh, max_steiner, 16.0)
+        recover::recover_with_enclosure(retry_surface, geometry, bvh, max_steiner, INNER_ENCLOSURE)
     } else {
         recovered
     }

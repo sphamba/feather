@@ -2,6 +2,7 @@ pub mod delaunay;
 pub mod delaunay_mesher;
 pub mod features;
 pub mod imprint;
+pub mod joint;
 pub mod layer;
 pub mod quality;
 pub mod recover;

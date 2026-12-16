@@ -1,12 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use super::features::{FeatureError, delaunay_feature_nodes, sag_feature_nodes};
+use super::features::{
+    FeatureError, FeatureNode, FeatureSegment, delaunay_feature_nodes, sag_feature_nodes,
+};
 use super::layer::{
     LayerMesh, QuadraticCells, compact_layer_mesh, curve_mid_edge_nodes, layer_volumes,
     straighten_invalid_tets,
 };
 use super::quality::project_face;
 use super::size::SizeField;
+use super::surface::SurfaceMesh;
 use super::tet10::edge_key;
 use super::thin::{ThinPair, cut_edges, thin_pairs};
 use super::{Lock, Params, Point, default_size, surface, volume};
@@ -134,7 +137,25 @@ pub fn swept_surface(
     if thickness > 0.0 && rim_folds(geometry, bvh, pair.source, thickness) {
         return Ok(None);
     }
-    let size = SizeField::with_free_faces(
+    let size = free_size(geometry, bvh, params, h_global, thickness, &[pair]);
+    let outer = remesh(geometry, bvh, params, &size, thickness, |_, _| {})?;
+    Ok(area_surface(geometry, bvh, &outer, pair, &[]).map(|(surface, _)| surface))
+}
+
+/// The size field where the local thickness does not limit the size on the faces of the pairs.
+pub(super) fn free_size(
+    geometry: &Geometry,
+    bvh: &Bvh,
+    params: &Params,
+    h_global: f64,
+    thickness: f64,
+    pairs: &[ThinPair],
+) -> SizeField {
+    let free: Vec<u32> = pairs
+        .iter()
+        .flat_map(|pair| [pair.source, pair.target])
+        .collect();
+    SizeField::with_free_faces(
         geometry,
         bvh,
         h_global,
@@ -143,11 +164,22 @@ pub fn swept_surface(
         thickness,
         params.g,
         None,
-        &[pair.source, pair.target],
-    );
+        &free,
+    )
+}
+
+/// The surface mesh of the part. `adjust` can change the feature nodes before the remesh.
+pub(super) fn remesh(
+    geometry: &Geometry,
+    bvh: &Bvh,
+    params: &Params,
+    size: &SizeField,
+    thickness: f64,
+    adjust: impl FnOnce(&mut Vec<FeatureNode>, &mut Vec<FeatureSegment>),
+) -> Result<SurfaceMesh, FeatureError> {
     let target = |point: Point| size.at(point);
     let theta_max = params.delaunay_theta_max.to_radians();
-    let (feature_nodes, feature_segments) = if params.follow_curvature {
+    let (mut feature_nodes, mut feature_segments) = if params.follow_curvature {
         delaunay_feature_nodes(geometry, target, theta_max, &[])
     } else {
         sag_feature_nodes(
@@ -160,15 +192,27 @@ pub fn swept_surface(
             &[],
         )
     };
-    let outer = surface::remesh(
+    adjust(&mut feature_nodes, &mut feature_segments);
+    surface::remesh(
         geometry,
         bvh,
         target,
         &feature_nodes,
         &feature_segments,
         params.remesh_rounds,
-    )?;
+    )
+}
 
+/// The surface of the thin area of `pair` on the surface mesh `outer`, with the node of `outer` at
+/// each node of A. The boundary edges of A next to the faces `cut_faces` are cuts, with the side
+/// face `u32::MAX`. `None` if a node of A has no projection on B.
+pub(super) fn area_surface(
+    geometry: &Geometry,
+    bvh: &Bvh,
+    outer: &SurfaceMesh,
+    pair: ThinPair,
+    cut_faces: &[u32],
+) -> Option<(SweptSurface, Vec<u32>)> {
     // The triangles of A on compact node ids.
     let mut ids = HashMap::new();
     let mut nodes = Vec::new();
@@ -224,6 +268,11 @@ pub fn swept_surface(
             let edge = [triangle[k], triangle[(k + 1) % 3]];
             if !directed.contains_key(&[edge[1], edge[0]]) {
                 let face = across[&edge.map(|node| original[node as usize])];
+                let face = if cut_faces.contains(&face) {
+                    u32::MAX
+                } else {
+                    face
+                };
                 sides.push((edge, face));
                 boundary[edge[0] as usize] = true;
                 boundary[edge[1] as usize] = true;
@@ -280,22 +329,20 @@ pub fn swept_surface(
                 .map(|(point, edge)| (point, Lock::Edge(edge)))
                 .expect("the target face has boundary edges")
         } else {
-            let Some(point) = hit else {
-                return Ok(None);
-            };
-            (point, Lock::Face(pair.target))
+            (hit?, Lock::Face(pair.target))
         };
         nodes.push(point);
         locks.push(lock);
     }
-    Ok(Some(SweptSurface {
+    let surface = SweptSurface {
         pair,
         nodes,
         locks,
         triangles,
         sides,
         normals: normals.into_iter().map(unit).collect(),
-    }))
+    };
+    Some((surface, original))
 }
 
 /// The smallest vector `m` with `m · n = t` for each unit normal `n`, after the merge of nearly
@@ -338,12 +385,12 @@ fn miter(normals: &[Point], t: f64) -> Point {
 type ColumnCells = (Vec<[u32; 4]>, Option<[u32; 5]>);
 
 /// The cells of a column cell between the triangles `upper` and `lower` of the A triangle `tri`,
-/// where the quad sides `kept[k]` (edge k to k + 1) stay quads. The other quads are split from the
-/// upper node of their first node in `rank` order to the lower node of the other. One kept quad
+/// where the quad sides `kept[k]` (edge k to k + 1) stay quads. The other quads of the edges
+/// (a, b) are split from the upper node of a to the lower node of b if `first(a, b)`. One kept quad
 /// gives a pyramid and a tet, no kept quad gives 3 tets.
 fn split_column(
     nodes: &[Point],
-    rank: impl Fn(u32) -> (bool, u32),
+    first: impl Fn(u32, u32) -> bool,
     tri: [u32; 3],
     upper: [u32; 3],
     lower: [u32; 3],
@@ -371,9 +418,13 @@ fn split_column(
             Some(pyramid),
         ));
     }
+    let before = |p: usize, q: usize| first(tri[p], tri[q]);
     let mut corners = [0, 1, 2];
-    corners.sort_by_key(|&corner| rank(tri[corner]));
+    corners.sort_by(|&p, &q| before(q, p).cmp(&before(p, q)));
     let [i, j, k] = corners;
+    if !(before(i, j) && before(j, k) && before(i, k)) {
+        return Err(invalid());
+    }
     let (x, y) = (upper, lower);
     Ok((
         vec![
@@ -388,7 +439,8 @@ fn split_column(
 /// The volume mesh of a swept part: columns of cells through the thickness, from the triangles of
 /// A to their projections on B. With walls (`thickness > 0` and an infill `solid`), the columns
 /// have a wall, an infill and a wall layer, and the side faces have wall prisms. Else they have 2
-/// layers of infill (`thickness == 0`) or of wall. `None` if the part is not a swept part.
+/// layers of infill (`thickness == 0`) or of wall. Without walls and infill, a part where thin
+/// areas join thick areas gets the joint mesh. `None` if the part has no such column mesh.
 pub fn swept_mesh(
     geometry: &Geometry,
     solid: Option<&Geometry>,
@@ -397,8 +449,49 @@ pub fn swept_mesh(
 ) -> Result<Option<LayerMesh>, FeatureError> {
     let bvh = Bvh::new(&geometry.mesh);
     let Some(surface) = swept_surface(geometry, &bvh, params, thickness)? else {
-        return Ok(None);
+        if solid.is_some() && thickness > 0.0 {
+            return Ok(None);
+        }
+        return super::joint::joint_mesh(geometry, params, thickness);
     };
+    let columns = columns(geometry, &bvh, surface, solid, thickness, &|_, _| None)?;
+    finish(geometry, &bvh, columns).map(Some)
+}
+
+/// The triangles of A on the indices of its nodes, and the node of each column at each level.
+pub(super) struct Area {
+    pub triangles: Vec<[u32; 3]>,
+    pub levels: Vec<Vec<u32>>,
+}
+
+/// Linear cells with their boundary faces, before the mid-edge nodes.
+pub(super) struct Columns {
+    pub nodes: Vec<Point>,
+    pub locks: Vec<Lock>,
+    pub tets: Vec<[u32; 4]>,
+    pub raw_tets: Vec<bool>,
+    pub prisms: Vec<[u32; 6]>,
+    pub raw_prisms: Vec<bool>,
+    pub pyramids: Vec<[u32; 5]>,
+    pub raw_pyramids: Vec<bool>,
+    /// Outward boundary triangles with their face ids.
+    pub faces: Vec<[u32; 3]>,
+    pub face_ids: Vec<u32>,
+    /// The column sides at the cut edges, outward from the columns.
+    pub joints: Vec<[u32; 3]>,
+    pub areas: Vec<Area>,
+}
+
+/// The linear column cells of a swept surface. `diagonal(p, q)` tells if the side diagonal from p to
+/// q must be in the mesh, `None` if it is free.
+pub(super) fn columns(
+    geometry: &Geometry,
+    bvh: &Bvh,
+    surface: SweptSurface,
+    solid: Option<&Geometry>,
+    thickness: f64,
+    diagonal: &dyn Fn(Point, Point) -> Option<bool>,
+) -> Result<Columns, FeatureError> {
     let count = surface.source_count();
     let SweptSurface {
         pair,
@@ -482,7 +575,10 @@ pub fn swept_mesh(
                             })
                         })
                         .min_by(|a, b| distance2(mid, a.0).total_cmp(&distance2(mid, b.0)))
+                        .filter(|&(point, _)| 16.0 * distance2(mid, point) <= distance2(p, q))
                         .map_or((mid, Lock::Free), |(point, edge)| (point, Lock::Edge(edge)))
+                } else if side_faces[node as usize] == u32::MAX {
+                    (mid, Lock::Free)
                 } else {
                     (
                         bvh.closest(&geometry.mesh, mid).1,
@@ -500,6 +596,7 @@ pub fn swept_mesh(
     };
 
     let mut faces: Vec<[u32; 3]> = Vec::new();
+    let mut joints = Vec::new();
     let mut face_ids = Vec::new();
     for triangle in &triangles {
         faces.push(*triangle);
@@ -508,15 +605,52 @@ pub fn swept_mesh(
         faces.push([a, c, b]);
         face_ids.push(pair.target);
     }
+    let given = |layer: usize, a: u32, b: u32| {
+        let ranked = rank(a) < rank(b);
+        let (x, y) = if ranked { (a, b) } else { (b, a) };
+        let split = |x: u32, y: u32| {
+            let [p, q] = [(layer, x), (layer + 1, y)].map(|(level, node)| {
+                nodes[levels[level][node as usize] as usize]
+            });
+            diagonal(p, q)
+        };
+        ranked != (split(x, y) == Some(false) && split(y, x) == Some(true))
+    };
+    // A given diagonal can make the splits of a column cell cyclic. Then the side quad on a face
+    // of the part takes the other diagonal.
+    let free: HashSet<[u32; 2]> = sides
+        .iter()
+        .filter(|(_, face)| *face != u32::MAX)
+        .map(|&([a, b], _)| [a.min(b), a.max(b)])
+        .collect();
+    let mut flipped = HashSet::new();
+    for layer in 0..levels.len() - 1 {
+        for tri in &triangles {
+            let order = [0, 1, 2].map(|k| given(layer, tri[k], tri[(k + 1) % 3]));
+            if order[0] != order[1] || order[1] != order[2] {
+                continue;
+            }
+            if let Some(edge) = (0..3)
+                .map(|k| [tri[k].min(tri[(k + 1) % 3]), tri[k].max(tri[(k + 1) % 3])])
+                .find(|edge| free.contains(edge))
+            {
+                flipped.insert((layer, edge));
+            }
+        }
+    }
+    // If the side quad of the edge (a, b) in `layer` is split from the upper node of a.
+    let first = |layer: usize, a: u32, b: u32| {
+        given(layer, a, b) != flipped.contains(&(layer, [a.min(b), a.max(b)]))
+    };
     // The side quad of the edge (a, b) between the levels `up` and `down`, as 2 outward triangles.
-    let side_triangles = |a: u32, b: u32, up: &[u32], down: &[u32]| {
+    let side_triangles = |a: u32, b: u32, up: &[u32], down: &[u32], first: bool| {
         let [au, bu, ad, bd] = [
             up[a as usize],
             up[b as usize],
             down[a as usize],
             down[b as usize],
         ];
-        if rank(a) < rank(b) {
+        if first {
             [[bu, au, bd], [au, ad, bd]]
         } else {
             [[bu, au, ad], [bu, ad, bd]]
@@ -530,7 +664,7 @@ pub fn swept_mesh(
     let mut raw_pyramids = Vec::new();
     for &([a, b], face) in &sides {
         if walls.is_some() {
-            for outer in side_triangles(a, b, &source, &target) {
+            for outer in side_triangles(a, b, &source, &target, rank(a) < rank(b)) {
                 let inner = outer.map(|node| {
                     if (node as usize) < count {
                         levels[1][node as usize]
@@ -545,9 +679,14 @@ pub fn swept_mesh(
             }
         } else {
             for layer in 0..layer_walls.len() {
-                for outer in side_triangles(a, b, &levels[layer], &levels[layer + 1]) {
-                    faces.push(outer);
-                    face_ids.push(face);
+                let first = first(layer, a, b);
+                for outer in side_triangles(a, b, &levels[layer], &levels[layer + 1], first) {
+                    if face == u32::MAX {
+                        joints.push(outer);
+                    } else {
+                        faces.push(outer);
+                        face_ids.push(face);
+                    }
                 }
             }
         }
@@ -579,7 +718,8 @@ pub fn swept_mesh(
                     .get(&[tri[(k + 1) % 3], tri[k]])
                     .is_some_and(|&other| !ring[other])
             });
-            let (cell_tets, pyramid) = split_column(&nodes, rank, tri, upper, lower, kept)?;
+            let (cell_tets, pyramid) =
+                split_column(&nodes, |a, b| first(layer, a, b), tri, upper, lower, kept)?;
             raw_tets.extend(cell_tets.iter().map(|_| wall));
             tets.extend(cell_tets);
             if let Some(pyramid) = pyramid {
@@ -589,6 +729,43 @@ pub fn swept_mesh(
         }
     }
 
+    Ok(Columns {
+        nodes,
+        locks,
+        tets,
+        raw_tets,
+        prisms,
+        raw_prisms,
+        pyramids,
+        raw_pyramids,
+        faces,
+        face_ids,
+        joints,
+        areas: vec![Area { triangles, levels }],
+    })
+}
+
+/// The quadratic mesh of the columns: the mid-edge nodes go to the part surface, and the mid-edge
+/// nodes inside each column follow the mid-edge nodes of A and B.
+pub(super) fn finish(
+    geometry: &Geometry,
+    bvh: &Bvh,
+    columns: Columns,
+) -> Result<LayerMesh, FeatureError> {
+    let Columns {
+        mut nodes,
+        mut locks,
+        tets,
+        raw_tets,
+        prisms,
+        raw_prisms,
+        pyramids,
+        raw_pyramids,
+        faces,
+        face_ids,
+        areas,
+        ..
+    } = columns;
     let face_cells: Vec<[u32; 6]> = faces.iter().map(|&[a, b, c]| [a, b, c, a, b, c]).collect();
     let cells = QuadraticCells::new(
         &tets,
@@ -602,34 +779,36 @@ pub fn swept_mesh(
     );
     // The inner mid-edge nodes of each column follow the curved A and B, linear through the
     // thickness, so that the thin layers next to A and B stay valid.
-    let edges: std::collections::BTreeSet<(u32, u32)> = triangles
-        .iter()
-        .flat_map(|t| [0, 1, 2].map(|k| edge_key(t[k], t[(k + 1) % 3])))
-        .collect();
     let mut followers = vec![Vec::new(); nodes.len()];
-    for &(u, v) in &edges {
-        let [ma, mb] =
-            [(u, v), (below(u), below(v))].map(|(a, b)| cells.edge_nodes[&edge_key(a, b)]);
-        let ab = sub(nodes[mb as usize], nodes[ma as usize]);
-        // The edges of the column between (u, v) at the levels i and j, with the diagonals.
-        for i in 0..levels.len() {
-            for j in i.saturating_sub(1)..(i + 2).min(levels.len()) {
-                let Some(&m) = cells
-                    .edge_nodes
-                    .get(&edge_key(levels[i][u as usize], levels[j][v as usize]))
-                else {
-                    continue;
-                };
-                if matches!(locks[m as usize], Lock::Free | Lock::Inner) {
-                    let w = dot(sub(nodes[m as usize], nodes[ma as usize]), ab) / dot(ab, ab);
-                    followers[ma as usize].push((m, 1.0 - w));
-                    followers[mb as usize].push((m, w));
+    for Area { triangles, levels } in &areas {
+        let edges: std::collections::BTreeSet<(u32, u32)> = triangles
+            .iter()
+            .flat_map(|t| [0, 1, 2].map(|k| edge_key(t[k], t[(k + 1) % 3])))
+            .collect();
+        let last = levels.len() - 1;
+        for &(u, v) in &edges {
+            let [u, v] = [u, v].map(|node| node as usize);
+            let [ma, mb] = [0, last]
+                .map(|level| cells.edge_nodes[&edge_key(levels[level][u], levels[level][v])]);
+            let ab = sub(nodes[mb as usize], nodes[ma as usize]);
+            // The edges of the column between (u, v) at the levels i and j, with the diagonals.
+            for i in 0..levels.len() {
+                for j in i.saturating_sub(1)..(i + 2).min(levels.len()) {
+                    let Some(&m) = cells.edge_nodes.get(&edge_key(levels[i][u], levels[j][v]))
+                    else {
+                        continue;
+                    };
+                    if matches!(locks[m as usize], Lock::Free | Lock::Inner) {
+                        let w = dot(sub(nodes[m as usize], nodes[ma as usize]), ab) / dot(ab, ab);
+                        followers[ma as usize].push((m, 1.0 - w));
+                        followers[mb as usize].push((m, w));
+                    }
                 }
             }
         }
     }
     let (rejected, straight) =
-        curve_mid_edge_nodes(geometry, &bvh, &cells, &mut nodes, &locks, &followers);
+        curve_mid_edge_nodes(geometry, bvh, &cells, &mut nodes, &locks, &followers);
     straighten_invalid_tets(&cells, &mut nodes, &straight)?;
     let mut warnings = Vec::new();
     if rejected * 100 > cells.edge_nodes.len() {
@@ -641,7 +820,7 @@ pub fn swept_mesh(
     }
     let (wall_volume, core_volume) =
         layer_volumes(&cells, &nodes, &raw_tets, &raw_prisms, &raw_pyramids);
-    Ok(Some(LayerMesh {
+    Ok(LayerMesh {
         raw_tets,
         raw_prisms,
         raw_pyramids,
@@ -650,5 +829,5 @@ pub fn swept_mesh(
         core_volume,
         warnings,
         ..compact_layer_mesh(cells, &face_cells, &nodes, &locks)
-    }))
+    })
 }

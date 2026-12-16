@@ -761,6 +761,41 @@ pub fn recover_with_insertion_hook(
     recover_with_insertion_hook_enclosure(surface, geometry, bvh, max_steiner, inserted, 4.0)
 }
 
+fn initial_delaunay(nodes: &[Point], geometry: &Geometry, enclosure: f64) -> (Delaunay, Vec<u32>) {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in nodes.iter().chain(&geometry.mesh.vertices) {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let mut delaunay = Delaunay::new_with_enclosure(lo, hi, enclosure);
+    let ids = delaunay.insert_all(nodes);
+    (delaunay, ids)
+}
+
+/// The edges between `nodes` of the Delaunay tetrahedralization that the recovery starts from,
+/// as sorted node pairs.
+pub fn delaunay_edges(nodes: &[Point], geometry: &Geometry, enclosure: f64) -> BTreeSet<[u32; 2]> {
+    let (delaunay, ids) = initial_delaunay(nodes, geometry, enclosure);
+    let mut node = vec![u32::MAX; delaunay.nodes.len()];
+    for (old, &new) in ids.iter().enumerate() {
+        node[new as usize] = old as u32;
+    }
+    let mut edges = BTreeSet::new();
+    for (_, tet) in delaunay.live_tets() {
+        let tet = tet.nodes.map(|id| node[id as usize]);
+        for i in 0..4 {
+            for j in i + 1..4 {
+                if tet[i] != u32::MAX && tet[j] != u32::MAX {
+                    edges.insert([tet[i].min(tet[j]), tet[i].max(tet[j])]);
+                }
+            }
+        }
+    }
+    edges
+}
+
 fn recover_with_insertion_hook_enclosure(
     surface: SurfaceMesh,
     geometry: &Geometry,
@@ -775,15 +810,7 @@ fn recover_with_insertion_hook_enclosure(
         mut triangles,
         face_ids,
     } = surface;
-    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for p in nodes.iter().chain(&geometry.mesh.vertices) {
-        for k in 0..3 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
-        }
-    }
-    let mut delaunay = Delaunay::new_with_enclosure(lo, hi, enclosure);
-    let ids = delaunay.insert_all(&nodes);
+    let (delaunay, ids) = initial_delaunay(&nodes, geometry, enclosure);
     let mut locks = vec![Lock::Free; delaunay.nodes.len()];
     for (old, &new) in ids.iter().enumerate() {
         locks[new as usize] = surface_locks[old];

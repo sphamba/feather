@@ -1045,14 +1045,15 @@ fn shell_stats(
 /// Meshes a shell of thickness `d` with all infill (no walls), wall-infill-wall, and all wall, at
 /// 20 %, 50 % and 100 % infill, and checks the volume of each region. The mesh choice is the same
 /// as in the app: no walls or 100 % infill, or infill thinner than the line width, give the plain
-/// mesh of one region. `swept` tells if the part gets the column mesh.
+/// mesh of one region. `joints` tells if the thin areas of the part join thick areas, then only
+/// the parts without walls and infill get the column mesh.
 fn shell_regions(
     name: &str,
     part: impl Fn() -> Mesh,
     d: f64,
     depth: impl Fn(P) -> f64,
     curved: bool,
-    swept: bool,
+    joints: bool,
 ) {
     let part_volume = solid_volume(&part());
     println!(
@@ -1070,6 +1071,7 @@ fn shell_regions(
             let columns = swept_mesh(&geometry, solid.as_ref(), &Params::default(), t)
                 .unwrap_or_else(|error| panic!("{case}: {error}"));
             let elapsed = start.elapsed();
+            let swept = !joints || solid.is_none();
             assert_eq!(columns.is_some(), swept, "{case}: column mesh");
             if let Some(swept) = columns {
                 check_layer_mesh(&geometry, solid.as_ref(), &swept, curved, t, elapsed);
@@ -1168,7 +1170,7 @@ fn thin_plate_regions() {
         2.0,
         |p| p[2],
         FLAT,
-        true,
+        false,
     );
 }
 
@@ -1201,14 +1203,14 @@ fn thin_cylindrical_shell_regions() {
         2.0,
         |p| p[0].hypot(p[1]) - 20.0,
         CURVED,
-        true,
+        false,
     );
 }
 
 #[test]
 fn thin_spherical_shell_regions() {
     let depth = |p: P| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() - 20.0;
-    shell_regions("sphere", spherical_shell, 2.0, depth, CURVED, true);
+    shell_regions("sphere", spherical_shell, 2.0, depth, CURVED, false);
 }
 
 /// An L-bracket with 2 mm thick legs, 40 mm long and 20 mm wide.
@@ -1235,12 +1237,12 @@ fn ribbed_plate() -> Mesh {
 #[test]
 fn thin_l_bracket_regions() {
     let depth = |p: P| p[0].min(p[1]);
-    shell_regions("l-bracket", thin_l_bracket, 2.0, depth, FLAT, false);
+    shell_regions("l-bracket", thin_l_bracket, 2.0, depth, FLAT, true);
 }
 
 #[test]
 fn ribbed_plate_regions() {
-    shell_regions("ribbed plate", ribbed_plate, 2.0, |p| p[2], FLAT, false);
+    shell_regions("ribbed plate", ribbed_plate, 2.0, |p| p[2], FLAT, true);
 }
 
 #[test]
