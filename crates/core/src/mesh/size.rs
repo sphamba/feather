@@ -166,6 +166,32 @@ impl SizeField {
         g: f64,
         results: Option<&dyn Fn(Point) -> f64>,
     ) -> Self {
+        Self::with_free_faces(
+            geometry,
+            bvh,
+            h_global,
+            k_curv,
+            follow_curvature,
+            wall,
+            g,
+            results,
+            &[],
+        )
+    }
+
+    /// Same as `new`, but the local thickness does not limit the size on the faces `free_faces`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_free_faces(
+        geometry: &Geometry,
+        bvh: &Bvh,
+        h_global: f64,
+        k_curv: f64,
+        follow_curvature: bool,
+        wall: f64,
+        g: f64,
+        results: Option<&dyn Fn(Point) -> f64>,
+        free_faces: &[u32],
+    ) -> Self {
         let mesh = &geometry.mesh;
         let body = bodies(&mesh.vertices, &mesh.triangles);
         let count = body.iter().max().map_or(1, |&b| b as usize + 1);
@@ -389,7 +415,7 @@ impl SizeField {
                         .fold((0.0, 0.0), |(sum, weight), (&w, v)| {
                             (sum + w * thickness[v as usize], weight + w)
                         });
-                    let s = if weight > 0.0 {
+                    let s = if weight > 0.0 && !free_faces.contains(&geometry.triangle_face[t]) {
                         sum / weight
                     } else {
                         f64::INFINITY

@@ -9,6 +9,7 @@ use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
 use feather_core::geometry::infill::infill;
 use feather_core::mesh::layer::{LayerMesh, layered_mesh};
+use feather_core::mesh::sweep::swept_surface;
 use feather_core::mesh::thin::thin_pairs;
 use feather_core::mesh::{Constraints, Lock, Params, Zone, volume};
 use feather_core::stl::Mesh;
@@ -1190,6 +1191,79 @@ fn thin_pairs_of_shells_and_assets() {
         println!(
             "PAIRS {name}: {:?}",
             pairs(feather_core::stl::parse(bytes).unwrap())
+        );
+    }
+}
+
+/// The swept surface of the thin shells is closed, has the part volume, and has its nodes on the
+/// part surface. Its flat triangles cut the curved faces, and the quadratic mesh removes most of
+/// that volume error. A cube and the bracket are not swept parts.
+#[test]
+fn swept_surface_of_shells() {
+    for (name, part) in [
+        ("plate", block([20.0, 20.0, 2.0])),
+        ("cylinder", cylindrical_shell()),
+        ("sphere", spherical_shell()),
+    ] {
+        let geometry = Geometry::from_mesh(part);
+        let bvh = Bvh::new(&geometry.mesh);
+        let swept = swept_surface(&geometry, &bvh, &Params::default(), 0.4)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{name} is a swept part"));
+        let n = swept.source_count() as u32;
+        let mut triangles = swept.triangles.clone();
+        triangles.extend(
+            swept
+                .triangles
+                .iter()
+                .map(|&[a, b, c]| [a + n, c + n, b + n]),
+        );
+        for &([a, b], _) in &swept.sides {
+            triangles.push([b, a, a + n]);
+            triangles.push([b, a + n, b + n]);
+        }
+        let mut edges = HashMap::new();
+        for t in &triangles {
+            for k in 0..3 {
+                *edges.entry([t[k], t[(k + 1) % 3]]).or_insert(0) += 1;
+            }
+        }
+        assert!(
+            edges
+                .iter()
+                .all(|(&[a, b], &count)| count == 1 && edges.get(&[b, a]) == Some(&1)),
+            "{name}: the swept surface is not closed"
+        );
+        let closed = Mesh {
+            vertices: swept.nodes.clone(),
+            triangles,
+        };
+        let error =
+            (solid_volume(&closed) - solid_volume(&geometry.mesh)) / solid_volume(&geometry.mesh);
+        let off = swept
+            .nodes
+            .iter()
+            .map(|&p| bvh.closest(&geometry.mesh, p).0)
+            .fold(0.0, f64::max);
+        println!(
+            "SWEPT {name}: {} source nodes, {} triangles, {} sides, volume err {error:.2e}, off surface {off:.2e}",
+            n,
+            swept.triangles.len(),
+            swept.sides.len()
+        );
+        assert!(error.abs() < 0.05, "{name}: volume error {error:.2e}");
+        assert!(off < 1e-3, "{name}: a node is {off:.2e} off the surface");
+    }
+    for part in [
+        block([10.0; 3]),
+        feather_core::stl::parse(include_bytes!("../../../assets/bracket.stl")).unwrap(),
+    ] {
+        let geometry = Geometry::from_mesh(part);
+        let bvh = Bvh::new(&geometry.mesh);
+        assert!(
+            swept_surface(&geometry, &bvh, &Params::default(), 0.4)
+                .unwrap()
+                .is_none()
         );
     }
 }

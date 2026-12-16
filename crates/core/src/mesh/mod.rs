@@ -8,6 +8,7 @@ pub mod recover;
 pub mod refine;
 pub mod size;
 pub mod surface;
+pub mod sweep;
 pub mod tet10;
 pub mod thin;
 
