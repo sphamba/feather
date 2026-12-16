@@ -668,7 +668,9 @@ fn split_columns(merged: &mut Columns, parts: &[Vec<[u32; 3]>]) -> bool {
     let mut on_edge: HashMap<[u32; 2], Vec<u32>> = HashMap::new();
     let mut joint_of = HashMap::new();
     for (j, (&joint, part)) in merged.joints.iter().zip(parts).enumerate() {
-        joint_of.insert(sorted(joint), j);
+        if part.len() > 1 {
+            joint_of.insert(sorted(joint), j);
+        }
         for k in 0..3 {
             let (u, v) = (
                 joint[k].min(joint[(k + 1) % 3]),
@@ -698,25 +700,19 @@ fn split_columns(merged: &mut Columns, parts: &[Vec<[u32; 3]>]) -> bool {
         }
     }
     let split_edge = |cell: &[u32]| {
-        let mut found = None;
-        for (i, &a) in cell.iter().enumerate() {
-            for &b in &cell[i + 1..] {
-                if let Some(points) = on_edge.get(&[a.min(b), a.max(b)]) {
-                    if found.is_some() {
-                        return Err(());
-                    }
-                    found = Some(([a.min(b), a.max(b)], points));
-                }
-            }
-        }
-        Ok(found)
+        cell.iter().enumerate().find_map(|(i, &a)| {
+            cell[i + 1..].iter().find_map(|&b| {
+                let key = [a.min(b), a.max(b)];
+                on_edge.get(&key).map(|points| (key, points))
+            })
+        })
     };
     if merged
         .prisms
         .iter()
         .map(|cell| &cell[..])
         .chain(merged.pyramids.iter().map(|cell| &cell[..]))
-        .any(|cell| split_edge(cell) != Ok(None))
+        .any(|cell| split_edge(cell).is_some())
     {
         return false;
     }
@@ -726,43 +722,48 @@ fn split_columns(merged: &mut Columns, parts: &[Vec<[u32; 3]>]) -> bool {
         }
         tet
     };
+    // Each new tet and face goes back to the list, because it can have more split edges.
     let (mut tets, mut raw_tets) = (Vec::new(), Vec::new());
-    for (&tet, &raw) in merged.tets.iter().zip(&merged.raw_tets) {
+    let mut list: Vec<([u32; 4], bool)> = merged
+        .tets
+        .iter()
+        .copied()
+        .zip(merged.raw_tets.iter().copied())
+        .collect();
+    while let Some((tet, raw)) = list.pop() {
         let joint = (0..4).find_map(|k| {
-            let face = [0, 1, 2, 3].map(|i| tet[i]);
-            let face = [face[(k + 1) % 4], face[(k + 2) % 4], face[(k + 3) % 4]];
+            let face = [tet[(k + 1) % 4], tet[(k + 2) % 4], tet[(k + 3) % 4]];
             joint_of.get(&sorted(face)).map(|&j| (tet[k], j))
         });
-        let cells: Vec<[u32; 4]> = if let Some((apex, j)) = joint {
-            parts[j]
-                .iter()
-                .map(|s| orient([s[0], s[1], s[2], apex]))
-                .collect()
+        if let Some((apex, j)) = joint {
+            list.extend(
+                parts[j]
+                    .iter()
+                    .map(|s| (orient([s[0], s[1], s[2], apex]), raw)),
+            );
+        } else if let Some(([u, v], points)) = split_edge(&tet) {
+            let [c, d] = {
+                let mut others = tet.iter().copied().filter(|&n| n != u && n != v);
+                [others.next().unwrap(), others.next().unwrap()]
+            };
+            let chain: Vec<u32> = std::iter::once(u)
+                .chain(points.iter().copied())
+                .chain([v])
+                .collect();
+            list.extend(chain.windows(2).map(|w| (orient([w[0], w[1], c, d]), raw)));
         } else {
-            match split_edge(&tet) {
-                Err(()) => return false,
-                Ok(None) => vec![tet],
-                Ok(Some(([u, v], points))) => {
-                    let [c, d] = {
-                        let mut others = tet.iter().copied().filter(|&n| n != u && n != v);
-                        [others.next().unwrap(), others.next().unwrap()]
-                    };
-                    let chain: Vec<u32> = std::iter::once(u)
-                        .chain(points.iter().copied())
-                        .chain([v])
-                        .collect();
-                    chain
-                        .windows(2)
-                        .map(|w| orient([w[0], w[1], c, d]))
-                        .collect()
-                }
-            }
-        };
-        raw_tets.extend(cells.iter().map(|_| raw));
-        tets.extend(cells);
+            tets.push(tet);
+            raw_tets.push(raw);
+        }
     }
     let (mut faces, mut face_ids) = (Vec::new(), Vec::new());
-    for (&face, &id) in merged.faces.iter().zip(&merged.face_ids) {
+    let mut list: Vec<([u32; 3], u32)> = merged
+        .faces
+        .iter()
+        .copied()
+        .zip(merged.face_ids.iter().copied())
+        .collect();
+    while let Some((face, id)) = list.pop() {
         let split = (0..3).find_map(|k| {
             let (a, b) = (face[k], face[(k + 1) % 3]);
             on_edge.get(&[a.min(b), a.max(b)]).map(|points| (k, points))
@@ -780,10 +781,7 @@ fn split_columns(merged: &mut Columns, parts: &[Vec<[u32; 3]>]) -> bool {
         if a > b {
             chain.reverse();
         }
-        for w in chain.windows(2) {
-            faces.push([w[0], w[1], c]);
-            face_ids.push(id);
-        }
+        list.extend(chain.windows(2).map(|w| ([w[0], w[1], c], id)));
     }
     (merged.tets, merged.raw_tets, merged.faces, merged.face_ids) =
         (tets, raw_tets, faces, face_ids);

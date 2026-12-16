@@ -82,6 +82,10 @@ pub fn thin_pairs(geometry: &Geometry, bvh: &Bvh, h: f64) -> Vec<ThinPair> {
         let Some((b, thickness_a, area_a)) = found else {
             continue;
         };
+        let thin = |thickness: f64, area: f64| 2.0 * thickness < h && 4.0 * thickness < area.sqrt();
+        if !thin(thickness_a, area_a) {
+            continue;
+        }
         let Some(offset_a) = covers(a, b) else {
             continue;
         };
@@ -98,15 +102,27 @@ pub fn thin_pairs(geometry: &Geometry, bvh: &Bvh, h: f64) -> Vec<ThinPair> {
             }
             None => (thickness_a.max(offset_a), area_a, true),
         };
-        if 2.0 * thickness < h && 4.0 * thickness < area.sqrt() {
+        if thin(thickness, area) {
             let larger = back.is_some_and(|((_, _, area_b), _)| area_b > area_a);
             let (source, target) = if larger { (b, a) } else { (a, b) };
-            pairs.push(ThinPair {
+            let pair = ThinPair {
                 source,
                 target,
                 thickness,
                 partial,
-            });
+            };
+            // A target with concave edges has a hole or a notch where the part goes on, which
+            // the rays from the source can miss.
+            let swapped = ThinPair {
+                source: target,
+                target: source,
+                partial: true,
+                ..pair
+            };
+            let swap = !partial
+                && cut_edges(geometry, &pair).is_empty()
+                && !cut_edges(geometry, &swapped).is_empty();
+            pairs.push(if swap { swapped } else { pair });
         }
     }
     pairs
