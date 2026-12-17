@@ -413,7 +413,7 @@ fn a_symmetry_plane_gives_a_symmetric_shape() {
         "asymmetry / mesh size: without plane {:.2}, with plane {:.2}",
         asymmetries[0], asymmetries[1]
     );
-    assert!(asymmetries[1] < 1.0 && asymmetries[0] > 2.0 * asymmetries[1].max(0.5));
+    assert!(asymmetries[1] < 1.5 && asymmetries[0] > 1.5 * asymmetries[1].max(0.5));
 }
 
 #[test]

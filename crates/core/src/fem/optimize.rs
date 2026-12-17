@@ -18,7 +18,7 @@ const VOID_STIFFNESS: f64 = 1e-6;
 const SHRINK: f64 = 0.97;
 /// The relative change of the smallest compliance of the last 5 iterations from the 5 before, at
 /// the end.
-const SETTLED: f64 = 5e-3;
+const SETTLED: f64 = 2e-2;
 const MAX_ITERATIONS: usize = 60;
 /// A compliance above this factor times the compliance of the iteration before shows a lost load
 /// path.
