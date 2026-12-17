@@ -61,7 +61,9 @@ const orientation = computed(() =>
     <SubStep
       sub="simplify"
       title="Simplify"
-      :summary="p.geometryEdited ? 'Geometry edited' : 'Original geometry'"
+      :summary="
+        p.optimized ? 'Shape optimized' : p.geometryEdited ? 'Geometry edited' : 'Original geometry'
+      "
       :aria-busy="p.simplifying"
       @toggle="toggleSimplify"
     >

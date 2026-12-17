@@ -6,6 +6,7 @@ import { partToUsage } from '@/orientation'
 import { UNITS } from '@/viewer/symbols'
 import { fmt, plural } from './format'
 import { useMesh } from './use-mesh'
+import { useOptimize } from './use-optimize'
 import { useGeometry, usePart } from './use-part'
 import { usePrint } from './use-print'
 import { useResults } from './use-results'
@@ -20,6 +21,7 @@ export * from './format'
 export * from './material'
 export * from './safety'
 export * from './supports'
+export type { Feature, SymmetryAxis } from './use-optimize'
 export type { Unit } from './use-part'
 export type { SliceAxis, SliceColor, StudyEntry } from './use-results'
 
@@ -35,6 +37,7 @@ export const useProjectStore = defineStore('project', () => {
     part,
     error,
     geometryEdited,
+    optimized,
     smallFacesT,
     showSmallFaces,
     simplifyOpen,
@@ -86,7 +89,6 @@ export const useProjectStore = defineStore('project', () => {
     supportChecks,
     itemErrors,
     canSolve,
-    select,
     setTarget,
     addPoint,
     openItem,
@@ -186,6 +188,26 @@ export const useProjectStore = defineStore('project', () => {
   const restoreGeometry = () =>
     result.value ? afterResultDelete(geometry.restoreGeometry) : geometry.restoreGeometry()
   const resultOutdated = computed(() => outdated.value || settingsChanged.value)
+  const {
+    optimizeOpen,
+    optimizeVolume,
+    frozen,
+    symmetry,
+    optimizing,
+    lockedFeatures,
+    symmetryPlane,
+    canOptimize,
+    optimizeResult,
+    toggleFrozen,
+    optimize,
+    optimizedStl,
+    restoreOriginal,
+  } = useOptimize(core, step, partState, print, items, mesh, results, solver, geometry)
+  /** In the open Optimize subsection, a click on the part adds or removes a frozen feature. */
+  const select: typeof items.select = (target, toggle, hit) =>
+    step.value === 4 && optimizeOpen.value
+      ? target && toggleFrozen(target)
+      : items.select(target, toggle, hit)
 
   /** The infill solid edges for the Material step. Each new request makes older replies stale. */
   const infillEdges = shallowRef<Float32Array>(new Float32Array())
@@ -343,6 +365,7 @@ export const useProjectStore = defineStore('project', () => {
     part,
     error,
     geometryEdited,
+    optimized,
     smallFacesT,
     showSmallFaces,
     simplifyOpen,
@@ -487,6 +510,19 @@ export const useProjectStore = defineStore('project', () => {
     setSolveMode,
     runLargeRotationSolve,
     refine,
+    optimizeOpen,
+    optimizeVolume,
+    frozen,
+    symmetry,
+    optimizing,
+    lockedFeatures,
+    symmetryPlane,
+    canOptimize,
+    optimizeResult,
+    toggleFrozen,
+    optimize,
+    optimizedStl,
+    restoreOriginal,
     checkBuckling,
     checkModal,
     stopBuckling,

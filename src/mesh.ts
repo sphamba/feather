@@ -225,6 +225,41 @@ export function toVolumeMesh(mesh: VolumeMesh): GeneratedMesh {
   }
 }
 
+/** The processed part of `mesh`, with the points that have the same position joined. */
+export function storedPart(mesh: PartMesh): StoredPart {
+  const index = new Map<string, number>()
+  const vertices: number[] = []
+  const vertex = (positions: Float32Array, at: number) => {
+    const point = [...positions.subarray(at * 3, at * 3 + 3)]
+    const key = point.join()
+    let id = index.get(key)
+    if (id === undefined) {
+      index.set(key, (id = index.size))
+      vertices.push(...point)
+    }
+    return id
+  }
+  const triangles = Array.from(mesh.indices, (at) => vertex(mesh.positions, at))
+  const edges: number[][] = Array.from({ length: mesh.edgeCount }, () => [])
+  for (let segment = 0; segment < mesh.edgeIds.length / 2; segment++) {
+    const edge = edges[mesh.edgeIds[segment * 2]!]!
+    if (!edge.length) edge.push(vertex(mesh.edgePositions, segment * 2))
+    edge.push(vertex(mesh.edgePositions, segment * 2 + 1))
+  }
+  const corners = Array.from({ length: mesh.vertexPositions.length / 3 }, (_, at) =>
+    vertex(mesh.vertexPositions, at),
+  )
+  let start = 0
+  return {
+    vertices: Float64Array.from(vertices),
+    triangles: Uint32Array.from(triangles),
+    triangleFace: mesh.triangleFace.slice(),
+    edgePoints: Uint32Array.from(edges.flat()),
+    edgeOffsets: Uint32Array.from(edges, (edge) => (start += edge.length) - edge.length),
+    corners: Uint32Array.from(corners),
+  }
+}
+
 export function restorePart(part: Part, stored: StoredPart): PartMesh {
   const { vertices, triangles, triangleFace, edgePoints, edgeOffsets, corners } = stored
   part.setGeometry(vertices, triangles, triangleFace, edgePoints, edgeOffsets, corners)

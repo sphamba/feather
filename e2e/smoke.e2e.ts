@@ -40,3 +40,32 @@ test('a bad STL shows an error and the app stays usable', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Replace' })).toBeVisible()
   await expect(page.getByRole('alert')).toBeHidden()
 })
+
+test('the example study optimizes the shape and gives an STL file', async ({ page }) => {
+  test.setTimeout(900_000)
+  await page.goto('')
+  await page.getByLabel('Select STL file').setInputFiles('assets/simple_bracket.fea')
+  const results = page.getByRole('region', { name: 'Results' })
+  await expect(results.getByText(verdict)).toBeVisible()
+
+  await page.getByRole('button', { name: /^Solve, step 4 of 5/ }).click()
+  const advanced = page.locator('details', { has: page.locator('#mesh-size') })
+  await advanced.getByText('Advanced', { exact: true }).click()
+  const useDefault = advanced.getByRole('checkbox', { name: 'Use default' })
+  if (await useDefault.isChecked()) await useDefault.uncheck()
+  await page.getByLabel('Mesh size (mm)').fill('8')
+  await page.getByLabel('Mesh size (mm)').press('Enter')
+  await page.getByRole('button', { name: 'Run simulation' }).click()
+  await expect(results.getByText('Minimum safety factor')).toBeVisible({ timeout: 240_000 })
+
+  await results.getByText('Optimize', { exact: true }).click()
+  await expect(results.getByRole('slider', { name: 'Volume to keep' })).toHaveValue('70')
+  await results.getByRole('button', { name: 'Optimize shape' }).click()
+  await expect(results.getByText(/Volume: .+cm³, was .+cm³\. Mass: .+g, was .+g\./)).toBeVisible({
+    timeout: 600_000,
+  })
+  await expect(results.getByText(/same mass with .+ % infill|Less infill cannot/)).toBeVisible()
+  const download = page.waitForEvent('download')
+  await results.getByRole('button', { name: 'Download STL' }).click()
+  expect((await download).suggestedFilename()).toMatch(/-optimized\.stl$/)
+})

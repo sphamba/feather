@@ -1,5 +1,6 @@
 import {
   storedMesh,
+  storedPart,
   type GeneratedMesh,
   type PartMesh,
   type StoredMesh,
@@ -63,6 +64,17 @@ export type MeshOptions = MeshConstraints & {
   lineWidth: number
 }
 
+/** Ids of the features that keep their material, the symmetry plane `[x, y, z, nx, ny, nz]` in the part unit. */
+export interface OptimizeInput {
+  volumeFraction: number
+  wallThickness: number
+  lineWidth: number
+  frozenFaces: Uint32Array
+  frozenEdges: Uint32Array
+  frozenVertices: Uint32Array
+  plane?: Float64Array
+}
+
 export interface BucklingData {
   factors: Float64Array
   modes: Float32Array
@@ -124,7 +136,8 @@ export interface SolutionData {
 
 type MeshProgress = { stage: string; pass: number }
 type SolveProgress = { stage: string; iteration: number; residual: number; p: number }
-type Progress = MeshProgress | SolveProgress
+type OptimizeProgress = { step: number; volume: number }
+type Progress = MeshProgress | SolveProgress | OptimizeProgress
 
 type Response = {
   mesh?: PartMesh
@@ -134,6 +147,8 @@ type Response = {
   solution?: SolutionData
   buckling?: BucklingData
   modal?: ModalData
+  fraction?: number
+  stl?: Uint8Array<ArrayBuffer>
   error?: string
   /** The core panicked, so the worker must not be used again. */
   restart?: boolean
@@ -159,6 +174,8 @@ type Request =
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
   | { type: 'checkModal'; modes: number }
+  | ({ type: 'optimize' } & OptimizeInput)
+  | { type: 'stl' }
   | { type: 'initGpu' }
 
 function cancelledError() {
@@ -350,6 +367,29 @@ export function createCore() {
     return mesh
   }
 
+  /** Replaces the geometry with the optimized shape. Returns the new part and the reached volume fraction. */
+  async function optimizePart(
+    input: OptimizeInput,
+    onProgress?: (iteration: number, volume: number) => void,
+  ): Promise<{ mesh: PartMesh; fraction: number }> {
+    const response = await request({ type: 'optimize', ...input }, [], (progress) => {
+      if ('volume' in progress) onProgress?.(progress.step, progress.volume)
+    })
+    if (!response.mesh || response.fraction === undefined)
+      throw new Error('The core did not return the optimized part.')
+    retainedPart = storedPart(response.mesh)
+    retainedDeletions = []
+    retainedMesh = undefined
+    return { mesh: response.mesh, fraction: response.fraction }
+  }
+
+  /** The binary STL file of the current geometry, in the part unit. */
+  async function stl(): Promise<Uint8Array<ArrayBuffer>> {
+    const response = await request({ type: 'stl' })
+    if (!response.stl) throw new Error('The core did not return the STL file.')
+    return response.stl
+  }
+
   async function restoreMesh(mesh: StoredMesh): Promise<GeneratedMesh> {
     const response = await request({ type: 'restoreMesh', mesh })
     if (!response.volumeMesh) throw new Error('The core did not return a mesh.')
@@ -521,6 +561,8 @@ export function createCore() {
     solvePart,
     checkBuckling,
     checkModal,
+    optimizePart,
+    stl,
     initGpu,
     cancelSolve,
     cancelBuckling: cancelSolve,

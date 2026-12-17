@@ -70,6 +70,7 @@ type SetupState = ReturnType<typeof usePart> &
 export function studySetup({
   unit,
   geometryEdited,
+  optimized,
   smallFacesT,
   rotation,
   printRotation,
@@ -99,7 +100,11 @@ export function studySetup({
   modalModes,
 }: SetupState) {
   return {
-    part: { unit: unit.value, simplify: { enabled: geometryEdited.value, t: smallFacesT.value } },
+    part: {
+      unit: unit.value,
+      simplify: { enabled: geometryEdited.value, t: smallFacesT.value },
+      ...(optimized.value && { optimized: true }),
+    },
     orientation: {
       rotation: rotation.value,
       printRotation: printRotation.value,
@@ -142,6 +147,7 @@ export function useStudies(core: ReturnType<typeof createCore>, deps: Deps) {
     part,
     error,
     geometryEdited,
+    optimized,
     smallFacesT,
     simplifying,
     simplifyError,
@@ -323,6 +329,7 @@ export function useStudies(core: ReturnType<typeof createCore>, deps: Deps) {
   function applySetup(json: ReturnType<typeof setup>) {
     unit.value = json.part.unit
     geometryEdited.value = json.part.simplify.enabled
+    optimized.value = json.part.optimized ?? false
     smallFacesT.value = json.part.simplify.t
     rotation.value = json.orientation.rotation
     printRotation.value = json.orientation.printRotation

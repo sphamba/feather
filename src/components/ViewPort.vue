@@ -79,7 +79,9 @@ const BADGE = -1
 const picking = computed(
   () =>
     [
-      p.step === 2 || (p.step === 0 && p.simplifyOpen && !p.showSmallFaces),
+      p.step === 2 ||
+        (p.step === 0 && p.simplifyOpen && !p.showSmallFaces) ||
+        (p.step === 4 && p.optimizeOpen),
       p.step === 0 || !!p.pick?.sideB,
     ] as const,
 )
@@ -191,6 +193,14 @@ function kickLabels() {
   labelFrame ||= requestAnimationFrame(layout)
 }
 const overlay = ref<ViewerOverlay | null>(null)
+const symmetryOutline = computed(() =>
+  overlay.value && viewer && p.step === 4 && p.optimizeOpen && p.symmetryPlane
+    ? viewer
+        .project(p.symmetryPlane.corners)
+        .map(({ x, y }) => `${x},${y}`)
+        .join(' ')
+    : '',
+)
 const result = computed(() => p.result as Result | null)
 const shown = computed(() => p.shownResult as Result | null)
 /** The result of the slice. A history with values on the surface only keeps the result. */
@@ -514,6 +524,11 @@ function updateSupportsAndLoads() {
 function updateHighlight() {
   if (p.step === 0 && p.showSmallFaces)
     return viewer?.setHighlight(p.smallFaces.map((id) => ({ type: 'face' as const, id })))
+  if (p.step === 4 && p.optimizeOpen)
+    return viewer?.setHighlight([
+      ...p.lockedFeatures.map((feature) => ({ ...feature, color: 'support' as const })),
+      ...p.frozen,
+    ])
   const item = items.value.get(p.hoverId ?? p.openId ?? -1)
   if (!item) return viewer?.setHighlight([])
   const { type, ids } = item.target
@@ -630,7 +645,18 @@ watch(
 watch(() => p.pick, kickLabels, { deep: true, flush: 'post' })
 watch(badgeShown, kickLabels, { flush: 'post' })
 watch(
-  () => [p.hoverId, p.openId, items.value, p.step, p.showSmallFaces, p.smallFaces] as const,
+  () =>
+    [
+      p.hoverId,
+      p.openId,
+      items.value,
+      p.step,
+      p.showSmallFaces,
+      p.smallFaces,
+      p.optimizeOpen,
+      p.frozen,
+      p.lockedFeatures,
+    ] as const,
   updateHighlight,
   { deep: true },
 )
@@ -733,6 +759,9 @@ function drop(e: DragEvent) {
       >
         {{ fmt(p.sizeMm![axis]! / UNITS[p.unit]) }} {{ p.unit }}
       </text>
+    </svg>
+    <svg v-if="symmetryOutline" class="bbox" aria-hidden="true">
+      <polygon class="symmetry" :points="symmetryOutline" />
     </svg>
     <AxesGizmo v-if="overlay" :axes="overlay.gizmo" />
     <template v-if="labels.length">
@@ -908,6 +937,12 @@ canvas {
   width: 100%;
   height: calc(100% - var(--viewer-bottom-inset, 0px));
   pointer-events: none;
+}
+.symmetry {
+  fill: var(--filament);
+  fill-opacity: 0.15;
+  stroke: var(--filament);
+  stroke-width: 1.5;
 }
 .bbox text {
   fill: var(--ink);

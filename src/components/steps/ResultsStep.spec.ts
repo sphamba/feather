@@ -518,10 +518,11 @@ it('puts the slice in Display and folds the print advice above the export', asyn
   }
   p.slice.on = true
   await nextTick()
-  const blocks = Array.from(host.children).slice(-4)
+  const blocks = Array.from(host.children).slice(-5)
   expect(blocks.map((block) => block.querySelector('summary b')!.textContent)).toEqual([
     'Display',
     'Refine',
+    'Optimize',
     'Print advice',
     'Export',
   ])
@@ -531,7 +532,7 @@ it('puts the slice in Display and folds the print advice above the export', asyn
   expect(toggles).toEqual(['Show initial shape', 'Show forces', 'Show mesh lines', 'Slice'])
   expect(blocks[0]!.querySelector('#slice-offset')).not.toBeNull()
   expect(blocks[0]!.textContent).toContain('Swap side')
-  const fold = blocks[2] as HTMLDetailsElement
+  const fold = blocks[3] as HTMLDetailsElement
   expect(fold.matches('details.substep')).toBe(true)
   expect(fold.open).toBe(false)
   expect(fold.querySelector('summary .sum')!.textContent).toBe('30 % infill, SF ≈ 2.1')

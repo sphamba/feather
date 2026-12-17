@@ -3,6 +3,7 @@ import type {
   BucklingData,
   ModalData,
   MeshOptions,
+  OptimizeInput,
   SolutionData,
   SolveInput,
   StoredMesh,
@@ -57,6 +58,8 @@ type Request = (
   | ({ type: 'solve'; sharedStop?: Int32Array } & SolveInput)
   | { type: 'checkBuckling'; modes: number }
   | { type: 'checkModal'; modes: number }
+  | ({ type: 'optimize' } & OptimizeInput)
+  | { type: 'stl' }
   | { type: 'initGpu' }
 ) & { id: number }
 
@@ -177,6 +180,30 @@ async function handle(request: Request) {
       if (request.type === 'deleteFaces') currentPart.deleteFaces(request.faces)
       else currentPart.restoreOriginal()
       return { mesh: toMesh(currentPart, false) }
+    }
+    if (request.type === 'optimize') {
+      if (!currentPart) throw new Error('Import a part before you optimize it.')
+      const fraction = currentPart.optimizeStart(
+        request.volumeFraction,
+        request.wallThickness,
+        request.lineWidth || undefined,
+        request.frozenFaces,
+        request.frozenEdges,
+        request.frozenVertices,
+        request.plane,
+        (iteration: number, volume: number) => {
+          self.postMessage(
+            { id: request.id, progress: { step: iteration, volume } },
+            { transfer: [] },
+          )
+          return false
+        },
+      )
+      return { fraction, mesh: toMesh(currentPart, false) }
+    }
+    if (request.type === 'stl') {
+      if (!currentPart) throw new Error('Import a part before you download it.')
+      return { stl: currentPart.stl() }
     }
     if (request.type === 'checkBuckling' || request.type === 'checkModal') {
       if (!currentPart) throw new Error('Import a part before you check buckling or vibration.')

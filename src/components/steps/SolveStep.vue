@@ -304,6 +304,15 @@ const computeSummary = computed(() =>
       </template>
     </template>
     <p v-if="p.meshError" class="error" role="alert">{{ p.meshError }}</p>
+    <button
+      v-if="p.meshError && p.optimized"
+      class="btn ghost small start"
+      type="button"
+      :disabled="p.meshing || p.solve.running"
+      @click="p.restoreOriginal"
+    >
+      Restore the original part
+    </button>
     <ul v-if="p.meshWarnings.length" class="warnings" aria-label="Mesh warnings">
       <li v-for="warning in p.meshWarnings" :key="warning">{{ warning }}</li>
     </ul>

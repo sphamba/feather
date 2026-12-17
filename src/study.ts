@@ -25,7 +25,7 @@ import {
   resultVtu,
   toVtkStress,
 } from './vtu'
-import { storedMesh } from './mesh'
+import { storedMesh, storedPart } from './mesh'
 import { unzipSync, zipSync } from 'fflate'
 import schema from '../docs/reference/fea-format/study.schema.json'
 import { type VtkFile, migrate, validateStudy } from '../docs/reference/fea-format/validate.js'
@@ -55,7 +55,13 @@ type ResultScalars = Pick<
 export interface StudyJson {
   formatVersion: string
   app?: { version: string }
-  part: { name: string; unit: Unit; simplify: { enabled: boolean; t: number } }
+  part: {
+    name: string
+    unit: Unit
+    simplify: { enabled: boolean; t: number }
+    /** The geometry in part.vtp is the result of a shape optimization of part.stl. */
+    optimized?: boolean
+  }
   orientation: { rotation: Rotation; printRotation: Rotation; printFace: number | null }
   material: { preset: string; values: MaterialValues; layered?: boolean }
   print: {
@@ -169,27 +175,9 @@ const cells = async (connectivity: ArrayLike<number>, sizes: number[]) => {
 
 /** VTK PolyData of the processed part: corners (`Verts`), feature edges (`Lines`), triangles (`Polys`). */
 async function partVtp(mesh: PartMesh, scale: number) {
-  const index = new Map<string, number>()
-  const vertices: number[] = []
-  const vertex = (positions: Float32Array, at: number) => {
-    const point = [...positions.subarray(at * 3, at * 3 + 3)]
-    const key = point.join()
-    let id = index.get(key)
-    if (id === undefined) {
-      index.set(key, (id = index.size))
-      vertices.push(...point)
-    }
-    return id
-  }
-  const triangles = Array.from(mesh.indices, (at) => vertex(mesh.positions, at))
-  const edges: number[][] = Array.from({ length: mesh.edgeCount }, () => [])
-  for (let segment = 0; segment < mesh.edgeIds.length / 2; segment++) {
-    const edge = edges[mesh.edgeIds[segment * 2]!]!
-    if (!edge.length) edge.push(vertex(mesh.edgePositions, segment * 2))
-    edge.push(vertex(mesh.edgePositions, segment * 2 + 1))
-  }
-  const corners = Array.from({ length: mesh.vertexPositions.length / 3 }, (_, at) =>
-    vertex(mesh.vertexPositions, at),
+  const { vertices, triangles, edgePoints, edgeOffsets, corners } = storedPart(mesh)
+  const edges = Array.from(edgeOffsets, (start, i) =>
+    edgePoints.subarray(start, edgeOffsets[i + 1] ?? edgePoints.length),
   )
   const counts = [corners.length, edges.length, mesh.triangleFace.length]
   const ids = (cell: number) =>
@@ -210,11 +198,11 @@ ${await dataArray(
 <Verts>
 ${await cells(
   corners,
-  corners.map(() => 1),
+  Array.from(corners, () => 1),
 )}</Verts>
 <Lines>
 ${await cells(
-  edges.flat(),
+  edgePoints,
   edges.map((edge) => edge.length),
 )}</Lines>
 <Polys>

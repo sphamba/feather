@@ -14,7 +14,9 @@ import {
   UNITS,
   useProjectStore,
   verdictClass,
+  type Feature,
   type PrintOption,
+  type SymmetryAxis,
 } from '@/stores/project'
 import { historyCurves, lerp, resultStep, stepAt, stepCount } from '@/stores/history'
 import { resultVtu } from '@/vtu'
@@ -279,6 +281,31 @@ const refineSummary = computed(() => {
     ? `${nodes}, not refined`
     : `${nodes}, was ${plural(p.refinedFrom, 'node')}`
 })
+const symmetryOptions: [SymmetryAxis, string][] = [
+  ['none', 'None'],
+  ['x', 'X'],
+  ['y', 'Y'],
+  ['z', 'Z'],
+]
+const featureText = ({ type, id }: Feature) => `${type[0]!.toUpperCase()}${type.slice(1)} ${id + 1}`
+const optimizeSummary = computed(() =>
+  !p.optimized
+    ? 'Not optimized'
+    : p.optimizeResult
+      ? `${fmt(100 * p.optimizeResult.reached)} % volume`
+      : 'Optimized',
+)
+const MIN_INFILL = 5
+const stlError = ref('')
+async function downloadStl() {
+  stlError.value = ''
+  try {
+    const bytes = await p.optimizedStl()
+    download(`${p.part!.name.replace(/\.stl$/i, '')}-optimized`, bytes, 'model/stl', 'stl')
+  } catch (e) {
+    stlError.value = `The STL file cannot be made: ${e instanceof Error ? e.message : e}.`
+  }
+}
 const where = (option: PrintOption) =>
   option.face === null
     ? 'the current print direction'
@@ -581,6 +608,101 @@ async function applyOption(option: PrintOption) {
       </template>
     </SubStep>
     <SubStep
+      sub="optimize"
+      title="Optimize"
+      :summary="optimizeSummary"
+      @toggle="p.optimizeOpen = ($event.target as HTMLDetailsElement).open"
+    >
+      <div class="row">
+        <span class="help"
+          ><label for="optimize-volume">Volume to keep</label
+          ><InfoTip
+            text="The volume of the optimized part, in percent of the solved part. The optimization removes the material that carries little load."
+        /></span>
+        <input
+          id="optimize-volume"
+          v-model.number="p.optimizeVolume"
+          type="range"
+          min="30"
+          max="95"
+          step="5"
+        />
+        <output v-slider-value for="optimize-volume">{{ p.optimizeVolume }} %</output>
+      </div>
+      <span class="help"
+        >Frozen features<InfoTip
+          text="The optimization keeps the material at these features. Click the part to add or remove a feature. The features of the supports and the loads always stay."
+      /></span>
+      <ul class="features" aria-label="Frozen features">
+        <li
+          v-for="feature in p.lockedFeatures"
+          :key="`locked-${feature.type}-${feature.id}`"
+          class="locked"
+        >
+          {{ featureText(feature) }}<small>support or load</small>
+        </li>
+        <li v-for="feature in p.frozen" :key="`${feature.type}-${feature.id}`">
+          {{ featureText(feature)
+          }}<button
+            class="x"
+            type="button"
+            :aria-label="`Remove ${featureText(feature)}`"
+            @click="p.toggleFrozen(feature)"
+          >
+            ×
+          </button>
+        </li>
+      </ul>
+      <div class="row">
+        <span class="help"
+          >Symmetry plane<InfoTip
+            text="The plane through the centre of the part box, normal to this axis. The optimized shape is symmetric about this plane."
+        /></span>
+        <SegmentedControl v-model="p.symmetry" :options="symmetryOptions" label="Symmetry plane" />
+      </div>
+      <button class="btn start" :disabled="!p.canOptimize" @click="p.optimize">
+        Optimize shape
+      </button>
+      <p class="help">
+        {{
+          p.settingsChanged
+            ? 'The settings changed. Restore the solved settings, or run the simulation again.'
+            : 'Removes the material that carries little load. Then makes a new mesh with your walls and infill, and runs the simulation again.'
+        }}
+      </p>
+      <template v-if="p.optimizeResult">
+        <p class="help" role="status">
+          Volume: {{ fmt(p.optimizeResult.volumeAfter) }}&nbsp;cm³, was
+          {{ fmt(p.optimizeResult.volumeBefore) }}&nbsp;cm³. Mass:
+          {{ fmt(p.optimizeResult.massAfter) }}&nbsp;g, was
+          {{ fmt(p.optimizeResult.massBefore) }}&nbsp;g.
+          <template v-if="p.optimizeResult.reached > p.optimizeResult.target + 0.005">
+            The optimization stopped at {{ fmt(100 * p.optimizeResult.reached) }} % of the volume,
+            above the target of {{ fmt(100 * p.optimizeResult.target) }} %.
+          </template>
+        </p>
+        <p class="help" role="status">
+          {{
+            p.optimizeResult.sameMassInfill * 100 < MIN_INFILL
+              ? `Less infill cannot give the original part this mass. The minimum infill is ${MIN_INFILL} %.`
+              : `The original part has the same mass with ${fmt(100 * p.optimizeResult.sameMassInfill)} % infill.`
+          }}
+        </p>
+      </template>
+      <div v-if="p.optimized" class="row">
+        <button class="btn ghost small" type="button" @click="downloadStl">Download STL</button>
+        <button
+          class="btn ghost small"
+          type="button"
+          :disabled="p.meshing || p.solve.running"
+          @click="p.restoreOriginal"
+        >
+          Restore the original part
+        </button>
+      </div>
+      <p v-if="stlError" class="error" role="alert">{{ stlError }}</p>
+    </SubStep>
+    <SubStep
       v-if="!p.outdated"
       sub="print-advice"
       class="advice"
@@ -664,6 +786,38 @@ async function applyOption(option: PrintOption) {
 .label {
   font-weight: 600;
   font-size: 15px;
+}
+.features {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.features li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 13px;
+}
+.features .locked {
+  color: var(--muted);
+}
+.features small {
+  font-size: 11px;
+}
+.features .x {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
 }
 .advice input {
   width: 6em;

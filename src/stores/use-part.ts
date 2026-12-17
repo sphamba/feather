@@ -17,6 +17,8 @@ export function usePart() {
   } | null>(null)
   const error = ref('')
   const geometryEdited = ref(false)
+  /** The geometry is the result of a shape optimization. */
+  const optimized = ref(false)
   const smallFacesT = ref(0.1)
   const showSmallFaces = ref(false)
   const simplifyOpen = ref(false)
@@ -48,6 +50,7 @@ export function usePart() {
     part,
     error,
     geometryEdited,
+    optimized,
     smallFacesT,
     showSmallFaces,
     simplifyOpen,
@@ -70,6 +73,7 @@ export function useGeometry(
   {
     part,
     geometryEdited,
+    optimized,
     showSmallFaces,
     faceSizes,
     simplifying,
@@ -135,7 +139,10 @@ export function useGeometry(
   }
 
   async function restoreGeometry() {
-    if (await editGeometry(restorePartGeometry)) geometryEdited.value = false
+    if (await editGeometry(restorePartGeometry)) {
+      geometryEdited.value = false
+      optimized.value = false
+    }
   }
 
   /** Stops a running geometry edit and hides the face sizes. */

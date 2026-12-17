@@ -16,7 +16,9 @@ const progressLabel = computed(() =>
     ? 'Vibration progress'
     : p.bucklingCheck.running
       ? 'Buckling progress'
-      : 'Solve progress',
+      : p.optimizing
+        ? 'Optimize progress'
+        : 'Solve progress',
 )
 const percent = computed(() => Math.round(active.value.progress * 100))
 const problems = computed(() =>

@@ -3,7 +3,14 @@ import { initSync, load_stl } from '@wasm'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { isReactive, nextTick } from 'vue'
-import type { BucklingData, MeshConstraints, ModalData, SolutionData, SolveInput } from '@/core'
+import type {
+  BucklingData,
+  MeshConstraints,
+  ModalData,
+  OptimizeInput,
+  SolutionData,
+  SolveInput,
+} from '@/core'
 import type { ConfirmOptions } from '@/dialog'
 import { identityRotation, partToUsage, turnRotation, type Rotation } from '@/orientation'
 import { faceAreas, meanNormal, toMesh, type GeneratedMesh, type PartMesh } from '@/mesh'
@@ -108,6 +115,13 @@ const core = vi.hoisted(() => ({
   cancelSolve: vi.fn<() => void>(),
   cancelBuckling: vi.fn<() => void>(),
   initGpu: vi.fn<() => Promise<string>>(),
+  optimizePart:
+    vi.fn<
+      (
+        input: OptimizeInput,
+        onProgress?: (iteration: number, volume: number) => void,
+      ) => Promise<{ mesh: PartMesh; fraction: number }>
+    >(),
   askConfirm: vi.fn<(options: ConfirmOptions) => Promise<boolean>>(),
 }))
 
@@ -129,6 +143,7 @@ vi.mock('@/core', () => ({
     cancelSolve: core.cancelSolve,
     cancelBuckling: core.cancelBuckling,
     initGpu: core.initGpu,
+    optimizePart: core.optimizePart,
     restoreMesh: vi.fn<() => Promise<void>>(async () => {}),
     dispose: () => {},
   }),
@@ -150,6 +165,7 @@ beforeEach(() => {
   core.cancelSolve.mockReset()
   core.cancelBuckling.mockReset()
   core.initGpu.mockReset()
+  core.optimizePart.mockReset()
   core.askConfirm.mockReset()
 })
 
@@ -3476,4 +3492,108 @@ it('takes the slice range from the volume mesh in the Solve step', () => {
   expect(p.slice.offset).toBe(2)
   p.slice.axis = 'z'
   expect(p.sliceRange).toEqual([0, 6])
+})
+
+it('optimizes the solved part with the options, solves it again and restores the original part', async () => {
+  const p = await readyForSolve()
+  core.meshPart.mockResolvedValue({ ...generatedMesh(), wallVolume: 1, coreVolume: 4 })
+  await p.generateMesh()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  const original = p.part!.mesh
+  expect(p.optimizeVolume).toBe(70)
+  expect(p.symmetry).toBe('none')
+  expect(p.lockedFeatures).toEqual([
+    { type: 'face', id: 0 },
+    { type: 'face', id: 1 },
+  ])
+  p.toggleFrozen({ type: 'face', id: 0 })
+  p.toggleFrozen({ type: 'edge', id: 3 })
+  p.toggleFrozen({ type: 'vertex', id: 2 })
+  p.toggleFrozen({ type: 'vertex', id: 2 })
+  expect(p.frozen).toEqual([{ type: 'edge', id: 3 }])
+  p.optimizeVolume = 60
+  p.symmetry = 'x'
+
+  const optimizedMesh = { ...original }
+  core.optimizePart.mockImplementation(async (_, onProgress) => {
+    onProgress?.(3, 0.8)
+    expect(p.solve).toMatchObject({ running: true, stage: 'Optimize iteration 3, volume 80 %' })
+    expect(p.optimizing).toBe(true)
+    return { mesh: optimizedMesh, fraction: 0.65 }
+  })
+  core.meshPart.mockResolvedValue({ ...generatedMesh(), wallVolume: 0.9, coreVolume: 2 })
+  await p.optimize()
+  const input = core.optimizePart.mock.calls[0]![0]
+  expect(input).toMatchObject({
+    volumeFraction: 0.6,
+    frozenFaces: new Uint32Array(),
+    frozenEdges: Uint32Array.from([3]),
+    frozenVertices: new Uint32Array(),
+  })
+  expect(Array.from(input.plane!).slice(3)).toEqual([1, 0, 0])
+  expect(p.part!.mesh).toBe(optimizedMesh)
+  expect(p.optimized).toBe(true)
+  expect(p.supports).toHaveLength(1)
+  expect(p.result!.mesh.wallVolume).toBe(0.9)
+  expect(p.step).toBe(4)
+  expect(JSON.parse(p.solvedSetup!).part.optimized).toBe(true)
+  const report = p.optimizeResult!
+  expect(report).toMatchObject({ target: 0.6, reached: 0.65 })
+  expect(report.volumeAfter / report.volumeBefore).toBeCloseTo(2.9 / 5)
+  expect(report.massAfter / report.massBefore).toBeCloseTo(1.3 / 1.8)
+  expect(report.sameMassInfill).toBeCloseTo(0.3 / 4)
+
+  core.askConfirm.mockResolvedValue(false)
+  await p.restoreOriginal()
+  expect(p.optimized).toBe(true)
+  core.askConfirm.mockResolvedValue(true)
+  core.restoreGeometry.mockResolvedValue(original)
+  core.meshPart.mockResolvedValue({ ...generatedMesh(), wallVolume: 1, coreVolume: 4 })
+  await p.restoreOriginal()
+  expect(core.askConfirm.mock.calls[1]![0].text).toContain('The supports and the loads stay.')
+  expect(p.part!.mesh).toBe(original)
+  expect(p.optimized).toBe(false)
+  expect(p.supports).toHaveLength(1)
+  expect(p.result!.mesh.wallVolume).toBe(1)
+  expect(p.optimizeResult).toBeNull()
+})
+
+it('keeps the part when the optimization stops or fails, and keeps the optimized part when the mesh fails', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  const original = p.part!.mesh
+  const solved = p.result
+  core.optimizePart.mockImplementation(
+    () =>
+      new Promise((_, reject) =>
+        core.cancelSolve.mockImplementation(() =>
+          reject(Object.assign(new Error('cancelled'), { name: 'AbortError' })),
+        ),
+      ),
+  )
+  const run = p.optimize()
+  expect(p.solve.running).toBe(true)
+  p.stopSolve()
+  await run
+  expect(p.part!.mesh).toBe(original)
+  expect(p.result).toBe(solved)
+  expect(p.solve).toMatchObject({ running: false, error: '' })
+  expect(p.optimizing).toBe(false)
+
+  core.optimizePart.mockRejectedValue(new Error('All the part is near a support.'))
+  await p.optimize()
+  expect(p.solve.error).toBe('The optimization failed: All the part is near a support.')
+  expect(p.part!.mesh).toBe(original)
+  expect(p.optimized).toBe(false)
+
+  const optimizedMesh = { ...original }
+  core.optimizePart.mockResolvedValue({ mesh: optimizedMesh, fraction: 0.7 })
+  core.meshPart.mockRejectedValue(new Error('A gap is too narrow'))
+  await p.optimize()
+  expect(p.part!.mesh).toBe(optimizedMesh)
+  expect(p.optimized).toBe(true)
+  expect(p.result).toBeNull()
+  expect(p.meshError).toBe('The mesh cannot be made: A gap is too narrow.')
 })

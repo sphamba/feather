@@ -1,6 +1,6 @@
 # FEAther study file format (.fea)
 
-Format version `1.10.0`
+Format version `1.11.0`
 
 This specification tells how a FEAther study file (`.fea`) is made. Use it to read or write a study file with another tool. Section 1 gives an overview. Sections 2 to 14 are the full reference.
 
@@ -25,7 +25,7 @@ This is a short `study.json`. The part is a beam in mm. One face is fixed, and a
 
 ```json
 {
-  "formatVersion": "1.10.0",
+  "formatVersion": "1.11.0",
   "app": { "version": "0.1.0" },
   "part": { "name": "beam.stl", "unit": "mm", "simplify": { "enabled": false, "t": 0.1 } },
   "orientation": {
@@ -101,7 +101,7 @@ All the fields are required, but `app`.
 
 | Field           | Type           | Content                                                         |
 | --------------- | -------------- | --------------------------------------------------------------- |
-| `formatVersion` | string         | `"1.10.0"`. Refer to section 10                                 |
+| `formatVersion` | string         | `"1.11.0"`. Refer to section 10                                 |
 | `app`           | object         | Optional. `version`: the version of the app that wrote the file |
 | `part`          | object         | The part name, the unit and the simplification (3.3)            |
 | `orientation`   | object         | The view rotation, the print rotation and the print face (3.4)  |
@@ -125,8 +125,9 @@ All the fields are required, but `app`.
 | `unit`             | string  | `mm`, `cm`, `m`, `inch` | `mm`    | The length unit of `part.stl`               |
 | `simplify.enabled` | boolean |                         | `false` | `true` if FEAther deleted faces of the part |
 | `simplify.t`       | number  | 0 to 1                  | 0.1     | The slider level for small faces            |
+| `optimized`        | boolean |                         | `false` | `true` if FEAther optimized the shape       |
 
-All the fields are required. `part.vtp` holds the part after the face deletions. A reader does not have to delete the faces again.
+All the fields are required, except `optimized`. `part.vtp` holds the part after the face deletions and the shape optimization. A reader does not have to delete the faces or optimize the shape again. The supports and the loads of an optimized part keep the face, edge and vertex ids of the part before the optimization.
 
 ### 3.4 orientation
 
@@ -548,7 +549,7 @@ A reader that uses VTK can read the files with no change. A reader with its own 
 
 ## 10. Version
 
-`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.10.0`.
+`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.11.0`.
 
 | Change | Content                                                                                         | Example            |
 | ------ | ----------------------------------------------------------------------------------------------- | ------------------ |
@@ -578,6 +579,7 @@ When a reader opens a file:
 | `1.8.0`  | Prisms and pyramids can have the cell region code 1 (infill)                                                                     |
 | `1.9.0`  | The optional arrays `boundary_quads` and `boundary_quad_id` of `results.vtu`                                                     |
 | `1.10.0` | The forces of the `fixed`, `rests` and `lift` supports in `results.reactions`, and the optional field `results.history.supports` |
+| `1.11.0` | The optional field `part.optimized`                                                                                              |
 
 ## 11. Study states
 
