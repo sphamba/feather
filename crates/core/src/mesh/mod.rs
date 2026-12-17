@@ -106,6 +106,8 @@ pub struct Params {
     /// Limits the size on curved surfaces to the radius * `k_curv` and the turn between feature
     /// segments to `delaunay_theta_max`. Else one chord sag limit from the part volume applies.
     pub follow_curvature: bool,
+    /// Faces where the curvature does not limit the size.
+    pub coarse_faces: Vec<u32>,
 }
 
 /// Support and load targets that the surface mesh follows.
@@ -143,6 +145,7 @@ impl Default for Params {
             max_refine_points: 200_000,
             constraints: Constraints::default(),
             follow_curvature: false,
+            coarse_faces: Vec::new(),
         }
     }
 }

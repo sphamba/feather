@@ -1459,6 +1459,7 @@ impl NonlinearProblem<'_> {
                 let _ = progress(stage, iteration, residual, 1.0);
             },
             crate::solver::pmg::gpu_solver(),
+            None,
         )
         .await;
         match linear {

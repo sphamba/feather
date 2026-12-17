@@ -787,8 +787,10 @@ pub fn remesh(
                 .collect(),
         };
         let bvh = Bvh::new(&mesh);
-        let p = mesh.triangles[0].map(|v| mesh.vertices[v as usize]);
-        let reference = unit(normal(p[0], p[1], p[2]));
+        let reference = mesh.triangles.first().map_or([0.0, 0.0, 1.0], |tri| {
+            let p = tri.map(|v| mesh.vertices[v as usize]);
+            unit(normal(p[0], p[1], p[2]))
+        });
         let planar = mesh.triangles.iter().all(|tri| {
             let p = tri.map(|v| mesh.vertices[v as usize]);
             dot(unit(normal(p[0], p[1], p[2])), reference) > 1.0 - 1e-12

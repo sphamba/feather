@@ -89,7 +89,7 @@ pub fn mesh(
     } else {
         super::default_size(&stl.vertices)
     };
-    let mut size = SizeField::new(
+    let mut size = SizeField::with_free_faces(
         geometry,
         &bvh,
         h_global,
@@ -98,6 +98,8 @@ pub fn mesh(
         0.0,
         params.g,
         results,
+        &[],
+        &params.coarse_faces,
     );
     if let Some((gap, position)) = size.narrow_gap {
         return Err(FeatureError::NarrowGap {
@@ -475,19 +477,14 @@ fn finish(
         face_ids.insert(triangle_key(triangle), id);
     }
     let boundary = boundary_triangles(&refined.tets);
-    assert_eq!(
-        boundary.len(),
-        face_ids.len(),
-        "quality improvement changed boundary connectivity"
-    );
+    if boundary.len() != face_ids.len() {
+        return Err(FeatureError::BoundaryChanged);
+    }
     let boundary_face_ids = boundary
         .into_iter()
-        .map(|triangle| {
-            *face_ids
-                .get(&triangle_key(triangle))
-                .expect("quality improvement changed a boundary triangle")
-        })
-        .collect();
+        .map(|triangle| face_ids.get(&triangle_key(triangle)).copied())
+        .collect::<Option<_>>()
+        .ok_or(FeatureError::BoundaryChanged)?;
 
     let mut warnings = std::mem::take(&mut refined.warnings);
 

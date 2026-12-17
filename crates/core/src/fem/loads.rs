@@ -10,6 +10,7 @@ use crate::geometry::bvh::closest_on_triangle;
 use crate::geometry::{Geometry, cross, dot, sub, unit};
 use crate::mesh::{Lock, Point};
 
+#[derive(Clone)]
 pub enum Load {
     Pressure {
         faces: Vec<u32>,

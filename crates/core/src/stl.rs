@@ -622,6 +622,25 @@ pub fn orient(mesh: &mut Mesh) {
     }
 }
 
+/// The binary STL file of `mesh`.
+pub fn binary(mesh: &Mesh) -> Vec<u8> {
+    let mut bytes = vec![0; 80];
+    bytes.extend((mesh.triangles.len() as u32).to_le_bytes());
+    for triangle in &mesh.triangles {
+        let [a, b, c] = triangle.map(|v| mesh.vertices[v as usize]);
+        let normal = cross(sub(b, a), sub(c, a));
+        let length = dot(normal, normal).sqrt();
+        let normal = normal.map(|value| if length > 0.0 { value / length } else { 0.0 });
+        for point in [normal, a, b, c] {
+            for value in point {
+                bytes.extend((value as f32).to_le_bytes());
+            }
+        }
+        bytes.extend([0, 0]);
+    }
+    bytes
+}
+
 fn is_binary(bytes: &[u8]) -> bool {
     bytes.len() >= 84
         && 84

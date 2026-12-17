@@ -8,6 +8,7 @@ pub mod loads;
 pub mod material;
 pub mod modal;
 pub mod nonlinear;
+pub mod optimize;
 pub mod post;
 pub mod prism;
 pub mod pyramid;
@@ -179,7 +180,7 @@ pub async fn solve_linear_contact_mixed_async(
     );
     contact::solve_mixed(
         nodes, tets, prisms, pyramids, faces, face_ids, locks, geometry, matrix, &f, supports,
-        progress, gpu,
+        progress, gpu, None,
     )
     .await
 }

@@ -41,6 +41,7 @@ pub enum FeatureError {
     CloseFeatures {
         position: Point,
     },
+    BoundaryChanged,
 }
 
 impl fmt::Display for FeatureError {
@@ -93,6 +94,9 @@ impl fmt::Display for FeatureError {
                 f,
                 "The feature edges near ({:.3}, {:.3}, {:.3}) are too close together for the size of the part. Repair the STL file or make the part smaller",
                 position[0], position[1], position[2]
+            ),
+            FeatureError::BoundaryChanged => f.write_str(
+                "The quality improvement of the mesh changed the part boundary",
             ),
         }
     }

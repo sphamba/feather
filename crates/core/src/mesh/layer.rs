@@ -1700,7 +1700,7 @@ pub fn layered_mesh(
         super::default_size(&geometry.mesh.vertices)
     };
     let surface_started = crate::par::now();
-    let mut size = SizeField::new(
+    let mut size = SizeField::with_free_faces(
         geometry,
         &bvh,
         h_global,
@@ -1709,6 +1709,8 @@ pub fn layered_mesh(
         thickness,
         params.g,
         results,
+        &[],
+        &params.coarse_faces,
     );
     if let Some((gap, position)) = size.narrow_gap {
         return Err(FeatureError::NarrowGap {

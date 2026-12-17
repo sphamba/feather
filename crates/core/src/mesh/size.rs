@@ -177,10 +177,12 @@ impl SizeField {
             g,
             results,
             &[],
+            &[],
         )
     }
 
-    /// Same as `new`, but the local thickness does not limit the size on the faces `free_faces`.
+    /// Same as `new`, but the local thickness does not limit the size on the faces `free_faces`,
+    /// and the curvature does not limit the size on the faces `coarse_faces`.
     #[allow(clippy::too_many_arguments)]
     pub fn with_free_faces(
         geometry: &Geometry,
@@ -192,6 +194,7 @@ impl SizeField {
         g: f64,
         results: Option<&dyn Fn(Point) -> f64>,
         free_faces: &[u32],
+        coarse_faces: &[u32],
     ) -> Self {
         let mesh = &geometry.mesh;
         let body = bodies(&mesh.vertices, &mesh.triangles);
@@ -247,6 +250,12 @@ impl SizeField {
         let cos_face = FACE_ANGLE_DEG.to_radians().cos();
         for (&(a, b), tris) in &stl_edges {
             let &[t0, t1] = &tris[..] else { continue };
+            if [t0, t1]
+                .iter()
+                .any(|&t| coarse_faces.contains(&geometry.triangle_face[t as usize]))
+            {
+                continue;
+            }
             let alignment = dot(normals[t0 as usize], normals[t1 as usize]);
             if alignment < cos_face {
                 continue;

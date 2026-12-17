@@ -166,6 +166,7 @@ pub(super) fn free_size(
         params.g,
         None,
         &free,
+        &params.coarse_faces,
     )
 }
 

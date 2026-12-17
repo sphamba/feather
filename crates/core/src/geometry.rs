@@ -1,5 +1,6 @@
 pub mod bvh;
 pub mod infill;
+pub mod level_set;
 pub mod simplify;
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -548,6 +548,7 @@ fn gpu_linear_solve_runs_again_on_the_cpu_after_a_gpu_failure() {
             &bar.supports,
             &mut |_, _, _, _| {},
             on_gpu,
+            None,
         ))
         .unwrap()
         .displacement

@@ -7,6 +7,7 @@ use crate::fem::contact::ContactSolution;
 use crate::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N, Layered};
 use crate::fem::loads::{Load, Target, follower_pressure_vector, load_vector, target_polylines};
 use crate::fem::nonlinear::{NonlinearQuadratureState, NonlinearSolution, TangentDevice};
+use crate::fem::optimize::{CellMesh, Design, Fitted, Settings};
 use crate::fem::post::{Post, post_process_mixed, post_process_nonlinear, von_mises};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
 use crate::fem::supports::{Contact, Displacement, Supports, SurfacePoint};
@@ -76,6 +77,17 @@ extern "C" {
     fn call(this: &MeshProgress, this_arg: &JsValue, stage: &str, pass: u32);
 
     pub type SolveProgress;
+
+    pub type OptimizeProgress;
+
+    #[wasm_bindgen(method, structural, js_name = call)]
+    fn report(
+        this: &OptimizeProgress,
+        this_arg: &JsValue,
+        iteration: u32,
+        mass_fraction: f64,
+        compliance: f64,
+    ) -> JsValue;
 
     #[wasm_bindgen(method, structural, js_name = call)]
     fn report(
@@ -1086,7 +1098,11 @@ struct LastSolve {
     scale: f64,
     surface_nodes: Vec<u32>,
     large_rotation: bool,
+    /// No large rotation, no large strain and no plasticity.
+    linear: bool,
     supports: Supports,
+    loads: Vec<Load>,
+    gravity: [f64; 3],
 }
 
 #[wasm_bindgen]
@@ -1109,6 +1125,10 @@ pub struct Part {
     /// `Supports::linear_tolerance` and `Supports::newton_tolerance` of the next solves.
     solve_tolerances: [Option<f64>; 2],
     infill: InfillCache,
+    optimize: Option<Box<Design>>,
+    /// `mesh::Params::coarse_faces`: the new surface of the shape optimization, which has no
+    /// curvature finer than the design mesh.
+    coarse_faces: Vec<u32>,
 }
 
 #[wasm_bindgen]
@@ -1751,6 +1771,7 @@ impl Part {
         Ok(mesh::Params {
             constraints,
             h_global: self.mesh_size,
+            coarse_faces: self.coarse_faces.clone(),
             ..mesh::Params::default()
         })
     }
@@ -1765,6 +1786,121 @@ impl Part {
         self.refine_backup = None;
         self.last_solve = None;
         self.infill = None;
+        self.coarse_faces.clear();
+    }
+
+    pub(crate) fn optimize_start_with(
+        &mut self,
+        mass_fraction: f64,
+        wall_thickness: f64,
+        line_width: Option<f64>,
+        progress: &mut dyn FnMut(usize, f64, f64) -> bool,
+    ) -> Result<f64, String> {
+        if !(mass_fraction > 0.0 && mass_fraction < 1.0) {
+            return Err("The mass to keep must be more than 0 and less than 1.".into());
+        }
+        let line_width = line_width.unwrap_or(wall_thickness);
+        if !(wall_thickness.is_finite() && wall_thickness >= 0.0 && line_width.is_finite()) {
+            return Err("The wall thickness must not be negative.".into());
+        }
+        let (Some(fe), Some(state)) = (self.fe.as_ref(), self.last_solve.as_ref()) else {
+            return Err("Solve before optimizing the shape.".into());
+        };
+        let scale = state.scale;
+        let geometry = self
+            .scaled_geometry(scale)
+            .unwrap_or_else(|| self.geometry.clone());
+        let nodes: Vec<mesh::Point> = fe
+            .nodes
+            .iter()
+            .map(|position| position.map(|value| scale * value))
+            .collect();
+        let load = crate::fem::loads::mixed_load_vector(
+            &nodes,
+            &fe.tets,
+            &fe.prisms,
+            &fe.pyramids,
+            &fe.raw_cells,
+            Faces::new(&fe.faces, &fe.quads),
+            &fe.face_ids,
+            &fe.locks,
+            Some(&geometry),
+            1.0,
+            state.material[2],
+            state.infill,
+            state.gravity,
+            &state.loads,
+        );
+        let size = if self.mesh_size > 0.0 {
+            self.mesh_size
+        } else {
+            mesh::default_size(&self.geometry.mesh.vertices)
+        };
+        let material = crate::fem::optimize::Material {
+            d: crate::fem::elastic::part_d(state.material[0], state.material[1], state.layered),
+            infill: state.infill,
+            core: crate::fem::elastic::core_modulus(1.0, state.infill, state.material[3]),
+        };
+        let mut design = Design::new(
+            CellMesh {
+                nodes: fe.nodes.clone(),
+                locks: fe.locks.clone(),
+                tets: fe.tets.clone(),
+                prisms: fe.prisms.clone(),
+                pyramids: fe.pyramids.clone(),
+                faces: fe.faces.clone(),
+                quads: fe.quads.clone(),
+                face_ids: fe.face_ids.clone(),
+            },
+            scale,
+            geometry,
+            state.supports.clone(),
+            &state.loads,
+            &state.projectors,
+            load,
+            material,
+            Settings {
+                mass_fraction,
+                wall: wall_thickness,
+                radius: (2.0 * wall_thickness + line_width).max(1.5 * size),
+            },
+            fe.wall_volume + state.infill * fe.core_volume,
+            self.geometry.faces.len(),
+        );
+        let fraction = design.run(progress)?;
+        let geometry = design.geometry()?;
+        self.replace_geometry(geometry);
+        self.coarse_faces = vec![self.geometry.faces.len() as u32 - 1];
+        self.optimize = Some(Box::new(design));
+        Ok(fraction)
+    }
+
+    pub(crate) fn optimize_step_with(&mut self) -> Result<f64, String> {
+        let design = self
+            .optimize
+            .as_mut()
+            .ok_or("Start the shape optimization before a step.")?;
+        let (Some(fe), Some(state)) = (self.fe.as_ref(), self.last_solve.as_ref()) else {
+            return Err("Mesh and solve the optimized shape before a step.".into());
+        };
+        if !state.linear {
+            return Err("A step of the shape optimization needs a linear solve.".into());
+        }
+        let fraction = design.step(Fitted {
+            nodes: &fe.nodes,
+            tets: &fe.tets,
+            prisms: &fe.prisms,
+            pyramids: &fe.pyramids,
+            raw_cells: &fe.raw_cells,
+            displacement: &state.displacement,
+            scale: state.scale,
+            mass: fe.wall_volume + state.infill * fe.core_volume,
+        })?;
+        let geometry = design.geometry()?;
+        design.meshed = Some(std::mem::replace(&mut self.geometry, geometry.clone()));
+        self.replace_geometry(geometry);
+        self.coarse_faces = vec![self.geometry.faces.len() as u32 - 1];
+        Ok(fraction)
     }
 
     fn from_geometry(original: Geometry) -> Self {
@@ -1785,6 +1921,8 @@ impl Part {
             mesh_size: 0.0,
             solve_tolerances: [None; 2],
             infill: None,
+            optimize: None,
+            coarse_faces: Vec::new(),
         }
     }
 }
@@ -1857,6 +1995,7 @@ impl Part {
 
     #[wasm_bindgen(js_name = restoreOriginal)]
     pub fn restore_original(&mut self) {
+        self.optimize = None;
         self.replace_geometry(self.original.clone());
     }
 
@@ -1907,9 +2046,7 @@ impl Part {
             faces[face as usize].triangles.push(triangle as u32);
         }
         let adjacent = edge_triangles(&mesh.triangles);
-        if adjacent.values().any(|t| t.len() != 2)
-            || faces.iter().any(|face| face.triangles.is_empty())
-        {
+        if adjacent.values().any(|t| t.len() != 2) {
             return Err(invalid());
         }
         let edges = edge_offsets
@@ -2570,7 +2707,10 @@ impl Part {
             scale,
             surface_nodes: input.surface_nodes.clone(),
             large_rotation: large_rotation || large_strain,
+            linear: !(large_rotation || large_strain || plasticity),
             supports: input.supports.clone(),
+            loads: input.loads.clone(),
+            gravity: input.gravity,
         });
         Ok(solution)
     }
@@ -2583,6 +2723,64 @@ impl Part {
             }
             geometry
         })
+    }
+
+    /// Runs phase 1 of the shape optimization on the mesh of the last solve and replaces the
+    /// geometry. The wall thickness and the line width (default: the wall thickness) are in part
+    /// units. `callback(iteration, massFraction, compliance)` returns true to stop. Returns the
+    /// mass fraction.
+    #[wasm_bindgen(js_name = optimizeStart)]
+    pub fn optimize_start(
+        &mut self,
+        mass_fraction: f64,
+        wall_thickness: f64,
+        line_width: Option<f64>,
+        callback: Option<OptimizeProgress>,
+    ) -> Result<f64, JsError> {
+        let mut progress = |iteration: usize, fraction: f64, compliance: f64| {
+            callback.as_ref().is_some_and(|callback| {
+                callback
+                    .report(&JsValue::UNDEFINED, iteration as u32, fraction, compliance)
+                    .is_truthy()
+            })
+        };
+        self.optimize_start_with(mass_fraction, wall_thickness, line_width, &mut progress)
+            .map_err(|error| JsError::new(&error))
+    }
+
+    /// Runs one phase 2 update from the last linear solve of a mesh of the current geometry and
+    /// replaces the geometry. Returns the mass fraction of the solved mesh.
+    #[wasm_bindgen(js_name = optimizeStep)]
+    pub fn optimize_step(&mut self) -> Result<f64, JsError> {
+        self.optimize_step_with()
+            .map_err(|error| JsError::new(&error))
+    }
+
+    /// Drops the design state of the shape optimization.
+    #[wasm_bindgen(js_name = optimizeEnd)]
+    pub fn optimize_end(&mut self) {
+        self.optimize = None;
+    }
+
+    /// Goes back to the last geometry of the shape optimization that was meshed and solved, for
+    /// example after a mesh error. Returns false, with no change, before the first step.
+    #[wasm_bindgen(js_name = optimizeRevert)]
+    pub fn optimize_revert(&mut self) -> bool {
+        let Some(geometry) = self
+            .optimize
+            .as_mut()
+            .and_then(|design| design.meshed.take())
+        else {
+            return false;
+        };
+        self.replace_geometry(geometry);
+        self.coarse_faces = vec![self.geometry.faces.len() as u32 - 1];
+        true
+    }
+
+    /// The binary STL file of the current geometry, in part units.
+    pub fn stl(&self) -> Vec<u8> {
+        crate::stl::binary(&self.geometry.mesh)
     }
 
     #[wasm_bindgen(js_name = checkBuckling)]
@@ -2873,6 +3071,8 @@ mod tests {
             mesh_size: 0.0,
             solve_tolerances: [None; 2],
             infill: None,
+            optimize: None,
+            coarse_faces: Vec::new(),
         };
 
         assert_eq!(part.vertex_positions(), vec![4.0, 5.0, 6.0, 1.0, 2.0, 3.0]);
@@ -2990,6 +3190,8 @@ mod tests {
                 mesh_size: 0.0,
                 solve_tolerances: [None; 2],
                 infill: None,
+                optimize: None,
+                coarse_faces: Vec::new(),
             };
             let solution = part
                 .solve(
@@ -3244,7 +3446,8 @@ mod tests {
         };
         let refused = Err("cannot call wasm-bindgen imported functions on non-wasm targets");
         assert_eq!(tetrahedron([0, 1, 2, 3], 0, vec![0, 1]), Ok(true));
-        assert_eq!(tetrahedron([0, 1, 2, 4], 0, vec![0, 1]), refused);
+        // An empty face is valid: the shape optimization keeps the ids of the removed faces.
+        assert_eq!(tetrahedron([0, 1, 2, 4], 0, vec![0, 1]), Ok(true));
         assert_eq!(tetrahedron([0, 1, 2, 3], 1, vec![0, 1]), refused);
         assert_eq!(tetrahedron([0, 1, 2, 3], 0, vec![0, 1, 1]), refused);
     }
@@ -3587,3 +3790,7 @@ mod tests {
         assert_outward(&source, &mesh);
     }
 }
+
+#[cfg(test)]
+#[path = "api_optimize_tests.rs"]
+mod optimize_tests;

@@ -842,11 +842,13 @@ pub fn solve(
         supports,
         progress,
         false,
+        None,
     ))
 }
 
 /// With `gpu`, the V-cycle runs on the GPU in f32 (see [`Multigrid::new_async`]). After a GPU
-/// failure, the CPU solves the step again.
+/// failure, the CPU solves the step again. `initial` is the displacement that the first linear
+/// solve starts from.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(feature = "gpu"), allow(clippy::never_loop))]
 pub async fn solve_mixed(
@@ -863,6 +865,7 @@ pub async fn solve_mixed(
     supports: &Supports,
     progress: &mut dyn FnMut(&str, usize, f64, f64),
     gpu: bool,
+    initial: Option<&[f64]>,
 ) -> Result<ContactSolution, String> {
     #[cfg(feature = "gpu")]
     let mut gpu = gpu;
@@ -871,8 +874,11 @@ pub async fn solve_mixed(
     let (supports, faces, face_ids) = (&supports, Faces::new(&tri6, &quad8), &face_ids[..]);
     let contact = supports.unilateral();
     let mut active_set = ActiveSet::new(face_ids, supports);
-    let mut displacement = vec![0.0; 3 * nodes.len()];
     let prescribed = supports.prescribed(nodes.len(), 1.0);
+    let mut displacement = initial.map_or_else(
+        || vec![0.0; 3 * nodes.len()],
+        |u| u.iter().zip(&prescribed).map(|(u, p)| u - p).collect(),
+    );
     let mut shifted = matrix.mat_vec(&prescribed);
     for (value, load) in shifted.iter_mut().zip(f) {
         *value = load - *value;
