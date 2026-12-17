@@ -172,6 +172,7 @@ export function useSupports(
       : [target.id]
     if (open && toggle && step.value === 2) {
       if (ids.length) setTarget({ type: target.type, ids })
+      delete open.clicked
       return
     }
     selection.value = { type: target.type, ids }
@@ -184,6 +185,12 @@ export function useSupports(
           screen: hit?.screen ?? null,
           choice: null,
           addMore: false,
+          ...(step.value === 2 &&
+            !toggle &&
+            target.type !== 'vertex' &&
+            hit?.point && {
+              clicked: { target: { type: target.type, ids }, point: hit.point, open: true },
+            }),
         }
       : null
   }

@@ -193,6 +193,7 @@ it('passes live card highlights and viewer selection changes through ViewPort', 
     screen: [40, 50],
     choice: null,
     addMore: false,
+    clicked: { target: { type: 'edge', ids: [4] }, point: [1, 2, 3], open: true },
   })
   expect(host.querySelector('[role="dialog"]')!.getAttribute('aria-label')).toBe('1 edge')
 

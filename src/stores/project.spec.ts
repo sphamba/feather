@@ -1501,9 +1501,11 @@ it('opens the pick dialog from a click in step 2 and edits the open item', async
     screen: [10, 20],
     choice: null,
     addMore: false,
+    clicked: { target: { type: 'face', ids: [0] }, point: [1, 2, 3], open: true },
   })
   p.select({ type: 'face', id: 1 }, true)
   expect(p.selection).toEqual({ type: 'face', ids: [0, 1] })
+  expect(p.pick!.clicked).toBeUndefined()
   p.select({ type: 'face', id: 1 }, true)
   p.select({ type: 'face', id: 0 }, true)
   expect(p.selection).toEqual({ type: 'face', ids: [0] })

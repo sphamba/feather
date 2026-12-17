@@ -61,14 +61,26 @@ const vectorName = computed(() => (displacement.value ? 'Displacement' : 'Force'
 const target = computed(() => item.value?.target ?? p.selection)
 const title = computed(() => targetText(target.value, baseVertices()))
 const error = computed(() => (item.value ? validateSupportOrLoad(item.value, baseVertices()) : ''))
-const showPoint = computed(
-  () =>
-    p.step === 2 &&
-    !!p.pick?.point &&
-    target.value.ids.length === 1 &&
-    target.value.type !== 'vertex' &&
-    load.value?.kind !== 'pressure',
+const choosingTarget = computed(() => !item.value && !!p.pick?.clicked?.open)
+const canGoBack = computed(
+  () => !item.value && (!!p.pick?.choice || (!!p.pick?.clicked && !p.pick.clicked.open)),
 )
+
+function chooseTarget(point: boolean) {
+  const clicked = p.pick!.clicked!
+  clicked.open = false
+  if (point) p.addPoint(clicked.point)
+}
+
+function back() {
+  const pick = p.pick!
+  if (pick.choice) pick.choice = null
+  else if (pick.clicked) {
+    pick.clicked.open = true
+    pick.point = pick.clicked.point
+    p.setTarget(pick.clicked.target)
+  }
+}
 
 function copyTarget() {
   return { type: target.value.type, ids: [...target.value.ids] }
@@ -241,12 +253,18 @@ function escape(event: KeyboardEvent) {
   if (event.key === 'Escape') p.closePick()
 }
 
-let returnFocus: Element | null = null
-onMounted(() => {
-  returnFocus = document.activeElement
+function focusFirst() {
   root.value
     ?.querySelector<HTMLElement>('button:not(.close), input')
     ?.focus({ preventScroll: true })
+}
+
+watch(choosingTarget, (open) => open && focusFirst(), { flush: 'post' })
+
+let returnFocus: Element | null = null
+onMounted(() => {
+  returnFocus = document.activeElement
+  focusFirst()
   window.addEventListener('keydown', escape)
 })
 onUnmounted(() => {
@@ -258,13 +276,7 @@ onUnmounted(() => {
 <template>
   <div ref="root" class="pick" role="dialog" :aria-label="title">
     <header>
-      <button
-        v-if="p.pick?.choice && !item"
-        type="button"
-        class="icon-btn"
-        aria-label="Back"
-        @click="p.pick.choice = null"
-      >
+      <button v-if="canGoBack" type="button" class="icon-btn" aria-label="Back" @click="back">
         ‹
       </button>
       <b>{{ title }}</b>
@@ -277,6 +289,16 @@ onUnmounted(() => {
     <p v-if="p.step === 0" class="help">
       Deletes the selected faces. The supports and the loads are cleared.
     </p>
+    <div v-else-if="choosingTarget" class="first">
+      <button type="button" class="choice target" @click="chooseTarget(false)">
+        <b>Select {{ target.type }}</b>
+        <small>Uses all of the {{ target.type }}</small>
+      </button>
+      <button type="button" class="choice target" @click="chooseTarget(true)">
+        <b>Select clicked point</b>
+        <small>Uses an area around the point</small>
+      </button>
+    </div>
     <div v-else-if="!p.pick?.choice" class="first">
       <button type="button" class="choice support" @click="p.pick!.choice = 'support'">
         <KindIcon kind="fixed" />
@@ -497,9 +519,6 @@ onUnmounted(() => {
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
-    <button v-if="showPoint" type="button" class="link" @click="p.addPoint(p.pick!.point!)">
-      ◎ Use area around the clicked point
-    </button>
     <button
       type="button"
       class="link add-more"
@@ -607,6 +626,11 @@ svg {
   border-color: #b9c6f5;
   background: var(--filament-tint);
   color: var(--filament);
+}
+.choice.target {
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--ink);
 }
 .choice.displacement {
   grid-column: 1 / -1;

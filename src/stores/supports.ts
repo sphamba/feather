@@ -33,6 +33,8 @@ export interface PickState {
   addMore: boolean
   /** Clicks pick the side B faces of the open contact. */
   sideB?: boolean
+  /** Clicked face or edge and point. `open` shows the page that chooses one of them as target. */
+  clicked?: { target: SupportTarget; point: number[]; open: boolean }
 }
 export interface Support {
   id: number

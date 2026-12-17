@@ -6,6 +6,8 @@ Component: `src/components/steps/SupportsStep.vue`, with `src/components/PickDia
 
 A click on a face, an edge, a vertex or a point opens the pick dialog. The user selects **Support**, **Load** or **Displacement**, then the kind and the values. On an edge, a vertex or a point, **Load** adds a force at once, because a pressure needs a face.
 
+A first click on a face or an edge opens the dialog on a page with two buttons. **Select face** (or **Select edge**) keeps the face or the edge as the target. **Select clicked point** makes the clicked point on the surface the target. Each button opens the **Support**, **Load** or **Displacement** page. On that page, **Back** opens the first page again, and the other button changes the target. This page does not show for a click on a vertex, for a click that adds to a selection (the modifier key or **Add more**), or for an item that exists.
+
 | Kind               | Rule                                                                      |
 | ------------------ | ------------------------------------------------------------------------- |
 | Fixed              | Blocks all motion of the target.                                          |
