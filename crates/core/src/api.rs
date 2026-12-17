@@ -7,7 +7,7 @@ use crate::fem::contact::ContactSolution;
 use crate::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N, Layered};
 use crate::fem::loads::{Load, Target, follower_pressure_vector, load_vector, target_polylines};
 use crate::fem::nonlinear::{NonlinearQuadratureState, NonlinearSolution, TangentDevice};
-use crate::fem::optimize::{CellMesh, Design, Fitted, Settings};
+use crate::fem::optimize::{CellMesh, Design, Settings};
 use crate::fem::post::{Post, post_process_mixed, post_process_nonlinear, von_mises};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
 use crate::fem::supports::{Contact, Displacement, Supports, SurfacePoint};
@@ -1886,16 +1886,7 @@ impl Part {
         if !state.linear {
             return Err("A step of the shape optimization needs a linear solve.".into());
         }
-        let fraction = design.step(Fitted {
-            nodes: &fe.nodes,
-            tets: &fe.tets,
-            prisms: &fe.prisms,
-            pyramids: &fe.pyramids,
-            raw_cells: &fe.raw_cells,
-            displacement: &state.displacement,
-            scale: state.scale,
-            mass: fe.wall_volume + state.infill * fe.core_volume,
-        })?;
+        let fraction = design.step(fe.wall_volume + state.infill * fe.core_volume)?;
         let geometry = design.geometry()?;
         design.meshed = Some(std::mem::replace(&mut self.geometry, geometry.clone()));
         self.replace_geometry(geometry);

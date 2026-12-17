@@ -128,6 +128,8 @@ pub struct Surface {
 struct Builder<'a> {
     nodes: &'a [Point],
     psi: &'a [f64],
+    /// The cut point on an edge stays in `[clamp, 1 - clamp]` of the edge.
+    clamp: f64,
     ids: HashMap<[u32; 2], u32>,
     surface: Surface,
 }
@@ -146,7 +148,7 @@ impl Builder<'_> {
             // A cut near a node gives near-zero triangles that the mesher cannot recover. The clamp
             // keeps each cut point in the middle 60 % of its edge, at the cost of a shift of up to
             // 20 % of the edge. Upgrade: snap the cuts near a node to the node.
-            let t = (psi_p / (psi_p - psi_q)).clamp(0.2, 0.8);
+            let t = (psi_p / (psi_p - psi_q)).clamp(self.clamp, 1.0 - self.clamp);
             std::array::from_fn(|axis| p[axis] + t * (q[axis] - p[axis]))
         };
         let index = self.surface.mesh.vertices.len() as u32;
@@ -177,13 +179,19 @@ impl Builder<'_> {
     }
 }
 
-/// The surface of the region `ψ > 0`: the cut of each tetrahedron at `ψ = 0` (face id
-/// `new_face`), and the parts of the boundary triangles where `ψ > 0` (their face ids). `psi` is
-/// linear in each tetrahedron.
-pub fn extract(nodes: &[Point], split: &TetSplit, psi: &[f64], new_face: u32) -> Surface {
+/// The cut of each tetrahedron at `ψ = 0` with the face id `new_face`. The cut points stay in
+/// `[clamp, 1 - clamp]` of their edges.
+fn cut<'a>(
+    nodes: &'a [Point],
+    split: &TetSplit,
+    psi: &'a [f64],
+    clamp: f64,
+    new_face: u32,
+) -> Builder<'a> {
     let mut builder = Builder {
         nodes,
         psi,
+        clamp,
         ids: HashMap::new(),
         surface: Surface {
             mesh: Mesh {
@@ -222,6 +230,20 @@ pub fn extract(nodes: &[Point], split: &TetSplit, psi: &[f64], new_face: u32) ->
         };
         builder.polygon(&polygon, reference, new_face);
     }
+    builder
+}
+
+/// The triangles where the linear `ψ` of the tetrahedra is 0, with no clamp of the cut points.
+pub fn cuts(nodes: &[Point], split: &TetSplit, psi: &[f64]) -> Mesh {
+    cut(nodes, split, psi, 0.0, 0).surface.mesh
+}
+
+/// The surface of the region `ψ > 0`: the cut of each tetrahedron at `ψ = 0` (face id
+/// `new_face`), and the parts of the boundary triangles where `ψ > 0` (their face ids). `psi` is
+/// linear in each tetrahedron.
+pub fn extract(nodes: &[Point], split: &TetSplit, psi: &[f64], new_face: u32) -> Surface {
+    let mut builder = cut(nodes, split, psi, 0.2, new_face);
+    let inside = |node: u32| psi[node as usize] > 0.0;
     for &(tet, opposite, label) in &split.boundary {
         let tet = split.tets[tet as usize];
         let corners: [u32; 3] = std::array::from_fn(|k| tet[(opposite as usize + 1 + k) % 4]);
@@ -304,11 +326,85 @@ pub fn clean(surface: Surface, min_volume: f64, keep: impl Fn([u32; 2]) -> bool)
     result
 }
 
-/// Taubin smoothing (λ = 0.5, μ = -0.53) of the vertices that are not `fixed`. A vertex of a
-/// triangle that turns by more than 90° goes back to its start position.
-pub fn smooth(mesh: &mut Mesh, fixed: &[bool], steps: usize) {
+/// Taubin smoothing (λ = 0.5, μ = -0.53) of the new surfaces (`labels` is `new_face`). A vertex
+/// with only new triangles moves with all its neighbours if none of them is on another face. A
+/// vertex where a new surface meets one other face moves along that border line with its 2
+/// neighbours on the line, and `project` puts it back on the face. The other vertices do not move. A vertex of a triangle that turns by 90° or
+/// more goes back to its start position.
+pub fn smooth(
+    mesh: &mut Mesh,
+    labels: &[u32],
+    new_face: u32,
+    steps: usize,
+    project: impl Fn(Point) -> Point,
+) {
+    let count = mesh.vertices.len();
+    let mut old_label = vec![None; count];
+    let mut mixed = vec![false; count];
+    let mut on_new = vec![false; count];
+    for (triangle, &label) in mesh.triangles.iter().zip(labels) {
+        for &v in triangle {
+            if label == new_face {
+                on_new[v as usize] = true;
+            } else if old_label[v as usize].is_some_and(|old| old != label) {
+                mixed[v as usize] = true;
+            } else {
+                old_label[v as usize] = Some(label);
+            }
+        }
+    }
+    let mut neighbours = vec![BTreeSet::new(); count];
+    for (edge, triangles) in edge_triangles(&mesh.triangles) {
+        let new = triangles
+            .iter()
+            .filter(|&&t| labels[t as usize] == new_face)
+            .count();
+        let (a, b) = (edge.0 as usize, edge.1 as usize);
+        for (v, other) in [(a, edge.1), (b, edge.0)] {
+            let border = on_new[v] && old_label[v].is_some();
+            if (!border && new > 0) || (border && new == 1 && triangles.len() == 2) {
+                neighbours[v].insert(other);
+            }
+        }
+    }
+    let border = |v: usize| on_new[v] && old_label[v].is_some();
+    let moving: Vec<bool> = (0..count)
+        .map(|v| {
+            on_new[v]
+                && !mixed[v]
+                && if border(v) {
+                    neighbours[v].len() == 2
+                } else {
+                    neighbours[v]
+                        .iter()
+                        .all(|&n| old_label[n as usize].is_none())
+                }
+        })
+        .collect();
     let start = mesh.vertices.clone();
-    smooth_free(mesh, fixed, steps);
+    for _ in 0..steps {
+        for factor in [0.5, -0.53] {
+            let moved: Vec<Point> = (0..count)
+                .map(|v| {
+                    let p = mesh.vertices[v];
+                    if !moving[v] {
+                        return p;
+                    }
+                    let around = &neighbours[v];
+                    let q = std::array::from_fn(|axis| {
+                        let mean = around
+                            .iter()
+                            .map(|&n| mesh.vertices[n as usize][axis])
+                            .sum::<f64>()
+                            / around.len() as f64;
+                        p[axis] + factor * (mean - p[axis])
+                    });
+                    if border(v) { project(q) } else { q }
+                })
+                .collect();
+            mesh.vertices = moved;
+        }
+    }
     let normal = |vertices: &[Point], [a, b, c]: [u32; 3]| {
         let [a, b, c] = [a, b, c].map(|v| vertices[v as usize]);
         cross(sub(b, a), sub(c, a))
@@ -325,39 +421,6 @@ pub fn smooth(mesh: &mut Mesh, fixed: &[bool], steps: usize) {
         }
         if !reverted {
             break;
-        }
-    }
-}
-
-fn smooth_free(mesh: &mut Mesh, fixed: &[bool], steps: usize) {
-    let mut neighbours = vec![BTreeSet::new(); mesh.vertices.len()];
-    for triangle in &mesh.triangles {
-        for k in 0..3 {
-            let (a, b) = (triangle[k], triangle[(k + 1) % 3]);
-            neighbours[a as usize].insert(b);
-            neighbours[b as usize].insert(a);
-        }
-    }
-    for _ in 0..steps {
-        for factor in [0.5, -0.53] {
-            let moved: Vec<Point> = (0..mesh.vertices.len())
-                .map(|v| {
-                    let p = mesh.vertices[v];
-                    let around = &neighbours[v];
-                    if fixed[v] || around.is_empty() {
-                        return p;
-                    }
-                    std::array::from_fn(|axis| {
-                        let mean = around
-                            .iter()
-                            .map(|&n| mesh.vertices[n as usize][axis])
-                            .sum::<f64>()
-                            / around.len() as f64;
-                        p[axis] + factor * (mean - p[axis])
-                    })
-                })
-                .collect();
-            mesh.vertices = moved;
         }
     }
 }

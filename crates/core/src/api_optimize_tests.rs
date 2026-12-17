@@ -245,6 +245,7 @@ fn face_towards(geometry: &Geometry, normal: [f64; 3]) -> u32 {
         .unwrap() as u32
 }
 
+#[derive(Clone)]
 struct Study {
     material: Vec<f64>,
     fixed: u32,
@@ -282,6 +283,10 @@ fn mesh_and_solve(part: &mut Part, study: &Study) -> Result<(), String> {
         let error = mesh_error(part, study.wall, study.infill, study.line);
         return Err(format!("the mesher rejects the geometry: {error:?}"));
     }
+    solve_study(part, study)
+}
+
+fn solve_study(part: &mut Part, study: &Study) -> Result<(), String> {
     part.solve(
         study.material.clone(),
         vec![0.0; 3],
@@ -295,7 +300,7 @@ fn mesh_and_solve(part: &mut Part, study: &Study) -> Result<(), String> {
         vec![0],
         vec![0.0, study.pressure, 0.0, 0.0],
         None,
-        wall,
+        Some(study.wall),
         Some(study.infill),
         None,
         None,
@@ -318,6 +323,7 @@ fn mesh_and_solve(part: &mut Part, study: &Study) -> Result<(), String> {
 /// Phase 1 at `mass` of the mesh of `study`, three fitted steps and the last mesh. Writes the
 /// STL of the last geometry to `out`.
 fn run_study(mut part: Part, study: Study, mass_fraction: f64, out: &str) {
+    let total = crate::par::now();
     part.mesh_size = study.size;
     let clock = crate::par::now();
     mesh_and_solve(&mut part, &study).unwrap();
@@ -326,6 +332,28 @@ fn run_study(mut part: Part, study: Study, mass_fraction: f64, out: &str) {
         "start: {} nodes, compliance {start:.4e}, {:?}",
         part.fe.as_ref().unwrap().nodes.len(),
         crate::par::now() - clock
+    );
+    // The reference: the original part with less infill, at the target mass. The solve takes an
+    // infill fraction from 0.05. With no walls, all cells are raw and take the infill fraction.
+    let fe = part.fe.as_ref().unwrap();
+    let (infill, reference_mass) = if study.wall > 0.0 {
+        let infill = ((mass_fraction * full_mass - fe.wall_volume) / fe.core_volume).max(0.05);
+        (infill, mass(&part, infill) / full_mass)
+    } else {
+        (mass_fraction, mass_fraction)
+    };
+    solve_study(
+        &mut part,
+        &Study {
+            infill,
+            ..study.clone()
+        },
+    )
+    .unwrap();
+    let reference = compliance(&part);
+    solve_study(&mut part, &study).unwrap();
+    eprintln!(
+        "reference: infill {infill:.3}, mass {reference_mass:.3}, compliance {reference:.4e}"
     );
     let clock = crate::par::now();
     let mut iterations = 0;
@@ -359,8 +387,19 @@ fn run_study(mut part: Part, study: Study, mass_fraction: f64, out: &str) {
         }
         let (kept, now) = (mass(&part, study.infill) / full_mass, compliance(&part));
         let solved = crate::par::now() - clock;
+        let band = part.optimize.as_ref().unwrap().band_compliance().unwrap();
+        let fe = part.fe.as_ref().unwrap();
+        eprintln!(
+            "step {step}: {} nodes, mass {kept:.3}, band compliance {band:.4e}, fitted compliance {now:.4e}, band wall {:.4e}, mesh wall {:.4e}, topology {:?}",
+            fe.nodes.len(),
+            part.optimize.as_ref().unwrap().band_volumes()[0],
+            fe.wall_volume,
+            topology(&part.geometry),
+        );
         if step == 4 || failed.is_some() {
-            eprintln!("last mesh: mass {kept:.3}, compliance {start:.4e} -> {now:.4e}, {solved:?}");
+            eprintln!(
+                "last mesh: mass {kept:.3}, compliance {start:.4e} -> {now:.4e} (reference {reference:.4e}), {solved:?}"
+            );
             break;
         }
         let clock = crate::par::now();
@@ -371,12 +410,11 @@ fn run_study(mut part: Part, study: Study, mass_fraction: f64, out: &str) {
             topology(&part.geometry)
         );
     }
+    eprintln!("total {:?}", crate::par::now() - total);
     std::fs::write(out, part.stl()).unwrap();
 }
 
-#[test]
-#[ignore = "an end-to-end run of about a minute"]
-fn the_simple_bracket_study_runs_to_the_end() {
+fn simple_bracket() -> (Part, Study) {
     let part = load_stl(include_bytes!("../tests/data/simple_bracket.stl")).unwrap();
     let study = Study {
         material: vec![1900.0, 0.35, 1040e-12, 29.0, 50.0, 1.89, 1.37],
@@ -388,17 +426,10 @@ fn the_simple_bracket_study_runs_to_the_end() {
         infill: 0.3,
         size: 8.0,
     };
-    run_study(
-        part,
-        study,
-        0.7,
-        "/tmp/claude-1000/fem/o1-simple-bracket.stl",
-    );
+    (part, study)
 }
 
-#[test]
-#[ignore = "an end-to-end run of some minutes"]
-fn the_bracket_runs_to_the_end() {
+fn bracket() -> (Part, Study) {
     let part = load_stl(include_bytes!("../../../assets/bracket.stl")).unwrap();
     let study = Study {
         material: vec![2900.0, 0.36, 1240e-12, 45.0, 20.0, 1.89, 1.37],
@@ -410,6 +441,57 @@ fn the_bracket_runs_to_the_end() {
         infill: 0.2,
         size: 6.0,
     };
-    eprintln!("fixed face {}, loaded face {}", study.fixed, study.loaded);
-    run_study(part, study, 0.7, "/tmp/claude-1000/fem/o1-bracket.stl");
+    (part, study)
+}
+
+/// No walls and 100 % infill.
+fn solid(study: Study) -> Study {
+    Study {
+        wall: 0.0,
+        infill: 1.0,
+        ..study
+    }
+}
+
+#[test]
+#[ignore = "an end-to-end run of about a minute"]
+fn the_simple_bracket_study_runs_to_the_end() {
+    let (part, study) = simple_bracket();
+    run_study(
+        part,
+        study,
+        0.7,
+        "/tmp/claude-1000/fem/o1b-simple-bracket.stl",
+    );
+}
+
+#[test]
+#[ignore = "an end-to-end run of some minutes"]
+fn the_bracket_runs_to_the_end() {
+    let (part, study) = bracket();
+    run_study(part, study, 0.7, "/tmp/claude-1000/fem/o1b-bracket.stl");
+}
+
+#[test]
+#[ignore = "an end-to-end run of about a minute"]
+fn the_solid_simple_bracket_runs_to_the_end() {
+    let (part, study) = simple_bracket();
+    run_study(
+        part,
+        solid(study),
+        0.7,
+        "/tmp/claude-1000/fem/o1b-simple-bracket-solid.stl",
+    );
+}
+
+#[test]
+#[ignore = "an end-to-end run of some minutes"]
+fn the_solid_bracket_runs_to_the_end() {
+    let (part, study) = bracket();
+    run_study(
+        part,
+        solid(study),
+        0.7,
+        "/tmp/claude-1000/fem/o1b-bracket-solid.stl",
+    );
 }
