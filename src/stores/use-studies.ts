@@ -103,7 +103,7 @@ export function studySetup({
     part: {
       unit: unit.value,
       simplify: { enabled: geometryEdited.value, t: smallFacesT.value },
-      ...(optimized.value && { optimized: true }),
+      ...(optimized.value && { optimized: { ...optimized.value } }),
     },
     orientation: {
       rotation: rotation.value,
@@ -329,7 +329,7 @@ export function useStudies(core: ReturnType<typeof createCore>, deps: Deps) {
   function applySetup(json: ReturnType<typeof setup>) {
     unit.value = json.part.unit
     geometryEdited.value = json.part.simplify.enabled
-    optimized.value = json.part.optimized ?? false
+    optimized.value = json.part.optimized ?? null
     smallFacesT.value = json.part.simplify.t
     rotation.value = json.orientation.rotation
     printRotation.value = json.orientation.printRotation

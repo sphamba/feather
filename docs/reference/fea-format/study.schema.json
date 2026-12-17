@@ -41,7 +41,17 @@
             "t": { "type": "number", "minimum": 0, "maximum": 1 }
           }
         },
-        "optimized": { "type": "boolean" }
+        "optimized": {
+          "type": "object",
+          "required": ["wallVolume", "coreVolume", "infill", "target", "reached"],
+          "properties": {
+            "wallVolume": { "type": "number", "minimum": 0 },
+            "coreVolume": { "type": "number", "minimum": 0 },
+            "infill": { "type": "number", "minimum": 0, "maximum": 1 },
+            "target": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+            "reached": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+          }
+        }
       }
     },
     "orientation": {

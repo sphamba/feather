@@ -3501,6 +3501,12 @@ it('optimizes the solved part with the options, solves it again and restores the
   core.solvePart.mockResolvedValue(solution())
   await p.runSolve()
   const original = p.part!.mesh
+  expect(p.canOptimize).toBe(true)
+  p.addSupport('fixed', { type: 'edge', ids: [0] })
+  expect(p.featureTargets).toBe(true)
+  expect(p.canOptimize).toBe(false)
+  p.removeSupport(p.supports[1]!.id)
+  expect(p.canOptimize).toBe(true)
   expect(p.optimizeVolume).toBe(70)
   expect(p.symmetry).toBe('none')
   expect(p.lockedFeatures).toEqual([
@@ -3533,11 +3539,17 @@ it('optimizes the solved part with the options, solves it again and restores the
   })
   expect(Array.from(input.plane!).slice(3)).toEqual([1, 0, 0])
   expect(p.part!.mesh).toBe(optimizedMesh)
-  expect(p.optimized).toBe(true)
+  expect(p.frozen).toEqual([])
   expect(p.supports).toHaveLength(1)
   expect(p.result!.mesh.wallVolume).toBe(0.9)
   expect(p.step).toBe(4)
-  expect(JSON.parse(p.solvedSetup!).part.optimized).toBe(true)
+  expect(JSON.parse(p.solvedSetup!).part.optimized).toEqual({
+    wallVolume: 1,
+    coreVolume: 4,
+    infill: p.infill / 100,
+    target: 0.6,
+    reached: 0.65,
+  })
   const report = p.optimizeResult!
   expect(report).toMatchObject({ target: 0.6, reached: 0.65 })
   expect(report.volumeAfter / report.volumeBefore).toBeCloseTo(2.9 / 5)
@@ -3546,14 +3558,14 @@ it('optimizes the solved part with the options, solves it again and restores the
 
   core.askConfirm.mockResolvedValue(false)
   await p.restoreOriginal()
-  expect(p.optimized).toBe(true)
+  expect(p.optimized).not.toBeNull()
   core.askConfirm.mockResolvedValue(true)
   core.restoreGeometry.mockResolvedValue(original)
   core.meshPart.mockResolvedValue({ ...generatedMesh(), wallVolume: 1, coreVolume: 4 })
   await p.restoreOriginal()
   expect(core.askConfirm.mock.calls[1]![0].text).toContain('The supports and the loads stay.')
   expect(p.part!.mesh).toBe(original)
-  expect(p.optimized).toBe(false)
+  expect(p.optimized).toBeNull()
   expect(p.supports).toHaveLength(1)
   expect(p.result!.mesh.wallVolume).toBe(1)
   expect(p.optimizeResult).toBeNull()
@@ -3586,14 +3598,14 @@ it('keeps the part when the optimization stops or fails, and keeps the optimized
   await p.optimize()
   expect(p.solve.error).toBe('The optimization failed: All the part is near a support.')
   expect(p.part!.mesh).toBe(original)
-  expect(p.optimized).toBe(false)
+  expect(p.optimized).toBeNull()
 
   const optimizedMesh = { ...original }
   core.optimizePart.mockResolvedValue({ mesh: optimizedMesh, fraction: 0.7 })
   core.meshPart.mockRejectedValue(new Error('A gap is too narrow'))
   await p.optimize()
   expect(p.part!.mesh).toBe(optimizedMesh)
-  expect(p.optimized).toBe(true)
+  expect(p.optimized).toMatchObject({ reached: 0.7 })
   expect(p.result).toBeNull()
   expect(p.meshError).toBe('The mesh cannot be made: A gap is too narrow.')
 })

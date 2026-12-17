@@ -47,15 +47,12 @@ const SAMPLES: [[f64; 4]; 8] = [
 /// The radius of the opening and the closing of the part, as a fraction of the filter radius.
 const OPENING: f64 = 0.5;
 
-/// A cell mesh in part units: the nodes, the cells and the boundary faces.
+/// A mesh of quadratic tetrahedra in part units: the nodes, the tetrahedra and the boundary faces.
 pub struct CellMesh {
     pub nodes: Vec<Point>,
     pub locks: Vec<Lock>,
     pub tets: Vec<[u32; 10]>,
-    pub prisms: Vec<[u32; 15]>,
-    pub pyramids: Vec<[u32; 13]>,
     pub faces: Vec<[u32; 6]>,
-    pub quads: Vec<[u32; 8]>,
     pub face_ids: Vec<u32>,
 }
 
@@ -72,7 +69,7 @@ impl Plane {
     }
 }
 
-/// The solid volume in each cell and the sum.
+/// The solid volume in each tetrahedron and the sum.
 struct Solid {
     volumes: Vec<f64>,
     total: f64,
@@ -113,31 +110,8 @@ fn distance(a: Point, b: Point) -> f64 {
         .sqrt()
 }
 
-/// The volume and the centre of each cell, from its linear tetrahedra.
-fn cell_volumes(
-    nodes: &[Point],
-    split: &TetSplit,
-    count: usize,
-) -> (Vec<f64>, Vec<f64>, Vec<Point>) {
-    let tet_volumes: Vec<f64> = split
-        .tets
-        .iter()
-        .map(|tet| tet_volume(tet.map(|node| nodes[node as usize])).abs())
-        .collect();
-    let mut volumes = vec![0.0; count];
-    let mut centres = vec![[0.0; 3]; count];
-    for ((tet, &cell), &volume) in split.tets.iter().zip(&split.cells).zip(&tet_volumes) {
-        volumes[cell as usize] += volume;
-        for &node in tet {
-            for axis in 0..3 {
-                centres[cell as usize][axis] += volume * nodes[node as usize][axis] / 4.0;
-            }
-        }
-    }
-    for (centre, &volume) in centres.iter_mut().zip(&volumes) {
-        *centre = centre.map(|value| value / volume.max(f64::MIN_POSITIVE));
-    }
-    (tet_volumes, volumes, centres)
+fn centre(corners: [Point; 4]) -> Point {
+    std::array::from_fn(|axis| corners.iter().map(|corner| corner[axis]).sum::<f64>() / 4.0)
 }
 
 /// The barycentric coordinates of `p` in the tetrahedron `corners`.
@@ -158,8 +132,7 @@ pub struct Design {
     /// The geometry of the solve in the solve units.
     geometry: Geometry,
     split: TetSplit,
-    tet_volumes: Vec<f64>,
-    cell_volumes: Vec<f64>,
+    volumes: Vec<f64>,
     centres: Vec<Point>,
     corners: Vec<u32>,
     is_corner: Vec<bool>,
@@ -189,8 +162,6 @@ pub struct Design {
     /// The solid volume at the start.
     volume: f64,
     face_count: usize,
-    /// The compliance `fᵀu` of each linear solve.
-    compliance: Vec<f64>,
 }
 
 /// The settings of an optimization in part units.
@@ -223,16 +194,18 @@ impl Design {
             .iter()
             .map(|point| point.map(|value| scale * value))
             .collect();
-        let split = split_cells(
-            &mesh.tets,
-            &mesh.prisms,
-            &mesh.pyramids,
-            &mesh.faces,
-            &mesh.quads,
-            &mesh.face_ids,
-        );
-        let cell_count = mesh.tets.len() + mesh.prisms.len() + mesh.pyramids.len();
-        let (tet_volumes, cell_volumes, centres) = cell_volumes(&mesh.nodes, &split, cell_count);
+        let split = split_cells(&mesh.tets, &mesh.faces, &mesh.face_ids);
+        let corners_of = |tet: &[u32; 4]| tet.map(|node| mesh.nodes[node as usize]);
+        let volumes = split
+            .tets
+            .iter()
+            .map(|tet| tet_volume(corners_of(tet)).abs())
+            .collect();
+        let centres: Vec<Point> = split
+            .tets
+            .iter()
+            .map(|tet| centre(corners_of(tet)))
+            .collect();
         let corners: Vec<u32> = split
             .tets
             .iter()
@@ -263,7 +236,7 @@ impl Design {
         }
 
         let mut seeds: Vec<Point> = Vec::new();
-        let faces = Faces::new(&mesh.faces, &mesh.quads);
+        let faces = Faces::new(&mesh.faces, &[]);
         let forces = load_vector(
             &scaled,
             &[],
@@ -346,26 +319,13 @@ impl Design {
         }
         let mut mirrors = vec![None; mesh.nodes.len()];
         if let Some(plane) = &settings.plane {
-            seeds.extend(seeds.clone().into_iter().map(|seed| plane.mirror(seed)));
             let reach = split
                 .tets
                 .iter()
                 .flat_map(|tet| (0..4).flat_map(move |i| (i + 1..4).map(move |j| [tet[i], tet[j]])))
                 .map(|[a, b]| distance(mesh.nodes[a as usize], mesh.nodes[b as usize]))
                 .fold(0.0, f64::max);
-            let tet_centres: Vec<Point> = split
-                .tets
-                .iter()
-                .map(|tet| {
-                    std::array::from_fn(|axis| {
-                        tet.iter()
-                            .map(|&n| mesh.nodes[n as usize][axis])
-                            .sum::<f64>()
-                            / 4.0
-                    })
-                })
-                .collect();
-            let grid = Grid::new(&tet_centres, reach);
+            let grid = Grid::new(&centres, reach);
             for &node in &corners {
                 let image = plane.mirror(mesh.nodes[node as usize]);
                 mirrors[node as usize] = grid.near(image).find_map(|tet| {
@@ -416,8 +376,7 @@ impl Design {
             scaled,
             geometry,
             split,
-            tet_volumes,
-            cell_volumes,
+            volumes,
             centres,
             corners,
             is_corner,
@@ -439,7 +398,6 @@ impl Design {
             target: settings.volume_fraction,
             volume: 0.0,
             face_count,
-            compliance: Vec::new(),
             mesh,
         }
     }
@@ -504,30 +462,28 @@ impl Design {
     /// The solid volume of each cell for the physical field of `psi`.
     fn solid(&self, psi: &[f64]) -> Solid {
         let psi = &self.physical(psi)[..];
-        let mut volumes = vec![0.0; self.cell_volumes.len()];
-        for ((tet, &cell), &volume) in self
+        let volumes: Vec<f64> = self
             .split
             .tets
             .iter()
-            .zip(&self.split.cells)
-            .zip(&self.tet_volumes)
-        {
-            let inside = tet.iter().filter(|&&node| psi[node as usize] > 0.0).count();
-            volumes[cell as usize] += match inside {
-                0 => 0.0,
-                4 => volume,
-                _ => {
-                    let samples = SAMPLES.iter().filter(|weights| {
-                        tet.iter()
-                            .zip(*weights)
-                            .map(|(&node, weight)| weight * psi[node as usize])
-                            .sum::<f64>()
-                            > 0.0
-                    });
-                    volume * samples.count() as f64 / SAMPLES.len() as f64
+            .zip(&self.volumes)
+            .map(|(tet, &volume)| {
+                match tet.iter().filter(|&&node| psi[node as usize] > 0.0).count() {
+                    0 => 0.0,
+                    4 => volume,
+                    _ => {
+                        let samples = SAMPLES.iter().filter(|weights| {
+                            tet.iter()
+                                .zip(*weights)
+                                .map(|(&node, weight)| weight * psi[node as usize])
+                                .sum::<f64>()
+                                > 0.0
+                        });
+                        volume * samples.count() as f64 / SAMPLES.len() as f64
+                    }
                 }
-            };
-        }
+            })
+            .collect();
         Solid {
             total: volumes.iter().sum(),
             volumes,
@@ -543,24 +499,17 @@ impl Design {
         let factors: Vec<f64> = solid
             .volumes
             .iter()
-            .zip(&self.cell_volumes)
+            .zip(&self.volumes)
             .map(|(solid, volume)| (solid + VOID_STIFFNESS * (volume - solid)) / volume)
             .collect();
         let mesh = &self.mesh;
-        let matrix = assemble_scaled(
-            &self.scaled,
-            &mesh.tets,
-            &mesh.prisms,
-            &mesh.pyramids,
-            &self.d,
-            &factors,
-        );
+        let matrix = assemble_scaled(&self.scaled, &mesh.tets, &self.d, &factors);
         let solution = crate::par::block_on(contact::solve_mixed(
             &self.scaled,
             &mesh.tets,
-            &mesh.prisms,
-            &mesh.pyramids,
-            Faces::new(&mesh.faces, &mesh.quads),
+            &[],
+            &[],
+            Faces::new(&mesh.faces, &[]),
             &mesh.face_ids,
             &mesh.locks,
             Some(&self.geometry),
@@ -571,18 +520,11 @@ impl Design {
             false,
             initial,
         ))?;
-        let energies = cell_energies(
-            &self.scaled,
-            &mesh.tets,
-            &mesh.prisms,
-            &mesh.pyramids,
-            &self.d,
-            &solution.displacement,
-        );
+        let energies = cell_energies(&self.scaled, &mesh.tets, &self.d, &solution.displacement);
         Ok((solution.displacement, energies))
     }
 
-    /// The filtered value at each corner node of the cell values at `centres`, with the weight
+    /// The filtered value at each corner node of the tetrahedron values at `centres`, with the weight
     /// `volume (1 - distance / R)`.
     fn filter(&self, centres: &[Point], values: &[f64], volumes: &[f64]) -> Vec<f64> {
         let grid = Grid::new(centres, self.radius);
@@ -633,17 +575,9 @@ impl Design {
             None => sensitivity,
         };
         let mut weights = vec![0.0; self.mesh.nodes.len()];
-        for ((tet, &cell), &volume) in self
-            .split
-            .tets
-            .iter()
-            .zip(&self.split.cells)
-            .zip(&self.tet_volumes)
-        {
-            let share =
-                solid.volumes[cell as usize] * volume / self.cell_volumes[cell as usize] / 4.0;
+        for (tet, &solid) in self.split.tets.iter().zip(&solid.volumes) {
             for &node in tet {
-                weights[node as usize] += share;
+                weights[node as usize] += solid / 4.0;
             }
         }
         let total: f64 = weights.iter().sum();
@@ -741,6 +675,7 @@ impl Design {
         let mut solid = self.solid(&self.psi);
         self.volume = solid.total;
         let mut last: Option<Vec<f64>> = None;
+        let mut history = Vec::new();
         // `ψ`, the volume fraction and the compliance of the last iterations.
         let mut recent: VecDeque<(Vec<f64>, f64, f64)> = VecDeque::new();
         let limit = self.target + 0.005;
@@ -771,8 +706,7 @@ impl Design {
                 self.psi = psi.clone();
                 return Ok(*fraction);
             }
-            self.compliance.push(compliance);
-            let history = &self.compliance;
+            history.push(compliance);
             let settled = history.len() >= 10 && {
                 let [before, last] = [10, 5].map(|start| {
                     history[history.len() - start..][..5]
@@ -800,7 +734,7 @@ impl Design {
             let sensitivity: Vec<f64> = energies
                 .iter()
                 .zip(&solid.volumes)
-                .zip(&self.cell_volumes)
+                .zip(&self.volumes)
                 .map(|((&energy, &solid), &volume)| {
                     let stiffness = if solid > 1e-9 * volume {
                         1.0
@@ -810,8 +744,7 @@ impl Design {
                     stiffness * energy / volume
                 })
                 .collect();
-            let nodes =
-                self.symmetric(self.filter(&self.centres, &sensitivity, &self.cell_volumes));
+            let nodes = self.symmetric(self.filter(&self.centres, &sensitivity, &self.volumes));
             let target = (self.target * self.volume).max(SHRINK * solid.total);
             solid = self.update(nodes, &solid, target)?;
         }

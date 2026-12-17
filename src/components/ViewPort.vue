@@ -76,12 +76,12 @@ const leaders = computed(() => {
 const dialog = useTemplateRef('dialog')
 const legendBox = useTemplateRef('legends')
 const BADGE = -1
+/** In the open Optimize subsection, the part shows with its features and without the result, as in the Supports step. */
+const frozenView = computed(() => p.step === 4 && p.optimizeOpen)
 const picking = computed(
   () =>
     [
-      p.step === 2 ||
-        (p.step === 0 && p.simplifyOpen && !p.showSmallFaces) ||
-        (p.step === 4 && p.optimizeOpen),
+      p.step === 2 || (p.step === 0 && p.simplifyOpen && !p.showSmallFaces) || frozenView.value,
       p.step === 0 || !!p.pick?.sideB,
     ] as const,
 )
@@ -194,7 +194,7 @@ function kickLabels() {
 }
 const overlay = ref<ViewerOverlay | null>(null)
 const symmetryOutline = computed(() =>
-  overlay.value && viewer && p.step === 4 && p.optimizeOpen && p.symmetryPlane
+  overlay.value && viewer && frozenView.value && p.symmetryPlane
     ? viewer
         .project(p.symmetryPlane.corners)
         .map(({ x, y }) => `${x},${y}`)
@@ -207,7 +207,8 @@ const shown = computed(() => p.shownResult as Result | null)
 const sliced = computed(() => (result.value?.history?.surface ? result.value : shown.value))
 const meshAt = (step: number) =>
   step === 4 && result.value ? result.value.mesh : step === 3 ? p.volumeMesh : null
-const displayedMesh = computed(() => meshAt(p.step))
+const displayedMesh = computed(() => (frozenView.value ? null : meshAt(p.step)))
+const showEdges = computed(() => p.step !== 4 || p.showInitialShape || frozenView.value)
 const field = computed(() => p.field as ResultField)
 const linesAt = (step: number) =>
   step === 3 ? p.showMeshLines : step === 4 && p.showResultMeshLines
@@ -364,7 +365,12 @@ function nearestNode(value: Result, point: ArrayLike<number>) {
 
 const forcesShown = computed(
   () =>
-    p.step === 4 && p.showForces && modeMaximum.value === null && !!shown.value?.fields && !!p.part,
+    p.step === 4 &&
+    !frozenView.value &&
+    p.showForces &&
+    modeMaximum.value === null &&
+    !!shown.value?.fields &&
+    !!p.part,
 )
 /** The items, frame and mesh with picked points of the shown result: the solved settings when they changed. */
 const forceSetup = computed(() => {
@@ -467,7 +473,7 @@ function updateForces() {
 
 function showResults(v: Viewer, step: number) {
   const value = shown.value
-  if (step !== 4 || !value?.fields) {
+  if (step !== 4 || !value?.fields || (v === viewer && frozenView.value)) {
     const mesh = step === 3 && v === viewer ? p.volumeMesh : null
     v.setResult(null)
     v.setDeformation(0)
@@ -524,7 +530,7 @@ function updateSupportsAndLoads() {
 function updateHighlight() {
   if (p.step === 0 && p.showSmallFaces)
     return viewer?.setHighlight(p.smallFaces.map((id) => ({ type: 'face' as const, id })))
-  if (p.step === 4 && p.optimizeOpen)
+  if (frozenView.value)
     return viewer?.setHighlight([
       ...p.lockedFeatures.map((feature) => ({ ...feature, color: 'support' as const })),
       ...p.frozen,
@@ -599,7 +605,7 @@ onMounted(() => {
   viewer.setPoints(p.points)
   viewer.setVolumeMesh(displayedMesh.value)
   viewer.setShowMeshLines(meshLines.value)
-  viewer.setShowEdges(p.step !== 4 || p.showInitialShape)
+  viewer.setShowEdges(showEdges.value)
   viewer.setPicking(...picking.value)
   viewer.setSelection(p.selection)
   updateSupportsAndLoads()
@@ -684,6 +690,7 @@ watch(
   () =>
     [
       p.step,
+      frozenView.value,
       p.shownResult,
       p.weakPointCount,
       p.strengthXY,
@@ -708,10 +715,7 @@ watch(
 )
 watch(forces, updateForces)
 watch(meshLines, (show) => viewer?.setShowMeshLines(show))
-watch(
-  () => [p.step, p.showInitialShape] as const,
-  ([step, show]) => viewer?.setShowEdges(step !== 4 || show),
-)
+watch(showEdges, (show) => viewer?.setShowEdges(show))
 watch(
   () => p.step,
   () => p.select(null),
@@ -859,7 +863,7 @@ function drop(e: DragEvent) {
       :style="{ '--x': `${panel.x}px`, '--y': `${panel.y}px` }"
     />
     <p v-if="!p.part && !p.loading" class="empty">Drop an STL or FEA file here</p>
-    <div v-if="p.step === 4 && result" ref="legends" class="legends">
+    <div v-if="p.step === 4 && result && !frozenView" ref="legends" class="legends">
       <div v-for="legend in legends" :key="legend.label" class="legend">
         <b>{{ legend.label }}</b>
         <div class="ramp" :style="{ background: ramp }" />

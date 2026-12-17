@@ -1,4 +1,4 @@
-//! The surface `ψ = 0` of a node field on a mesh of tetrahedra, prisms and pyramids.
+//! The surface `ψ = 0` of a node field on a mesh of tetrahedra.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -6,43 +6,11 @@ use crate::geometry::{Face, Geometry, bodies, cross, dot, edge_triangles, sub};
 use crate::mesh::Point;
 use crate::stl::Mesh;
 
-/// The linear tetrahedra of a cell mesh.
+/// The corner tetrahedra of a mesh of quadratic tetrahedra.
 pub struct TetSplit {
     pub tets: Vec<[u32; 4]>,
-    /// The cell of each tetrahedron: tetrahedra, then prisms, then pyramids.
-    pub cells: Vec<u32>,
     /// The boundary triangles: tetrahedron, local index of the opposite corner, face id.
     pub boundary: Vec<(u32, u8, u32)>,
-}
-
-/// The two triangles of a quad. The diagonal starts at the node with the smallest index, thus two
-/// cells that share the quad have the same triangles on it.
-fn quad_triangles([a, b, c, d]: [u32; 4]) -> [[u32; 3]; 2] {
-    if a.min(c) < b.min(d) {
-        [[a, b, c], [a, c, d]]
-    } else {
-        [[a, b, d], [b, c, d]]
-    }
-}
-
-fn split_pyramid([a, b, c, d, apex]: [u32; 5]) -> [[u32; 4]; 2] {
-    quad_triangles([a, b, c, d]).map(|[p, q, r]| [p, q, r, apex])
-}
-
-/// Corners 0, 1, 2 and 3, 4, 5 are the two triangles, corner `i + 3` is above corner `i`.
-fn split_prism(corners: [u32; 6]) -> [[u32; 4]; 3] {
-    let first = (0..6)
-        .min_by_key(|&index| corners[index])
-        .expect("a prism has 6 corners");
-    let (layer, shift) = (first / 3, first % 3);
-    let a = |i: usize| corners[3 * layer + (shift + i) % 3];
-    let b = |i: usize| corners[3 * (1 - layer) + (shift + i) % 3];
-    let top = [a(0), b(0), b(1), b(2)];
-    if a(1).min(b(2)) < a(2).min(b(1)) {
-        [[a(0), a(1), a(2), b(2)], [a(0), a(1), b(2), b(1)], top]
-    } else {
-        [[a(0), a(1), a(2), b(1)], [a(0), b(1), a(2), b(2)], top]
-    }
 }
 
 /// The volume of a tetrahedron, positive or negative by its orientation.
@@ -55,45 +23,18 @@ fn sorted(mut face: [u32; 3]) -> [u32; 3] {
     face
 }
 
-/// Splits each cell into linear tetrahedra (tetrahedron: 1, prism: 3, pyramid: 2) and finds the
-/// boundary triangles with the face ids of the boundary faces (`faces`: TRI6, then `quads`: QUAD8).
-pub fn split_cells(
-    tets: &[[u32; 10]],
-    prisms: &[[u32; 15]],
-    pyramids: &[[u32; 13]],
-    faces: &[[u32; 6]],
-    quads: &[[u32; 8]],
-    face_ids: &[u32],
-) -> TetSplit {
-    let mut split = Vec::new();
-    let mut cells = Vec::new();
-    for (cell, tet) in tets.iter().enumerate() {
-        split.push([tet[0], tet[1], tet[2], tet[3]]);
-        cells.push(cell as u32);
-    }
-    for (index, prism) in prisms.iter().enumerate() {
-        let corners = std::array::from_fn(|corner| prism[corner]);
-        for tet in split_prism(corners) {
-            split.push(tet);
-            cells.push((tets.len() + index) as u32);
-        }
-    }
-    for (index, pyramid) in pyramids.iter().enumerate() {
-        let corners = std::array::from_fn(|corner| pyramid[corner]);
-        for tet in split_pyramid(corners) {
-            split.push(tet);
-            cells.push((tets.len() + prisms.len() + index) as u32);
-        }
-    }
-    let mut ids = HashMap::new();
-    for (face, &id) in faces.iter().zip(face_ids) {
-        ids.insert(sorted([face[0], face[1], face[2]]), id);
-    }
-    for (quad, &id) in quads.iter().zip(&face_ids[faces.len()..]) {
-        for triangle in quad_triangles([quad[0], quad[1], quad[2], quad[3]]) {
-            ids.insert(sorted(triangle), id);
-        }
-    }
+/// The corner tetrahedra of `tets` and the boundary triangles with the face ids of the boundary
+/// faces `faces`.
+pub fn split_cells(tets: &[[u32; 10]], faces: &[[u32; 6]], face_ids: &[u32]) -> TetSplit {
+    let split: Vec<[u32; 4]> = tets
+        .iter()
+        .map(|tet| [tet[0], tet[1], tet[2], tet[3]])
+        .collect();
+    let ids: HashMap<[u32; 3], u32> = faces
+        .iter()
+        .zip(face_ids)
+        .map(|(face, &id)| (sorted([face[0], face[1], face[2]]), id))
+        .collect();
     let mut count: HashMap<[u32; 3], (u32, u32, u8)> = HashMap::new();
     for (index, tet) in split.iter().enumerate() {
         for opposite in 0..4 {
@@ -112,7 +53,6 @@ pub fn split_cells(
     boundary.sort_unstable();
     TetSplit {
         tets: split,
-        cells,
         boundary,
     }
 }
@@ -329,8 +269,8 @@ pub fn clean(surface: Surface, min_volume: f64, keep: impl Fn([u32; 2]) -> bool)
 /// Taubin smoothing (λ = 0.5, μ = -0.53) of the new surfaces (`labels` is `new_face`). A vertex
 /// with only new triangles moves with all its neighbours if none of them is on another face. A
 /// vertex where a new surface meets one other face moves along that border line with its 2
-/// neighbours on the line, and `project` puts it back on the face. The other vertices do not move. A vertex of a triangle that turns by 90° or
-/// more goes back to its start position.
+/// neighbours on the line, and `project` puts it back on the face. The other vertices do not move.
+/// A vertex of a triangle that turns by 90° or more goes back to its start position.
 pub fn smooth(
     mesh: &mut Mesh,
     labels: &[u32],
@@ -462,98 +402,4 @@ pub fn labelled_geometry(
     geometry.triangle_face = labels;
     geometry.faces = faces;
     geometry
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The triangles of each cell on each of its faces, as sorted corner triples.
-    fn cell_faces(split: &TetSplit, cell: u32) -> BTreeSet<[u32; 3]> {
-        let mut faces = BTreeSet::new();
-        for (tet, _) in split
-            .tets
-            .iter()
-            .zip(&split.cells)
-            .filter(|(_, c)| **c == cell)
-        {
-            for opposite in 0..4 {
-                faces.insert(sorted(std::array::from_fn(|k| tet[(opposite + 1 + k) % 4])));
-            }
-        }
-        faces
-    }
-
-    #[test]
-    fn prisms_and_pyramids_split_with_matching_triangles_on_shared_quads() {
-        // Prism 0..5 and pyramid on its quad 1, 2, 5, 4 with apex 6; prism 7..12 shares the
-        // quad 0, 1, 4, 3. All index orders of the shared quads are tried.
-        for order in 0..24_u32 {
-            let mut ids: Vec<u32> = (0..13).collect();
-            let quad = [1usize, 2, 5, 4];
-            let mut rest: Vec<u32> = quad.iter().map(|&k| ids[k]).collect();
-            let mut perm = order;
-            for (slot, &k) in quad.iter().enumerate() {
-                let pick = (perm % (4 - slot as u32)) as usize;
-                perm /= 4 - slot as u32;
-                ids[k] = rest.remove(pick);
-            }
-            let prism: [u32; 15] = std::array::from_fn(|k| if k < 6 { ids[k] } else { 100 });
-            let pyramid: [u32; 13] = std::array::from_fn(|k| match k {
-                0 => ids[1],
-                1 => ids[2],
-                2 => ids[5],
-                3 => ids[4],
-                4 => ids[6],
-                _ => 100,
-            });
-            let other: [u32; 15] = std::array::from_fn(|k| match k {
-                0 => ids[1],
-                1 => ids[0],
-                2 => 7,
-                3 => ids[4],
-                4 => ids[3],
-                5 => 8,
-                _ => 100,
-            });
-            let split = split_cells(&[], &[prism, other], &[pyramid], &[], &[], &[]);
-            assert_eq!(split.tets.len(), 8);
-            let [first, second, third] = [0, 1, 2].map(|cell| cell_faces(&split, cell));
-            let shared = |quad: [u32; 4], a: &BTreeSet<[u32; 3]>, b: &BTreeSet<[u32; 3]>| {
-                let inside = |face: &[u32; 3]| face.iter().all(|node| quad.contains(node));
-                let a: BTreeSet<_> = a.iter().filter(|face| inside(face)).collect();
-                let b: BTreeSet<_> = b.iter().filter(|face| inside(face)).collect();
-                assert_eq!(a.len(), 2, "order {order}");
-                assert_eq!(a, b, "order {order}");
-            };
-            shared([ids[1], ids[2], ids[5], ids[4]], &first, &third);
-            shared([ids[0], ids[1], ids[4], ids[3]], &first, &second);
-        }
-    }
-
-    #[test]
-    fn a_prism_splits_into_three_tets_of_its_volume() {
-        let nodes: Vec<Point> = vec![
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 1.0],
-            [0.0, 1.0, 1.0],
-        ];
-        for rotation in 0..6 {
-            let corners: [u32; 6] = std::array::from_fn(|k| ((k + rotation) % 6) as u32);
-            let positions: Vec<Point> = (0..6)
-                .map(|k| nodes[corners.iter().position(|&c| c == k).unwrap()])
-                .collect();
-            let volume: f64 = split_prism([0, 1, 2, 3, 4, 5])
-                .iter()
-                .map(|tet| tet_volume(tet.map(|n| positions[n as usize])).abs())
-                .sum();
-            assert!(
-                (volume - 0.5).abs() < 1e-12,
-                "rotation {rotation}: {volume}"
-            );
-        }
-    }
 }

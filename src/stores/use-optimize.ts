@@ -47,20 +47,11 @@ export function useOptimize(
   const frozen = ref<Feature[]>([])
   const symmetry = ref<SymmetryAxis>('none')
   const optimizing = ref(false)
-  /** The solid volumes and the infill of the part before the last run, the target and the reached volume fraction. */
-  const report = ref<{
-    wallVolume: number
-    coreVolume: number
-    infill: number
-    target: number
-    reached: number
-  } | null>(null)
   let run = 0
 
-  watch(part, () => {
-    frozen.value = []
-    report.value = null
-  })
+  watch(part, () => (frozen.value = []))
+  /** The new geometry keeps the face ids only. */
+  const keepFrozenFaces = () => (frozen.value = frozen.value.filter((item) => item.type === 'face'))
 
   /** The features of the supports and the loads. The core always keeps their material. */
   const lockedFeatures = computed(() => {
@@ -115,9 +106,15 @@ export function useOptimize(
     }
   })
 
+  /** A support, a load or a contact on an edge, a vertex or a point. The optimized geometry keeps the face ids only. */
+  const featureTargets = computed(() =>
+    [...supports.value, ...loads.value].some((item) => item.target.type !== 'face'),
+  )
+
   const canOptimize = computed(
     () =>
       !!result.value &&
+      !featureTargets.value &&
       canSolve.value &&
       !settingsChanged.value &&
       !meshing.value &&
@@ -171,15 +168,15 @@ export function useOptimize(
       }
     }
     if (!part.value) return
-    report.value = {
+    part.value.mesh = markRaw(optimizedPart.mesh)
+    optimized.value = {
       wallVolume: before.wallVolume,
       coreVolume: before.coreVolume,
       infill: infill.value / 100,
       target,
       reached: optimizedPart.fraction,
     }
-    part.value.mesh = markRaw(optimizedPart.mesh)
-    optimized.value = true
+    keepFrozenFaces()
     clearResultAndStudy()
     clearVolumeMesh()
     await runSolve()
@@ -187,9 +184,9 @@ export function useOptimize(
 
   /** The volumes in cm³ and the masses in g before and after the last run, and the infill that gives the original part the same mass. */
   const optimizeResult = computed(() => {
-    const value = report.value
+    const value = optimized.value
     const after = result.value?.mesh
-    if (!value || !after || !optimized.value) return null
+    if (!value || !after) return null
     const cm3 = UNITS[unit.value] ** 3 / 1000
     const grams = active.density * 1e-3 * cm3
     const fill = infill.value / 100
@@ -221,7 +218,6 @@ export function useOptimize(
     })
     if (!confirmed || !optimized.value) return
     clearResultAndStudy()
-    report.value = null
     if (simplified) {
       frozen.value = []
       await restoreGeometry()
@@ -236,7 +232,8 @@ export function useOptimize(
         solve.error = `The original part cannot be restored: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`
       return
     }
-    optimized.value = false
+    optimized.value = null
+    keepFrozenFaces()
     clearVolumeMesh()
     step.value = 3
     await runSolve()
@@ -250,6 +247,7 @@ export function useOptimize(
     optimizing,
     lockedFeatures,
     symmetryPlane,
+    featureTargets,
     canOptimize,
     optimizeResult,
     toggleFrozen,

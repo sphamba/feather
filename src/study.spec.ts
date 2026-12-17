@@ -505,6 +505,19 @@ it('opens an old study with a simplified geometry', async () => {
   expect([...opened.part!.mesh.faceIds]).toEqual([...edited.faceIds])
 }, 300_000)
 
+it('opens an optimized part with the values of its mass text', async () => {
+  const store = await solved('beam.stl', beamStl(BOX, BOX_TRIANGLES), { infill: 30 })
+  const optimization = { wallVolume: 2, coreVolume: 5, infill: 0.3, target: 0.7, reached: 0.71 }
+  const bytes = edit((await store.exportStudy())!, (study) => {
+    study.part.optimized = optimization
+  })
+  expect(await validate(bytes)).toEqual(VALID)
+  const opened = await open(bytes)
+  expect(opened.error).toBe('')
+  expect(opened.optimized).toEqual(optimization)
+  expect(opened.optimizeResult).toMatchObject({ target: 0.7, reached: 0.71 })
+}, 300_000)
+
 it('saves and opens the bracket with buckling and vibration modes', async () => {
   const store = await solved('bracket.stl', new Uint8Array(readFileSync('assets/bracket.stl')), {
     bucklingEnabled: true,

@@ -1,7 +1,4 @@
 use super::*;
-use crate::fem::assembly::cell_energies;
-use crate::fem::elastic::{core_modulus, part_d};
-use crate::fem::is_raw;
 use crate::geometry::edge_triangles;
 
 /// A box with 12 outward triangles.
@@ -112,7 +109,7 @@ fn mesh_error(part: &mut Part, wall: f64, infill: f64, line: f64) -> Option<Stri
     result.err().map(|error| error.to_string())
 }
 
-/// `fᵀu` of the last solve.
+/// `fᵀu = uᵀKu` of the last solve.
 fn compliance(part: &Part) -> f64 {
     let (fe, state) = (part.fe.as_ref().unwrap(), part.last_solve.as_ref().unwrap());
     let nodes: Vec<mesh::Point> = fe
@@ -120,27 +117,18 @@ fn compliance(part: &Part) -> f64 {
         .iter()
         .map(|p| p.map(|value| state.scale * value))
         .collect();
-    let d = part_d(state.material[0], state.material[1], state.layered);
-    let core = core_modulus(1.0, state.infill, state.material[3]);
-    cell_energies(
+    let matrix = crate::fem::assembly::assemble_mixed(
         &nodes,
         &fe.tets,
         &fe.prisms,
         &fe.pyramids,
-        &d,
-        &state.displacement,
-    )
-    .iter()
-    .enumerate()
-    .map(|(cell, energy)| {
-        2.0 * energy
-            * if is_raw(&fe.raw_cells, cell) {
-                1.0
-            } else {
-                core
-            }
-    })
-    .sum()
+        &fe.raw_cells,
+        state.infill,
+        state.material,
+        state.layered,
+    );
+    let u = &state.displacement;
+    matrix.mat_vec(u).iter().zip(u).map(|(a, b)| a * b).sum()
 }
 
 fn mass(part: &Part, infill: f64) -> f64 {
@@ -502,7 +490,7 @@ fn run_study(
     let walls_mass = mass(&part, study.infill);
     let walls_nodes = part.fe.as_ref().unwrap().nodes.len();
     let walls = compliance(&part);
-    let infill = same_mass_infill(original[0], original[1], walls_mass);
+    let infill = (walls_mass - original[0]) / original[1];
     part.restore_original();
     mesh_and_solve(
         &mut part,
@@ -560,12 +548,6 @@ fn solid(study: Study) -> Study {
         infill: 1.0,
         ..study
     }
-}
-
-#[test]
-fn the_same_mass_infill_gives_the_mass() {
-    let infill = same_mass_infill(3.0, 10.0, 4.5);
-    assert!((3.0 + infill * 10.0 - 4.5).abs() < 1e-12);
 }
 
 #[test]

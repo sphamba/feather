@@ -11,6 +11,7 @@ import { gather, stepCount, type LoadHistory } from './stores/history'
 import type {
   Load,
   MaterialValues,
+  Optimization,
   Result,
   StressResult,
   StudyEntry,
@@ -59,8 +60,8 @@ export interface StudyJson {
     name: string
     unit: Unit
     simplify: { enabled: boolean; t: number }
-    /** The geometry in part.vtp is the result of a shape optimization of part.stl. */
-    optimized?: boolean
+    /** Set if the geometry in part.vtp is the result of a shape optimization of part.stl. */
+    optimized?: Optimization
   }
   orientation: { rotation: Rotation; printRotation: Rotation; printFace: number | null }
   material: { preset: string; values: MaterialValues; layered?: boolean }

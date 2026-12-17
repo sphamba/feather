@@ -22,7 +22,7 @@ export * from './material'
 export * from './safety'
 export * from './supports'
 export type { Feature, SymmetryAxis } from './use-optimize'
-export type { Unit } from './use-part'
+export type { Optimization, Unit } from './use-part'
 export type { SliceAxis, SliceColor, StudyEntry } from './use-results'
 
 export const STEPS = ['Part', 'Material & print', 'Supports & loads', 'Solve', 'Results']
@@ -196,6 +196,7 @@ export const useProjectStore = defineStore('project', () => {
     optimizing,
     lockedFeatures,
     symmetryPlane,
+    featureTargets,
     canOptimize,
     optimizeResult,
     toggleFrozen,
@@ -300,7 +301,7 @@ export const useProjectStore = defineStore('project', () => {
     meshing.value
       ? `Generating mesh, ${Math.round(meshProgress.value * 100)} %`
       : solve.running
-        ? `Solving, ${Math.round(solve.progress * 100)} %`
+        ? `${optimizing.value ? 'Optimizing' : 'Solving'}, ${Math.round(solve.progress * 100)} %`
         : '',
     result.value
       ? resultOutdated.value
@@ -517,6 +518,7 @@ export const useProjectStore = defineStore('project', () => {
     optimizing,
     lockedFeatures,
     symmetryPlane,
+    featureTargets,
     canOptimize,
     optimizeResult,
     toggleFrozen,

@@ -125,9 +125,21 @@ All the fields are required, but `app`.
 | `unit`             | string  | `mm`, `cm`, `m`, `inch` | `mm`    | The length unit of `part.stl`               |
 | `simplify.enabled` | boolean |                         | `false` | `true` if FEAther deleted faces of the part |
 | `simplify.t`       | number  | 0 to 1                  | 0.1     | The slider level for small faces            |
-| `optimized`        | boolean |                         | `false` | `true` if FEAther optimized the shape       |
+| `optimized`        | object  |                         |         | Only if FEAther optimized the shape (3.3.1) |
 
-All the fields are required, except `optimized`. `part.vtp` holds the part after the face deletions and the shape optimization. A reader does not have to delete the faces or optimize the shape again. The supports and the loads of an optimized part keep the face, edge and vertex ids of the part before the optimization.
+All the fields are required, except `optimized`. `part.vtp` holds the part after the face deletions and the shape optimization. A reader does not have to delete the faces or optimize the shape again. The faces of an optimized part keep the face ids of the part before the optimization, and the new surface has the next face id. A face that the optimization removed has no triangles. The edge and vertex ids are new, thus the supports and the loads of an optimized part are on faces only.
+
+#### 3.3.1 part.optimized
+
+The values before the shape optimization, for the mass text of the Optimize subsection.
+
+| Field        | Type   | Allowed values | Content                                                         |
+| ------------ | ------ | -------------- | --------------------------------------------------------------- |
+| `wallVolume` | number | 0 or more      | The wall volume of the mesh of the solved part, in part unit³   |
+| `coreVolume` | number | 0 or more      | The infill volume of the mesh of the solved part, in part unit³ |
+| `infill`     | number | 0 to 1         | The infill fraction of the solved part                          |
+| `target`     | number | 0 to 1         | The volume to keep                                              |
+| `reached`    | number | 0 to 1         | The volume fraction that the optimization reached               |
 
 ### 3.4 orientation
 

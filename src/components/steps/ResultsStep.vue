@@ -656,7 +656,7 @@ async function applyOption(option: PrintOption) {
       <div class="row">
         <span class="help"
           >Symmetry plane<InfoTip
-            text="The plane through the centre of the part box, normal to this axis. The optimized shape is symmetric about this plane."
+            text="The plane through the centre of the part box, normal to this axis. The optimized shape is symmetric about this plane, but the material that stays at the supports, the loads and the frozen features is not mirrored."
         /></span>
         <SegmentedControl v-model="p.symmetry" :options="symmetryOptions" label="Symmetry plane" />
       </div>
@@ -665,9 +665,11 @@ async function applyOption(option: PrintOption) {
       </button>
       <p class="help">
         {{
-          p.settingsChanged
-            ? 'The settings changed. Restore the solved settings, or run the simulation again.'
-            : 'Removes the material that carries little load. Then makes a new mesh with your walls and infill, and runs the simulation again.'
+          p.featureTargets
+            ? 'The optimized shape keeps only the faces of the part. Put the supports, the loads and the contacts on faces to optimize the shape.'
+            : p.settingsChanged
+              ? 'The settings changed. Restore the solved settings, or run the simulation again.'
+              : 'Removes the material that carries little load. Then makes a new mesh with your walls and infill, and runs the simulation again.'
         }}
       </p>
       <template v-if="p.optimizeResult">

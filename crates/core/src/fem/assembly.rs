@@ -298,87 +298,37 @@ pub fn assemble_mixed(
     matrix
 }
 
-/// The stiffness matrix of the cells with the material `d` times `factors[cell]` (tetrahedra, then
-/// prisms, then pyramids).
-pub fn assemble_scaled(
-    nodes: &[Point],
-    tets: &[[u32; 10]],
-    prisms: &[[u32; 15]],
-    pyramids: &[[u32; 13]],
-    d: &D,
-    factors: &[f64],
-) -> BsrMatrix {
-    fn scaled<const N: usize>(mut stiffness: [[f64; N]; N], factor: f64) -> [[f64; N]; N] {
+/// The stiffness matrix of the tetrahedra with the material `d` times `factors[tet]`.
+pub fn assemble_scaled(nodes: &[Point], tets: &[[u32; 10]], d: &D, factors: &[f64]) -> BsrMatrix {
+    let mut matrix = BsrMatrix::pattern(nodes.len(), tets);
+    add_computed_elements(&mut matrix, tets, |index| {
+        let mut stiffness = tet10_stiffness(&tets[index].map(|node| nodes[node as usize]), d);
         stiffness
             .iter_mut()
             .flatten()
-            .for_each(|value| *value *= factor);
+            .for_each(|value| *value *= factors[index]);
         stiffness
-    }
-    let mut matrix = BsrMatrix::mixed_pattern(nodes.len(), tets, prisms, pyramids);
-    add_computed_elements(&mut matrix, tets, |index| {
-        let positions = tets[index].map(|node| nodes[node as usize]);
-        scaled(tet10_stiffness(&positions, d), factors[index])
-    });
-    add_computed_elements(&mut matrix, prisms, |index| {
-        let positions = prisms[index].map(|node| nodes[node as usize]);
-        scaled(
-            penta15_stiffness(&positions, d),
-            factors[tets.len() + index],
-        )
-    });
-    add_computed_elements(&mut matrix, pyramids, |index| {
-        let positions = pyramids[index].map(|node| nodes[node as usize]);
-        scaled(
-            pyra13_stiffness(&positions, d),
-            factors[tets.len() + prisms.len() + index],
-        )
     });
     matrix
 }
 
-/// The strain energy `½ uᵀ K u` of each cell with the material `d` (tetrahedra, then prisms, then
-/// pyramids).
-pub fn cell_energies(
-    nodes: &[Point],
-    tets: &[[u32; 10]],
-    prisms: &[[u32; 15]],
-    pyramids: &[[u32; 13]],
-    d: &D,
-    u: &[f64],
-) -> Vec<f64> {
-    fn energy<const N: usize>(stiffness: &[[f64; N]; N], cell: &[u32], u: &[f64]) -> f64 {
-        let values: Vec<f64> = cell
-            .iter()
-            .flat_map(|&node| &u[3 * node as usize..3 * node as usize + 3])
-            .copied()
-            .collect();
-        0.5 * stiffness
-            .iter()
-            .zip(&values)
-            .map(|(row, a)| a * row.iter().zip(&values).map(|(k, b)| k * b).sum::<f64>())
-            .sum::<f64>()
-    }
-    let mut energies = vec![0.0; tets.len() + prisms.len() + pyramids.len()];
+/// The strain energy `½ uᵀ K u` of each tetrahedron with the material `d`.
+pub fn cell_energies(nodes: &[Point], tets: &[[u32; 10]], d: &D, u: &[f64]) -> Vec<f64> {
+    let mut energies = vec![0.0; tets.len()];
     crate::par::for_chunks_mut(&mut energies, 64, |start, chunk| {
-        for (offset, value) in chunk.iter_mut().enumerate() {
-            let cell = start + offset;
-            *value = if let Some(tet) = tets.get(cell) {
-                energy(&tet10_stiffness(&tet.map(|n| nodes[n as usize]), d), tet, u)
-            } else if let Some(prism) = prisms.get(cell - tets.len()) {
-                energy(
-                    &penta15_stiffness(&prism.map(|n| nodes[n as usize]), d),
-                    prism,
-                    u,
-                )
-            } else {
-                let pyramid = &pyramids[cell - tets.len() - prisms.len()];
-                energy(
-                    &pyra13_stiffness(&pyramid.map(|n| nodes[n as usize]), d),
-                    pyramid,
-                    u,
-                )
-            };
+        for (value, tet) in chunk.iter_mut().zip(&tets[start..]) {
+            let stiffness = tet10_stiffness(&tet.map(|n| nodes[n as usize]), d);
+            let values: Vec<f64> = tet
+                .iter()
+                .flat_map(|&node| &u[3 * node as usize..3 * node as usize + 3])
+                .copied()
+                .collect();
+            *value = 0.5
+                * stiffness
+                    .iter()
+                    .zip(&values)
+                    .map(|(row, a)| a * row.iter().zip(&values).map(|(k, b)| k * b).sum::<f64>())
+                    .sum::<f64>();
         }
     });
     energies

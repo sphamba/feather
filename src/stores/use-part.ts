@@ -6,6 +6,14 @@ import { UNITS } from '@/viewer/symbols'
 import type { useSupports } from './use-supports'
 
 export type Unit = keyof typeof UNITS
+/** The solid volumes (part unit³) and the infill (0 to 1) of the part before the shape optimization, the target and the reached volume fractions. */
+export interface Optimization {
+  wallVolume: number
+  coreVolume: number
+  infill: number
+  target: number
+  reached: number
+}
 
 export function usePart() {
   const part = ref<{
@@ -17,8 +25,8 @@ export function usePart() {
   } | null>(null)
   const error = ref('')
   const geometryEdited = ref(false)
-  /** The geometry is the result of a shape optimization. */
-  const optimized = ref(false)
+  /** Set if the geometry is the result of a shape optimization. */
+  const optimized = ref<Optimization | null>(null)
   const smallFacesT = ref(0.1)
   const showSmallFaces = ref(false)
   const simplifyOpen = ref(false)
@@ -141,7 +149,7 @@ export function useGeometry(
   async function restoreGeometry() {
     if (await editGeometry(restorePartGeometry)) {
       geometryEdited.value = false
-      optimized.value = false
+      optimized.value = null
     }
   }
 

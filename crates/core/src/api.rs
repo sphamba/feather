@@ -1874,10 +1874,7 @@ impl Part {
                 nodes: fe.nodes.clone(),
                 locks: fe.locks.clone(),
                 tets: fe.tets.clone(),
-                prisms: fe.prisms.clone(),
-                pyramids: fe.pyramids.clone(),
                 faces: fe.faces.clone(),
-                quads: fe.quads.clone(),
                 face_ids: fe.face_ids.clone(),
             },
             scale,
@@ -1897,8 +1894,10 @@ impl Part {
         );
         let fraction = design.run(progress)?;
         let geometry = design.geometry()?;
+        let mut coarse_faces = std::mem::take(&mut self.coarse_faces);
         self.replace_geometry(geometry);
-        self.coarse_faces = vec![self.geometry.faces.len() as u32 - 1];
+        coarse_faces.push(self.geometry.faces.len() as u32 - 1);
+        self.coarse_faces = coarse_faces;
         Ok(fraction)
     }
 
@@ -1923,13 +1922,6 @@ impl Part {
             coarse_faces: Vec::new(),
         }
     }
-}
-
-/// The infill fraction that gives a part with the volumes `wall_volume` and `core_volume` the
-/// mass `mass`, in units of the wall density. The value can be out of 0 to 1.
-#[wasm_bindgen(js_name = sameMassInfill)]
-pub fn same_mass_infill(wall_volume: f64, core_volume: f64, mass: f64) -> f64 {
-    (mass - wall_volume) / core_volume
 }
 
 #[wasm_bindgen]
