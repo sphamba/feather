@@ -205,10 +205,19 @@ fn optimize(
 ) -> (f64, Vec<f64>) {
     let mut compliances = Vec::new();
     let fraction = part
-        .optimize_start_with(fraction, 0.0, None, frozen, plane, None, &mut |_, _, c| {
-            compliances.push(c);
-            false
-        })
+        .optimize_start_with(
+            fraction,
+            0.0,
+            None,
+            frozen,
+            plane,
+            None,
+            &mut |_, _, c| {
+                compliances.push(c);
+                false
+            },
+            None,
+        )
         .unwrap();
     (fraction, compliances)
 }
@@ -269,6 +278,46 @@ fn a_cantilever_at_half_volume_is_stiffer_than_a_uniform_density_change() {
 }
 
 #[test]
+fn a_preview_comes_every_5_iterations_as_a_closed_surface() {
+    let (mut part, ..) = cantilever([0.0, 0.0, -10.0]);
+    let (iteration, mut previews) = (std::cell::Cell::new(0), Vec::new());
+    part.optimize_start_with(
+        0.5,
+        0.0,
+        None,
+        [vec![], vec![], vec![]],
+        None,
+        None,
+        &mut |k, _, _| {
+            iteration.set(k);
+            false
+        },
+        Some(&mut |positions| previews.push((iteration.get() + 1, positions))),
+    )
+    .unwrap();
+    let iteration = iteration.get();
+    assert!(iteration >= 5, "{iteration} iterations");
+    assert_eq!(previews.len(), iteration / 5);
+    let (first, positions) = &previews[0];
+    assert_eq!(*first, 5);
+    assert!(!positions.is_empty() && positions.len() % 9 == 0);
+    let mut edges: BTreeMap<[[u32; 3]; 2], usize> = BTreeMap::new();
+    for triangle in positions.as_chunks::<9>().0 {
+        let corners: Vec<[u32; 3]> = triangle
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| p.map(f32::to_bits))
+            .collect();
+        for k in 0..3 {
+            let (a, b) = (corners[k], corners[(k + 1) % 3]);
+            *edges.entry([a.min(b), a.max(b)]).or_default() += 1;
+        }
+    }
+    assert!(edges.values().all(|&count| count % 2 == 0));
+}
+
+#[test]
 fn a_smaller_detail_size_gives_more_detail_and_reaches_the_target() {
     let [coarse, fine] = [4.0, 2.0].map(|size| {
         let (mut part, ..) = cantilever([0.0, 0.0, -10.0]);
@@ -281,6 +330,7 @@ fn a_smaller_detail_size_gives_more_detail_and_reaches_the_target() {
                 None,
                 Some(size),
                 &mut |_, _, _| false,
+                None,
             )
             .unwrap();
         assert!((fraction - 0.5).abs() < 0.02, "volume fraction {fraction}");
@@ -290,8 +340,16 @@ fn a_smaller_detail_size_gives_more_detail_and_reaches_the_target() {
     assert!(fine > coarse);
     let (mut part, ..) = cantilever([0.0, 0.0, -10.0]);
     let none = [vec![], vec![], vec![]];
-    let zero =
-        part.optimize_start_with(0.5, 0.0, None, none, None, Some(0.0), &mut |_, _, _| false);
+    let zero = part.optimize_start_with(
+        0.5,
+        0.0,
+        None,
+        none,
+        None,
+        Some(0.0),
+        &mut |_, _, _| false,
+        None,
+    );
     assert_eq!(zero.unwrap_err(), "The detail size must be more than 0.");
 }
 
@@ -345,6 +403,7 @@ fn a_symmetry_plane_gives_a_symmetric_shape() {
                 Some(&zero),
                 None,
                 &mut |_, _, _| false,
+                None,
             );
             assert!(error.is_err());
         }
@@ -381,6 +440,7 @@ fn a_part_with_walls_and_the_default_mesh_size_reaches_its_target() {
             None,
             None,
             &mut |_, _, _| false,
+            None,
         )
         .unwrap();
     assert!((fraction - 0.7).abs() < 0.01, "volume fraction {fraction}");
@@ -517,6 +577,7 @@ fn run_study(
                 (iterations, optimized) = (k, compliance);
                 false
             },
+            None,
         )
         .unwrap();
     eprintln!(
@@ -775,6 +836,7 @@ fn a_block_with_the_loads_of_the_simple_bracket_gets_a_shape() {
                     (iterations, last) = (k, c);
                     false
                 },
+                None,
             )
             .unwrap();
         let time = crate::par::now() - clock;

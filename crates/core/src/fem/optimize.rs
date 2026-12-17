@@ -29,6 +29,8 @@ const SMOOTHING_STEPS: usize = 50;
 const BISECTION_STEPS: usize = 30;
 /// Relative residual of the phase 1 solves.
 const SOLVE_TOLERANCE: f64 = 1e-3;
+/// The iteration step of the previews.
+const PREVIEW_STEP: usize = 5;
 
 /// Barycentric centres of the 8 equal parts of a tetrahedron: the 4 corner tetrahedra, then the 4
 /// tetrahedra of the inner octahedron around its diagonal from the midpoint of edge 02 to the
@@ -74,10 +76,11 @@ impl Plane {
     }
 }
 
-/// The solid volume in each tetrahedron and the sum.
+/// The solid volume in each tetrahedron and the sum, and the physical field that gives them.
 struct Solid {
     volumes: Vec<f64>,
     total: f64,
+    field: Vec<f64>,
 }
 
 /// Points in cubes of side `size`.
@@ -540,7 +543,8 @@ impl Design {
 
     /// The solid volume of each cell for the physical field of `psi`.
     fn solid(&self, psi: &[f64]) -> Solid {
-        let psi = &self.physical(psi)[..];
+        let field = self.physical(psi);
+        let psi = &field[..];
         let volumes: Vec<f64> = self
             .split
             .tets
@@ -566,6 +570,7 @@ impl Design {
         Solid {
             total: volumes.iter().sum(),
             volumes,
+            field,
         }
     }
 
@@ -743,13 +748,15 @@ impl Design {
     }
 
     /// Runs the optimization on the design mesh. `progress` gets the iteration, the volume
-    /// fraction and the compliance, and returns true to stop. Returns the volume fraction. If the
-    /// compliance jumps, the design of the iteration before is the result. If the volume stays
-    /// above the target for `STALL` iterations, the design with the smallest compliance of these
-    /// iterations is the result.
+    /// fraction and the compliance, and returns true to stop. Every `PREVIEW_STEP` iterations before
+    /// `progress`, `preview` gets the raw surface of the current design: 9 coordinates in part units
+    /// per triangle. Returns the volume fraction. If the compliance jumps, the design of the
+    /// iteration before is the result. If the volume stays above the target for `STALL`
+    /// iterations, the design with the smallest compliance of these iterations is the result.
     pub fn run(
         &mut self,
         progress: &mut dyn FnMut(usize, f64, f64) -> bool,
+        mut preview: Option<&mut dyn FnMut(Vec<f32>)>,
     ) -> Result<f64, String> {
         if self.corners.iter().all(|&node| self.frozen[node as usize]) {
             return Err(
@@ -770,6 +777,19 @@ impl Design {
             let compliance: f64 = self.load.iter().zip(&u).map(|(f, u)| f * u).sum();
             last = Some(u);
             let fraction = solid.total / self.volume;
+            if let Some(preview) = preview.as_mut()
+                && iteration.is_multiple_of(PREVIEW_STEP)
+            {
+                let surface = extract(&self.mesh.nodes, &self.split, &solid.field, 0).mesh;
+                preview(
+                    surface
+                        .triangles
+                        .iter()
+                        .flatten()
+                        .flat_map(|&v| surface.vertices[v as usize].map(|value| value as f32))
+                        .collect(),
+                );
+            }
             if progress(iteration, fraction, compliance) {
                 return Err("The optimization was stopped.".into());
             }

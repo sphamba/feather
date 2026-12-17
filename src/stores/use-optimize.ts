@@ -1,4 +1,4 @@
-import { computed, markRaw, ref, watch, type Ref } from 'vue'
+import { computed, markRaw, ref, shallowRef, watch, type Ref } from 'vue'
 import type { createCore } from '@/core'
 import { askConfirm } from '@/dialog'
 import { usageBounds, usageToPart, type Vector3 } from '@/orientation'
@@ -50,6 +50,8 @@ export function useOptimize(
   /** The element size of the design mesh in mm, `null` for the default. */
   const detailSize = ref<number | null>(null)
   const optimizing = ref(false)
+  /** The raw surface of the running optimization, 9 values per triangle in the part unit. */
+  const optimizePreview = shallowRef<Float32Array | null>(null)
   let run = 0
 
   watch(part, () => (frozen.value = []))
@@ -166,8 +168,9 @@ export function useOptimize(
           plane: symmetryPlane.value ? Float64Array.from(symmetryPlane.value.plane) : undefined,
           detailSize: detailSize.value === null ? undefined : detailSize.value / UNITS[unit.value],
         },
-        (iteration, volume) => {
+        (iteration, volume, preview) => {
           if (id !== run || !solve.running) return
+          if (preview) optimizePreview.value = preview
           solve.stage = `Optimize iteration ${iteration}, volume ${fmt(100 * volume)} %`
           solve.progress = Math.max(solve.progress, Math.min(1, (1 - volume) / (1 - target)))
         },
@@ -181,6 +184,7 @@ export function useOptimize(
         solve.running = false
         outdated.value = false
         optimizing.value = false
+        optimizePreview.value = null
       }
     }
     if (!part.value) return
@@ -265,6 +269,7 @@ export function useOptimize(
     detailSize,
     defaultDetailSize,
     optimizing,
+    optimizePreview,
     lockedFeatures,
     symmetryPlane,
     featureTargets,

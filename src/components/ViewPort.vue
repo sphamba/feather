@@ -207,7 +207,9 @@ const shown = computed(() => p.shownResult as Result | null)
 const sliced = computed(() => (result.value?.history?.surface ? result.value : shown.value))
 const meshAt = (step: number) =>
   step === 4 && result.value ? result.value.mesh : step === 3 ? p.volumeMesh : null
-const displayedMesh = computed(() => (frozenView.value ? null : meshAt(p.step)))
+const displayedMesh = computed(() =>
+  frozenView.value || p.optimizePreview ? null : meshAt(p.step),
+)
 const showEdges = computed(() => p.step !== 4 || p.showInitialShape || frozenView.value)
 const field = computed(() => p.field as ResultField)
 const linesAt = (step: number) =>
@@ -631,6 +633,14 @@ onBeforeUnmount(() => {
 watch(
   () => p.part?.mesh,
   (mesh) => mesh && viewer?.setMesh(mesh, p.simplifying),
+  { flush: 'sync' },
+)
+watch(
+  () => p.optimizePreview,
+  (positions) => {
+    if (positions) viewer?.setPreview(positions)
+    else if (p.part) viewer?.setMesh(p.part.mesh, true)
+  },
   { flush: 'sync' },
 )
 watch(

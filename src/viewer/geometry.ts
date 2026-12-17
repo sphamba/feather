@@ -153,6 +153,35 @@ export abstract class ViewerGeometry extends ViewerPicking {
     this.request()
   }
 
+  /** Shows the plain surface `positions`, 9 values per triangle, in place of the part. The camera does not move. */
+  setPreview(positions: Float32Array) {
+    const count = positions.length / 3
+    const normals = new Float32Array(positions.length)
+    for (let i = 0; i < positions.length; i += 9) {
+      const u = [0, 1, 2].map((axis) => positions[i + 3 + axis]! - positions[i + axis]!)
+      const v = [0, 1, 2].map((axis) => positions[i + 6 + axis]! - positions[i + axis]!)
+      const normal = [0, 1, 2].map(
+        (axis) => u[(axis + 1) % 3]! * v[(axis + 2) % 3]! - u[(axis + 2) % 3]! * v[(axis + 1) % 3]!,
+      )
+      for (let k = 0; k < 9; k++) normals[i + k] = normal[k % 3]!
+    }
+    this.setMesh(
+      {
+        positions,
+        normals,
+        indices: Uint32Array.from({ length: count }, (_, i) => i),
+        faceIds: new Uint32Array(count),
+        edgePositions: new Float32Array(),
+        edgeIds: new Uint32Array(),
+        triangleFace: new Uint32Array(count / 3).fill(0xffffffff),
+        vertexPositions: new Float32Array(),
+        faceCount: 0,
+        edgeCount: 0,
+      },
+      true,
+    )
+  }
+
   setPlate(size: number, sizeMm: number) {
     const gl = this.gl
     if (this.plate) {

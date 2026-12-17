@@ -120,7 +120,7 @@ const core = vi.hoisted(() => ({
     vi.fn<
       (
         input: OptimizeInput,
-        onProgress?: (iteration: number, volume: number) => void,
+        onProgress?: (iteration: number, volume: number, preview?: Float32Array) => void,
       ) => Promise<{ mesh: PartMesh; fraction: number }>
     >(),
   askConfirm: vi.fn<(options: ConfirmOptions) => Promise<boolean>>(),
@@ -3597,6 +3597,27 @@ it('optimizes the solved part with the options, solves it again, closes the subs
   expect(p.stepState(3)).toBe('not-done')
   expect(p.canSolve).toBe(true)
   expect(p.optimizeResult).toBeNull()
+})
+
+it('keeps the last preview of the optimization while it runs and clears it at the end', async () => {
+  const p = await readyForSolve()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  const preview = new Float32Array(9)
+  for (const outcome of ['done', 'failed'])
+    core.optimizePart.mockImplementationOnce(async (_, onProgress) => {
+      onProgress?.(5, 0.9, preview)
+      onProgress?.(6, 0.85)
+      expect(p.optimizePreview).toBe(preview)
+      if (outcome === 'failed') throw new Error('The optimization was stopped.')
+      return { mesh: { ...p.part!.mesh }, fraction: 0.7 }
+    })
+  await p.optimize()
+  expect(p.optimizePreview).toBeNull()
+  core.solvePart.mockResolvedValue(solution())
+  await p.optimize()
+  expect(p.optimizePreview).toBeNull()
+  expect(core.optimizePart).toHaveBeenCalledTimes(2)
 })
 
 it('keeps the part when the optimization stops or fails, and keeps the optimized part when the mesh fails', async () => {

@@ -137,7 +137,8 @@ export interface SolutionData {
 
 type MeshProgress = { stage: string; pass: number }
 type SolveProgress = { stage: string; iteration: number; residual: number; p: number }
-type OptimizeProgress = { step: number; volume: number }
+/** `preview`: the raw surface of the design, 9 values per triangle, every 5 iterations. */
+type OptimizeProgress = { step: number; volume: number; preview?: Float32Array }
 type Progress = MeshProgress | SolveProgress | OptimizeProgress
 
 type Response = {
@@ -371,10 +372,10 @@ export function createCore() {
   /** Replaces the geometry with the optimized shape. Returns the new part and the reached volume fraction. */
   async function optimizePart(
     input: OptimizeInput,
-    onProgress?: (iteration: number, volume: number) => void,
+    onProgress?: (iteration: number, volume: number, preview?: Float32Array) => void,
   ): Promise<{ mesh: PartMesh; fraction: number }> {
     const response = await request({ type: 'optimize', ...input }, [], (progress) => {
-      if ('volume' in progress) onProgress?.(progress.step, progress.volume)
+      if ('volume' in progress) onProgress?.(progress.step, progress.volume, progress.preview)
     })
     if (!response.mesh || response.fraction === undefined)
       throw new Error('The core did not return the optimized part.')

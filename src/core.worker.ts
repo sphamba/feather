@@ -183,6 +183,7 @@ async function handle(request: Request) {
     }
     if (request.type === 'optimize') {
       if (!currentPart) throw new Error('Import a part before you optimize it.')
+      let preview: Float32Array | undefined
       const fraction = currentPart.optimizeStart(
         request.volumeFraction,
         request.wallThickness,
@@ -193,12 +194,14 @@ async function handle(request: Request) {
         request.plane,
         (iteration: number, volume: number) => {
           self.postMessage(
-            { id: request.id, progress: { step: iteration, volume } },
-            { transfer: [] },
+            { id: request.id, progress: { step: iteration, volume, preview } },
+            { transfer: preview ? [preview.buffer] : [] },
           )
+          preview = undefined
           return false
         },
         request.detailSize,
+        (positions: Float32Array) => (preview = positions),
       )
       return { fraction, mesh: toMesh(currentPart, false) }
     }

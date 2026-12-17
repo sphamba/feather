@@ -80,6 +80,11 @@ extern "C" {
 
     pub type OptimizeProgress;
 
+    pub type OptimizePreview;
+
+    #[wasm_bindgen(method, structural, js_name = call)]
+    fn show(this: &OptimizePreview, this_arg: &JsValue, positions: Vec<f32>);
+
     #[wasm_bindgen(method, structural, js_name = call)]
     fn report(
         this: &OptimizeProgress,
@@ -1796,6 +1801,7 @@ impl Part {
         plane: Option<&[f64]>,
         detail_size: Option<f64>,
         progress: &mut dyn FnMut(usize, f64, f64) -> bool,
+        preview: Option<&mut dyn FnMut(Vec<f32>)>,
     ) -> Result<f64, String> {
         if !(volume_fraction > 0.0 && volume_fraction < 1.0) {
             return Err("The volume to keep must be more than 0 and less than 1.".into());
@@ -1901,7 +1907,7 @@ impl Part {
             },
             self.geometry.faces.len(),
         );
-        let fraction = design.run(progress)?;
+        let fraction = design.run(progress, preview)?;
         let geometry = design.geometry()?;
         let mut coarse_faces = std::mem::take(&mut self.coarse_faces);
         self.replace_geometry(geometry);
@@ -2736,7 +2742,9 @@ impl Part {
     /// the contacts too. `plane`: `[x, y, z, nx, ny, nz]`, a point and a normal of a symmetry
     /// plane in part units. `callback(iteration, volumeFraction, compliance)` returns true to
     /// stop. `detailSize`: the element size of the solid design mesh in part units, which sets the
-    /// level of detail; absent gives the default size. Returns the volume fraction.
+    /// level of detail; absent gives the default size. `preview(positions)` gets the raw surface of
+    /// the design every 5 iterations, 9 coordinates in part units per triangle. Returns the volume
+    /// fraction.
     #[wasm_bindgen(js_name = optimizeStart)]
     #[allow(clippy::too_many_arguments)]
     pub fn optimize_start(
@@ -2750,6 +2758,7 @@ impl Part {
         plane: Option<Vec<f64>>,
         callback: Option<OptimizeProgress>,
         detail_size: Option<f64>,
+        preview: Option<OptimizePreview>,
     ) -> Result<f64, JsError> {
         let mut progress = |iteration: usize, fraction: f64, compliance: f64| {
             callback.as_ref().is_some_and(|callback| {
@@ -2757,6 +2766,11 @@ impl Part {
                     .report(&JsValue::UNDEFINED, iteration as u32, fraction, compliance)
                     .is_truthy()
             })
+        };
+        let mut show = |positions| {
+            if let Some(preview) = &preview {
+                preview.show(&JsValue::UNDEFINED, positions);
+            }
         };
         self.optimize_start_with(
             volume_fraction,
@@ -2766,6 +2780,9 @@ impl Part {
             plane.as_deref(),
             detail_size,
             &mut progress,
+            preview
+                .is_some()
+                .then_some(&mut show as &mut dyn FnMut(Vec<f32>)),
         )
         .map_err(|error| JsError::new(&error))
     }
