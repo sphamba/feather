@@ -15,7 +15,7 @@ import { useStudies } from './use-studies'
 import { useSupports } from './use-supports'
 
 export { usageToPart } from '@/orientation'
-export { loadArrows, loadResultant, supportGlyphs, UNITS } from '@/viewer/symbols'
+export { LAYER_HEIGHT, loadArrows, loadResultant, supportGlyphs, UNITS } from '@/viewer/symbols'
 export * from './advice'
 export * from './format'
 export * from './material'

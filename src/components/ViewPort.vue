@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from
 import { partToUsage, usageBounds, type Vector3 } from '@/orientation'
 import {
   fmt,
+  LAYER_HEIGHT,
   UNITS,
   useProjectStore,
   valueText,
@@ -569,7 +570,7 @@ function updateModeShape() {
 }
 
 function showLayers(v: Viewer | undefined, step: number) {
-  v?.setLayers(step, p.printDirection, p.lineWidth / UNITS[p.unit])
+  v?.setLayers(step, p.printDirection, LAYER_HEIGHT / UNITS[p.unit])
 }
 
 function updateLayers() {

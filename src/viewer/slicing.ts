@@ -116,6 +116,7 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
     this.sliceBox = box
   }
 
+  /** `pitch`: the layer height that the view shows, in part units. */
   setLayers(step: number, direction: Vector3, pitch: number) {
     this.layerStep = step
     this.layerDirection = [...direction]

@@ -4,6 +4,8 @@ import type { Load, Support, SupportTarget, Unit } from '@/stores/project'
 import { localizedLoadRegion, rayHit, regionSamples, surfaceNormal } from './load-region'
 
 export const UNITS = { mm: 1, cm: 10, m: 1000, inch: 25.4 }
+/** The layer height in mm of the layer lines that the view shows. */
+export const LAYER_HEIGHT = 0.2
 
 export function loadResultant(
   load: Load,

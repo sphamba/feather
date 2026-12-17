@@ -16,7 +16,7 @@ import ResultsStep from './ResultsStep.vue'
 const viewer = vi.hoisted(() => ({
   setPlate: vi.fn<(size: number, sizeMm: number) => void>(),
   setMesh: vi.fn<(mesh: PartMesh, preserveCamera?: boolean) => void>(),
-  setLayers: vi.fn<(step: number, direction: Vector3, lineWidth: number) => void>(),
+  setLayers: vi.fn<(step: number, direction: Vector3, pitch: number) => void>(),
 }))
 
 vi.mock('@/viewer/viewer', () => ({

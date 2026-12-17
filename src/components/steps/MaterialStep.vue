@@ -11,6 +11,7 @@ import {
   FILAMENTS,
   fmt,
   plural,
+  LAYER_HEIGHT,
   UNITS,
   useProjectStore,
   type MaterialKey,
@@ -190,7 +191,7 @@ function show(rotation: Rotation, preserveCamera = true) {
 }
 
 function updateLayers() {
-  viewer?.setLayers(1, p.printDirection, p.lineWidth / UNITS[p.unit])
+  viewer?.setLayers(1, p.printDirection, LAYER_HEIGHT / UNITS[p.unit])
 }
 
 function updatePlate() {
