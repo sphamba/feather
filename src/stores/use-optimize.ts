@@ -43,6 +43,11 @@ export function useOptimize(
   { restoreGeometry }: ReturnType<typeof useGeometry>,
 ) {
   const optimizeOpen = ref(false)
+  /** The Results step always opens with the Optimize subsection closed. */
+  watch(step, () => {
+    optimizeOpen.value = false
+    closeFold('optimize')
+  })
   /** The volume to keep, in percent of the solved part. */
   const optimizeVolume = ref(70)
   const frozen = ref<Feature[]>([])
@@ -200,9 +205,6 @@ export function useOptimize(
     clearResultAndStudy()
     clearVolumeMesh()
     await runSolve()
-    if (!result.value) return
-    optimizeOpen.value = false
-    closeFold('optimize')
   }
 
   /** The volumes in cm³ and the masses in g before and after the last run, and the infill that gives the original part the same mass. */
