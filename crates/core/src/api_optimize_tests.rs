@@ -169,6 +169,45 @@ fn topology(geometry: &Geometry) -> (usize, i64) {
     (shells, components - euler / 2)
 }
 
+/// The mean and the 90th percentile of the angle in degrees between adjacent triangles of the
+/// last face of `geometry`, the new surface of an optimization.
+fn roughness(geometry: &Geometry) -> [f64; 2] {
+    let mesh = &geometry.mesh;
+    let new = geometry.faces.len() as u32 - 1;
+    let normal = |t: u32| {
+        let [a, b, c] = mesh.triangles[t as usize].map(|v| mesh.vertices[v as usize]);
+        crate::geometry::unit(crate::geometry::cross(
+            crate::geometry::sub(b, a),
+            crate::geometry::sub(c, a),
+        ))
+    };
+    let mut angles: Vec<f64> = edge_triangles(&mesh.triangles)
+        .values()
+        .filter_map(|t| match t[..] {
+            [a, b]
+                if geometry.triangle_face[a as usize] == new
+                    && geometry.triangle_face[b as usize] == new =>
+            {
+                Some(
+                    crate::geometry::dot(normal(a), normal(b))
+                        .clamp(-1.0, 1.0)
+                        .acos()
+                        .to_degrees(),
+                )
+            }
+            _ => None,
+        })
+        .collect();
+    angles.sort_by(f64::total_cmp);
+    if angles.is_empty() {
+        return [0.0; 2];
+    }
+    [
+        angles.iter().sum::<f64>() / angles.len() as f64,
+        angles[angles.len() * 9 / 10],
+    ]
+}
+
 /// Returns the volume fraction and the compliance of each iteration.
 fn optimize(
     part: &mut Part,
@@ -417,6 +456,7 @@ fn run_study(
     mesh_and_solve(&mut part, &study).unwrap();
     let fe = part.fe.as_ref().unwrap();
     let original = [fe.wall_volume, fe.core_volume];
+    let original_nodes = fe.nodes.len();
     let (original_mass, start) = (mass(&part, study.infill), compliance(&part));
     let clock = crate::par::now();
     let (mut iterations, mut optimized) = (0, 0.0);
@@ -434,8 +474,9 @@ fn run_study(
         )
         .unwrap();
     eprintln!(
-        "optimization: {iterations} iterations, volume {volume:.3}, compliance {optimized:.4e}, topology {:?}, {:?}",
+        "optimization: {iterations} iterations, volume {volume:.3}, compliance {optimized:.4e}, topology {:?}, roughness {:.1?}, {:?}",
         topology(&part.geometry),
+        roughness(&part.geometry),
         crate::par::now() - clock
     );
     if let Some(plane) = plane {
@@ -459,6 +500,7 @@ fn run_study(
     }
     mesh_and_solve(&mut part, &study).inspect_err(|error| eprintln!("walls mesh: {error}"))?;
     let walls_mass = mass(&part, study.infill);
+    let walls_nodes = part.fe.as_ref().unwrap().nodes.len();
     let walls = compliance(&part);
     let infill = same_mass_infill(original[0], original[1], walls_mass);
     part.restore_original();
@@ -471,7 +513,7 @@ fn run_study(
     )
     .unwrap();
     eprintln!(
-        "| {fraction} | {:.3} | {start:.4e} | {walls:.4e} | {:.3} at {:.3} infill: {:.4e} |",
+        "| {fraction} | {:.3} | {start:.4e} | {walls:.4e} | {:.3} at {:.3} infill: {:.4e} | nodes {original_nodes} -> {walls_nodes} |",
         walls_mass / original_mass,
         mass(&part, infill.max(0.05)) / original_mass,
         infill,
@@ -535,7 +577,7 @@ fn the_simple_bracket_study_runs_to_the_end() {
         study,
         0.7,
         None,
-        Some("/tmp/claude-1000/fem/o1c-simple-bracket.stl"),
+        Some("/tmp/claude-1000/fem/o1d-simple-bracket.stl"),
     )
     .unwrap();
 }
@@ -549,7 +591,7 @@ fn the_bracket_runs_to_the_end() {
         study,
         0.7,
         None,
-        Some("/tmp/claude-1000/fem/o1c-bracket.stl"),
+        Some("/tmp/claude-1000/fem/o1d-bracket.stl"),
     )
     .unwrap();
 }
@@ -572,7 +614,9 @@ fn the_optimized_parts_mesh_with_walls() {
             simple_bracket()
         };
         study.wall = wall.unwrap_or(study.wall);
-        if let Err(error) = run_study(part, study, fraction, None, None) {
+        let out = (name == "simple bracket" && fraction == 0.5)
+            .then_some("/tmp/claude-1000/fem/o1d-simple-bracket-05.stl");
+        if let Err(error) = run_study(part, study, fraction, None, out) {
             failed.push((name, fraction, error));
         }
     }
@@ -602,4 +646,94 @@ fn the_brackets_are_symmetric_with_a_plane() {
         plane[3 + axis] = 1.0;
         run_study(part, study, 0.7, Some(plane), None).unwrap();
     }
+}
+
+/// The mean outward unit normal of the face `id`.
+fn normal(geometry: &Geometry, id: u32) -> [f64; 3] {
+    let mesh = &geometry.mesh;
+    crate::geometry::unit(
+        geometry.faces[id as usize]
+            .triangles
+            .iter()
+            .fold([0.0; 3], |sum, &t| {
+                let [a, b, c] = mesh.triangles[t as usize].map(|v| mesh.vertices[v as usize]);
+                let n =
+                    crate::geometry::cross(crate::geometry::sub(b, a), crate::geometry::sub(c, a));
+                std::array::from_fn(|k| sum[k] + n[k])
+            }),
+    )
+}
+
+/// A solid block with the bounding box of the simple bracket and its supports and loads. The fixed
+/// face and the loaded face of the simple bracket cover the full -x and +z sides of the box.
+#[test]
+#[ignore = "end-to-end runs of some minutes"]
+fn a_block_with_the_loads_of_the_simple_bracket_gets_a_shape() {
+    let (mut bracket, study) = simple_bracket();
+    let solid_study = solid(study.clone());
+    let mesh = &bracket.geometry.mesh;
+    let size: [f64; 3] = std::array::from_fn(|k| {
+        let values = mesh.vertices.iter().map(|p| p[k]);
+        values.clone().fold(f64::MIN, f64::max) - values.fold(f64::MAX, f64::min)
+    });
+    let ids = [study.fixed, study.loaded];
+    eprintln!(
+        "bracket size {size:?}, normals {:?}, areas {:?}",
+        ids.map(|id| normal(&bracket.geometry, id)),
+        ids.map(|id| area(&bracket.geometry, id))
+    );
+    bracket.mesh_size = study.size;
+    mesh_and_solve(&mut bracket, &solid_study).unwrap();
+    let (bracket_volume, bracket_compliance) = (mass(&bracket, 1.0), compliance(&bracket));
+    let normals = ids.map(|id| normal(&bracket.geometry, id));
+    let mut block_volume = 0.0;
+    for fraction in [0.5, 0.3, 0.0] {
+        let mut part = block(size);
+        let block_study = Study {
+            fixed: face(&part, normals[0]),
+            loaded: face(&part, normals[1]),
+            ..solid_study.clone()
+        };
+        part.mesh_size = study.size;
+        mesh_and_solve(&mut part, &block_study).unwrap();
+        let start = compliance(&part);
+        block_volume = mass(&part, 1.0);
+        let fraction = if fraction > 0.0 {
+            fraction
+        } else {
+            bracket_volume / block_volume
+        };
+        let clock = crate::par::now();
+        let (mut iterations, mut last) = (0, 0.0);
+        let reached = part
+            .optimize_start_with(
+                fraction,
+                study.wall,
+                Some(study.line),
+                [vec![], vec![], vec![]],
+                None,
+                &mut |k, _, c| {
+                    (iterations, last) = (k, c);
+                    false
+                },
+            )
+            .unwrap();
+        let time = crate::par::now() - clock;
+        let topology = topology(&part.geometry);
+        std::fs::write(
+            format!("/tmp/claude-1000/fem/o1d-block-{fraction:.2}.stl"),
+            part.stl(),
+        )
+        .unwrap();
+        mesh_and_solve(&mut part, &block_study).unwrap();
+        eprintln!(
+            "| {fraction:.3} | {iterations}, {time:?} | {reached:.3} | {:.3} | {start:.4e} -> {last:.4e}, solid mesh {:.4e} | {topology:?} |",
+            mass(&part, 1.0) / block_volume,
+            compliance(&part)
+        );
+    }
+    eprintln!(
+        "simple bracket: volume {:.3} of the block, compliance {bracket_compliance:.4e}",
+        bracket_volume / block_volume
+    );
 }

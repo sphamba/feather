@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::fem::assembly::{assemble_scaled, cell_energies};
 use crate::fem::loads::{Load, load_vector};
-use crate::fem::supports::Supports;
+use crate::fem::supports::{Supports, projectors, resolve};
 use crate::fem::{Faces, contact};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::level_set::{
@@ -16,8 +16,8 @@ use crate::stl::Mesh;
 
 const VOID_STIFFNESS: f64 = 1e-6;
 const SHRINK: f64 = 0.97;
-/// The relative change of the mean compliance of the last 5 iterations from the 5 before, at the
-/// end.
+/// The relative change of the smallest compliance of the last 5 iterations from the 5 before, at
+/// the end.
 const SETTLED: f64 = 5e-3;
 const MAX_ITERATIONS: usize = 60;
 /// A compliance above this factor times the compliance of the iteration before shows a lost load
@@ -173,7 +173,11 @@ pub struct Design {
     /// node, if there is a mirror plane and the mirror point is in the design mesh.
     mirrors: Vec<Option<([u32; 4], [f64; 4])>>,
     psi: Vec<f64>,
+    /// The nodes nearer than the skin thickness to a seed: `ψ = 1` stays.
     frozen: Vec<bool>,
+    /// The smallest physical field at each node: the skin thickness minus the distance to the
+    /// nearest seed.
+    kept: Vec<f64>,
     filtered: Option<Vec<f64>>,
     load: Vec<f64>,
     supports: Supports,
@@ -193,14 +197,15 @@ pub struct Design {
 pub struct Settings {
     pub volume_fraction: f64,
     pub radius: f64,
+    /// The thickness of the material that stays at the seeds.
+    pub skin: f64,
     /// Face ids, edge ids and vertex ids of the features that keep the material near them.
     pub frozen: [Vec<u32>; 3],
     pub plane: Option<Plane>,
 }
 
 impl Design {
-    /// `projectors`: the node projectors of the last solve. `d`: the stiffness of the solid
-    /// material.
+    /// `d`: the stiffness of the solid material.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         mesh: CellMesh,
@@ -208,7 +213,6 @@ impl Design {
         geometry: Geometry,
         supports: Supports,
         loads: &[Load],
-        projectors: &[[[f64; 3]; 3]],
         load: Vec<f64>,
         d: [[f64; 6]; 6],
         settings: Settings,
@@ -271,6 +275,22 @@ impl Design {
             0.0,
             [0.0; 3],
             loads,
+        );
+        let (resolved, tri6, quad8, resolved_ids) = resolve(
+            &scaled,
+            faces,
+            &mesh.face_ids,
+            &mesh.locks,
+            Some(&geometry),
+            &supports,
+        );
+        let projectors = projectors(
+            &scaled,
+            Faces::new(&tri6, &quad8),
+            &resolved_ids,
+            &mesh.locks,
+            Some(&geometry),
+            &resolved,
         );
         let identity = crate::solver::pcg::IDENTITY_BLOCK;
         let [frozen_faces, frozen_edges, frozen_vertices] = settings.frozen;
@@ -380,14 +400,17 @@ impl Design {
                     .collect()
             })
             .collect();
-        let grid = Grid::new(&seeds, radius);
-        let mut frozen = vec![false; mesh.nodes.len()];
+        let skin = settings.skin;
+        let grid = Grid::new(&seeds, skin);
+        let mut kept = vec![f64::NEG_INFINITY; mesh.nodes.len()];
         for &node in &corners {
             let p = mesh.nodes[node as usize];
-            frozen[node as usize] = grid
+            kept[node as usize] = grid
                 .near(p)
-                .any(|seed| distance(seeds[seed as usize], p) < radius);
+                .map(|seed| skin - distance(seeds[seed as usize], p))
+                .fold(f64::NEG_INFINITY, f64::max);
         }
+        let frozen = kept.iter().map(|&value| value > 0.0).collect();
         Self {
             psi: vec![1.0; mesh.nodes.len()],
             scaled,
@@ -403,6 +426,7 @@ impl Design {
             neighbours,
             mirrors,
             frozen,
+            kept,
             filtered: None,
             load,
             supports: Supports {
@@ -451,7 +475,8 @@ impl Design {
     /// and gaps narrower than `2r` go away. The value is the signed distance to the surface near
     /// it. Then material nearer than `r` to the original boundary is removed by `r - depth`, so
     /// that a new surface meets the original boundary at about 135° and not at a thin wedge. The
-    /// frozen nodes stay in the part.
+    /// skin stays: the field is at least the skin thickness minus the distance to the nearest
+    /// seed.
     fn physical(&self, psi: &[f64]) -> Vec<f64> {
         let r = self.opening;
         let bound = 3.0 * r;
@@ -469,15 +494,9 @@ impl Design {
         let eroded = shift(self.signed_distance(&smoothed, bound), -r);
         let opened = shift(self.signed_distance(&eroded, bound), r);
         let mut closed = shift(self.signed_distance(&shift(opened, r), bound), -r);
-        for ((value, &frozen), &depth) in closed
-            .iter_mut()
-            .zip(&self.frozen)
-            .zip(&self.boundary_depth)
+        for ((value, &kept), &depth) in closed.iter_mut().zip(&self.kept).zip(&self.boundary_depth)
         {
-            *value -= (r - depth).max(0.0);
-            if frozen {
-                *value = value.max(r);
-            }
+            *value = (*value - (r - depth).max(0.0)).max(kept);
         }
         closed
     }
@@ -724,6 +743,8 @@ impl Design {
         let mut last: Option<Vec<f64>> = None;
         // `ψ`, the volume fraction and the compliance of the last iterations.
         let mut recent: VecDeque<(Vec<f64>, f64, f64)> = VecDeque::new();
+        let limit = self.target + 0.005;
+        let reached = |fraction: f64| fraction <= limit;
         for iteration in 1..=MAX_ITERATIONS {
             let (u, energies) = self.solve(&solid, last.as_deref())?;
             let compliance: f64 = self.load.iter().zip(&u).map(|(f, u)| f * u).sum();
@@ -742,10 +763,7 @@ impl Design {
             if recent.len() > STALL + 1 {
                 recent.pop_front();
             }
-            if recent.len() > STALL
-                && fraction > self.target + 0.005
-                && recent[0].1 - fraction < 1e-3
-            {
+            if recent.len() > STALL && !reached(fraction) && recent[0].1 - fraction < 1e-3 {
                 let (psi, fraction, _) = recent
                     .iter()
                     .min_by(|a, b| a.2.total_cmp(&b.2))
@@ -756,11 +774,27 @@ impl Design {
             self.compliance.push(compliance);
             let history = &self.compliance;
             let settled = history.len() >= 10 && {
-                let [before, last] =
-                    [10, 5].map(|start| history[history.len() - start..][..5].iter().sum::<f64>());
+                let [before, last] = [10, 5].map(|start| {
+                    history[history.len() - start..][..5]
+                        .iter()
+                        .copied()
+                        .fold(f64::INFINITY, f64::min)
+                });
                 (last - before).abs() < SETTLED * last.abs()
             };
-            if (fraction <= self.target + 0.005 && settled) || iteration == MAX_ITERATIONS {
+            if (reached(fraction) && settled) || iteration == MAX_ITERATIONS {
+                let least = recent
+                    .iter()
+                    .filter(|(_, fraction, _)| reached(*fraction))
+                    .fold(f64::INFINITY, |least, entry| least.min(entry.2));
+                if let Some((psi, fraction, _)) = recent
+                    .iter()
+                    .rev()
+                    .find(|(_, fraction, c)| reached(*fraction) && *c <= (1.0 + SETTLED) * least)
+                {
+                    self.psi = psi.clone();
+                    return Ok(*fraction);
+                }
                 return Ok(fraction);
             }
             let sensitivity: Vec<f64> = energies

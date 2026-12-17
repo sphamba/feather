@@ -1823,6 +1823,27 @@ impl Part {
         let (Some(fe), Some(state)) = (self.fe.as_ref(), self.last_solve.as_ref()) else {
             return Err("Solve before optimizing the shape.".into());
         };
+        let size = if self.mesh_size > 0.0 {
+            self.mesh_size
+        } else {
+            mesh::default_size(&self.geometry.mesh.vertices)
+        };
+        // The cells of the wall layers are thin and make the solves slow, thus the design mesh is
+        // a solid mesh.
+        let solid;
+        let fe = if fe.prisms.is_empty() && fe.pyramids.is_empty() {
+            fe
+        } else {
+            let params = mesh::Params {
+                h_global: size,
+                coarse_faces: self.coarse_faces.clone(),
+                ..mesh::Params::default()
+            };
+            let linear = mesh::mesh(&self.geometry, &params, None, &mut |_, _| {})
+                .map_err(|error| error.to_string())?;
+            solid = quadratic_mesh(&linear, &self.geometry, &Bvh::new(&self.geometry.mesh), 1.0);
+            &solid
+        };
         let scale = state.scale;
         let geometry = self
             .scaled_geometry(scale)
@@ -1848,11 +1869,6 @@ impl Part {
             state.gravity,
             &state.loads,
         );
-        let size = if self.mesh_size > 0.0 {
-            self.mesh_size
-        } else {
-            mesh::default_size(&self.geometry.mesh.vertices)
-        };
         let mut design = Design::new(
             CellMesh {
                 nodes: fe.nodes.clone(),
@@ -1868,12 +1884,12 @@ impl Part {
             geometry,
             state.supports.clone(),
             &state.loads,
-            &state.projectors,
             load,
             crate::fem::elastic::part_d(state.material[0], state.material[1], state.layered),
             Settings {
                 volume_fraction,
                 radius: (2.0 * wall_thickness + line_width).max(1.5 * size),
+                skin: wall_thickness + 0.5 * size,
                 frozen,
                 plane,
             },
