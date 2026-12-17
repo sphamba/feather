@@ -1828,14 +1828,19 @@ impl Part {
         } else {
             mesh::default_size(&self.geometry.mesh.vertices)
         };
+        let min_radius = 2.0 * wall_thickness + line_width;
         // The cells of the wall layers are thin and make the solves slow, thus the design mesh is
         // a solid mesh.
         let solid;
         let fe = if fe.prisms.is_empty() && fe.pyramids.is_empty() {
             fe
         } else {
+            // The design mesh resolves members of about the smallest size that the walls permit,
+            // with at most about 1000 cubes of its size in the part volume, so that a large part
+            // stays fast to solve.
+            let coarsest = (fe.wall_volume + fe.core_volume).cbrt() / 10.0;
             let params = mesh::Params {
-                h_global: size,
+                h_global: size.min((2.0 * min_radius).max(coarsest)),
                 coarse_faces: self.coarse_faces.clone(),
                 ..mesh::Params::default()
             };
@@ -1885,8 +1890,8 @@ impl Part {
             crate::fem::elastic::part_d(state.material[0], state.material[1], state.layered),
             Settings {
                 volume_fraction,
-                radius: (2.0 * wall_thickness + line_width).max(1.5 * size),
-                skin: wall_thickness + 0.5 * size,
+                min_radius,
+                wall: wall_thickness,
                 frozen,
                 plane,
             },

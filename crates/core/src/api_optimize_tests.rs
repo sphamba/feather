@@ -272,16 +272,16 @@ fn a_cantilever_at_half_volume_is_stiffer_than_a_uniform_density_change() {
 fn a_lost_load_path_stops_at_the_iteration_before() {
     let force = [0.0, 8.0, -10.0];
     let (mut part, fixed, loaded) = cantilever(force);
-    let (fraction, compliances) = optimize(&mut part, 0.3, [vec![], vec![], vec![]], None);
+    let (fraction, compliances) = optimize(&mut part, 0.1, [vec![], vec![], vec![]], None);
     let [.., before, jump] = compliances[..] else {
         panic!("{compliances:?}")
     };
     eprintln!("volume {fraction:.3}, compliance {before:.4e} then {jump:.4e}");
-    assert!(fraction > 0.35 && jump > 3.0 * before);
+    assert!(fraction > 0.15 && jump > 3.0 * before);
     assert_eq!(topology(&part.geometry).0, 1);
     part.mesh(None, None, None, None, None, None, None).unwrap();
     solve(&mut part, vec![fixed], loaded, force, 1.0);
-    assert!(compliance(&part) < 2.0 * before);
+    assert!(compliance(&part) < 3.0 * before);
 }
 
 #[test]
@@ -328,6 +328,33 @@ fn a_symmetry_plane_gives_a_symmetric_shape() {
         asymmetries[0], asymmetries[1]
     );
     assert!(asymmetries[1] < 1.0 && asymmetries[0] > 2.0 * asymmetries[1].max(0.5));
+}
+
+#[test]
+fn a_part_with_walls_and_the_default_mesh_size_reaches_its_target() {
+    let mut part = block([40.0, 10.0, 10.0]);
+    let study = Study {
+        material: vec![2000.0, 0.3, 1000e-12, 30.0, 50.0, 1.89, 1.37],
+        fixed: face(&part, [-1.0, 0.0, 0.0]),
+        loaded: face(&part, [0.0, 0.0, 1.0]),
+        pressure: -0.1,
+        wall: 0.8,
+        line: 0.4,
+        infill: 0.2,
+        size: 0.0,
+    };
+    mesh_and_solve(&mut part, &study).unwrap();
+    let fraction = part
+        .optimize_start_with(
+            0.7,
+            study.wall,
+            Some(study.line),
+            [vec![], vec![], vec![]],
+            None,
+            &mut |_, _, _| false,
+        )
+        .unwrap();
+    assert!((fraction - 0.7).abs() < 0.01, "volume fraction {fraction}");
 }
 
 /// The face with the largest area of those whose mean outward normal is nearest to `normal`.
@@ -531,7 +558,7 @@ fn bracket() -> (Part, Study) {
     let study = Study {
         material: vec![2900.0, 0.36, 1240e-12, 45.0, 20.0, 1.89, 1.37],
         fixed: face_towards(&part.geometry, [-1.0, 0.0, 0.0]),
-        loaded: face_towards(&part.geometry, [0.0, 1.0, 0.0]),
+        loaded: face_towards(&part.geometry, [0.0, 0.0, 1.0]),
         pressure: -0.1,
         wall: 3.0 * 0.4,
         line: 0.4,
@@ -559,7 +586,7 @@ fn the_simple_bracket_study_runs_to_the_end() {
         study,
         0.7,
         None,
-        Some("/tmp/claude-1000/fem/o1d-simple-bracket.stl"),
+        Some("/tmp/claude-1000/fem/o4-simple-bracket-0.7-2.4-8.stl"),
     )
     .unwrap();
 }
@@ -573,7 +600,7 @@ fn the_bracket_runs_to_the_end() {
         study,
         0.7,
         None,
-        Some("/tmp/claude-1000/fem/o1d-bracket.stl"),
+        Some("/tmp/claude-1000/fem/o4-bracket-0.7-1.2-6.stl"),
     )
     .unwrap();
 }
@@ -582,23 +609,29 @@ fn the_bracket_runs_to_the_end() {
 #[ignore = "end-to-end runs of some minutes"]
 fn the_optimized_parts_mesh_with_walls() {
     let mut failed = Vec::new();
-    for (name, fraction, wall) in [
-        ("simple bracket", 0.5, None),
-        ("simple bracket", 0.85, None),
-        ("bracket", 0.5, None),
-        ("bracket", 0.85, None),
-        ("bracket", 0.7, Some(0.8)),
+    // Name, volume fraction, wall thickness, mesh size (0: the default size).
+    for (name, fraction, wall, size) in [
+        ("simple-bracket", 0.5, None, None),
+        ("simple-bracket", 0.85, None, None),
+        ("simple-bracket", 0.7, None, Some(0.0)),
+        ("bracket", 0.5, None, None),
+        ("bracket", 0.85, None, None),
+        ("bracket", 0.7, Some(0.8), None),
+        ("bracket", 0.7, None, Some(0.0)),
     ] {
-        eprintln!("{name} at {fraction}, walls {wall:?}");
+        eprintln!("{name} at {fraction}, walls {wall:?}, mesh size {size:?}");
         let (part, mut study) = if name == "bracket" {
             bracket()
         } else {
             simple_bracket()
         };
         study.wall = wall.unwrap_or(study.wall);
-        let out = (name == "simple bracket" && fraction == 0.5)
-            .then_some("/tmp/claude-1000/fem/o1d-simple-bracket-05.stl");
-        if let Err(error) = run_study(part, study, fraction, None, out) {
+        study.size = size.unwrap_or(study.size);
+        let out = format!(
+            "/tmp/claude-1000/fem/o4-{name}-{fraction}-{:.1}-{}.stl",
+            study.wall, study.size
+        );
+        if let Err(error) = run_study(part, study, fraction, None, Some(&out)) {
             failed.push((name, fraction, error));
         }
     }

@@ -49,12 +49,6 @@ test('the example study optimizes the shape and gives an STL file', async ({ pag
   await expect(results.getByText(verdict)).toBeVisible()
 
   await page.getByRole('button', { name: /^Solve, step 4 of 5/ }).click()
-  const advanced = page.locator('details', { has: page.locator('#mesh-size') })
-  await advanced.getByText('Advanced', { exact: true }).click()
-  const useDefault = advanced.getByRole('checkbox', { name: 'Use default' })
-  if (await useDefault.isChecked()) await useDefault.uncheck()
-  await page.getByLabel('Mesh size (mm)').fill('8')
-  await page.getByLabel('Mesh size (mm)').press('Enter')
   await page.getByRole('button', { name: 'Run simulation' }).click()
   await expect(results.getByText('Minimum safety factor')).toBeVisible({ timeout: 240_000 })
 

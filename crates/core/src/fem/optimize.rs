@@ -46,6 +46,11 @@ const SAMPLES: [[f64; 4]; 8] = [
 ];
 /// The radius of the opening and the closing of the part, as a fraction of the filter radius.
 const OPENING: f64 = 0.5;
+/// The filter radius and the skin thickness above the walls, as factors of the local size.
+const RADIUS: f64 = 1.35;
+const SKIN: f64 = 0.5;
+/// The Jacobi steps that smooth the local size.
+const SIZE_SMOOTHING: usize = 10;
 
 /// A mesh of quadratic tetrahedra in part units: the nodes, the tetrahedra and the boundary faces.
 pub struct CellMesh {
@@ -93,14 +98,64 @@ impl Grid {
         Self { size, cubes }
     }
 
-    /// The indices of the points in the 27 cubes around `point`.
-    fn near(&self, point: Point) -> impl Iterator<Item = u32> + '_ {
+    /// The indices of the points in the cubes that can hold a point nearer than `reach` to
+    /// `point`.
+    fn near(&self, point: Point, reach: f64) -> impl Iterator<Item = u32> + '_ {
+        let k = (reach / self.size).ceil().max(1.0) as i64;
+        let side = 2 * k + 1;
         let [x, y, z] = point.map(|value| (value / self.size).floor() as i64);
-        (0..27).flat_map(move |k| {
-            let key = [x + k % 3 - 1, y + k / 3 % 3 - 1, z + k / 9 - 1];
+        (0..side.pow(3)).flat_map(move |n| {
+            let key = [
+                x + n % side - k,
+                y + n / side % side - k,
+                z + n / (side * side) - k,
+            ];
             self.cubes.get(&key).into_iter().flatten().copied()
         })
     }
+}
+
+/// The edges of the tetrahedra `tets`, each once.
+fn edges(tets: &[[u32; 4]]) -> BTreeSet<[u32; 2]> {
+    tets.iter()
+        .flat_map(|tet| {
+            (0..4).flat_map(move |i| {
+                (i + 1..4).map(move |j| [tet[i].min(tet[j]), tet[i].max(tet[j])])
+            })
+        })
+        .collect()
+}
+
+/// The local element size at each node of `tets`: the mean length of the edges at the node, then
+/// `SIZE_SMOOTHING` Jacobi steps (the mean of the node and its edge neighbours).
+fn local_sizes(nodes: &[Point], edges: &BTreeSet<[u32; 2]>) -> Vec<f64> {
+    let mut sum = vec![0.0; nodes.len()];
+    let mut count = vec![0.0; nodes.len()];
+    for &[a, b] in edges {
+        let length = distance(nodes[a as usize], nodes[b as usize]);
+        for node in [a, b] {
+            sum[node as usize] += length;
+            count[node as usize] += 1.0;
+        }
+    }
+    let mut sizes: Vec<f64> = sum
+        .iter()
+        .zip(&count)
+        .map(|(s, &c)| if c > 0.0 { s / c } else { 0.0 })
+        .collect();
+    for _ in 0..SIZE_SMOOTHING {
+        let mut next = sizes.clone();
+        for &[a, b] in edges {
+            next[a as usize] += sizes[b as usize];
+            next[b as usize] += sizes[a as usize];
+        }
+        sizes = next
+            .iter()
+            .zip(&count)
+            .map(|(s, c)| s / (c + 1.0))
+            .collect();
+    }
+    sizes
 }
 
 fn distance(a: Point, b: Point) -> f64 {
@@ -139,7 +194,7 @@ pub struct Design {
     /// The boundary triangles of the design mesh.
     boundary: Mesh,
     boundary_depth: Vec<f64>,
-    /// For each corner node, the corner nodes nearer than the filter radius with the weights of
+    /// For each corner node, the corner nodes nearer than its filter radius with the weights of
     /// the field smoothing.
     neighbours: Vec<Vec<(u32, f64)>>,
     /// The linear tetrahedron and the barycentric coordinates of the mirror point of each corner
@@ -155,9 +210,10 @@ pub struct Design {
     load: Vec<f64>,
     supports: Supports,
     d: [[f64; 6]; 6],
-    radius: f64,
-    /// The radius of the opening and the closing of the part.
-    opening: f64,
+    /// The filter radius at each node.
+    radius: Vec<f64>,
+    /// The radius of the opening and the closing of the part at each node.
+    opening: Vec<f64>,
     target: f64,
     /// The solid volume at the start.
     volume: f64,
@@ -167,9 +223,10 @@ pub struct Design {
 /// The settings of an optimization in part units.
 pub struct Settings {
     pub volume_fraction: f64,
-    pub radius: f64,
-    /// The thickness of the material that stays at the seeds.
-    pub skin: f64,
+    /// The smallest filter radius.
+    pub min_radius: f64,
+    /// The skin thickness at a local size of 0.
+    pub wall: f64,
     /// Face ids, edge ids and vertex ids of the features that keep the material near them.
     pub frozen: [Vec<u32>; 3],
     pub plane: Option<Plane>,
@@ -318,17 +375,16 @@ impl Design {
             );
         }
         let mut mirrors = vec![None; mesh.nodes.len()];
+        let edges = edges(&split.tets);
         if let Some(plane) = &settings.plane {
-            let reach = split
-                .tets
+            let reach = edges
                 .iter()
-                .flat_map(|tet| (0..4).flat_map(move |i| (i + 1..4).map(move |j| [tet[i], tet[j]])))
-                .map(|[a, b]| distance(mesh.nodes[a as usize], mesh.nodes[b as usize]))
+                .map(|&[a, b]| distance(mesh.nodes[a as usize], mesh.nodes[b as usize]))
                 .fold(0.0, f64::max);
             let grid = Grid::new(&centres, reach);
             for &node in &corners {
                 let image = plane.mirror(mesh.nodes[node as usize]);
-                mirrors[node as usize] = grid.near(image).find_map(|tet| {
+                mirrors[node as usize] = grid.near(image, reach).find_map(|tet| {
                     let tet = split.tets[tet as usize];
                     let weights = barycentric(tet.map(|n| mesh.nodes[n as usize]), image);
                     weights
@@ -338,14 +394,24 @@ impl Design {
                 });
             }
         }
-        let radius = settings.radius;
-        let points: Vec<Point> = corners.iter().map(|&n| mesh.nodes[n as usize]).collect();
-        let grid = Grid::new(&points, radius);
-        let neighbours = points
+        let sizes = local_sizes(&mesh.nodes, &edges);
+        let radius: Vec<f64> = sizes
             .iter()
-            .map(|&p| {
+            .map(|&h| settings.min_radius.max(RADIUS * h))
+            .collect();
+        let skin: Vec<f64> = sizes.iter().map(|&h| settings.wall + SKIN * h).collect();
+        let mean = |values: &[f64]| {
+            corners.iter().map(|&n| values[n as usize]).sum::<f64>() / corners.len() as f64
+        };
+        let points: Vec<Point> = corners.iter().map(|&n| mesh.nodes[n as usize]).collect();
+        let grid = Grid::new(&points, mean(&radius));
+        let neighbours = corners
+            .iter()
+            .zip(&points)
+            .map(|(&node, &p)| {
+                let radius = radius[node as usize];
                 let near: Vec<(u32, f64)> = grid
-                    .near(p)
+                    .near(p, radius)
                     .map(|k| {
                         (
                             corners[k as usize],
@@ -360,13 +426,12 @@ impl Design {
                     .collect()
             })
             .collect();
-        let skin = settings.skin;
-        let grid = Grid::new(&seeds, skin);
+        let grid = Grid::new(&seeds, mean(&skin));
         let mut kept = vec![f64::NEG_INFINITY; mesh.nodes.len()];
         for &node in &corners {
-            let p = mesh.nodes[node as usize];
+            let (p, skin) = (mesh.nodes[node as usize], skin[node as usize]);
             kept[node as usize] = grid
-                .near(p)
+                .near(p, skin)
                 .map(|seed| skin - distance(seeds[seed as usize], p))
                 .fold(f64::NEG_INFINITY, f64::max);
         }
@@ -393,8 +458,8 @@ impl Design {
                 ..supports
             },
             d,
+            opening: radius.iter().map(|r| OPENING * r).collect(),
             radius,
-            opening: OPENING * radius,
             target: settings.volume_fraction,
             volume: 0.0,
             face_count,
@@ -403,10 +468,14 @@ impl Design {
     }
 
     /// The signed distance of each corner node to the surface `field = 0`, positive where
-    /// `field > 0`, from `-bound` to `bound`.
-    fn signed_distance(&self, field: &[f64], bound: f64) -> Vec<f64> {
+    /// `field > 0`, from `-bound` to `bound` of the node.
+    fn signed_distance(&self, field: &[f64], bound: &[f64]) -> Vec<f64> {
         let cuts = cuts(&self.mesh.nodes, &self.split, field);
-        let mut distance: Vec<f64> = field.iter().map(|&value| bound.copysign(value)).collect();
+        let mut distance: Vec<f64> = field
+            .iter()
+            .zip(bound)
+            .map(|(&value, bound)| bound.copysign(value))
+            .collect();
         if cuts.triangles.is_empty() {
             return distance;
         }
@@ -415,6 +484,7 @@ impl Design {
             for (offset, value) in chunk.iter_mut().enumerate() {
                 let node = start + offset;
                 if self.is_corner[node] {
+                    let bound = bound[node];
                     let found = bvh
                         .closest_below(&cuts, self.mesh.nodes[node], bound * bound)
                         .0;
@@ -436,10 +506,15 @@ impl Design {
     /// skin stays: the field is at least the skin thickness minus the distance to the nearest
     /// seed.
     fn physical(&self, psi: &[f64]) -> Vec<f64> {
-        let r = self.opening;
-        let bound = 3.0 * r;
-        let shift = |field: Vec<f64>, by: f64| -> Vec<f64> {
-            field.into_iter().map(|value| value + by).collect()
+        let r = &self.opening;
+        let bound: Vec<f64> = r.iter().map(|r| 3.0 * r).collect();
+        let bound = &bound[..];
+        let shift = |field: Vec<f64>, sign: f64| -> Vec<f64> {
+            field
+                .into_iter()
+                .zip(r)
+                .map(|(value, r)| value + sign * r)
+                .collect()
         };
         let distance = self.signed_distance(psi, bound);
         let mut smoothed = distance.clone();
@@ -449,10 +524,14 @@ impl Design {
                 .map(|&(n, weight)| weight * distance[n as usize])
                 .sum();
         }
-        let eroded = shift(self.signed_distance(&smoothed, bound), -r);
-        let opened = shift(self.signed_distance(&eroded, bound), r);
-        let mut closed = shift(self.signed_distance(&shift(opened, r), bound), -r);
-        for ((value, &kept), &depth) in closed.iter_mut().zip(&self.kept).zip(&self.boundary_depth)
+        let eroded = shift(self.signed_distance(&smoothed, bound), -1.0);
+        let opened = shift(self.signed_distance(&eroded, bound), 1.0);
+        let mut closed = shift(self.signed_distance(&shift(opened, 1.0), bound), -1.0);
+        for (((value, &kept), &depth), &r) in closed
+            .iter_mut()
+            .zip(&self.kept)
+            .zip(&self.boundary_depth)
+            .zip(r)
         {
             *value = (*value - (r - depth).max(0.0)).max(kept);
         }
@@ -527,14 +606,20 @@ impl Design {
     /// The filtered value at each corner node of the tetrahedron values at `centres`, with the weight
     /// `volume (1 - distance / R)`.
     fn filter(&self, centres: &[Point], values: &[f64], volumes: &[f64]) -> Vec<f64> {
-        let grid = Grid::new(centres, self.radius);
+        let reach = self
+            .corners
+            .iter()
+            .map(|&n| self.radius[n as usize])
+            .sum::<f64>()
+            / self.corners.len() as f64;
+        let grid = Grid::new(centres, reach);
         let mut result = vec![0.0; self.mesh.nodes.len()];
         for &node in &self.corners {
-            let p = self.mesh.nodes[node as usize];
+            let (p, radius) = (self.mesh.nodes[node as usize], self.radius[node as usize]);
             let (mut sum, mut total) = (0.0, 0.0);
-            for cell in grid.near(p) {
+            for cell in grid.near(p, radius) {
                 let weight = volumes[cell as usize]
-                    * (1.0 - distance(centres[cell as usize], p) / self.radius).max(0.0);
+                    * (1.0 - distance(centres[cell as usize], p) / radius).max(0.0);
                 sum += weight * values[cell as usize];
                 total += weight;
             }
@@ -668,7 +753,7 @@ impl Design {
     ) -> Result<f64, String> {
         if self.corners.iter().all(|&node| self.frozen[node as usize]) {
             return Err(
-                "All the part is near a support, a load or a frozen feature. Make the mesh size smaller."
+                "All the part is near a support, a load or a frozen feature. Freeze fewer features, or make the mesh size or the wall thickness smaller."
                     .into(),
             );
         }
@@ -762,7 +847,12 @@ impl Design {
             new_face,
         );
         let frozen = &self.frozen;
-        let surface = clean(surface, self.radius.powi(3), |[a, b]| {
+        let smallest = self
+            .corners
+            .iter()
+            .map(|&n| self.radius[n as usize])
+            .fold(f64::INFINITY, f64::min);
+        let surface = clean(surface, smallest.powi(3), |[a, b]| {
             frozen[a as usize] || frozen[b as usize]
         });
         if surface.mesh.triangles.is_empty() {
