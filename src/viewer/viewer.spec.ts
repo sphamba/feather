@@ -447,7 +447,7 @@ it('orbits the camera without moving the slice when a drag starts on the plane',
   expect(camera.pitch).not.toBe(pitch)
 })
 
-it('keeps both cap passes unbiased and offsets only the blended slice plane fill', async () => {
+it('keeps both cap passes unbiased and offsets only the blended slice and guide plane fills', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   vi.stubGlobal('devicePixelRatio', 1)
@@ -456,6 +456,7 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
   const GL = WebGL2RenderingContext
   const capVao = {}
   const planeVao = {}
+  const guideVao = {}
   const offsets: number[][] = []
   const states: [string, unknown][] = []
   const inverseMatrices: unknown[] = []
@@ -479,6 +480,7 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
       uniform4f: (_location: unknown, ...values: number[]) => (color = values),
       depthFunc: (value: unknown) => (depth = value),
       blendFunc: (...values: unknown[]) => (blend = values),
+      blendFuncSeparate: (...values: unknown[]) => (blend = values),
       enable: (value: unknown) => {
         if (value === GL.BLEND) blended = true
         if (value === GL.POLYGON_OFFSET_FILL) offset = true
@@ -536,13 +538,17 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
     highlight: [],
     slice: {},
     sliceGpu: { capVao, planeVao, capCount: 3 },
+    guidePlane: { vao: guideVao, shown: true },
     resultMarkers: [],
     onMarkerMove: noop,
   }) as InstanceType<typeof Viewer>
 
   viewer['draw']()
 
-  expect(offsets).toEqual([[2, 2]])
+  expect(offsets).toEqual([
+    [2, 2],
+    [2, 2],
+  ])
   expect(instancedStates[0]).toEqual([
     [GL.ONE, GL.ONE_MINUS_SRC_ALPHA],
     true,
@@ -573,7 +579,7 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
       6,
       [0.2, 0.65, 0.95, 0.15],
       GL.LESS,
-      [GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA],
+      [GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA, GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA],
       true,
       2,
       true,
@@ -584,12 +590,19 @@ it('keeps both cap passes unbiased and offsets only the blended slice plane fill
       8,
       [0.2, 0.65, 0.95, 0.9],
       GL.LEQUAL,
-      [GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA],
+      [GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA, GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA],
       true,
       2,
       false,
     ],
   ])
+  const guide = draws.filter((call) => call[0] === guideVao)
+  const over = [GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA, GL.ONE, GL.ONE_MINUS_SRC_ALPHA]
+  expect(guide.map((call) => call.slice(1, 7))).toEqual([
+    [GL.TRIANGLES, 0, 6, [0.153, 0.278, 0.847, 0.15], GL.LESS, over],
+    [GL.LINES, 6, 8, [0.153, 0.278, 0.847, 0.9], GL.LEQUAL, over],
+  ])
+  expect(guide.every((call) => call[7] === true)).toBe(true)
 })
 
 it('picks cube vertex 5 through pointer hover and click with a compatible entity-state sampler', async () => {

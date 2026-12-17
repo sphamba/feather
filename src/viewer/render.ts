@@ -18,6 +18,7 @@ const GL = WebGL2RenderingContext
 const FORCE_ARROW_LINE_WIDTH = 8
 const REACTION_ARROW_LINE_WIDTH = 14
 const LOAD_COLOR: [number, number, number] = [0.153, 0.278, 0.847]
+const SLICE_COLOR: [number, number, number] = [0.2, 0.65, 0.95]
 const PURPLE: [number, number, number] = [0.553, 0.247, 0.82]
 /** The colors of the glyph groups: fixed, other, displacement arrow, mark and ghost line. */
 const GLYPH_COLORS: [number, number, number][] = [
@@ -604,23 +605,36 @@ export abstract class ViewerRender extends ViewerInteraction {
         gl.uniform1i(u.uXray!, 0)
       }
     }
-    if (this.slice && this.sliceGpu) {
+    const planes = [
+      ...(this.slice && this.sliceGpu
+        ? [[this.sliceGpu.planeVao, view, SLICE_COLOR, GL.SRC_ALPHA] as const]
+        : []),
+      ...(this.guidePlane?.shown
+        ? [[this.guidePlane.vao, partView, LOAD_COLOR, GL.ONE] as const]
+        : []),
+    ]
+    for (const [vao, planeView, rgb, alphaSource] of planes) {
       gl.enable(GL.DEPTH_TEST)
       gl.enable(GL.BLEND)
-      gl.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+      gl.blendFuncSeparate(
+        GL.SRC_ALPHA,
+        GL.ONE_MINUS_SRC_ALPHA,
+        alphaSource,
+        GL.ONE_MINUS_SRC_ALPHA,
+      )
       gl.depthFunc(GL.LESS)
       gl.lineWidth(2 * devicePixelRatio)
       u = use(p.line, {})
-      gl.uniformMatrix4fv(u.uView!, false, view)
+      gl.uniformMatrix4fv(u.uView!, false, planeView)
       gl.uniformMatrix4fv(u.uProj!, false, proj)
-      gl.bindVertexArray(this.sliceGpu.planeVao)
-      gl.uniform4f(u.uColor!, 0.2, 0.65, 0.95, 0.15)
+      gl.bindVertexArray(vao)
+      gl.uniform4f(u.uColor!, ...rgb, 0.15)
       gl.enable(GL.POLYGON_OFFSET_FILL)
       gl.polygonOffset(2, 2)
       gl.drawArrays(GL.TRIANGLES, 0, 6)
       gl.disable(GL.POLYGON_OFFSET_FILL)
       gl.depthFunc(GL.LEQUAL)
-      gl.uniform4f(u.uColor!, 0.2, 0.65, 0.95, 0.9)
+      gl.uniform4f(u.uColor!, ...rgb, 0.9)
       gl.drawArrays(GL.LINES, 6, 8)
     }
     gl.depthFunc(GL.LESS)

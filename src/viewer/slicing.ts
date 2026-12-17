@@ -60,6 +60,15 @@ export interface GpuSlice {
   zero: Float32Array
 }
 
+/** The two fill triangles and the four outline lines of the quad through four corners, as positions. */
+function planeVertices(corners: ArrayLike<number>) {
+  return new Float32Array(
+    [0, 1, 2, 0, 2, 3, 0, 1, 1, 2, 2, 3, 3, 0].flatMap((corner) =>
+      [0, 1, 2].map((axis) => corners[3 * corner + axis]!),
+    ),
+  )
+}
+
 const ELEMENT_RGB = ELEMENT_COLORS.flatMap((color) =>
   [1, 3, 5].map((offset) => parseInt(color.slice(offset, offset + 2), 16) / 255),
 )
@@ -68,6 +77,7 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
   protected slice?: ActiveSlice
   protected sliceGpu?: GpuSlice
   protected sliceStale = false
+  protected guidePlane?: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; shown: boolean }
   private sliceBox?: [Vector3, Vector3]
   protected clip = new Float32Array(4)
   protected layerStep = 0
@@ -95,6 +105,25 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
     this.capStale = true
     this.clip.fill(0)
     this.updateClip()
+    this.request()
+  }
+
+  /** Shows the quad through the four corners, in part coordinates, without a cut. */
+  setGuidePlane(corners: ArrayLike<number> | null) {
+    const gl = this.gl
+    if (corners && !this.guidePlane) {
+      const vao = gl.createVertexArray()
+      const buffer = gl.createBuffer()
+      gl.bindVertexArray(vao)
+      gl.bindBuffer(GL.ARRAY_BUFFER, buffer)
+      gl.enableVertexAttribArray(0)
+      gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 0, 0)
+      gl.bindVertexArray(null)
+      this.guidePlane = { vao, buffer, shown: false }
+    }
+    if (!this.guidePlane) return
+    if (corners) this.upload(this.guidePlane.buffer, planeVertices(corners))
+    this.guidePlane.shown = !!corners
     this.request()
   }
 
@@ -218,12 +247,7 @@ export abstract class ViewerSlicing extends ViewerGlyphs {
       return point
     }
     const corners = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)]
-    const order = [0, 1, 2, 0, 2, 3, 0, 1, 1, 2, 2, 3, 3, 0]
-    const positions = new Float32Array(order.flatMap((index) => corners[index]!))
-    const gl = this.gl
-    const gpu = this.ensureSliceGpu()
-    gl.bindBuffer(GL.ARRAY_BUFFER, gpu.buffers[0]!)
-    gl.bufferData(GL.ARRAY_BUFFER, positions, GL.DYNAMIC_DRAW)
+    this.upload(this.ensureSliceGpu().buffers[0]!, planeVertices(corners.flat()))
   }
 
   protected updateCap() {

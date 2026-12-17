@@ -195,14 +195,7 @@ function kickLabels() {
   labelFrame ||= requestAnimationFrame(layout)
 }
 const overlay = ref<ViewerOverlay | null>(null)
-const symmetryOutline = computed(() =>
-  overlay.value && viewer && frozenView.value && p.symmetryPlane
-    ? viewer
-        .project(p.symmetryPlane.corners)
-        .map(({ x, y }) => `${x},${y}`)
-        .join(' ')
-    : '',
-)
+const guideCorners = computed(() => (frozenView.value && p.symmetryPlane?.corners) || null)
 const result = computed(() => p.result as Result | null)
 const shown = computed(() => p.shownResult as Result | null)
 /** The result of the slice. A history with values on the surface only keeps the result. */
@@ -612,6 +605,7 @@ onMounted(() => {
   viewer.setShowEdges(showEdges.value)
   viewer.setPicking(...picking.value)
   viewer.setSelection(p.selection)
+  viewer.setGuidePlane(guideCorners.value)
   updateSupportsAndLoads()
   updateHighlight()
   updateResults()
@@ -729,6 +723,7 @@ watch(forces, updateForces)
 watch(meshLines, (show) => viewer?.setShowMeshLines(show))
 watch(showEdges, (show) => viewer?.setShowEdges(show))
 watch(sizeCircle, (mm) => viewer?.setSizeCircle(mm))
+watch(guideCorners, (corners) => viewer?.setGuidePlane(corners))
 watch(
   () => p.step,
   () => p.select(null),
@@ -776,9 +771,6 @@ function drop(e: DragEvent) {
       >
         {{ fmt(p.sizeMm![axis]! / UNITS[p.unit]) }} {{ p.unit }}
       </text>
-    </svg>
-    <svg v-if="symmetryOutline" class="bbox" aria-hidden="true">
-      <polygon class="symmetry" :points="symmetryOutline" />
     </svg>
     <AxesGizmo v-if="overlay" :axes="overlay.gizmo" />
     <template v-if="labels.length">
@@ -954,12 +946,6 @@ canvas {
   width: 100%;
   height: calc(100% - var(--viewer-bottom-inset, 0px));
   pointer-events: none;
-}
-.symmetry {
-  fill: var(--filament);
-  fill-opacity: 0.15;
-  stroke: var(--filament);
-  stroke-width: 1.5;
 }
 .bbox text {
   fill: var(--ink);

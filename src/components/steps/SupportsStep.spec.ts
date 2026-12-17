@@ -31,6 +31,7 @@ const viewer = vi.hoisted(() => {
     setAnchor() {}
     turnTo() {}
     setSelection() {}
+    setGuidePlane() {}
     setSupportsAndLoads() {}
     setResult() {}
     setLayers = vi.fn<(...args: unknown[]) => void>()
