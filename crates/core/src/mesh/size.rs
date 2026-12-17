@@ -376,7 +376,7 @@ impl SizeField {
         };
         let mut sharp_ends = vec![(0, 0.0); mesh.vertices.len()];
         for (edge, tangent) in geometry.edges.iter().zip(geometry.tangent_edges()) {
-            if tangent {
+            if tangent || edge.points.is_empty() {
                 continue;
             }
             let length = polyline_length(mesh, &edge.points);

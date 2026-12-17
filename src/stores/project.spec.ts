@@ -3520,11 +3520,6 @@ it('optimizes the solved part with the options, solves it again, closes the subs
   p.result = { ...p.result!, mesh: { ...p.result!.mesh, prismCount: 0 } }
   expect(p.defaultDetailSize).toBeNull()
   p.detailSize = 2
-  p.addSupport('fixed', { type: 'edge', ids: [0] })
-  expect(p.featureTargets).toBe(true)
-  expect(p.canOptimize).toBe(false)
-  p.removeSupport(p.supports[1]!.id)
-  expect(p.canOptimize).toBe(true)
   expect(p.optimizeVolume).toBe(70)
   expect(p.symmetry).toBe('none')
   expect(p.lockedFeatures).toEqual([
@@ -3562,7 +3557,7 @@ it('optimizes the solved part with the options, solves it again, closes the subs
   })
   expect(Array.from(input.plane!).slice(3)).toEqual([1, 0, 0])
   expect(p.part!.mesh).toBe(optimizedMesh)
-  expect(p.frozen).toEqual([])
+  expect(p.frozen).toEqual([{ type: 'edge', id: 3 }])
   expect(p.supports).toHaveLength(1)
   expect(p.result!.mesh.wallVolume).toBe(0.9)
   expect(p.step).toBe(4)
@@ -3599,6 +3594,36 @@ it('optimizes the solved part with the options, solves it again, closes the subs
   expect(p.stepState(3)).toBe('not-done')
   expect(p.canSolve).toBe(true)
   expect(p.optimizeResult).toBeNull()
+})
+
+it('optimizes with a load on an edge and a support at a picked point, and moves the point after the new vertices', async () => {
+  const p = useProjectStore()
+  await p.importBytes('cube.stl', cube())
+  const base = p.part!.mesh.vertexPositions.length / 3
+  p.addSupport('fixed', { type: 'face', ids: [0] })
+  p.addLoad('force', { type: 'edge', ids: [1] })
+  p.addPoint([1, 2, 3])
+  p.addSupport('fixed', { type: 'vertex', ids: [base] })
+  core.meshPart.mockResolvedValue(generatedMesh())
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  expect(p.canOptimize).toBe(true)
+  const original = p.part!.mesh
+  const { points, zones } = core.meshPart.mock.calls[0]![3]!
+  expect(zones.length).toBeGreaterThan(0)
+  const optimizedMesh = {
+    ...original,
+    vertexPositions: Float32Array.from([...original.vertexPositions, 7, 8, 9]),
+  }
+  core.optimizePart.mockResolvedValue({ mesh: optimizedMesh, fraction: 0.7 })
+  await p.optimize()
+  expect(core.optimizePart.mock.calls[0]![0]).toMatchObject({ points, zones })
+  expect(p.supports[1]!.target.ids).toEqual([base + 1])
+  expect(core.meshPart.mock.lastCall![3]).toEqual({ points, zones })
+  core.askConfirm.mockResolvedValue(true)
+  core.restoreGeometry.mockResolvedValue(original)
+  await p.restoreOriginal()
+  expect(p.supports[1]!.target.ids).toEqual([base])
 })
 
 it('keeps the last preview of the optimization while it runs and clears it at the end', async () => {

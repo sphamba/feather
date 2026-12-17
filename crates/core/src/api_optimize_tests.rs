@@ -210,6 +210,7 @@ fn optimize(
             0.0,
             None,
             frozen,
+            mesh::Constraints::default(),
             plane,
             None,
             &mut |_, _, c| {
@@ -286,6 +287,7 @@ fn a_preview_comes_at_each_iteration_as_a_closed_surface() {
         0.0,
         None,
         [vec![], vec![], vec![]],
+        mesh::Constraints::default(),
         None,
         None,
         &mut |k, _, _| {
@@ -326,6 +328,7 @@ fn a_smaller_detail_size_gives_more_detail_and_reaches_the_target() {
                 0.0,
                 None,
                 [vec![], vec![], vec![]],
+                mesh::Constraints::default(),
                 None,
                 Some(size),
                 &mut |_, _, _| false,
@@ -344,6 +347,7 @@ fn a_smaller_detail_size_gives_more_detail_and_reaches_the_target() {
         0.0,
         None,
         none,
+        mesh::Constraints::default(),
         None,
         Some(0.0),
         &mut |_, _, _| false,
@@ -399,6 +403,7 @@ fn a_symmetry_plane_gives_a_symmetric_shape() {
                 0.0,
                 None,
                 none.clone(),
+                mesh::Constraints::default(),
                 Some(&zero),
                 None,
                 &mut |_, _, _| false,
@@ -436,6 +441,7 @@ fn a_part_with_walls_and_the_default_mesh_size_reaches_its_target() {
             study.wall,
             Some(study.line),
             [vec![], vec![], vec![]],
+            mesh::Constraints::default(),
             None,
             None,
             &mut |_, _, _| false,
@@ -443,6 +449,220 @@ fn a_part_with_walls_and_the_default_mesh_size_reaches_its_target() {
         )
         .unwrap();
     assert!((fraction - 0.7).abs() < 0.01, "volume fraction {fraction}");
+}
+
+/// The supports and the load of a test on an edge, a vertex or a point. `zones` and `points` as in
+/// `Part::mesh`, `load` as in `Part::solve` (kind first).
+struct FeatureCase {
+    points: Vec<f64>,
+    zones: Vec<f64>,
+    fixed_points: Vec<f64>,
+    fixed_radii: Vec<f64>,
+    load_ids: Vec<u32>,
+    load: Vec<f64>,
+    edges: Vec<u32>,
+    vertices: Vec<u32>,
+}
+
+fn mesh_and_solve_case(part: &mut Part, fixed: u32, case: &FeatureCase) {
+    // An error of `mesh` panics outside wasm, so the message comes from the mesher.
+    let meshed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        part.mesh(
+            None,
+            None,
+            None,
+            Some(case.points.clone()),
+            Some(case.zones.clone()),
+            None,
+            None,
+        )
+        .is_ok()
+    }));
+    if !meshed.unwrap_or(false) {
+        let params = part
+            .mesh_params(Some(case.points.clone()), Some(case.zones.clone()))
+            .unwrap();
+        let error = mesh::mesh(&part.geometry, &params, None, &mut |_, _| {}).err();
+        panic!("the mesher rejects the geometry: {error:?}");
+    }
+    part.solve(
+        vec![2000.0, 0.3, 0.0],
+        vec![0.0; 3],
+        1.0,
+        vec![fixed],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        case.load_ids.clone(),
+        vec![0],
+        case.load.clone(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(case.fixed_points.clone()),
+        Some(case.fixed_radii.clone()),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the solve converges");
+}
+
+/// The edges and the vertices of `case` have the same ids, faces and positions in `new` as in `old`.
+fn assert_same_features(old: &Geometry, new: &Geometry, case: &FeatureCase) {
+    let at = |geometry: &Geometry, point: u32| geometry.mesh.vertices[point as usize];
+    let near = |a: mesh::Point, b: mesh::Point| {
+        crate::geometry::dot(crate::geometry::sub(a, b), crate::geometry::sub(a, b)) < 1e-18
+    };
+    for &id in &case.edges {
+        let [a, b] = [old, new].map(|geometry| {
+            let edge = &geometry.edges[id as usize];
+            (
+                edge.faces.clone(),
+                [edge.points[0], edge.points[edge.points.len() - 1]].map(|p| at(geometry, p)),
+            )
+        });
+        assert_eq!(a.0, b.0, "faces of edge {id}");
+        assert!(
+            (near(a.1[0], b.1[0]) && near(a.1[1], b.1[1]))
+                || (near(a.1[0], b.1[1]) && near(a.1[1], b.1[0])),
+            "ends of edge {id}: {:?} -> {:?}",
+            a.1,
+            b.1
+        );
+    }
+    for &id in &case.vertices {
+        let [a, b] = [old, new].map(|geometry| at(geometry, geometry.vertices[id as usize].point));
+        assert!(near(a, b), "vertex {id}: {a:?} -> {b:?}");
+    }
+    let bvh = crate::geometry::bvh::Bvh::new(&new.mesh);
+    for point in case.fixed_points.chunks(3) {
+        let gap = bvh.closest(&new.mesh, [point[0], point[1], point[2]]).0;
+        assert!(gap < 1e-9, "point {point:?} at {gap} from the surface");
+    }
+}
+
+/// The cantilever with the support and the load of `case`, optimized two times at 0.7 on a solid
+/// design mesh with the zones, then restored. After each run, the result meshes and solves with
+/// the same supports and loads, and the features of `case` keep their ids and positions.
+fn keeps_the_features(case: FeatureCase) {
+    let mut part = block([40.0, 10.0, 10.0]);
+    part.mesh_size = 2.0;
+    let fixed = face(&part, [-1.0, 0.0, 0.0]);
+    mesh_and_solve_case(&mut part, fixed, &case);
+    let start = compliance(&part);
+    let original = part.geometry.clone();
+    for run in 1..=2 {
+        let constraints = part
+            .mesh_params(Some(case.points.clone()), Some(case.zones.clone()))
+            .unwrap()
+            .constraints;
+        let clock = crate::par::now();
+        let fraction = part
+            .optimize_start_with(
+                0.7,
+                0.0,
+                None,
+                [vec![], vec![], vec![]],
+                constraints,
+                None,
+                Some(2.0),
+                &mut |_, _, _| false,
+                None,
+            )
+            .unwrap();
+        let time = crate::par::now() - clock;
+        assert_same_features(&original, &part.geometry, &case);
+        mesh_and_solve_case(&mut part, fixed, &case);
+        let optimized = compliance(&part);
+        eprintln!(
+            "run {run}: volume {fraction:.3}, compliance {start:.4e} -> {optimized:.4e}, {} nodes, {} edges, {} vertices, {time:?}",
+            part.fe.as_ref().unwrap().nodes.len(),
+            part.geometry.edges.len(),
+            part.geometry.vertices.len()
+        );
+        assert!(
+            optimized.is_finite() && optimized <= 3.0 * start,
+            "{start} -> {optimized}"
+        );
+    }
+    part.restore_original();
+    assert_eq!(part.geometry.edges.len(), original.edges.len());
+    assert_eq!(part.geometry.vertices.len(), original.vertices.len());
+    assert_same_features(&original, &part.geometry, &case);
+}
+
+/// The id of the vertex of `part` at `point`.
+fn vertex_at(part: &Part, point: mesh::Point) -> u32 {
+    let geometry = &part.geometry;
+    geometry
+        .vertices
+        .iter()
+        .position(|vertex| geometry.mesh.vertices[vertex.point as usize] == point)
+        .unwrap() as u32
+}
+
+#[test]
+fn a_load_on_an_edge_keeps_its_edge() {
+    let part = block([40.0, 10.0, 10.0]);
+    let mut faces = [face(&part, [1.0, 0.0, 0.0]), face(&part, [0.0, 0.0, 1.0])];
+    faces.sort_unstable();
+    let edge = part
+        .geometry
+        .edges
+        .iter()
+        .position(|edge| edge.faces == faces)
+        .unwrap() as u32;
+    keeps_the_features(FeatureCase {
+        points: vec![],
+        zones: vec![0.0, 0.0, 2.0, 1.0, edge as f64],
+        fixed_points: vec![],
+        fixed_radii: vec![],
+        load_ids: vec![edge],
+        load: vec![2.0, 0.0, 0.0, -10.0, 2.0],
+        edges: vec![edge],
+        vertices: vec![],
+    });
+}
+
+#[test]
+fn a_load_on_a_vertex_with_a_radius_keeps_its_vertex() {
+    let vertex = vertex_at(&block([40.0, 10.0, 10.0]), [40.0, 10.0, 10.0]);
+    keeps_the_features(FeatureCase {
+        points: vec![],
+        zones: vec![1.0, 0.0, 3.0, 1.0, vertex as f64],
+        fixed_points: vec![],
+        fixed_radii: vec![],
+        load_ids: vec![vertex],
+        load: vec![3.0, 0.0, 0.0, -10.0, 3.0],
+        edges: vec![],
+        vertices: vec![vertex],
+    });
+}
+
+#[test]
+fn a_support_at_a_picked_point_keeps_its_point() {
+    let part = block([40.0, 10.0, 10.0]);
+    let loaded = face(&part, [1.0, 0.0, 0.0]);
+    keeps_the_features(FeatureCase {
+        points: vec![],
+        zones: vec![2.0, 0.0, 2.0, 3.0, 30.0, 5.0, 0.0],
+        fixed_points: vec![30.0, 5.0, 0.0],
+        fixed_radii: vec![2.0],
+        load_ids: vec![loaded],
+        load: vec![1.0, 0.0, 0.0, -10.0],
+        edges: vec![],
+        vertices: vec![],
+    });
 }
 
 /// The face with the largest area of those whose mean outward normal is nearest to `normal`.
@@ -570,6 +790,7 @@ fn run_study(
             study.wall,
             Some(study.line),
             [vec![], vec![], vec![]],
+            mesh::Constraints::default(),
             plane.as_ref().map(|plane| &plane[..]),
             detail,
             &mut |k, _, compliance| {
@@ -829,6 +1050,7 @@ fn a_block_with_the_loads_of_the_simple_bracket_gets_a_shape() {
                 study.wall,
                 Some(study.line),
                 [vec![], vec![], vec![]],
+                mesh::Constraints::default(),
                 None,
                 None,
                 &mut |k, _, c| {

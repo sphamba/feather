@@ -26,7 +26,7 @@ import {
   resultVtu,
   toVtkStress,
 } from './vtu'
-import { storedMesh, storedPart } from './mesh'
+import { REMOVED, storedMesh, storedPart } from './mesh'
 import { unzipSync, zipSync } from 'fflate'
 import schema from '../docs/reference/fea-format/study.schema.json'
 import { type VtkFile, migrate, validateStudy } from '../docs/reference/fea-format/validate.js'
@@ -198,8 +198,8 @@ ${await dataArray(
 )}</Points>
 <Verts>
 ${await cells(
-  corners,
-  Array.from(corners, () => 1),
+  corners.filter((corner) => corner !== REMOVED),
+  Array.from(corners, (corner) => (corner === REMOVED ? 0 : 1)),
 )}</Verts>
 <Lines>
 ${await cells(
@@ -341,6 +341,7 @@ export async function readStudy(
   const stl = entries['part.stl']!
   const vtp = files['part.vtp']!
   const verts: Int32Array = vtkData(vtp, 'Verts', 'connectivity')
+  const vertOffsets: Int32Array = vtkData(vtp, 'Verts', 'offsets')
   const lineOffsets: Int32Array = vtkData(vtp, 'Lines', 'offsets')
   const faceIds: Int32Array = vtkData(vtp, 'CellData', 'face_id')
   const part: StoredPart = {
@@ -349,10 +350,12 @@ export async function readStudy(
       (value) => value / scale,
     ),
     triangles: Uint32Array.from(vtkData(vtp, 'Polys', 'connectivity') as Int32Array),
-    triangleFace: Uint32Array.from(faceIds.subarray(verts.length + lineOffsets.length)),
+    triangleFace: Uint32Array.from(faceIds.subarray(vertOffsets.length + lineOffsets.length)),
     edgePoints: Uint32Array.from(vtkData(vtp, 'Lines', 'connectivity') as Int32Array),
     edgeOffsets: Uint32Array.from(lineOffsets, (_, i) => (i ? lineOffsets[i - 1]! : 0)),
-    corners: Uint32Array.from(verts),
+    corners: Uint32Array.from(vertOffsets, (end, i) =>
+      end > (i ? vertOffsets[i - 1]! : 0) ? verts[end - 1]! : REMOVED,
+    ),
   }
   if (!json.mesh) return { json, stl, part, mesh: null, points: {}, scale, note }
   const vtu = files['results.vtu']!

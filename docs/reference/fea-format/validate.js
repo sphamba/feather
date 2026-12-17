@@ -377,7 +377,7 @@ export async function validateStudy(entries, schema) {
     every(
       `${where} ${section} offsets`,
       sizes,
-      (size) => size > 0,
+      (size) => size > 0 || (where === 'part.vtp' && section !== 'Polys' && size === 0),
       'is not more than the item before',
     )
     if ((offsets[offsets.length - 1] ?? 0) !== connectivity.length)
@@ -409,14 +409,14 @@ export async function validateStudy(entries, schema) {
   every(
     'part.vtp Verts',
     /** @type {number[]} */ (verts),
-    (size) => size === 1,
+    (size) => size <= 1,
     'has more than one point',
   )
   every(
     'part.vtp Lines',
     /** @type {number[]} */ (lines),
-    (size) => size >= 2,
-    'has fewer than 2 points',
+    (size) => size === 0 || size >= 2,
+    'has one point',
   )
   every(
     'part.vtp Polys',

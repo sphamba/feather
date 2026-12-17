@@ -225,6 +225,9 @@ export function toVolumeMesh(mesh: VolumeMesh): GeneratedMesh {
   }
 }
 
+/** The corner of a vertex that the shape optimization removed. */
+export const REMOVED = 0xffffffff
+
 /** The processed part of `mesh`, with the points that have the same position joined. */
 export function storedPart(mesh: PartMesh): StoredPart {
   const index = new Map<string, number>()
@@ -247,7 +250,7 @@ export function storedPart(mesh: PartMesh): StoredPart {
     edge.push(vertex(mesh.edgePositions, segment * 2 + 1))
   }
   const corners = Array.from({ length: mesh.vertexPositions.length / 3 }, (_, at) =>
-    vertex(mesh.vertexPositions, at),
+    Number.isNaN(mesh.vertexPositions[at * 3]) ? REMOVED : vertex(mesh.vertexPositions, at),
   )
   let start = 0
   return {

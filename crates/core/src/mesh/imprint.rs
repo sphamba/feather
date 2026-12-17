@@ -11,6 +11,10 @@ use crate::geometry::simplify::{merge, root};
 use crate::geometry::{Geometry, dot, sub};
 use crate::stl::Mesh;
 
+/// The largest distance between two adjacent boundary vertices of a zone, as a fraction of its
+/// radius.
+pub(crate) const BOUNDARY_SPACING: f64 = 1.0 / 6.0;
+
 /// Imprinted geometry and the map of its ids back to the source geometry.
 pub struct Imprint {
     pub geometry: Geometry,
@@ -370,7 +374,7 @@ impl Cut {
     }
 
     /// Cuts the zone boundary into the triangles near it, with boundary vertices no farther
-    /// apart than `radius / 6` and the local size, then marks the triangles inside.
+    /// apart than `BOUNDARY_SPACING * radius` and the local size, then marks the triangles inside.
     fn zone(&mut self, id: u32, zone: &Zone, h: &dyn Fn(Point) -> f64) {
         let radius = zone.radius;
         let tolerance = 1e-6 * radius;
@@ -503,7 +507,7 @@ impl Cut {
                     .collect();
                 if let [a, b] = points[..] {
                     let middle = lerp(a, b, 0.5);
-                    if distance(a, b) > (radius / 6.0).min(h(middle)) {
+                    if distance(a, b) > (BOUNDARY_SPACING * radius).min(h(middle)) {
                         targets.push((middle, distance(a, b) / 4.0));
                     }
                 }

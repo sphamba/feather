@@ -1798,6 +1798,7 @@ impl Part {
         wall_thickness: f64,
         line_width: Option<f64>,
         frozen: [Vec<u32>; 3],
+        constraints: mesh::Constraints,
         plane: Option<&[f64]>,
         detail_size: Option<f64>,
         progress: &mut dyn FnMut(usize, f64, f64) -> bool,
@@ -1850,6 +1851,7 @@ impl Part {
             // large part stays fast to solve.
             let coarsest = (fe.wall_volume + fe.core_volume).cbrt() / 10.0;
             let params = mesh::Params {
+                constraints: constraints.clone(),
                 h_global: detail_size.unwrap_or_else(|| size.min((2.0 * min_radius).max(coarsest))),
                 coarse_faces: self.coarse_faces.clone(),
                 ..mesh::Params::default()
@@ -1860,6 +1862,54 @@ impl Part {
             &solid
         };
         let scale = state.scale;
+        let supports = &state.supports;
+        let mut kept_edges: Vec<u32> = supports
+            .fixed_edges
+            .iter()
+            .chain(supports.contacts.iter().flat_map(|contact| &contact.edges))
+            .chain(supports.displacements.iter().flat_map(|item| &item.edges))
+            .chain(&frozen[1])
+            .copied()
+            .collect();
+        let mut kept_vertices: Vec<u32> = supports
+            .fixed_vertices
+            .iter()
+            .chain(
+                supports
+                    .contacts
+                    .iter()
+                    .flat_map(|contact| &contact.vertices),
+            )
+            .chain(
+                supports
+                    .displacements
+                    .iter()
+                    .flat_map(|item| &item.vertices),
+            )
+            .chain(&frozen[2])
+            .copied()
+            .collect();
+        let mut kept_points: Vec<mesh::Point> = supports
+            .fixed_points
+            .iter()
+            .chain(
+                supports
+                    .rest_points
+                    .iter()
+                    .chain(&supports.lift_points)
+                    .map(|point| &point.point),
+            )
+            .chain(supports.displacements.iter().flat_map(|item| &item.points))
+            .copied()
+            .collect();
+        for load in &state.loads {
+            match load {
+                Load::EdgeForce { edges, .. } => kept_edges.extend(edges),
+                Load::VertexForce { vertices, .. } => kept_vertices.extend(vertices),
+                Load::PointForce { point, .. } => kept_points.push(*point),
+                _ => {}
+            }
+        }
         let geometry = self
             .scaled_geometry(scale)
             .unwrap_or_else(|| self.geometry.clone());
@@ -1884,6 +1934,7 @@ impl Part {
             state.gravity,
             &state.loads,
         );
+        let zones = constraints.zones.clone();
         let mut design = Design::new(
             CellMesh {
                 nodes: fe.nodes.clone(),
@@ -1904,15 +1955,38 @@ impl Part {
                 wall: wall_thickness,
                 frozen,
                 plane,
+                constraints,
             },
             self.geometry.faces.len(),
         );
         let fraction = design.run(progress, preview)?;
-        let geometry = design.geometry()?;
-        let mut coarse_faces = std::mem::take(&mut self.coarse_faces);
+        let mut geometry = crate::fem::optimize::keep_ids(
+            &self.geometry,
+            design.geometry(
+                self.coarse_faces
+                    .first()
+                    .copied()
+                    .unwrap_or(self.geometry.faces.len() as u32),
+            )?,
+            [&kept_edges, &kept_vertices],
+        )?;
+        crate::fem::optimize::snap_to_zones(&mut geometry, &zones);
+        // The points come from the solve, in the solve units.
+        let (old_bvh, new_bvh) = (Bvh::new(&self.geometry.mesh), Bvh::new(&geometry.mesh));
+        let tolerance = 1e-6 * crate::geometry::simplify::diagonal(&self.geometry.mesh);
+        for point in kept_points {
+            let point = point.map(|value| value / scale);
+            if new_bvh.closest(&geometry.mesh, point).0
+                > old_bvh.closest(&self.geometry.mesh, point).0 + tolerance
+            {
+                let [x, y, z] = point;
+                return Err(format!(
+                    "The optimized shape does not keep the point ({x:.3}, {y:.3}, {z:.3}) of a support or a load."
+                ));
+            }
+        }
         self.replace_geometry(geometry);
-        coarse_faces.push(self.geometry.faces.len() as u32 - 1);
-        self.coarse_faces = coarse_faces;
+        self.coarse_faces = vec![self.geometry.faces.len() as u32 - 1];
         Ok(fraction)
     }
 
@@ -2029,7 +2103,7 @@ impl Part {
             || triangles
                 .iter()
                 .chain(&edge_points)
-                .chain(&corners)
+                .chain(corners.iter().filter(|&&point| point != Vertex::REMOVED))
                 .any(|&point| point as usize >= count)
             || edge_offsets.first().is_some_and(|&offset| offset != 0)
             || edge_offsets.windows(2).any(|pair| pair[0] > pair[1])
@@ -2068,6 +2142,12 @@ impl Part {
                     .get(index + 1)
                     .map_or(edge_points.len(), |&end| end as usize);
                 let points = edge_points[start as usize..end].to_vec();
+                if points.is_empty() {
+                    return Ok(Edge {
+                        points,
+                        faces: vec![],
+                    });
+                }
                 let &[a, b, ..] = &points[..] else {
                     return Err(invalid());
                 };
@@ -2743,8 +2823,9 @@ impl Part {
     /// plane in part units. `callback(iteration, volumeFraction, compliance)` returns true to
     /// stop. `detailSize`: the element size of the solid design mesh in part units, which sets the
     /// level of detail; absent gives the default size. `preview(positions)` gets the raw surface of
-    /// the design at each iteration, 9 coordinates in part units per triangle. Returns the volume
-    /// fraction.
+    /// the design at each iteration, 9 coordinates in part units per triangle. `points` and
+    /// `zones`: those of the mesh of the last solve, as in `mesh`. The edges and the vertices keep
+    /// their ids. Returns the volume fraction.
     #[wasm_bindgen(js_name = optimizeStart)]
     #[allow(clippy::too_many_arguments)]
     pub fn optimize_start(
@@ -2759,7 +2840,10 @@ impl Part {
         callback: Option<OptimizeProgress>,
         detail_size: Option<f64>,
         preview: Option<OptimizePreview>,
+        points: Option<Vec<f64>>,
+        zones: Option<Vec<f64>>,
     ) -> Result<f64, JsError> {
+        let constraints = self.mesh_params(points, zones)?.constraints;
         let mut progress = |iteration: usize, fraction: f64, compliance: f64| {
             callback.as_ref().is_some_and(|callback| {
                 callback
@@ -2777,6 +2861,7 @@ impl Part {
             wall_thickness,
             line_width,
             [frozen_faces, frozen_edges, frozen_vertices],
+            constraints,
             plane.as_deref(),
             detail_size,
             &mut progress,
@@ -2950,12 +3035,19 @@ impl Part {
         self.geometry.triangle_face.clone()
     }
 
+    /// 3 coordinates per vertex, NaN for a removed vertex.
     #[wasm_bindgen(getter, js_name = vertexPositions)]
     pub fn vertex_positions(&self) -> Vec<f32> {
         self.geometry
             .vertices
             .iter()
-            .flat_map(|vertex| self.geometry.mesh.vertices[vertex.point as usize].map(|x| x as f32))
+            .flat_map(|vertex| {
+                self.geometry
+                    .mesh
+                    .vertices
+                    .get(vertex.point as usize)
+                    .map_or([f32::NAN; 3], |point| point.map(|x| x as f32))
+            })
             .collect()
     }
 

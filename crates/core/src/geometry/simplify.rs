@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::bvh::{Bvh, intersect};
 use super::{
-    Edge, FACE_ANGLE_DEG, Face, Geometry, cross, dot, edge_triangles, sub, triangle_normals, unit,
+    Edge, FACE_ANGLE_DEG, Face, Geometry, Vertex, cross, dot, edge_triangles, sub,
+    triangle_normals, unit,
 };
 use crate::stl::Mesh;
 
@@ -18,7 +19,7 @@ fn key(a: u32, b: u32) -> (u32, u32) {
     (a.min(b), a.max(b))
 }
 
-fn diagonal(mesh: &Mesh) -> f64 {
+pub(crate) fn diagonal(mesh: &Mesh) -> f64 {
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for p in &mesh.vertices {
         for k in 0..3 {
@@ -1339,6 +1340,16 @@ fn volume(mesh: &Mesh) -> f64 {
 }
 
 /// Removes feature details smaller than `size` times the bounding box diagonal.
+/// `geometry` without the removed edges and vertices. The edits make new feature ids.
+fn present(geometry: &Geometry) -> Geometry {
+    let mut present = geometry.clone();
+    present.edges.retain(|edge| !edge.points.is_empty());
+    present
+        .vertices
+        .retain(|vertex| vertex.point != Vertex::REMOVED);
+    present
+}
+
 pub fn simplify(geometry: &Geometry, size: f64) -> Result<Geometry, String> {
     if size <= 0.0 {
         return Ok(geometry.clone());
@@ -1349,7 +1360,7 @@ pub fn simplify(geometry: &Geometry, size: f64) -> Result<Geometry, String> {
         (volume(mesh) - original_volume).abs() / original_volume.abs().max(f64::MIN_POSITIVE)
     };
     let keep = |mesh: &Mesh| change(mesh) < 0.01;
-    let mut current = geometry.clone();
+    let mut current = present(geometry);
     for _ in 0..5 {
         let Some((mesh, strips)) = collapse_round(&current, size, &keep) else {
             break;
@@ -1401,7 +1412,7 @@ pub fn face_sizes(geometry: &Geometry) -> Vec<f64> {
 /// Deletes the given faces. A strip collapses to a sharp edge between the faces at its sides. An
 /// other face, or a strip that cannot collapse, merges into a neighbour face.
 pub fn delete_faces(geometry: &Geometry, faces: &[u32]) -> Result<Geometry, String> {
-    let mut current = geometry.clone();
+    let mut current = present(geometry);
     let mut selected: BTreeSet<u32> = faces
         .iter()
         .copied()

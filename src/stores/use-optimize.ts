@@ -29,7 +29,7 @@ export function useOptimize(
   step: Ref<number>,
   { part, optimized, geometryEdited, unit, rotation }: ReturnType<typeof usePart>,
   { active, infill, meshSize, fileWallThickness, fileLineWidth }: ReturnType<typeof usePrint>,
-  { supports, loads, canSolve }: ReturnType<typeof useSupports>,
+  { supports, loads, canSolve, constraints, rebasePoints }: ReturnType<typeof useSupports>,
   { meshing, workerHasResult, clearVolumeMesh }: ReturnType<typeof useMesh>,
   { result, outdated }: ReturnType<typeof useResults>,
   {
@@ -60,8 +60,6 @@ export function useOptimize(
   let run = 0
 
   watch(part, () => (frozen.value = []))
-  /** The new geometry keeps the face ids only. */
-  const keepFrozenFaces = () => (frozen.value = frozen.value.filter((item) => item.type === 'face'))
 
   /** The features of the supports and the loads. The core always keeps their material. */
   const lockedFeatures = computed(() => {
@@ -128,15 +126,9 @@ export function useOptimize(
     return Math.min(size, Math.max(2 * minRadius, coarsest))
   })
 
-  /** A support, a load or a contact on an edge, a vertex or a point. The optimized geometry keeps the face ids only. */
-  const featureTargets = computed(() =>
-    [...supports.value, ...loads.value].some((item) => item.target.type !== 'face'),
-  )
-
   const canOptimize = computed(
     () =>
       !!result.value &&
-      !featureTargets.value &&
       canSolve.value &&
       !settingsChanged.value &&
       !meshing.value &&
@@ -172,6 +164,7 @@ export function useOptimize(
           frozenVertices: featureIds(frozen.value, 'vertex'),
           plane: symmetryPlane.value ? Float64Array.from(symmetryPlane.value.plane) : undefined,
           detailSize: detailSize.value === null ? undefined : detailSize.value / UNITS[unit.value],
+          ...constraints.value!,
         },
         (iteration, volume, preview) => {
           if (id !== run || !solve.running) return
@@ -193,6 +186,7 @@ export function useOptimize(
       }
     }
     if (!part.value) return
+    rebasePoints(optimizedPart.mesh.vertexPositions.length / 3)
     part.value.mesh = markRaw(optimizedPart.mesh)
     optimized.value = {
       wallVolume: before.wallVolume,
@@ -201,7 +195,6 @@ export function useOptimize(
       target,
       reached: optimizedPart.fraction,
     }
-    keepFrozenFaces()
     clearResultAndStudy()
     clearVolumeMesh()
     await runSolve()
@@ -251,14 +244,20 @@ export function useOptimize(
     try {
       const mesh = await core.restoreGeometry()
       if (!part.value) return
+      rebasePoints(mesh.vertexPositions.length / 3)
       part.value.mesh = markRaw(mesh)
+      const counts = {
+        face: mesh.faceCount,
+        edge: mesh.edgeCount,
+        vertex: mesh.vertexPositions.length / 3,
+      }
+      frozen.value = frozen.value.filter((item) => item.id < counts[item.type])
     } catch (e) {
       if (!(e instanceof Error && e.name === 'AbortError'))
         solve.error = `The original part cannot be restored: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`
       return
     }
     optimized.value = null
-    keepFrozenFaces()
     clearVolumeMesh()
     step.value = 3
   }
@@ -274,7 +273,6 @@ export function useOptimize(
     optimizePreview,
     lockedFeatures,
     symmetryPlane,
-    featureTargets,
     canOptimize,
     optimizeResult,
     toggleFrozen,

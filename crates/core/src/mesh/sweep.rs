@@ -14,7 +14,7 @@ use super::tet10::edge_key;
 use super::thin::{ThinPair, cut_edges, thin_pairs};
 use super::{Lock, Params, Point, default_size, surface, volume};
 use crate::geometry::bvh::Bvh;
-use crate::geometry::{Geometry, cross, dot, sub, unit};
+use crate::geometry::{Geometry, Vertex, cross, dot, sub, unit};
 use crate::stl::Mesh;
 
 /// The surface of a swept part: the mesh of the source face A, the projections of its nodes on the
@@ -321,6 +321,7 @@ pub(super) fn area_surface(
         .vertices
         .iter()
         .enumerate()
+        .filter(|(_, vertex)| vertex.point != Vertex::REMOVED)
         .map(|(index, vertex)| (stl.vertices[vertex.point as usize], index as u32))
         .filter(|&(point, _)| segments.iter().any(|(segment, _)| segment.contains(&point)))
         .collect();

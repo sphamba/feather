@@ -24,7 +24,8 @@ pub struct Face {
     pub triangles: Vec<u32>,
 }
 
-/// `points`: mesh vertex polyline, closed loop if first == last.
+/// `points`: mesh vertex polyline, closed loop if first == last, empty for an edge that a shape
+/// optimization removed (its id stays).
 /// `faces`: one adjacent face id per triangle, sorted, with duplicates kept
 /// (1 = open boundary, 3+ = non-manifold).
 #[derive(Clone)]
@@ -33,9 +34,15 @@ pub struct Edge {
     pub faces: Vec<u32>,
 }
 
+/// `point`: the mesh vertex, `Vertex::REMOVED` for a vertex that a shape optimization removed (its
+/// id stays).
 #[derive(Clone)]
 pub struct Vertex {
     pub point: u32,
+}
+
+impl Vertex {
+    pub const REMOVED: u32 = u32::MAX;
 }
 
 #[derive(Clone)]
@@ -45,7 +52,9 @@ pub struct Geometry {
     pub faces: Vec<Face>,
     pub edges: Vec<Edge>,
     pub vertices: Vec<Vertex>,
-    /// STL edges with sorted vertex ids that simplification makes smooth.
+    /// STL edges with sorted vertex ids that are not sharp features: the edges that simplification
+    /// makes smooth, and the edges inside a face of an optimized shape. An edge between two faces
+    /// stays a feature edge.
     pub smoothed_edges: BTreeSet<(u32, u32)>,
 }
 
@@ -440,7 +449,7 @@ impl Geometry {
             f.sort_unstable();
             let sharp = tris.len() == 2
                 && dot(normals[tris[0] as usize], normals[tris[1] as usize]) < cos_face;
-            if !smoothed_edges.contains(&e) && (tris.len() != 2 || f[0] != f[1] || sharp) {
+            if tris.len() != 2 || f[0] != f[1] || (sharp && !smoothed_edges.contains(&e)) {
                 feature.push((e, f));
             }
         }
@@ -519,8 +528,8 @@ impl Geometry {
         }
     }
 
-    /// For each edge, true if each of its STL edges joins two triangles at a normal angle below
-    /// `FACE_ANGLE_DEG`.
+    /// For each edge, true if it has points and each of its STL edges joins two triangles at a
+    /// normal angle below `FACE_ANGLE_DEG`.
     pub fn tangent_edges(&self) -> Vec<bool> {
         let normals = triangle_normals(&self.mesh.vertices, &self.mesh.triangles);
         let stl_edges = edge_triangles(&self.mesh.triangles);
@@ -528,11 +537,12 @@ impl Geometry {
         self.edges
             .iter()
             .map(|edge| {
-                edge.points.windows(2).all(|pair| {
-                    let tris = &stl_edges[&(pair[0].min(pair[1]), pair[0].max(pair[1]))];
-                    tris.len() == 2
-                        && dot(normals[tris[0] as usize], normals[tris[1] as usize]) >= cos_face
-                })
+                !edge.points.is_empty()
+                    && edge.points.windows(2).all(|pair| {
+                        let tris = &stl_edges[&(pair[0].min(pair[1]), pair[0].max(pair[1]))];
+                        tris.len() == 2
+                            && dot(normals[tris[0] as usize], normals[tris[1] as usize]) >= cos_face
+                    })
             })
             .collect()
     }

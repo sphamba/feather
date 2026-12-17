@@ -3,15 +3,16 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::fem::assembly::{assemble_scaled, cell_energies};
-use crate::fem::loads::{Load, load_vector};
+use crate::fem::loads::{Load, load_vector, within};
 use crate::fem::supports::{Supports, projectors, resolve};
 use crate::fem::{Faces, contact};
 use crate::geometry::bvh::Bvh;
 use crate::geometry::level_set::{
     TetSplit, clean, cuts, extract, labelled_geometry, smooth, split_cells, tet_volume,
 };
-use crate::geometry::{Geometry, dot, sub};
-use crate::mesh::{Lock, Point};
+use crate::geometry::{Edge, Geometry, Vertex, dot, sub};
+use crate::mesh::imprint::BOUNDARY_SPACING;
+use crate::mesh::{Constraints, Lock, Point, Zone};
 use crate::stl::Mesh;
 
 const VOID_STIFFNESS: f64 = 1e-6;
@@ -230,6 +231,9 @@ pub struct Settings {
     /// Face ids, edge ids and vertex ids of the features that keep the material near them.
     pub frozen: [Vec<u32>; 3],
     pub plane: Option<Plane>,
+    /// The points and the zones of the supports and the loads in the design mesh, which keep the
+    /// material near them.
+    pub constraints: Constraints,
 }
 
 impl Design {
@@ -372,6 +376,14 @@ impl Design {
                 mesh.nodes
                     .iter()
                     .filter(|&&node| distance(node, at) <= point.radius / scale),
+            );
+        }
+        seeds.extend(&settings.constraints.points);
+        for zone in &settings.constraints.zones {
+            seeds.extend(
+                mesh.nodes
+                    .iter()
+                    .filter(|&&node| within(&zone.polylines, zone.radius, node)),
             );
         }
         let mut mirrors = vec![None; mesh.nodes.len()];
@@ -852,8 +864,9 @@ impl Design {
     }
 
     /// The surface of the current design as a geometry in part units. The faces of the original
-    /// part keep their ids. The new surfaces get the id after them.
-    pub fn geometry(&self) -> Result<Geometry, String> {
+    /// part keep their ids. The new surfaces get the id `skin_face`: the id after them, or the
+    /// face of the new surfaces of an earlier optimization, so that no edge divides the two.
+    pub fn geometry(&self, skin_face: u32) -> Result<Geometry, String> {
         let new_face = self.face_count as u32;
         let surface = extract(
             &self.mesh.nodes,
@@ -889,8 +902,222 @@ impl Design {
             .filter(|(_, [a, b])| a == b && matches!(self.mesh.locks[*a as usize], Lock::Corner(_)))
             .map(|(v, _)| v as u32)
             .collect();
-        let geometry = labelled_geometry(mesh, surface.labels, self.face_count + 1, &corners);
+        let labels = surface
+            .labels
+            .iter()
+            .map(|&label| if label == new_face { skin_face } else { label })
+            .collect();
+        let count = self.face_count.max(skin_face as usize + 1);
+        let geometry = labelled_geometry(mesh, labels, count, &corners);
         crate::mesh::features::check(&geometry).map_err(|error| error.to_string())?;
         Ok(geometry)
     }
+}
+
+/// The point of `polyline` nearest to `p` and its arc length along `polyline`.
+fn closest_on_polyline(polyline: &[Point], p: Point) -> (Point, f64) {
+    let mut start = 0.0;
+    let mut best = (polyline[0], 0.0);
+    for pair in polyline.windows(2) {
+        let along = sub(pair[1], pair[0]);
+        let length = dot(along, along).sqrt();
+        let t = if length > 0.0 {
+            (dot(sub(p, pair[0]), along) / (length * length)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let q = std::array::from_fn(|k| pair[0][k] + t * along[k]);
+        if distance(p, q) < distance(p, best.0) {
+            best = (q, start + t * length);
+        }
+        start += length;
+    }
+    best
+}
+
+/// The arc length along `polyline` of the point nearest to `p`, if `p` is within `tolerance` of it.
+fn arc_position(polyline: &[Point], p: Point, tolerance: f64) -> Option<f64> {
+    let (q, position) = closest_on_polyline(polyline, p);
+    (distance(p, q) <= tolerance).then_some(position)
+}
+
+/// Moves the vertices inside the faces that are nearer to a zone boundary than the sag of its
+/// chords onto the boundary. The design mesh has the boundary of each zone as chords between
+/// points on it, and the mesh of the result cuts the exact boundary again.
+pub fn snap_to_zones(geometry: &mut Geometry, zones: &[Zone]) {
+    let on_edge: HashSet<u32> = geometry
+        .edges
+        .iter()
+        .flat_map(|edge| edge.points.iter().copied())
+        .collect();
+    for zone in zones {
+        let chord = BOUNDARY_SPACING * zone.radius;
+        let sag = zone.radius - (zone.radius.powi(2) - chord.powi(2) / 4.0).sqrt();
+        let tolerance = 1e-6 * zone.radius;
+        for (v, p) in geometry.mesh.vertices.iter_mut().enumerate() {
+            if on_edge.contains(&(v as u32)) {
+                continue;
+            }
+            let (q, gap) = zone
+                .polylines
+                .iter()
+                .map(|polyline| closest_on_polyline(polyline, *p).0)
+                .map(|q| (q, distance(*p, q)))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap_or((*p, 0.0));
+            if gap >= zone.radius - sag - tolerance && gap < zone.radius && gap > 0.0 {
+                *p = std::array::from_fn(|k| q[k] + (p[k] - q[k]) * zone.radius / gap);
+            }
+        }
+    }
+}
+
+fn length(polyline: &[Point]) -> f64 {
+    polyline
+        .windows(2)
+        .map(|pair| distance(pair[0], pair[1]))
+        .sum()
+}
+
+/// The length of `old` that the segments of `new` cover, along `old`.
+fn common_length(old: &[Point], new: &[Point], tolerance: f64) -> f64 {
+    let total = length(old);
+    let closed = old.len() > 2 && distance(old[0], old[old.len() - 1]) <= tolerance;
+    new.windows(2)
+        .filter_map(|pair| {
+            let [a, b] = [pair[0], pair[1]].map(|p| arc_position(old, p, tolerance));
+            let step = (b? - a?).abs();
+            Some(if closed { step.min(total - step) } else { step })
+        })
+        .sum()
+}
+
+/// `new` with the edges and the vertices of `old` at their ids. A vertex of `old` gets the vertex at
+/// the same position, and an edge of `old` gets the edge with the same faces that covers the most
+/// of its length. An edge or a vertex of `old` with no match stays as a removed entry at its id.
+/// The other edges and vertices of `new` get the ids after those of `old`. Each edge of `kept[0]`
+/// and each vertex of `kept[1]` must stay complete: the same end points and the same length.
+pub fn keep_ids(old: &Geometry, new: Geometry, kept: [&[u32]; 2]) -> Result<Geometry, String> {
+    let tolerance = 1e-6 * crate::geometry::simplify::diagonal(&old.mesh);
+    let polyline = |geometry: &Geometry, edge: &Edge| -> Vec<Point> {
+        edge.points
+            .iter()
+            .map(|&v| geometry.mesh.vertices[v as usize])
+            .collect()
+    };
+    let old_lines: Vec<Vec<Point>> = old.edges.iter().map(|edge| polyline(old, edge)).collect();
+    let new_lines: Vec<Vec<Point>> = new.edges.iter().map(|edge| polyline(&new, edge)).collect();
+
+    let mut vertex_of = vec![None; new.vertices.len()];
+    for (id, vertex) in old.vertices.iter().enumerate() {
+        if vertex.point == Vertex::REMOVED {
+            continue;
+        }
+        let p = old.mesh.vertices[vertex.point as usize];
+        if let Some(slot) = new
+            .vertices
+            .iter()
+            .zip(&mut vertex_of)
+            .find_map(|(w, slot)| {
+                (slot.is_none() && distance(new.mesh.vertices[w.point as usize], p) <= tolerance)
+                    .then_some(slot)
+            })
+        {
+            *slot = Some(id);
+        }
+    }
+
+    let mut pairs = Vec::new();
+    for (j, edge) in new.edges.iter().enumerate() {
+        for (i, old_edge) in old.edges.iter().enumerate() {
+            if old_edge.faces == edge.faces && !old_edge.points.is_empty() {
+                let common = common_length(&old_lines[i], &new_lines[j], tolerance);
+                if common > 0.0 {
+                    pairs.push((common, i, j));
+                }
+            }
+        }
+    }
+    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut edge_of = vec![None; new.edges.len()];
+    let mut matched = vec![false; old.edges.len()];
+    for (_, i, j) in pairs {
+        if !matched[i] && edge_of[j].is_none() {
+            matched[i] = true;
+            edge_of[j] = Some(i);
+        }
+    }
+
+    let ends = |line: &[Point]| [line[0], line[line.len() - 1]];
+    let near = |a: Point, b: Point| distance(a, b) <= tolerance;
+    for &id in kept[0] {
+        let Some(old_line) = old_lines.get(id as usize) else {
+            continue;
+        };
+        let complete = edge_of
+            .iter()
+            .position(|&i| i == Some(id as usize))
+            .is_some_and(|j| {
+                let [a, b] = ends(old_line);
+                let [c, d] = ends(&new_lines[j]);
+                let total = length(old_line);
+                ((near(a, c) && near(b, d)) || (near(a, d) && near(b, c)))
+                    && common_length(old_line, &new_lines[j], tolerance)
+                        >= total - 1e-6 * total - tolerance
+            });
+        if !complete {
+            return Err(format!(
+                "The optimized shape does not keep the edge {id} of a support, a load or a frozen feature complete."
+            ));
+        }
+    }
+    for &id in kept[1] {
+        if (id as usize) < old.vertices.len() && !vertex_of.contains(&Some(id as usize)) {
+            return Err(format!(
+                "The optimized shape does not keep the vertex {id} of a support, a load or a frozen feature."
+            ));
+        }
+    }
+
+    let mut edges = vec![
+        Edge {
+            points: vec![],
+            faces: vec![],
+        };
+        old.edges.len()
+    ];
+    let mut vertices = vec![
+        Vertex {
+            point: Vertex::REMOVED
+        };
+        old.vertices.len()
+    ];
+    let Geometry {
+        mesh,
+        triangle_face,
+        faces,
+        edges: new_edges,
+        vertices: new_vertices,
+        smoothed_edges,
+    } = new;
+    for (edge, slot) in new_edges.into_iter().zip(edge_of) {
+        match slot {
+            Some(id) => edges[id] = edge,
+            None => edges.push(edge),
+        }
+    }
+    for (vertex, slot) in new_vertices.into_iter().zip(vertex_of) {
+        match slot {
+            Some(id) => vertices[id] = vertex,
+            None => vertices.push(vertex),
+        }
+    }
+    Ok(Geometry {
+        mesh,
+        triangle_face,
+        faces,
+        edges,
+        vertices,
+        smoothed_edges,
+    })
 }

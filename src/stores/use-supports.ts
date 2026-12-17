@@ -250,6 +250,17 @@ export function useSupports(
     },
     { deep: true },
   )
+  /** Moves the ids of the picked points after the `base` vertices of a new geometry. */
+  function rebasePoints(base: number) {
+    if (!part.value) return
+    const old = part.value.mesh.vertexPositions.length / 3
+    for (const target of [
+      selection.value,
+      ...[...supports.value, ...loads.value].map((item) => item.target),
+    ])
+      if (target.type === 'vertex')
+        target.ids = target.ids.map((id) => (id >= old ? id - old + base : id))
+  }
   function addSupport(kind: SupportKind, target: SupportTarget) {
     const support: Support = {
       id: nextId++,
@@ -348,6 +359,7 @@ export function useSupports(
     itemErrors,
     canSolve,
     constraints,
+    rebasePoints,
     select,
     setTarget,
     addPoint,

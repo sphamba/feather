@@ -127,7 +127,7 @@ All the fields are required, but `app`.
 | `simplify.t`       | number  | 0 to 1                  | 0.1     | The slider level for small faces            |
 | `optimized`        | object  |                         |         | Only if FEAther optimized the shape (3.3.1) |
 
-All the fields are required, except `optimized`. `part.vtp` holds the part after the face deletions and the shape optimization. A reader does not have to delete the faces or optimize the shape again. The faces of an optimized part keep the face ids of the part before the optimization, and the new surface has the next face id. A face that the optimization removed has no triangles. The edge and vertex ids are new, thus the supports and the loads of an optimized part are on faces only.
+All the fields are required, except `optimized`. `part.vtp` holds the part after the face deletions and the shape optimization. A reader does not have to delete the faces or optimize the shape again. The faces of an optimized part keep the face ids of the part before the optimization, and the new surface has the next face id. A face that the optimization removed has no triangles. The edges and the corners keep their ids too. An edge or a corner that the optimization removed is a cell with no point, and the new edges and corners get the next ids.
 
 #### 3.3.1 part.optimized
 
@@ -381,11 +381,11 @@ A reader does not have to read `part.stl`. `part.vtp` holds the processed part. 
 
 `part.vtp` is a VTK XML PolyData file. Refer to section 8.1 for the encoding. It holds the processed part with 3 cell types:
 
-| VTK cells | Part entity   | Points of a cell                       | Id array    |
-| --------- | ------------- | -------------------------------------- | ----------- |
-| `Verts`   | Corners       | 1                                      | `vertex_id` |
-| `Lines`   | Feature edges | 2 or more (one polyline for each edge) | `edge_id`   |
-| `Polys`   | Triangles     | 3                                      | `face_id`   |
+| VTK cells | Part entity   | Points of a cell                                             | Id array    |
+| --------- | ------------- | ------------------------------------------------------------ | ----------- |
+| `Verts`   | Corners       | 1, 0 for a removed corner                                    | `vertex_id` |
+| `Lines`   | Feature edges | 2 or more (one polyline for each edge), 0 for a removed edge | `edge_id`   |
+| `Polys`   | Triangles     | 3                                                            | `face_id`   |
 
 `Strips` is empty.
 

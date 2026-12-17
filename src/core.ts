@@ -64,8 +64,8 @@ export type MeshOptions = MeshConstraints & {
   lineWidth: number
 }
 
-/** Ids of the features that keep their material, the symmetry plane `[x, y, z, nx, ny, nz]` and the element size of the design mesh in the part unit. */
-export interface OptimizeInput {
+/** Ids of the features that keep their material, the symmetry plane `[x, y, z, nx, ny, nz]`, the element size of the design mesh in the part unit, and the mesh constraints of the last solve. */
+export interface OptimizeInput extends MeshConstraints {
   volumeFraction: number
   wallThickness: number
   lineWidth: number

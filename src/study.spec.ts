@@ -488,6 +488,37 @@ it('saves and opens a study with deleted faces with the same geometry, and resto
   expect([...opened.part!.mesh.faceIds]).toEqual([...original.faceIds])
 }, 300_000)
 
+it('saves and opens a part with an edge and a vertex that the shape optimization removed', async () => {
+  const store = useProjectStore()
+  await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
+  await store.deleteFaces([endFaces(store)[0]!])
+  const mesh = store.part!.mesh
+  const vertexPositions = mesh.vertexPositions.slice().fill(NaN, 0, 3)
+  const kept = Array.from({ length: mesh.edgeIds.length / 2 }, (_, at) => at).filter(
+    (at) => mesh.edgeIds[at * 2] !== 0,
+  )
+  store.part!.mesh = {
+    ...mesh,
+    vertexPositions,
+    edgeIds: Uint32Array.from(kept.flatMap((at) => [...mesh.edgeIds.subarray(at * 2, at * 2 + 2)])),
+    edgePositions: Float32Array.from(
+      kept.flatMap((at) => [...mesh.edgePositions.subarray(at * 6, at * 6 + 6)]),
+    ),
+  }
+  const bytes = (await store.exportStudy())!
+  expect(await validate(bytes)).toEqual(VALID)
+
+  const opened = await open(bytes)
+  expect(opened.error).toBe('')
+  const reopened = opened.part!.mesh
+  expect(reopened.edgeCount).toBe(mesh.edgeCount)
+  expect(reopened.edgeIds.includes(0)).toBe(false)
+  expect([...reopened.vertexPositions.subarray(0, 3)]).toEqual([NaN, NaN, NaN])
+  expect(
+    differences(reopened.vertexPositions.subarray(3), mesh.vertexPositions.subarray(3)),
+  ).toEqual([])
+}, 300_000)
+
 it('opens an old study with a simplified geometry', async () => {
   const store = useProjectStore()
   await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))

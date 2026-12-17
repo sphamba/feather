@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use super::{Lock, Point, plural};
-use crate::geometry::{Geometry, dot, sub};
+use crate::geometry::{Geometry, Vertex, dot, sub};
 
 pub struct FeatureNode {
     pub position: Point,
@@ -133,7 +133,7 @@ fn turn(a: Point, b: Point, c: Point) -> f64 {
     }
 }
 
-/// Corner nodes first (index = corner id), then edge nodes placed at equal steps of
+/// Corner nodes first (in the order of the vertices that are not removed), then edge nodes placed at equal steps of
 /// m(s) = ∫ds/h + τ(s)/θ_max along each edge.
 pub fn delaunay_feature_nodes(
     geometry: &Geometry,
@@ -182,24 +182,23 @@ fn feature_nodes_impl(
     zone_curve: &[(Point, f64)],
 ) -> (Vec<FeatureNode>, Vec<FeatureSegment>) {
     let pos = |i: u32| geometry.mesh.vertices[i as usize];
-    let corner: HashMap<u32, u32> = geometry
-        .vertices
-        .iter()
-        .enumerate()
-        .map(|(i, v)| (v.point, i as u32))
-        .collect();
-    let mut nodes: Vec<FeatureNode> = geometry
-        .vertices
-        .iter()
-        .enumerate()
-        .map(|(i, v)| FeatureNode {
-            position: pos(v.point),
-            lock: Lock::Corner(i as u32),
-        })
-        .collect();
+    let mut corner: HashMap<u32, u32> = HashMap::new();
+    let mut nodes: Vec<FeatureNode> = Vec::new();
+    for (i, v) in geometry.vertices.iter().enumerate() {
+        if v.point != Vertex::REMOVED {
+            corner.insert(v.point, nodes.len() as u32);
+            nodes.push(FeatureNode {
+                position: pos(v.point),
+                lock: Lock::Corner(i as u32),
+            });
+        }
+    }
     let mut segments = Vec::new();
     for (e, edge) in geometry.edges.iter().enumerate() {
         let e = e as u32;
+        if edge.points.is_empty() {
+            continue;
+        }
         let mut ids = edge.points.clone();
         let closed = ids.len() > 2 && ids[0] == ids[ids.len() - 1];
         let (pts, tau): (Vec<Point>, Vec<f64>) = if closed {

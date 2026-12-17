@@ -715,11 +715,9 @@ async function applyOption(option: PrintOption) {
       </button>
       <p class="help">
         {{
-          p.featureTargets
-            ? 'The optimized shape keeps only the faces of the part. Put the supports, the loads and the contacts on faces to optimize the shape.'
-            : p.settingsChanged
-              ? 'The settings changed. Restore the solved settings, or run the simulation again.'
-              : 'Removes the material that carries little load. Then makes a new mesh with your walls and infill, and runs the simulation again.'
+          p.settingsChanged
+            ? 'The settings changed. Restore the solved settings, or run the simulation again.'
+            : 'Removes the material that carries little load. Then makes a new mesh with your walls and infill, and runs the simulation again.'
         }}
       </p>
       <template v-if="p.optimizeResult">
