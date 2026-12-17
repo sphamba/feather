@@ -29,9 +29,6 @@ const SMOOTHING_STEPS: usize = 50;
 const BISECTION_STEPS: usize = 30;
 /// Relative residual of the phase 1 solves.
 const SOLVE_TOLERANCE: f64 = 1e-3;
-/// The iteration step of the previews.
-const PREVIEW_STEP: usize = 5;
-
 /// Barycentric centres of the 8 equal parts of a tetrahedron: the 4 corner tetrahedra, then the 4
 /// tetrahedra of the inner octahedron around its diagonal from the midpoint of edge 02 to the
 /// midpoint of edge 13.
@@ -748,7 +745,7 @@ impl Design {
     }
 
     /// Runs the optimization on the design mesh. `progress` gets the iteration, the volume
-    /// fraction and the compliance, and returns true to stop. Every `PREVIEW_STEP` iterations before
+    /// fraction and the compliance, and returns true to stop. At each iteration before
     /// `progress`, `preview` gets the raw surface of the current design: 9 coordinates in part units
     /// per triangle. Returns the volume fraction. If the compliance jumps, the design of the
     /// iteration before is the result. If the volume stays above the target for `STALL`
@@ -777,9 +774,7 @@ impl Design {
             let compliance: f64 = self.load.iter().zip(&u).map(|(f, u)| f * u).sum();
             last = Some(u);
             let fraction = solid.total / self.volume;
-            if let Some(preview) = preview.as_mut()
-                && iteration.is_multiple_of(PREVIEW_STEP)
-            {
+            if let Some(preview) = preview.as_mut() {
                 let surface = extract(&self.mesh.nodes, &self.split, &solid.field, 0).mesh;
                 preview(
                     surface

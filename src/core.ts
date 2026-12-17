@@ -137,7 +137,7 @@ export interface SolutionData {
 
 type MeshProgress = { stage: string; pass: number }
 type SolveProgress = { stage: string; iteration: number; residual: number; p: number }
-/** `preview`: the raw surface of the design, 9 values per triangle, every 5 iterations. */
+/** `preview`: the raw surface of the design, 9 values per triangle, at each iteration. */
 type OptimizeProgress = { step: number; volume: number; preview?: Float32Array }
 type Progress = MeshProgress | SolveProgress | OptimizeProgress
 

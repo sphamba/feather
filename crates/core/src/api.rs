@@ -2743,7 +2743,7 @@ impl Part {
     /// plane in part units. `callback(iteration, volumeFraction, compliance)` returns true to
     /// stop. `detailSize`: the element size of the solid design mesh in part units, which sets the
     /// level of detail; absent gives the default size. `preview(positions)` gets the raw surface of
-    /// the design every 5 iterations, 9 coordinates in part units per triangle. Returns the volume
+    /// the design at each iteration, 9 coordinates in part units per triangle. Returns the volume
     /// fraction.
     #[wasm_bindgen(js_name = optimizeStart)]
     #[allow(clippy::too_many_arguments)]

@@ -278,7 +278,7 @@ fn a_cantilever_at_half_volume_is_stiffer_than_a_uniform_density_change() {
 }
 
 #[test]
-fn a_preview_comes_every_5_iterations_as_a_closed_surface() {
+fn a_preview_comes_at_each_iteration_as_a_closed_surface() {
     let (mut part, ..) = cantilever([0.0, 0.0, -10.0]);
     let (iteration, mut previews) = (std::cell::Cell::new(0), Vec::new());
     part.optimize_start_with(
@@ -296,10 +296,9 @@ fn a_preview_comes_every_5_iterations_as_a_closed_surface() {
     )
     .unwrap();
     let iteration = iteration.get();
-    assert!(iteration >= 5, "{iteration} iterations");
-    assert_eq!(previews.len(), iteration / 5);
+    assert_eq!(previews.len(), iteration);
     let (first, positions) = &previews[0];
-    assert_eq!(*first, 5);
+    assert_eq!(*first, 1);
     assert!(!positions.is_empty() && positions.len() % 9 == 0);
     let mut edges: BTreeMap<[[u32; 3]; 2], usize> = BTreeMap::new();
     for triangle in positions.as_chunks::<9>().0 {
