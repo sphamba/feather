@@ -16,7 +16,7 @@ use feather_core::fem::elastic::{INFILL_MODULUS_N, Layered};
 use feather_core::fem::loads::Load;
 use feather_core::fem::nonlinear::solve_nonlinear_external;
 use feather_core::fem::supports::{Supports, SurfacePoint, projectors};
-use feather_core::fem::{solve_linear_contact, solve_linear_contact_mixed};
+use feather_core::fem::{Faces, solve_linear_contact, solve_linear_contact_mixed};
 use feather_core::mesh::Point;
 use feather_core::solver::pcg::{Couplings, solve_from_with_tolerance};
 use feather_core::solver::pmg::Multigrid;
@@ -163,12 +163,41 @@ pub fn app_supports(mesh: &Mesh, fixed: &[u32], sliding: &[(u32, Point)]) -> Sup
     supports
 }
 
-/// The supports, the faces and the face ids of the app solve.
-pub type AppInput = (Supports, Vec<[u32; 6]>, Vec<u32>);
+/// Adds the TRI6 and QUAD8 faces of the mesh with an id in `loaded` and returns the QUAD8 faces.
+/// The ids of the QUAD8 faces go after the ids of all TRI6 faces.
+fn add_faces(
+    mesh: &Mesh,
+    loaded: &[u32],
+    faces: &mut Vec<[u32; 6]>,
+    face_ids: &mut Vec<u32>,
+) -> Result<Vec<[u32; 8]>, String> {
+    let (mut quads, mut quad_ids) = (Vec::new(), Vec::new());
+    for (face, &id) in mesh.faces.iter().zip(&mesh.face_ids) {
+        if !loaded.contains(&id) {
+            continue;
+        }
+        if let Ok(face) = face.as_slice().try_into() {
+            faces.push(face);
+            face_ids.push(id);
+        } else {
+            quads.push(
+                face.as_slice()
+                    .try_into()
+                    .map_err(|_| "A face is not TRI6 or QUAD8.")?,
+            );
+            quad_ids.push(id);
+        }
+    }
+    face_ids.extend(quad_ids);
+    Ok(quads)
+}
+
+/// The supports, the TRI6 faces, the QUAD8 faces and the face ids of the app solve.
+pub type AppInput = (Supports, Vec<[u32; 6]>, Vec<[u32; 8]>, Vec<u32>);
 
 /// The supports and the faces of the app solve. A Production mesh uses `app_supports` and the app
 /// faces. A hand-built mesh uses `constraints`, a one-node face on each node of the ids in `held`,
-/// and the faces of the ids in `loaded`, which must be TRI6.
+/// and the faces of the ids in `loaded`.
 pub fn app_input(
     mesh: &Mesh,
     fixed: &[u32],
@@ -178,7 +207,12 @@ pub fn app_input(
 ) -> Result<AppInput, String> {
     if let Some(app) = &mesh.app {
         let supports = app_supports(mesh, fixed, sliding);
-        return Ok((supports, app.faces.clone(), app.face_ids.clone()));
+        return Ok((
+            supports,
+            app.faces.clone(),
+            app.quads.clone(),
+            app.face_ids.clone(),
+        ));
     }
     let (supports, mut faces, mut face_ids) = constraints(mesh, fixed, sliding);
     for &id in held {
@@ -187,17 +221,8 @@ pub fn app_input(
             face_ids.push(id);
         }
     }
-    for (face, &id) in mesh.faces.iter().zip(&mesh.face_ids) {
-        if loaded.contains(&id) {
-            faces.push(
-                face.as_slice()
-                    .try_into()
-                    .map_err(|_| "A load or a contact of the app needs TRI6 faces.")?,
-            );
-            face_ids.push(id);
-        }
-    }
-    Ok((supports, faces, face_ids))
+    let quads = add_faces(mesh, loaded, &mut faces, &mut face_ids)?;
+    Ok((supports, faces, quads, face_ids))
 }
 
 /// The linear solve of `Part::solve` with the input of `app_input`. A Production mesh has the
@@ -205,17 +230,17 @@ pub fn app_input(
 /// no geometry.
 pub fn solve_app(
     mesh: &Mesh,
-    (supports, faces, face_ids): &AppInput,
+    (supports, faces, quads, face_ids): &AppInput,
     loads: &[Load],
     (young, poisson, layered): Material,
 ) -> Result<Solution, String> {
     let started = Instant::now();
     let all = vec![true; mesh.tets.len()];
-    let (locks, geometry, raw_tets, infill) = match &mesh.app {
+    let (locks, geometry, raw_cells, infill) = match &mesh.app {
         Some(app) => (
             app.locks.as_slice(),
             Some(&app.geometry),
-            app.raw_tets.as_slice(),
+            app.raw_cells.as_slice(),
             app.infill,
         ),
         None => (&[][..], None, all.as_slice(), 1.0),
@@ -226,7 +251,7 @@ pub fn solve_app(
         solve_linear_contact(
             &mesh.nodes,
             &mesh.tets,
-            faces,
+            Faces::new(faces, quads),
             face_ids,
             locks,
             geometry,
@@ -243,11 +268,11 @@ pub fn solve_app(
             &mesh.tets,
             &mesh.prisms,
             &mesh.pyramids,
-            faces,
+            Faces::new(faces, quads),
             face_ids,
             locks,
             geometry,
-            raw_tets,
+            raw_cells,
             infill,
             [young, poisson, 0.0, INFILL_MODULUS_N],
             layered,
@@ -298,7 +323,14 @@ pub fn solve_material(
     }
     let started = Instant::now();
     let (supports, faces, face_ids) = constraints(mesh, fixed, sliding);
-    let projectors = projectors(&mesh.nodes, &faces, &face_ids, &[], None, &supports);
+    let projectors = projectors(
+        &mesh.nodes,
+        Faces::tri6(&faces),
+        &face_ids,
+        &[],
+        None,
+        &supports,
+    );
     let matrix = assemble_mixed(
         &mesh.nodes,
         &mesh.tets,
@@ -346,7 +378,7 @@ pub struct Nonlinear {
 }
 
 /// The nonlinear solve of `feather_core::fem::nonlinear` with the dead load vector `f` and the
-/// follower loads on the TRI6 faces of the mesh. A Production mesh uses the app faces, supports
+/// follower loads on the TRI6 and QUAD8 faces of the mesh. A Production mesh uses the app faces, supports
 /// and geometry, with no follower load. Each converged load step adds a curve row: the
 /// load fraction times `load`, then the values of `measure`.
 #[allow(clippy::too_many_arguments)]
@@ -369,20 +401,11 @@ pub fn solve_nonlinear(
             _ => Vec::new(),
         })
         .collect();
-    for (face, &id) in mesh.faces.iter().zip(&mesh.face_ids) {
-        if loaded.contains(&id) {
-            faces.push(
-                face.as_slice()
-                    .try_into()
-                    .map_err(|_| "A follower load needs TRI6 faces.")?,
-            );
-            face_ids.push(id);
-        }
-    }
+    let mut quads = add_faces(mesh, &loaded, &mut faces, &mut face_ids)?;
     let (locks, geometry) = match &mesh.app {
         Some(app) => {
             supports = app_supports(mesh, fixed, sliding);
-            (faces, face_ids) = (app.faces.clone(), app.face_ids.clone());
+            (faces, quads, face_ids) = (app.faces.clone(), app.quads.clone(), app.face_ids.clone());
             (app.locks.as_slice(), Some(&app.geometry))
         }
         None => (&[][..], None),
@@ -395,7 +418,7 @@ pub fn solve_nonlinear(
         &mesh.prisms,
         &mesh.pyramids,
         &vec![true; mesh.tets.len()],
-        &faces,
+        Faces::new(&faces, &quads),
         &face_ids,
         locks,
         geometry,

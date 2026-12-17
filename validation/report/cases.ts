@@ -252,8 +252,8 @@ export const CASES: Record<string, CaseText> = {
       '\\delta = \\frac{(P - R) L}{EA}, \\quad \\sigma = -\\frac{R}{A}',
     ],
     notes: [
-      'The stress in each bar is homogeneous. $\\delta$ is the mean x displacement of the loaded face. $R$ is the sum of the forces of the active contact pairs. $\\sigma$ is $\\sigma_{xx}$ at the middle of the second bar.',
-      'On the hand-built meshes the 2 contact faces have the same mesh, and the values are exact. On the Production meshes the 2 contact faces have different meshes. Thus the node-to-surface contact is not exact, but its error stays below $10^{-4}$.',
+      'The stress in each bar is homogeneous. $\\delta$ is the mean x displacement of the loaded face. $R$ is the sum of the forces of the active contact pairs. $\\sigma$ is $\\sigma_{xx}$ at the middle of the second bar, on the side face $z = 0$.',
+      'On the TET10 and PENTA15 meshes the 2 contact faces have the same mesh, and the values are exact. The PYRA13 end faces are QUAD8 faces, and so are some Mix end faces from $n = 2$. For a uniform pressure on a QUAD8 face, the consistent nodal forces at the corners are negative. A contact pair cannot pull, so the corner pairs open, and the stress near the contact faces is not homogeneous. Thus these 2 families have an error of order $h$. On the Production meshes the 2 contact faces have different meshes. Thus the node-to-surface contact is not exact, but its error stays below $10^{-4}$.',
     ],
   },
   'DC-1': {

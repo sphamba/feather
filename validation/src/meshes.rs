@@ -243,12 +243,14 @@ pub struct App {
     pub geometry: Geometry,
     pub locks: Vec<Lock>,
     pub faces: Vec<[u32; 6]>,
-    /// STL face id of each face.
+    pub quads: Vec<[u32; 8]>,
+    /// STL face id of each face, then of each quad.
     pub face_ids: Vec<u32>,
     /// The validation id of each STL face id.
     pub ids: HashMap<u32, u32>,
-    /// The cells with the filament material. The other tets have the infill material.
-    pub raw_tets: Vec<bool>,
+    /// The cells with the filament material, in the order tets, prisms, pyramids. The other cells
+    /// have the infill material.
+    pub raw_cells: Vec<bool>,
     pub infill: f64,
 }
 
@@ -313,7 +315,7 @@ fn production(
     let mesh_infill = infill.unwrap_or(INFILL);
     let mut cache = None;
     let solid = infill_solid(&mut cache, &geometry, WALL, mesh_infill, Some(LINE_WIDTH))?;
-    let (mut mesh, locks, faces, face_ids, raw_tets) = match solid {
+    let (mut mesh, locks, faces, quads, face_ids, raw_cells) = match solid {
         Some(solid) => {
             let layer = layered_mesh(&geometry, solid, &params, None, WALL, &mut |_, _| {})
                 .map_err(|error| error.to_string())?;
@@ -322,7 +324,12 @@ fn production(
                 tets: layer.tets,
                 prisms: layer.prisms,
                 pyramids: layer.pyramids,
-                faces: layer.faces.iter().map(|face| face.to_vec()).collect(),
+                faces: layer
+                    .faces
+                    .iter()
+                    .map(|face| face.to_vec())
+                    .chain(layer.quads.iter().map(|face| face.to_vec()))
+                    .collect(),
                 face_ids: Vec::new(),
                 volume: 0.0,
                 app: None,
@@ -331,8 +338,14 @@ fn production(
                 mesh,
                 layer.locks,
                 layer.faces,
+                layer.quads,
                 layer.face_ids,
-                layer.raw_tets,
+                layer
+                    .raw_tets
+                    .into_iter()
+                    .chain(layer.raw_prisms)
+                    .chain(layer.raw_pyramids)
+                    .collect(),
             )
         }
         None => {
@@ -344,13 +357,19 @@ fn production(
                 tets: solid.tets,
                 prisms: Vec::new(),
                 pyramids: Vec::new(),
-                faces: solid.faces.iter().map(|face| face.to_vec()).collect(),
+                faces: solid
+                    .faces
+                    .iter()
+                    .map(|face| face.to_vec())
+                    .chain(solid.quads.iter().map(|face| face.to_vec()))
+                    .collect(),
                 face_ids: Vec::new(),
                 volume: 0.0,
                 app: None,
             };
-            let raw_tets = vec![solid_fraction(WALL, mesh_infill) >= 1.0; mesh.tets.len()];
-            (mesh, solid.locks, solid.faces, solid.face_ids, raw_tets)
+            let raw_cells = vec![solid_fraction(WALL, mesh_infill) >= 1.0; mesh.tets.len()];
+            let (faces, quads) = (solid.faces, solid.quads);
+            (mesh, solid.locks, faces, quads, solid.face_ids, raw_cells)
         }
     };
     mesh.volume = mesh.check_jacobians()?;
@@ -372,9 +391,10 @@ fn production(
         geometry,
         locks,
         faces,
+        quads,
         face_ids,
         ids,
-        raw_tets,
+        raw_cells,
         infill: infill.unwrap_or(1.0),
     });
     Ok(mesh)

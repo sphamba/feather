@@ -13,8 +13,11 @@ const SLENDERNESS: f64 = 20.0;
 const LENGTH: f64 = SLENDERNESS * SIDE;
 /// Tip rotation at the full load: a quarter circle.
 const ANGLE: f64 = PI / 2.0;
-const QUAD8_END: &str = "The end face has QUAD8 faces. The follower moment of the solver \
-                         integrates only on TRI6 faces.";
+const MIX_STALL: &str = "At n = 2 the solve stops at 95 % of the moment. Near the converged state of a \
+                         load step, the linear solve of the nonsymmetric tangent of the follower \
+                         moment stops at a relative residual of approximately 0.1. Thus each load \
+                         step is cut, and the step becomes too small. The levels n = 2 and n = 4 \
+                         are not in the results.";
 
 fn bending_stiffness() -> f64 {
     YOUNG * SIDE.powi(4) / 12.0
@@ -61,8 +64,8 @@ pub fn cases() -> Vec<Case> {
             },
         ],
         base: 1,
-        levels: [3, 3, 0, 0, 0],
-        notes: [None, None, Some(QUAD8_END), Some(QUAD8_END), None],
+        levels: [3, 3, 3, 1, 0],
+        notes: [None, None, None, Some(MIX_STALL), None],
         curve: &["moment", "tip_x", "tip_z"],
         reference_curve: (0..=20)
             .map(|i| {
