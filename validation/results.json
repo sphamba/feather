@@ -765,7 +765,7 @@
               "h": 3.0313437240381047,
               "dofs": 2538,
               "cells": 359,
-              "solve_time": 0.099116893,
+              "solve_time": 0.119326573,
               "pcg_iterations": 28,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -784,7 +784,7 @@
               "h": 2.732758832531991,
               "dofs": 3453,
               "cells": 490,
-              "solve_time": 0.116263109,
+              "solve_time": 0.091836659,
               "pcg_iterations": 15,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -800,46 +800,46 @@
             },
             {
               "n": 4,
-              "h": 1.4095161293135294,
-              "dofs": 17736,
-              "cells": 3571,
-              "solve_time": 0.702381774,
-              "pcg_iterations": 41,
+              "h": 1.5052616992912036,
+              "dofs": 15195,
+              "cells": 2932,
+              "solve_time": 0.657201703,
+              "pcg_iterations": 38,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "tip_deflection": 1.99760480118459,
-                "bending_deflection": 0.059999366057634895
+                "tip_deflection": 1.9975928787214448,
+                "bending_deflection": 0.060003240358730725
               },
               "errors": {
-                "tip_deflection": 0.008927961309491028,
-                "bending_deflection": 1.0565706085041704e-5
+                "tip_deflection": 0.008933876403331665,
+                "bending_deflection": 5.400597884545426e-5
               },
               "curve": []
             },
             {
               "n": 8,
-              "h": 0.8245363975787413,
-              "dofs": 85362,
-              "cells": 17839,
-              "solve_time": 4.914413156,
-              "pcg_iterations": 77,
+              "h": 0.8213109214252077,
+              "dofs": 86004,
+              "cells": 18050,
+              "solve_time": 5.579743913,
+              "pcg_iterations": 76,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "tip_deflection": 2.000324786198624,
-                "bending_deflection": 0.0599990045197234
+                "tip_deflection": 2.000296640164903,
+                "bending_deflection": 0.0599979799150524
               },
               "errors": {
-                "tip_deflection": 0.0075784946424767245,
-                "bending_deflection": 1.6591337943331712e-5
+                "tip_deflection": 0.007592458739381384,
+                "bending_deflection": 3.366808245993299e-5
               },
               "curve": []
             }
           ],
           "rates": {
-            "tip_deflection": [3.2512205397494784, 0.2623273831668574, 0.3056312154752869],
-            "bending_deflection": [14.480562268797902, 3.175315776358212, -0.8416331709072371]
+            "tip_deflection": [3.2512205397494784, 0.29012659270004093, 0.2685530755899301],
+            "bending_deflection": [14.480562268797902, 0.789450462958177, 0.7800076673646704]
           }
         }
       ]
@@ -1229,7 +1229,7 @@
               "h": 3.0313437240381047,
               "dofs": 2538,
               "cells": 359,
-              "solve_time": 0.076805373,
+              "solve_time": 0.096995837,
               "pcg_iterations": 22,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -1248,7 +1248,7 @@
               "h": 2.732758832531991,
               "dofs": 3453,
               "cells": 490,
-              "solve_time": 0.067371253,
+              "solve_time": 0.082799023,
               "pcg_iterations": 13,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -1264,46 +1264,46 @@
             },
             {
               "n": 4,
-              "h": 1.4095161293135294,
-              "dofs": 17736,
-              "cells": 3571,
-              "solve_time": 0.506959264,
+              "h": 1.5052616992912036,
+              "dofs": 15195,
+              "cells": 2932,
+              "solve_time": 0.681896848,
               "pcg_iterations": 31,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "twist": 0.0917349655392225,
-                "shear_stress": 4.772194499346075
+                "twist": 0.0916676387129266,
+                "shear_stress": 4.779764189793023
               },
               "errors": {
-                "twist": 0.008013259691038341,
-                "shear_stress": 0.0065948914797062845
+                "twist": 0.008741306173206159,
+                "shear_stress": 0.005019144900025678
               },
               "curve": []
             },
             {
               "n": 8,
-              "h": 0.8245363975787413,
-              "dofs": 85362,
-              "cells": 17839,
-              "solve_time": 3.2297694359999998,
-              "pcg_iterations": 52,
+              "h": 0.8213109214252077,
+              "dofs": 86004,
+              "cells": 18050,
+              "solve_time": 4.286814335,
+              "pcg_iterations": 56,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "twist": 0.09235704376709641,
-                "shear_stress": 4.781747143311193
+                "twist": 0.0923674446192593,
+                "shear_stress": 4.785523761498858
               },
               "errors": {
-                "twist": 0.0012863442792483708,
-                "shear_stress": 0.004606362865433747
+                "twist": 0.0011738734523084637,
+                "shear_stress": 0.0038202021586413075
               },
               "curve": []
             }
           ],
           "rates": {
-            "twist": [-0.307788349400615, 0.8228051500207065, 3.411711984819645],
-            "shear_stress": [3.6025824064288945, 4.249619122130792, 0.6692835218307414]
+            "twist": [-0.307788349400615, 0.7676575354561345, 3.3141027161154732],
+            "shear_stress": [3.6025824064288945, 5.175797883750441, 0.4505564407667561]
           }
         }
       ]
@@ -1688,84 +1688,84 @@
           "levels": [
             {
               "n": 1,
-              "h": 0.8138170006108669,
-              "dofs": 34836,
-              "cells": 6799,
-              "solve_time": 0.284094205,
-              "pcg_iterations": 13,
+              "h": 0.83917903009885,
+              "dofs": 32301,
+              "cells": 6201,
+              "solve_time": 0.379600474,
+              "pcg_iterations": 12,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "inner_displacement": 0.03997816014544367,
-                "hoop_stress": 7.091322837053579
+                "inner_displacement": 0.039979796543917805,
+                "hoop_stress": 7.1876570193490945
               },
               "errors": {
-                "inner_displacement": 0.0005459963639082785,
-                "hoop_stress": 0.007214802812498959
+                "inner_displacement": 0.0005050864020549051,
+                "hoop_stress": 0.006271982708873178
               },
               "curve": []
             },
             {
               "n": 2,
-              "h": 0.8118448788917139,
-              "dofs": 35019,
-              "cells": 6849,
-              "solve_time": 0.280119516,
-              "pcg_iterations": 11,
+              "h": 0.8066742704389598,
+              "dofs": 35298,
+              "cells": 6984,
+              "solve_time": 0.383081108,
+              "pcg_iterations": 12,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "inner_displacement": 0.03998159799181242,
-                "hoop_stress": 6.956780001715831
+                "inner_displacement": 0.03993457708849154,
+                "hoop_stress": 6.943528936819599
               },
               "errors": {
-                "inner_displacement": 0.0004600502046895813,
-                "hoop_stress": 0.02605079975978368
+                "inner_displacement": 0.0016355727877115367,
+                "hoop_stress": 0.02790594884525614
               },
               "curve": []
             },
             {
               "n": 4,
-              "h": 0.6875626668225236,
-              "dofs": 55620,
-              "cells": 11275,
-              "solve_time": 0.409324727,
-              "pcg_iterations": 10,
+              "h": 0.5385160023117482,
+              "dofs": 106248,
+              "cells": 23467,
+              "solve_time": 0.973012638,
+              "pcg_iterations": 9,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "inner_displacement": 0.03998958721573959,
-                "hoop_stress": 7.035333301934179
+                "inner_displacement": 0.03999155637572499,
+                "hoop_stress": 7.032175469416169
               },
               "errors": {
-                "inner_displacement": 0.00026031960651019814,
-                "hoop_stress": 0.015053337729215048
+                "inner_displacement": 0.00021109060687526243,
+                "hoop_stress": 0.015495434281736439
               },
               "curve": []
             },
             {
               "n": 8,
-              "h": 0.6069947160897295,
-              "dofs": 88890,
-              "cells": 16387,
-              "solve_time": 0.729653591,
-              "pcg_iterations": 9,
+              "h": 0.5941152735509935,
+              "dofs": 93519,
+              "cells": 17476,
+              "solve_time": 1.9450909969999999,
+              "pcg_iterations": 21,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "inner_displacement": 0.039997180465154165,
-                "hoop_stress": 7.271532002122972
+                "inner_displacement": 0.039997124244425405,
+                "hoop_stress": 7.271024412328009
               },
               "errors": {
-                "inner_displacement": 7.048837114588535e-5,
-                "hoop_stress": 0.01801448029721598
+                "inner_displacement": 7.189388936488378e-5,
+                "hoop_stress": 0.017943417725921174
               },
               "curve": []
             }
           ],
           "rates": {
-            "inner_displacement": [70.5934755018786, 3.427047073303998, 10.48248478234113],
-            "hoop_stress": [-529.1783877702802, 3.300799888720722, -1.4408407867085733]
+            "inner_displacement": [-29.744215919633344, 5.0666839647306166, -10.962124733411995],
+            "hoop_stress": [-37.78713852809885, 1.455804190995214, 1.492811670414956]
           }
         }
       ]
@@ -2581,7 +2581,7 @@
               "h": 3.0313437240381047,
               "dofs": 2538,
               "cells": 359,
-              "solve_time": 0.097162652,
+              "solve_time": 0.113786177,
               "pcg_iterations": 26,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -2600,7 +2600,7 @@
               "h": 2.732758832531991,
               "dofs": 3453,
               "cells": 490,
-              "solve_time": 0.09278447,
+              "solve_time": 0.104339013,
               "pcg_iterations": 16,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -2616,46 +2616,46 @@
             },
             {
               "n": 4,
-              "h": 1.4095161293135294,
-              "dofs": 17736,
-              "cells": 3571,
-              "solve_time": 0.651242325,
-              "pcg_iterations": 41,
+              "h": 1.5052616992912036,
+              "dofs": 15195,
+              "cells": 2932,
+              "solve_time": 0.627150485,
+              "pcg_iterations": 36,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "twist": 0.071370037532422,
-                "shear_stress": 4.678255727055757
+                "twist": 0.07131770832864931,
+                "shear_stress": 4.68788044708813
               },
               "errors": {
-                "twist": 0.008845341762226237,
-                "shear_stress": 0.005144832959622116
+                "twist": 0.009572065971354198,
+                "shear_stress": 0.0030980866904630885
               },
               "curve": []
             },
             {
               "n": 8,
-              "h": 0.8245363975787413,
-              "dofs": 85362,
-              "cells": 17839,
-              "solve_time": 3.003165369,
+              "h": 0.8213109214252077,
+              "dofs": 86004,
+              "cells": 18050,
+              "solve_time": 3.060705101,
               "pcg_iterations": 48,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "twist": 0.07190351580292592,
-                "shear_stress": 4.681096371218169
+                "twist": 0.07191157550746202,
+                "shear_stress": 4.684683692302833
               },
               "errors": {
-                "twist": 0.0014366378976895077,
-                "shear_stress": 0.00454075535301435
+                "twist": 0.0013247083825712416,
+                "shear_stress": 0.003777893054514665
               },
               "curve": []
             }
           ],
           "rates": {
-            "twist": [-0.32882569772678766, 0.7014069802361084, 3.3898761422465102],
-            "shear_stress": [2.8658878904451566, 4.694647750734393, 0.23294307458559615]
+            "twist": [-0.32882569772678766, 0.6463022527524181, 3.264427941305074],
+            "shear_stress": [2.8658878904451566, 6.062550494863638, -0.3274597051969669]
           }
         }
       ]
@@ -3510,7 +3510,7 @@
               "h": 3.0313437240381047,
               "dofs": 2538,
               "cells": 359,
-              "solve_time": 17.302676113,
+              "solve_time": 20.002297615,
               "pcg_iterations": 3754,
               "newton_iterations": 29,
               "load_steps": 4,
@@ -3532,7 +3532,7 @@
               "h": 2.732758832531991,
               "dofs": 3453,
               "cells": 490,
-              "solve_time": 23.757202679,
+              "solve_time": 28.07634878,
               "pcg_iterations": 3971,
               "newton_iterations": 35,
               "load_steps": 5,
@@ -3552,12 +3552,12 @@
             },
             {
               "n": 4,
-              "h": 1.4095161293135294,
-              "dofs": 17736,
-              "cells": 3571,
-              "solve_time": 133.358496588,
-              "pcg_iterations": 9065,
-              "newton_iterations": 57,
+              "h": 1.5052616992912036,
+              "dofs": 15195,
+              "cells": 2932,
+              "solve_time": 139.116084968,
+              "pcg_iterations": 8415,
+              "newton_iterations": 54,
               "load_steps": 5,
               "values": {
                 "limit_moment": 9932.812499999998
@@ -3566,39 +3566,41 @@
                 "limit_moment": 0.006718750000000182
               },
               "curve": [
-                [2400, 0.1441332963557981],
-                [8400, 0.57151828407944],
-                [9299.999999999998, 0.8715447799699133],
-                [9637.499999999998, 1.2661176527545266],
-                [9932.812499999998, 4.667991151664887]
+                [2400, 0.14413326712839614],
+                [8400, 0.5714712900225585],
+                [9299.999999999998, 0.869823508491706],
+                [9637.499999999998, 1.2594993607614433],
+                [9932.812499999998, 4.249931844935105]
               ]
             },
             {
               "n": 8,
-              "h": 0.8245363975787413,
-              "dofs": 85362,
-              "cells": 17839,
-              "solve_time": 724.634517981,
-              "pcg_iterations": 12455,
-              "newton_iterations": 53,
-              "load_steps": 5,
+              "h": 0.8213109214252077,
+              "dofs": 86004,
+              "cells": 18050,
+              "solve_time": 1619.129824407,
+              "pcg_iterations": 25404,
+              "newton_iterations": 72,
+              "load_steps": 7,
               "values": {
-                "limit_moment": 9932.812499999998
+                "limit_moment": 9921.42105102539
               },
               "errors": {
-                "limit_moment": 0.006718750000000182
+                "limit_moment": 0.007857894897460938
               },
               "curve": [
-                [2400, 0.14393033470583724],
-                [8400, 0.571251939793925],
-                [9299.999999999998, 0.8640473119356418],
-                [9637.499999999998, 1.1982442766269104],
-                [9932.812499999998, 2.862236170670555]
+                [2400, 0.14393034829265253],
+                [8400, 0.5713841224544488],
+                [9299.999999999998, 0.8628535577764848],
+                [9637.499999999998, 1.1953556373009435],
+                [9785.156249999998, 1.552110679810972],
+                [9854.3701171875, 1.900023144287676],
+                [9921.42105102539, 2.6218278678687015]
               ]
             }
           ],
           "rates": {
-            "limit_moment": [-9.53389981264503, 0, 0]
+            "limit_moment": [-9.53389981264503, 0, -0.25851992814728386]
           }
         }
       ]
@@ -5658,7 +5660,7 @@
               "h": 3.6018758732482277,
               "dofs": 4485,
               "cells": 642,
-              "solve_time": 1.018502693,
+              "solve_time": 1.114826104,
               "pcg_iterations": 22,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -5675,7 +5677,7 @@
               "h": 3.6018758732482277,
               "dofs": 4485,
               "cells": 642,
-              "solve_time": 1.016753461,
+              "solve_time": 1.113719213,
               "pcg_iterations": 22,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -5692,7 +5694,7 @@
               "h": 2.4879640501616658,
               "dofs": 10947,
               "cells": 1948,
-              "solve_time": 1.974349954,
+              "solve_time": 2.766212498,
               "pcg_iterations": 39,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -5706,24 +5708,24 @@
             },
             {
               "n": 8,
-              "h": 1.2140574332025484,
-              "dofs": 78237,
-              "cells": 16765,
-              "solve_time": 19.8639255,
-              "pcg_iterations": 69,
+              "h": 1.2393601648305423,
+              "dofs": 74085,
+              "cells": 15759,
+              "solve_time": 21.537561776,
+              "pcg_iterations": 59,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "critical_load": 154.48133868037854
+                "critical_load": 154.4813316069705
               },
               "errors": {
-                "critical_load": 0.003349459410199936
+                "critical_load": 0.003349413468727769
               },
               "curve": []
             }
           ],
           "rates": {
-            "critical_load": [null, 0.45696093642149643, 0.3907508591499313]
+            "critical_load": [null, 0.45696093642149643, 0.40233671852982966]
           }
         }
       ]
@@ -6112,7 +6114,7 @@
               "h": 3.6018758732482277,
               "dofs": 4485,
               "cells": 642,
-              "solve_time": 0.94606267,
+              "solve_time": 1.04404,
               "pcg_iterations": 0,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6131,7 +6133,7 @@
               "h": 3.6018758732482277,
               "dofs": 4485,
               "cells": 642,
-              "solve_time": 0.934356615,
+              "solve_time": 1.064352397,
               "pcg_iterations": 0,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6150,7 +6152,7 @@
               "h": 2.4879640501616658,
               "dofs": 10947,
               "cells": 1948,
-              "solve_time": 1.6683889669999998,
+              "solve_time": 1.9956151580000001,
               "pcg_iterations": 0,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6166,27 +6168,27 @@
             },
             {
               "n": 8,
-              "h": 1.2140574332025484,
-              "dofs": 78237,
-              "cells": 16765,
-              "solve_time": 18.341714821,
+              "h": 1.2393601648305423,
+              "dofs": 74085,
+              "cells": 15759,
+              "solve_time": 17.793854989,
               "pcg_iterations": 0,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "frequency_1": 52.227101013477586,
-                "frequency_2": 323.57255963564324
+                "frequency_1": 52.22711001719184,
+                "frequency_2": 323.5726711037935
               },
               "errors": {
-                "frequency_1": 0.0017313729326121666,
-                "frequency_2": 0.009681804662752628
+                "frequency_1": 0.0017315456265367057,
+                "frequency_2": 0.009681463506081293
               },
               "curve": []
             }
           ],
           "rates": {
-            "frequency_1": [null, 0.641448672587361, 0.6219645731794804],
-            "frequency_2": [null, -0.7492251345447917, -0.16956871427251174]
+            "frequency_1": [null, 0.641448672587361, 0.6402315228737481],
+            "frequency_2": [null, -0.7492251345447917, -0.17453736168049092]
           }
         }
       ]
@@ -6617,7 +6619,7 @@
               "h": 1.710261037703433,
               "dofs": 9342,
               "cells": 1999,
-              "solve_time": 1.148977889,
+              "solve_time": 1.25931546,
               "pcg_iterations": 45,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6638,7 +6640,7 @@
               "h": 2.0285282520004557,
               "dofs": 6042,
               "cells": 1198,
-              "solve_time": 0.524719446,
+              "solve_time": 0.596090632,
               "pcg_iterations": 50,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6659,7 +6661,7 @@
               "h": 2.060556796948183,
               "dofs": 7335,
               "cells": 1143,
-              "solve_time": 0.72642588,
+              "solve_time": 0.821059425,
               "pcg_iterations": 17,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6680,7 +6682,7 @@
               "h": 0.983400083868369,
               "dofs": 51792,
               "cells": 10515,
-              "solve_time": 13.492122605,
+              "solve_time": 15.469167341,
               "pcg_iterations": 21,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -7047,7 +7049,7 @@
               "h": 3.0313437240381047,
               "dofs": 2538,
               "cells": 359,
-              "solve_time": 0.09166256,
+              "solve_time": 0.10378406,
               "pcg_iterations": 28,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -7064,7 +7066,7 @@
               "h": 2.732758832531991,
               "dofs": 3453,
               "cells": 490,
-              "solve_time": 0.101759312,
+              "solve_time": 0.110092978,
               "pcg_iterations": 19,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -7078,41 +7080,41 @@
             },
             {
               "n": 4,
-              "h": 1.4095161293135294,
-              "dofs": 17736,
-              "cells": 3571,
-              "solve_time": 0.569390328,
+              "h": 1.5052616992912036,
+              "dofs": 15195,
+              "cells": 2932,
+              "solve_time": 0.675356259,
               "pcg_iterations": 36,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "reaction_force": 10.090135318524467
+                "reaction_force": 10.090276262870947
               },
               "errors": {
-                "reaction_force": 0.009013531852446733
+                "reaction_force": 0.009027626287094748
               },
               "curve": []
             },
             {
               "n": 8,
-              "h": 0.8245363975787413,
-              "dofs": 85362,
-              "cells": 17839,
-              "solve_time": 3.392608041,
+              "h": 0.8213109214252077,
+              "dofs": 86004,
+              "cells": 18050,
+              "solve_time": 3.921631042,
               "pcg_iterations": 55,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "reaction_force": 10.075955224620873
+                "reaction_force": 10.076636717478813
               },
               "errors": {
-                "reaction_force": 0.007595522462087345
+                "reaction_force": 0.0076636717478812955
               },
               "curve": []
             }
           ],
           "rates": {
-            "reaction_force": [3.216267847516746, 0.2942317727063165, 0.31923591713779803]
+            "reaction_force": [3.216267847516746, 0.324037549911155, 0.2703743235384616]
           }
         }
       ]
