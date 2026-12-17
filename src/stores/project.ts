@@ -191,6 +191,8 @@ export const useProjectStore = defineStore('project', () => {
   const {
     optimizeOpen,
     optimizeVolume,
+    detailSize,
+    defaultDetailSize,
     frozen,
     symmetry,
     optimizing,
@@ -513,6 +515,8 @@ export const useProjectStore = defineStore('project', () => {
     refine,
     optimizeOpen,
     optimizeVolume,
+    detailSize,
+    defaultDetailSize,
     frozen,
     symmetry,
     optimizing,

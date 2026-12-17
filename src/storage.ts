@@ -106,9 +106,12 @@ export function storedGpu(): GpuSettings {
 export const setStoredGpu = (settings: GpuSettings) =>
   localStorage.setItem(GPU, JSON.stringify(settings))
 
+const folds = new Map<string, HTMLDetailsElement>()
+
 /** Keeps the open state of a `<details>` fold in the browser, with one key for each fold. The fold is closed on the first visit, or open with `v-fold:open`. */
 export const vFold: Directive<HTMLDetailsElement, string> = {
   beforeMount(element, { value, arg }) {
+    folds.set(value, element)
     element.open = arg === 'open'
     try {
       const stored = localStorage.getItem(FOLD + value)
@@ -120,4 +123,16 @@ export const vFold: Directive<HTMLDetailsElement, string> = {
       } catch {}
     })
   },
+  unmounted(element, { value }) {
+    if (folds.get(value) === element) folds.delete(value)
+  },
+}
+
+/** Closes the fold with this key, also when it is not shown. */
+export function closeFold(key: string) {
+  try {
+    localStorage.setItem(FOLD + key, 'closed')
+  } catch {}
+  const element = folds.get(key)
+  if (element) element.open = false
 }

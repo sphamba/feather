@@ -205,7 +205,7 @@ fn optimize(
 ) -> (f64, Vec<f64>) {
     let mut compliances = Vec::new();
     let fraction = part
-        .optimize_start_with(fraction, 0.0, None, frozen, plane, &mut |_, _, c| {
+        .optimize_start_with(fraction, 0.0, None, frozen, plane, None, &mut |_, _, c| {
             compliances.push(c);
             false
         })
@@ -269,6 +269,33 @@ fn a_cantilever_at_half_volume_is_stiffer_than_a_uniform_density_change() {
 }
 
 #[test]
+fn a_smaller_detail_size_gives_more_detail_and_reaches_the_target() {
+    let [coarse, fine] = [4.0, 2.0].map(|size| {
+        let (mut part, ..) = cantilever([0.0, 0.0, -10.0]);
+        let fraction = part
+            .optimize_start_with(
+                0.5,
+                0.0,
+                None,
+                [vec![], vec![], vec![]],
+                None,
+                Some(size),
+                &mut |_, _, _| false,
+            )
+            .unwrap();
+        assert!((fraction - 0.5).abs() < 0.02, "volume fraction {fraction}");
+        part.geometry.mesh.triangles.len()
+    });
+    eprintln!("surface triangles: detail size 4: {coarse}, detail size 2: {fine}");
+    assert!(fine > coarse);
+    let (mut part, ..) = cantilever([0.0, 0.0, -10.0]);
+    let none = [vec![], vec![], vec![]];
+    let zero =
+        part.optimize_start_with(0.5, 0.0, None, none, None, Some(0.0), &mut |_, _, _| false);
+    assert_eq!(zero.unwrap_err(), "The detail size must be more than 0.");
+}
+
+#[test]
 fn a_lost_load_path_stops_at_the_iteration_before() {
     let force = [0.0, 8.0, -10.0];
     let (mut part, fixed, loaded) = cantilever(force);
@@ -316,6 +343,7 @@ fn a_symmetry_plane_gives_a_symmetric_shape() {
                 None,
                 none.clone(),
                 Some(&zero),
+                None,
                 &mut |_, _, _| false,
             );
             assert!(error.is_err());
@@ -350,6 +378,7 @@ fn a_part_with_walls_and_the_default_mesh_size_reaches_its_target() {
             study.wall,
             Some(study.line),
             [vec![], vec![], vec![]],
+            None,
             None,
             &mut |_, _, _| false,
         )
@@ -464,6 +493,7 @@ fn run_study(
     study: Study,
     fraction: f64,
     plane: Option<[f64; 6]>,
+    detail: Option<f64>,
     out: Option<&str>,
 ) -> Result<(), String> {
     let total = crate::par::now();
@@ -482,6 +512,7 @@ fn run_study(
             Some(study.line),
             [vec![], vec![], vec![]],
             plane.as_ref().map(|plane| &plane[..]),
+            detail,
             &mut |k, _, compliance| {
                 (iterations, optimized) = (k, compliance);
                 false
@@ -586,9 +617,20 @@ fn the_simple_bracket_study_runs_to_the_end() {
         study,
         0.7,
         None,
+        None,
         Some("/tmp/claude-1000/fem/o4-simple-bracket-0.7-2.4-8.stl"),
     )
     .unwrap();
+}
+
+#[test]
+#[ignore = "end-to-end runs of some minutes"]
+fn the_simple_bracket_runs_with_a_detail_size() {
+    for detail in [4.0, 8.0] {
+        eprintln!("detail size {detail}");
+        let (part, study) = simple_bracket();
+        run_study(part, study, 0.7, None, Some(detail), None).unwrap();
+    }
 }
 
 #[test]
@@ -599,6 +641,7 @@ fn the_bracket_runs_to_the_end() {
         part,
         study,
         0.7,
+        None,
         None,
         Some("/tmp/claude-1000/fem/o4-bracket-0.7-1.2-6.stl"),
     )
@@ -631,7 +674,7 @@ fn the_optimized_parts_mesh_with_walls() {
             "/tmp/claude-1000/fem/o4-{name}-{fraction}-{:.1}-{}.stl",
             study.wall, study.size
         );
-        if let Err(error) = run_study(part, study, fraction, None, Some(&out)) {
+        if let Err(error) = run_study(part, study, fraction, None, None, Some(&out)) {
             failed.push((name, fraction, error));
         }
     }
@@ -659,7 +702,7 @@ fn the_brackets_are_symmetric_with_a_plane() {
             plane[k] = 0.5 * (low[k] + high[k]);
         }
         plane[3 + axis] = 1.0;
-        run_study(part, study, 0.7, Some(plane), None).unwrap();
+        run_study(part, study, 0.7, Some(plane), None, None).unwrap();
     }
 }
 
@@ -726,6 +769,7 @@ fn a_block_with_the_loads_of_the_simple_bracket_gets_a_shape() {
                 study.wall,
                 Some(study.line),
                 [vec![], vec![], vec![]],
+                None,
                 None,
                 &mut |k, _, c| {
                     (iterations, last) = (k, c);

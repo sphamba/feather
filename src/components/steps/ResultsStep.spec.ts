@@ -4,6 +4,7 @@ import { createApp, nextTick, type App } from 'vue'
 import type { BucklingData, ModalData } from '@/core'
 import type { PartMesh } from '@/mesh'
 import { useProjectStore, type Load, type PrintOption, type Result } from '@/stores/project'
+import { closeFold } from '@/storage'
 import ResultsStep from './ResultsStep.vue'
 
 const viewerMocks = vi.hoisted(() => ({
@@ -532,6 +533,28 @@ it('puts the slice in Display and folds the print advice above the export', asyn
   expect(toggles).toEqual(['Show initial shape', 'Show forces', 'Show mesh lines', 'Slice'])
   expect(blocks[0]!.querySelector('#slice-offset')).not.toBeNull()
   expect(blocks[0]!.textContent).toContain('Swap side')
+  const optimize = blocks[2] as HTMLDetailsElement
+  const detail = optimize.querySelector<HTMLInputElement>('#detail-size')!
+  expect(detail.disabled).toBe(true)
+  expect(detail.value).toBe('')
+  expect(optimize.textContent).toContain(
+    'Default: the simulation mesh. Refine simulation or a smaller mesh size in the Solve step gives more detail.',
+  )
+  const useDefault = detail.nextElementSibling!.querySelector('input')!
+  const toggleDefault = async (checked: boolean) => {
+    useDefault.checked = checked
+    useDefault.dispatchEvent(new Event('change'))
+    await nextTick()
+  }
+  await toggleDefault(false)
+  expect(p.detailSize).not.toBeNull()
+  expect(detail.disabled).toBe(false)
+  await toggleDefault(true)
+  expect(p.detailSize).toBeNull()
+  optimize.open = true
+  closeFold('optimize')
+  expect(optimize.open).toBe(false)
+  expect(optimize.querySelector('summary .sum')!.textContent).toBe('Not optimized')
   const fold = blocks[3] as HTMLDetailsElement
   expect(fold.matches('details.substep')).toBe(true)
   expect(fold.open).toBe(false)

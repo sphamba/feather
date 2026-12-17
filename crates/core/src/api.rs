@@ -1794,6 +1794,7 @@ impl Part {
         line_width: Option<f64>,
         frozen: [Vec<u32>; 3],
         plane: Option<&[f64]>,
+        detail_size: Option<f64>,
         progress: &mut dyn FnMut(usize, f64, f64) -> bool,
     ) -> Result<f64, String> {
         if !(volume_fraction > 0.0 && volume_fraction < 1.0) {
@@ -1802,6 +1803,9 @@ impl Part {
         let line_width = line_width.unwrap_or(wall_thickness);
         if !(wall_thickness.is_finite() && wall_thickness >= 0.0 && line_width.is_finite()) {
             return Err("The wall thickness must not be negative.".into());
+        }
+        if detail_size.is_some_and(|size| !(size > 0.0 && size.is_finite())) {
+            return Err("The detail size must be more than 0.".into());
         }
         let plane = match plane {
             None => None,
@@ -1830,17 +1834,17 @@ impl Part {
         };
         let min_radius = 2.0 * wall_thickness + line_width;
         // The cells of the wall layers are thin and make the solves slow, thus the design mesh is
-        // a solid mesh.
+        // a solid mesh. A set detail size always gives a solid mesh of that size.
         let solid;
-        let fe = if fe.prisms.is_empty() && fe.pyramids.is_empty() {
+        let fe = if detail_size.is_none() && fe.prisms.is_empty() && fe.pyramids.is_empty() {
             fe
         } else {
-            // The design mesh resolves members of about the smallest size that the walls permit,
-            // with at most about 1000 cubes of its size in the part volume, so that a large part
-            // stays fast to solve.
+            // The default design mesh resolves members of about the smallest size that the walls
+            // permit, with at most about 1000 cubes of its size in the part volume, so that a
+            // large part stays fast to solve.
             let coarsest = (fe.wall_volume + fe.core_volume).cbrt() / 10.0;
             let params = mesh::Params {
-                h_global: size.min((2.0 * min_radius).max(coarsest)),
+                h_global: detail_size.unwrap_or_else(|| size.min((2.0 * min_radius).max(coarsest))),
                 coarse_faces: self.coarse_faces.clone(),
                 ..mesh::Params::default()
             };
@@ -2731,7 +2735,8 @@ impl Part {
     /// `frozenEdges` and the vertices `frozenVertices` stays, and near the supports, the loads and
     /// the contacts too. `plane`: `[x, y, z, nx, ny, nz]`, a point and a normal of a symmetry
     /// plane in part units. `callback(iteration, volumeFraction, compliance)` returns true to
-    /// stop. Returns the volume fraction.
+    /// stop. `detailSize`: the element size of the solid design mesh in part units, which sets the
+    /// level of detail; absent gives the default size. Returns the volume fraction.
     #[wasm_bindgen(js_name = optimizeStart)]
     #[allow(clippy::too_many_arguments)]
     pub fn optimize_start(
@@ -2744,6 +2749,7 @@ impl Part {
         frozen_vertices: Vec<u32>,
         plane: Option<Vec<f64>>,
         callback: Option<OptimizeProgress>,
+        detail_size: Option<f64>,
     ) -> Result<f64, JsError> {
         let mut progress = |iteration: usize, fraction: f64, compliance: f64| {
             callback.as_ref().is_some_and(|callback| {
@@ -2758,6 +2764,7 @@ impl Part {
             line_width,
             [frozen_faces, frozen_edges, frozen_vertices],
             plane.as_deref(),
+            detail_size,
             &mut progress,
         )
         .map_err(|error| JsError::new(&error))

@@ -295,6 +295,19 @@ const optimizeSummary = computed(() =>
       ? `${fmt(100 * p.optimizeResult.reached)} % volume`
       : 'Optimized',
 )
+const short = (value: number) => String(Number(value.toPrecision(3)))
+const meshDefault = computed(() => (p.part?.mesh.defaultMeshSize ?? 0) * UNITS[p.unit])
+function changeDetailSize(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (Number.isFinite(input.valueAsNumber) && input.reportValidity())
+    p.detailSize = input.valueAsNumber
+  else input.value = String(p.detailSize)
+}
+function useDefaultDetailSize(event: Event) {
+  p.detailSize = (event.target as HTMLInputElement).checked
+    ? null
+    : Number(short(p.defaultDetailSize ?? p.meshSize ?? meshDefault.value))
+}
 const MIN_INFILL = 5
 const stlError = ref('')
 async function downloadStl() {
@@ -660,6 +673,36 @@ async function applyOption(option: PrintOption) {
         /></span>
         <SegmentedControl v-model="p.symmetry" :options="symmetryOptions" label="Symmetry plane" />
       </div>
+      <div class="row">
+        <span class="help"
+          ><label for="detail-size">Detail size (mm)</label
+          ><InfoTip
+            text="The element size of the optimization mesh. It sets the level of detail of the optimized shape. A smaller size gives more detail, but the optimization takes more time."
+        /></span>
+        <input
+          id="detail-size"
+          :value="p.detailSize ?? (p.defaultDetailSize === null ? '' : short(p.defaultDetailSize))"
+          type="number"
+          :min="(4 * meshDefault) / 1000"
+          :max="4 * meshDefault"
+          step="any"
+          :disabled="p.detailSize === null"
+          @change="changeDetailSize"
+        />
+        <label class="toggle">
+          <input :checked="p.detailSize === null" type="checkbox" @change="useDefaultDetailSize" />
+          Use default
+        </label>
+      </div>
+      <p class="help">
+        {{
+          p.detailSize !== null
+            ? `Allowed: ${short((4 * meshDefault) / 1000)} to ${short(4 * meshDefault)} mm.`
+            : p.defaultDetailSize === null
+              ? 'Default: the simulation mesh. Refine simulation or a smaller mesh size in the Solve step gives more detail.'
+              : 'Default: the mesh size of the Solve step, with a limit from the walls and the part volume. A smaller mesh size gives more detail only below this limit.'
+        }}
+      </p>
       <button class="btn start" :disabled="!p.canOptimize" @click="p.optimize">
         Optimize shape
       </button>

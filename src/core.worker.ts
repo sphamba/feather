@@ -198,6 +198,7 @@ async function handle(request: Request) {
           )
           return false
         },
+        request.detailSize,
       )
       return { fraction, mesh: toMesh(currentPart, false) }
     }

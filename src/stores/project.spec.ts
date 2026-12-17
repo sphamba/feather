@@ -14,6 +14,7 @@ import type {
 import type { ConfirmOptions } from '@/dialog'
 import { identityRotation, partToUsage, turnRotation, type Rotation } from '@/orientation'
 import { faceAreas, meanNormal, toMesh, type GeneratedMesh, type PartMesh } from '@/mesh'
+import { UNITS } from '@/viewer/symbols'
 import {
   FILAMENTS,
   findWeakPoints,
@@ -3494,14 +3495,29 @@ it('takes the slice range from the volume mesh in the Solve step', () => {
   expect(p.sliceRange).toEqual([0, 6])
 })
 
-it('optimizes the solved part with the options, solves it again and restores the original part', async () => {
+it('optimizes the solved part with the options, solves it again, closes the subsection and restores the original part without a solve', async () => {
   const p = await readyForSolve()
-  core.meshPart.mockResolvedValue({ ...generatedMesh(), wallVolume: 1, coreVolume: 4 })
+  core.meshPart.mockResolvedValue({
+    ...generatedMesh(),
+    prismCount: 1,
+    wallVolume: 1,
+    coreVolume: 4,
+  })
   await p.generateMesh()
   core.solvePart.mockResolvedValue(solution())
   await p.runSolve()
   const original = p.part!.mesh
   expect(p.canOptimize).toBe(true)
+  const scale = UNITS[p.unit]
+  const limit = Math.max(2 * (2 * p.wallThickness + p.lineWidth), (Math.cbrt(5) / 10) * scale)
+  expect(p.detailSize).toBeNull()
+  expect(p.defaultDetailSize).toBeCloseTo(Math.min(p.part!.mesh.defaultMeshSize! * scale, limit))
+  p.meshSize = limit / 2
+  expect(p.defaultDetailSize).toBeCloseTo(limit / 2)
+  p.meshSize = null
+  p.result = { ...p.result!, mesh: { ...p.result!.mesh, prismCount: 0 } }
+  expect(p.defaultDetailSize).toBeNull()
+  p.detailSize = 2
   p.addSupport('fixed', { type: 'edge', ids: [0] })
   expect(p.featureTargets).toBe(true)
   expect(p.canOptimize).toBe(false)
@@ -3529,13 +3545,18 @@ it('optimizes the solved part with the options, solves it again and restores the
     return { mesh: optimizedMesh, fraction: 0.65 }
   })
   core.meshPart.mockResolvedValue({ ...generatedMesh(), wallVolume: 0.9, coreVolume: 2 })
+  p.optimizeOpen = true
+  localStorage.setItem('feather-fold-optimize', 'open')
   await p.optimize()
+  expect(p.optimizeOpen).toBe(false)
+  expect(localStorage.getItem('feather-fold-optimize')).toBe('closed')
   const input = core.optimizePart.mock.calls[0]![0]
   expect(input).toMatchObject({
     volumeFraction: 0.6,
     frozenFaces: new Uint32Array(),
     frozenEdges: Uint32Array.from([3]),
     frozenVertices: new Uint32Array(),
+    detailSize: 2 / scale,
   })
   expect(Array.from(input.plane!).slice(3)).toEqual([1, 0, 0])
   expect(p.part!.mesh).toBe(optimizedMesh)
@@ -3561,13 +3582,20 @@ it('optimizes the solved part with the options, solves it again and restores the
   expect(p.optimized).not.toBeNull()
   core.askConfirm.mockResolvedValue(true)
   core.restoreGeometry.mockResolvedValue(original)
-  core.meshPart.mockResolvedValue({ ...generatedMesh(), wallVolume: 1, coreVolume: 4 })
+  const solves = core.solvePart.mock.calls.length
   await p.restoreOriginal()
-  expect(core.askConfirm.mock.calls[1]![0].text).toContain('The supports and the loads stay.')
+  expect(core.askConfirm.mock.calls[1]![0].text).toBe(
+    'This deletes the optimized shape and its result. The supports and the loads stay. Then run the simulation again.',
+  )
   expect(p.part!.mesh).toBe(original)
   expect(p.optimized).toBeNull()
   expect(p.supports).toHaveLength(1)
-  expect(p.result!.mesh.wallVolume).toBe(1)
+  expect(core.solvePart).toHaveBeenCalledTimes(solves)
+  expect(p.result).toBeNull()
+  expect(p.volumeMesh).toBeNull()
+  expect(p.step).toBe(3)
+  expect(p.stepState(3)).toBe('not-done')
+  expect(p.canSolve).toBe(true)
   expect(p.optimizeResult).toBeNull()
 })
 
@@ -3603,7 +3631,9 @@ it('keeps the part when the optimization stops or fails, and keeps the optimized
   const optimizedMesh = { ...original }
   core.optimizePart.mockResolvedValue({ mesh: optimizedMesh, fraction: 0.7 })
   core.meshPart.mockRejectedValue(new Error('A gap is too narrow'))
+  p.optimizeOpen = true
   await p.optimize()
+  expect(p.optimizeOpen).toBe(true)
   expect(p.part!.mesh).toBe(optimizedMesh)
   expect(p.optimized).toMatchObject({ reached: 0.7 })
   expect(p.result).toBeNull()

@@ -52,14 +52,27 @@ test('the example study optimizes the shape and gives an STL file', async ({ pag
   await page.getByRole('button', { name: 'Run simulation' }).click()
   await expect(results.getByText('Minimum safety factor')).toBeVisible({ timeout: 240_000 })
 
-  await results.getByText('Optimize', { exact: true }).click()
+  const optimize = results.getByText('Optimize', { exact: true })
+  const legend = page.locator('.legends .legend').first()
+  await optimize.click()
+  await expect(legend).toBeHidden()
   await expect(results.getByRole('slider', { name: 'Volume to keep' })).toHaveValue('70')
   await results.getByRole('button', { name: 'Optimize shape' }).click()
-  await expect(results.getByText(/Volume: .+cm³, was .+cm³\. Mass: .+g, was .+g\./)).toBeVisible({
-    timeout: 600_000,
-  })
+  await expect(results.getByText(/^\d+ % volume$/)).toBeVisible({ timeout: 600_000 })
+  await expect(legend).toBeVisible()
+  await expect(results.getByRole('button', { name: 'Optimize shape' })).toBeHidden()
+
+  await optimize.click()
+  await expect(legend).toBeHidden()
+  await expect(results.getByText(/Volume: .+cm³, was .+cm³\. Mass: .+g, was .+g\./)).toBeVisible()
   await expect(results.getByText(/same mass with .+ % infill|Less infill cannot/)).toBeVisible()
   const download = page.waitForEvent('download')
   await results.getByRole('button', { name: 'Download STL' }).click()
   expect((await download).suggestedFilename()).toMatch(/-optimized\.stl$/)
+
+  await results.getByRole('button', { name: 'Restore the original part' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Restore' }).click()
+  await expect(page.getByRole('heading', { name: 'Solve', level: 2 })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run simulation' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: /^Results, step 5 of 5/ })).toBeDisabled()
 })

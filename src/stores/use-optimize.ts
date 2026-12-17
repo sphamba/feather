@@ -2,6 +2,7 @@ import { computed, markRaw, ref, watch, type Ref } from 'vue'
 import type { createCore } from '@/core'
 import { askConfirm } from '@/dialog'
 import { usageBounds, usageToPart, type Vector3 } from '@/orientation'
+import { closeFold } from '@/storage'
 import { UNITS } from '@/viewer/symbols'
 import { fmt } from './format'
 import type { SupportTarget } from './supports'
@@ -27,7 +28,7 @@ export function useOptimize(
   core: ReturnType<typeof createCore>,
   step: Ref<number>,
   { part, optimized, geometryEdited, unit, rotation }: ReturnType<typeof usePart>,
-  { active, infill, fileWallThickness, fileLineWidth }: ReturnType<typeof usePrint>,
+  { active, infill, meshSize, fileWallThickness, fileLineWidth }: ReturnType<typeof usePrint>,
   { supports, loads, canSolve }: ReturnType<typeof useSupports>,
   { meshing, workerHasResult, clearVolumeMesh }: ReturnType<typeof useMesh>,
   { result, outdated }: ReturnType<typeof useResults>,
@@ -46,6 +47,8 @@ export function useOptimize(
   const optimizeVolume = ref(70)
   const frozen = ref<Feature[]>([])
   const symmetry = ref<SymmetryAxis>('none')
+  /** The element size of the design mesh in mm, `null` for the default. */
+  const detailSize = ref<number | null>(null)
   const optimizing = ref(false)
   let run = 0
 
@@ -106,6 +109,18 @@ export function useOptimize(
     }
   })
 
+  /** The default detail size in mm, by the rule of the core. `null` when the design mesh is the simulation mesh (no wall layers). */
+  const defaultDetailSize = computed(() => {
+    const mesh = result.value?.mesh
+    if (!part.value || !mesh || !(mesh.prismCount + mesh.pyramidCount > 0)) return null
+    const scale = UNITS[unit.value]
+    const size = meshSize.value ?? (part.value.mesh.defaultMeshSize ?? 0) * scale
+    const minRadius =
+      (2 * fileWallThickness.value + (fileLineWidth.value || fileWallThickness.value)) * scale
+    const coarsest = (Math.cbrt(mesh.wallVolume + mesh.coreVolume) / 10) * scale
+    return Math.min(size, Math.max(2 * minRadius, coarsest))
+  })
+
   /** A support, a load or a contact on an edge, a vertex or a point. The optimized geometry keeps the face ids only. */
   const featureTargets = computed(() =>
     [...supports.value, ...loads.value].some((item) => item.target.type !== 'face'),
@@ -149,6 +164,7 @@ export function useOptimize(
           frozenEdges: featureIds(frozen.value, 'edge'),
           frozenVertices: featureIds(frozen.value, 'vertex'),
           plane: symmetryPlane.value ? Float64Array.from(symmetryPlane.value.plane) : undefined,
+          detailSize: detailSize.value === null ? undefined : detailSize.value / UNITS[unit.value],
         },
         (iteration, volume) => {
           if (id !== run || !solve.running) return
@@ -180,6 +196,9 @@ export function useOptimize(
     clearResultAndStudy()
     clearVolumeMesh()
     await runSolve()
+    if (!result.value) return
+    optimizeOpen.value = false
+    closeFold('optimize')
   }
 
   /** The volumes in cm³ and the masses in g before and after the last run, and the infill that gives the original part the same mass. */
@@ -204,7 +223,7 @@ export function useOptimize(
     }
   })
 
-  /** Goes back to the imported part. A part simplified before the run also loses its supports and loads. */
+  /** Goes back to the imported part, ready to solve. A part simplified before the run also loses its supports and loads. */
   async function restoreOriginal() {
     if (!optimized.value || meshing.value || solve.running) return
     const simplified = geometryEdited.value
@@ -212,7 +231,7 @@ export function useOptimize(
       title: 'Restore the original part',
       text: simplified
         ? 'This deletes the optimized shape, its result, the simplification of the part, and the supports and loads.'
-        : 'This deletes the optimized shape and its result. The supports and the loads stay. Then the simulation runs again.',
+        : 'This deletes the optimized shape and its result. The supports and the loads stay. Then run the simulation again.',
       confirm: 'Restore',
       danger: true,
     })
@@ -236,7 +255,6 @@ export function useOptimize(
     keepFrozenFaces()
     clearVolumeMesh()
     step.value = 3
-    await runSolve()
   }
 
   return {
@@ -244,6 +262,8 @@ export function useOptimize(
     optimizeVolume,
     frozen,
     symmetry,
+    detailSize,
+    defaultDetailSize,
     optimizing,
     lockedFeatures,
     symmetryPlane,

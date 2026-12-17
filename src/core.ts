@@ -64,7 +64,7 @@ export type MeshOptions = MeshConstraints & {
   lineWidth: number
 }
 
-/** Ids of the features that keep their material, the symmetry plane `[x, y, z, nx, ny, nz]` in the part unit. */
+/** Ids of the features that keep their material, the symmetry plane `[x, y, z, nx, ny, nz]` and the element size of the design mesh in the part unit. */
 export interface OptimizeInput {
   volumeFraction: number
   wallThickness: number
@@ -73,6 +73,7 @@ export interface OptimizeInput {
   frozenEdges: Uint32Array
   frozenVertices: Uint32Array
   plane?: Float64Array
+  detailSize?: number
 }
 
 export interface BucklingData {
