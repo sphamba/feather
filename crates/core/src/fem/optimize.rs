@@ -1,16 +1,16 @@
 //! Shape optimization with holes, docs/design/0046-optimize.md.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::fem::assembly::{assemble_scaled, cell_energies};
 use crate::fem::loads::{Load, load_vector};
 use crate::fem::supports::Supports;
 use crate::fem::{Faces, contact};
-use crate::geometry::Geometry;
 use crate::geometry::bvh::Bvh;
 use crate::geometry::level_set::{
     TetSplit, clean, cuts, extract, labelled_geometry, smooth, split_cells, tet_volume,
 };
+use crate::geometry::{Geometry, dot, sub};
 use crate::mesh::{Lock, Point};
 use crate::stl::Mesh;
 
@@ -20,7 +20,12 @@ const SHRINK: f64 = 0.97;
 /// end.
 const SETTLED: f64 = 5e-3;
 const MAX_ITERATIONS: usize = 60;
-const SMOOTHING_STEPS: usize = 10;
+/// A compliance above this factor times the compliance of the iteration before shows a lost load
+/// path.
+const JUMP: f64 = 3.0;
+/// The iteration count with no volume decrease above the target that stops the optimization.
+const STALL: usize = 5;
+const SMOOTHING_STEPS: usize = 50;
 const BISECTION_STEPS: usize = 30;
 /// Relative residual of the phase 1 solves.
 const SOLVE_TOLERANCE: f64 = 1e-3;
@@ -54,23 +59,23 @@ pub struct CellMesh {
     pub face_ids: Vec<u32>,
 }
 
-/// The wall material `d`, the infill fraction and the stiffness factor of the infill.
-pub struct Material {
-    pub d: [[f64; 6]; 6],
-    pub infill: f64,
-    pub core: f64,
+/// A mirror plane in part units: a point on it and its unit normal.
+pub struct Plane {
+    pub point: Point,
+    pub normal: Point,
 }
 
-/// The volume of void, wall and infill in each cell, and the mass.
-struct Band {
-    volumes: Vec<[f64; 3]>,
-    mass: f64,
-}
-
-impl Band {
-    fn cell_mass(&self, cell: usize, infill: f64) -> f64 {
-        self.volumes[cell][1] + infill * self.volumes[cell][2]
+impl Plane {
+    fn mirror(&self, p: Point) -> Point {
+        let along = 2.0 * dot(sub(p, self.point), self.normal);
+        std::array::from_fn(|axis| p[axis] - along * self.normal[axis])
     }
+}
+
+/// The solid volume in each cell and the sum.
+struct Solid {
+    volumes: Vec<f64>,
+    total: f64,
 }
 
 /// Points in cubes of side `size`.
@@ -135,7 +140,17 @@ fn cell_volumes(
     (tet_volumes, volumes, centres)
 }
 
-/// The design state from the start of the optimization to its end.
+/// The barycentric coordinates of `p` in the tetrahedron `corners`.
+fn barycentric(corners: [Point; 4], p: Point) -> [f64; 4] {
+    let total = tet_volume(corners);
+    std::array::from_fn(|k| {
+        let mut moved = corners;
+        moved[k] = p;
+        tet_volume(moved) / total
+    })
+}
+
+/// The design state of an optimization.
 pub struct Design {
     mesh: CellMesh,
     /// The nodes in the solve units.
@@ -150,39 +165,42 @@ pub struct Design {
     is_corner: Vec<bool>,
     /// The boundary triangles of the design mesh.
     boundary: Mesh,
-    /// The longest edge of the linear tetrahedra.
-    reach: f64,
     boundary_depth: Vec<f64>,
+    /// For each corner node, the corner nodes nearer than the filter radius with the weights of
+    /// the field smoothing.
+    neighbours: Vec<Vec<(u32, f64)>>,
+    /// The linear tetrahedron and the barycentric coordinates of the mirror point of each corner
+    /// node, if there is a mirror plane and the mirror point is in the design mesh.
+    mirrors: Vec<Option<([u32; 4], [f64; 4])>>,
     psi: Vec<f64>,
     frozen: Vec<bool>,
     filtered: Option<Vec<f64>>,
     load: Vec<f64>,
     supports: Supports,
-    material: Material,
-    wall: f64,
+    d: [[f64; 6]; 6],
     radius: f64,
     /// The radius of the opening and the closing of the part.
     opening: f64,
     target: f64,
-    band_mass: f64,
-    fitted_mass: f64,
+    /// The solid volume at the start.
+    volume: f64,
     face_count: usize,
-    /// The compliance `fᵀu` of each linear solve, phase 1 then phase 2.
-    pub compliance: Vec<f64>,
-    /// The last geometry that was meshed and solved in phase 2.
-    pub meshed: Option<Geometry>,
+    /// The compliance `fᵀu` of each linear solve.
+    compliance: Vec<f64>,
 }
 
 /// The settings of an optimization in part units.
 pub struct Settings {
-    pub mass_fraction: f64,
-    pub wall: f64,
+    pub volume_fraction: f64,
     pub radius: f64,
+    /// Face ids, edge ids and vertex ids of the features that keep the material near them.
+    pub frozen: [Vec<u32>; 3],
+    pub plane: Option<Plane>,
 }
 
 impl Design {
-    /// `projectors`: the node projectors of the last solve. `fitted_mass`: the mass of the
-    /// solved mesh, the reference of the phase 2 mass fraction.
+    /// `projectors`: the node projectors of the last solve. `d`: the stiffness of the solid
+    /// material.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         mesh: CellMesh,
@@ -192,9 +210,8 @@ impl Design {
         loads: &[Load],
         projectors: &[[[f64; 3]; 3]],
         load: Vec<f64>,
-        material: Material,
+        d: [[f64; 6]; 6],
         settings: Settings,
-        fitted_mass: f64,
         face_count: usize,
     ) -> Self {
         let scaled: Vec<Point> = mesh
@@ -232,12 +249,6 @@ impl Design {
                 .collect(),
         };
         let bvh = Bvh::new(&boundary);
-        let reach = split
-            .tets
-            .iter()
-            .flat_map(|tet| (0..4).flat_map(move |i| (i + 1..4).map(move |j| [tet[i], tet[j]])))
-            .map(|[a, b]| distance(mesh.nodes[a as usize], mesh.nodes[b as usize]))
-            .fold(0.0, f64::max);
         let mut is_corner = vec![false; mesh.nodes.len()];
         for &node in &corners {
             is_corner[node as usize] = true;
@@ -262,7 +273,8 @@ impl Design {
             loads,
         );
         let identity = crate::solver::pcg::IDENTITY_BLOCK;
-        let contact_faces: BTreeSet<u32> = supports
+        let [frozen_faces, frozen_edges, frozen_vertices] = settings.frozen;
+        let frozen_faces: HashSet<u32> = supports
             .rests_on_faces
             .iter()
             .chain(&supports.lift_faces)
@@ -272,26 +284,34 @@ impl Design {
                     .iter()
                     .flat_map(|contact| contact.faces.iter().chain(&contact.b_faces)),
             )
+            .chain(&frozen_faces)
             .copied()
             .collect();
-        let contact_locks: std::collections::HashSet<Lock> = supports
+        let frozen_locks: HashSet<Lock> = supports
             .contacts
             .iter()
-            .flat_map(|contact| {
-                let edges = contact.edges.iter().map(|&edge| Lock::Edge(edge));
-                edges.chain(contact.vertices.iter().map(|&vertex| Lock::Corner(vertex)))
-            })
+            .flat_map(|contact| &contact.edges)
+            .chain(&frozen_edges)
+            .map(|&edge| Lock::Edge(edge))
+            .chain(
+                supports
+                    .contacts
+                    .iter()
+                    .flat_map(|contact| &contact.vertices)
+                    .chain(&frozen_vertices)
+                    .map(|&vertex| Lock::Corner(vertex)),
+            )
             .collect();
         for node in 0..mesh.nodes.len() {
             if forces[3 * node..3 * node + 3].iter().any(|&f| f != 0.0)
                 || projectors.get(node).is_some_and(|p| *p != identity)
-                || contact_locks.contains(&mesh.locks[node])
+                || frozen_locks.contains(&mesh.locks[node])
             {
                 seeds.push(mesh.nodes[node]);
             }
         }
         for (face, &id) in faces.iter().zip(&mesh.face_ids) {
-            if contact_faces.contains(&id) {
+            if frozen_faces.contains(&id) {
                 seeds.extend(face.iter().map(|&node| mesh.nodes[node as usize]));
             }
         }
@@ -304,7 +324,62 @@ impl Design {
                     .filter(|&&node| distance(node, at) <= point.radius / scale),
             );
         }
+        let mut mirrors = vec![None; mesh.nodes.len()];
+        if let Some(plane) = &settings.plane {
+            seeds.extend(seeds.clone().into_iter().map(|seed| plane.mirror(seed)));
+            let reach = split
+                .tets
+                .iter()
+                .flat_map(|tet| (0..4).flat_map(move |i| (i + 1..4).map(move |j| [tet[i], tet[j]])))
+                .map(|[a, b]| distance(mesh.nodes[a as usize], mesh.nodes[b as usize]))
+                .fold(0.0, f64::max);
+            let tet_centres: Vec<Point> = split
+                .tets
+                .iter()
+                .map(|tet| {
+                    std::array::from_fn(|axis| {
+                        tet.iter()
+                            .map(|&n| mesh.nodes[n as usize][axis])
+                            .sum::<f64>()
+                            / 4.0
+                    })
+                })
+                .collect();
+            let grid = Grid::new(&tet_centres, reach);
+            for &node in &corners {
+                let image = plane.mirror(mesh.nodes[node as usize]);
+                mirrors[node as usize] = grid.near(image).find_map(|tet| {
+                    let tet = split.tets[tet as usize];
+                    let weights = barycentric(tet.map(|n| mesh.nodes[n as usize]), image);
+                    weights
+                        .iter()
+                        .all(|&w| w.is_finite() && w >= -1e-9)
+                        .then_some((tet, weights))
+                });
+            }
+        }
         let radius = settings.radius;
+        let points: Vec<Point> = corners.iter().map(|&n| mesh.nodes[n as usize]).collect();
+        let grid = Grid::new(&points, radius);
+        let neighbours = points
+            .iter()
+            .map(|&p| {
+                let near: Vec<(u32, f64)> = grid
+                    .near(p)
+                    .map(|k| {
+                        (
+                            corners[k as usize],
+                            1.0 - distance(points[k as usize], p) / radius,
+                        )
+                    })
+                    .filter(|&(_, weight)| weight > 0.0)
+                    .collect();
+                let total: f64 = near.iter().map(|(_, weight)| weight).sum();
+                near.into_iter()
+                    .map(|(n, weight)| (n, weight / total))
+                    .collect()
+            })
+            .collect();
         let grid = Grid::new(&seeds, radius);
         let mut frozen = vec![false; mesh.nodes.len()];
         for &node in &corners {
@@ -324,8 +399,9 @@ impl Design {
             corners,
             is_corner,
             boundary,
-            reach,
             boundary_depth,
+            neighbours,
+            mirrors,
             frozen,
             filtered: None,
             load,
@@ -333,16 +409,13 @@ impl Design {
                 linear_tolerance: Some(SOLVE_TOLERANCE),
                 ..supports
             },
-            material,
-            wall: settings.wall,
+            d,
             radius,
             opening: OPENING * radius,
-            target: settings.mass_fraction,
-            band_mass: 0.0,
-            fitted_mass,
+            target: settings.volume_fraction,
+            volume: 0.0,
             face_count,
             compliance: Vec::new(),
-            meshed: None,
             mesh,
         }
     }
@@ -372,18 +445,28 @@ impl Design {
         distance
     }
 
-    /// The field of the part that `ψ` gives after a morphological opening and closing with the
-    /// radius `r`: members thinner than `2r` and gaps narrower than `2r` go away. The value is
-    /// the signed distance to the surface near it. Then material nearer than `r` to the original
-    /// boundary is removed by `r - depth`, so that a new surface meets the original boundary at
-    /// about 135° and not at a thin wedge. The frozen nodes stay in the part.
+    /// The field of the part that `ψ` gives: the signed distance to the surface `ψ = 0`, smoothed
+    /// over the corner nodes nearer than the filter radius with the weight `1 - distance / R`,
+    /// then a morphological opening and closing with the radius `r`: members thinner than `2r`
+    /// and gaps narrower than `2r` go away. The value is the signed distance to the surface near
+    /// it. Then material nearer than `r` to the original boundary is removed by `r - depth`, so
+    /// that a new surface meets the original boundary at about 135° and not at a thin wedge. The
+    /// frozen nodes stay in the part.
     fn physical(&self, psi: &[f64]) -> Vec<f64> {
         let r = self.opening;
         let bound = 3.0 * r;
         let shift = |field: Vec<f64>, by: f64| -> Vec<f64> {
             field.into_iter().map(|value| value + by).collect()
         };
-        let eroded = shift(self.signed_distance(psi, bound), -r);
+        let distance = self.signed_distance(psi, bound);
+        let mut smoothed = distance.clone();
+        for (&node, near) in self.corners.iter().zip(&self.neighbours) {
+            smoothed[node as usize] = near
+                .iter()
+                .map(|&(n, weight)| weight * distance[n as usize])
+                .sum();
+        }
+        let eroded = shift(self.signed_distance(&smoothed, bound), -r);
         let opened = shift(self.signed_distance(&eroded, bound), r);
         let mut closed = shift(self.signed_distance(&shift(opened, r), bound), -r);
         for ((value, &frozen), &depth) in closed
@@ -399,64 +482,10 @@ impl Design {
         closed
     }
 
-    /// The depth of each corner node below the surface of `psi`, negative out of the part, so that
-    /// its linear value in a cut tetrahedron is near 0 at the surface.
-    fn depths(&self, psi: &[f64]) -> Vec<f64> {
-        let surface = extract(&self.mesh.nodes, &self.split, psi, u32::MAX);
-        let cuts = Mesh {
-            triangles: surface
-                .mesh
-                .triangles
-                .iter()
-                .zip(&surface.labels)
-                .filter(|(_, label)| **label == u32::MAX)
-                .map(|(triangle, _)| *triangle)
-                .collect(),
-            vertices: surface.mesh.vertices,
-        };
-        let mut depth = self.boundary_depth.clone();
-        if cuts.triangles.is_empty() {
-            return depth;
-        }
-        let bvh = Bvh::new(&cuts);
-        // A sample with a depth below the wall thickness has a corner at most one edge length
-        // deeper, thus the search stops there.
-        let bound = self.wall + self.reach;
-        crate::par::for_chunks_mut(&mut depth, 256, |start, chunk| {
-            for (offset, value) in chunk.iter_mut().enumerate() {
-                let node = start + offset;
-                if self.is_corner[node] {
-                    let cut = bvh
-                        .closest_below(&cuts, self.mesh.nodes[node], bound * bound)
-                        .0;
-                    *value = if psi[node] > 0.0 {
-                        value.min(cut)
-                    } else {
-                        -cut
-                    };
-                }
-            }
-        });
-        depth
-    }
-
-    fn band(&self, psi: &[f64]) -> Band {
+    /// The solid volume of each cell for the physical field of `psi`.
+    fn solid(&self, psi: &[f64]) -> Solid {
         let psi = &self.physical(psi)[..];
-        let depth = if self.wall > 0.0 {
-            self.depths(psi)
-        } else {
-            Vec::new()
-        };
-        let kind = |psi: f64, depth: f64| -> usize {
-            if psi <= 0.0 {
-                0
-            } else if self.wall > 0.0 && depth <= self.wall {
-                1
-            } else {
-                2
-            }
-        };
-        let mut volumes = vec![[0.0; 3]; self.cell_volumes.len()];
+        let mut volumes = vec![0.0; self.cell_volumes.len()];
         for ((tet, &cell), &volume) in self
             .split
             .tets
@@ -464,46 +493,39 @@ impl Design {
             .zip(&self.split.cells)
             .zip(&self.tet_volumes)
         {
-            let corner = |node: u32| {
-                kind(
-                    psi[node as usize],
-                    depth.get(node as usize).copied().unwrap_or(0.0),
-                )
+            let inside = tet.iter().filter(|&&node| psi[node as usize] > 0.0).count();
+            volumes[cell as usize] += match inside {
+                0 => 0.0,
+                4 => volume,
+                _ => {
+                    let samples = SAMPLES.iter().filter(|weights| {
+                        tet.iter()
+                            .zip(*weights)
+                            .map(|(&node, weight)| weight * psi[node as usize])
+                            .sum::<f64>()
+                            > 0.0
+                    });
+                    volume * samples.count() as f64 / SAMPLES.len() as f64
+                }
             };
-            let first = corner(tet[0]);
-            if tet[1..].iter().all(|&node| corner(node) == first) {
-                volumes[cell as usize][first] += volume;
-                continue;
-            }
-            for weights in &SAMPLES {
-                let at = |values: &[f64]| -> f64 {
-                    tet.iter()
-                        .zip(weights)
-                        .map(|(&node, weight)| {
-                            weight * values.get(node as usize).copied().unwrap_or(0.0)
-                        })
-                        .sum()
-                };
-                volumes[cell as usize][kind(at(psi), at(&depth))] += volume / SAMPLES.len() as f64;
-            }
         }
-        let infill = self.material.infill;
-        let mass = volumes
-            .iter()
-            .map(|[_, wall, core]| wall + infill * core)
-            .sum();
-        Band { volumes, mass }
+        Solid {
+            total: volumes.iter().sum(),
+            volumes,
+        }
     }
 
-    /// Solves `K(ψ) u = f` and returns `u` and the energy of each cell with the wall material.
-    fn solve(&self, band: &Band, initial: Option<&[f64]>) -> Result<(Vec<f64>, Vec<f64>), String> {
-        let factors: Vec<f64> = band
+    /// Solves `K(ψ) u = f` and returns `u` and the energy of each cell with the solid material.
+    fn solve(
+        &self,
+        solid: &Solid,
+        initial: Option<&[f64]>,
+    ) -> Result<(Vec<f64>, Vec<f64>), String> {
+        let factors: Vec<f64> = solid
             .volumes
             .iter()
             .zip(&self.cell_volumes)
-            .map(|([void, wall, core], volume)| {
-                (wall + VOID_STIFFNESS * void + self.material.core * core) / volume
-            })
+            .map(|(solid, volume)| (solid + VOID_STIFFNESS * (volume - solid)) / volume)
             .collect();
         let mesh = &self.mesh;
         let matrix = assemble_scaled(
@@ -511,7 +533,7 @@ impl Design {
             &mesh.tets,
             &mesh.prisms,
             &mesh.pyramids,
-            &self.material.d,
+            &self.d,
             &factors,
         );
         let solution = crate::par::block_on(contact::solve_mixed(
@@ -535,7 +557,7 @@ impl Design {
             &mesh.tets,
             &mesh.prisms,
             &mesh.pyramids,
-            &self.material.d,
+            &self.d,
             &solution.displacement,
         );
         Ok((solution.displacement, energies))
@@ -560,8 +582,29 @@ impl Design {
         result
     }
 
-    /// Updates `ψ` from the filtered sensitivity at the nodes, with the band mass `target`.
-    fn update(&mut self, sensitivity: Vec<f64>, band: &Band, target: f64) -> Result<Band, String> {
+    /// The mean of each node value and the value at the mirror point of the node.
+    fn symmetric(&self, values: Vec<f64>) -> Vec<f64> {
+        let mut result = values.clone();
+        for (value, mirror) in result.iter_mut().zip(&self.mirrors) {
+            if let Some((tet, weights)) = mirror {
+                let image: f64 = tet
+                    .iter()
+                    .zip(weights)
+                    .map(|(&node, weight)| weight * values[node as usize])
+                    .sum();
+                *value = 0.5 * (*value + image);
+            }
+        }
+        result
+    }
+
+    /// Updates `ψ` from the filtered sensitivity at the nodes, with the solid volume `target`.
+    fn update(
+        &mut self,
+        sensitivity: Vec<f64>,
+        solid: &Solid,
+        target: f64,
+    ) -> Result<Solid, String> {
         let filtered = match self.filtered.take() {
             Some(previous) => sensitivity
                 .iter()
@@ -578,9 +621,8 @@ impl Design {
             .zip(&self.split.cells)
             .zip(&self.tet_volumes)
         {
-            let share = band.cell_mass(cell as usize, self.material.infill) * volume
-                / self.cell_volumes[cell as usize]
-                / 4.0;
+            let share =
+                solid.volumes[cell as usize] * volume / self.cell_volumes[cell as usize] / 4.0;
             for &node in tet {
                 weights[node as usize] += share;
             }
@@ -613,13 +655,13 @@ impl Design {
     }
 
     /// Sets `ψ ← clamp(new(node, ψ, λ), -1, 1)` at the free nodes, with `λ` from `range` so
-    /// that the band mass is `target`. `new` decreases with `λ`. The search is a bisection until
-    /// both ends have a mass, then the Illinois false position.
-    fn fit(&mut self, target: f64, range: [f64; 2], new: impl Fn(usize, f64, f64) -> f64) -> Band {
+    /// that the solid volume is `target`. `new` decreases with `λ`. The search is a bisection
+    /// until both ends have a volume, then the Illinois false position.
+    fn fit(&mut self, target: f64, range: [f64; 2], new: impl Fn(usize, f64, f64) -> f64) -> Solid {
         let [mut low, mut high] = range;
         let (mut excess_low, mut excess_high) = (None, None);
         let mut low_moved = None;
-        let mut best: Option<(f64, Vec<f64>, Band)> = None;
+        let mut best: Option<(f64, Vec<f64>, Solid)> = None;
         for _ in 0..BISECTION_STEPS {
             let lambda = match (excess_low, excess_high) {
                 (Some(a), Some(b)) => low + a / (a - b) * (high - low),
@@ -629,8 +671,8 @@ impl Design {
             for node in self.free() {
                 psi[node] = new(node, psi[node], lambda).clamp(-1.0, 1.0);
             }
-            let trial = self.band(&psi);
-            let excess = trial.mass - target;
+            let trial = self.solid(&psi);
+            let excess = trial.total - target;
             let error = excess.abs();
             let moved_low = excess > 0.0;
             if moved_low {
@@ -649,7 +691,7 @@ impl Design {
                 *kept = kept.map(|value| 0.5 * value);
             }
             low_moved = Some(moved_low);
-            let done = error < 1e-3 * self.band_mass;
+            let done = error < 1e-3 * self.volume;
             if best.as_ref().is_none_or(|(best, _, _)| error < *best) {
                 best = Some((error, psi, trial));
             }
@@ -657,35 +699,61 @@ impl Design {
                 break;
             }
         }
-        let (_, psi, band) = best.expect("the bisection makes one step at least");
+        let (_, psi, solid) = best.expect("the bisection makes one step at least");
         self.psi = psi;
-        band
+        solid
     }
 
-    /// Phase 1 on the design mesh. `progress` gets the iteration, the mass fraction and the
-    /// compliance, and returns true to stop. Returns the mass fraction.
+    /// Runs the optimization on the design mesh. `progress` gets the iteration, the volume
+    /// fraction and the compliance, and returns true to stop. Returns the volume fraction. If the
+    /// compliance jumps, the design of the iteration before is the result. If the volume stays
+    /// above the target for `STALL` iterations, the design with the smallest compliance of these
+    /// iterations is the result.
     pub fn run(
         &mut self,
         progress: &mut dyn FnMut(usize, f64, f64) -> bool,
     ) -> Result<f64, String> {
         if self.corners.iter().all(|&node| self.frozen[node as usize]) {
             return Err(
-                "All the part is near a support or a load. Make the mesh size smaller.".into(),
+                "All the part is near a support, a load or a frozen feature. Make the mesh size smaller."
+                    .into(),
             );
         }
-        let mut band = self.band(&self.psi);
-        self.band_mass = band.mass;
-        let infill = self.material.infill;
+        let mut solid = self.solid(&self.psi);
+        self.volume = solid.total;
         let mut last: Option<Vec<f64>> = None;
+        // `ψ`, the volume fraction and the compliance of the last iterations.
+        let mut recent: VecDeque<(Vec<f64>, f64, f64)> = VecDeque::new();
         for iteration in 1..=MAX_ITERATIONS {
-            let (u, energies) = self.solve(&band, last.as_deref())?;
+            let (u, energies) = self.solve(&solid, last.as_deref())?;
             let compliance: f64 = self.load.iter().zip(&u).map(|(f, u)| f * u).sum();
-            self.compliance.push(compliance);
             last = Some(u);
-            let fraction = band.mass / self.band_mass;
+            let fraction = solid.total / self.volume;
             if progress(iteration, fraction, compliance) {
                 return Err("The optimization was stopped.".into());
             }
+            if let Some((psi, fraction, previous)) = recent.back()
+                && compliance > JUMP * previous
+            {
+                self.psi = psi.clone();
+                return Ok(*fraction);
+            }
+            recent.push_back((self.psi.clone(), fraction, compliance));
+            if recent.len() > STALL + 1 {
+                recent.pop_front();
+            }
+            if recent.len() > STALL
+                && fraction > self.target + 0.005
+                && recent[0].1 - fraction < 1e-3
+            {
+                let (psi, fraction, _) = recent
+                    .iter()
+                    .min_by(|a, b| a.2.total_cmp(&b.2))
+                    .expect("the history has iterations");
+                self.psi = psi.clone();
+                return Ok(*fraction);
+            }
+            self.compliance.push(compliance);
             let history = &self.compliance;
             let settled = history.len() >= 10 && {
                 let [before, last] =
@@ -697,48 +765,23 @@ impl Design {
             }
             let sensitivity: Vec<f64> = energies
                 .iter()
-                .enumerate()
-                .map(|(cell, &energy)| {
-                    let [_, wall, core] = band.volumes[cell];
-                    let volume = self.cell_volumes[cell];
-                    let mass = band.cell_mass(cell, infill);
-                    if mass > 1e-9 * volume {
-                        (wall + self.material.core * core) / volume * energy / mass
+                .zip(&solid.volumes)
+                .zip(&self.cell_volumes)
+                .map(|((&energy, &solid), &volume)| {
+                    let stiffness = if solid > 1e-9 * volume {
+                        1.0
                     } else {
-                        VOID_STIFFNESS * energy / volume
-                    }
+                        VOID_STIFFNESS
+                    };
+                    stiffness * energy / volume
                 })
                 .collect();
-            let nodes = self.filter(&self.centres, &sensitivity, &self.cell_volumes);
-            let target = (self.target * self.band_mass).max(SHRINK * band.mass);
-            band = self.update(nodes, &band, target)?;
+            let nodes =
+                self.symmetric(self.filter(&self.centres, &sensitivity, &self.cell_volumes));
+            let target = (self.target * self.volume).max(SHRINK * solid.total);
+            solid = self.update(nodes, &solid, target)?;
         }
         unreachable!("the last iteration returns")
-    }
-
-    /// The compliance of the band model of the current `ψ`.
-    #[cfg(test)]
-    pub(crate) fn band_compliance(&self) -> Result<f64, String> {
-        let (u, _) = self.solve(&self.band(&self.psi), None)?;
-        Ok(self.load.iter().zip(&u).map(|(f, u)| f * u).sum())
-    }
-
-    /// The wall and the infill volume of the band model of the current `ψ`.
-    #[cfg(test)]
-    pub(crate) fn band_volumes(&self) -> [f64; 2] {
-        let band = self.band(&self.psi);
-        [1, 2].map(|kind| band.volumes.iter().map(|v| v[kind]).sum())
-    }
-
-    /// One phase 2 update from the mass of a mesh of the current geometry: a shift of the level
-    /// of `ψ` so that the fitted mass goes to the target. The topology of phase 1 stays. Returns
-    /// the mass fraction of that mesh.
-    pub fn step(&mut self, fitted_mass: f64) -> Result<f64, String> {
-        let band = self.band(&self.psi);
-        // Half the correction: the fitted mass changes about 2 times as fast as the band mass.
-        let target = band.mass * (1.0 + 0.5 * (self.target * self.fitted_mass / fitted_mass - 1.0));
-        self.fit(target, [-2.0, 2.0], |_, psi, lambda| psi - lambda);
-        Ok(fitted_mass / self.fitted_mass)
     }
 
     /// The surface of the current design as a geometry in part units. The faces of the original

@@ -7,7 +7,7 @@ use crate::fem::contact::ContactSolution;
 use crate::fem::elastic::{INFILL_MODULUS_N, INFILL_STRENGTH_N, Layered};
 use crate::fem::loads::{Load, Target, follower_pressure_vector, load_vector, target_polylines};
 use crate::fem::nonlinear::{NonlinearQuadratureState, NonlinearSolution, TangentDevice};
-use crate::fem::optimize::{CellMesh, Design, Settings};
+use crate::fem::optimize::{CellMesh, Design, Plane, Settings};
 use crate::fem::post::{Post, post_process_mixed, post_process_nonlinear, von_mises};
 use crate::fem::refine::{indicator, refine_layer_mesh, refine_mesh};
 use crate::fem::supports::{Contact, Displacement, Supports, SurfacePoint};
@@ -1098,8 +1098,6 @@ struct LastSolve {
     scale: f64,
     surface_nodes: Vec<u32>,
     large_rotation: bool,
-    /// No large rotation, no large strain and no plasticity.
-    linear: bool,
     supports: Supports,
     loads: Vec<Load>,
     gravity: [f64; 3],
@@ -1125,7 +1123,6 @@ pub struct Part {
     /// `Supports::linear_tolerance` and `Supports::newton_tolerance` of the next solves.
     solve_tolerances: [Option<f64>; 2],
     infill: InfillCache,
-    optimize: Option<Box<Design>>,
     /// `mesh::Params::coarse_faces`: the new surface of the shape optimization, which has no
     /// curvature finer than the design mesh.
     coarse_faces: Vec<u32>,
@@ -1789,20 +1786,40 @@ impl Part {
         self.coarse_faces.clear();
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn optimize_start_with(
         &mut self,
-        mass_fraction: f64,
+        volume_fraction: f64,
         wall_thickness: f64,
         line_width: Option<f64>,
+        frozen: [Vec<u32>; 3],
+        plane: Option<&[f64]>,
         progress: &mut dyn FnMut(usize, f64, f64) -> bool,
     ) -> Result<f64, String> {
-        if !(mass_fraction > 0.0 && mass_fraction < 1.0) {
-            return Err("The mass to keep must be more than 0 and less than 1.".into());
+        if !(volume_fraction > 0.0 && volume_fraction < 1.0) {
+            return Err("The volume to keep must be more than 0 and less than 1.".into());
         }
         let line_width = line_width.unwrap_or(wall_thickness);
         if !(wall_thickness.is_finite() && wall_thickness >= 0.0 && line_width.is_finite()) {
             return Err("The wall thickness must not be negative.".into());
         }
+        let plane = match plane {
+            None => None,
+            Some(&[x, y, z, nx, ny, nz]) => {
+                let length = (nx * nx + ny * ny + nz * nz).sqrt();
+                if !(length > 0.0 && length.is_finite() && [x, y, z].iter().all(|v| v.is_finite()))
+                {
+                    return Err("The normal of the symmetry plane must not be zero.".into());
+                }
+                Some(Plane {
+                    point: [x, y, z],
+                    normal: [nx, ny, nz].map(|value| value / length),
+                })
+            }
+            Some(_) => {
+                return Err("The symmetry plane must have 6 values: a point and a normal.".into());
+            }
+        };
         let (Some(fe), Some(state)) = (self.fe.as_ref(), self.last_solve.as_ref()) else {
             return Err("Solve before optimizing the shape.".into());
         };
@@ -1836,11 +1853,6 @@ impl Part {
         } else {
             mesh::default_size(&self.geometry.mesh.vertices)
         };
-        let material = crate::fem::optimize::Material {
-            d: crate::fem::elastic::part_d(state.material[0], state.material[1], state.layered),
-            infill: state.infill,
-            core: crate::fem::elastic::core_modulus(1.0, state.infill, state.material[3]),
-        };
         let mut design = Design::new(
             CellMesh {
                 nodes: fe.nodes.clone(),
@@ -1858,37 +1870,17 @@ impl Part {
             &state.loads,
             &state.projectors,
             load,
-            material,
+            crate::fem::elastic::part_d(state.material[0], state.material[1], state.layered),
             Settings {
-                mass_fraction,
-                wall: wall_thickness,
+                volume_fraction,
                 radius: (2.0 * wall_thickness + line_width).max(1.5 * size),
+                frozen,
+                plane,
             },
-            fe.wall_volume + state.infill * fe.core_volume,
             self.geometry.faces.len(),
         );
         let fraction = design.run(progress)?;
         let geometry = design.geometry()?;
-        self.replace_geometry(geometry);
-        self.coarse_faces = vec![self.geometry.faces.len() as u32 - 1];
-        self.optimize = Some(Box::new(design));
-        Ok(fraction)
-    }
-
-    pub(crate) fn optimize_step_with(&mut self) -> Result<f64, String> {
-        let design = self
-            .optimize
-            .as_mut()
-            .ok_or("Start the shape optimization before a step.")?;
-        let (Some(fe), Some(state)) = (self.fe.as_ref(), self.last_solve.as_ref()) else {
-            return Err("Mesh and solve the optimized shape before a step.".into());
-        };
-        if !state.linear {
-            return Err("A step of the shape optimization needs a linear solve.".into());
-        }
-        let fraction = design.step(fe.wall_volume + state.infill * fe.core_volume)?;
-        let geometry = design.geometry()?;
-        design.meshed = Some(std::mem::replace(&mut self.geometry, geometry.clone()));
         self.replace_geometry(geometry);
         self.coarse_faces = vec![self.geometry.faces.len() as u32 - 1];
         Ok(fraction)
@@ -1912,10 +1904,16 @@ impl Part {
             mesh_size: 0.0,
             solve_tolerances: [None; 2],
             infill: None,
-            optimize: None,
             coarse_faces: Vec::new(),
         }
     }
+}
+
+/// The infill fraction that gives a part with the volumes `wall_volume` and `core_volume` the
+/// mass `mass`, in units of the wall density. The value can be out of 0 to 1.
+#[wasm_bindgen(js_name = sameMassInfill)]
+pub fn same_mass_infill(wall_volume: f64, core_volume: f64, mass: f64) -> f64 {
+    (mass - wall_volume) / core_volume
 }
 
 #[wasm_bindgen]
@@ -1986,7 +1984,6 @@ impl Part {
 
     #[wasm_bindgen(js_name = restoreOriginal)]
     pub fn restore_original(&mut self) {
-        self.optimize = None;
         self.replace_geometry(self.original.clone());
     }
 
@@ -2698,7 +2695,6 @@ impl Part {
             scale,
             surface_nodes: input.surface_nodes.clone(),
             large_rotation: large_rotation || large_strain,
-            linear: !(large_rotation || large_strain || plasticity),
             supports: input.supports.clone(),
             loads: input.loads.clone(),
             gravity: input.gravity,
@@ -2716,16 +2712,24 @@ impl Part {
         })
     }
 
-    /// Runs phase 1 of the shape optimization on the mesh of the last solve and replaces the
+    /// Optimizes the shape of the part as a solid on the mesh of the last solve and replaces the
     /// geometry. The wall thickness and the line width (default: the wall thickness) are in part
-    /// units. `callback(iteration, massFraction, compliance)` returns true to stop. Returns the
-    /// mass fraction.
+    /// units and set the smallest member. The material near the faces `frozenFaces`, the edges
+    /// `frozenEdges` and the vertices `frozenVertices` stays, and near the supports, the loads and
+    /// the contacts too. `plane`: `[x, y, z, nx, ny, nz]`, a point and a normal of a symmetry
+    /// plane in part units. `callback(iteration, volumeFraction, compliance)` returns true to
+    /// stop. Returns the volume fraction.
     #[wasm_bindgen(js_name = optimizeStart)]
+    #[allow(clippy::too_many_arguments)]
     pub fn optimize_start(
         &mut self,
-        mass_fraction: f64,
+        volume_fraction: f64,
         wall_thickness: f64,
         line_width: Option<f64>,
+        frozen_faces: Vec<u32>,
+        frozen_edges: Vec<u32>,
+        frozen_vertices: Vec<u32>,
+        plane: Option<Vec<f64>>,
         callback: Option<OptimizeProgress>,
     ) -> Result<f64, JsError> {
         let mut progress = |iteration: usize, fraction: f64, compliance: f64| {
@@ -2735,38 +2739,15 @@ impl Part {
                     .is_truthy()
             })
         };
-        self.optimize_start_with(mass_fraction, wall_thickness, line_width, &mut progress)
-            .map_err(|error| JsError::new(&error))
-    }
-
-    /// Runs one phase 2 update from the last linear solve of a mesh of the current geometry and
-    /// replaces the geometry. Returns the mass fraction of the solved mesh.
-    #[wasm_bindgen(js_name = optimizeStep)]
-    pub fn optimize_step(&mut self) -> Result<f64, JsError> {
-        self.optimize_step_with()
-            .map_err(|error| JsError::new(&error))
-    }
-
-    /// Drops the design state of the shape optimization.
-    #[wasm_bindgen(js_name = optimizeEnd)]
-    pub fn optimize_end(&mut self) {
-        self.optimize = None;
-    }
-
-    /// Goes back to the last geometry of the shape optimization that was meshed and solved, for
-    /// example after a mesh error. Returns false, with no change, before the first step.
-    #[wasm_bindgen(js_name = optimizeRevert)]
-    pub fn optimize_revert(&mut self) -> bool {
-        let Some(geometry) = self
-            .optimize
-            .as_mut()
-            .and_then(|design| design.meshed.take())
-        else {
-            return false;
-        };
-        self.replace_geometry(geometry);
-        self.coarse_faces = vec![self.geometry.faces.len() as u32 - 1];
-        true
+        self.optimize_start_with(
+            volume_fraction,
+            wall_thickness,
+            line_width,
+            [frozen_faces, frozen_edges, frozen_vertices],
+            plane.as_deref(),
+            &mut progress,
+        )
+        .map_err(|error| JsError::new(&error))
     }
 
     /// The binary STL file of the current geometry, in part units.
@@ -3062,7 +3043,6 @@ mod tests {
             mesh_size: 0.0,
             solve_tolerances: [None; 2],
             infill: None,
-            optimize: None,
             coarse_faces: Vec::new(),
         };
 
@@ -3181,7 +3161,6 @@ mod tests {
                 mesh_size: 0.0,
                 solve_tolerances: [None; 2],
                 infill: None,
-                optimize: None,
                 coarse_faces: Vec::new(),
             };
             let solution = part

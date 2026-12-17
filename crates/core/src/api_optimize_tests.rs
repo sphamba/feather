@@ -169,22 +169,60 @@ fn topology(geometry: &Geometry) -> (usize, i64) {
     (shells, components - euler / 2)
 }
 
-#[test]
-fn a_cantilever_at_half_mass_is_stiffer_than_a_uniform_density_change() {
+/// Returns the volume fraction and the compliance of each iteration.
+fn optimize(
+    part: &mut Part,
+    fraction: f64,
+    frozen: [Vec<u32>; 3],
+    plane: Option<&[f64]>,
+) -> (f64, Vec<f64>) {
+    let mut compliances = Vec::new();
+    let fraction = part
+        .optimize_start_with(fraction, 0.0, None, frozen, plane, &mut |_, _, c| {
+            compliances.push(c);
+            false
+        })
+        .unwrap();
+    (fraction, compliances)
+}
+
+/// The largest distance from a vertex of the mirror image of `geometry` about `plane` (a point
+/// and a unit normal) to `geometry`.
+fn asymmetry(geometry: &Geometry, plane: [f64; 6]) -> f64 {
+    let mesh = &geometry.mesh;
+    let bvh = crate::geometry::bvh::Bvh::new(mesh);
+    let (point, normal) = (
+        [plane[0], plane[1], plane[2]],
+        [plane[3], plane[4], plane[5]],
+    );
+    mesh.vertices
+        .iter()
+        .map(|&p| {
+            let along = 2.0 * crate::geometry::dot(crate::geometry::sub(p, point), normal);
+            bvh.closest(mesh, std::array::from_fn(|k| p[k] - along * normal[k]))
+                .0
+        })
+        .fold(0.0, f64::max)
+}
+
+/// A cantilever of 40 × 10 × 10 with a mesh size of 2 and a force on its +x end. Returns the
+/// part, the fixed face and the loaded face.
+fn cantilever(force: [f64; 3]) -> (Part, u32, u32) {
     let mut part = block([40.0, 10.0, 10.0]);
     part.mesh_size = 2.0;
     let (fixed, loaded) = (face(&part, [-1.0, 0.0, 0.0]), face(&part, [1.0, 0.0, 0.0]));
-    let areas = [fixed, loaded].map(|id| area(&part.geometry, id));
     part.mesh(None, None, None, None, None, None, None).unwrap();
-    solve(&mut part, vec![fixed], loaded, [0.0, 0.0, -10.0], 1.0);
+    solve(&mut part, vec![fixed], loaded, force, 1.0);
+    (part, fixed, loaded)
+}
+
+#[test]
+fn a_cantilever_at_half_volume_is_stiffer_than_a_uniform_density_change() {
+    let (mut part, fixed, loaded) = cantilever([0.0, 0.0, -10.0]);
+    let areas = [fixed, loaded].map(|id| area(&part.geometry, id));
     let (full_mass, full) = (mass(&part, 1.0), compliance(&part));
-    let fraction = part
-        .optimize_start_with(0.5, 0.0, None, &mut |_, _, _| false)
-        .unwrap();
-    assert!(
-        (fraction - 0.5).abs() < 0.02,
-        "band mass fraction {fraction}"
-    );
+    let (fraction, _) = optimize(&mut part, 0.5, [vec![], vec![], vec![]], None);
+    assert!((fraction - 0.5).abs() < 0.02, "volume fraction {fraction}");
     for (id, original) in [fixed, loaded].into_iter().zip(areas) {
         assert!((area(&part.geometry, id) - original).abs() < 1e-9 * original);
     }
@@ -194,31 +232,75 @@ fn a_cantilever_at_half_mass_is_stiffer_than_a_uniform_density_change() {
             .all(|t| t.len() == 2)
     );
     assert_eq!(mesh_error(&mut part, 0.8, 0.2, 0.4), None);
-    assert_eq!(mesh_error(&mut part, 0.0, 0.2, 0.4), None);
     part.mesh(None, None, None, None, None, None, None).unwrap();
     solve(&mut part, vec![fixed], loaded, [0.0, 0.0, -10.0], 1.0);
     let kept = mass(&part, 1.0) / full_mass;
     let optimized = compliance(&part);
-    eprintln!("mesh mass {kept:.3}, compliance {full:.4e} -> {optimized:.4e}");
-    assert!((kept - 0.5).abs() < 0.02, "mesh mass fraction {kept}");
+    eprintln!("mesh volume {kept:.3}, compliance {full:.4e} -> {optimized:.4e}");
+    assert!((kept - 0.5).abs() < 0.02, "mesh volume fraction {kept}");
     assert!(optimized < full / kept, "{optimized} >= {}", full / kept);
 }
 
 #[test]
-fn a_block_in_bending_with_walls_and_infill_gets_a_hole() {
-    let mut part = block([40.0, 5.0, 14.0]);
+fn a_lost_load_path_stops_at_the_iteration_before() {
+    let force = [0.0, 8.0, -10.0];
+    let (mut part, fixed, loaded) = cantilever(force);
+    let (fraction, compliances) = optimize(&mut part, 0.3, [vec![], vec![], vec![]], None);
+    let [.., before, jump] = compliances[..] else {
+        panic!("{compliances:?}")
+    };
+    eprintln!("volume {fraction:.3}, compliance {before:.4e} then {jump:.4e}");
+    assert!(fraction > 0.35 && jump > 3.0 * before);
+    assert_eq!(topology(&part.geometry).0, 1);
+    part.mesh(None, None, None, None, None, None, None).unwrap();
+    solve(&mut part, vec![fixed], loaded, force, 1.0);
+    assert!(compliance(&part) < 2.0 * before);
+}
+
+#[test]
+fn a_deep_cantilever_gets_a_hole_and_keeps_a_frozen_face() {
+    let mut part = block([40.0, 5.0, 20.0]);
     part.mesh_size = 2.5;
-    let ends = vec![face(&part, [-1.0, 0.0, 0.0]), face(&part, [1.0, 0.0, 0.0])];
+    let (fixed, loaded) = (face(&part, [-1.0, 0.0, 0.0]), face(&part, [1.0, 0.0, 0.0]));
+    part.mesh(None, None, None, None, None, None, None).unwrap();
+    solve(&mut part, vec![fixed], loaded, [0.0, 0.0, -10.0], 1.0);
     let top = face(&part, [0.0, 0.0, 1.0]);
-    part.mesh(Some(1.0), Some(0.2), None, None, None, None, Some(0.5))
-        .unwrap();
-    solve(&mut part, ends, top, [0.0, 0.0, -10.0], 0.2);
-    let fraction = part
-        .optimize_start_with(0.7, 1.0, Some(0.5), &mut |_, _, _| false)
-        .unwrap();
+    let full = area(&part.geometry, top);
+    let (fraction, _) = optimize(&mut part, 0.5, [vec![top], vec![], vec![]], None);
     let (shells, genus) = topology(&part.geometry);
-    eprintln!("mass {fraction:.3}, shells {shells}, genus {genus}");
+    eprintln!("volume {fraction:.3}, shells {shells}, genus {genus}");
     assert!(shells > 1 || genus > 0);
+    assert!((area(&part.geometry, top) - full).abs() < 1e-9 * full);
+}
+
+#[test]
+fn a_symmetry_plane_gives_a_symmetric_shape() {
+    let plane = [0.0, 5.0, 0.0, 0.0, 1.0, 0.0];
+    let force = [0.0, 6.0, -10.0];
+    let mut asymmetries = Vec::new();
+    for with_plane in [false, true] {
+        let (mut part, _, _) = cantilever(force);
+        let none = [vec![], vec![], vec![]];
+        if with_plane {
+            let zero = [0.0, 5.0, 0.0, 0.0, 0.0, 0.0];
+            let error = part.optimize_start_with(
+                0.7,
+                0.0,
+                None,
+                none.clone(),
+                Some(&zero),
+                &mut |_, _, _| false,
+            );
+            assert!(error.is_err());
+        }
+        optimize(&mut part, 0.8, none, with_plane.then_some(&plane[..]));
+        asymmetries.push(asymmetry(&part.geometry, plane) / part.mesh_size);
+    }
+    eprintln!(
+        "asymmetry / mesh size: without plane {:.2}, with plane {:.2}",
+        asymmetries[0], asymmetries[1]
+    );
+    assert!(asymmetries[1] < 1.0 && asymmetries[0] > 2.0 * asymmetries[1].max(0.5));
 }
 
 /// The face with the largest area of those whose mean outward normal is nearest to `normal`.
@@ -320,98 +402,83 @@ fn solve_study(part: &mut Part, study: &Study) -> Result<(), String> {
     .map_err(|_| "the solve fails".to_string())
 }
 
-/// Phase 1 at `mass` of the mesh of `study`, three fitted steps and the last mesh. Writes the
-/// STL of the last geometry to `out`.
-fn run_study(mut part: Part, study: Study, mass_fraction: f64, out: &str) {
+/// Optimizes the solid shape of the part of `study` at `fraction`, with the symmetry plane
+/// `plane`, then meshes the result without walls and with the walls of `study` and solves both.
+/// Writes the STL of the result to `out`.
+fn run_study(
+    mut part: Part,
+    study: Study,
+    fraction: f64,
+    plane: Option<[f64; 6]>,
+    out: Option<&str>,
+) -> Result<(), String> {
     let total = crate::par::now();
     part.mesh_size = study.size;
-    let clock = crate::par::now();
     mesh_and_solve(&mut part, &study).unwrap();
-    let (full_mass, start) = (mass(&part, study.infill), compliance(&part));
-    eprintln!(
-        "start: {} nodes, compliance {start:.4e}, {:?}",
-        part.fe.as_ref().unwrap().nodes.len(),
-        crate::par::now() - clock
-    );
-    // The reference: the original part with less infill, at the target mass. The solve takes an
-    // infill fraction from 0.05. With no walls, all cells are raw and take the infill fraction.
     let fe = part.fe.as_ref().unwrap();
-    let (infill, reference_mass) = if study.wall > 0.0 {
-        let infill = ((mass_fraction * full_mass - fe.wall_volume) / fe.core_volume).max(0.05);
-        (infill, mass(&part, infill) / full_mass)
-    } else {
-        (mass_fraction, mass_fraction)
-    };
-    solve_study(
-        &mut part,
-        &Study {
-            infill,
-            ..study.clone()
-        },
-    )
-    .unwrap();
-    let reference = compliance(&part);
-    solve_study(&mut part, &study).unwrap();
-    eprintln!(
-        "reference: infill {infill:.3}, mass {reference_mass:.3}, compliance {reference:.4e}"
-    );
+    let original = [fe.wall_volume, fe.core_volume];
+    let (original_mass, start) = (mass(&part, study.infill), compliance(&part));
     let clock = crate::par::now();
-    let mut iterations = 0;
-    let fraction = part
+    let (mut iterations, mut optimized) = (0, 0.0);
+    let volume = part
         .optimize_start_with(
-            mass_fraction,
+            fraction,
             study.wall,
             Some(study.line),
-            &mut |k, _, _| {
-                iterations = k;
+            [vec![], vec![], vec![]],
+            plane.as_ref().map(|plane| &plane[..]),
+            &mut |k, _, compliance| {
+                (iterations, optimized) = (k, compliance);
                 false
             },
         )
         .unwrap();
     eprintln!(
-        "phase 1: {iterations} iterations, band mass {fraction:.3}, compliance {:.4e}, components {:?}, {:?}",
-        part.optimize.as_ref().unwrap().compliance.last().unwrap(),
+        "optimization: {iterations} iterations, volume {volume:.3}, compliance {optimized:.4e}, topology {:?}, {:?}",
         topology(&part.geometry),
         crate::par::now() - clock
     );
-    for step in 1..=4 {
-        let clock = crate::par::now();
-        let failed = mesh_and_solve(&mut part, &study).err();
-        if let Some(error) = &failed {
-            eprintln!("step {step}: {error}");
-            if !part.optimize_revert() {
-                eprintln!("no meshed geometry of the optimization: the app restores the original");
-                return;
-            }
-            mesh_and_solve(&mut part, &study).unwrap();
-        }
-        let (kept, now) = (mass(&part, study.infill) / full_mass, compliance(&part));
-        let solved = crate::par::now() - clock;
-        let band = part.optimize.as_ref().unwrap().band_compliance().unwrap();
-        let fe = part.fe.as_ref().unwrap();
+    if let Some(plane) = plane {
         eprintln!(
-            "step {step}: {} nodes, mass {kept:.3}, band compliance {band:.4e}, fitted compliance {now:.4e}, band wall {:.4e}, mesh wall {:.4e}, topology {:?}",
-            fe.nodes.len(),
-            part.optimize.as_ref().unwrap().band_volumes()[0],
-            fe.wall_volume,
-            topology(&part.geometry),
-        );
-        if step == 4 || failed.is_some() {
-            eprintln!(
-                "last mesh: mass {kept:.3}, compliance {start:.4e} -> {now:.4e} (reference {reference:.4e}), {solved:?}"
-            );
-            break;
-        }
-        let clock = crate::par::now();
-        let fitted = part.optimize_step_with().unwrap();
-        eprintln!(
-            "step {step}: mesh and solve {solved:?}, mesh mass {kept:.3} ({fitted:.3} of the start), compliance {now:.4e}, update {:?}, components {:?}",
-            crate::par::now() - clock,
-            topology(&part.geometry)
+            "asymmetry / mesh size {:.2}",
+            asymmetry(&part.geometry, plane) / study.size
         );
     }
+    if let Some(out) = out {
+        std::fs::write(out, part.stl()).unwrap();
+    }
+    let solid = solid(study.clone());
+    let solid_volume = original[0] + original[1];
+    match mesh_and_solve(&mut part, &solid) {
+        Ok(()) => eprintln!(
+            "solid mesh: volume {:.3}, compliance {:.4e}",
+            mass(&part, 1.0) / solid_volume,
+            compliance(&part)
+        ),
+        Err(error) => eprintln!("solid mesh: {error}"),
+    }
+    mesh_and_solve(&mut part, &study).inspect_err(|error| eprintln!("walls mesh: {error}"))?;
+    let walls_mass = mass(&part, study.infill);
+    let walls = compliance(&part);
+    let infill = same_mass_infill(original[0], original[1], walls_mass);
+    part.restore_original();
+    mesh_and_solve(
+        &mut part,
+        &Study {
+            infill: infill.max(0.05),
+            ..study.clone()
+        },
+    )
+    .unwrap();
+    eprintln!(
+        "| {fraction} | {:.3} | {start:.4e} | {walls:.4e} | {:.3} at {:.3} infill: {:.4e} |",
+        walls_mass / original_mass,
+        mass(&part, infill.max(0.05)) / original_mass,
+        infill,
+        compliance(&part),
+    );
     eprintln!("total {:?}", crate::par::now() - total);
-    std::fs::write(out, part.stl()).unwrap();
+    Ok(())
 }
 
 fn simple_bracket() -> (Part, Study) {
@@ -454,6 +521,12 @@ fn solid(study: Study) -> Study {
 }
 
 #[test]
+fn the_same_mass_infill_gives_the_mass() {
+    let infill = same_mass_infill(3.0, 10.0, 4.5);
+    assert!((3.0 + infill * 10.0 - 4.5).abs() < 1e-12);
+}
+
+#[test]
 #[ignore = "an end-to-end run of about a minute"]
 fn the_simple_bracket_study_runs_to_the_end() {
     let (part, study) = simple_bracket();
@@ -461,37 +534,72 @@ fn the_simple_bracket_study_runs_to_the_end() {
         part,
         study,
         0.7,
-        "/tmp/claude-1000/fem/o1b-simple-bracket.stl",
-    );
+        None,
+        Some("/tmp/claude-1000/fem/o1c-simple-bracket.stl"),
+    )
+    .unwrap();
 }
 
 #[test]
 #[ignore = "an end-to-end run of some minutes"]
 fn the_bracket_runs_to_the_end() {
     let (part, study) = bracket();
-    run_study(part, study, 0.7, "/tmp/claude-1000/fem/o1b-bracket.stl");
+    run_study(
+        part,
+        study,
+        0.7,
+        None,
+        Some("/tmp/claude-1000/fem/o1c-bracket.stl"),
+    )
+    .unwrap();
 }
 
 #[test]
-#[ignore = "an end-to-end run of about a minute"]
-fn the_solid_simple_bracket_runs_to_the_end() {
-    let (part, study) = simple_bracket();
-    run_study(
-        part,
-        solid(study),
-        0.7,
-        "/tmp/claude-1000/fem/o1b-simple-bracket-solid.stl",
-    );
+#[ignore = "end-to-end runs of some minutes"]
+fn the_optimized_parts_mesh_with_walls() {
+    let mut failed = Vec::new();
+    for (name, fraction, wall) in [
+        ("simple bracket", 0.5, None),
+        ("simple bracket", 0.85, None),
+        ("bracket", 0.5, None),
+        ("bracket", 0.85, None),
+        ("bracket", 0.7, Some(0.8)),
+    ] {
+        eprintln!("{name} at {fraction}, walls {wall:?}");
+        let (part, mut study) = if name == "bracket" {
+            bracket()
+        } else {
+            simple_bracket()
+        };
+        study.wall = wall.unwrap_or(study.wall);
+        if let Err(error) = run_study(part, study, fraction, None, None) {
+            failed.push((name, fraction, error));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
 }
 
 #[test]
-#[ignore = "an end-to-end run of some minutes"]
-fn the_solid_bracket_runs_to_the_end() {
-    let (part, study) = bracket();
-    run_study(
-        part,
-        solid(study),
-        0.7,
-        "/tmp/claude-1000/fem/o1b-bracket-solid.stl",
-    );
+#[ignore = "end-to-end runs of some minutes"]
+fn the_brackets_are_symmetric_with_a_plane() {
+    for (part, study) in [simple_bracket(), bracket()] {
+        let mesh = &part.geometry.mesh;
+        let [low, high] = [f64::min, f64::max].map(|pick| {
+            std::array::from_fn::<f64, 3, _>(|k| {
+                mesh.vertices
+                    .iter()
+                    .map(|p| p[k])
+                    .fold(mesh.vertices[0][k], pick)
+            })
+        });
+        let axis = (0..3)
+            .min_by(|&a, &b| (high[a] - low[a]).total_cmp(&(high[b] - low[b])))
+            .unwrap();
+        let mut plane = [0.0; 6];
+        for k in 0..3 {
+            plane[k] = 0.5 * (low[k] + high[k]);
+        }
+        plane[3 + axis] = 1.0;
+        run_study(part, study, 0.7, Some(plane), None).unwrap();
+    }
 }
