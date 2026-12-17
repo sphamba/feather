@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use crate::fem::element::tet10_det_j;
 use crate::fem::prism::penta15_self_weight;
 use crate::fem::pyramid::pyra13_self_weight;
-use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS, face_quadrature};
+use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS, face_mass_quadrature, face_quadrature};
 use crate::fem::shape::{face_center, face_shape, tet10_values};
 use crate::fem::{Faces, corners};
 use crate::geometry::bvh::closest_on_triangle;
@@ -40,19 +40,28 @@ pub enum Load {
     },
 }
 
-struct Sample {
+pub(crate) struct Sample {
     point: Point,
-    values: [f64; 8],
+    pub(crate) values: [f64; 8],
     derivatives: [[f64; 2]; 8],
     tangents: [[f64; 3]; 2],
     normal: Point,
-    area: f64,
+    pub(crate) area: f64,
     weight: f64,
 }
 
 /// The quadrature samples of a TRI6 face (6 positions) or a QUAD8 face (8 positions).
 fn position_samples(positions: &[Point]) -> Vec<Sample> {
-    let (points, weights) = face_quadrature(positions.len());
+    rule_samples(positions, face_quadrature(positions.len()))
+}
+
+/// The samples of [`face_mass_quadrature`] on a face.
+pub(crate) fn mass_samples(nodes: &[Point], face: &[u32]) -> Vec<Sample> {
+    let positions = face_positions(nodes, face);
+    rule_samples(&positions, face_mass_quadrature(face.len()))
+}
+
+fn rule_samples(positions: &[Point], (points, weights): (&[[f64; 2]], &[f64])) -> Vec<Sample> {
     points
         .iter()
         .zip(weights)
@@ -97,7 +106,7 @@ fn face_samples(nodes: &[Point], face: &[u32]) -> Vec<Sample> {
 }
 
 /// The nodal forces of a pressure on a TRI6 or QUAD8 face, 3 values for each node.
-fn pressure_face_vector(positions: &[Point], p: f64, load_fraction: f64) -> [f64; 24] {
+pub(crate) fn pressure_face_vector(positions: &[Point], p: f64, load_fraction: f64) -> [f64; 24] {
     let mut result = [0.0; 24];
     for sample in position_samples(positions) {
         for local in 0..positions.len() {

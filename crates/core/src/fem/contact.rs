@@ -1,9 +1,10 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::fem::Faces;
 use crate::fem::assembly::BsrMatrix;
+use crate::fem::loads::mass_samples;
 use crate::fem::shape::{face_natural, face_shape};
 use crate::fem::supports::{
     SupportData, Supports, contact_data, contact_slots, contact_values, nodal_contact_values,
@@ -234,12 +235,136 @@ fn diagonal(nodes: &[Point]) -> f64 {
         .sqrt()
 }
 
-/// The next state of a contact: an active state stays active while it pushes, an open state
-/// closes when it goes through by more than `tolerance`. Without the tolerance, a node with zero
-/// contact force (for example a corner node of a TRI6 face under a uniform pressure) can open on a
-/// small negative force and close again on a rounding error of its gap.
-fn next_state(active: bool, gap: f64, force: f64, tolerance: f64) -> bool {
-    if active { force > 0.0 } else { gap > tolerance }
+/// The next state of a contact: an active state stays active while its push (see [`pushes`]) is
+/// positive, an open state closes when it goes through by more than `tolerance`. Without the
+/// tolerance, a node with zero push can open on a small negative push and close again on a rounding
+/// error of its gap.
+fn next_state(active: bool, gap: f64, push: f64, tolerance: f64) -> bool {
+    if active { push > 0.0 } else { gap > tolerance }
+}
+
+/// The push of each node on each slot of [`ActiveSet`]. The consistent forces of a positive
+/// pressure are negative at the QUAD8 corners, so the push of a node on a QUAD8 face is the larger
+/// of its force and its contact pressure. The pressure is the coefficient `p` of the traction
+/// `Σ pⱼ Nⱼ` on the faces of the slot, from `M p = f` on the active nodes with the face mass matrix
+/// `M = ∫ Nᵢ Nⱼ dA`: a uniform pressure has the same `p` at each node. At the edge of a contact
+/// zone `p` can be negative where the force pushes, so the force also keeps a node active. The
+/// push of the other nodes is their force: the consistent forces of a positive pressure on a TRI6
+/// face are not negative.
+fn pushes(
+    positions: &[Point],
+    faces: Faces<'_>,
+    face_ids: &[u32],
+    supports: &Supports,
+    forces: &[Vec<f64>],
+    active: &[Vec<bool>],
+) -> Vec<Vec<f64>> {
+    let walls = contact_slots(supports);
+    let mut pushes = forces.to_vec();
+    for slot in 0..walls.len() + 2 * supports.contacts.len() {
+        let on_slot = |id: &u32| match slot.checked_sub(walls.len()) {
+            None => *id == walls[slot] && supports.lift_faces.contains(id),
+            Some(side) => {
+                let contact = &supports.contacts[side / 2];
+                [&contact.faces, &contact.b_faces][side % 2].contains(id)
+            }
+        };
+        let quad8: BTreeSet<u32> = faces
+            .iter()
+            .zip(face_ids)
+            .filter(|(face, id)| face.len() == 8 && on_slot(id))
+            .flat_map(|(face, _)| face.iter().copied())
+            .filter(|&node| active[node as usize][slot])
+            .collect();
+        if quad8.is_empty() {
+            continue;
+        }
+        let mut index = BTreeMap::<u32, usize>::new();
+        let mut entries = BTreeMap::<(usize, usize), f64>::new();
+        for (face, _) in faces.iter().zip(face_ids).filter(|(_, id)| on_slot(id)) {
+            let samples = mass_samples(positions, face);
+            if samples.iter().all(|sample| sample.area == 0.0) {
+                continue;
+            }
+            let local: Vec<Option<usize>> = face
+                .iter()
+                .map(|&node| {
+                    active[node as usize][slot].then(|| {
+                        let next = index.len();
+                        *index.entry(node).or_insert(next)
+                    })
+                })
+                .collect();
+            for sample in &samples {
+                for (a, i) in local.iter().enumerate() {
+                    for (b, j) in local.iter().enumerate() {
+                        if let (Some(i), Some(j)) = (i, j) {
+                            *entries.entry((*i, *j)).or_default() +=
+                                sample.area * sample.values[a] * sample.values[b];
+                        }
+                    }
+                }
+            }
+        }
+        let mut rows = vec![Vec::new(); index.len()];
+        for ((i, j), value) in entries {
+            rows[i].push((j, value));
+        }
+        let mut b = vec![0.0; index.len()];
+        for (&node, &k) in &index {
+            b[k] = forces[node as usize][slot];
+        }
+        let p = conjugate_gradients(&rows, &b);
+        for node in quad8 {
+            if let Some(&k) = index.get(&node) {
+                pushes[node as usize][slot] = p[k].max(b[k]);
+            }
+        }
+    }
+    pushes
+}
+
+/// Jacobi-preconditioned conjugate gradients on a sparse symmetric positive definite matrix with
+/// rows of `(column, value)` and a positive diagonal.
+fn conjugate_gradients(rows: &[Vec<(usize, f64)>], b: &[f64]) -> Vec<f64> {
+    let product = |x: &[f64]| -> Vec<f64> {
+        rows.iter()
+            .map(|row| row.iter().map(|&(j, value)| value * x[j]).sum())
+            .collect()
+    };
+    let inverse: Vec<f64> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| 1.0 / row.iter().find(|(j, _)| *j == i).map_or(1.0, |e| e.1))
+        .collect();
+    let mut x = vec![0.0; b.len()];
+    let mut r = b.to_vec();
+    let mut z: Vec<f64> = r.iter().zip(&inverse).map(|(r, d)| r * d).collect();
+    let mut d = z.clone();
+    let mut rz: f64 = r.iter().zip(&z).map(|(r, z)| r * z).sum();
+    let limit = 1e-24 * rz;
+    for _ in 0..10 * b.len() + 10 {
+        if rz <= limit || rz == 0.0 {
+            break;
+        }
+        let q = product(&d);
+        let curvature: f64 = d.iter().zip(&q).map(|(d, q)| d * q).sum();
+        if curvature <= 0.0 {
+            break;
+        }
+        let alpha = rz / curvature;
+        for k in 0..b.len() {
+            x[k] += alpha * d[k];
+            r[k] -= alpha * q[k];
+            z[k] = r[k] * inverse[k];
+        }
+        let next: f64 = r.iter().zip(&z).map(|(r, z)| r * z).sum();
+        for k in 0..b.len() {
+            d[k] = z[k] + next / rz * d[k];
+        }
+        rz = next;
+    }
+    x
 }
 
 pub(crate) enum ActiveSetUpdate {
@@ -486,6 +611,11 @@ impl ActiveSet {
             .chain(std::iter::repeat_n(true, 2 * supports.contacts.len()))
             .collect();
         let tolerance = 1e-10 * diagonal(nodes);
+        let positions = if supports.deformed.is_empty() {
+            nodes
+        } else {
+            &supports.deformed
+        };
         if let Some(current) = self.nodal_active.clone() {
             let (nodal_gaps, nodal_forces) = self.values(
                 nodes,
@@ -499,18 +629,26 @@ impl ActiveSet {
                 &wall_reaction,
                 &current,
             );
+            let nodal_pushes = pushes(
+                positions,
+                faces,
+                face_ids,
+                supports,
+                &nodal_forces,
+                &current,
+            );
             let next: Vec<Vec<bool>> = current
                 .iter()
                 .zip(&nodal_gaps)
-                .zip(&nodal_forces)
-                .map(|((active, gaps), forces)| {
+                .zip(&nodal_pushes)
+                .map(|((active, gaps), pushes)| {
                     active
                         .iter()
                         .zip(gaps)
-                        .zip(forces)
+                        .zip(pushes)
                         .zip(&lift)
-                        .map(|(((&active, &gap), &force), &lift)| {
-                            lift && next_state(active, gap, force, tolerance)
+                        .map(|(((&active, &gap), &push), &lift)| {
+                            lift && next_state(active, gap, push, tolerance)
                         })
                         .collect()
                 })
@@ -610,16 +748,24 @@ impl ActiveSet {
                 &wall_reaction,
                 &nodes_active,
             );
+            let nodal_pushes = pushes(
+                positions,
+                faces,
+                face_ids,
+                supports,
+                &nodal_forces,
+                &nodes_active,
+            );
             if nodes_active
                 .iter()
                 .flatten()
                 .zip(nodal_gaps.iter().flatten())
-                .zip(nodal_forces.iter().flatten())
+                .zip(nodal_pushes.iter().flatten())
                 .zip(lift.iter().cycle())
-                .all(|(((&active, &gap), &force), &lift)| {
+                .all(|(((&active, &gap), &push), &lift)| {
                     !lift
                         || if active {
-                            force >= 0.0
+                            push >= 0.0
                         } else {
                             gap <= tolerance
                         }
@@ -913,6 +1059,50 @@ mod tests {
                 assert!((actual - expected).abs() < 1e-12);
             }
             assert!((pair.normal[2].abs() - 1.0).abs() < 1e-12);
+        }
+    }
+
+    /// A uniform pressure on a QUAD8 face and a TRI6 face gives negative forces at the QUAD8
+    /// corners, but the same positive pressure at each node, so each QUAD8 node stays active.
+    #[test]
+    fn a_uniform_pressure_keeps_each_quad8_node_active() {
+        let mut nodes = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0], [3.0, 0.0]]
+            .map(|[x, y]| [x, y, 0.0])
+            .to_vec();
+        for [a, b] in [[0, 1], [1, 2], [2, 3], [3, 0], [1, 4], [4, 2]] {
+            let [a, b] = [nodes[a], nodes[b]];
+            nodes.push(std::array::from_fn(|axis| 0.5 * (a[axis] + b[axis])));
+        }
+        let quad8 = [[0, 1, 2, 3, 5, 6, 7, 8]];
+        let tri6 = [[1, 4, 2, 9, 10, 6]];
+        let mut forces = vec![vec![0.0; 2]; nodes.len()];
+        for face in [&quad8[0][..], &tri6[0][..]] {
+            let positions: Vec<Point> = face.iter().map(|&node| nodes[node as usize]).collect();
+            let vector = crate::fem::loads::pressure_face_vector(&positions, 3.0, 1.0);
+            for (local, &node) in face.iter().enumerate() {
+                forces[node as usize][0] += vector[3 * local + 2];
+            }
+        }
+        assert!(forces[0][0] < 0.0 && forces[1][0] < 0.0);
+        let supports = Supports {
+            contacts: vec![Contact {
+                faces: vec![0],
+                ..Contact::default()
+            }],
+            ..Supports::default()
+        };
+        let pushes = pushes(
+            &nodes,
+            Faces::new(&tri6, &quad8),
+            &[0, 0],
+            &supports,
+            &forces,
+            &vec![vec![true, false]; nodes.len()],
+        );
+        for node in quad8[0] {
+            let push = pushes[node as usize][0];
+            assert!((push - 3.0).abs() < 1e-9, "{push}");
+            assert!(next_state(true, 0.0, push, 1e-10));
         }
     }
 

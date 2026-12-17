@@ -48,6 +48,16 @@ pub fn face_quadrature(nodes: usize) -> (&'static [[f64; 2]], &'static [f64]) {
     }
 }
 
+/// The quadrature of a TRI6 or QUAD8 face that integrates the products of 2 shape functions
+/// exactly on a flat face.
+pub fn face_mass_quadrature(nodes: usize) -> (&'static [[f64; 2]], &'static [f64]) {
+    if nodes == 8 {
+        (&QUAD8_POINTS, &QUAD8_WEIGHTS)
+    } else {
+        (&TRI6_MASS_POINTS, &TRI6_MASS_WEIGHTS)
+    }
+}
+
 pub const PENTA15_POINTS: [[f64; 3]; 9] = [
     [1.0 / 6.0, 1.0 / 6.0, -GAUSS],
     [2.0 / 3.0, 1.0 / 6.0, -GAUSS],
@@ -122,9 +132,26 @@ const fn penta15_mass_quadrature() -> ([[f64; 3]; 27], [f64; 27]) {
     (points, weights)
 }
 
+const fn tri6_mass_quadrature() -> ([[f64; 2]; 9], [f64; 9]) {
+    let mut points = [[0.0; 2]; 9];
+    let mut weights = [0.0; 9];
+    let mut k = 0;
+    while k < 9 {
+        let u = (1.0 + GAUSS_3[k % 3]) / 2.0;
+        let v = (1.0 + GAUSS_3[k / 3]) / 2.0;
+        points[k] = [u * (1.0 - v), v];
+        weights[k] = GAUSS_3_WEIGHTS[k % 3] * GAUSS_3_WEIGHTS[k / 3] / 4.0 * (1.0 - v);
+        k += 1;
+    }
+    (points, weights)
+}
+
 const TET10_MASS_QUADRATURE: ([[f64; 3]; 36], [f64; 36]) = tet10_mass_quadrature();
 const PENTA15_MASS_QUADRATURE: ([[f64; 3]; 27], [f64; 27]) = penta15_mass_quadrature();
+const TRI6_MASS_QUADRATURE: ([[f64; 2]; 9], [f64; 9]) = tri6_mass_quadrature();
 /// Collapsed Gauss rules. They integrate products of two quadratic shape functions exactly.
+pub const TRI6_MASS_POINTS: [[f64; 2]; 9] = TRI6_MASS_QUADRATURE.0;
+pub const TRI6_MASS_WEIGHTS: [f64; 9] = TRI6_MASS_QUADRATURE.1;
 pub const TET10_MASS_POINTS: [[f64; 3]; 36] = TET10_MASS_QUADRATURE.0;
 pub const TET10_MASS_WEIGHTS: [f64; 36] = TET10_MASS_QUADRATURE.1;
 pub const PENTA15_MASS_POINTS: [[f64; 3]; 27] = PENTA15_MASS_QUADRATURE.0;

@@ -6208,19 +6208,19 @@
           "name": "end_displacement",
           "reference": 0.75,
           "expected_rate": null,
-          "limit": 0.01
+          "limit": 5e-6
         },
         {
           "name": "contact_force",
           "reference": 1000,
           "expected_rate": null,
-          "limit": 0.05
+          "limit": 1e-5
         },
         {
           "name": "stress",
           "reference": -10,
           "expected_rate": null,
-          "limit": 0.05
+          "limit": 2e-6
         }
       ],
       "curve": {
@@ -6237,7 +6237,7 @@
               "h": 5.503212081491043,
               "dofs": 594,
               "cells": 60,
-              "solve_time": 0.014997614,
+              "solve_time": 0.012526995,
               "pcg_iterations": 10,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6258,7 +6258,7 @@
               "h": 2.751606040745524,
               "dofs": 3150,
               "cells": 480,
-              "solve_time": 0.0986456,
+              "solve_time": 0.077743616,
               "pcg_iterations": 12,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6279,7 +6279,7 @@
               "h": 1.3758030203727538,
               "dofs": 19926,
               "cells": 3840,
-              "solve_time": 1.316067276,
+              "solve_time": 0.760607782,
               "pcg_iterations": 13,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6300,7 +6300,7 @@
               "h": 0.6879015101864095,
               "dofs": 140454,
               "cells": 30720,
-              "solve_time": 6.231588933,
+              "solve_time": 4.7368774380000005,
               "pcg_iterations": 50,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6332,7 +6332,7 @@
               "h": 7.9370052598409995,
               "dofs": 444,
               "cells": 20,
-              "solve_time": 0.017991282,
+              "solve_time": 0.014242769,
               "pcg_iterations": 9,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6353,7 +6353,7 @@
               "h": 3.968502629920496,
               "dofs": 2190,
               "cells": 160,
-              "solve_time": 0.130586395,
+              "solve_time": 0.10287603,
               "pcg_iterations": 11,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6374,7 +6374,7 @@
               "h": 1.9842513149602419,
               "dofs": 13206,
               "cells": 1280,
-              "solve_time": 2.236179673,
+              "solve_time": 1.513399259,
               "pcg_iterations": 14,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6395,7 +6395,7 @@
               "h": 0.9921256574802294,
               "dofs": 90534,
               "cells": 10240,
-              "solve_time": 9.95019603,
+              "solve_time": 8.874940641,
               "pcg_iterations": 60,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6427,19 +6427,19 @@
               "h": 5.503212081491061,
               "dofs": 678,
               "cells": 60,
-              "solve_time": 0.034351505,
+              "solve_time": 0.025113621,
               "pcg_iterations": 12,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "end_displacement": 0.7551912912029608,
-                "contact_force": 979.234834425589,
-                "stress": -9.798726323636595
+                "end_displacement": 0.7499999999738884,
+                "contact_force": 999.9999995392866,
+                "stress": -10.00000000755431
               },
               "errors": {
-                "end_displacement": 0.006921721603947735,
-                "contact_force": 0.02076516557441096,
-                "stress": 0.020127367636340487
+                "end_displacement": 3.4815409814351973e-11,
+                "contact_force": 4.607134087564191e-10,
+                "stress": 7.554309178203766e-10
               },
               "curve": []
             },
@@ -6448,19 +6448,19 @@
               "h": 2.751606040745551,
               "dofs": 4086,
               "cells": 480,
-              "solve_time": 0.296167533,
+              "solve_time": 0.202240151,
               "pcg_iterations": 14,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "end_displacement": 0.7524952082042295,
-                "contact_force": 990.0191473486182,
-                "stress": -9.900644578964728
+                "end_displacement": 0.7499999998349663,
+                "contact_force": 999.999996177863,
+                "stress": -9.999999989718857
               },
               "errors": {
-                "end_displacement": 0.003326944272306065,
-                "contact_force": 0.009980852651381837,
-                "stress": 0.009935542103527161
+                "end_displacement": 2.2004487121307648e-10,
+                "contact_force": 3.82213704597234e-9,
+                "stress": 1.0281143048018749e-9
               },
               "curve": []
             },
@@ -6469,19 +6469,19 @@
               "h": 1.3758030203730327,
               "dofs": 28470,
               "cells": 3840,
-              "solve_time": 4.6695010660000005,
+              "solve_time": 2.83526264,
               "pcg_iterations": 14,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "end_displacement": 0.7512216681308898,
-                "contact_force": 995.1133160570381,
-                "stress": -9.951182964006932
+                "end_displacement": 0.7499999999907869,
+                "contact_force": 999.9999906933114,
+                "stress": -10.000000003737135
               },
               "errors": {
-                "end_displacement": 0.0016288908411863368,
-                "contact_force": 0.0048866839429618945,
-                "stress": 0.004881703599306775
+                "end_displacement": 1.2284099663399198e-11,
+                "contact_force": 9.306688639298954e-9,
+                "stress": 3.737135045867035e-10
               },
               "curve": []
             },
@@ -6490,27 +6490,27 @@
               "h": 0.6879015101857652,
               "dofs": 213030,
               "cells": 30720,
-              "solve_time": 56.166753834,
-              "pcg_iterations": 108,
+              "solve_time": 22.931151094,
+              "pcg_iterations": 77,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "end_displacement": 0.7506042291342405,
-                "contact_force": 997.5830662920232,
-                "stress": -9.975833591331197
+                "end_displacement": 0.7500000000150812,
+                "contact_force": 1000.0000025749293,
+                "stress": -10.000000002109388
               },
               "errors": {
-                "end_displacement": 0.0008056388456540257,
-                "contact_force": 0.0024169337079767957,
-                "stress": 0.002416640866880293
+                "end_displacement": 2.0108211392274217e-11,
+                "contact_force": 2.574929339971277e-9,
+                "stress": 2.1093882196510094e-10
               },
               "curve": []
             }
           ],
           "rates": {
-            "end_displacement": [1.056933215872727, 1.0303077746328408, 1.0156847731916376],
-            "contact_force": [1.0569304018527907, 1.0303072702807525, 1.015677894935227],
-            "stress": [1.018487910172582, 1.0252139838520593, 1.014381609727]
+            "end_displacement": [null, null, null],
+            "contact_force": [null, null, null],
+            "stress": [null, null, null]
           }
         },
         {
@@ -6522,7 +6522,7 @@
               "h": 5.503212081491043,
               "dofs": 594,
               "cells": 60,
-              "solve_time": 0.011423774,
+              "solve_time": 0.012702286,
               "pcg_iterations": 10,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6543,19 +6543,19 @@
               "h": 3.149802624737233,
               "dofs": 2952,
               "cells": 320,
-              "solve_time": 0.191281504,
+              "solve_time": 0.109726162,
               "pcg_iterations": 12,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "end_displacement": 0.7514827715297765,
-                "contact_force": 994.0689106758402,
-                "stress": -9.94065426254689
+                "end_displacement": 0.7500000000574216,
+                "contact_force": 999.9999955119737,
+                "stress": -10.00000001081071
               },
               "errors": {
-                "end_displacement": 0.001977028706368659,
-                "contact_force": 0.005931089324159757,
-                "stress": 0.005934573745311056
+                "end_displacement": 7.656216401604372e-11,
+                "contact_force": 4.488026320359495e-9,
+                "stress": 1.0810710548980751e-9
               },
               "curve": []
             },
@@ -6564,19 +6564,19 @@
               "h": 1.5749013123688516,
               "dofs": 18894,
               "cells": 2560,
-              "solve_time": 2.987276717,
+              "solve_time": 1.475514228,
               "pcg_iterations": 14,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "end_displacement": 0.7506641739960657,
-                "contact_force": 997.3433035519643,
-                "stress": -9.973407997357691
+                "end_displacement": 0.7500000009134017,
+                "contact_force": 999.999997284489,
+                "stress": -10.000000033291052
               },
               "errors": {
-                "end_displacement": 0.0008855653280875527,
-                "contact_force": 0.0026566964480357457,
-                "stress": 0.0026592002642308542
+                "end_displacement": 1.2178689168251822e-9,
+                "contact_force": 2.715510959205858e-9,
+                "stress": 3.329105169314062e-9
               },
               "curve": []
             },
@@ -6585,27 +6585,27 @@
               "h": 0.7874506561839975,
               "dofs": 134406,
               "cells": 20480,
-              "solve_time": 20.383464068,
-              "pcg_iterations": 82,
+              "solve_time": 9.446110276,
+              "pcg_iterations": 65,
               "newton_iterations": 0,
               "load_steps": 0,
               "values": {
-                "end_displacement": 0.750312566348564,
-                "contact_force": 998.7497347892712,
-                "stress": -9.987480394300587
+                "end_displacement": 0.7499999999935361,
+                "contact_force": 999.9999991334328,
+                "stress": -9.999999998971294
               },
               "errors": {
-                "end_displacement": 0.00041675513141870013,
-                "contact_force": 0.0012502652107287985,
-                "stress": 0.0012519605699413462
+                "end_displacement": 8.618587325296781e-12,
+                "contact_force": 8.665672339702723e-10,
+                "stress": 1.028706009265079e-10
               },
               "curve": []
             }
           ],
           "rates": {
-            "end_displacement": [null, 1.1586631755670176, 1.0873987754834935],
-            "contact_force": [null, 1.158663703325814, 1.0873992391055023],
-            "stress": [null, 1.1581519804880327, 1.0868033047609567]
+            "end_displacement": [null, null, null],
+            "contact_force": [null, null, null],
+            "stress": [null, null, null]
           }
         },
         {
@@ -6617,7 +6617,7 @@
               "h": 1.710261037703433,
               "dofs": 9342,
               "cells": 1999,
-              "solve_time": 1.467873339,
+              "solve_time": 1.148977889,
               "pcg_iterations": 45,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6638,7 +6638,7 @@
               "h": 2.0285282520004557,
               "dofs": 6042,
               "cells": 1198,
-              "solve_time": 0.697701101,
+              "solve_time": 0.524719446,
               "pcg_iterations": 50,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6659,7 +6659,7 @@
               "h": 2.060556796948183,
               "dofs": 7335,
               "cells": 1143,
-              "solve_time": 0.997748748,
+              "solve_time": 0.72642588,
               "pcg_iterations": 17,
               "newton_iterations": 0,
               "load_steps": 0,
@@ -6680,7 +6680,7 @@
               "h": 0.983400083868369,
               "dofs": 51792,
               "cells": 10515,
-              "solve_time": 16.586181733,
+              "solve_time": 13.492122605,
               "pcg_iterations": 21,
               "newton_iterations": 0,
               "load_steps": 0,
