@@ -12,6 +12,7 @@ import {
 } from './overlay'
 import { entityPoints, highlightCenter } from './picking'
 import { dot, modelView, stacked, type Program } from './scene'
+import { circleOf, circleSegments, drawSizeCircle } from './size-circle'
 
 const GL = WebGL2RenderingContext
 const FORCE_ARROW_LINE_WIDTH = 8
@@ -50,6 +51,13 @@ export abstract class ViewerRender extends ViewerInteraction {
     fade?: { from: number[][]; start: number }
   }[] = []
   private dimensionsShown: { points: number[][]; opacity: number }[] | null = null
+  private sizeCircle: number | null = null
+
+  /** Shows a circle with the diameter `mm` at the middle of the part, or no circle for null. */
+  setSizeCircle(mm: number | null) {
+    this.sizeCircle = mm
+    this.request()
+  }
 
   setShowEdges(show: boolean) {
     if (this.showEdges === show) return
@@ -525,6 +533,11 @@ export abstract class ViewerRender extends ViewerInteraction {
           }
           first += count
         }
+      }
+      if (this.sizeCircle && this.partBox) {
+        const { center, radius } = circleOf(this.partBox, this.sizeCircle, this.unit)
+        const { right, up } = this.eye()
+        drawSizeCircle(gl, p.arrow, circleSegments(center, radius, right, up), view, proj)
       }
       const ghost = this.ghostView(partView)
       if (ghost) {

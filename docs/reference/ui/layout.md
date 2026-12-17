@@ -56,6 +56,10 @@ One Vue tree gives the desktop sidebar and the mobile drawer. CSS changes the la
 
 All confirmations and errors use the app dialog (`askConfirm`, `AppDialog.vue`), never a native dialog.
 
+## Size circle
+
+A control that sets a global size shows a red circle in the 3D view. The diameter of the circle is the size, in the units of the part, and its centre is the centre of the part box. The circle always faces the camera. Where the part hides it, the circle is faint. The circle shows while the control has the focus or changes, and goes away when the control loses the focus or 2 s after the last change. A **Use default** box shows the circle for the default size for 2 s. A size of less than some pixels shows as a red dot. A size larger than the view shows as arcs at the edges of the view, or not at all. Zoom out to see it.
+
 ## Accessibility
 
 | Area        | Rule                                                                                                                                                                             |

@@ -5,6 +5,7 @@ import { detectCores } from '@/cores'
 import { gpuText } from '@/gpu'
 import { vFold } from '@/storage'
 import { vSliderValue } from '@/slider-value'
+import { vSizeCircle } from '@/viewer/size-circle'
 import { fmt, fmt1, plural, UNITS, useProjectStore } from '@/stores/project'
 import InfoTip from '../InfoTip.vue'
 import SubStep from '../SubStep.vue'
@@ -212,6 +213,7 @@ const computeSummary = computed(() =>
         <span class="row">
           <input
             id="mesh-size"
+            v-size-circle="p.meshSize"
             :value="p.meshSize ?? short(meshDefault)"
             type="number"
             :min="(4 * meshDefault) / 1000"
@@ -222,6 +224,7 @@ const computeSummary = computed(() =>
           />
           <label class="mesh-lines">
             <input
+              v-size-circle="meshDefault"
               :checked="p.meshSize === null"
               type="checkbox"
               :disabled="p.meshing"

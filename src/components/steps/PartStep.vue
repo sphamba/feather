@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { vSliderValue } from '@/slider-value'
+import { vSizeCircle } from '@/viewer/size-circle'
 import { openBracket, pickFile, useOnline } from '@/files'
 import { fmt, fmt1, plural, UNITS, useProjectStore, type Unit } from '@/stores/project'
 import SegmentedControl from '../SegmentedControl.vue'
@@ -87,6 +88,7 @@ const orientation = computed(() =>
           <input
             id="simplify-size"
             v-model.number="p.smallFacesT"
+            v-size-circle="p.smallFacesT ** 2 * Math.hypot(...p.part.size) * UNITS[p.unit]"
             type="range"
             min="0"
             max="1"

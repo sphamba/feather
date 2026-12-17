@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { vSliderValue } from '@/slider-value'
+import { vSizeCircle } from '@/viewer/size-circle'
 import { download, downloadStudy } from '@/files'
 import { vFold } from '@/storage'
 import {
@@ -681,6 +682,7 @@ async function applyOption(option: PrintOption) {
         /></span>
         <input
           id="detail-size"
+          v-size-circle="p.detailSize"
           :value="p.detailSize ?? (p.defaultDetailSize === null ? '' : short(p.defaultDetailSize))"
           type="number"
           :min="(4 * meshDefault) / 1000"
@@ -690,7 +692,12 @@ async function applyOption(option: PrintOption) {
           @change="changeDetailSize"
         />
         <label class="toggle">
-          <input :checked="p.detailSize === null" type="checkbox" @change="useDefaultDetailSize" />
+          <input
+            v-size-circle="p.defaultDetailSize ?? p.meshSize ?? meshDefault"
+            :checked="p.detailSize === null"
+            type="checkbox"
+            @change="useDefaultDetailSize"
+          />
           Use default
         </label>
       </div>

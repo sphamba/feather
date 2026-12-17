@@ -22,6 +22,7 @@ import {
 import { layoutLabels, type LabelState, type Rect } from '@/viewer/labels'
 import { loadArrows, loadResultant, reactionArrows } from '@/viewer/symbols'
 import type { ViewerOverlay } from '@/viewer/overlay'
+import { sizeCircle } from '@/viewer/size-circle'
 import {
   deformedResultPoint,
   historyMaxima,
@@ -727,6 +728,7 @@ watch(
 watch(forces, updateForces)
 watch(meshLines, (show) => viewer?.setShowMeshLines(show))
 watch(showEdges, (show) => viewer?.setShowEdges(show))
+watch(sizeCircle, (mm) => viewer?.setSizeCircle(mm))
 watch(
   () => p.step,
   () => p.select(null),
