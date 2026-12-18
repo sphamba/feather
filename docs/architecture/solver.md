@@ -1,6 +1,6 @@
 # Solver
 
-The solve turns the mesh, the material, the supports and the loads into the nodal displacements and stresses. The entry points are `Part::solve`, `Part::check_buckling` and `Part::check_modal` in `crates/core/src/api.rs`. The element code is in `crates/core/src/fem/`. The linear algebra is in `crates/core/src/solver/`.
+The solve turns the mesh, the material, the supports and the loads into the nodal displacements and stresses. The entry points are `Part::solve` in `crates/core/src/api/solve.rs`, and `Part::check_buckling` and `Part::check_modal` in `crates/core/src/api/modes.rs`. The element code is in `crates/core/src/fem/`. The linear algebra is in `crates/core/src/solver/`.
 
 ## Elements
 

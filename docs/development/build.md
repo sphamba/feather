@@ -53,7 +53,7 @@ Hand-written `f64x2` code is behind Cargo features of `crates/core`. The two fea
 | `simd-kernel` | `B^T C B` product of the element stiffness and of the nonlinear tangent (`add_btcb`) | Identical to scalar code |
 | `simd-spmv`   | Row product of the BSR 3×3 matrix-vector product                                     | Rounding differences     |
 
-A feature changes the code only on `wasm32` with `simd128`. On other targets, the scalar code runs. The lane code (`crates/core/src/simd.rs`) has a scalar pair version for other targets, so the native tests compare the lane code with the scalar code.
+A feature changes the code only on `wasm32` with `simd128`. On other targets, the scalar code runs. The lane code (`crates/core/src/util/simd.rs`) has a scalar pair version for other targets, so the native tests compare the lane code with the scalar code.
 
 To build without the hand-written code, use `--no-default-features`:
 

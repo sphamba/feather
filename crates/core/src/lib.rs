@@ -4,8 +4,7 @@ pub mod fem;
 pub mod geometry;
 #[cfg(feature = "gpu")]
 pub mod gpu;
+pub mod io;
 pub mod mesh;
-pub mod par;
-mod simd;
 pub mod solver;
-pub mod stl;
+pub mod util;

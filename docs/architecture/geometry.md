@@ -1,10 +1,10 @@
 # Geometry
 
-The geometry stage turns the STL bytes into a `Part` with faces, edges and vertices. The supports, the loads and the mesher use these ids. The entry point is `load_stl` in `crates/core/src/api.rs`.
+The geometry stage turns the STL bytes into a `Part` with faces, edges and vertices. The supports, the loads and the mesher use these ids. The entry point is `load_stl` in `crates/core/src/api/part.rs`.
 
 ## Import
 
-`crates/core/src/stl.rs` reads binary and ASCII STL. `load` repairs the triangles, so that the mesher gets a closed solid:
+`crates/core/src/io/stl.rs` reads binary and ASCII STL. `load` repairs the triangles, so that the mesher gets a closed solid:
 
 1. It removes the triangles with a NaN or infinite coordinate.
 2. It joins the points nearer than 10⁻⁹ times the bounding-box diagonal (`merge`), then the points on open edges nearer than 10⁻⁶ times the diagonal (`weld`). It removes the triangles with no area.
@@ -18,7 +18,7 @@ The notes go to `Part::repairs`, and the Part step shows them below the file nam
 
 ## Faces, edges and vertices
 
-`crates/core/src/geometry.rs` groups the triangles into faces. Two triangles are in the same group when their normal angle is below `FACE_ANGLE_DEG`. A group then splits into planes and curved faces (`FLAT_ANGLE_DEG`, `PLANE_WIDTH_RATIO`). Feature edges use `EDGE_ANGLE_DEG`.
+`crates/core/src/geometry/mod.rs` groups the triangles into faces. Two triangles are in the same group when their normal angle is below `FACE_ANGLE_DEG`. A group then splits into planes and curved faces (`FLAT_ANGLE_DEG`, `PLANE_WIDTH_RATIO`). Feature edges use `EDGE_ANGLE_DEG`.
 
 A curved face can touch itself at a sharp edge (a seam), and a sharp edge can stop inside a face. The face split keeps the two sides of such an edge as feature edges, so that the mesher and the pick dialog see them. Refer to [0006](../design/0006-seams.md).
 
@@ -46,7 +46,7 @@ The simplified geometry must mesh. A strip is not applied if, after the weld of 
 
 ## Infill solid
 
-`crates/core/src/geometry/infill.rs` computes the infill solid: the part minus a wall of thickness `t = walls × line width`. The wall is a union of convex elements: a prism under each triangle, a wedge at each concave edge and a piece at each vertex on a concave edge. Convex edges and vertices get a sharp miter. A notch below 90° gets a cut plane at distance `t`. The boundary cells of the elements are stitched into one closed surface. The parts of the surface near the outer surface are removed. Then small edges merge and the vertices inside planes are removed. Infill parts thinner than one line width are removed. The face detection of `geometry.rs` gives the feature edges of the result. The side tests of points and planes are exact. The main view of the Material step shows the feature edges as x-ray lines (`Part.infillEdges`). Refer to [0040](../design/0040-infill-solid.md).
+`crates/core/src/geometry/infill.rs` computes the infill solid: the part minus a wall of thickness `t = walls × line width`. The wall is a union of convex elements: a prism under each triangle, a wedge at each concave edge and a piece at each vertex on a concave edge. Convex edges and vertices get a sharp miter. A notch below 90° gets a cut plane at distance `t`. The boundary cells of the elements are stitched into one closed surface. The parts of the surface near the outer surface are removed. Then small edges merge and the vertices inside planes are removed. Infill parts thinner than one line width are removed. The face detection of `geometry/mod.rs` gives the feature edges of the result. The side tests of points and planes are exact. The main view of the Material step shows the feature edges as x-ray lines (`Part.infillEdges`). Refer to [0040](../design/0040-infill-solid.md).
 
 ## Limits
 

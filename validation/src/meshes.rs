@@ -1,19 +1,21 @@
 use std::collections::HashMap;
 
-use feather_core::api::{infill_solid, solid_fraction};
-use feather_core::fem::element::{det3, inv3, tet10_det_j};
-use feather_core::fem::prism::{penta15_derivatives, penta15_det_j, penta15_values};
-use feather_core::fem::pyramid::{pyra13_derivatives, pyra13_det_j, pyra13_values};
-use feather_core::fem::quadrature::{
+use feather_core::api::mesh::{infill_solid, solid_fraction};
+use feather_core::fem::element::prism::{penta15_derivatives, penta15_det_j, penta15_values};
+use feather_core::fem::element::pyramid::{pyra13_derivatives, pyra13_det_j, pyra13_values};
+use feather_core::fem::element::quadrature::{
     PENTA15_POINTS, PENTA15_WEIGHTS, PYRA13_POINTS, PYRA13_WEIGHTS, TET10_POINTS, TET10_WEIGHTS,
 };
-use feather_core::fem::shape::{tet10_derivatives, tet10_values, tri6_derivatives, tri6_values};
+use feather_core::fem::element::shape::{
+    tet10_derivatives, tet10_values, tri6_derivatives, tri6_values,
+};
+use feather_core::fem::element::{det3, inv3, tet10_det_j};
 use feather_core::geometry::Geometry;
 use feather_core::geometry::bvh::Bvh;
+use feather_core::io::stl;
 use feather_core::mesh::layer::layered_mesh;
 use feather_core::mesh::tet10::tet10;
 use feather_core::mesh::{self, Constraints, Lock, Params, Point};
-use feather_core::stl;
 
 pub fn sub(a: Point, b: Point) -> Point {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]

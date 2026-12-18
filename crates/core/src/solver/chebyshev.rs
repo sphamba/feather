@@ -1,11 +1,11 @@
 use crate::fem::assembly::BsrMatrix;
-use crate::par::phase;
 #[cfg(test)]
 use crate::solver::pcg::{BlockJacobi, ColumnJacobi};
 use crate::solver::pcg::{
     Preconditioner, TimingKernel, VECTOR_CHUNK, dot, for_chunks_mut, for_chunks_mut2,
     project_in_place, timed,
 };
+use crate::util::par::phase;
 
 /// Ten-step preconditioned CG/Lanczos estimate from docs/design/0003-fem-linear.md section 17.4.
 pub fn lambda_max(

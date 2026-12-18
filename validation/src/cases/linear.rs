@@ -1,7 +1,7 @@
 use std::f64::consts::PI;
 
-use feather_core::fem::elastic::{INFILL_MODULUS_N, Layered, core_modulus};
-use feather_core::fem::loads::Load;
+use feather_core::fem::analysis::elastic::{INFILL_MODULUS_N, Layered, core_modulus};
+use feather_core::fem::model::loads::Load;
 
 use super::{
     Case, Level, Material, POISSON, Quantity, YOUNG, add_traction, level, sample, sliding_root,

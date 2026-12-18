@@ -3,9 +3,9 @@
 
 use wasm_bindgen::prelude::*;
 
-use crate::api::load_stl;
-use crate::fem::nonlinear::TangentDevice;
-use crate::par::{now, take_counts, take_phases, threads};
+use crate::api::part::load_stl;
+use crate::fem::analysis::nonlinear::TangentDevice;
+use crate::util::par::{now, take_counts, take_phases, threads};
 
 /// Name, large rotation and strain, plasticity, contact.
 pub const CASES: [(&str, bool, bool, bool); 5] = [
@@ -59,7 +59,7 @@ fn object(entries: impl IntoIterator<Item = (String, String)>) -> String {
 /// one JSON record. The runner adds the variant, the commit and the platform.
 #[wasm_bindgen(js_name = benchRun)]
 pub fn run(stl: &[u8], case: &str, size: &str) -> Result<String, JsError> {
-    crate::par::block_on(run_with(stl, case, size, TangentDevice::Cpu))
+    crate::util::par::block_on(run_with(stl, case, size, TangentDevice::Cpu))
 }
 
 /// `run` with the element tangents on `tangent`: "cpu", "f32" or "mixed", and the V-cycle of the

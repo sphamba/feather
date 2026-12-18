@@ -5,7 +5,7 @@ use super::{
     Edge, FACE_ANGLE_DEG, Face, Geometry, Vertex, cross, dot, edge_triangles, sub,
     triangle_normals, unit,
 };
-use crate::stl::Mesh;
+use crate::io::stl::Mesh;
 
 fn norm(a: [f64; 3]) -> f64 {
     dot(a, a).sqrt()
@@ -1382,7 +1382,7 @@ pub fn simplify(geometry: &Geometry, size: f64) -> Result<Geometry, String> {
     {
         current = merged;
     }
-    crate::mesh::features::check(&current).map_err(|error| error.to_string())?;
+    crate::mesh::surface::features::check(&current).map_err(|error| error.to_string())?;
     let change = change(&current.mesh);
     if change >= 0.01 {
         return Err(format!(
@@ -1467,6 +1467,6 @@ pub fn delete_faces(geometry: &Geometry, faces: &[u32]) -> Result<Geometry, Stri
     if merged.faces.len() >= geometry.faces.len() {
         return Err("The selected faces cannot be deleted".into());
     }
-    crate::mesh::features::check(&merged).map_err(|error| error.to_string())?;
+    crate::mesh::surface::features::check(&merged).map_err(|error| error.to_string())?;
     Ok(merged)
 }

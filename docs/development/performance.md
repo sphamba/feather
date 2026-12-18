@@ -60,7 +60,7 @@ Main facts:
 | PLC  | Plastic, large deformation, contact support on the side face (no couplings) | Newton and contact steps, adaptive steps |
 
 - Browser: `node scripts/bench.ts browser` starts a new headless Chrome with a new profile for each run, with `--enable-unsafe-webgpu --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface` and no X display. The page loads the production build with `FEATHER_BENCH=1`. 1 thread uses `pkg`, 8 threads use `pkg-threads`. Both packages have the `gpu` feature, also for the `cpu` runs.
-- Native: `node scripts/bench.ts native` runs `cargo test --release --features threads,gpu --test bench` with a rayon pool of 8 threads.
+- Native: `node scripts/bench.ts native` runs `cargo test --release --features threads,gpu --test api bench_case` with a rayon pool of 8 threads.
 - The time of `initGpu` (device and pipeline compile) is not in the solve time. The app does it one time for each worker, when the user turns on the GPU option. It is the field `init` of the records.
 - `solve` is the time from the end of the mesh to the end of the post-processing. `total` also includes the mesh. The tables give the median of the runs.
 - Runs: 3 runs for each group. After the first run, a run that is longer than 120 s stops the next runs of the group (1 run).

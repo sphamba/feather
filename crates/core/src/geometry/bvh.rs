@@ -1,7 +1,7 @@
 use std::f64::consts::PI;
 
 use super::{cross, dot, sub, unit};
-use crate::stl::Mesh;
+use crate::io::stl::Mesh;
 
 type Point = [f64; 3];
 
@@ -462,7 +462,7 @@ pub fn local_thickness(mesh: &Mesh, bvh: &Bvh) -> Vec<f64> {
         })
         .collect();
     let incident = super::simplify::vertex_triangles(mesh);
-    crate::par::map_reduce(
+    crate::util::par::map_reduce(
         mesh.vertices.len(),
         4096,
         |range| {

@@ -32,7 +32,7 @@ pub struct Report {
 }
 
 pub fn report(nodes: &[Point], tets: &[[u32; 4]]) -> Report {
-    crate::par::map_reduce(
+    crate::util::par::map_reduce(
         tets.len(),
         4096,
         |range| {
@@ -416,7 +416,7 @@ impl Flip {
 }
 
 fn bad_tets(nodes: &[Point], tets: &[[u32; 4]], theta: f64) -> Vec<usize> {
-    crate::par::map_reduce(
+    crate::util::par::map_reduce(
         tets.len(),
         4096,
         |range| {
@@ -448,14 +448,14 @@ fn apply_flips(
         let new = flip.plan(nodes, tets, &ids, theta);
         (ids, new)
     };
-    let threads = crate::par::threads();
+    let threads = crate::util::par::threads();
     let block = if threads == 1 { 1 } else { 64 * threads };
     let mut stamps = vec![0_usize; nodes.len()];
     let mut changed = false;
     for (index, block) in order.chunks(block).enumerate() {
         let mut plans = vec![(Vec::new(), None); block.len()];
         let (current, shared) = (&*tets, &*topology);
-        crate::par::for_chunks_mut(&mut plans, 16, |start, plans| {
+        crate::util::par::for_chunks_mut(&mut plans, 16, |start, plans| {
             for (result, &flip) in plans.iter_mut().zip(&block[start..]) {
                 *result = plan(current, shared, flip);
             }
@@ -760,7 +760,7 @@ fn smooth_nodes(
             volumes,
         )
     };
-    let threads = crate::par::threads();
+    let threads = crate::util::par::threads();
     let block = if threads == 1 { 1 } else { 64 * threads };
     let mut moved = vec![false; nodes.len()];
     let mut changed = false;
@@ -768,7 +768,7 @@ fn smooth_nodes(
         let sign = volumes.mesh > volumes.reference;
         let mut results = vec![None; block.len()];
         let (positions, state) = (&*nodes, &*volumes);
-        crate::par::for_chunks_mut(&mut results, 16, |start, results| {
+        crate::util::par::for_chunks_mut(&mut results, 16, |start, results| {
             for (result, &node) in results.iter_mut().zip(&block[start..]) {
                 *result = moves(positions, state, node);
             }
@@ -913,7 +913,7 @@ pub fn improve_with_smoothing_hook(
 mod tests {
     use super::*;
     use crate::geometry::{Edge, Face};
-    use crate::stl::Mesh;
+    use crate::io::stl::Mesh;
 
     fn check_flip(nodes: &[Point], old: &[[u32; 4]], new: &[[u32; 4]], count: usize) {
         assert_eq!(new.len(), count);

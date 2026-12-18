@@ -1,22 +1,14 @@
 pub mod delaunay;
-pub mod delaunay_mesher;
-pub mod features;
-pub mod imprint;
-pub mod joint;
 pub mod layer;
 pub mod quality;
-pub mod recover;
-pub mod refine;
 pub mod size;
 pub mod surface;
-pub mod sweep;
 pub mod tet10;
-pub mod thin;
 
 use std::collections::BTreeMap;
 
 use crate::geometry::Geometry;
-use features::FeatureError;
+use surface::features::FeatureError;
 
 pub type Point = [f64; 3];
 
@@ -218,7 +210,7 @@ pub fn mesh(
     results: Option<&dyn Fn(Point) -> f64>,
     progress: &mut dyn FnMut(&str, u32),
 ) -> Result<TetMesh, FeatureError> {
-    delaunay_mesher::mesh(geometry, params, results, progress)
+    delaunay::mesher::mesh(geometry, params, results, progress)
 }
 
 #[cfg(test)]

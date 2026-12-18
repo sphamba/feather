@@ -1,11 +1,11 @@
-use crate::fem::elastic::{Layered, part_d};
+use crate::fem::analysis::elastic::{Layered, part_d};
+use crate::fem::analysis::nonlinear::{NonlinearQuadratureState, tensor_voigt};
+use crate::fem::element::quadrature::{TET10_POINTS, TET10_WEIGHTS};
+use crate::fem::element::shape::tet10_values;
 use crate::fem::element::{tet10_det_j, tet10_stresses};
-use crate::fem::nonlinear::{NonlinearQuadratureState, tensor_voigt};
-use crate::fem::quadrature::{TET10_POINTS, TET10_WEIGHTS};
-use crate::fem::shape::tet10_values;
 use crate::geometry::Geometry;
-use crate::mesh::features::FeatureError;
 use crate::mesh::layer::{LayerMesh, layered_mesh};
+use crate::mesh::surface::features::FeatureError;
 use crate::mesh::tet10::Tet10Mesh;
 use crate::mesh::{Params, Point, TetMesh, mesh};
 

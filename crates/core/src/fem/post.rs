@@ -1,19 +1,20 @@
 use std::sync::OnceLock;
 
-use crate::fem::elastic::{INFILL_MODULUS_N, Layered, core_material, part_d};
-use crate::fem::nonlinear::NonlinearQuadratureState;
-use crate::fem::prism::{PENTA15_RECOVERY, penta15_det_j, penta15_stresses, penta15_values};
-use crate::fem::pyramid::{pyra13_det_j, pyra13_stresses, pyra13_values};
-use crate::fem::quadrature::{
+use crate::fem::analysis::elastic::{INFILL_MODULUS_N, Layered, core_material, part_d};
+use crate::fem::analysis::nonlinear::NonlinearQuadratureState;
+use crate::fem::element::prism::{
+    PENTA15_RECOVERY, penta15_det_j, penta15_stresses, penta15_values,
+};
+use crate::fem::element::pyramid::{pyra13_det_j, pyra13_stresses, pyra13_values};
+use crate::fem::element::quadrature::{
     PENTA15_POINTS, PENTA15_WEIGHTS, PYRA13_POINTS, PYRA13_WEIGHTS, TET10_POINTS, TET10_WEIGHTS,
 };
 use crate::fem::{
-    element::{tet10_det_j, tet10_stresses},
+    element::{shape::tet10_values, tet10_det_j, tet10_stresses},
     is_raw,
-    shape::tet10_values,
 };
 use crate::mesh::Point;
-use crate::par::{
+use crate::util::par::{
     ColoredPtr, color_elements, for_chunks, for_chunks_mut, map_reduce, scatter_colored,
 };
 

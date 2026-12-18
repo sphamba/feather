@@ -1,5 +1,5 @@
-use feather_core::fem::loads::Load;
-use feather_core::fem::supports::Contact;
+use feather_core::fem::model::loads::Load;
+use feather_core::fem::model::supports::Contact;
 
 use super::linear::{AREA, BAR_LENGTH, SIDE};
 use super::{

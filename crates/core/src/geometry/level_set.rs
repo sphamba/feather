@@ -3,8 +3,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::geometry::{Face, Geometry, bodies, cross, dot, edge_triangles, sub};
+use crate::io::stl::Mesh;
 use crate::mesh::Point;
-use crate::stl::Mesh;
 
 /// The corner tetrahedra of a mesh of quadratic tetrahedra.
 pub struct TetSplit {

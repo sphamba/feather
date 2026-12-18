@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::quality::{project_edge, project_face};
 use super::{Lock, Point, TetMesh, boundary_triangles, group};
+use crate::fem::element::quadrature::TET10_POINTS;
 use crate::fem::element::tet10_det_j;
-use crate::fem::quadrature::TET10_POINTS;
 use crate::geometry::Geometry;
 use crate::geometry::bvh::Bvh;
 
@@ -161,7 +161,7 @@ pub fn tet10(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh) -> Tet10Mesh {
         .map(|tet| det_j_samples(&tet.map(|node| nodes[node as usize])))
         .collect();
     let middle_ids: Vec<_> = edge_nodes.values().copied().collect();
-    let candidates = crate::par::map_reduce(
+    let candidates = crate::util::par::map_reduce(
         middle_ids.len(),
         4096,
         |range| {
@@ -232,7 +232,7 @@ pub fn tet10(mesh: &TetMesh, geometry: &Geometry, bvh: &Bvh) -> Tet10Mesh {
 mod tests {
     use super::*;
     use crate::geometry::Face;
-    use crate::stl::Mesh;
+    use crate::io::stl::Mesh;
 
     fn source() -> TetMesh {
         let tets = vec![[0, 1, 2, 3]];

@@ -8,7 +8,7 @@ use crate::geometry::simplify::{merge, polyline_length, root};
 use crate::geometry::{
     FACE_ANGLE_DEG, Geometry, cross, dot, edge_triangles, sub, triangle_normals,
 };
-use crate::stl::Mesh;
+use crate::io::stl::Mesh;
 
 /// Uniform background grid of target sizes over one body.
 struct Grid {

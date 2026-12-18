@@ -1,4 +1,4 @@
-use feather_core::fem::supports::Displacement;
+use feather_core::fem::model::supports::Displacement;
 
 use super::linear::{AREA, BEAM_LENGTH, SHEAR, SIDE};
 use super::{Case, Level, POISSON, Quantity, YOUNG, app_input, level, solve_app};

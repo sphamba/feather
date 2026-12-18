@@ -6,7 +6,7 @@ The material model gives the stiffness and the strength of a printed part from t
 
 A part has walls and an infill core. The walls use the filament values. The core uses the same values, scaled by the infill fraction `r`:
 
-- Stiffness: `E_core = E r^n` (`core_modulus` in `crates/core/src/fem/elastic.rs`, default exponent `INFILL_MODULUS_N`).
+- Stiffness: `E_core = E r^n` (`core_modulus` in `crates/core/src/fem/analysis/elastic.rs`, default exponent `INFILL_MODULUS_N`).
 - Strength: `S_core = min(1, C r^m) S` (`core_strength_scale`, `INFILL_STRENGTH_C`, default exponent `INFILL_STRENGTH_N`). The app uses the same law in `infillStrength`.
 
 The two exponents are editable material values. Reason: the infill pattern changes them, and the presets give the values of a common pattern. The mesher puts the walls in their own elements (refer to [mesher](mesher.md)). At 100 % infill, the part is solid and has no wall elements.

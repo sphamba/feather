@@ -1,7 +1,7 @@
 use feather_core::geometry::Geometry;
 use feather_core::geometry::infill::infill;
-use feather_core::mesh::features::FeatureError;
 use feather_core::mesh::layer::LayerMesh;
+use feather_core::mesh::surface::features::FeatureError;
 use feather_core::mesh::{Params, Point};
 
 /// The layered mesh of `geometry` with the infill of 3 walls in `thickness`.

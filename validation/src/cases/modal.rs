@@ -2,7 +2,7 @@ use std::f64::consts::PI;
 use std::time::Instant;
 
 use feather_core::fem::Faces;
-use feather_core::fem::modal::check;
+use feather_core::fem::analysis::modal::check;
 
 use super::{Case, Level, POISSON, Quantity, Solution, YOUNG, app_supports, constraints, level};
 use crate::meshes::{Family, X0, bar};

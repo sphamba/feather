@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
-use crate::fem::elastic::{Layered, core_material, part_d};
+use crate::fem::analysis::elastic::{Layered, core_material, part_d};
+use crate::fem::element::prism::penta15_stiffness;
+use crate::fem::element::pyramid::pyra13_stiffness;
 use crate::fem::element::tet10_stiffness;
-use crate::fem::prism::penta15_stiffness;
-use crate::fem::pyramid::pyra13_stiffness;
 use crate::mesh::Point;
-use crate::par::{
+use crate::util::par::{
     ColoredPtr, SERIAL_LIMIT, color_elements, for_chunks_mut, scatter_colored,
     scatter_colored_with_chunk,
 };
@@ -88,7 +88,7 @@ impl BsrMatrix {
         let mat_vec_rows = |start: usize, values: &mut [f64]| {
             let rows = start / 3..(start + values.len()) / 3;
             for (row, y) in rows.zip(values.chunks_mut(3)) {
-                y.copy_from_slice(&if crate::simd::SPMV {
+                y.copy_from_slice(&if crate::util::simd::SPMV {
                     self.row_lanes(row, x)
                 } else {
                     self.row(row, x)
@@ -115,7 +115,7 @@ impl BsrMatrix {
     /// Each row of a block is a two-lane product for columns 0 and 1 and a scalar product for
     /// column 2.
     fn row_lanes(&self, row: usize, x: &[f64]) -> [f64; 3] {
-        use crate::simd::F64x2;
+        use crate::util::simd::F64x2;
         let mut pairs = [F64x2::splat(0.0); 3];
         let mut last = [0.0; 3];
         for block in self.row_offsets[row]..self.row_offsets[row + 1] {
@@ -315,7 +315,7 @@ pub fn assemble_scaled(nodes: &[Point], tets: &[[u32; 10]], d: &D, factors: &[f6
 /// The strain energy `½ uᵀ K u` of each tetrahedron with the material `d`.
 pub fn cell_energies(nodes: &[Point], tets: &[[u32; 10]], d: &D, u: &[f64]) -> Vec<f64> {
     let mut energies = vec![0.0; tets.len()];
-    crate::par::for_chunks_mut(&mut energies, 64, |start, chunk| {
+    crate::util::par::for_chunks_mut(&mut energies, 64, |start, chunk| {
         for (value, tet) in chunk.iter_mut().zip(&tets[start..]) {
             let stiffness = tet10_stiffness(&tet.map(|n| nodes[n as usize]), d);
             let values: Vec<f64> = tet
@@ -337,7 +337,7 @@ pub fn cell_energies(nodes: &[Point], tets: &[[u32; 10]], d: &D, u: &[f64]) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fem::elastic::isotropic_d;
+    use crate::fem::analysis::elastic::isotropic_d;
 
     fn one_tet() -> (Vec<Point>, [[u32; 10]; 1]) {
         let nodes = vec![

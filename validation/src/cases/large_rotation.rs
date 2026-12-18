@@ -1,6 +1,6 @@
 use std::f64::consts::PI;
 
-use feather_core::fem::loads::Load;
+use feather_core::fem::model::loads::Load;
 
 use super::linear::SIDE;
 use super::{

@@ -13,13 +13,13 @@ This page tells how to measure the time of the mesh and of the solve. It gives t
 | Load      | Face 0 is fixed. A force of 6 000 N on face 1 causes plastic flow (maximum plastic strain 0.08)                |
 | Last mesh | 6 406 nodes, 2 928 TET10, 273 prisms, 173 pyramids (19 218 DOF)                                                |
 
-The release test `parallel_phase_times` in `crates/core/tests/parallel.rs` runs the case in a Rayon pool of `FEATHER_THREADS` threads:
+The release test `parallel_phase_times` in `crates/core/tests/api/parallel.rs` runs the case in a Rayon pool of `FEATHER_THREADS` threads:
 
 ```sh
-FEATHER_THREADS=8 cargo test --release -p feather-core --features threads --test parallel -- --ignored --nocapture
+FEATHER_THREADS=8 cargo test --release -p feather-core --features threads --test api parallel_phase_times -- --ignored --nocapture
 ```
 
-`feather_core::par::phase` adds the wall time of each phase. The phases are:
+`feather_core::util::par::phase` adds the wall time of each phase. The phases are:
 
 | Phase          | Content                                                                    |
 | -------------- | -------------------------------------------------------------------------- |
@@ -165,9 +165,9 @@ One native run (the record goes to standard output, or is added to the file `FEA
 
 ```sh
 FEATHER_CASE=PL FEATHER_SIZE=20k FEATHER_THREADS=8 FEATHER_VARIANT=baseline \
-  flock "$FEATHER_LOCK" cargo test --release -p feather-core --features threads --test bench -- --ignored --nocapture
+  flock "$FEATHER_LOCK" cargo test --release -p feather-core --features threads --test api bench_case -- --ignored --nocapture
 FEATHER_CASE=PL FEATHER_SIZE=20k FEATHER_THREADS=8 FEATHER_TANGENT=f32 FEATHER_SOLVER=f32 \
-  flock "$FEATHER_LOCK" cargo test --release -p feather-core --features threads,gpu --test bench -- --ignored --nocapture
+  flock "$FEATHER_LOCK" cargo test --release -p feather-core --features threads,gpu --test api bench_case -- --ignored --nocapture
 ```
 
 The browser runs use a production build with the extra page `bench.html`. `FEATHER_BENCH=1` adds the page. The normal build does not have it. `pnpm build` builds the two packages with the `gpu` feature (refer to [build](build.md#scripts)).

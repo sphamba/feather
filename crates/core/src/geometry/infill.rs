@@ -12,8 +12,8 @@ use robust::{Coord, Coord3D, orient2d, orient3d};
 
 use super::bvh::Bvh;
 use super::{Geometry, cross, dot, edge_triangles, sub, unit};
+use crate::io::stl::Mesh;
 use crate::mesh::IdMap;
-use crate::stl::Mesh;
 
 type P3 = [f64; 3];
 type Plane = [f64; 4];
@@ -746,7 +746,7 @@ fn walls(mesh: &Mesh, face: &[u32], t: f64) -> Walls {
         pending.push(cons);
     }
     let p = &w.planes.coef;
-    let built = crate::par::map_reduce(
+    let built = crate::util::par::map_reduce(
         pending.len(),
         64,
         |r| {
@@ -1007,7 +1007,7 @@ fn boundary(walls: &mut Walls) -> Vec<Poly> {
         }
         out
     };
-    crate::par::map_reduce(seeds.len(), 64, run, |mut a, b| {
+    crate::util::par::map_reduce(seeds.len(), 64, run, |mut a, b| {
         a.extend(b);
         a
     })
@@ -1193,7 +1193,7 @@ fn stitch(polys: Vec<Poly>, planes: &[Plane], size: f64) -> (Mesh, Vec<u32>) {
             })
         })
         .collect();
-    let xs: Vec<(P3, [i64; 3])> = crate::par::map_reduce(
+    let xs: Vec<(P3, [i64; 3])> = crate::util::par::map_reduce(
         first.len(),
         4096,
         |r| {
@@ -1217,7 +1217,7 @@ fn stitch(polys: Vec<Poly>, planes: &[Plane], size: f64) -> (Mesh, Vec<u32>) {
         grid.entry(x.1).or_default().push(i as u32);
     }
     // (triple, earlier triple at the same exact point), in the search order of the cells.
-    let same: Vec<(u32, u32)> = crate::par::map_reduce(
+    let same: Vec<(u32, u32)> = crate::util::par::map_reduce(
         first.len(),
         4096,
         |r| {
@@ -1333,7 +1333,7 @@ fn stitch(polys: Vec<Poly>, planes: &[Plane], size: f64) -> (Mesh, Vec<u32>) {
                 }
             }
         }
-        let open: Vec<(usize, usize)> = crate::par::map_reduce(
+        let open: Vec<(usize, usize)> = crate::util::par::map_reduce(
             rings.len(),
             4096,
             |r| {
@@ -1414,7 +1414,7 @@ fn stitch(polys: Vec<Poly>, planes: &[Plane], size: f64) -> (Mesh, Vec<u32>) {
             }
             found
         };
-        let found = crate::par::map_reduce(open.len(), 1024, search, |mut a, b| {
+        let found = crate::util::par::map_reduce(open.len(), 1024, search, |mut a, b| {
             a.extend(b);
             a
         })
@@ -1921,13 +1921,14 @@ fn inside(mesh: Mesh, plane_of: Vec<u32>, outer: &Mesh, t: f64) -> (Mesh, Vec<u3
             })
             .collect()
     };
-    let keep: HashMap<u32, bool> = crate::par::map_reduce(parts.len(), 64, probe, |mut a, b| {
-        a.extend(b);
-        a
-    })
-    .unwrap_or_default()
-    .into_iter()
-    .collect();
+    let keep: HashMap<u32, bool> =
+        crate::util::par::map_reduce(parts.len(), 64, probe, |mut a, b| {
+            a.extend(b);
+            a
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
     let root_of: Vec<u32> = (0..mesh.triangles.len() as u32)
         .map(|i| root(&mut parent, i))
         .collect();

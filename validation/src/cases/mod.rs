@@ -10,12 +10,12 @@ pub mod plasticity;
 
 use std::time::Instant;
 
+use feather_core::fem::analysis::contact::ContactPair;
+use feather_core::fem::analysis::elastic::{INFILL_MODULUS_N, Layered};
+use feather_core::fem::analysis::nonlinear::solve_nonlinear_external;
 use feather_core::fem::assembly::{BsrMatrix, assemble_mixed};
-use feather_core::fem::contact::ContactPair;
-use feather_core::fem::elastic::{INFILL_MODULUS_N, Layered};
-use feather_core::fem::loads::Load;
-use feather_core::fem::nonlinear::solve_nonlinear_external;
-use feather_core::fem::supports::{Supports, SurfacePoint, projectors};
+use feather_core::fem::model::loads::Load;
+use feather_core::fem::model::supports::{Supports, SurfacePoint, projectors};
 use feather_core::fem::{Faces, solve_linear_contact, solve_linear_contact_mixed};
 use feather_core::mesh::Point;
 use feather_core::solver::pcg::{Couplings, solve_from_with_tolerance};
@@ -377,7 +377,7 @@ pub struct Nonlinear {
     pub arc_length: bool,
 }
 
-/// The nonlinear solve of `feather_core::fem::nonlinear` with the dead load vector `f` and the
+/// The nonlinear solve of `feather_core::fem::analysis::nonlinear` with the dead load vector `f` and the
 /// follower loads on the TRI6 and QUAD8 faces of the mesh. A Production mesh uses the app faces, supports
 /// and geometry, with no follower load. Each converged load step adds a curve row: the
 /// load fraction times `load`, then the values of `measure`.

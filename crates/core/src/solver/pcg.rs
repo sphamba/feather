@@ -5,7 +5,7 @@ use std::pin::Pin;
 
 use crate::fem::assembly::BsrMatrix;
 use crate::fem::element::inv3;
-use crate::par::{ColoredPtr, map_reduce};
+use crate::util::par::{ColoredPtr, map_reduce};
 
 use super::log_progress;
 
@@ -93,7 +93,7 @@ pub(crate) fn for_chunks_mut(
     f: impl Fn(Range<usize>, &mut [f64]) + Send + Sync,
 ) {
     timed(TimingKernel::VectorOps, || {
-        crate::par::for_chunks_mut(values, chunk, |start, values| {
+        crate::util::par::for_chunks_mut(values, chunk, |start, values| {
             f(start..start + values.len(), values);
         });
     });
@@ -106,7 +106,7 @@ pub(crate) fn for_chunks_mut2(
     f: impl Fn(Range<usize>, &mut [f64], &mut [f64]) + Send + Sync,
 ) {
     timed(TimingKernel::VectorOps, || {
-        crate::par::for_chunks_mut2(first, second, chunk, |start, first, second| {
+        crate::util::par::for_chunks_mut2(first, second, chunk, |start, first, second| {
             f(start..start + first.len(), first, second);
         });
     });
@@ -815,7 +815,7 @@ impl Preconditioner for ColumnJacobi {
     fn apply(&mut self, r: &[f64], z: &mut [f64]) {
         let output = ColoredPtr::from_slice(z);
         timed(TimingKernel::VectorOps, || {
-            crate::par::for_chunks(self.block_offsets.len() - 1, 256, |range| {
+            crate::util::par::for_chunks(self.block_offsets.len() - 1, 256, |range| {
                 for block_index in range {
                     let block = &self.block_nodes
                         [self.block_offsets[block_index]..self.block_offsets[block_index + 1]];
@@ -896,7 +896,7 @@ pub fn solve_from_with_tolerance(
     preconditioner: &mut dyn Preconditioner,
     progress: &mut dyn FnMut(usize, f64, f64),
 ) -> Result<Vec<f64>, String> {
-    crate::par::block_on(solve_from_with_tolerance_async(
+    crate::util::par::block_on(solve_from_with_tolerance_async(
         matrix,
         f,
         projectors,
@@ -972,8 +972,8 @@ pub async fn solve_from_with_tolerance_async(
     let max_iterations = (2 * n_dof).max(1000);
 
     for iteration in 1..=max_iterations {
-        crate::par::count("pcg iterations", 1);
-        crate::par::phase("pcg mat-vec", || {
+        crate::util::par::count("pcg iterations", 1);
+        crate::util::par::phase("pcg mat-vec", || {
             timed(TimingKernel::OuterPcgMatVec, || {
                 matrix.mat_vec_into(&direction, &mut matrix_direction);
             })
@@ -1010,7 +1010,7 @@ pub async fn solve_from_with_tolerance_async(
             return Err(CONVERGENCE_ERROR.to_string());
         }
 
-        crate::par::phase_async(
+        crate::util::par::phase_async(
             "pcg preconditioner",
             preconditioner.apply_async(&residual, &mut z),
         )
@@ -1130,7 +1130,8 @@ pub fn solve_nonsymmetric_with_tolerance(
     if n_dof <= 2500 && couplings.is_empty() {
         return dense_solve(matrix, f, projectors);
     }
-    let mut preconditioner = crate::par::block_on(Tied::new(couplings, preconditioner, n_dof));
+    let mut preconditioner =
+        crate::util::par::block_on(Tied::new(couplings, preconditioner, n_dof));
     let mut rhs = project(f, projectors);
     couplings.project_in_place(&mut rhs);
     let b_norm = dot(&rhs, &rhs).sqrt();
@@ -1191,7 +1192,7 @@ pub fn solve_nonsymmetric_with_tolerance(
                 break;
             }
             total_iterations += 1;
-            crate::par::count("pcg iterations", 1);
+            crate::util::par::count("pcg iterations", 1);
             let vector = &basis[column * n_dof..(column + 1) * n_dof];
             preconditioner.apply(vector, &mut preconditioned);
             directions[column * n_dof..(column + 1) * n_dof].copy_from_slice(&preconditioned);

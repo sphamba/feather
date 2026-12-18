@@ -2,12 +2,12 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::fem::assembly::BsrMatrix;
-use crate::par::{map_reduce, phase};
 use crate::solver::chebyshev::{Chebyshev, lambda_max};
 use crate::solver::pcg::{
     BlockJacobi, ColumnJacobi, DOF_CHUNK, IDENTITY_BLOCK, MOVEMENT_ERROR, Preconditioner,
     VECTOR_CHUNK, dot, for_chunks_mut, for_chunks_mut2, project_in_place, timed_duration,
 };
+use crate::util::par::{map_reduce, phase};
 
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 const PRISM_EDGES: [[usize; 2]; 9] = [
@@ -451,7 +451,7 @@ impl<'a> Multigrid<'a> {
         pyramids: &[[u32; 13]],
         projectors: &[Block],
     ) -> Result<Self, String> {
-        crate::par::block_on(Self::new_async(
+        crate::util::par::block_on(Self::new_async(
             matrix, tets, prisms, pyramids, projectors, false,
         ))
     }
@@ -511,7 +511,7 @@ impl<'a> Multigrid<'a> {
             Some(level) => {
                 let start = super::chebyshev::lanczos_start(projectors);
                 let (diagonal, off_diagonal) =
-                    crate::par::phase_async("mg lambda", level.lanczos(&start)).await?;
+                    crate::util::par::phase_async("mg lambda", level.lanczos(&start)).await?;
                 super::chebyshev::largest_tridiagonal_eigenvalue(&diagonal, &off_diagonal)
             }
             None => phase("mg lambda", || {
@@ -587,7 +587,7 @@ impl<'a> Multigrid<'a> {
         let mut rz = dot(&self.coarse_residual, &self.coarse_preconditioned);
 
         for iteration in 0..COARSE_LIMIT {
-            crate::par::count("coarse iterations", 1);
+            crate::util::par::count("coarse iterations", 1);
             self.coarse
                 .mat_vec_into(&self.coarse_direction, &mut self.coarse_matrix_direction);
             let curvature = dot(&self.coarse_direction, &self.coarse_matrix_direction);
@@ -697,7 +697,7 @@ impl Multigrid<'_> {
 
 impl Preconditioner for Multigrid<'_> {
     fn apply(&mut self, r: &[f64], z: &mut [f64]) {
-        crate::par::block_on(self.apply_async(r, z));
+        crate::util::par::block_on(self.apply_async(r, z));
     }
 
     fn apply_async<'b>(
@@ -711,7 +711,7 @@ impl Preconditioner for Multigrid<'_> {
                 let Some(level) = &self.gpu.0 else {
                     unreachable!("the GPU level was checked")
                 };
-                let done = crate::par::phase_async("mg gpu", level.v_cycle(r, z)).await;
+                let done = crate::util::par::phase_async("mg gpu", level.v_cycle(r, z)).await;
                 if done.is_err()
                     || (z.iter().any(|value| !value.is_finite())
                         && r.iter().all(|value| value.is_finite()))
@@ -900,7 +900,7 @@ impl GpuSystem {
         tolerance: f64,
         progress: &mut dyn FnMut(usize, f64, f64),
     ) -> Result<Vec<f64>, String> {
-        let level = crate::par::phase_async("preconditioner", async {
+        let level = crate::util::par::phase_async("preconditioner", async {
             let mut level = phase("gpu upload", || {
                 crate::gpu::GpuLevel::new(
                     (&self.pattern, (&self.jacobi[0], &[])),
@@ -922,7 +922,7 @@ impl GpuSystem {
                 )
             })?;
             phase("mg jacobi", || level.setup())?;
-            let (diagonal, off_diagonal) = crate::par::phase_async(
+            let (diagonal, off_diagonal) = crate::util::par::phase_async(
                 "mg lambda",
                 level.lanczos(&super::chebyshev::lanczos_start(projectors)),
             )
@@ -942,7 +942,7 @@ impl GpuSystem {
             Ok(level)
         })
         .await?;
-        let x = crate::par::phase_async("pcg", level.pcg(b, tolerance, progress)).await;
+        let x = crate::util::par::phase_async("pcg", level.pcg(b, tolerance, progress)).await;
         level.keep();
         x
     }
@@ -951,8 +951,8 @@ impl GpuSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fem::analysis::elastic::isotropic_d;
     use crate::fem::assembly::assemble;
-    use crate::fem::elastic::isotropic_d;
     use crate::mesh::Point;
 
     const IDENTITY: Block = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -1041,7 +1041,7 @@ mod tests {
         let mut r: Vec<f64> = (0..30).map(|i| ((7 * i + 3) % 11) as f64 - 5.0).collect();
         project_in_place(&mut r, &projectors);
         let v_cycle = |gpu| {
-            let mut multigrid = crate::par::block_on(Multigrid::new_async(
+            let mut multigrid = crate::util::par::block_on(Multigrid::new_async(
                 &matrix,
                 &tets,
                 &[],

@@ -394,7 +394,10 @@ fn main() -> Result<(), String> {
                 Json::object([
                     ("tolerance", Json::Number(cases::TOLERANCE)),
                     ("exact_error", Json::Number(EXACT)),
-                    ("threads", Json::Number(feather_core::par::threads() as f64)),
+                    (
+                        "threads",
+                        Json::Number(feather_core::util::par::threads() as f64),
+                    ),
                 ]),
             ),
             ("cases", Json::Array(results)),

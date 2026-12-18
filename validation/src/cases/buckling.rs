@@ -1,8 +1,8 @@
 use std::f64::consts::PI;
 use std::time::Instant;
 
-use feather_core::fem::buckling::check;
-use feather_core::fem::loads::Load;
+use feather_core::fem::analysis::buckling::check;
+use feather_core::fem::model::loads::Load;
 
 use super::linear::SHEAR;
 use super::{Case, Level, POISSON, Quantity, YOUNG, add_traction, level, solve};

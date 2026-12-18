@@ -11,7 +11,7 @@ use super::{GPU, Gpu, map_read, wait};
 use crate::fem::assembly::BsrMatrix;
 use crate::solver::pcg::{CONVERGENCE_ERROR, MOVEMENT_ERROR};
 
-const SOURCE: &str = include_str!("solve.wgsl");
+const SOURCE: &str = include_str!("shaders/solve.wgsl");
 const ENTRY_POINTS: [&str; 11] = [
     "mat_vec",
     "jacobi",
@@ -253,7 +253,7 @@ fn write_f32(queue: &wgpu::Queue, buffer: &wgpu::Buffer, values: &[f64]) {
         rest = tail;
     }
     chunks.push(rest);
-    crate::par::for_chunks_mut(&mut chunks, 1, |index, chunk| {
+    crate::util::par::for_chunks_mut(&mut chunks, 1, |index, chunk| {
         std::mem::take(&mut chunk[0]).write_iter(
             values[index * CHUNK..]
                 .iter()
@@ -324,7 +324,7 @@ impl GpuLevel {
         let values = matrix.values.as_flattened().as_flattened();
         let projectors = to_f32(projectors.as_flattened().as_flattened());
         if let Some(mut level) = LEVEL.take().filter(|level| level.pattern == pattern) {
-            crate::par::phase("gpu matrix", || {
+            crate::util::par::phase("gpu matrix", || {
                 write_f32(&gpu.queue, &level.values, values)
             });
             for (buffer, values) in [
@@ -404,7 +404,9 @@ impl GpuLevel {
                 Some(values) => values.clone(),
                 None => {
                     let buffer = vector(values.len());
-                    crate::par::phase("gpu matrix", || write_f32(&gpu.queue, &buffer, values));
+                    crate::util::par::phase("gpu matrix", || {
+                        write_f32(&gpu.queue, &buffer, values)
+                    });
                     buffer
                 }
             },
@@ -1057,7 +1059,7 @@ impl GpuLevel {
         )
         .await?;
         for iteration in 1..=(2 * n_dof).max(1000) {
-            crate::par::count("pcg iterations", 1);
+            crate::util::par::count("pcg iterations", 1);
             let parity = (iteration - 1) % 2;
             let (before, after) = &steps[parity];
             let outer = self

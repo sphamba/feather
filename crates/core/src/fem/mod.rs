@@ -1,28 +1,17 @@
+pub mod analysis;
 pub mod assembly;
-pub mod buckling;
-pub mod contact;
-pub mod elastic;
 pub mod element;
-pub mod geometric;
-pub mod loads;
-pub mod material;
-pub mod modal;
-pub mod nonlinear;
-pub mod optimize;
+pub mod model;
 pub mod post;
-pub mod prism;
-pub mod pyramid;
-pub mod quadrature;
 pub mod refine;
-pub mod shape;
-pub mod supports;
 
 use crate::geometry::Geometry;
 use crate::mesh::{Lock, Point};
+use analysis::contact;
+use analysis::elastic::{Layered, part_d};
 use assembly::{assemble, assemble_mixed};
-use elastic::{Layered, part_d};
-use loads::{Load, load_vector, mixed_load_vector};
-use supports::Supports;
+use model::loads::{Load, load_vector, mixed_load_vector};
+use model::supports::Supports;
 
 /// The boundary faces of a mesh: the TRI6 faces, then the QUAD8 faces (4 corners, then the
 /// mid-edge nodes of the edges 01, 12, 23, 30). The face ids are in the same order.
@@ -130,7 +119,7 @@ pub fn solve_linear_contact_mixed(
     loads: &[Load],
     progress: &mut dyn FnMut(&str, usize, f64, f64),
 ) -> Result<contact::ContactSolution, String> {
-    crate::par::block_on(solve_linear_contact_mixed_async(
+    crate::util::par::block_on(solve_linear_contact_mixed_async(
         nodes, tets, prisms, pyramids, faces, face_ids, locks, geometry, raw_cells, infill,
         material, layered, gravity, supports, loads, progress, false,
     ))
@@ -157,7 +146,7 @@ pub async fn solve_linear_contact_mixed_async(
     progress: &mut dyn FnMut(&str, usize, f64, f64),
     gpu: bool,
 ) -> Result<contact::ContactSolution, String> {
-    let matrix = crate::par::phase("assembly", || {
+    let matrix = crate::util::par::phase("assembly", || {
         assemble_mixed(
             nodes, tets, prisms, pyramids, raw_cells, infill, material, layered,
         )
