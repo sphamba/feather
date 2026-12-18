@@ -215,6 +215,14 @@ const meshes = points.map(([x], i) => ({ x: x!, d: lMesh(i) }))
         >
       </article>
     </div>
+    <p class="lede request">
+      Want more features? File a
+      <a href="https://github.com/sphamba/feather/issues/new?template=feat.md">feature request</a>,
+      or
+      <a href="https://github.com/sphamba/feather/fork">fork the repository</a>
+      and open a
+      <a href="https://github.com/sphamba/feather/blob/main/CONTRIBUTING.md">pull request</a>.
+    </p>
   </section>
 </template>
 
@@ -241,6 +249,17 @@ ul {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.request {
+  max-width: none;
+}
+.request a {
+  color: var(--filament);
+  font-weight: 600;
+  text-decoration: none;
+}
+.request a:hover {
+  text-decoration: underline;
 }
 .grid {
   display: grid;
