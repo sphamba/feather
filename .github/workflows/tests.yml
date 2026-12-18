@@ -1,17 +1,23 @@
-name: CI
+name: Tests
 
 on:
   push:
-    branches: [main, dev]
+    branches: [dev]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      pages:
+        description: Upload dist/ as the GitHub Pages artifact
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   check:
@@ -46,21 +52,7 @@ jobs:
       - run: cargo run --release -p feather-validation -- --quick
       - run: pnpm build
       - run: pnpm test
-      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      - if: inputs.pages
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist
-
-  deploy:
-    needs: check
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v5

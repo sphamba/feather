@@ -75,4 +75,7 @@ To test the service worker, use `pnpm build` and `pnpm preview`. `pnpm dev` does
 
 ## Deployment
 
-On a push to `main`, `.github/workflows/ci.yml` deploys `dist/` to GitHub Pages after all the checks pass. Refer to [tests](tests.md#continuous-integration). In the GitHub repository settings, set **Pages > Build and deployment > Source** to **GitHub Actions**.
+On a tag `vX.Y.Z` on `main`, `.github/workflows/publish.yml` deploys `dist/` to GitHub Pages after all the checks pass. Refer to [tests](tests.md#continuous-integration). In the GitHub repository settings:
+
+1. Set **Pages > Build and deployment > Source** to **GitHub Actions**.
+2. In **Environments > github-pages > Deployment branches and tags**, add the tag rule `v*.*.*`. Without this rule, GitHub stops the deployment of a tag.

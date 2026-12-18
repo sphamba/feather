@@ -37,7 +37,7 @@ Write the documentation in [ASD-STE100 Simplified Technical English](https://www
 
 ## Checks before a pull request
 
-CI (`.github/workflows/ci.yml`) runs these commands. Run them before you open a pull request:
+CI (`.github/workflows/tests.yml`) runs these commands. Run them before you open a pull request:
 
 ```sh
 pnpm lint
@@ -77,6 +77,12 @@ When a change moves an error above its limit, set the limit again with the rule 
 
 ## Releases
 
-A release is a semver tag `vX.Y.Z` on `main`. The maintainer creates the tags. The first tag is `v1.0.0`.
+A release is a semver tag `vX.Y.Z` on `main`. The maintainer creates each release on GitHub, so that GitHub writes the release notes:
+
+1. Go to **Releases > Draft a new release**.
+2. Type the new tag `vX.Y.Z` and select the target `main`.
+3. Click **Generate release notes**, then **Publish release**.
+
+The new tag starts `.github/workflows/publish.yml`. It runs the tests, then deploys the app to GitHub Pages. The first tag is `v1.0.0`.
 
 After a change of the solver version (`crates/core/Cargo.toml`), make the example study again. In the app, open **Try an example**, go to **Solve**, click **Regenerate mesh** and **Run simulation**, then **Refine simulation** one time. Click **Export FEAther study** and replace `assets/simple_bracket.fea` with the file. A test in `src/components/steps/PartStep.spec.ts` fails until you do this.
