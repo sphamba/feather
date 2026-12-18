@@ -73,6 +73,18 @@ p a {
   margin-right: 6px;
   vertical-align: middle;
 }
+.doc .foot {
+  padding: 24px max(24px, calc(50% - 576px));
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.doc .foot a {
+  color: inherit;
+}
+.doc .foot a:hover {
+  color: var(--filament);
+}
 .doc-layout {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);

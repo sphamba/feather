@@ -33,7 +33,14 @@
       </details>
       <article class="spec"><!-- specification --></article>
     </div>
+    <footer class="foot">
+      © <span id="years">2026</span> Son Pham-Ba and contributors ·
+      <a href="#14-licence">CC BY 4.0 and MIT</a> · Provided without warranty ·
+      <a href="https://github.com/sphamba/feather">Source code</a>
+    </footer>
     <script>
+      const year = new Date().getFullYear()
+      if (year > 2026) document.getElementById('years').textContent = `2026-${year}`
       if (matchMedia('(max-width: 960px)').matches) document.querySelector('.toc').open = false
     </script>
   </body>

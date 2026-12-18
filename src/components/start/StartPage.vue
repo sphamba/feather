@@ -251,7 +251,12 @@ async function remove(study: StudyRecord) {
 
     <FeaturesSection />
 
-    <footer class="foot">FEAther {{ years }}</footer>
+    <footer class="foot">
+      © {{ years }} Son Pham-Ba and contributors ·
+      <a href="https://github.com/sphamba/feather/blob/main/LICENSE">GPL-3.0</a> · Provided without
+      warranty ·
+      <a href="https://github.com/sphamba/feather">Source code</a>
+    </footer>
   </div>
 </template>
 
@@ -590,6 +595,12 @@ label.btn:focus-within {
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 13px;
+}
+.foot a {
+  color: inherit;
+}
+.foot a:hover {
+  color: var(--filament);
 }
 @container (width < 720px) {
   .list {

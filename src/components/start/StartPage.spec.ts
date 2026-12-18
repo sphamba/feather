@@ -81,7 +81,9 @@ it('shows the studies loading state, a live example host and the footer', async 
   const { p, host } = mount(null, true)
   expect(host.querySelector('.studies [role="status"]')!.textContent).toBe('Loading studies…')
   expect(host.querySelector('.scene img')).toBeNull()
-  expect(host.querySelector('.foot')!.textContent).toBe('FEAther 2026-2028')
+  expect(host.querySelector('.foot')!.textContent).toContain(
+    '© 2026-2028 Son Pham-Ba and contributors',
+  )
 
   p.studiesLoading = false
   await nextTick()
