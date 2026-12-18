@@ -270,7 +270,9 @@ pub fn clean(surface: Surface, min_volume: f64, keep: impl Fn([u32; 2]) -> bool)
 /// with only new triangles moves with all its neighbours if none of them is on another face. A
 /// vertex where a new surface meets one other face moves along that border line with its 2
 /// neighbours on the line, and `project` puts it back on the face. The other vertices do not move.
-/// A vertex of a triangle that turns by 90° or more goes back to its start position.
+/// A vertex of a triangle whose area along its start normal falls to 1 % of its start area or
+/// less (a triangle that turns by about 90° or more, or that collapses) goes back to its start
+/// position.
 pub fn smooth(
     mesh: &mut Mesh,
     labels: &[u32],
@@ -352,7 +354,8 @@ pub fn smooth(
     loop {
         let mut reverted = false;
         for &triangle in &mesh.triangles {
-            if dot(normal(&start, triangle), normal(&mesh.vertices, triangle)) <= 0.0 {
+            let before = normal(&start, triangle);
+            if dot(before, normal(&mesh.vertices, triangle)) <= 0.01 * dot(before, before) {
                 for v in triangle {
                     reverted |= mesh.vertices[v as usize] != start[v as usize];
                     mesh.vertices[v as usize] = start[v as usize];
