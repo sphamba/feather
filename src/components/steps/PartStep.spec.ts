@@ -105,6 +105,25 @@ it('shows the simplify section with the small faces details and the restore butt
   expect(restoreGeometry).toHaveBeenCalledOnce()
 })
 
+it('restores the original part from the File subsection after a shape optimization', async () => {
+  const host = mount()
+  const p = setPart()
+  await nextTick()
+  expect(button(host, 'Restore the original part')).toBeUndefined()
+
+  p.optimized = { wallVolume: 1, coreVolume: 1, infill: 0.2, target: 0.7, reached: 0.7 }
+  await nextTick()
+  const restore = button(host, 'Restore the original part')!
+  expect(restore.closest('details')!.querySelector('input[accept=".stl,.fea"]')).not.toBeNull()
+  const restoreOriginal = vi.spyOn(p, 'restoreOriginal').mockResolvedValue(undefined)
+  restore.click()
+  expect(restoreOriginal).toHaveBeenCalledOnce()
+
+  p.solve.running = true
+  await nextTick()
+  expect(restore.disabled).toBe(true)
+})
+
 it('turns the small faces mode on and off with the details and sends the small faces to Delete', async () => {
   const host = mount()
   const p = setPart()

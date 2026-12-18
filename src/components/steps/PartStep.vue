@@ -43,6 +43,15 @@ const orientation = computed(() =>
         <input type="file" accept=".stl,.fea" class="sr-only" @change="pickFile(p, $event)" />
       </label>
     </div>
+    <button
+      v-if="p.optimized"
+      class="btn ghost small start"
+      type="button"
+      :disabled="p.meshing || p.solve.running"
+      @click="p.restoreOriginal"
+    >
+      Restore the original part
+    </button>
     <p v-if="p.part?.mesh.repairs?.length" class="help" role="status" aria-label="STL repairs">
       {{ p.part.mesh.repairs.join(' ') }}
     </p>
