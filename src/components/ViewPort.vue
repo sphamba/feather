@@ -198,8 +198,6 @@ const overlay = ref<ViewerOverlay | null>(null)
 const guideCorners = computed(() => (frozenView.value && p.symmetryPlane?.corners) || null)
 const result = computed(() => p.result as Result | null)
 const shown = computed(() => p.shownResult as Result | null)
-/** The result of the slice. A history with values on the surface only keeps the result. */
-const sliced = computed(() => (result.value?.history?.surface ? result.value : shown.value))
 const meshAt = (step: number) =>
   step === 4 && result.value ? result.value.mesh : step === 3 ? p.volumeMesh : null
 const displayedMesh = computed(() =>
@@ -486,7 +484,7 @@ function showResults(v: Viewer, step: number) {
   v.setField(field.value, maximum.value)
   v.setBands(p.bands)
   v.setDeformation(currentDeformation.value)
-  v.setSlice(v === viewer ? p.slice : null, sliced.value, p.rotation)
+  v.setSlice(v === viewer ? p.slice : null, shown.value, p.rotation)
   v.setResultMarkers(
     field.value === 'plasticStrain'
       ? []

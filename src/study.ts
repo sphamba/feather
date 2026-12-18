@@ -426,7 +426,6 @@ export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
   const steps = (name: string, size: number) => series(`history_${name}`, 0, size, true)
   const optional = (values: Float32Array) => (values.length ? values : undefined)
   const coreHistory = optional(steps('core_stress', 6))
-  const [, minor = 0] = json.formatVersion.split('.').map(Number)
   const deformation = new Float32Array(nodes.length)
   nodes.forEach((node, i) => {
     deformation[i] = Math.hypot(
@@ -457,7 +456,6 @@ export function restoreResult(study: OpenedStudy, mesh: GeneratedMesh) {
       stressComponents: fromVtkStress(steps('stress', 6)),
       coreStressComponents: coreHistory && fromVtkStress(coreHistory),
       plasticStrain: optional(steps('plastic_strain', 1)),
-      ...(minor < 5 && { surface: true }),
     },
     fields: {
       displacement: gather(volumeDisplacement, nodes, 3),

@@ -1,6 +1,6 @@
 # FEAther study file format (.fea)
 
-Format version `1.11.0`
+Format version `1.0.0`
 
 This specification tells how a FEAther study file (`.fea`) is made. Use it to read or write a study file with another tool. Section 1 gives an overview. Sections 2 to 14 are the full reference.
 
@@ -25,8 +25,8 @@ This is a short `study.json`. The part is a beam in mm. One face is fixed, and a
 
 ```json
 {
-  "formatVersion": "1.11.0",
-  "app": { "version": "0.1.0" },
+  "formatVersion": "1.0.0",
+  "app": { "version": "1.0.0" },
   "part": { "name": "beam.stl", "unit": "mm", "simplify": { "enabled": false, "t": 0.1 } },
   "orientation": {
     "rotation": [1, 0, 0, 0, 1, 0, 0, 0, 1],
@@ -101,7 +101,7 @@ All the fields are required, but `app`.
 
 | Field           | Type           | Content                                                         |
 | --------------- | -------------- | --------------------------------------------------------------- |
-| `formatVersion` | string         | `"1.11.0"`. Refer to section 10                                 |
+| `formatVersion` | string         | `"1.0.0"`. Refer to section 10                                  |
 | `app`           | object         | Optional. `version`: the version of the app that wrote the file |
 | `part`          | object         | The part name, the unit and the simplification (3.3)            |
 | `orientation`   | object         | The view rotation, the print rotation and the print face (3.4)  |
@@ -431,8 +431,6 @@ All cell types can have each code. The wall layers are prisms and pyramids. A th
 - With walls and no core (the part is thinner than two walls), all cells have code 0.
 - With no wall and less than 100 % infill, all cells have code 1.
 
-In a file of version 1.7.0 or older, only tetrahedra have code 1.
-
 ### 6.3 Arrays
 
 The column "When" tells when the file has an array:
@@ -493,7 +491,7 @@ Each node has the stress of its own region. A node on the wall has the wall stre
 
 `boundary_quads` gives 8 point indices for each quadrilateral on the surface of the mesh: the 4 corner nodes, then the mid-edge nodes of the edges 0-1, 1-2, 2-3 and 3-0. The corners go around the face, counterclockwise when you look from outside the part. `boundary_quad_id` gives the part face of the same quadrilateral. The quadrilaterals are the sides of prisms on the surface of the part. The 2 arrays are both present or both missing. A file with no quadrilateral has neither.
 
-The triangles and the quadrilaterals together are all the cell faces on the surface of the part. A reader of version 1.8.0 or older ignores the quadrilaterals, and then it does not have these faces.
+The triangles and the quadrilaterals together are all the cell faces on the surface of the part.
 
 ## 7. Links between the files
 
@@ -561,7 +559,7 @@ A reader that uses VTK can read the files with no change. A reader with its own 
 
 ## 10. Version
 
-`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.11.0`.
+`formatVersion` is the version of the format, with 3 numbers: major, minor and patch ([semantic versioning](https://semver.org/)). This specification describes version `1.0.0`.
 
 | Change | Content                                                                                         | Example            |
 | ------ | ----------------------------------------------------------------------------------------------- | ------------------ |
@@ -578,20 +576,9 @@ When a reader opens a file:
 - If the major version is newer, the reader must not open the file. FEAther shows: "This study was saved by a newer version of FEAther (format 2.0.0). Open it in the newest version of the app."
 - If the major version is older and no migration step goes to the current major version, the reader must not open the file.
 
-| Version  | Changes                                                                                                                          |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `1.0.0`  | The first version                                                                                                                |
-| `1.1.0`  | The optional fields `app` and `results.solver`                                                                                   |
-| `1.2.0`  | Displacement items in `loads`, and the optional field `results.reactions`                                                        |
-| `1.3.0`  | The optional field `results.history` and the arrays `history_<field>_<s>`                                                        |
-| `1.4.0`  | The optional field `solve.arcLength`                                                                                             |
-| `1.5.0`  | The arrays `history_<field>_<s>` have the values of all the nodes                                                                |
-| `1.6.0`  | The optional field `solve.plasticUnload`                                                                                         |
-| `1.7.0`  | The optional fields `print.meshSize`, `solve.linearTolerance` and `solve.newtonTolerance`                                        |
-| `1.8.0`  | Prisms and pyramids can have the cell region code 1 (infill)                                                                     |
-| `1.9.0`  | The optional arrays `boundary_quads` and `boundary_quad_id` of `results.vtu`                                                     |
-| `1.10.0` | The forces of the `fixed`, `rests` and `lift` supports in `results.reactions`, and the optional field `results.history.supports` |
-| `1.11.0` | The optional field `part.optimized`                                                                                              |
+| Version | Changes           |
+| ------- | ----------------- |
+| `1.0.0` | The first version |
 
 ## 11. Study states
 
@@ -607,8 +594,7 @@ A study file can hold a study in each state of the app. The table shows what eac
 | Convergence study    | `current: true`  | object    | `null` or object | 2 or more items | The mesh of the last result                   |
 
 - A result with a vibration check also has `modal` and the arrays `vibration_mode_<n>`, the same as `buckling`.
-- A result has `results.history` and the arrays `history_<field>_<s>`. A file of version 1.2.0 or older has no history. FEAther then shows no load history chart. In a file of version 1.3.0 or 1.4.0, the arrays `history_<field>_<s>` have the values of the surface nodes only, and 0 inside. FEAther then shows the slice and the color scale of the result at each step of the time bar.
-- A file of version 1.9.0 or older has the reactions of the displacements only. FEAther then shows no support force arrows.
+- A result has `results.history` and the arrays `history_<field>_<s>`.
 - A part with no setup is a study with no mesh, no support and no load.
 - An outdated result is a result that does not agree with the setup. FEAther shows it, and a new solve makes a new mesh.
 

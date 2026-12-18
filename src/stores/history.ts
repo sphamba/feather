@@ -25,8 +25,6 @@ export interface LoadHistory {
   items: HistoryItem[]
   /** The force in N that each support item applies to the part, 3 values per step, in the usage frame. */
   supports?: { id: number; force: number[] }[]
-  /** True for a file of format 1.4.0 or older: the node fields are 0 inside the part. */
-  surface?: boolean
 }
 
 export interface HistoryCurve {

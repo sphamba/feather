@@ -404,7 +404,7 @@ it('saves and opens a thin plate with quadrilateral boundary faces', async () =>
   ])
 }, 300_000)
 
-it('saves and opens a study with the displacement and support reactions, and opens 1.9.0 and 1.1.0 files', async () => {
+it('saves and opens a study with the displacement and support reactions, and opens files with no support reactions or no history', async () => {
   const store = useProjectStore()
   await store.importBytes('beam.stl', beamStl(BOX, BOX_TRIANGLES))
   store.infill = 100
@@ -438,7 +438,6 @@ it('saves and opens a study with the displacement and support reactions, and ope
   expect(differences(state(await open(bytes)), before)).toEqual([])
 
   const withoutSupports = edit(bytes, (study) => {
-    study.formatVersion = '1.9.0'
     study.results.reactions = [reaction]
     delete study.results.history.supports
   })
@@ -451,7 +450,6 @@ it('saves and opens a study with the displacement and support reactions, and ope
   const oldBytes = edit(
     (await older.exportStudy())!,
     (study) => {
-      study.formatVersion = '1.1.0'
       delete study.results.history
     },
     (text) => text.replace(/<DataArray[^>]*Name="history_[^>]*>[^<]*<\/DataArray>\n/g, ''),
@@ -670,17 +668,6 @@ it('moves the view, the slice and the weak points with the time bar, but not the
   expect(view.fields).toBe(result.fields)
   expect(view.slice).toBe(result)
 
-  const old = edit((await store.exportStudy())!, (study) => (study.formatVersion = '1.4.0'))
-  expect(await validate(old)).toEqual(VALID)
-  await store.importFile(new File([old as Uint8Array<ArrayBuffer>], 'part.fea'))
-  expect(store.result!.history!.surface).toBe(true)
-  store.field = 'deformation'
-  store.time = 0.5
-  await nextTick()
-  expect(store.shownResult).not.toBe(store.result)
-  expect(view.fields).toBe(store.shownResult!.fields)
-  expect(view.slice).toBe(store.result)
-  expect(view.maximum).toBe(store.result!.maxDeformation)
   app.unmount()
 }, 300_000)
 
