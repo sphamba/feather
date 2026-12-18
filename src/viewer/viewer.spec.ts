@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { initSync, load_stl } from '@wasm'
 import { afterEach, expect, it, vi } from 'vitest'
-import { bounds, toMesh } from '../mesh'
+import { bounds, toMesh } from '@/model/mesh'
 import { Camera } from './camera'
-import type { Result } from './result'
+import type { Result } from './render/result'
 import type { LabelAnchor } from './viewer'
-import { sliceCap } from './slice'
+import { sliceCap } from './slice/slice'
 
 const noop = () => undefined
 const resizeEntry = (width: number, height: number) =>
@@ -316,8 +316,8 @@ it('turns the camera the least toward the target normal and pans the anchor into
 })
 
 it('clips with the same warped position used for the surface draw', () => {
-  const vertex = readFileSync('src/viewer/shaders/mesh.vert.glsl', 'utf8')
-  const fragment = readFileSync('src/viewer/shaders/mesh.frag.glsl', 'utf8')
+  const vertex = readFileSync('src/viewer/render/shaders/mesh.vert.glsl', 'utf8')
+  const fragment = readFileSync('src/viewer/render/shaders/mesh.frag.glsl', 'utf8')
   expect(vertex).toContain('vClipPosition = position + uDeformation * displacement;')
   expect(vertex).toContain('vec4(vClipPosition, 1.0)')
   expect(fragment).toContain('dot(vClipPosition, uClip.xyz)')
@@ -329,19 +329,19 @@ it('reads depth and float data through highp samplers', () => {
     ['blur.frag.glsl', 'uDepth'],
     ['mesh.frag.glsl', 'uLoadSegments'],
   ])
-    expect(readFileSync(`src/viewer/shaders/${file}`, 'utf8')).toContain(
+    expect(readFileSync(`src/viewer/render/shaders/${file}`, 'utf8')).toContain(
       `uniform highp sampler2D ${name};`,
     )
 })
 
 it('uses analytic capsule and sphere coverage with exact depth and preserves arrows', () => {
-  const common = readFileSync('src/viewer/shaders/impostor-common.glsl', 'utf8')
-  const edgeVertex = readFileSync('src/viewer/shaders/edge.vert.glsl', 'utf8')
-  const edgeFragment = readFileSync('src/viewer/shaders/edge.frag.glsl', 'utf8')
-  const vertexShader = readFileSync('src/viewer/shaders/vertex.vert.glsl', 'utf8')
-  const vertexFragment = readFileSync('src/viewer/shaders/vertex.frag.glsl', 'utf8')
-  const pickFragment = readFileSync('src/viewer/shaders/pick-impostor.frag.glsl', 'utf8')
-  const arrowVertex = readFileSync('src/viewer/shaders/arrow.vert.glsl', 'utf8')
+  const common = readFileSync('src/viewer/render/shaders/impostor-common.glsl', 'utf8')
+  const edgeVertex = readFileSync('src/viewer/render/shaders/edge.vert.glsl', 'utf8')
+  const edgeFragment = readFileSync('src/viewer/render/shaders/edge.frag.glsl', 'utf8')
+  const vertexShader = readFileSync('src/viewer/render/shaders/vertex.vert.glsl', 'utf8')
+  const vertexFragment = readFileSync('src/viewer/render/shaders/vertex.frag.glsl', 'utf8')
+  const pickFragment = readFileSync('src/viewer/render/shaders/pick-impostor.frag.glsl', 'utf8')
+  const arrowVertex = readFileSync('src/viewer/render/shaders/arrow.vert.glsl', 'utf8')
   const viewer = readFileSync('src/viewer/viewer.ts', 'utf8')
 
   expect(common).toContain('fwidth(signedDistance)')
@@ -356,10 +356,10 @@ it('uses analytic capsule and sphere coverage with exact depth and preserves arr
   expect(edgeVertex).not.toContain('gl_Position.z -=')
   expect(vertexShader).not.toContain('uPickOffset')
   expect(arrowVertex).toContain('vLength = 2.0 * len / uWidth')
-  expect(readFileSync('src/viewer/shaders/arrow.frag.glsl', 'utf8')).toContain(
+  expect(readFileSync('src/viewer/render/shaders/arrow.frag.glsl', 'utf8')).toContain(
     'float head = vLength - min(uHeadSize, uHeadFraction * vLength);',
   )
-  expect(readFileSync('src/viewer/render.ts', 'utf8')).toContain(
+  expect(readFileSync('src/viewer/render/render.ts', 'utf8')).toContain(
     'const DISPLACEMENT_HEAD_FRACTION = 0.3',
   )
   expect(viewer).toContain('this.program(arrowVert, arrowFrag)')
@@ -1171,7 +1171,7 @@ it('shows a hover point on the part under the cursor and hides it when the curso
 it('sends a label anchor per item and weak point and marks the anchors behind the part', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   const { Viewer } = await import('./viewer')
-  const { identityRotation } = await import('@/orientation')
+  const { identityRotation } = await import('@/model/orientation')
   const onLabels = vi.fn<(...args: unknown[]) => void>()
   const camera = new Camera()
   camera.dist = 10
@@ -1215,7 +1215,7 @@ it('sends a label anchor per item and weak point and marks the anchors behind th
 it('sends one label line end per target entity with its own ray test, up to the cap', async () => {
   vi.stubGlobal('WebGL2RenderingContext', new Proxy({}, { get: (_, key) => key }))
   const { MAX_LEADERS, Viewer } = await import('./viewer')
-  const { identityRotation } = await import('@/orientation')
+  const { identityRotation } = await import('@/model/orientation')
   const onLabels = vi.fn<(...args: unknown[]) => void>()
   const camera = new Camera()
   camera.dist = 10

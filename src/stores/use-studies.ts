@@ -1,6 +1,6 @@
 import { computed, markRaw, ref, toRaw, watch, type ComputedRef, type Ref } from 'vue'
-import type { createCore } from '@/core'
-import { bounds, storedMesh } from '@/mesh'
+import type { createCore } from '@/engine/core'
+import { bounds, storedMesh } from '@/model/mesh'
 import {
   listStudies,
   loadLegacyStudy,
@@ -13,12 +13,18 @@ import {
   storedEdits,
   type StudyRecord,
   type StudySummary,
-} from '@/storage'
-import { FORMAT_VERSION, readStudy, restoreResult, writeStudy, type OpenedStudy } from '@/study'
-import { autoDeformationScale } from '@/viewer/result'
-import { UNITS } from '@/viewer/symbols'
-import { fmt, plural } from './format'
-import { FILAMENTS, storedMaterial } from './material'
+} from '@/study/storage'
+import {
+  FORMAT_VERSION,
+  readStudy,
+  restoreResult,
+  writeStudy,
+  type OpenedStudy,
+} from '@/study/study'
+import { autoDeformationScale } from '@/viewer/render/result'
+import { UNITS } from '@/viewer/overlay/symbols'
+import { fmt, plural } from '@/ui/format'
+import { FILAMENTS, storedMaterial } from './logic/material'
 import type { useMesh } from './use-mesh'
 import type { useGeometry, usePart } from './use-part'
 import type { usePrint } from './use-print'

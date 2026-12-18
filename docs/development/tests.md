@@ -32,6 +32,6 @@ Maintainer setting: in the GitHub repository, set **Settings > Actions > General
 
 ## Rules
 
-- A test that reads a doc uses its path in `docs/`. `src/study.spec.ts` reads the published schema and validator in `docs/reference/fea-format/`.
+- A test that reads a doc uses its path in `docs/`. `src/study/study.spec.ts` reads the published schema and validator in `docs/reference/fea-format/`.
 - Thread-count tests check that a result does not depend on the thread count.
 - The benchmark numbers are in [benchmarks](benchmarks.md).

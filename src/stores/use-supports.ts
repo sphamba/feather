@@ -1,7 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import { checkRigidBody, type Vector3 } from '@/rigid'
-import { loadResultant } from '@/viewer/symbols'
-import { usageToPart } from '@/orientation'
+import { checkRigidBody, type Vector3 } from '@/model/rigid'
+import { loadResultant } from '@/viewer/overlay/symbols'
+import { usageToPart } from '@/model/orientation'
 import {
   displacementConflict,
   isSupport,
@@ -16,7 +16,7 @@ import {
   type Support,
   type SupportKind,
   type SupportTarget,
-} from './supports'
+} from './logic/supports'
 import type { usePart } from './use-part'
 
 /** Supports, loads, picked points and the selection. */

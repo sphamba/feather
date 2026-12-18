@@ -1,5 +1,5 @@
 import { computed, markRaw, ref, watch } from 'vue'
-import type { createCore, GeneratedMesh } from '@/core'
+import type { createCore, GeneratedMesh } from '@/engine/core'
 import type { usePart } from './use-part'
 import type { usePrint } from './use-print'
 import type { useSupports } from './use-supports'

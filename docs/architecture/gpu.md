@@ -103,7 +103,7 @@ A native thread that opens the device must call `gpu::close()` before it ends. A
 
 ## App
 
-`src/gpu.ts` has the rule that selects the variants from the degrees of freedom (3 for each node), the physics of the case and the thread count. The rule selects the same solver as the core, and the minimum DOF count in `GPU_MIN_DOFS` depends on this solver. The values are the break-even points of the bench cases in headless Chrome. The data and the method to measure them again are in [benchmarks](../development/benchmarks.md#gpu-break-even).
+`src/engine/gpu.ts` has the rule that selects the variants from the degrees of freedom (3 for each node), the physics of the case and the thread count. The rule selects the same solver as the core, and the minimum DOF count in `GPU_MIN_DOFS` depends on this solver. The values are the break-even points of the bench cases in headless Chrome. The data and the method to measure them again are in [benchmarks](../development/benchmarks.md#gpu-break-even).
 
 | Case                                                                                    | `tangent` | `solver` | Minimum DOFs, 2 or more threads | Minimum DOFs, 1 thread |
 | --------------------------------------------------------------------------------------- | --------- | -------- | ------------------------------- | ---------------------- |

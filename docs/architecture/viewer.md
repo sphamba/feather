@@ -1,6 +1,6 @@
 # Viewer
 
-The viewer draws the part, the supports, the loads and the results with WebGL 2. The code is in `src/viewer/`. `ViewPort.vue` owns one `Viewer` and calls its `set*` methods when the store changes. The Material step has a second `Viewer` with the `plate` option for the print bed.
+The viewer draws the part, the supports, the loads and the results with WebGL 2. The code is in `src/viewer/`: `render/` (the draw passes and the shaders), `slice/`, `overlay/` (the symbols, the labels and the gizmo) and `input/` (the mouse and the picking). `ViewPort.vue` owns one `Viewer` and calls its `set*` methods when the store changes. The Material step has a second `Viewer` with the `plate` option for the print bed.
 
 ## Rendering
 
@@ -63,11 +63,11 @@ All steps after Part show the print layers on the shaded surface as a lighting e
 
 ## Print bed
 
-The plate preview shows the part on a print plate. `plateSize` and `placeOnPlate` in `src/mesh.ts` give the plate size and the part placement. The store keeps the full print rotation, so a turn around the plate axis is kept. `src/orientation.ts` has the rotation helpers. Refer to [0009](../design/0009-print-bed.md) and [0021](../design/0021-print-orientation.md).
+The plate preview shows the part on a print plate. `plateSize` and `placeOnPlate` in `src/model/mesh.ts` give the plate size and the part placement. The store keeps the full print rotation, so a turn around the plate axis is kept. `src/model/orientation.ts` has the rotation helpers. Refer to [0009](../design/0009-print-bed.md) and [0021](../design/0021-print-orientation.md).
 
 ## Labels and overlay
 
-`src/viewer/labels.ts` (`layoutLabels`) puts the support and load labels on the screen with no overlap. `overlay.ts` gives the axis gizmo and the geometry of the bounding box dimensions. `load-region.ts` gives the surface region of a localized load. The labels are HTML buttons above the canvas, so the keyboard and the screen readers can use them in the Supports and loads step.
+`src/viewer/overlay/labels.ts` (`layoutLabels`) puts the support and load labels on the screen with no overlap. `overlay.ts` gives the axis gizmo and the geometry of the bounding box dimensions. `load-region.ts` gives the surface region of a localized load. The labels are HTML buttons above the canvas, so the keyboard and the screen readers can use them in the Supports and loads step.
 
 ## Box dimensions
 

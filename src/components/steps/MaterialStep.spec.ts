@@ -1,9 +1,9 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
-import type { GeneratedMesh } from '@/core'
-import { placeOnPlate, type PartMesh } from '@/mesh'
-import { identityRotation, turnRotation, type Vector3 } from '@/orientation'
+import type { GeneratedMesh } from '@/engine/core'
+import { placeOnPlate, type PartMesh } from '@/model/mesh'
+import { identityRotation, turnRotation, type Vector3 } from '@/model/orientation'
 import {
   updateSafety,
   useProjectStore,

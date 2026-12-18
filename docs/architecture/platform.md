@@ -4,14 +4,14 @@ FEAther is a static Progressive Web App. GitHub Pages serves it, and all computa
 
 ## Worker
 
-The core runs in a Web Worker (`src/core.worker.ts`), so the page stays responsive during a long mesh or solve. `src/core.ts` sends the requests and receives the progress messages. Each project store has its own worker, which starts at the first request.
+The core runs in a Web Worker (`src/engine/core.worker.ts`), so the page stays responsive during a long mesh or solve. `src/engine/core.ts` sends the requests and receives the progress messages. Each project store has its own worker, which starts at the first request.
 
 Stop:
 
 - A nonlinear solve (Large rotations, Large strain or Plasticity) gets a shared stop flag. The core checks it during the solve and returns the last converged load step, with a note that gives the load fraction.
 - All other requests stop when the app terminates the worker. The next request starts a new worker and loads the part again from the bytes in the store, then the last finished mesh.
 
-Panic: the panic hook of the core (`start` in `crates/core/src/api.rs`) throws the panic message as a JS string. The worker returns it with `restart`, and `src/core.ts` terminates that worker and rejects its requests with the message. A WebAssembly trap (for example `unreachable`) gets the same result. The next request starts a new worker as above, so the app stays usable without a reload. A panic on a rayon thread of the threaded package does not get to the worker, because the worker waits for the pool on a lock. Thus the hook sends the message on a `BroadcastChannel`. `src/core.ts` gives a name to this channel for each worker, and the worker sends the name to the core with `setPanicChannel`. When a message comes on the channel, `src/core.ts` terminates the worker and rejects its requests with the message.
+Panic: the panic hook of the core (`start` in `crates/core/src/api.rs`) throws the panic message as a JS string. The worker returns it with `restart`, and `src/engine/core.ts` terminates that worker and rejects its requests with the message. A WebAssembly trap (for example `unreachable`) gets the same result. The next request starts a new worker as above, so the app stays usable without a reload. A panic on a rayon thread of the threaded package does not get to the worker, because the worker waits for the pool on a lock. Thus the hook sends the message on a `BroadcastChannel`. `src/engine/core.ts` gives a name to this channel for each worker, and the worker sends the name to the core with `setPanicChannel`. When a message comes on the channel, `src/engine/core.ts` terminates the worker and rejects its requests with the message.
 
 ## WebAssembly packages
 
@@ -22,11 +22,11 @@ The Rust crate `crates/core` compiles to two packages with `wasm-bindgen`:
 | `pkg`         | `pnpm wasm` (pinned Rust)                                        | One thread. All browsers.                          |
 | `pkg-threads` | `pnpm wasm:threads` (`scripts/build-threads.sh`, pinned nightly) | rayon with `wasm-bindgen-rayon` and shared memory. |
 
-`loadCore` in `src/parallel.ts` selects the package. The threaded package needs a cross-origin isolated page and a shared memory. A shared memory must declare a maximum, and no fixed value is safe on all devices. Thus `loadCore` tries a large maximum, then a smaller one, then falls back to `pkg`. The phone values are smaller. Refer to [0015](../design/0015-parallel.md).
+`loadCore` in `src/engine/parallel.ts` selects the package. The threaded package needs a cross-origin isolated page and a shared memory. A shared memory must declare a maximum, and no fixed value is safe on all devices. Thus `loadCore` tries a large maximum, then a smaller one, then falls back to `pkg`. The phone values are smaller. Refer to [0015](../design/0015-parallel.md).
 
 ## Cores
 
-The default thread count is the logical core count minus one (`defaultCores`). **Detect** in the Solve step measures the speed for each thread count (`detectCores`, `searchCores` in `src/cores.ts`) and keeps the best count in the local storage key `feather-cores`. The measured numbers are in [benchmarks](../development/benchmarks.md).
+The default thread count is the logical core count minus one (`defaultCores`). **Detect** in the Solve step measures the speed for each thread count (`detectCores`, `searchCores` in `src/engine/cores.ts`) and keeps the best count in the local storage key `feather-cores`. The measured numbers are in [benchmarks](../development/benchmarks.md).
 
 ## Service worker
 

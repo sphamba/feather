@@ -4,19 +4,24 @@ The app is a Vue 3 single-page app with one Pinia store. The entry is `src/main.
 
 ## Code structure
 
-| Path                                                                                | Role                                                                                                           |
-| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `src/stores/project.ts`                                                             | The project store: the step rules. It joins the `use-*.ts` composables and exports the store helpers.          |
-| `src/stores/use-*.ts`                                                               | The store state of each concern: part, print, supports and loads, mesh, solve, results, studies.               |
-| `src/stores/format.ts`, `material.ts`, `safety.ts`, `supports.ts`, `solve-input.ts` | Pure store helpers: number text, filaments, safety factor, support checks, solve input.                        |
-| `src/components/steps/`                                                             | One component for each step. Refer to [reference/ui](../reference/ui/layout.md).                               |
-| `src/components/`                                                                   | The shared layout (timeline, step section, actions), the 3D view, the pick dialog, the start page, the charts. |
-| `src/viewer/`                                                                       | The WebGL viewer. Refer to [viewer](viewer.md).                                                                |
-| `src/core.ts`, `src/core.worker.ts`                                                 | The worker requests. Refer to [platform](platform.md).                                                         |
-| `src/study.ts`                                                                      | The `.fea` file: write, check and open.                                                                        |
-| `src/storage.ts`                                                                    | The studies in the browser (IndexedDB and local storage).                                                      |
-| `src/dialog.ts`, `AppDialog.vue`                                                    | `askConfirm` and the app dialog. The app uses no native dialog.                                                |
-| `src/vtu.ts`, `src/mesh.ts`, `src/orientation.ts`, `src/rigid.ts`                   | Pure helpers for the export, the part mesh, the rotations and the rigid-motion check.                          |
+| Path                                                 | Role                                                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `src/stores/project.ts`                              | The project store: the step rules. It joins the `use-*.ts` composables and exports the store helpers.  |
+| `src/stores/use-*.ts`                                | The store state of each concern: part, print, supports and loads, mesh, solve, results, studies.       |
+| `src/stores/logic/`                                  | Pure store helpers: filaments, safety factor, print advice, load history, support checks, solve input. |
+| `src/components/steps/`                              | One component for each step. Refer to [reference/ui](../reference/ui/layout.md).                       |
+| `src/components/app/`                                | The shared layout: timeline, step section, substeps, actions, save status, study rows.                 |
+| `src/components/start/`                              | The start page.                                                                                        |
+| `src/components/view/`                               | The 3D view and the axes gizmo.                                                                        |
+| `src/components/charts/`, `src/components/controls/` | The charts and the small controls (segmented control, tips, icons, the pick dialog, the app dialog).   |
+| `src/viewer/`                                        | The WebGL viewer. Refer to [viewer](viewer.md).                                                        |
+| `src/engine/`                                        | The worker requests, the threads and the GPU rule. Refer to [platform](platform.md).                   |
+| `src/study/study.ts`                                 | The `.fea` file: write, check and open.                                                                |
+| `src/study/storage.ts`                               | The studies in the browser (IndexedDB and local storage).                                              |
+| `src/study/vtu.ts`, `src/study/files.ts`             | The `.vtu` export, the file downloads and the example files.                                           |
+| `src/model/`                                         | Pure helpers for the part mesh, the rotations and the rigid-motion check.                              |
+| `src/ui/dialog.ts`, `AppDialog.vue`                  | `askConfirm` and the app dialog. The app uses no native dialog.                                        |
+| `src/ui/`                                            | Other UI helpers: number text (`format.ts`), slider values, the material chart.                        |
 
 ## Steps
 
@@ -30,7 +35,7 @@ Each request to the core has an id. The store ignores the answer of an earlier r
 
 ## Study file
 
-`writeStudy` in `src/study.ts` writes the `.fea` zip with `fflate`. `exportStudy` in the store collects the state. `results.vtu` uses the writer of **Export .vtu** with the extra arrays that the restore needs. `part.vtp` holds the processed part, so the ids stay the same after an app update. `exportStudy` writes `app.version` (the version in `package.json`) and `results.solver` (the version of `crates/core`). The Vite `define` constants `__APP_VERSION__` and `__SOLVER_VERSION__` give these versions.
+`writeStudy` in `src/study/study.ts` writes the `.fea` zip with `fflate`. `exportStudy` in the store collects the state. `results.vtu` uses the writer of **Export .vtu** with the extra arrays that the restore needs. `part.vtp` holds the processed part, so the ids stay the same after an app update. `exportStudy` writes `app.version` (the version in `package.json`) and `results.solver` (the version of `crates/core`). The Vite `define` constants `__APP_VERSION__` and `__SOLVER_VERSION__` give these versions.
 
 `readStudy` unzips the file and calls `validateStudy` of the published validator with the JSON Schema. An error stops the open and shows the first 3 errors. Warnings (extra data) do not stop the open. Then `readStudy` calls `migrate` of the validator, which applies the migration steps to an older format version. A newer minor version gives a note (`studyNote`), and the step section shows it. A newer major version stops the open. The format is in the [.fea specification](../reference/fea-format/README.md).
 
@@ -38,7 +43,7 @@ On open, the store sets the inputs, reads the part, the mesh and the fields, the
 
 ## Studies in the browser
 
-The app keeps many studies in IndexedDB (`src/storage.ts`), so a page reload does not lose them.
+The app keeps many studies in IndexedDB (`src/study/storage.ts`), so a page reload does not lose them.
 
 - The `studies` store has one summary record for each study. The `files` store has the bytes of the study file. The start page list does not read the bytes.
 - The local storage key `feather-open-study` has the id of the open study. A reload opens it. The start page removes the key.

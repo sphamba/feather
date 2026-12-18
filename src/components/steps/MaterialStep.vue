@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { vSliderValue } from '@/slider-value'
-import LineChart from '@/components/LineChart.vue'
-import TurnControls from '@/components/TurnControls.vue'
-import { materialCurves } from '@/material-chart'
-import { meanNormal, placeOnPlate, plateSize } from '@/mesh'
-import { interpolateRotation, partToUsage, type Rotation } from '@/orientation'
-import { vFold } from '@/storage'
+import { vSliderValue } from '@/ui/slider-value'
+import LineChart from '@/components/charts/LineChart.vue'
+import TurnControls from '@/components/controls/TurnControls.vue'
+import { materialCurves } from '@/ui/material-chart'
+import { meanNormal, placeOnPlate, plateSize } from '@/model/mesh'
+import { interpolateRotation, partToUsage, type Rotation } from '@/model/orientation'
+import { vFold } from '@/study/storage'
 import {
   FILAMENTS,
   fmt,
@@ -17,11 +17,11 @@ import {
   type MaterialKey,
   type PrintOption,
 } from '@/stores/project'
-import type { GizmoAxis } from '@/viewer/overlay'
+import type { GizmoAxis } from '@/viewer/overlay/overlay'
 import { Viewer } from '@/viewer/viewer'
-import AxesGizmo from '../AxesGizmo.vue'
-import InfoTip from '../InfoTip.vue'
-import SubStep from '../SubStep.vue'
+import AxesGizmo from '@/components/view/AxesGizmo.vue'
+import InfoTip from '@/components/controls/InfoTip.vue'
+import SubStep from '@/components/app/SubStep.vue'
 
 const p = useProjectStore()
 const FILAMENT_BUTTONS = [

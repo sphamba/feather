@@ -1,14 +1,14 @@
 # Result fields
 
-The Results step shows one field at a time on the part. The list is `showFields` in `src/components/steps/ResultsStep.vue`. The legend titles are in `src/components/ViewPort.vue`. The `.fea` and `.vtu` array names are in the [.fea specification](fea-format/README.md).
+The Results step shows one field at a time on the part. The list is `showFields` in `src/components/steps/ResultsStep.vue`. The legend titles are in `src/components/view/ViewPort.vue`. The `.fea` and `.vtu` array names are in the [.fea specification](fea-format/README.md).
 
-| Field               | Legend                  | Value at a node                                                                        | Shows when                           |
-| ------------------- | ----------------------- | -------------------------------------------------------------------------------------- | ------------------------------------ |
-| Stress              | Von Mises stress (MPa)  | Von Mises stress of the 6 stress components (`stressValues` in `src/viewer/result.ts`) | Always                               |
-| Deformation         | Deformation (mm)        | Length of the displacement vector                                                      | Always                               |
-| Safety factor       | Safety factor           | `1 / FI`, with the failure index of [results](../architecture/results.md)              | Always                               |
-| Plastic deformation | Plastic deformation (%) | Equivalent plastic strain                                                              | Plasticity is on and the part yields |
-| Buckling            | Buckling mode \|φ\|     | Length of the normalized mode shape                                                    | A buckling check gave a mode         |
+| Field               | Legend                  | Value at a node                                                                               | Shows when                           |
+| ------------------- | ----------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------ |
+| Stress              | Von Mises stress (MPa)  | Von Mises stress of the 6 stress components (`stressValues` in `src/viewer/render/result.ts`) | Always                               |
+| Deformation         | Deformation (mm)        | Length of the displacement vector                                                             | Always                               |
+| Safety factor       | Safety factor           | `1 / FI`, with the failure index of [results](../architecture/results.md)                     | Always                               |
+| Plastic deformation | Plastic deformation (%) | Equivalent plastic strain                                                                     | Plasticity is on and the part yields |
+| Buckling            | Buckling mode \|φ\|     | Length of the normalized mode shape                                                           | A buckling check gave a mode         |
 
 ## Walls and infill
 

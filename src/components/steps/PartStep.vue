@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { vSliderValue } from '@/slider-value'
-import { vSizeCircle } from '@/viewer/size-circle'
-import { openBracket, pickFile, useOnline } from '@/files'
+import { vSliderValue } from '@/ui/slider-value'
+import { vSizeCircle } from '@/viewer/overlay/size-circle'
+import { openBracket, pickFile, useOnline } from '@/study/files'
 import { fmt, fmt1, plural, UNITS, useProjectStore, type Unit } from '@/stores/project'
-import SegmentedControl from '../SegmentedControl.vue'
-import SubStep from '../SubStep.vue'
-import TurnControls from '../TurnControls.vue'
+import SegmentedControl from '@/components/controls/SegmentedControl.vue'
+import SubStep from '@/components/app/SubStep.vue'
+import TurnControls from '@/components/controls/TurnControls.vue'
 
 const p = useProjectStore()
 const units = Object.keys(UNITS).map((u) => [u as Unit, u] as const)

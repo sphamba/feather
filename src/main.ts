@@ -1,8 +1,8 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
-import { askConfirm } from './dialog'
-import { openStudyId } from './storage'
+import { askConfirm } from './ui/dialog'
+import { openStudyId } from './study/storage'
 import { useProjectStore } from './stores/project'
 import './styles.css'
 
@@ -22,8 +22,8 @@ try {
     openStudyId()
       ? Promise.all([
           restored,
-          import('./components/ViewPort.vue'),
-          import('./components/StepSection.vue'),
+          import('./components/view/ViewPort.vue'),
+          import('./components/app/StepSection.vue'),
         ])
       : Promise.resolve()
   )

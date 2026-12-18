@@ -21,15 +21,15 @@ FEAther checks a 3D-printed part in the browser. The user gives an STL file, the
 
 ## Parts of the system
 
-| Part                        | Code                                                               | Doc                       |
-| --------------------------- | ------------------------------------------------------------------ | ------------------------- |
-| STL import, faces, simplify | `crates/core/src/geometry*`                                        | [geometry](geometry.md)   |
-| Volume mesh                 | `crates/core/src/mesh/`                                            | [mesher](mesher.md)       |
-| Elements, solves            | `crates/core/src/fem/`, `crates/core/src/solver/`                  | [solver](solver.md)       |
-| Material model              | `crates/core/src/fem/elastic.rs`, `material.rs`                    | [materials](materials.md) |
-| Derived results, export     | `src/stores/safety.ts`, `src/vtu.ts`                               | [results](results.md)     |
-| 3D view                     | `src/viewer/`                                                      | [viewer](viewer.md)       |
-| Steps, store, studies       | `src/components/`, `src/stores/`, `src/storage.ts`, `src/study.ts` | [app](app.md)             |
-| Worker, threads, WASM, PWA  | `src/core*.ts`, `src/parallel.ts`, `src/sw.js`                     | [platform](platform.md)   |
+| Part                        | Code                                                                           | Doc                       |
+| --------------------------- | ------------------------------------------------------------------------------ | ------------------------- |
+| STL import, faces, simplify | `crates/core/src/geometry*`                                                    | [geometry](geometry.md)   |
+| Volume mesh                 | `crates/core/src/mesh/`                                                        | [mesher](mesher.md)       |
+| Elements, solves            | `crates/core/src/fem/`, `crates/core/src/solver/`                              | [solver](solver.md)       |
+| Material model              | `crates/core/src/fem/elastic.rs`, `material.rs`                                | [materials](materials.md) |
+| Derived results, export     | `src/stores/logic/safety.ts`, `src/study/vtu.ts`                               | [results](results.md)     |
+| 3D view                     | `src/viewer/`                                                                  | [viewer](viewer.md)       |
+| Steps, store, studies       | `src/components/`, `src/stores/`, `src/study/storage.ts`, `src/study/study.ts` | [app](app.md)             |
+| Worker, threads, WASM, PWA  | `src/engine/`, `src/sw.js`                                                     | [platform](platform.md)   |
 
 The core is a Rust crate (`crates/core`), compiled to WebAssembly. Its API is `crates/core/src/api.rs`. The app calls it in a Web Worker only.

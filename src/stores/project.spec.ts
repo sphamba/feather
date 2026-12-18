@@ -10,11 +10,11 @@ import type {
   OptimizeInput,
   SolutionData,
   SolveInput,
-} from '@/core'
-import type { ConfirmOptions } from '@/dialog'
-import { identityRotation, partToUsage, turnRotation, type Rotation } from '@/orientation'
-import { faceAreas, meanNormal, toMesh, type GeneratedMesh, type PartMesh } from '@/mesh'
-import { UNITS } from '@/viewer/symbols'
+} from '@/engine/core'
+import type { ConfirmOptions } from '@/ui/dialog'
+import { identityRotation, partToUsage, turnRotation, type Rotation } from '@/model/orientation'
+import { faceAreas, meanNormal, toMesh, type GeneratedMesh, type PartMesh } from '@/model/mesh'
+import { UNITS } from '@/viewer/overlay/symbols'
 import {
   FILAMENTS,
   findWeakPoints,
@@ -35,11 +35,11 @@ import {
   type Support,
   type SupportTarget,
 } from './project'
-import { regionSamples } from '@/viewer/load-region'
-import { displacementArrows, displacementGhosts, reactionArrows } from '@/viewer/symbols'
-import { makeSolveInput } from './solve-input'
-import { valuesOf } from './material'
-import { displacementConflict } from './supports'
+import { regionSamples } from '@/viewer/overlay/load-region'
+import { displacementArrows, displacementGhosts, reactionArrows } from '@/viewer/overlay/symbols'
+import { makeSolveInput } from './logic/solve-input'
+import { valuesOf } from './logic/material'
+import { displacementConflict } from './logic/supports'
 
 it('groups digits in threes with a narrow no-break space from 4 digits on each side', () => {
   const cases = {
@@ -126,9 +126,9 @@ const core = vi.hoisted(() => ({
   askConfirm: vi.fn<(options: ConfirmOptions) => Promise<boolean>>(),
 }))
 
-vi.mock('@/dialog', () => ({ askConfirm: core.askConfirm }))
+vi.mock('@/ui/dialog', () => ({ askConfirm: core.askConfirm }))
 
-vi.mock('@/core', () => ({
+vi.mock('@/engine/core', () => ({
   coreCount: () => 1,
   createCore: () => ({
     loadStl: core.loadStl,

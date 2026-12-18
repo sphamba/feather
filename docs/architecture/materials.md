@@ -1,6 +1,6 @@
 # Materials
 
-The material model gives the stiffness and the strength of a printed part from the filament values and the print settings. The values are in `MaterialValues` and `FILAMENTS` in `src/stores/material.ts`. The sources of the preset values are in [reference/materials](../reference/materials/README.md).
+The material model gives the stiffness and the strength of a printed part from the filament values and the print settings. The values are in `MaterialValues` and `FILAMENTS` in `src/stores/logic/material.ts`. The sources of the preset values are in [reference/materials](../reference/materials/README.md).
 
 ## Walls and infill
 
@@ -25,7 +25,7 @@ The failure check uses three strengths: `strengthXY` in the layer plane, `streng
 
 ## Custom material and chart
 
-Each change to a material value copies the active values to the "Custom" slot and selects it. The Material step shows the stress-strain curve of the solid filament (`src/material-chart.ts`), not of the infill core. Refer to [0020](../design/0020-material-chart.md).
+Each change to a material value copies the active values to the "Custom" slot and selects it. The Material step shows the stress-strain curve of the solid filament (`src/ui/material-chart.ts`), not of the infill core. Refer to [0020](../design/0020-material-chart.md).
 
 ## Limits
 

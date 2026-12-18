@@ -1,5 +1,5 @@
 import { computed, reactive, ref, watch } from 'vue'
-import { meanNormal, type PartMesh } from '@/mesh'
+import { meanNormal, type PartMesh } from '@/model/mesh'
 import {
   identityRotation,
   multiply,
@@ -8,15 +8,15 @@ import {
   turnRotation,
   usageToPart,
   type Rotation,
-} from '@/orientation'
-import { UNITS } from '@/viewer/symbols'
+} from '@/model/orientation'
+import { UNITS } from '@/viewer/overlay/symbols'
 import {
   FILAMENTS,
   infillStrength,
   valuesOf,
   type MaterialKey,
   type MaterialValues,
-} from './material'
+} from './logic/material'
 import type { usePart } from './use-part'
 
 /** The print rotation that puts `face` on the plate, or null if the face is not flat. */

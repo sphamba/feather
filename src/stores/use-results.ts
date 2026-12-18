@@ -1,11 +1,11 @@
 import { computed, markRaw, reactive, ref, watch, type Ref } from 'vue'
-import type { BucklingData, GeneratedMesh, ModalData } from '@/core'
-import { askConfirm } from '@/dialog'
-import { usageBounds } from '@/orientation'
-import type { ResultField } from '@/viewer/result'
-import { UNITS } from '@/viewer/symbols'
-import { fmt } from './format'
-import { resultAt, resultStep } from './history'
+import type { BucklingData, GeneratedMesh, ModalData } from '@/engine/core'
+import { askConfirm } from '@/ui/dialog'
+import { usageBounds } from '@/model/orientation'
+import type { ResultField } from '@/viewer/render/result'
+import { UNITS } from '@/viewer/overlay/symbols'
+import { fmt } from '@/ui/format'
+import { resultAt, resultStep } from './logic/history'
 import {
   failureMode,
   findWeakPoints,
@@ -13,7 +13,7 @@ import {
   updateSafety,
   type Result,
   type StressResult,
-} from './safety'
+} from './logic/safety'
 import type { usePart } from './use-part'
 import type { usePrint } from './use-print'
 

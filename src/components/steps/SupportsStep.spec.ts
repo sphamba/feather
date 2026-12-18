@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App, type Component } from 'vue'
 import { useProjectStore, type SupportTarget } from '@/stores/project'
-import ViewPort from '../ViewPort.vue'
+import ViewPort from '@/components/view/ViewPort.vue'
 import SupportsStep from './SupportsStep.vue'
 
 type SelectCallback = (

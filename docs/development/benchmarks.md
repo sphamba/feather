@@ -233,7 +233,7 @@ node scripts/bench.ts browser --cases E --sizes 20k,100k --threads 8 --solver mi
 
 ### GPU break-even
 
-The minimum DOF counts of the app rule (`GPU_MIN_DOFS` in `src/gpu.ts`, refer to [GPU](../architecture/gpu.md#app)) come from the bench cases in headless Chrome 159 on an i7-10700K with an NVIDIA GeForce RTX 5070 Ti (driver 620.73.04). "Measured" is the smallest measured size at which the GPU variant is faster than `cpu`/`cpu`. "Estimate" is the crossover from a linear interpolation of the speed-up in log(DOF).
+The minimum DOF counts of the app rule (`GPU_MIN_DOFS` in `src/engine/gpu.ts`, refer to [GPU](../architecture/gpu.md#app)) come from the bench cases in headless Chrome 159 on an i7-10700K with an NVIDIA GeForce RTX 5070 Ti (driver 620.73.04). "Measured" is the smallest measured size at which the GPU variant is faster than `cpu`/`cpu`. "Estimate" is the crossover from a linear interpolation of the speed-up in log(DOF).
 
 | Case type                                 | GPU variant (tangent/solver) | 8 threads: measured | 8 threads: estimate | 1 thread: measured    | 1 thread: estimate |
 | ----------------------------------------- | ---------------------------- | ------------------- | ------------------- | --------------------- | ------------------ |

@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { coreCount, setCores } from '@/core'
-import { detectCores } from '@/cores'
-import { gpuText } from '@/gpu'
-import { vFold } from '@/storage'
-import { vSliderValue } from '@/slider-value'
-import { vSizeCircle } from '@/viewer/size-circle'
+import { coreCount, setCores } from '@/engine/core'
+import { detectCores } from '@/engine/cores'
+import { gpuText } from '@/engine/gpu'
+import { vFold } from '@/study/storage'
+import { vSliderValue } from '@/ui/slider-value'
+import { vSizeCircle } from '@/viewer/overlay/size-circle'
 import { fmt, fmt1, plural, UNITS, useProjectStore } from '@/stores/project'
-import InfoTip from '../InfoTip.vue'
-import SubStep from '../SubStep.vue'
-import SegmentedControl from '../SegmentedControl.vue'
+import InfoTip from '@/components/controls/InfoTip.vue'
+import SubStep from '@/components/app/SubStep.vue'
+import SegmentedControl from '@/components/controls/SegmentedControl.vue'
 
 const p = useProjectStore()
 const axes = [

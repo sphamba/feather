@@ -2,7 +2,7 @@
 
 Component: `src/components/steps/SolveStep.vue`. The step makes the volume mesh, sets the solve options and runs the simulation. Refer to [mesher](../../architecture/mesher.md) and [solver](../../architecture/solver.md).
 
-The substeps are Mesh, Physics, Extra checks and Compute. The controls are in substeps on a vertical rail (`SubStep.vue`). Refer to [0043](../../design/0043-substeps.md). Mesh is open on the first visit. Its summary line shows the node count and the pass count. The other substeps are closed on the first visit. The browser keeps the open state of each substep for the next visits (`vFold` in `src/storage.ts`, the `localStorage` key `feather-fold-<name>` for each fold). The summary line shows the current settings:
+The substeps are Mesh, Physics, Extra checks and Compute. The controls are in substeps on a vertical rail (`SubStep.vue`). Refer to [0043](../../design/0043-substeps.md). Mesh is open on the first visit. Its summary line shows the node count and the pass count. The other substeps are closed on the first visit. The browser keeps the open state of each substep for the next visits (`vFold` in `src/study/storage.ts`, the `localStorage` key `feather-fold-<name>` for each fold). The summary line shows the current settings:
 
 | Substep      | Controls                                                       | Summary line                                                                                                                                                         |
 | ------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { vSliderValue } from '@/slider-value'
-import { vSizeCircle } from '@/viewer/size-circle'
-import { download, downloadStudy } from '@/files'
-import { vFold } from '@/storage'
+import { vSliderValue } from '@/ui/slider-value'
+import { vSizeCircle } from '@/viewer/overlay/size-circle'
+import { download, downloadStudy } from '@/study/files'
+import { vFold } from '@/study/storage'
 import {
   faceName,
   fmt,
@@ -19,13 +19,13 @@ import {
   type PrintOption,
   type SymmetryAxis,
 } from '@/stores/project'
-import { historyCurves, lerp, resultStep, stepAt, stepCount } from '@/stores/history'
-import { resultVtu } from '@/vtu'
-import ConvergenceChart from '../ConvergenceChart.vue'
-import InfoTip from '../InfoTip.vue'
-import LineChart, { chartTicks } from '../LineChart.vue'
-import SegmentedControl from '../SegmentedControl.vue'
-import SubStep from '../SubStep.vue'
+import { historyCurves, lerp, resultStep, stepAt, stepCount } from '@/stores/logic/history'
+import { resultVtu } from '@/study/vtu'
+import ConvergenceChart from '@/components/charts/ConvergenceChart.vue'
+import InfoTip from '@/components/controls/InfoTip.vue'
+import LineChart, { chartTicks } from '@/components/charts/LineChart.vue'
+import SegmentedControl from '@/components/controls/SegmentedControl.vue'
+import SubStep from '@/components/app/SubStep.vue'
 
 const p = useProjectStore()
 const base = import.meta.env.BASE_URL

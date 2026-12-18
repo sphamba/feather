@@ -2,7 +2,10 @@
 import { defineAsyncComponent } from 'vue'
 
 const importChunks = () =>
-  Promise.all([import('./components/ViewPort.vue'), import('./components/StepSection.vue')])
+  Promise.all([
+    import('./components/view/ViewPort.vue'),
+    import('./components/app/StepSection.vue'),
+  ])
 // A second import() of a loaded chunk can resolve after a paint. A resolved promise does not.
 let chunks: ReturnType<typeof importChunks> | undefined
 const loadChunks = () =>
@@ -16,13 +19,13 @@ const StepSection = defineAsyncComponent(async () => (await loadChunks())[1])
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { setOpenStudyId } from '@/storage'
+import { setOpenStudyId } from '@/study/storage'
 import { fmt, useProjectStore } from '@/stores/project'
-import AppDialog from './components/AppDialog.vue'
-import SaveStatus from './components/SaveStatus.vue'
-import StartPage from './components/StartPage.vue'
-import StepTimeline from './components/StepTimeline.vue'
-import TipLayer from './components/TipLayer.vue'
+import AppDialog from './components/controls/AppDialog.vue'
+import SaveStatus from './components/app/SaveStatus.vue'
+import StartPage from './components/start/StartPage.vue'
+import StepTimeline from './components/app/StepTimeline.vue'
+import TipLayer from './components/controls/TipLayer.vue'
 
 const p = useProjectStore()
 const base = import.meta.env.BASE_URL

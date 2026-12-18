@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { initSync, load_stl } from '@wasm'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, expect, it, vi } from 'vitest'
-import { toMesh } from '@/mesh'
+import { toMesh } from '@/model/mesh'
 import { useProjectStore } from './project'
 
 type Listener = (event: { data: unknown }) => void

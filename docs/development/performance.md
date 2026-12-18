@@ -302,7 +302,7 @@ Browser, total time (mesh and solve), median of the runs. "Before" is the code a
 
 ## Rule of the app
 
-`src/gpu.ts` selects the variants from the number of DOF, the physics and the thread count. The core uses the `mixed` solver for linear solves, small deformation, contact pairs (couplings) and pressure or moment loads with large deformation. The rule selects the same solver, and the minimum DOF count depends on this solver:
+`src/engine/gpu.ts` selects the variants from the number of DOF, the physics and the thread count. The core uses the `mixed` solver for linear solves, small deformation, contact pairs (couplings) and pressure or moment loads with large deformation. The rule selects the same solver, and the minimum DOF count depends on this solver:
 
 | Solver of the case | Tangent                           | Minimum DOF, 2 or more threads | Minimum DOF, 1 thread |
 | ------------------ | --------------------------------- | ------------------------------ | --------------------- |

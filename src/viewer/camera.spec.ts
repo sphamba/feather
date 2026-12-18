@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import type { PartMesh } from '@/mesh'
-import { axisRotation, identityRotation } from '@/orientation'
+import type { PartMesh } from '@/model/mesh'
+import { axisRotation, identityRotation } from '@/model/orientation'
 import { Camera, tweenView } from './camera'
 
 afterEach(() => vi.unstubAllGlobals())

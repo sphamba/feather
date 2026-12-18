@@ -1,7 +1,7 @@
-import type { PartMesh } from '@/mesh'
-import { identityRotation, usageToPart, type Rotation, type Vector3 } from '@/orientation'
+import type { PartMesh } from '@/model/mesh'
+import { identityRotation, usageToPart, type Rotation, type Vector3 } from '@/model/orientation'
 import { Camera, type View } from './camera'
-import type { ViewerOverlay } from './overlay'
+import type { ViewerOverlay } from './overlay/overlay'
 
 const GL = WebGL2RenderingContext
 export const stacked = window.matchMedia('(max-width: 960px)')

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import SegmentedControl from '@/components/SegmentedControl.vue'
+import SegmentedControl from '@/components/controls/SegmentedControl.vue'
 import json from '../results.json'
 import CaseCard from './CaseCard.vue'
 import { label } from './cases'

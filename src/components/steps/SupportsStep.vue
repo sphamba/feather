@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted } from 'vue'
-import KindIcon from '@/components/KindIcon.vue'
-import SubStep from '@/components/SubStep.vue'
+import KindIcon from '@/components/controls/KindIcon.vue'
+import SubStep from '@/components/app/SubStep.vue'
 import {
   LOAD_KINDS,
   SUPPORT_KINDS,

@@ -5,7 +5,7 @@ import LineChart, {
   logTicks,
   type ChartMarker,
   type ChartPoint,
-} from '@/components/LineChart.vue'
+} from '@/components/charts/LineChart.vue'
 import { fmt, group } from '@/stores/project'
 
 export interface ReportSeries {

@@ -1,8 +1,8 @@
 import { computed, markRaw, ref, shallowRef } from 'vue'
-import type { createCore, PartMesh } from '@/core'
-import { surfaceVolume } from '@/mesh'
-import { identityRotation, turnRotation, usageBounds, type Rotation } from '@/orientation'
-import { UNITS } from '@/viewer/symbols'
+import type { createCore, PartMesh } from '@/engine/core'
+import { surfaceVolume } from '@/model/mesh'
+import { identityRotation, turnRotation, usageBounds, type Rotation } from '@/model/orientation'
+import { UNITS } from '@/viewer/overlay/symbols'
 import type { useSupports } from './use-supports'
 
 export type Unit = keyof typeof UNITS

@@ -1,10 +1,10 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { createCore } from '@/core'
-import { faceAreas } from '@/mesh'
-import { partToUsage } from '@/orientation'
-import { UNITS } from '@/viewer/symbols'
-import { fmt, plural } from './format'
+import { createCore } from '@/engine/core'
+import { faceAreas } from '@/model/mesh'
+import { partToUsage } from '@/model/orientation'
+import { UNITS } from '@/viewer/overlay/symbols'
+import { fmt, plural } from '@/ui/format'
 import { useMesh } from './use-mesh'
 import { useOptimize } from './use-optimize'
 import { useGeometry, usePart } from './use-part'
@@ -14,13 +14,19 @@ import { useSolve } from './use-solve'
 import { useStudies } from './use-studies'
 import { useSupports } from './use-supports'
 
-export { usageToPart } from '@/orientation'
-export { LAYER_HEIGHT, loadArrows, loadResultant, supportGlyphs, UNITS } from '@/viewer/symbols'
-export * from './advice'
-export * from './format'
-export * from './material'
-export * from './safety'
-export * from './supports'
+export { usageToPart } from '@/model/orientation'
+export {
+  LAYER_HEIGHT,
+  loadArrows,
+  loadResultant,
+  supportGlyphs,
+  UNITS,
+} from '@/viewer/overlay/symbols'
+export * from './logic/advice'
+export * from '@/ui/format'
+export * from './logic/material'
+export * from './logic/safety'
+export * from './logic/supports'
 export type { Feature, SymmetryAxis } from './use-optimize'
 export type { Optimization, Unit } from './use-part'
 export type { SliceAxis, SliceColor, StudyEntry } from './use-results'

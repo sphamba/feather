@@ -1,10 +1,10 @@
 import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
-import type { BucklingData, ModalData } from '@/core'
-import type { PartMesh } from '@/mesh'
+import type { BucklingData, ModalData } from '@/engine/core'
+import type { PartMesh } from '@/model/mesh'
 import { useProjectStore, type Load, type PrintOption, type Result } from '@/stores/project'
-import { closeFold } from '@/storage'
+import { closeFold } from '@/study/storage'
 import ResultsStep from './ResultsStep.vue'
 
 const viewerMocks = vi.hoisted(() => ({
@@ -170,7 +170,7 @@ async function renderModal() {
   }
   p.modal = modal
   p.step = 4
-  const viewApp = createApp((await import('../ViewPort.vue')).default)
+  const viewApp = createApp((await import('@/components/view/ViewPort.vue')).default)
   apps.push(viewApp)
   viewApp.use(getActivePinia()!)
   viewApp.mount(document.createElement('div'))
@@ -241,7 +241,7 @@ it('returns to normal results without deleting buckling data', async () => {
   const p = useProjectStore()
   const buckling = p.buckling
   p.step = 4
-  const viewApp = createApp((await import('../ViewPort.vue')).default)
+  const viewApp = createApp((await import('@/components/view/ViewPort.vue')).default)
   apps.push(viewApp)
   viewApp.use(getActivePinia()!)
   viewApp.mount(document.createElement('div'))

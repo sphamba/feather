@@ -1,11 +1,11 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
-import { openStudyId } from '@/storage'
+import { openStudyId } from '@/study/storage'
 import { useProjectStore } from '@/stores/project'
 import AppRoot from './App.vue'
 
-vi.mock('./components/ViewPort.vue', () => ({
+vi.mock('./components/view/ViewPort.vue', () => ({
   __esModule: true,
   default: { template: '<section aria-label="3D1 view" />' },
 }))

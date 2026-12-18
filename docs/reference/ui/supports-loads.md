@@ -1,6 +1,6 @@
 # Supports and loads step
 
-Component: `src/components/steps/SupportsStep.vue`, with `src/components/PickDialog.vue` for each item. The step sets where the part is held and what pushes on it.
+Component: `src/components/steps/SupportsStep.vue`, with `src/components/controls/PickDialog.vue` for each item. The step sets where the part is held and what pushes on it.
 
 ## Pick dialog
 

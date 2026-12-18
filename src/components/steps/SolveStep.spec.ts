@@ -1,15 +1,15 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
-import type { GeneratedMesh } from '@/mesh'
+import type { GeneratedMesh } from '@/model/mesh'
 import { useProjectStore } from '@/stores/project'
 import SolveStep from './SolveStep.vue'
 
 const askConfirm = vi.hoisted(() => vi.fn<(options: unknown) => Promise<boolean>>())
-vi.mock('@/dialog', () => ({ askConfirm }))
+vi.mock('@/ui/dialog', () => ({ askConfirm }))
 const initGpu = vi.hoisted(() => vi.fn<() => Promise<string>>())
-vi.mock('@/core', async (original) => {
-  const core = await original<typeof import('@/core')>()
+vi.mock('@/engine/core', async (original) => {
+  const core = await original<typeof import('@/engine/core')>()
   return { ...core, createCore: () => ({ ...core.createCore(), initGpu }) }
 })
 
