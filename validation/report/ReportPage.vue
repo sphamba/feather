@@ -88,7 +88,7 @@ const cases = computed(() => results.cases.filter((item) => tabOf(item.physics) 
         The error of the finest level and the last observed rate (<MathText text="$p$" />) for each
         family. A number refers to a note below the table.
       </p>
-      <div class="table">
+      <div class="table wide">
         <table>
           <thead>
             <tr>
@@ -127,6 +127,13 @@ const cases = computed(() => results.cases.filter((item) => tabOf(item.physics) 
 <style>
 .spec .seg {
   margin-top: 16px;
+}
+.spec .wide {
+  width: max-content;
+  min-width: 100%;
+  max-width: calc(100vw - 48px);
+  margin-left: 50%;
+  transform: translateX(-50%);
 }
 .spec td {
   font-variant-numeric: tabular-nums;
