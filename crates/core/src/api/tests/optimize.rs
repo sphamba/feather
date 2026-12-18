@@ -1186,3 +1186,50 @@ fn a_second_run_puts_material_back_inside_the_original_part() {
     assert_eq!(part.geometry.mesh.vertices, original.mesh.vertices);
     assert_eq!(part.geometry.mesh.triangles, original.mesh.triangles);
 }
+
+/// A bar in tension thins until it breaks. The run stops before it solves the broken design.
+#[test]
+fn a_bar_in_tension_stops_before_it_breaks() {
+    let force = [10.0, 0.0, 0.0];
+    let (mut part, fixed, loaded) = cantilever(force);
+    crate::util::par::take_counts();
+    let clock = crate::util::par::now();
+    let (mut compliances, mut most) = (Vec::new(), 0);
+    let fraction = part
+        .optimize_start_with(
+            0.3,
+            2.0,
+            None,
+            [vec![], vec![], vec![]],
+            mesh::Constraints::default(),
+            None,
+            None,
+            &mut |_, _, c| {
+                let pcg = crate::util::par::take_counts()
+                    .into_iter()
+                    .find(|(name, _)| *name == "pcg iterations")
+                    .map_or(0, |(_, n)| n);
+                (most, _) = (most.max(pcg), compliances.push(c));
+                false
+            },
+            None,
+            true,
+        )
+        .unwrap();
+    let time = crate::util::par::now() - clock;
+    let [.., before, last] = compliances[..] else {
+        panic!("{compliances:?}")
+    };
+    eprintln!(
+        "{} iterations, {time:?}, at most {most} pcg iterations, volume {fraction:.3}, compliance {before:.4e} then {last:.4e}",
+        compliances.len()
+    );
+    assert!(most < 200, "{most} pcg iterations");
+    assert!(fraction > 0.35 && last < 3.0 * before);
+    assert_eq!(topology(&part.geometry).0, 1);
+    part.mesh(None, None, None, None, None, None, None).unwrap();
+    solve(&mut part, vec![fixed], loaded, force, 1.0);
+    let result = compliance(&part);
+    eprintln!("compliance of the result {result:.4e}");
+    assert!(result.is_finite() && result < 3.0 * last);
+}

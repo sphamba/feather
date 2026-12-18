@@ -928,6 +928,7 @@ pub async fn solve_mixed(
                                 1e-4
                             },
                         ),
+                        supports.linear_iterations,
                         &mut preconditioner,
                         &mut |iteration, residual, p| {
                             let p = if contact {

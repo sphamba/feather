@@ -10,6 +10,7 @@ use crate::geometry::bvh::Bvh;
 use crate::geometry::level_set::{
     TetSplit, clean, cuts, extract, labelled_geometry, smooth, split_cells, tet_volume,
 };
+use crate::geometry::simplify::{merge, root};
 use crate::geometry::{Edge, Geometry, Vertex, dot, sub};
 use crate::io::stl::Mesh;
 use crate::mesh::surface::imprint::BOUNDARY_SPACING;
@@ -30,6 +31,8 @@ const SMOOTHING_STEPS: usize = 50;
 const BISECTION_STEPS: usize = 30;
 /// Relative residual of the phase 1 solves.
 const SOLVE_TOLERANCE: f64 = 1e-3;
+/// The iteration limit of each phase 1 solve.
+const SOLVE_ITERATIONS: usize = 2000;
 /// Barycentric centres of the 8 equal parts of a tetrahedron: the 4 corner tetrahedra, then the 4
 /// tetrahedra of the inner octahedron around its diagonal from the midpoint of edge 02 to the
 /// midpoint of edge 13.
@@ -182,6 +185,42 @@ fn barycentric(corners: [Point; 4], p: Point) -> [f64; 4] {
     })
 }
 
+/// Whether a node with a load is only in groups of solid cells with no supported node. The cells
+/// of a group share faces (`pairs`): a joint through a node or an edge is a hinge, which only the
+/// void material holds.
+fn lost_load_path(
+    tets: &[[u32; 10]],
+    pairs: &[[u32; 2]],
+    solid: &[bool],
+    loaded: &[bool],
+    supported: &[bool],
+) -> bool {
+    let mut parent: Vec<u32> = (0..tets.len() as u32).collect();
+    for &[a, b] in pairs {
+        if solid[a as usize] && solid[b as usize] {
+            merge(&mut parent, a, b);
+        }
+    }
+    let cells = || (0..tets.len()).filter(|&cell| solid[cell]);
+    let mut held = vec![false; tets.len()];
+    for cell in cells() {
+        if tets[cell].iter().any(|&node| supported[node as usize]) {
+            held[root(&mut parent, cell as u32) as usize] = true;
+        }
+    }
+    let mut carried = vec![None; loaded.len()];
+    for cell in cells() {
+        let held = held[root(&mut parent, cell as u32) as usize];
+        for &node in &tets[cell] {
+            *carried[node as usize].get_or_insert(false) |= held;
+        }
+    }
+    loaded
+        .iter()
+        .zip(&carried)
+        .any(|(&loaded, &carried)| loaded && carried == Some(false))
+}
+
 /// The design state of an optimization.
 pub struct Design {
     mesh: CellMesh,
@@ -194,6 +233,12 @@ pub struct Design {
     centres: Vec<Point>,
     corners: Vec<u32>,
     is_corner: Vec<bool>,
+    /// The pairs of cells with a shared face.
+    pairs: Vec<[u32; 2]>,
+    /// The nodes with a load more than `1e-9` times the largest, without the weight.
+    loaded: Vec<bool>,
+    /// The nodes of a support or a contact.
+    supported: Vec<bool>,
     /// The boundary triangles of the design mesh.
     boundary: Mesh,
     boundary_depth: Vec<f64>,
@@ -330,37 +375,41 @@ impl Design {
         );
         let identity = crate::solver::pcg::IDENTITY_BLOCK;
         let [frozen_faces, frozen_edges, frozen_vertices] = settings.frozen;
+        let contact_faces: HashSet<u32> = supports
+            .contacts
+            .iter()
+            .flat_map(|contact| contact.faces.iter().chain(&contact.b_faces))
+            .copied()
+            .collect();
+        let contact_locks: HashSet<Lock> = supports
+            .contacts
+            .iter()
+            .flat_map(|contact| {
+                (contact.edges.iter().map(|&edge| Lock::Edge(edge)))
+                    .chain(contact.vertices.iter().map(|&vertex| Lock::Corner(vertex)))
+            })
+            .collect();
         let frozen_faces: HashSet<u32> = supports
             .rests_on_faces
             .iter()
             .chain(&supports.lift_faces)
-            .chain(
-                supports
-                    .contacts
-                    .iter()
-                    .flat_map(|contact| contact.faces.iter().chain(&contact.b_faces)),
-            )
+            .chain(&contact_faces)
             .chain(&frozen_faces)
             .copied()
             .collect();
-        let frozen_locks: HashSet<Lock> = supports
-            .contacts
-            .iter()
-            .flat_map(|contact| &contact.edges)
-            .chain(&frozen_edges)
-            .map(|&edge| Lock::Edge(edge))
-            .chain(
-                supports
-                    .contacts
-                    .iter()
-                    .flat_map(|contact| &contact.vertices)
-                    .chain(&frozen_vertices)
-                    .map(|&vertex| Lock::Corner(vertex)),
-            )
+        let frozen_locks: HashSet<Lock> = (frozen_edges.iter().map(|&edge| Lock::Edge(edge)))
+            .chain(frozen_vertices.iter().map(|&vertex| Lock::Corner(vertex)))
+            .chain(contact_locks.iter().copied())
+            .collect();
+        let mut supported: Vec<bool> = (0..mesh.nodes.len())
+            .map(|node| {
+                projectors.get(node).is_some_and(|p| *p != identity)
+                    || contact_locks.contains(&mesh.locks[node])
+            })
             .collect();
         for node in 0..mesh.nodes.len() {
             if forces[3 * node..3 * node + 3].iter().any(|&f| f != 0.0)
-                || projectors.get(node).is_some_and(|p| *p != identity)
+                || supported[node]
                 || frozen_locks.contains(&mesh.locks[node])
             {
                 seeds.push(mesh.nodes[node]);
@@ -369,6 +418,11 @@ impl Design {
         for (face, &id) in faces.iter().zip(&mesh.face_ids) {
             if frozen_faces.contains(&id) {
                 seeds.extend(face.iter().map(|&node| mesh.nodes[node as usize]));
+            }
+            if contact_faces.contains(&id) {
+                for &node in face {
+                    supported[node as usize] = true;
+                }
             }
         }
         for point in supports.rest_points.iter().chain(&supports.lift_points) {
@@ -450,6 +504,21 @@ impl Design {
                 .fold(f64::NEG_INFINITY, f64::max);
         }
         let frozen = kept.iter().map(|&value| value > 0.0).collect();
+        let norms: Vec<f64> = (forces.chunks(3))
+            .map(|f| f.iter().map(|value| value * value).sum::<f64>().sqrt())
+            .collect();
+        let largest = norms.iter().copied().fold(0.0, f64::max);
+        let mut first = HashMap::new();
+        let mut pairs = Vec::new();
+        for (cell, tet) in split.tets.iter().enumerate() {
+            for opposite in 0..4 {
+                let mut face: [u32; 3] = std::array::from_fn(|k| tet[(opposite + 1 + k) % 4]);
+                face.sort_unstable();
+                if let Some(other) = first.insert(face, cell as u32) {
+                    pairs.push([other, cell as u32]);
+                }
+            }
+        }
         Self {
             psi: vec![1.0; mesh.nodes.len()],
             scaled,
@@ -459,6 +528,9 @@ impl Design {
             centres,
             corners,
             is_corner,
+            pairs,
+            loaded: norms.iter().map(|&norm| norm > 1e-9 * largest).collect(),
+            supported,
             boundary,
             boundary_depth,
             neighbours,
@@ -469,6 +541,7 @@ impl Design {
             load,
             supports: Supports {
                 linear_tolerance: Some(SOLVE_TOLERANCE),
+                linear_iterations: Some(SOLVE_ITERATIONS),
                 ..supports
             },
             d,
@@ -583,6 +656,20 @@ impl Design {
             volumes,
             field,
         }
+    }
+
+    /// Whether a loaded node of a solid cell has no path through the solid cells to a support.
+    fn lost_load_path(&self, solid: &Solid) -> bool {
+        let solid: Vec<bool> = (solid.volumes.iter().zip(&self.volumes))
+            .map(|(solid, volume)| *solid > 1e-9 * volume)
+            .collect();
+        lost_load_path(
+            &self.mesh.tets,
+            &self.pairs,
+            &solid,
+            &self.loaded,
+            &self.supported,
+        )
     }
 
     /// Solves `K(ψ) u = f` and returns `u` and the energy of each cell with the solid material.
@@ -789,12 +876,15 @@ impl Design {
     /// Runs the optimization on the design mesh. `progress` gets the iteration, the volume
     /// fraction and the compliance, and returns true to stop. At each iteration before
     /// `progress`, `preview` gets the raw surface of the current design: 9 coordinates in part units
-    /// per triangle. Returns the volume fraction. If the compliance jumps, the design of the
-    /// iteration before is the result. In a run from a shape (`start`), the shape is not for the
-    /// loads: it can lose a load path while it changes, and get a new one. Thus this rule applies
-    /// only after a design of an update reaches the volume target, and a result with a compliance
-    /// more than `JUMP` times that of the shape gives an error. If the volume stays above the target for `STALL`
-    /// iterations, the design with the smallest compliance of these iterations is the result.
+    /// per triangle. Returns the volume fraction. If the compliance jumps, or if a design loses a
+    /// load path that the design before has, the design of the iteration before is the result, and
+    /// the design with no load path is not solved. In a run from a shape (`start`), the shape is
+    /// not for the loads: it can lose a load path while it changes, and get a new one. Thus these
+    /// rules apply only after a design of an update reaches the volume target, and a result with a
+    /// compliance more than `JUMP` times that of the shape gives an error. If a solve fails after
+    /// the first iteration, the design of the iteration before is the result. If the volume stays
+    /// above the target for `STALL` iterations, the design with the smallest compliance of these
+    /// iterations is the result.
     pub fn run(
         &mut self,
         progress: &mut dyn FnMut(usize, f64, f64) -> bool,
@@ -819,8 +909,21 @@ impl Design {
         let mut recent: VecDeque<(Vec<f64>, f64, f64)> = VecDeque::new();
         let limit = self.target + 0.005;
         let reached = |fraction: f64| fraction <= limit;
+        // The design of the iteration before has a load path from each load to a support.
+        let mut connected = false;
         for iteration in 1..=MAX_ITERATIONS {
-            let (u, energies) = self.solve(&solid, last.as_deref())?;
+            let lost = self.lost_load_path(&solid);
+            let solved = if jump_rule && connected && lost {
+                Err(String::new())
+            } else {
+                self.solve(&solid, last.as_deref())
+            };
+            connected = !lost;
+            let (u, energies) = match (solved, recent.back()) {
+                (Ok(solved), _) => solved,
+                (Err(_), Some(previous)) => return self.result(previous.clone(), &start),
+                (Err(error), None) => return Err(error),
+            };
             let compliance: f64 = self.load.iter().zip(&u).map(|(f, u)| f * u).sum();
             last = Some(u);
             let fraction = solid.total / self.volume;
@@ -1181,4 +1284,35 @@ pub fn keep_ids(old: &Geometry, new: Geometry, kept: [&[u32]; 2]) -> Result<Geom
         vertices,
         smoothed_edges,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lost_load_path;
+
+    #[test]
+    fn a_loaded_group_with_no_support_is_a_lost_load_path() {
+        // Cells 0 and 1 share a face. Cells 2 and 3 share only a node with the cell before.
+        let tets = [
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            [1, 2, 3, 10, 5, 11, 7, 12, 13, 14],
+            [12, 20, 21, 22, 23, 24, 25, 26, 27, 28],
+            [28, 30, 31, 32, 33, 34, 35, 36, 37, 38],
+        ];
+        let pairs = [[0, 1]];
+        let mut supported = vec![false; 40];
+        supported[0] = true;
+        let lost = |solid: [bool; 4], load: usize| {
+            let mut loaded = vec![false; 40];
+            loaded[load] = true;
+            lost_load_path(&tets, &pairs, &solid, &loaded, &supported)
+        };
+        let solid = [true; 4];
+        assert!(!lost(solid, 14));
+        assert!(!lost(solid, 12));
+        assert!(lost(solid, 25));
+        assert!(lost(solid, 33));
+        assert!(!lost([true, true, true, false], 33));
+        assert!(lost([false, true, true, true], 14));
+    }
 }

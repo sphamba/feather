@@ -76,6 +76,8 @@ pub struct Supports {
     pub item_supports: Vec<(Vec<u32>, Vec<u32>)>,
     /// Relative residual of the linear static solve. None gives the default of `contact::solve_mixed`.
     pub linear_tolerance: Option<f64>,
+    /// The iteration limit of each linear static solve. None gives the limit of the PCG solve.
+    pub linear_iterations: Option<usize>,
     /// Relative residual of the load at each Newton step. None gives the default of the nonlinear
     /// solve.
     pub newton_tolerance: Option<f64>,

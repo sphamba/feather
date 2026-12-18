@@ -903,12 +903,14 @@ pub fn solve_from_with_tolerance(
         couplings,
         initial,
         tolerance,
+        None,
         preconditioner,
         progress,
     ))
 }
 
-/// [`solve_from_with_tolerance`] with a preconditioner that waits for the GPU.
+/// [`solve_from_with_tolerance`] with a preconditioner that waits for the GPU and with the
+/// iteration limit `max_iterations` (None: `max(2 DOF, 1000)`).
 #[allow(clippy::too_many_arguments)]
 pub async fn solve_from_with_tolerance_async(
     matrix: &BsrMatrix,
@@ -917,6 +919,7 @@ pub async fn solve_from_with_tolerance_async(
     couplings: &Couplings,
     initial: &[f64],
     tolerance: f64,
+    max_iterations: Option<usize>,
     preconditioner: &mut dyn Preconditioner,
     progress: &mut dyn FnMut(usize, f64, f64),
 ) -> Result<Vec<f64>, String> {
@@ -969,7 +972,7 @@ pub async fn solve_from_with_tolerance_async(
     let mut direction = z.clone();
     let mut matrix_direction = vec![0.0; n_dof];
     let mut rz = dot(&residual, &z);
-    let max_iterations = (2 * n_dof).max(1000);
+    let max_iterations = max_iterations.unwrap_or((2 * n_dof).max(1000));
 
     for iteration in 1..=max_iterations {
         crate::util::par::count("pcg iterations", 1);
