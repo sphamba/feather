@@ -54,6 +54,9 @@ export function useOptimize(
   const symmetry = ref<SymmetryAxis>('none')
   /** The element size of the design mesh in mm, `null` for the default. */
   const detailSize = ref<number | null>(null)
+  const allowRegrow = ref(true)
+  /** The core can only use the original part as the design domain if the ids of the part are those of the original part. */
+  const canRegrow = computed(() => !!optimized.value && !geometryEdited.value)
   const optimizing = ref(false)
   /** The raw surface of the running optimization, 9 values per triangle in the part unit. */
   const optimizePreview = shallowRef<Float32Array | null>(null)
@@ -164,6 +167,7 @@ export function useOptimize(
           frozenVertices: featureIds(frozen.value, 'vertex'),
           plane: symmetryPlane.value ? Float64Array.from(symmetryPlane.value.plane) : undefined,
           detailSize: detailSize.value === null ? undefined : detailSize.value / UNITS[unit.value],
+          regrow: allowRegrow.value && canRegrow.value,
           ...constraints.value!,
         },
         (iteration, volume, preview) => {
@@ -188,10 +192,11 @@ export function useOptimize(
     if (!part.value) return
     rebasePoints(optimizedPart.mesh.vertexPositions.length / 3)
     part.value.mesh = markRaw(optimizedPart.mesh)
+    const original = optimized.value
     optimized.value = {
-      wallVolume: before.wallVolume,
-      coreVolume: before.coreVolume,
-      infill: infill.value / 100,
+      wallVolume: original?.wallVolume ?? before.wallVolume,
+      coreVolume: original?.coreVolume ?? before.coreVolume,
+      infill: original?.infill ?? infill.value / 100,
       target,
       reached: optimizedPart.fraction,
     }
@@ -200,7 +205,7 @@ export function useOptimize(
     await runSolve()
   }
 
-  /** The volumes in cm³ and the masses in g before and after the last run, and the infill that gives the original part the same mass. */
+  /** The volumes in cm³ and the masses in g of the original part and of the result, and the infill that gives the original part the same mass. */
   const optimizeResult = computed(() => {
     const value = optimized.value
     const after = result.value?.mesh
@@ -268,6 +273,8 @@ export function useOptimize(
     frozen,
     symmetry,
     detailSize,
+    allowRegrow,
+    canRegrow,
     defaultDetailSize,
     optimizing,
     optimizePreview,

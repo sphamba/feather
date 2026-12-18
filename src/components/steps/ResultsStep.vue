@@ -710,6 +710,14 @@ async function applyOption(option: PrintOption) {
               : 'Default: the mesh size of the Solve step, with a limit from the walls and the part volume. A smaller mesh size gives more detail only below this limit.'
         }}
       </p>
+      <label class="toggle">
+        <input v-model="p.allowRegrow" type="checkbox" :disabled="!p.canRegrow" />
+        Allow material to come back
+      </label>
+      <p class="help">
+        The optimization can add material again where an earlier optimization removed it, inside the
+        original part.{{ p.canRegrow ? '' : ' Only for an optimized part that is not simplified.' }}
+      </p>
       <button class="btn start" :disabled="!p.canOptimize" @click="p.optimize">
         Optimize shape
       </button>

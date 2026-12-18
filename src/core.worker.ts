@@ -204,6 +204,7 @@ async function handle(request: Request) {
         (positions: Float32Array) => (preview = positions),
         request.points,
         request.zones,
+        request.regrow,
       )
       return { fraction, mesh: toMesh(currentPart, false) }
     }

@@ -74,6 +74,8 @@ export interface OptimizeInput extends MeshConstraints {
   frozenVertices: Uint32Array
   plane?: Float64Array
   detailSize?: number
+  /** The design domain is the original part, so that material can come back. */
+  regrow: boolean
 }
 
 export interface BucklingData {

@@ -51,6 +51,8 @@ const RADIUS: f64 = 1.35;
 const SKIN: f64 = 0.5;
 /// The Jacobi steps that smooth the local size.
 const SIZE_SMOOTHING: usize = 10;
+/// The correction steps of the start field of a run from a given shape.
+const START_STEPS: usize = 10;
 
 /// A mesh of quadratic tetrahedra in part units: the nodes, the tetrahedra and the boundary faces.
 pub struct CellMesh {
@@ -756,11 +758,42 @@ impl Design {
         solid
     }
 
+    /// Starts from the shape with the signed distance `distance` (positive inside), in place of
+    /// the full design mesh. The physical field smooths the region `ψ > 0`, thus `ψ` is the field
+    /// whose physical field is about the shape: start from the distance and add the difference
+    /// between the distance and the physical field, `START_STEPS` times. Then `ψ` is this field
+    /// divided by `r`, from -1 to 1, minus `λ` so that the solid volume is `volume`. With `r`, `ψ`
+    /// is 1 or -1 except near the surface, as in a run, thus an update does not break a thin
+    /// member. The limit to 1 moves the surface to the inside, and `λ` moves it back. The frozen
+    /// nodes keep `ψ = 1`. The volume fractions are relative to `volume`.
+    pub fn start(&mut self, distance: impl Fn(Point) -> f64, volume: f64) {
+        let mut target = vec![0.0; self.mesh.nodes.len()];
+        for &node in &self.corners {
+            let (node, bound) = (node as usize, 3.0 * self.opening[node as usize]);
+            target[node] = distance(self.mesh.nodes[node]).clamp(-bound, bound);
+        }
+        let mut field = target.clone();
+        for _ in 0..START_STEPS {
+            let physical = self.physical(&field);
+            for node in self.free() {
+                field[node] += target[node] - physical[node];
+            }
+        }
+        for node in self.free().collect::<Vec<_>>() {
+            self.psi[node] = (field[node] / self.opening[node]).clamp(-1.0, 1.0);
+        }
+        self.volume = volume;
+        self.fit(volume, [-1.0, 1.0], |_, psi, lambda| psi - lambda);
+    }
+
     /// Runs the optimization on the design mesh. `progress` gets the iteration, the volume
     /// fraction and the compliance, and returns true to stop. At each iteration before
     /// `progress`, `preview` gets the raw surface of the current design: 9 coordinates in part units
     /// per triangle. Returns the volume fraction. If the compliance jumps, the design of the
-    /// iteration before is the result. If the volume stays above the target for `STALL`
+    /// iteration before is the result. In a run from a shape (`start`), the shape is not for the
+    /// loads: it can lose a load path while it changes, and get a new one. Thus this rule applies
+    /// only after a design of an update reaches the volume target, and a result with a compliance
+    /// more than `JUMP` times that of the shape gives an error. If the volume stays above the target for `STALL`
     /// iterations, the design with the smallest compliance of these iterations is the result.
     pub fn run(
         &mut self,
@@ -774,7 +807,12 @@ impl Design {
             );
         }
         let mut solid = self.solid(&self.psi);
-        self.volume = solid.total;
+        let mut jump_rule = self.volume == 0.0;
+        if jump_rule {
+            self.volume = solid.total;
+        }
+        // The shape of a run from a shape: `ψ`, the volume fraction and the compliance.
+        let mut start = None;
         let mut last: Option<Vec<f64>> = None;
         let mut history = Vec::new();
         // `ψ`, the volume fraction and the compliance of the last iterations.
@@ -800,23 +838,27 @@ impl Design {
             if progress(iteration, fraction, compliance) {
                 return Err("The optimization was stopped.".into());
             }
-            if let Some((psi, fraction, previous)) = recent.back()
+            if jump_rule
+                && let Some((psi, fraction, previous)) = recent.back()
                 && compliance > JUMP * previous
             {
                 self.psi = psi.clone();
                 return Ok(*fraction);
             }
+            if !jump_rule && iteration == 1 {
+                start = Some((self.psi.clone(), fraction, compliance));
+            }
+            jump_rule |= iteration > 1 && reached(fraction);
             recent.push_back((self.psi.clone(), fraction, compliance));
             if recent.len() > STALL + 1 {
                 recent.pop_front();
             }
             if recent.len() > STALL && !reached(fraction) && recent[0].1 - fraction < 1e-3 {
-                let (psi, fraction, _) = recent
+                let best = recent
                     .iter()
                     .min_by(|a, b| a.2.total_cmp(&b.2))
                     .expect("the history has iterations");
-                self.psi = psi.clone();
-                return Ok(*fraction);
+                return self.result(best.clone(), &start);
             }
             history.push(compliance);
             let settled = history.len() >= 10 && {
@@ -833,15 +875,13 @@ impl Design {
                     .iter()
                     .filter(|(_, fraction, _)| reached(*fraction))
                     .fold(f64::INFINITY, |least, entry| least.min(entry.2));
-                if let Some((psi, fraction, _)) = recent
+                let best = recent
                     .iter()
                     .rev()
                     .find(|(_, fraction, c)| reached(*fraction) && *c <= (1.0 + SETTLED) * least)
-                {
-                    self.psi = psi.clone();
-                    return Ok(*fraction);
-                }
-                return Ok(fraction);
+                    .cloned()
+                    .unwrap_or_else(|| (self.psi.clone(), fraction, compliance));
+                return self.result(best, &start);
             }
             let sensitivity: Vec<f64> = energies
                 .iter()
@@ -861,6 +901,27 @@ impl Design {
             solid = self.update(nodes, &solid, target)?;
         }
         unreachable!("the last iteration returns")
+    }
+
+    /// Sets `ψ` of the result and returns its volume fraction. If the compliance is more than
+    /// `JUMP` times that of the start shape, the design has lost a load path, and the part must
+    /// not change.
+    fn result(
+        &mut self,
+        (psi, fraction, compliance): (Vec<f64>, f64, f64),
+        start: &Option<(Vec<f64>, f64, f64)>,
+    ) -> Result<f64, String> {
+        if start
+            .as_ref()
+            .is_some_and(|start| compliance > JUMP * start.2)
+        {
+            return Err(
+                "The optimization found no better shape for the loads. The part did not change."
+                    .into(),
+            );
+        }
+        self.psi = psi;
+        Ok(fraction)
     }
 
     /// The surface of the current design as a geometry in part units. The faces of the original

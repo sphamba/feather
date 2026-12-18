@@ -218,6 +218,7 @@ fn optimize(
                 false
             },
             None,
+            true,
         )
         .unwrap();
     (fraction, compliances)
@@ -295,6 +296,7 @@ fn a_preview_comes_at_each_iteration_as_a_closed_surface() {
             false
         },
         Some(&mut |positions| previews.push((iteration.get() + 1, positions))),
+        true,
     )
     .unwrap();
     let iteration = iteration.get();
@@ -333,6 +335,7 @@ fn a_smaller_detail_size_gives_more_detail_and_reaches_the_target() {
                 Some(size),
                 &mut |_, _, _| false,
                 None,
+                true,
             )
             .unwrap();
         assert!((fraction - 0.5).abs() < 0.02, "volume fraction {fraction}");
@@ -352,6 +355,7 @@ fn a_smaller_detail_size_gives_more_detail_and_reaches_the_target() {
         Some(0.0),
         &mut |_, _, _| false,
         None,
+        true,
     );
     assert_eq!(zero.unwrap_err(), "The detail size must be more than 0.");
 }
@@ -408,6 +412,7 @@ fn a_symmetry_plane_gives_a_symmetric_shape() {
                 None,
                 &mut |_, _, _| false,
                 None,
+                true,
             );
             assert!(error.is_err());
         }
@@ -446,6 +451,7 @@ fn a_part_with_walls_and_the_default_mesh_size_reaches_its_target() {
             None,
             &mut |_, _, _| false,
             None,
+            true,
         )
         .unwrap();
     assert!((fraction - 0.7).abs() < 0.01, "volume fraction {fraction}");
@@ -551,9 +557,9 @@ fn assert_same_features(old: &Geometry, new: &Geometry, case: &FeatureCase) {
     }
 }
 
-/// The cantilever with the support and the load of `case`, optimized two times at 0.7 on a solid
-/// design mesh with the zones, then restored. After each run, the result meshes and solves with
-/// the same supports and loads, and the features of `case` keep their ids and positions.
+/// The cantilever with the support and the load of `case`, optimized three times at 0.7 on a solid
+/// design mesh with the zones, then restored. The third run has `regrow`. After each run, the result meshes and solves with the same supports and loads, and the
+/// features of `case` keep the ids and the positions of the original part.
 fn keeps_the_features(case: FeatureCase) {
     let mut part = block([40.0, 10.0, 10.0]);
     part.mesh_size = 2.0;
@@ -561,7 +567,7 @@ fn keeps_the_features(case: FeatureCase) {
     mesh_and_solve_case(&mut part, fixed, &case);
     let start = compliance(&part);
     let original = part.geometry.clone();
-    for run in 1..=2 {
+    for run in 1..=3 {
         let constraints = part
             .mesh_params(Some(case.points.clone()), Some(case.zones.clone()))
             .unwrap()
@@ -578,6 +584,7 @@ fn keeps_the_features(case: FeatureCase) {
                 Some(2.0),
                 &mut |_, _, _| false,
                 None,
+                run == 3,
             )
             .unwrap();
         let time = crate::par::now() - clock;
@@ -798,6 +805,7 @@ fn run_study(
                 false
             },
             None,
+            true,
         )
         .unwrap();
     eprintln!(
@@ -1058,6 +1066,7 @@ fn a_block_with_the_loads_of_the_simple_bracket_gets_a_shape() {
                     false
                 },
                 None,
+                true,
             )
             .unwrap();
         let time = crate::par::now() - clock;
@@ -1078,4 +1087,95 @@ fn a_block_with_the_loads_of_the_simple_bracket_gets_a_shape() {
         "simple bracket: volume {:.3} of the block, compliance {bracket_compliance:.4e}",
         bracket_volume / block_volume
     );
+}
+
+/// The volume of the solve mesh of `part` outside `shape`, from the tet centres.
+fn volume_outside(part: &Part, shape: &Geometry) -> f64 {
+    let fe = part.fe.as_ref().unwrap();
+    let bvh = Bvh::new(&shape.mesh);
+    fe.tets
+        .iter()
+        .map(|tet| {
+            let corners: [mesh::Point; 4] = std::array::from_fn(|k| fe.nodes[tet[k] as usize]);
+            let centre =
+                std::array::from_fn(|axis| corners.iter().map(|p| p[axis]).sum::<f64>() / 4.0);
+            if bvh.winding_number(&shape.mesh, centre) < 0.5 {
+                mesh::volume(corners).abs() / 6.0
+            } else {
+                0.0
+            }
+        })
+        .sum()
+}
+
+#[test]
+fn a_second_run_puts_material_back_inside_the_original_part() {
+    let (mut part, fixed, loaded) = cantilever([0.0, 0.0, -10.0]);
+    let original = part.geometry.clone();
+    optimize(&mut part, 0.5, [vec![], vec![], vec![]], None);
+    let first = part.geometry.clone();
+    let areas = |geometry: &Geometry| {
+        (0..original.faces.len() as u32)
+            .map(|id| area(geometry, id))
+            .collect::<Vec<_>>()
+    };
+    eprintln!(
+        "face areas: original {:?}, first {:?}",
+        areas(&original),
+        areas(&first)
+    );
+    let force = [0.0, 10.0, 0.0];
+    let mut results = Vec::new();
+    for regrow in [false, true] {
+        part.replace_geometry(first.clone());
+        part.coarse_faces = vec![first.faces.len() as u32 - 1];
+        part.mesh(None, None, None, None, None, None, None).unwrap();
+        solve(&mut part, vec![fixed], loaded, force, 1.0);
+        let (solved, before) = (mass(&part, 1.0), compliance(&part));
+        let clock = crate::par::now();
+        let mut iterations = 0;
+        let fraction = part
+            .optimize_start_with(
+                0.9,
+                0.0,
+                None,
+                [vec![], vec![], vec![]],
+                mesh::Constraints::default(),
+                None,
+                None,
+                &mut |k, _, _| {
+                    iterations = k;
+                    false
+                },
+                None,
+                regrow,
+            )
+            .unwrap();
+        let time = crate::par::now() - clock;
+        part.mesh(None, None, None, None, None, None, None).unwrap();
+        solve(&mut part, vec![fixed], loaded, force, 1.0);
+        let (kept, outside) = (
+            mass(&part, 1.0) / solved,
+            volume_outside(&part, &first) / solved,
+        );
+        let after = compliance(&part);
+        eprintln!(
+            "regrow {regrow}: {iterations} iterations, {time:?}, {} design faces, volume {fraction:.3}, mesh volume {kept:.3}, outside the first shape {outside:.4}, compliance {before:.4e} -> {after:.4e}, {} nodes, face areas {:?}",
+            part.geometry.faces.len(),
+            part.fe.as_ref().unwrap().nodes.len(),
+            areas(&part.geometry)
+        );
+        assert!((fraction - 0.9).abs() < 0.02, "volume fraction {fraction}");
+        assert!((kept - 0.9).abs() < 0.02, "mesh volume fraction {kept}");
+        results.push((outside, after));
+    }
+    let [(outside_off, off), (outside_on, on)] = results[..] else {
+        unreachable!()
+    };
+    assert!(outside_off < 0.01, "{outside_off}");
+    assert!(outside_on > 0.1, "{outside_on}");
+    assert!(on < off, "{on} >= {off}");
+    part.restore_original();
+    assert_eq!(part.geometry.mesh.vertices, original.mesh.vertices);
+    assert_eq!(part.geometry.mesh.triangles, original.mesh.triangles);
 }

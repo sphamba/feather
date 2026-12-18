@@ -3626,6 +3626,32 @@ it('optimizes with a load on an edge and a support at a picked point, and moves 
   expect(p.supports[1]!.target.ids).toEqual([base])
 })
 
+it('lets material come back only in a run on an optimized part that is not simplified, and keeps the volumes of the original part', async () => {
+  const p = await readyForSolve()
+  core.meshPart.mockResolvedValue({ ...generatedMesh(), wallVolume: 1, coreVolume: 4 })
+  await p.generateMesh()
+  core.solvePart.mockResolvedValue(solution())
+  await p.runSolve()
+  expect(p.allowRegrow).toBe(true)
+  expect(p.canRegrow).toBe(false)
+  core.optimizePart.mockImplementation(async () => ({ mesh: { ...p.part!.mesh }, fraction: 0.7 }))
+  core.meshPart.mockResolvedValue({ ...generatedMesh(), wallVolume: 0.9, coreVolume: 2 })
+  await p.optimize()
+  expect(core.optimizePart.mock.lastCall![0].regrow).toBe(false)
+  expect(p.canRegrow).toBe(true)
+  await p.optimize()
+  expect(core.optimizePart.mock.lastCall![0].regrow).toBe(true)
+  expect(p.optimized).toMatchObject({ wallVolume: 1, coreVolume: 4, reached: 0.7 })
+  p.allowRegrow = false
+  await p.optimize()
+  expect(core.optimizePart.mock.lastCall![0].regrow).toBe(false)
+  p.allowRegrow = true
+  p.geometryEdited = true
+  expect(p.canRegrow).toBe(false)
+  await p.optimize()
+  expect(core.optimizePart.mock.lastCall![0].regrow).toBe(false)
+})
+
 it('keeps the last preview of the optimization while it runs and clears it at the end', async () => {
   const p = await readyForSolve()
   core.solvePart.mockResolvedValue(solution())
