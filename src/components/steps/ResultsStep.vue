@@ -627,6 +627,12 @@ async function applyOption(option: PrintOption) {
       :summary="optimizeSummary"
       @toggle="p.optimizeOpen = ($event.target as HTMLDetailsElement).open"
     >
+      <template #title>
+        <InfoTip
+          warn
+          text="Experimental feature. The optimization uses a solid part with no walls and no infill. Solve the optimized part again and examine the result."
+        />
+      </template>
       <div class="row">
         <span class="help"
           ><label for="optimize-volume">Volume to keep</label

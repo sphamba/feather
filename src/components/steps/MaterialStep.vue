@@ -310,6 +310,13 @@ watch(
     </details>
   </SubStep>
   <SubStep sub="infill" title="Infill" :summary="`${p.infill} %`" open>
+    <template #title>
+      <InfoTip
+        v-if="p.infill < 100"
+        warn
+        text="Experimental feature. The simulation models infill less than 100 % as a homogeneous solid with lower stiffness and strength. Use large safety factors."
+      />
+    </template>
     <div class="row">
       <span class="help"
         ><label for="infill">Infill</label

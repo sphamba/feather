@@ -362,7 +362,11 @@ const computeSummary = computed(() =>
           role="switch"
           @click="toggleSolveMode($event, 'largeStrain', !p.largeStrain)"
         />
-        Large strain<InfoTip clock />
+        Large strain<span
+          ><InfoTip clock /><InfoTip
+            warn
+            text="Experimental feature. The large strain model is the same in all directions and ignores the print layers. Thus the part can be too stiff along the print direction. Use large safety factors."
+        /></span>
       </label>
       <p class="help">Useful for rubber-like materials that stretch more than 3 %.</p>
     </div>
@@ -374,7 +378,11 @@ const computeSummary = computed(() =>
           role="switch"
           @click="toggleSolveMode($event, 'plasticity', !p.plasticity)"
         />
-        Plasticity<InfoTip clock />
+        Plasticity<span
+          ><InfoTip clock /><InfoTip
+            warn
+            text="Experimental feature. The plastic model is the same in all directions and ignores the print layers. Thus the part can be too stiff along the print direction. Use large safety factors."
+        /></span>
       </label>
       <p class="help">Useful for materials that yield and keep a permanent strain.</p>
       <template v-if="p.plasticity">

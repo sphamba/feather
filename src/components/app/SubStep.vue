@@ -14,7 +14,7 @@ const foldArg = computed(() => (props.open ? 'open' : ''))
 </script>
 
 <script lang="ts">
-const ICONS = {
+export const ICONS = {
   file: 'M6 3h8l4 4v14H6ZM14 3v4h4M9 17.5l3-6 3 6Z',
   size: 'M4 8h16a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 4 8ZM7 8v3.5M12 8v4.5M17 8v3.5',
   simplify:
@@ -84,8 +84,9 @@ const STATE_TEXT = { done: 'done', failed: 'problem', outdated: 'outdated', 'not
       </span>
       <b
         >{{ props.title
-        }}<span v-if="props.state" class="sr-only">, {{ STATE_TEXT[props.state] }}</span></b
-      >
+        }}<span v-if="props.state" class="sr-only">, {{ STATE_TEXT[props.state] }}</span
+        ><slot name="title"
+      /></b>
       <span class="sum" :class="{ warn: props.warn }">{{ props.summary }}</span>
     </summary>
     <div class="clip">

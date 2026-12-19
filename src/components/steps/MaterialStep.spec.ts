@@ -267,7 +267,7 @@ it('restores every field when a preset is selected', async () => {
 it('puts the filament, the infill, the walls and the print direction in substeps, with walls closed', () => {
   const { host } = render()
   const substeps = [...host.querySelectorAll<HTMLDetailsElement>('details.substep')]
-  expect(substeps.map((item) => item.querySelector('summary b')!.textContent)).toEqual([
+  expect(substeps.map((item) => item.querySelector('summary b')!.firstChild!.textContent)).toEqual([
     'Filament',
     'Infill',
     'Walls',
@@ -278,6 +278,20 @@ it('puts the filament, the infill, the walls and the print direction in substeps
   expect(substeps[0]!.querySelector('details.material-fields')).not.toBeNull()
   expect(substeps[1]!.querySelector('#infill')).not.toBeNull()
   expect(host.querySelectorAll('#infill')).toHaveLength(1)
+})
+
+it('warns next to the infill title when the infill is less than 100 %', async () => {
+  const { host, p } = render()
+  const warning = () => host.querySelector('summary .info-tip.warn')
+  p.infill = 20
+  await nextTick()
+  expect(warning()!.getAttribute('aria-label')).toBe('Experimental feature')
+  expect(
+    document.getElementById(warning()!.getAttribute('aria-describedby')!)!.textContent,
+  ).toMatch(/Experimental feature/)
+  p.infill = 100
+  await nextTick()
+  expect(warning()).toBeNull()
 })
 
 it('sets the infill slider in steps of 5 % and keeps a loaded value that is not a step', async () => {
